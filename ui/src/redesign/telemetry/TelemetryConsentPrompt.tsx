@@ -149,7 +149,7 @@ function Entry({
     <div
       role="dialog"
       aria-labelledby="telemetry-consent-title"
-      className="pointer-events-auto fixed bottom-6 right-6 z-[60] flex w-[min(380px,calc(100vw-3rem))] flex-col gap-3 rounded-xl border border-[#ffffff1a] bg-[var(--sf-panel)] px-3.5 py-3 font-sans shadow-[0px_16px_48px_rgba(0,0,0,0.55)]"
+      className="pointer-events-auto fixed bottom-6 right-6 z-[60] flex w-[min(380px,calc(100vw-3rem))] flex-col gap-3 rounded-xl border border-[var(--sf-hairline-strong)] bg-[var(--sf-panel)] px-3.5 py-3 font-sans shadow-[0px_16px_48px_rgba(0,0,0,0.55)]"
     >
       <div className="flex items-start gap-2">
         <p id="telemetry-consent-title" className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--sf-text-1)]">
@@ -160,7 +160,7 @@ function Entry({
           aria-label="Dismiss"
           onClick={onDismiss}
           disabled={submitting}
-          className="-m-1 flex size-[22px] shrink-0 items-center justify-center rounded-md hover:bg-[#ffffff0a] disabled:opacity-60"
+          className="-m-1 flex size-[22px] shrink-0 items-center justify-center rounded-md hover:bg-[var(--sf-active)] disabled:opacity-60"
         >
           <LuX className="size-3.5 text-[var(--sf-text-3)]" aria-hidden />
         </button>
@@ -175,7 +175,7 @@ function Entry({
           type="button"
           onClick={onShare}
           disabled={submitting}
-          className="h-8 rounded-lg bg-[#ecedee] px-3 font-sans text-[13px] font-medium text-[#0c0d0f] disabled:opacity-60"
+          className="h-8 rounded-lg bg-[var(--sf-text-1)] px-3 font-sans text-[13px] font-medium text-[var(--sf-ground)] disabled:opacity-60"
         >
           Share
         </button>
@@ -183,7 +183,7 @@ function Entry({
           type="button"
           onClick={onDecline}
           disabled={submitting}
-          className="h-8 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-2)] disabled:opacity-60"
+          className="h-8 rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-2)] disabled:opacity-60"
         >
           No thanks
         </button>
