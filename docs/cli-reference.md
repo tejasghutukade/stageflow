@@ -1085,7 +1085,7 @@ Exit `0` whether or not the engine is installed. `sf eval engine install` exits 
 
 ## `sf telemetry`
 
-Read or change anonymous product telemetry consent in `$STAGEFLOW_HOME` (off by default). Uses the same consent file as Settings → Privacy & telemetry; does not require a running Host and does not send network traffic. There is no MCP tool for consent — use this command or the console.
+Read or change anonymous product telemetry consent in `$STAGEFLOW_HOME/telemetry.json` ([Product telemetry](telemetry.md): off by default, Host-only emission, no content). Uses the same consent file as Settings → Privacy & telemetry; does not require a running Host and does not send network traffic. There is no MCP tool for consent — use this command or the console.
 
 ```bash
 sf telemetry status [--json]

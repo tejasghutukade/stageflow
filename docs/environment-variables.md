@@ -108,6 +108,18 @@ Every variable the Host and CLI read, in one place. Details live in the page eac
 
 Stages receive `STAGEFLOW_CHECKOUT`, `STAGEFLOW_RUN_WORKSPACE`, `STAGEFLOW_REPOSITORY`, `STAGEFLOW_REF`, `STAGEFLOW_BASE_SHA`, `STAGEFLOW_RUN_BRANCH` and `STAGEFLOW_STAGE_ARTIFACTS_DIR`. Do not set these on the Host.
 
+## Product telemetry {#product-telemetry}
+
+Anonymous usage telemetry is off unless you opt in. See [Product telemetry](telemetry.md) for consent, locks, events, and delivery.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `STAGEFLOW_TELEMETRY` | unset | `1` or `true` forces telemetry on (headless). `0` or `false` locks it off. Unset: consent file and locks decide. Read from the env snapshot captured before startup, not from `process.env` after boot |
+| `STAGEFLOW_TELEMETRY_ENDPOINT` | PostHog EU batch URL | Override the HTTP batch capture endpoint (self-hosted or test fixture) |
+| `STAGEFLOW_TELEMETRY_KEY` | built-in placeholder | PostHog project API key. While the placeholder is in effect, the Host does not send telemetry unless you set a real key |
+
+Lock rules also honor `DO_NOT_TRACK` and `CI` from the same startup snapshot (not listed here because they are not `STAGEFLOW_*` keys).
+
 ## OpenUI telemetry
 
 Stageflow forces `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` in the CLI and the Host before it loads `@openuidev/lang-core`. It deletes `OPENUI_RUNTIME_TELEMETRY_ENABLED` if that variable is set. There is no Stageflow setting that turns this telemetry on. The package's install script is not on the `allowScripts` allowlist, so `npm install` does not run it.

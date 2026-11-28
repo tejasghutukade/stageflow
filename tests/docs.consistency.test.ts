@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { isKnownStageflowEnvKey, KNOWN_STAGEFLOW_ENV_KEYS } from "../src/config/hostConfig.js";
+import { TELEMETRY_EVENT_NAMES, TELEMETRY_REGISTRY } from "../src/telemetry/registry.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -108,16 +109,48 @@ describe("docs", () => {
       const suffix = /_PER_PROJECT$/.exec(key)?.[0];
       return suffix !== undefined && doc.includes(`\`${suffix}\``);
     };
-    // Product-telemetry docs are a later change. The key is registered so boot accepts it.
-    const documentedLater = new Set([
-      "STAGEFLOW_TELEMETRY",
-      "STAGEFLOW_TELEMETRY_ENDPOINT",
-      "STAGEFLOW_TELEMETRY_KEY",
-    ]);
     const missing = [...KNOWN_STAGEFLOW_ENV_KEYS].filter(
-      (key) => !dynamic(key) && !documented(key) && !documentedLater.has(key),
+      (key) => !dynamic(key) && !documented(key),
     );
     expect(missing).toEqual([]);
+  });
+
+  it("telemetry.md lists the same events and properties as TELEMETRY_REGISTRY", () => {
+    const doc = read("docs/telemetry.md");
+    const listed = new Map<string, Set<string>>();
+    for (const section of doc.split(/^### `/m).slice(1)) {
+      const end = section.indexOf("`");
+      if (end < 0) continue;
+      const name = section.slice(0, end);
+      const props = new Set<string>();
+      for (const match of section.matchAll(/\|\s*`([^`]+)`\s*\|/g)) {
+        props.add(match[1]!);
+      }
+      listed.set(name, props);
+    }
+    const problems: string[] = [];
+    for (const name of TELEMETRY_EVENT_NAMES) {
+      if (!listed.has(name)) {
+        problems.push(`missing event ${name}`);
+        continue;
+      }
+      const spec = TELEMETRY_REGISTRY[name].properties as Record<string, unknown>;
+      const docProps = listed.get(name)!;
+      for (const prop of Object.keys(spec)) {
+        if (!docProps.has(prop)) problems.push(`missing property ${name}.${prop}`);
+      }
+      for (const prop of docProps) {
+        if (!Object.prototype.hasOwnProperty.call(spec, prop)) {
+          problems.push(`extra property ${name}.${prop}`);
+        }
+      }
+    }
+    for (const name of listed.keys()) {
+      if (!(TELEMETRY_EVENT_NAMES as readonly string[]).includes(name)) {
+        problems.push(`extra event ${name}`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 
   it("accepts every concrete STAGEFLOW_* name the env page documents", () => {

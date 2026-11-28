@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Product telemetry** (opt-in, off by default): the Host may send anonymous usage events — version, platform, provider kind, coarse run and agent outcomes, feature adoption, and a daily heartbeat — through a typed registry with no prompts, paths, names, or secrets. Consent lives in `$STAGEFLOW_HOME/telemetry.json` with a resettable Install ID; manage it from the one-time console prompt, Settings → Privacy & telemetry, or `sf telemetry status|on|off`. Environment locks honor `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY`, and `CI` from a snapshot taken before startup. See [Product telemetry](docs/telemetry.md).
+
 ## [0.69.0] - 2026-11-28
 
 ### Added
