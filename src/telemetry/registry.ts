@@ -284,7 +284,8 @@ export const TELEMETRY_REGISTRY = {
     },
   },
   agent_turn_finished: {
-    description: "A project agent turn finished.",
+    description:
+      "A project agent turn finished. Eval sessions are not included, and neither are the operator agent or the Guide.",
     properties: {
       status: {
         type: "enum",
