@@ -25,10 +25,9 @@ export function noteRunTerminal(store: RunStore, event: RunTerminalEvent): void 
 
 async function emitRunTerminal(store: RunStore, event: RunTerminalEvent): Promise<void> {
   try {
-    const [meta, origin] = await Promise.all([
-      store.readRunMeta(event.runId),
-      store.readRunOrigin(event.runId),
-    ]);
+    const origin = await store.readRunOrigin(event.runId);
+    if (!isTelemetryOrigin(origin)) return;
+    const meta = await store.readRunMeta(event.runId);
     const failureReasons =
       event.status === "failed"
         ? await failureReasonsForRun(store, event.runId, meta.pipeline_dag?.stage_ids ?? [])
