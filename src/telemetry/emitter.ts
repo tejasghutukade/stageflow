@@ -8,6 +8,8 @@ import { noopTelemetrySink, type TelemetryEventRecord, type TelemetrySink } from
 
 export const TELEMETRY_FLUSH_INTERVAL_MS = 60_000;
 export const TELEMETRY_BATCH_SIZE = 20;
+export const TELEMETRY_MAX_BATCH_EVENTS = 100;
+export const TELEMETRY_MAX_QUEUE_EVENTS = 1_000;
 export const TELEMETRY_SEND_TIMEOUT_MS = 3_000;
 export const TELEMETRY_SHUTDOWN_TIMEOUT_MS = 3_000;
 export const TELEMETRY_RECENT_LIMIT = 50;
@@ -30,7 +32,12 @@ export type TelemetryRecentEvent = {
   at: string;
 };
 
-type QueuedEvent = TelemetryRecentEvent & { id: number };
+type QueuedEvent = TelemetryRecentEvent & { id: number; decision: string | null };
+
+export type TelemetryConsentSnapshot = {
+  enabled: boolean;
+  decision: string | null;
+};
 
 export type TelemetryEmitter = {
   emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): boolean;
@@ -42,7 +49,7 @@ export type TelemetryEmitter = {
 };
 
 export type TelemetryEmitterOptions = {
-  isEnabled: () => boolean;
+  consentState: () => TelemetryConsentSnapshot;
   sink?: TelemetrySink;
   strict?: boolean;
   log?: { debug(event: string, msg: string): void };
@@ -79,6 +86,7 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
   let closed = false;
   let shutdownPromise: Promise<void> | undefined;
   let activeSend: AbortController | undefined;
+  let inflightDecision: string | null | undefined;
 
   function debug(event: string, msg: string): void {
     try {
@@ -88,11 +96,15 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     }
   }
 
-  function enabled(): boolean {
+  function readConsent(): TelemetryConsentSnapshot {
     try {
-      return options.isEnabled();
+      const state = options.consentState();
+      return {
+        enabled: state.enabled === true,
+        decision: typeof state.decision === "string" ? state.decision : null,
+      };
     } catch {
-      return false;
+      return { enabled: false, decision: null };
     }
   }
 
@@ -136,13 +148,35 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     disarm();
   }
 
+  function dropStale(decision: string | null): void {
+    if (inflightDecision !== undefined && inflightDecision !== decision) activeSend?.abort();
+    const dropped: QueuedEvent[] = [];
+    for (let index = queue.length - 1; index >= 0; index -= 1) {
+      const event = queue[index];
+      if (event && event.decision !== decision) {
+        dropped.push(event);
+        queue.splice(index, 1);
+      }
+    }
+    forget(dropped);
+  }
+
+  function enqueue(event: QueuedEvent): void {
+    queue.push(event);
+    while (queue.length > TELEMETRY_MAX_QUEUE_EVENTS) {
+      const oldest = queue.shift();
+      if (oldest) forget([oldest]);
+    }
+  }
+
   function toRecord(event: QueuedEvent): TelemetryEventRecord {
     return { name: event.name, properties: { ...event.properties } };
   }
 
-  async function sendBatch(batch: readonly QueuedEvent[]): Promise<void> {
+  async function sendBatch(batch: readonly QueuedEvent[], decision: string | null): Promise<void> {
     const controller = new AbortController();
     activeSend = controller;
+    inflightDecision = decision;
     let timerHandle: ReturnType<typeof setTimeout> | undefined;
     const sendPromise = sink.send(batch.map(toRecord), controller.signal);
     void sendPromise.catch(() => {});
@@ -154,31 +188,40 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
           timerHandle.unref?.();
         }),
       ]);
+      if (controller.signal.aborted) {
+        forget(batch);
+        debug("telemetry.send_failed", "telemetry send dropped");
+        return;
+      }
       for (const event of batch) event.state = "sent";
     } catch {
       forget(batch);
       debug("telemetry.send_failed", "telemetry send dropped");
     } finally {
       if (timerHandle !== undefined) clearTimeout(timerHandle);
-      if (activeSend === controller) activeSend = undefined;
+      if (activeSend === controller) {
+        activeSend = undefined;
+        inflightDecision = undefined;
+      }
       controller.abort();
     }
   }
 
   async function doFlush(): Promise<void> {
-    if (!enabled()) {
-      dropAllQueued();
-      return;
+    while (true) {
+      const state = readConsent();
+      if (!state.enabled) {
+        dropAllQueued();
+        return;
+      }
+      dropStale(state.decision);
+      if (queue.length === 0) {
+        disarm();
+        return;
+      }
+      const batch = queue.splice(0, Math.min(queue.length, TELEMETRY_MAX_BATCH_EVENTS));
+      await sendBatch(batch, state.decision);
     }
-    if (queue.length === 0) return;
-    const batch = queue.splice(0, queue.length);
-    if (!enabled()) {
-      forget(batch);
-      disarm();
-      return;
-    }
-    await sendBatch(batch);
-    if (queue.length === 0) disarm();
   }
 
   function flush(): Promise<void> {
@@ -193,7 +236,13 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
 
   function emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): boolean {
     try {
-      if (closed || !enabled()) return false;
+      if (closed) return false;
+      const state = readConsent();
+      if (!state.enabled) {
+        dropAllQueued();
+        return false;
+      }
+      dropStale(state.decision);
       const validated = validateTelemetryEvent(name, properties);
       if (!validated.ok) {
         debug("telemetry.invalid", "telemetry event dropped");
@@ -206,9 +255,10 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
         properties: validated.properties,
         state: "queued",
         at: now().toISOString(),
+        decision: state.decision,
       };
       nextId += 1;
-      queue.push(event);
+      enqueue(event);
       remember(event);
       arm();
       if (queue.length >= batchSize) void flush();

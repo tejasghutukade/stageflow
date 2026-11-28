@@ -11,10 +11,15 @@ import { startUiServer } from "../src/server/http.js";
 import {
   TELEMETRY_BATCH_SIZE,
   TELEMETRY_FLUSH_INTERVAL_MS,
+  TELEMETRY_MAX_BATCH_EVENTS,
+  TELEMETRY_MAX_QUEUE_EVENTS,
+  TELEMETRY_RECENT_LIMIT,
   TELEMETRY_SHUTDOWN_TIMEOUT_MS,
   createTelemetryEmitter,
   getHostTelemetry,
 } from "../src/telemetry/emitter.js";
+import { MAX_BATCH_EVENTS } from "../infra/telemetry-relay/src/relay.js";
+import { createTelemetryConsent } from "../src/telemetry/consent.js";
 import { createFakeTelemetrySink } from "../src/telemetry/fakeSink.js";
 import { hostStartedProperties } from "../src/telemetry/hostFacts.js";
 import {
@@ -26,6 +31,7 @@ import {
   validateTelemetryEvent,
 } from "../src/telemetry/registry.js";
 import {
+  readTelemetryEnvSnapshot,
   resetTelemetryEnvSnapshotForTests,
   setTelemetryEnvSnapshotForTests,
 } from "../src/telemetry/envSnapshot.js";
@@ -283,7 +289,7 @@ describe("telemetry emit pipeline", () => {
     const emitter = createTelemetryEmitter({
       strict: false,
       sink,
-      isEnabled: () => true,
+      consentState: () => ({ enabled: true, decision: null }),
       log: { debug(_event, msg) { logs.push(msg); } },
     });
     expect(() => emitter.emit("host_started", { version_major: 0, version_minor: 0, version_patch: 0, os: "linux", install_type: "npm", node_major: 22, path: "/secret" } as never)).not.toThrow();
@@ -295,5 +301,108 @@ describe("telemetry emit pipeline", () => {
     setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
     await startHost();
     expect(() => getHostTelemetry().emit("feature_used", { feature: "not-a-feature" } as never)).toThrow(/unlisted_event|invalid_value/);
+  });
+});
+
+function hostStarted(versionPatch: number) {
+  return {
+    version_major: 0,
+    version_minor: 0,
+    version_patch: versionPatch,
+    os: "linux" as const,
+    install_type: "npm" as const,
+    node_major: 22,
+  };
+}
+
+describe("telemetry queue consent and batching", () => {
+  it("drops events queued before an outside opt-out and sends events queued after opt-in", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const home = await mkdtemp(path.join(tmpdir(), "sf-telemetry-consent-"));
+    dirs.push(home);
+    const consent = createTelemetryConsent({ homeDir: home, snapshot: readTelemetryEnvSnapshot() });
+    consent.setEnabled(true);
+    const sink = createFakeTelemetrySink();
+    const emitter = createTelemetryEmitter({
+      sink,
+      batchSize: 1_000,
+      flushIntervalMs: 60_000,
+      consentState: () => {
+        const state = consent.getState();
+        return {
+          enabled: state.enabled,
+          decision: state.forcedOn || state.decidedAt === null ? null : state.decidedAt,
+        };
+      },
+    });
+    expect(emitter.emit("feature_used", { feature: "artifact" })).toBe(true);
+    vi.setSystemTime(new Date("2026-01-01T00:00:01.000Z"));
+    consent.setEnabled(false);
+    vi.setSystemTime(new Date("2026-01-01T00:00:02.000Z"));
+    consent.setEnabled(true);
+    expect(emitter.emit("feature_used", { feature: "mcp" })).toBe(true);
+    await emitter.flush();
+    expect(sink.events).toEqual([{ name: "feature_used", properties: { feature: "mcp" } }]);
+    expect(emitter.recent().map((event) => event.properties.feature)).toEqual(["mcp"]);
+    emitter.dispose();
+  });
+
+  it("clears the queue when emit reads consent as disabled", async () => {
+    let enabled = true;
+    const sink = createFakeTelemetrySink();
+    const emitter = createTelemetryEmitter({
+      sink,
+      batchSize: 1_000,
+      consentState: () => ({ enabled, decision: enabled ? "on" : null }),
+    });
+    expect(emitter.emit("feature_used", { feature: "artifact" })).toBe(true);
+    expect(emitter.recent()).toEqual([
+      expect.objectContaining({ name: "feature_used", state: "queued", properties: { feature: "artifact" } }),
+    ]);
+    enabled = false;
+    expect(emitter.emit("feature_used", { feature: "mcp" })).toBe(false);
+    expect(emitter.recent()).toEqual([]);
+    await emitter.flush();
+    expect(sink.events).toEqual([]);
+    emitter.dispose();
+  });
+
+  it("flushes a backlog in chunks of at most the relay batch limit", async () => {
+    expect(TELEMETRY_MAX_BATCH_EVENTS).toBe(MAX_BATCH_EVENTS);
+    const sink = createFakeTelemetrySink();
+    const emitter = createTelemetryEmitter({
+      sink,
+      batchSize: 1_000,
+      consentState: () => ({ enabled: true, decision: "on" }),
+    });
+    for (let index = 0; index < 250; index += 1) {
+      expect(emitter.emit("host_started", hostStarted(index))).toBe(true);
+    }
+    await emitter.flush();
+    expect(sink.batches.map((batch) => batch.length)).toEqual([100, 100, 50]);
+    expect(sink.events).toHaveLength(250);
+    expect(sink.batches.every((batch) => batch.length <= TELEMETRY_MAX_BATCH_EVENTS)).toBe(true);
+    emitter.dispose();
+  });
+
+  it("drops the oldest queued events when the queue cap is exceeded", async () => {
+    const sink = createFakeTelemetrySink();
+    const emitter = createTelemetryEmitter({
+      sink,
+      batchSize: TELEMETRY_MAX_QUEUE_EVENTS + 1,
+      consentState: () => ({ enabled: true, decision: "on" }),
+    });
+    for (let index = 0; index <= TELEMETRY_MAX_QUEUE_EVENTS; index += 1) {
+      expect(emitter.emit("host_started", hostStarted(index))).toBe(true);
+    }
+    expect(emitter.recent()).toHaveLength(TELEMETRY_RECENT_LIMIT);
+    expect(emitter.recent().some((event) => event.properties.version_patch === 0)).toBe(false);
+    await emitter.flush();
+    expect(sink.events).toHaveLength(TELEMETRY_MAX_QUEUE_EVENTS);
+    expect(sink.events[0]?.properties.version_patch).toBe(1);
+    expect(sink.events.at(-1)?.properties.version_patch).toBe(TELEMETRY_MAX_QUEUE_EVENTS);
+    expect(sink.batches.every((batch) => batch.length <= TELEMETRY_MAX_BATCH_EVENTS)).toBe(true);
+    emitter.dispose();
   });
 });

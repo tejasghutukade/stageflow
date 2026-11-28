@@ -43,7 +43,7 @@ describe("feature usage helper", () => {
     sink = createFakeTelemetrySink();
     emitter = createTelemetryEmitter({
       sink,
-      isEnabled: () => enabled,
+      consentState: () => ({ enabled, decision: "test" }),
     });
     installHostTelemetry(emitter);
     resetFeatureUsageForTests();
@@ -94,7 +94,7 @@ describe("heartbeat cadence", () => {
     const sink = createFakeTelemetrySink();
     const emitter = createTelemetryEmitter({
       sink,
-      isEnabled: () => true,
+      consentState: () => ({ enabled: true, decision: "test" }),
       heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
     });
     await emitter.flush();
@@ -125,7 +125,7 @@ describe("heartbeat cadence", () => {
     const sink = createFakeTelemetrySink();
     const emitter = createTelemetryEmitter({
       sink,
-      isEnabled: () => enabled,
+      consentState: () => ({ enabled, decision: "test" }),
       heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
     });
     await emitter.flush();
@@ -156,7 +156,7 @@ describe("feature usage call sites", () => {
   beforeEach(() => {
     enabled = true;
     sink = createFakeTelemetrySink();
-    emitter = createTelemetryEmitter({ sink, isEnabled: () => enabled });
+    emitter = createTelemetryEmitter({ sink, consentState: () => ({ enabled, decision: "test" }) });
     installHostTelemetry(emitter);
     resetFeatureUsageForTests();
   });

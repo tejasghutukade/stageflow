@@ -209,7 +209,7 @@ describe("posthog telemetry sink", () => {
     const sink = createPostHogTelemetrySink({ getInstallId: () => consent.getState().installId });
     const emitter = createTelemetryEmitter({
       sink,
-      isEnabled: () => true,
+      consentState: () => ({ enabled: true, decision: null }),
       sendTimeoutMs: TELEMETRY_SEND_TIMEOUT_MS,
     });
     emitter.emit("heartbeat", {});

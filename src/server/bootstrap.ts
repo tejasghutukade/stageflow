@@ -388,7 +388,13 @@ export async function bootstrapStageflowHost(
         getInstallId: () => telemetryConsent.getState().installId,
         env,
       }),
-    isEnabled: () => telemetryConsent.isTelemetryEnabled(),
+    consentState: () => {
+      const state = telemetryConsent.getState();
+      return {
+        enabled: state.enabled,
+        decision: state.forcedOn || state.decidedAt === null ? null : state.decidedAt,
+      };
+    },
     log: {
       debug(event, msg) {
         telemetryLog.debug(event, msg);

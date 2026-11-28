@@ -90,7 +90,13 @@ function installConsent(home: string, sink: FakeTelemetrySink = createFakeTeleme
   const installed = useEmitter(
     createTelemetryEmitter({
       sink,
-      isEnabled: () => consent().isTelemetryEnabled(),
+      consentState: () => {
+        const state = consent().getState();
+        return {
+          enabled: state.enabled,
+          decision: state.forcedOn || state.decidedAt === null ? null : state.decidedAt,
+        };
+      },
     }),
   );
   return {
