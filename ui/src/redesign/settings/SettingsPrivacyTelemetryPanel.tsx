@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getTelemetryConsent,
   putTelemetryConsent,
   resetTelemetryInstallId,
   TELEMETRY_PROMPT_VERSION,
   TelemetryApiError,
+  type TelemetryConsentState,
 } from "../telemetry/telemetryApi";
 import {
   formatTelemetryPropertyType,
@@ -290,6 +291,17 @@ function RecentEventsHeader() {
   );
 }
 
+function mergeConsent(
+  current: TelemetryHostState | null,
+  consent: TelemetryConsentState,
+): TelemetryHostState {
+  return {
+    ...consent,
+    recent: current?.recent ?? [],
+    registry: current?.registry ?? [],
+  };
+}
+
 export function SettingsPrivacyTelemetryPanel() {
   const [state, setState] = useState<TelemetryHostState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -299,6 +311,7 @@ export function SettingsPrivacyTelemetryPanel() {
   const [resetConfirm, setResetConfirm] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const recentRefresh = useRef(0);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -316,17 +329,32 @@ export function SettingsPrivacyTelemetryPanel() {
     void load();
   }, [load]);
 
+  const applyConsent = useCallback((consent: TelemetryConsentState) => {
+    setState((current) => mergeConsent(current, consent));
+  }, []);
+
+  const refreshRecentQuietly = useCallback(() => {
+    const token = ++recentRefresh.current;
+    void getTelemetryConsent()
+      .then((next) => {
+        if (token !== recentRefresh.current) return;
+        setState((current) => (current ? { ...current, recent: next.recent } : current));
+      })
+      .catch(() => {});
+  }, []);
+
   async function onToggle() {
     if (!state || telemetryToggleDisabled(state)) return;
     const nextEnabled = !state.enabled;
     setToggleBusy(true);
     setToggleError(null);
     try {
-      await putTelemetryConsent({
+      const consent = await putTelemetryConsent({
         enabled: nextEnabled,
         promptedVersion: TELEMETRY_PROMPT_VERSION,
       });
-      setState(await getTelemetryConsent());
+      applyConsent(consent);
+      refreshRecentQuietly();
     } catch (err) {
       const message =
         err instanceof TelemetryApiError
@@ -344,9 +372,10 @@ export function SettingsPrivacyTelemetryPanel() {
     setResetBusy(true);
     setResetError(null);
     try {
-      await resetTelemetryInstallId();
-      setState(await getTelemetryConsent());
+      const consent = await resetTelemetryInstallId();
+      applyConsent(consent);
       setResetConfirm(false);
+      refreshRecentQuietly();
     } catch (err) {
       const message =
         err instanceof TelemetryApiError
