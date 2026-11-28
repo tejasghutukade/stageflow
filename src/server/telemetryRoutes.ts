@@ -6,6 +6,8 @@ import {
   type TelemetryConsentErrorCode,
 } from "../telemetry/consent.js";
 import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
+import type { HostTelemetry } from "../telemetry/host.js";
+import { describeRegistry } from "../telemetry/registry.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -78,24 +80,37 @@ export async function handleTelemetryRoutes(
   pathname: string,
   res: ServerResponse,
   json: Json,
+  telemetry?: HostTelemetry,
 ): Promise<boolean> {
   const statePath = pathname === "/api/telemetry";
   const resetPath = pathname === "/api/telemetry/reset-id";
-  if (!statePath && !resetPath) return false;
+  const eventsPath = pathname === "/api/telemetry/events";
+  const registryPath = pathname === "/api/telemetry/registry";
+  if (!statePath && !resetPath && !eventsPath && !registryPath) return false;
+
+  const consentService = () => telemetry?.consent ?? consent();
 
   try {
     if (statePath && method === "GET") {
-      json(res, 200, consent().getState());
+      json(res, 200, consentService().getState());
       return true;
     }
     if (statePath && method === "PUT") {
       const parsed = parsePut(await readBody(req));
-      const state = consent().setEnabled(parsed.enabled, parsed.promptedVersion);
+      const state = consentService().setEnabled(parsed.enabled, parsed.promptedVersion);
       json(res, 200, state);
       return true;
     }
     if (resetPath && method === "POST") {
-      json(res, 200, consent().resetInstallId());
+      json(res, 200, consentService().resetInstallId());
+      return true;
+    }
+    if (eventsPath && method === "GET") {
+      json(res, 200, { events: telemetry?.emitter.recentEvents() ?? [] });
+      return true;
+    }
+    if (registryPath && method === "GET") {
+      json(res, 200, describeRegistry());
       return true;
     }
     json(res, 405, { code: "TELEMETRY_INVALID", error: "Method not allowed" });

@@ -330,6 +330,8 @@ export type UiServerOptions = {
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
+  /** Product telemetry delivery. Tests pass an in-memory sink. Defaults to a no-op. */
+  telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
 };
 
 function textPlain(res: ServerResponse, status: number, body: string): void {
@@ -755,8 +757,8 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           if (!boot.a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
           if (await handleA2aRoutes(req, method, pathname, boot.a2aManagement, res, json)) return true;
         }
-        if (pathname === "/api/telemetry" || pathname === "/api/telemetry/reset-id") {
-          if (await handleTelemetryRoutes(req, method, pathname, res, json)) return true;
+        if (pathname === "/api/telemetry" || pathname.startsWith("/api/telemetry/")) {
+          if (await handleTelemetryRoutes(req, method, pathname, res, json, boot.telemetry)) return true;
         }
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
@@ -4053,14 +4055,17 @@ export async function startUiServer(
     void Promise.all([
       boot.email?.stop() ?? Promise.resolve(),
       sandbox.close(),
+      boot.telemetry?.emitter.shutdown() ?? Promise.resolve(),
     ]).then(() => callback?.(error), () => callback?.(error ?? new Error("Host shutdown failed")));
   })) as typeof envelope.server.close;
   shutdown = installShutdownController({
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
+    telemetryShutdown: () => boot.telemetry?.emitter.shutdown() ?? Promise.resolve(),
   });
   envelope.server.on("close", () => {
     shutdown?.uninstall();
+    void boot.telemetry?.emitter.shutdown();
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };

@@ -1,3 +1,4 @@
+import type { TelemetrySink } from "../telemetry/sink.js";
 import type { StagePort } from "../agent/port.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
@@ -43,6 +44,8 @@ export type McpServerOptions = {
   requestTimeoutMs?: number;
   maxConnections?: number;
   browser?: StageBrowserSupport;
+  /** Product telemetry delivery. Tests pass an in-memory sink. Defaults to a no-op. */
+  telemetrySink?: TelemetrySink;
   /** Test seam: the one-archive-at-a-time slot. Omit it in production. */
   archiveSlot?: import("./archiveRoutes.js").ArchiveSlot;
 };
@@ -101,9 +104,11 @@ export async function startMcpServer(
   shutdown = installShutdownController({
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
+    telemetryShutdown: () => boot.telemetry?.emitter.shutdown() ?? Promise.resolve(),
   });
   envelope.server.on("close", () => {
     shutdown?.uninstall();
+    void boot.telemetry?.emitter.shutdown();
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };

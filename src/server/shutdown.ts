@@ -69,6 +69,8 @@ export type ShutdownControllerOptions = {
   logger?: Logger;
   /** When false, callers drive drain via `beginDrain()` (tests). Default true. */
   installSignals?: boolean;
+  /** Flushes product telemetry at the start of drain. Must settle within its own timeout. */
+  telemetryShutdown?: () => Promise<void>;
 };
 
 export function parseShutdownGraceMs(
@@ -99,6 +101,7 @@ export class ShutdownController {
   private escalated = false;
   private readonly escalateWaiters = new Set<() => void>();
   private installed = false;
+  private readonly telemetryShutdown: (() => Promise<void>) | undefined;
   private drainStarted:
     | { resolve: (result: Promise<HostDrainResult>) => void; promise: Promise<Promise<HostDrainResult>> }
     | undefined;
@@ -111,6 +114,7 @@ export class ShutdownController {
     this.log =
       options.logger ?? rootLogger.child({ component: "shutdown" });
     this.installSignals = options.installSignals !== false;
+    this.telemetryShutdown = options.telemetryShutdown;
   }
 
   install(): void {
@@ -203,6 +207,13 @@ export class ShutdownController {
   }
 
   private async runDrain(): Promise<HostDrainResult> {
+    if (this.telemetryShutdown !== undefined) {
+      try {
+        await this.telemetryShutdown();
+      } catch {
+        this.log.debug("host.shutdown.telemetry_failed", "telemetry flush failed");
+      }
+    }
     const startedAt = Date.now();
     const hardDeadline = startedAt + this.graceMs;
     const workerDeadline = startedAt + workerBudgetMs(this.graceMs);

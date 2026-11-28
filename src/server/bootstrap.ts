@@ -99,6 +99,8 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
+import { startHostTelemetry, type HostTelemetry } from "../telemetry/host.js";
+import type { TelemetrySink } from "../telemetry/sink.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -129,6 +131,8 @@ export type StageflowHostOptions = {
    * Omit for in-process bootstrap that does not listen.
    */
   listen?: { host: string; port: number };
+  /** Product telemetry delivery. Tests pass an in-memory sink. Defaults to a no-op. */
+  telemetrySink?: TelemetrySink;
 };
 
 export type StageflowHostBootstrap = {
@@ -194,6 +198,8 @@ export type StageflowHostBootstrap = {
    * /livez still answers; /readyz fails.
    */
   serveBlocked?: { code: string; reason: string };
+  /** Consent and the emit pipeline for this Host. */
+  telemetry?: HostTelemetry;
 };
 
 
@@ -360,6 +366,8 @@ export async function bootstrapStageflowHost(
     }
   }
 
+  const telemetry = startHostTelemetry({ sink: options.telemetrySink });
+
   if (serveBlocked !== undefined) {
     const runChangeBus = options.runChangeBus ?? createRunChangeBus();
     const mcpStateless = resolveMcpStateless({
@@ -383,6 +391,7 @@ export async function bootstrapStageflowHost(
       stopEmailSource: () => {},
       storeFilesystem,
       serveBlocked,
+      telemetry,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -784,8 +793,10 @@ export async function bootstrapStageflowHost(
     sandboxAdvertised,
     operatorHostSlot,
     ...(boundPort !== undefined ? { boundPort } : {}),
+    telemetry,
   };
   } catch (err) {
+    void telemetry.emitter.shutdown();
     stopArtifactSearchRepair();
     stopGcInterval();
     stopScheduleSource();
