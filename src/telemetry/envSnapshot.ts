@@ -58,3 +58,19 @@ export function setTelemetryEnvSnapshotForTests(snapshot: {
 export function resetTelemetryEnvSnapshotForTests(): void {
   captured = undefined;
 }
+
+/**
+ * Env for a Host process spawned by this CLI. Startup forces `DO_NOT_TRACK=1`
+ * after the snapshot; the child freezes its own snapshot from the env it
+ * receives, so that key is put back to the operator's original value.
+ * `OPENUI_*` stays as startup left it — the child applies those itself.
+ */
+export function childEnvWithOriginalTelemetryEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  const original = readTelemetryEnvSnapshot().doNotTrack;
+  if (original === undefined) delete next.DO_NOT_TRACK;
+  else next.DO_NOT_TRACK = original;
+  return next;
+}

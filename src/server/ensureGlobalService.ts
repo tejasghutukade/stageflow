@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readStageflowHomeId } from "../diagnostics/checks.js";
 import { ensureGlobalHome } from "../project/globalHome.js";
+import { childEnvWithOriginalTelemetryEnv } from "../telemetry/envSnapshot.js";
 import {
   assertBindAllowed,
   BindRefusedError,
@@ -314,7 +315,10 @@ export async function ensureGlobalService(
     const child = spawnFn(process.execPath, spawnArgs, {
       detached: true,
       stdio: ["ignore", logFd, logFd],
-      env: { ...process.env, [SF_SERVICE_CHILD]: "1" },
+      env: childEnvWithOriginalTelemetryEnv({
+        ...process.env,
+        [SF_SERVICE_CHILD]: "1",
+      }),
     });
     child.unref();
   } catch (err) {
