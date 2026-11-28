@@ -2,6 +2,8 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import {
   createTelemetryConsent,
   TelemetryConsentError,
+  telemetryForcedOn,
+  telemetryLockCause,
   type TelemetryConsentState,
   type TelemetryLock,
 } from "../telemetry/consent.js";
@@ -18,29 +20,8 @@ export const TELEMETRY_USAGE = `Usage:
 Read and change anonymous product telemetry consent (off by default). Does not send network traffic.
 Exit 0 on success; 1 on error or when consent is locked.`;
 
-function normalized(value: string | undefined): string {
-  return value?.trim().toLowerCase() ?? "";
-}
-
-function doNotTrackLocks(value: string | undefined): boolean {
-  const flag = normalized(value);
-  return flag === "1" || flag === "true";
-}
-
-function telemetryFlagOn(value: string | undefined): boolean {
-  const flag = normalized(value);
-  return flag === "1" || flag === "true";
-}
-
-function lockEnvLabel(snapshot: TelemetryEnvSnapshot): string {
-  if (doNotTrackLocks(snapshot.doNotTrack)) return "DO_NOT_TRACK";
-  return "STAGEFLOW_TELEMETRY=0";
-}
-
 export function lockCause(snapshot: TelemetryEnvSnapshot, locked: TelemetryLock): string | null {
-  if (locked === "env") return lockEnvLabel(snapshot);
-  if (locked === "ci") return "CI=true";
-  return null;
+  return locked === null ? null : telemetryLockCause(snapshot);
 }
 
 function yn(value: boolean): string {
@@ -59,11 +40,7 @@ export function formatTelemetryStatus(
       : `lock: ${state.locked} (${lockCause(snapshot, state.locked)})`,
     `install_id: ${state.installId}`,
   ];
-  if (
-    state.locked === null &&
-    telemetryFlagOn(snapshot.stageflowTelemetry) &&
-    !doNotTrackLocks(snapshot.doNotTrack)
-  ) {
+  if (state.locked === null && telemetryForcedOn(snapshot)) {
     lines.push("note: Telemetry is forced on by STAGEFLOW_TELEMETRY=1");
   }
   return lines;

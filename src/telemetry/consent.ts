@@ -85,6 +85,20 @@ function lockPolicy(snapshot: TelemetryEnvSnapshot): LockPolicy {
   return { locked: null, forceEnabled: false };
 }
 
+export type TelemetryLockCause = "DO_NOT_TRACK" | "STAGEFLOW_TELEMETRY=0" | "CI=true";
+
+export function telemetryLockCause(snapshot: TelemetryEnvSnapshot): TelemetryLockCause | null {
+  if (doNotTrackLocks(snapshot.doNotTrack)) return "DO_NOT_TRACK";
+  const flag = telemetryFlag(snapshot.stageflowTelemetry);
+  if (flag === "off") return "STAGEFLOW_TELEMETRY=0";
+  if (flag === "unset" && ciLocks(snapshot.ci)) return "CI=true";
+  return null;
+}
+
+export function telemetryForcedOn(snapshot: TelemetryEnvSnapshot): boolean {
+  return lockPolicy(snapshot).forceEnabled;
+}
+
 function effectiveEnabled(stored: boolean, policy: LockPolicy): boolean {
   if (policy.locked !== null) return false;
   if (policy.forceEnabled) return true;
