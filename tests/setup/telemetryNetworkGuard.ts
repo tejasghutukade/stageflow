@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { Writable } from "node:stream";
+import { afterEach, expect } from "vitest";
 
 const BLOCKED = ["posthog.com"];
 
@@ -28,7 +29,12 @@ function hostOf(input: unknown): string | undefined {
   return undefined;
 }
 
+const attempts: string[] = [];
+(globalThis as { __takeBlockedTelemetryAttempts?: () => string[] }).__takeBlockedTelemetryAttempts = () =>
+  attempts.splice(0, attempts.length);
+
 function blockedError(host: string): Error {
+  attempts.push(host);
   const err = new Error(`Stageflow blocked network access to ${host}`);
   (err as NodeJS.ErrnoException).code = "ECONNREFUSED";
   return err;
@@ -64,3 +70,8 @@ if (typeof globalThis.fetch === "function") {
     return originalFetch.call(this, input, init);
   };
 }
+
+afterEach(() => {
+  const seen = attempts.splice(0, attempts.length);
+  expect(seen, "a test tried to reach the real telemetry host").toEqual([]);
+});

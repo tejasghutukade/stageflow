@@ -100,6 +100,8 @@ describe("posthog telemetry sink", () => {
     await expect(fetch(POSTHOG_TELEMETRY_CONFIG.endpoint, { method: "POST" })).rejects.toMatchObject({
       message: expect.stringContaining("Stageflow blocked network access to eu.i.posthog.com"),
     });
+    const take = (globalThis as { __takeBlockedTelemetryAttempts?: () => string[] }).__takeBlockedTelemetryAttempts;
+    expect(take?.()).toEqual(["eu.i.posthog.com"]);
   });
 
   it("posts one batch with install id, registry properties and ip discard flags", async () => {
