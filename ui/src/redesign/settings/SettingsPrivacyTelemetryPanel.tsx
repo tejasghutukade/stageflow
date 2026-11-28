@@ -36,7 +36,7 @@ function TelemetrySwitch({
       className={`relative h-5 w-[34px] shrink-0 rounded-full transition-colors disabled:opacity-50${
         on
           ? " bg-[var(--sf-text-1)]"
-          : " border border-[#ffffff1a] bg-[#2a2d33]"
+          : " border border-[var(--sf-hairline-strong)] bg-[var(--sf-track-empty)]"
       }`}
       onClick={onToggle}
     >
@@ -92,8 +92,8 @@ export function SettingsPrivacyTelemetryPanelView({
           {loadError}
         </p>
       ) : null}
-      <div className="flex flex-col overflow-clip rounded-xl border border-[#ffffff12] bg-[var(--sf-panel)]">
-        <div className="flex h-[52px] items-center gap-3 border-b border-b-[#ffffff12] px-3.5 py-0">
+      <div className="flex flex-col overflow-clip rounded-xl border border-[var(--sf-hairline)] bg-[var(--sf-panel)]">
+        <div className="flex h-[52px] items-center gap-3 border-b border-b-[var(--sf-hairline)] px-3.5 py-0">
           <LuShield className="size-[15px] shrink-0 text-[var(--sf-text-2)]" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <span className="block font-sans text-[13px] font-medium text-[var(--sf-text-1)]">
@@ -116,13 +116,13 @@ export function SettingsPrivacyTelemetryPanelView({
         </div>
         {notice ? (
           <p
-            className="border-b border-b-[#ffffff12] px-3.5 py-2.5 font-sans text-xs text-[var(--sf-text-3)]"
+            className="border-b border-b-[var(--sf-hairline)] px-3.5 py-2.5 font-sans text-xs text-[var(--sf-text-3)]"
             data-testid="telemetry-lock-notice"
           >
             {notice}
           </p>
         ) : null}
-        <div className="flex flex-col gap-1 border-b border-b-[#ffffff12] px-3.5 py-3">
+        <div className="flex flex-col gap-1 border-b border-b-[var(--sf-hairline)] px-3.5 py-3">
           <span className="font-sans text-xs text-[var(--sf-text-3)]">Install ID</span>
           <code
             className="font-['Geist_Mono',monospace] text-[13px] text-[var(--sf-text-1)]"
@@ -131,7 +131,7 @@ export function SettingsPrivacyTelemetryPanelView({
             {loading ? "…" : (state?.installId ?? "—")}
           </code>
         </div>
-        <div className="border-b border-b-[#ffffff12] px-3.5 py-3">
+        <div className="border-b border-b-[var(--sf-hairline)] px-3.5 py-3">
           <span className="block font-sans text-[13px] font-medium text-[var(--sf-text-1)]">
             What we may send
           </span>
@@ -193,7 +193,7 @@ export function SettingsPrivacyTelemetryPanelView({
               {state.recent.map((event, index) => (
                 <li
                   key={`${event.at}:${event.name}:${index}`}
-                  className="rounded-lg border border-[#ffffff12] bg-[var(--sf-ground)] px-2.5 py-2"
+                  className="rounded-lg border border-[var(--sf-hairline)] bg-[var(--sf-ground)] px-2.5 py-2"
                 >
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="font-['Geist_Mono',monospace] text-[13px] text-[var(--sf-text-1)]">
@@ -220,10 +220,10 @@ export function SettingsPrivacyTelemetryPanelView({
             </ul>
           )}
         </div>
-        <div className="border-t border-t-[#ffffff12] px-3.5 py-3">
+        <div className="border-t border-t-[var(--sf-hairline)] px-3.5 py-3">
           {resetConfirm ? (
             <div
-              className="flex flex-col gap-2 rounded-lg border border-[#ffffff12] bg-[var(--sf-ground)] p-3"
+              className="flex flex-col gap-2 rounded-lg border border-[var(--sf-hairline)] bg-[var(--sf-ground)] p-3"
               data-testid="telemetry-reset-confirm"
             >
               <p className="font-sans text-[13px] text-[var(--sf-text-1)]">
@@ -233,7 +233,7 @@ export function SettingsPrivacyTelemetryPanelView({
                 <button
                   type="button"
                   disabled={resetBusy}
-                  className="h-8 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
+                  className="h-8 rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
                   data-testid="telemetry-reset-confirm-btn"
                   onClick={onResetConfirm}
                 >
@@ -259,7 +259,7 @@ export function SettingsPrivacyTelemetryPanelView({
             <button
               type="button"
               disabled={loading || resetBusy}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
               data-testid="telemetry-reset-request"
               onClick={onResetRequest}
             >
