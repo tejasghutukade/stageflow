@@ -15,7 +15,8 @@ export function shouldShowTelemetryPrompt(input: TelemetryPromptDecisionInput): 
   if (input.state.locked !== null) return false;
   if (input.state.forcedOn) return false;
   if (input.state.decidedAt === null) return true;
-  return (input.state.promptedVersion ?? 0) < promptVersion;
+  if (input.state.promptedVersion === null) return false;
+  return input.state.promptedVersion < promptVersion;
 }
 
 export const TELEMETRY_CONSENT_PROMPT_COPY =

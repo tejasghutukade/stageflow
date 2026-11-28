@@ -34,7 +34,7 @@ Ways to manage consent:
 
 There is **no MCP tool** for consent — use the console or `sf telemetry`.
 
-When maintainers add a **new category** of data (a new event name), the console prompt version bumps and undecided installs are asked again. Adding a field to an existing event does **not** re-prompt.
+When maintainers add a **new category** of data (a new event name), the console prompt version bumps and undecided installs are asked again. Adding a field to an existing event does **not** re-prompt. A choice made in Settings or with `sf telemetry` counts as answering the prompt, and only console answers are re-asked when the prompt version is bumped.
 
 ## Locks (environment)
 

@@ -1,8 +1,16 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TELEMETRY_PROMPT_VERSION } from "../telemetry/telemetryApi";
 import type { TelemetryHostState } from "../telemetry/telemetryPanelModel";
-import { SettingsPrivacyTelemetryPanelView } from "./SettingsPrivacyTelemetryPanel";
+import {
+  SettingsPrivacyTelemetryPanel,
+  SettingsPrivacyTelemetryPanelView,
+} from "./SettingsPrivacyTelemetryPanel";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const registry = [
   {
@@ -135,5 +143,62 @@ describe("SettingsPrivacyTelemetryPanelView", () => {
     });
     expect(html).toContain("22222222-2222-4222-8222-222222222222");
     expect(html).toContain("disk full");
+  });
+});
+
+describe("SettingsPrivacyTelemetryPanel toggle", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("includes promptedVersion in the toggle PUT body", async () => {
+    const putBodies: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/telemetry" && init?.method === "PUT") {
+          putBodies.push(String(init.body));
+          return Response.json({
+            ...base,
+            enabled: true,
+            decidedAt: "2026-01-02T00:00:00.000Z",
+            promptedVersion: TELEMETRY_PROMPT_VERSION,
+          });
+        }
+        if (url === "/api/telemetry") {
+          return Response.json(base);
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(SettingsPrivacyTelemetryPanel));
+    });
+    await vi.waitFor(() => {
+      expect(host!.querySelector('[data-testid="telemetry-toggle"]')).not.toBeNull();
+    });
+
+    const toggle = host.querySelector('[data-testid="telemetry-toggle"]') as HTMLButtonElement;
+    await act(async () => {
+      toggle.click();
+    });
+
+    expect(putBodies).toHaveLength(1);
+    expect(JSON.parse(putBodies[0]!)).toEqual({
+      enabled: true,
+      promptedVersion: TELEMETRY_PROMPT_VERSION,
+    });
   });
 });

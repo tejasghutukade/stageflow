@@ -3,6 +3,7 @@ import {
   getTelemetryConsent,
   putTelemetryConsent,
   resetTelemetryInstallId,
+  TELEMETRY_PROMPT_VERSION,
   TelemetryApiError,
 } from "../telemetry/telemetryApi";
 import {
@@ -321,7 +322,10 @@ export function SettingsPrivacyTelemetryPanel() {
     setToggleBusy(true);
     setToggleError(null);
     try {
-      await putTelemetryConsent({ enabled: nextEnabled });
+      await putTelemetryConsent({
+        enabled: nextEnabled,
+        promptedVersion: TELEMETRY_PROMPT_VERSION,
+      });
       setState(await getTelemetryConsent());
     } catch (err) {
       const message =

@@ -29,6 +29,32 @@ describe("shouldShowTelemetryPrompt", () => {
       expected: true,
     },
     {
+      label: "decided outside the prompt hides",
+      input: {
+        loading: false,
+        error: false,
+        state: {
+          ...base,
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          promptedVersion: null,
+        },
+      },
+      expected: false,
+    },
+    {
+      label: "promptedVersion 0 re-shows",
+      input: {
+        loading: false,
+        error: false,
+        state: {
+          ...base,
+          decidedAt: "2026-01-01T00:00:00.000Z",
+          promptedVersion: 0,
+        },
+      },
+      expected: true,
+    },
+    {
       label: "decided at current version hides",
       input: {
         loading: false,
