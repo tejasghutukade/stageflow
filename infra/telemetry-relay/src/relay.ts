@@ -14,7 +14,6 @@ export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_BATCH_EVENTS = 100;
 const MAX_CLOCK_SKEW_MS = 7 * 24 * 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SINK_FLAGS = new Set(["$ip", "$process_person_profile"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -43,10 +42,6 @@ function sanitizeEvent(raw: unknown, allowlist: RelayAllowlist, now: number): Re
   if (typeof raw.distinct_id !== "string" || !UUID.test(raw.distinct_id)) return null;
   const incoming = raw.properties === undefined ? {} : raw.properties;
   if (!isRecord(incoming)) return null;
-  const known = new Set(spec.properties.map((property) => property.name));
-  for (const key of Object.keys(incoming)) {
-    if (!known.has(key) && !SINK_FLAGS.has(key)) return null;
-  }
   const properties: RelayEvent["properties"] = {};
   for (const property of spec.properties) {
     if (!Object.prototype.hasOwnProperty.call(incoming, property.name)) {
@@ -67,7 +62,11 @@ function sanitizeEvent(raw: unknown, allowlist: RelayAllowlist, now: number): Re
   };
 }
 
-/** Keeps only registry events; drops anything else. Returns null when the body is not a batch. */
+/**
+ * Keeps only registry events and, within them, only registry properties; anything else is dropped.
+ * Unknown properties are stripped rather than failing the event, so a client released before the
+ * relay is redeployed still counts. Returns null when the body is not a batch.
+ */
 export function sanitizeBatch(body: unknown, allowlist: RelayAllowlist, now: number): RelayEvent[] | null {
   if (!isRecord(body) || !Array.isArray(body.batch) || body.batch.length > MAX_BATCH_EVENTS) return null;
   const events: RelayEvent[] = [];

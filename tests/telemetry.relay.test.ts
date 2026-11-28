@@ -59,12 +59,11 @@ describe("telemetry relay sanitizer", () => {
     ]);
   });
 
-  it("drops unlisted events, unlisted properties, free-form strings and bad install ids", () => {
+  it("drops unlisted events, free-form strings and bad install ids", () => {
     const batch = sanitizeBatch(
       {
         batch: [
           event("page_view", {}),
-          event("feature_used", { feature: "browser", path: "/Users/me/secret" }),
           event("feature_used", { feature: "sk-live-free-form" }),
           event("feature_used", { feature: "mcp" }, { distinct_id: "me@example.com" }),
           event("host_started", { ...hostStartedProperties(), node_major: -1 }),
@@ -76,6 +75,16 @@ describe("telemetry relay sanitizer", () => {
     );
     expect(batch?.map((entry) => entry.event)).toEqual(["heartbeat"]);
     expect(JSON.stringify(batch)).not.toMatch(/secret|sk-live|example\.com/);
+  });
+
+  it("strips properties the registry does not list instead of dropping the event", () => {
+    const batch = sanitizeBatch(
+      { batch: [event("feature_used", { feature: "browser", path: "/Users/me/secret", added_later: 3 })] },
+      allowlist,
+      NOW,
+    );
+    expect(batch).toHaveLength(1);
+    expect(batch?.[0]?.properties).toEqual({ feature: "browser", $ip: null, $process_person_profile: false });
   });
 
   it("replaces a timestamp far from now", () => {
