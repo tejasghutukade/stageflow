@@ -224,7 +224,7 @@ Rules every change must keep:
 - **Consent at enqueue and flush.** `createTelemetryEmitter` checks `isEnabled` before queueing and again before `sink.send`; turning off clears the queue immediately.
 - **Env snapshot for locks.** Consent reads `readTelemetryEnvSnapshot()` only — values captured in `installEnvSnapshot.ts` before startup overwrites `DO_NOT_TRACK`, never live `process.env` for lock keys.
 - **No MCP tool for consent.** Operators use the console or `sf telemetry`; do not register an MCP consent tool.
-- **Hermetic tests.** `tests/setup/telemetryNetworkGuard.ts` blocks real PostHog hosts; tests inject `FakeSink` or local HTTP fixtures. No test reaches the public telemetry network.
+- **Hermetic tests.** `tests/setup/telemetryNetworkGuard.ts` blocks real PostHog hosts; tests inject `createFakeTelemetrySink()` (`src/telemetry/fakeSink.ts`) or local HTTP fixtures. No test reaches the public telemetry network.
 
 ## Compound Engineering contributor skills
 
