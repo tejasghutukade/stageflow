@@ -19,6 +19,7 @@ function resolvedEndpoint(env: NodeJS.ProcessEnv): string {
 }
 
 function resolvedApiKey(env: NodeJS.ProcessEnv): string | undefined {
+  if (!env[STAGEFLOW_TELEMETRY_ENDPOINT_ENV]?.trim()) return undefined;
   const key = env[STAGEFLOW_TELEMETRY_KEY_ENV]?.trim();
   return key || undefined;
 }

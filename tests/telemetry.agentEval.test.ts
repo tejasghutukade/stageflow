@@ -410,6 +410,16 @@ function fakeRunner(options: { costPerCase?: number; delayMs?: number; failAfter
   return runner;
 }
 
+function failingProgress(store: RunStore, error: Error): RunStore {
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (prop === "updateEvalRunProgress") return () => Promise.reject(error);
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 function makeManager(world: StageWorld, engine: EvalEngine, runner: StageCaseRunner, extra: Partial<EvalRunManagerDeps> = {}) {
   return new EvalRunManager({
     store: world.store,
@@ -527,6 +537,45 @@ describe("eval_run_finished", () => {
       { name: "eval_run_finished", properties: { status: "failed" } },
     ]);
     assertNoPlanted(world.telemetry.sink, world.telemetry.emitter);
+  });
+
+  it("finishFailed carries a coarse error code and omits any other code", async () => {
+    const coarseDetail = "PLANTED_FINISH_FAILED_COARSE_q7m2";
+    const otherDetail = "PLANTED_FINISH_FAILED_OTHER_q7m2";
+
+    const coarseWorld = await stageWorld();
+    coarseWorld.telemetry.enable();
+    await writeStageEval(coarseWorld.root, stageEvalYaml());
+    const coarseError = Object.assign(new Error(coarseDetail), { code: "EVAL_ENGINE_ERROR" });
+    const coarse = makeManager(coarseWorld, new FakeEngine(), fakeRunner(), {
+      store: failingProgress(coarseWorld.store, coarseError),
+    });
+    const coarseStarted = await coarse.start({ projectRoot: coarseWorld.root, evalPath: EVAL_REL, startedVia: "cli" });
+    const coarseRun = await coarse.awaitFinished(coarseStarted.evalRunId, 10_000);
+    expect(coarseRun.run.status).toBe("failed");
+    await coarseWorld.telemetry.emitter.flush();
+
+    const otherWorld = await stageWorld();
+    otherWorld.telemetry.enable();
+    await writeStageEval(otherWorld.root, stageEvalYaml());
+    const otherError = Object.assign(new Error(otherDetail), { code: "not_a_public_code" });
+    const other = makeManager(otherWorld, new FakeEngine(), fakeRunner(), {
+      store: failingProgress(otherWorld.store, otherError),
+    });
+    const otherStarted = await other.start({ projectRoot: otherWorld.root, evalPath: EVAL_REL, startedVia: "cli" });
+    const otherRun = await other.awaitFinished(otherStarted.evalRunId, 10_000);
+    expect(otherRun.run.status).toBe("failed");
+    await otherWorld.telemetry.emitter.flush();
+
+    expect(coarseWorld.telemetry.sink.events).toEqual([
+      { name: "eval_run_finished", properties: { status: "failed", error_code: "EVAL_ENGINE_ERROR" } },
+    ]);
+    expect(otherWorld.telemetry.sink.events).toEqual([
+      { name: "eval_run_finished", properties: { status: "failed" } },
+    ]);
+    expect(JSON.stringify(coarseWorld.telemetry.sink.events)).not.toContain(coarseDetail);
+    expect(JSON.stringify(otherWorld.telemetry.sink.events)).not.toContain(otherDetail);
+    expect(JSON.stringify(otherWorld.telemetry.sink.events)).not.toContain("not_a_public_code");
   });
 
   it("emits nothing while consent is off", async () => {

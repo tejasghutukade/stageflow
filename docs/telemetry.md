@@ -9,11 +9,11 @@ Stageflow can send **anonymous product telemetry** — coarse usage counts, not 
 
 Only the **Host** process (`sf ui`, `sf mcp`, or a long-running Host you start another way) can emit telemetry events. The operator console and CLI **read and write consent** through the Host API or a local consent file; they do not send events. **`sf run` without a running Host sends nothing.**
 
-Delivery uses an in-memory queue on the Host: batches flush every 60 seconds, when 20 events are queued, or on Host shutdown. Each send is a single HTTP attempt with a 3-second timeout and at most 100 events; a larger queue goes out as successive batches, and the queue keeps at most 1000 events, dropping the oldest. Failures are dropped — nothing is buffered on disk and there is no retry. Consent is checked when an event is enqueued and again before each batch is sent. Turning telemetry off clears the queue immediately, and events queued under an earlier consent decision are dropped.
+Delivery uses an in-memory queue on the Host: batches flush every 60 seconds, when 20 events are queued, or on Host shutdown after active stages have drained. Each send is a single HTTP attempt with a 3-second timeout and at most 100 events; a larger queue goes out as successive batches, and the queue keeps at most 1000 events, dropping the oldest. Failures are dropped — nothing is buffered on disk and there is no retry. The shutdown flush is bounded by that same 3-second timeout and does not change the Host's exit code. Consent is checked when an event is enqueued and again before each batch is sent. Turning telemetry off clears the queue immediately, and events queued under an earlier consent decision are dropped.
 
 The default destination is Stageflow's telemetry relay at `https://telemetry.stage-flow.dev/batch`, a small Cloudflare Worker whose source is in the repository under `infra/telemetry-relay/`. The relay drops any event or property that is not in the registry below, sets the client IP to discard, disables person profiles, adds the maintainers' PostHog project key from its own secret, and forwards to PostHog Cloud (EU). No PostHog key ships with Stageflow. The relay rate-limits by connecting IP address and does not store or log it, and PostHog sees the relay's address, not yours.
 
-To send somewhere else, set `STAGEFLOW_TELEMETRY_ENDPOINT` to your own relay or to a PostHog batch URL, and `STAGEFLOW_TELEMETRY_KEY` when that endpoint needs a project key.
+To send somewhere else, set `STAGEFLOW_TELEMETRY_ENDPOINT` to your own relay or to a PostHog batch URL. `STAGEFLOW_TELEMETRY_KEY` is included only together with that custom endpoint, when the endpoint needs a project key. A key on its own is not sent to the Stageflow relay.
 
 ## Consent and Install ID
 
@@ -66,7 +66,7 @@ Third-party telemetry (OpenUI, promptfoo, and similar) stays blocked separately;
 
 ## Self-hosted endpoint
 
-Set `STAGEFLOW_TELEMETRY_ENDPOINT` to the batch capture URL of your own collector (PostHog-compatible JSON shape). Set `STAGEFLOW_TELEMETRY_KEY` to the project API key. Telemetry still requires opt-in consent unless `STAGEFLOW_TELEMETRY=1` forces it on.
+Set `STAGEFLOW_TELEMETRY_ENDPOINT` to the batch capture URL of your own collector (PostHog-compatible JSON shape). Set `STAGEFLOW_TELEMETRY_KEY` to the project API key when that endpoint needs one. The key is sent only together with the custom endpoint; the Stageflow relay ignores a client key and adds its own. Telemetry still requires opt-in consent unless `STAGEFLOW_TELEMETRY=1` forces it on.
 
 ## Events {#events}
 

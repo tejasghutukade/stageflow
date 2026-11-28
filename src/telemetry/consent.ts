@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -152,6 +152,30 @@ export function createTelemetryConsent(options: {
 }): TelemetryConsentService {
   const file = path.join(options.homeDir, FILE_NAME);
   const policy = lockPolicy(options.snapshot);
+  let cache: { key: string; record: StoredConsent } | undefined;
+
+  function fileKey(): string | undefined {
+    try {
+      const st = statSync(file);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return undefined;
+      throw new TelemetryConsentError(
+        "TELEMETRY_STORAGE_FAILED",
+        "Telemetry consent file is unreadable",
+      );
+    }
+  }
+
+  function remember(record: StoredConsent): void {
+    try {
+      const st = statSync(file);
+      cache = { key: `${st.mtimeMs}:${st.size}`, record };
+    } catch {
+      cache = undefined;
+    }
+  }
 
   function writeRecord(record: StoredConsent): void {
     try {
@@ -162,16 +186,20 @@ export function createTelemetryConsent(options: {
         installId: record.installId,
       }, null, 2)}\n`);
     } catch (error) {
+      cache = undefined;
       if (error instanceof TelemetryConsentError) throw error;
       throw new TelemetryConsentError(
         "TELEMETRY_STORAGE_FAILED",
         "Telemetry consent file could not be written",
       );
     }
+    remember(record);
   }
 
   function readRecord(): StoredConsent {
-    if (!existsSync(file)) {
+    const key = fileKey();
+    if (key !== undefined && cache?.key === key) return cache.record;
+    if (key === undefined) {
       const created = freshRecord();
       writeRecord(created);
       return created;
@@ -191,12 +219,14 @@ export function createTelemetryConsent(options: {
         "Telemetry consent file is invalid",
       );
     }
-    return {
+    const record = {
       enabled: parsed.enabled,
       decidedAt: parsed.decidedAt,
       promptedVersion: parsed.promptedVersion,
       installId: parsed.installId,
     };
+    cache = { key, record };
+    return record;
   }
 
   function toState(record: StoredConsent): TelemetryConsentState {
@@ -236,7 +266,9 @@ export function createTelemetryConsent(options: {
       return toState(next);
     },
     isTelemetryEnabled() {
-      return effectiveEnabled(readRecord().enabled, policy);
+      if (policy.locked !== null) return false;
+      if (policy.forceEnabled) return true;
+      return readRecord().enabled;
     },
   };
 }

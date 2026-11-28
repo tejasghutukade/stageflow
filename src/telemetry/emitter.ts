@@ -351,6 +351,25 @@ export function uninstallHostTelemetry(emitter: TelemetryEmitter): void {
   if (installed === emitter) installed = undefined;
 }
 
+/** Flush, then uninstall. Never waits longer than `TELEMETRY_SHUTDOWN_TIMEOUT_MS`. */
+export function shutdownHostTelemetry(emitter: TelemetryEmitter): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bounded = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, TELEMETRY_SHUTDOWN_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  const finished = Promise.resolve()
+    .then(() => emitter.shutdown())
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+  return Promise.race([finished, bounded]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    uninstallHostTelemetry(emitter);
+  });
+}
+
 export function getHostTelemetry(): TelemetryEmitter {
   return installed ?? disabledEmitter;
 }

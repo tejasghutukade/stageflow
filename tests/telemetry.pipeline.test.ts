@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -138,6 +138,24 @@ describe("telemetry registry", () => {
     expect(durationBucket(3_600_000)).toBe("gte_1h");
     expect(stageCountBucket(1)).toBe("1");
     expect(stageCountBucket(6)).toBe("6_20");
+    expect(stageCountBucket(21)).toBe("gte_21");
+
+    expect(durationBucket(0)).toBe("lt_1s");
+    expect(durationBucket(999)).toBe("lt_1s");
+    expect(durationBucket(1000)).toBe("1s_10s");
+    expect(durationBucket(9999)).toBe("1s_10s");
+    expect(durationBucket(10000)).toBe("10s_1m");
+    expect(durationBucket(59999)).toBe("10s_1m");
+    expect(durationBucket(60000)).toBe("1m_10m");
+    expect(durationBucket(599999)).toBe("1m_10m");
+    expect(durationBucket(600000)).toBe("10m_1h");
+    expect(durationBucket(3599999)).toBe("10m_1h");
+    expect(durationBucket(3600000)).toBe("gte_1h");
+    expect(stageCountBucket(1)).toBe("1");
+    expect(stageCountBucket(2)).toBe("2_5");
+    expect(stageCountBucket(5)).toBe("2_5");
+    expect(stageCountBucket(6)).toBe("6_20");
+    expect(stageCountBucket(20)).toBe("6_20");
     expect(stageCountBucket(21)).toBe("gte_21");
     expect(providerKind("openai")).toBe("openai");
     expect(providerKind("secret-provider")).toBe("other");
@@ -301,6 +319,39 @@ describe("telemetry emit pipeline", () => {
     setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
     await startHost();
     expect(() => getHostTelemetry().emit("feature_used", { feature: "not-a-feature" } as never)).toThrow(/unlisted_event|invalid_value/);
+  });
+
+  it("stays silent and keeps serving when telemetry.json is invalid or unreadable", async () => {
+    const sink = createFakeTelemetrySink();
+    const host = await startHost(sink);
+    const enabled = await host.call("PUT", "/api/telemetry", { enabled: true });
+    expect(enabled.status).toBe(200);
+    const file = path.join(host.home, "telemetry.json");
+
+    await writeFile(file, "{not json");
+    getHostTelemetry().emit("feature_used", { feature: "browser" });
+    await getHostTelemetry().flush();
+    expect(sink.events).toEqual([]);
+    const invalid = await host.call("GET", "/api/telemetry");
+    expect(invalid.status).toBe(500);
+    expect(invalid.body).toMatchObject({ code: "TELEMETRY_STORAGE_FAILED" });
+    const invalidPut = await host.call("PUT", "/api/telemetry", { enabled: false });
+    expect(invalidPut.status).toBe(500);
+    expect(invalidPut.body).toMatchObject({ code: "TELEMETRY_STORAGE_FAILED" });
+    expect((await fetch(`${host.base}/livez`)).status).toBe(200);
+
+    await rm(file, { force: true });
+    await mkdir(file);
+    getHostTelemetry().emit("feature_used", { feature: "mcp" });
+    await getHostTelemetry().flush();
+    expect(sink.events).toEqual([]);
+    const unreadable = await host.call("GET", "/api/telemetry");
+    expect(unreadable.status).toBe(500);
+    expect(unreadable.body).toMatchObject({ code: "TELEMETRY_STORAGE_FAILED" });
+    const unreadablePut = await host.call("PUT", "/api/telemetry", { enabled: true });
+    expect(unreadablePut.status).toBe(500);
+    expect(unreadablePut.body).toMatchObject({ code: "TELEMETRY_STORAGE_FAILED" });
+    expect((await fetch(`${host.base}/livez`)).status).toBe(200);
   });
 });
 

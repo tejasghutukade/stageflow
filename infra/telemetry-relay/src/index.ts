@@ -7,10 +7,19 @@ export interface Env {
   POSTHOG_PROJECT_KEY?: string;
   POSTHOG_BATCH_URL?: string;
   RATE_LIMITER?: RateLimiter;
+  UPSTREAM_TIMEOUT_MS?: string;
 }
 
 const DEFAULT_POSTHOG_BATCH_URL = "https://eu.i.posthog.com/batch/";
-const UPSTREAM_TIMEOUT_MS = 5_000;
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 5_000;
+
+function upstreamTimeoutMs(env: Env): number {
+  const raw = env.UPSTREAM_TIMEOUT_MS?.trim();
+  if (raw === undefined || raw === "") return DEFAULT_UPSTREAM_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_UPSTREAM_TIMEOUT_MS;
+  return parsed;
+}
 
 function empty(status: number): Response {
   return new Response(null, { status });
@@ -47,7 +56,7 @@ export default {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ api_key: env.POSTHOG_PROJECT_KEY, batch }),
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(upstreamTimeoutMs(env)),
       });
       return empty(upstream.ok ? 204 : 502);
     } catch {

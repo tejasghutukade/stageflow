@@ -101,7 +101,7 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
-import { createTelemetryConsent } from "../telemetry/consent.js";
+import { createTelemetryConsent, telemetryForcedOn } from "../telemetry/consent.js";
 import {
   createTelemetryEmitter,
   installHostTelemetry,
@@ -379,10 +379,12 @@ export async function bootstrapStageflowHost(
   }
 
   const telemetryLog = rootLogger.child({ component: "telemetry" });
+  const telemetrySnapshot = readTelemetryEnvSnapshot();
   const telemetryConsent = createTelemetryConsent({
     homeDir: ctx.globalHome,
-    snapshot: readTelemetryEnvSnapshot(),
+    snapshot: telemetrySnapshot,
   });
+  const telemetryForced = telemetryForcedOn(telemetrySnapshot);
   const telemetry = createTelemetryEmitter({
     sink:
       options.telemetrySink ??
@@ -391,10 +393,12 @@ export async function bootstrapStageflowHost(
         env,
       }),
     consentState: () => {
+      if (telemetryForced) return { enabled: true, decision: null };
+      if (!telemetryConsent.isTelemetryEnabled()) return { enabled: false, decision: null };
       const state = telemetryConsent.getState();
       return {
         enabled: state.enabled,
-        decision: state.forcedOn || state.decidedAt === null ? null : state.decidedAt,
+        decision: state.decidedAt,
       };
     },
     log: {

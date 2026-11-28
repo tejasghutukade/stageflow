@@ -1,10 +1,10 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runTelemetryCommand } from "../src/cli/telemetryCommand.js";
 import { globalStageflowHome, resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
-import { createTelemetryConsent } from "../src/telemetry/consent.js";
+import { createTelemetryConsent, TelemetryConsentError } from "../src/telemetry/consent.js";
 import {
   readTelemetryEnvSnapshot,
   resetTelemetryEnvSnapshotForTests,
@@ -174,6 +174,77 @@ describe("sf telemetry", () => {
         snapshot: readTelemetryEnvSnapshot(),
       }).isTelemetryEnabled(),
     ).toBe(true);
+  });
+
+  it("picks up a telemetry.json write from the CLI on the next read", async () => {
+    const home = await freshHome();
+    const consent = createTelemetryConsent({
+      homeDir: home,
+      snapshot: readTelemetryEnvSnapshot(),
+    });
+    const first = consent.getState();
+    expect(first.enabled).toBe(false);
+    expect(consent.getState().installId).toBe(first.installId);
+    expect(runTelemetryCommand(["on"])).toBe(0);
+    expect(consent.isTelemetryEnabled()).toBe(true);
+    expect(consent.getState()).toMatchObject({
+      enabled: true,
+      storedEnabled: true,
+      installId: first.installId,
+    });
+  });
+
+  it("answers a lock or forced-on policy without reading a broken consent file", async () => {
+    const home = await freshHome();
+    const file = path.join(home, "telemetry.json");
+    await writeFile(file, "not-json");
+    setTelemetryEnvSnapshotForTests({ doNotTrack: "1" });
+    const locked = createTelemetryConsent({
+      homeDir: home,
+      snapshot: readTelemetryEnvSnapshot(),
+    });
+    expect(locked.isTelemetryEnabled()).toBe(false);
+    expect(() => locked.getState()).toThrow(TelemetryConsentError);
+    expect(() => locked.getState()).toThrow(/unreadable/);
+
+    setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
+    const forced = createTelemetryConsent({
+      homeDir: home,
+      snapshot: readTelemetryEnvSnapshot(),
+    });
+    expect(forced.isTelemetryEnabled()).toBe(true);
+  });
+
+  it("status exits 1 when telemetry.json is invalid or unreadable", async () => {
+    const home = await freshHome();
+    const file = path.join(home, "telemetry.json");
+    await writeFile(file, "{");
+    const err: string[] = [];
+    expect(
+      runTelemetryCommand(["status"], {
+        io: { log: () => undefined, error: (line) => err.push(line) },
+      }),
+    ).toBe(1);
+    expect(err.join("\n")).toMatch(/Telemetry consent file is unreadable/);
+
+    err.length = 0;
+    await writeFile(file, "{}\n");
+    expect(
+      runTelemetryCommand(["status"], {
+        io: { log: () => undefined, error: (line) => err.push(line) },
+      }),
+    ).toBe(1);
+    expect(err.join("\n")).toMatch(/Telemetry consent file is invalid/);
+
+    err.length = 0;
+    await rm(file);
+    await mkdir(file);
+    expect(
+      runTelemetryCommand(["status"], {
+        io: { log: () => undefined, error: (line) => err.push(line) },
+      }),
+    ).toBe(1);
+    expect(err.join("\n")).toMatch(/Telemetry consent file is unreadable/);
   });
 
   it("missing or unknown subcommand exits non-zero with usage", () => {

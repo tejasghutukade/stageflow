@@ -156,4 +156,16 @@ describe("telemetry relay worker", () => {
     });
     expect(response.status).toBe(502);
   });
+
+  it("returns 502 when PostHog hangs past the upstream timeout", async () => {
+    const fixture = await upstream();
+    fixture.setHang(true);
+    const response = await relay.fetch(post({ batch: [event("heartbeat", {})] }), {
+      POSTHOG_PROJECT_KEY: "phc_relay_secret",
+      POSTHOG_BATCH_URL: fixture.url,
+      UPSTREAM_TIMEOUT_MS: "30",
+    });
+    expect(response.status).toBe(502);
+    expect(fixture.bodies).toEqual([]);
+  });
 });

@@ -23,6 +23,7 @@ import {
   STAGEFLOW_CLIENT_HEADER,
   telemetryOriginFromClientHeader,
 } from "../telemetry/client.js";
+import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
 import { handleProjectMcpRoutes } from "./projectMcpRoutes.js";
@@ -233,6 +234,7 @@ import { handleArtifactRoutes } from "./artifactRoutes.js";
 import { EmailTriggers } from "../email/triggers.js";
 import {
   bootstrapStageflowHost,
+  type StageflowHostBootstrap,
   type StageflowHostOptions,
 } from "./bootstrap.js";
 import {
@@ -3982,16 +3984,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
   });
 }
 
-export async function startUiServer(
+async function launchUiServer(
+  boot: StageflowHostBootstrap,
   options: UiServerOptions,
+  host: string,
+  port: number,
+  uiDistDir: string,
 ): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
-  const host = options.host ?? "127.0.0.1";
-  const port = options.port ?? DEFAULT_PORT;
-  const uiDistDir = options.uiDistDir ?? defaultUiDistDir();
-  const boot = await bootstrapStageflowHost({
-    ...(options as StageflowHostOptions),
-    listen: { host, port },
-  });
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
   const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
@@ -4060,23 +4059,45 @@ export async function startUiServer(
     boot.sandboxAdvertised.cardsReachable = htmlCardsReachable(sandbox.origins, resolveHostInfo().publicUrl, resolveHostInfo().publicChatUrl);
   }
   attachSandboxShutdown(envelope.server, sandbox);
-  const closeServer = envelope.server.close.bind(envelope.server);
-  envelope.server.close = ((callback?: (error?: Error) => void) => closeServer(error => {
-    void Promise.all([
-      boot.email?.stop() ?? Promise.resolve(),
-      sandbox.close(),
-      boot.telemetry.shutdown(),
-    ]).then(() => callback?.(error), () => callback?.(error ?? new Error("Host shutdown failed")));
-  })) as typeof envelope.server.close;
   shutdown = installShutdownController({
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
+    afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
   });
+  const closeServer = envelope.server.close.bind(envelope.server);
+  envelope.server.close = ((callback?: (error?: Error) => void) => closeServer(error => {
+    const tasks: Array<Promise<unknown>> = [
+      boot.email?.stop() ?? Promise.resolve(),
+      sandbox.close(),
+    ];
+    if (!shutdown?.isDraining()) tasks.push(shutdownHostTelemetry(boot.telemetry));
+    void Promise.all(tasks).then(() => callback?.(error), () => callback?.(error ?? new Error("Host shutdown failed")));
+  })) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
+    if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };
+}
+
+export async function startUiServer(
+  options: UiServerOptions,
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
+  const host = options.host ?? "127.0.0.1";
+  const port = options.port ?? DEFAULT_PORT;
+  const uiDistDir = options.uiDistDir ?? defaultUiDistDir();
+  const boot = await bootstrapStageflowHost({
+    ...(options as StageflowHostOptions),
+    listen: { host, port },
+  });
+  try {
+    return await launchUiServer(boot, options, host, port, uiDistDir);
+  } catch (error) {
+    boot.telemetry.dispose();
+    uninstallHostTelemetry(boot.telemetry);
+    throw error;
+  }
 }
 
 export { DEFAULT_PORT };

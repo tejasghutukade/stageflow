@@ -186,6 +186,25 @@ describe("posthog telemetry sink", () => {
     expect(got.body).toMatchObject({ enabled: false });
   });
 
+  it("omits api_key when STAGEFLOW_TELEMETRY_KEY is set without a custom endpoint", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response("{}", { status: 200 });
+    });
+    try {
+      delete process.env[STAGEFLOW_TELEMETRY_ENDPOINT_ENV];
+      process.env[STAGEFLOW_TELEMETRY_KEY_ENV] = "phc_key_without_endpoint";
+      const sink = createPostHogTelemetrySink({ getInstallId: () => "install-1" });
+      await sink.send([{ name: "heartbeat", properties: {} }], new AbortController().signal);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).not.toHaveProperty("api_key");
+      expect(Array.isArray(bodies[0]?.batch)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends no api key when none is configured, so no key ships with Stageflow", async () => {
     delete process.env[STAGEFLOW_TELEMETRY_KEY_ENV];
     const fixture = await startPosthogBatchFixture();
