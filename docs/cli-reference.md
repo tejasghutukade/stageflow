@@ -1083,6 +1083,18 @@ For agent evals, `sf eval show` first prints `Agent <id> r<revision> (<model>)` 
 
 Exit `0` whether or not the engine is installed. `sf eval engine install` exits `0` on success (`Installed promptfoo 0.124.0`, or "already installed") and `1` with `EVAL_NODE_TOO_OLD` or an install error.
 
+## `sf telemetry`
+
+Read or change anonymous product telemetry consent in `$STAGEFLOW_HOME` (off by default). Uses the same consent file as Settings → Privacy & telemetry; does not require a running Host and does not send network traffic. There is no MCP tool for consent — use this command or the console.
+
+```bash
+sf telemetry status [--json]
+sf telemetry on [--json]
+sf telemetry off [--json]
+```
+
+`status` prints enabled state, stored preference, lock reason (with the env variable that caused it: `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY=0`, or `CI=true`) and Install ID. `on` and `off` persist the choice unless locked. Locked `on` / `off` exit `1` with `Telemetry consent is locked (<cause>)`. `--json` on `status`, `on`, and `off` prints one JSON object of the consent state.
+
 ## `sf doctor`
 
 ```bash
