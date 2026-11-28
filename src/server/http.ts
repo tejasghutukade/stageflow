@@ -330,6 +330,8 @@ export type UiServerOptions = {
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
+  /** Delivery target for product telemetry. Tests pass a fake. */
+  telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
 };
 
 function textPlain(res: ServerResponse, status: number, body: string): void {
@@ -4053,6 +4055,7 @@ export async function startUiServer(
     void Promise.all([
       boot.email?.stop() ?? Promise.resolve(),
       sandbox.close(),
+      boot.telemetry.shutdown(),
     ]).then(() => callback?.(error), () => callback?.(error ?? new Error("Host shutdown failed")));
   })) as typeof envelope.server.close;
   shutdown = installShutdownController({

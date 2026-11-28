@@ -45,6 +45,8 @@ export type McpServerOptions = {
   browser?: StageBrowserSupport;
   /** Test seam: the one-archive-at-a-time slot. Omit it in production. */
   archiveSlot?: import("./archiveRoutes.js").ArchiveSlot;
+  /** Delivery target for product telemetry. Tests pass a fake. */
+  telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
 };
 
 export async function startMcpServer(
@@ -102,6 +104,12 @@ export async function startMcpServer(
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
   });
+  const closeServer = envelope.server.close.bind(envelope.server);
+  envelope.server.close = ((callback?: (error?: Error) => void) => {
+    closeServer((error) => {
+      void boot.telemetry.shutdown().finally(() => callback?.(error));
+    });
+  }) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
     if ("dispose" in routes) void routes.dispose();

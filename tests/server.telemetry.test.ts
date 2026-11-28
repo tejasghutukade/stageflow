@@ -10,6 +10,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { startUiServer } from "../src/server/http.js";
 import { createTelemetryConsent } from "../src/telemetry/consent.js";
+import { telemetryRegistryListing } from "../src/telemetry/registry.js";
 import {
   readTelemetryEnvSnapshot,
   resetTelemetryEnvSnapshotForTests,
@@ -20,6 +21,17 @@ import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 
 const DRIVE = "d".repeat(32);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function consentOf(body: Record<string, unknown>): Record<string, unknown> {
+  return {
+    enabled: body.enabled,
+    storedEnabled: body.storedEnabled,
+    locked: body.locked,
+    installId: body.installId,
+    promptedVersion: body.promptedVersion,
+    decidedAt: body.decidedAt,
+  };
+}
 
 const ORIGINAL_HOME = process.env.STAGEFLOW_HOME;
 const ORIGINAL_DNT = process.env.DO_NOT_TRACK;
@@ -97,7 +109,7 @@ describe("telemetry consent HTTP API", () => {
     const first = await call("GET", "/api/telemetry");
     const second = await call("GET", "/api/telemetry");
     expect(first.status).toBe(200);
-    expect(first.body).toEqual({
+    expect(consentOf(first.body)).toEqual({
       enabled: false,
       storedEnabled: false,
       locked: null,
@@ -105,6 +117,8 @@ describe("telemetry consent HTTP API", () => {
       promptedVersion: null,
       decidedAt: null,
     });
+    expect(first.body.recent).toEqual([]);
+    expect(first.body.registry).toEqual(telemetryRegistryListing());
     expect(second.body).toEqual(first.body);
     expect(statSync(path.join(home, "telemetry.json")).mode & 0o777).toBe(0o600);
     const otherHome = await mkdtemp(path.join(tmpdir(), "sf-telemetry-other-"));
@@ -136,7 +150,7 @@ describe("telemetry consent HTTP API", () => {
     await stop(first.server);
     const second = await startHost(first.home);
     const stillOn = await second.call("GET", "/api/telemetry");
-    expect(stillOn.body).toEqual(enabled.body);
+    expect(consentOf(stillOn.body)).toEqual(enabled.body);
 
     const disabled = await second.call("PUT", "/api/telemetry", { enabled: false });
     expect(disabled.body).toMatchObject({
@@ -268,7 +282,7 @@ describe("telemetry consent HTTP API", () => {
     expect(put.status).toBe(409);
     expect(put.body).toMatchObject({ code: "TELEMETRY_LOCKED" });
     const after = await call("GET", "/api/telemetry");
-    expect(after.body).toEqual(locked.body);
+    expect(consentOf(after.body)).toEqual(locked.body);
   });
 
   it("rejects an invalid consent body and keeps an omitted prompt version", async () => {

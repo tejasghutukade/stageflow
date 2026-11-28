@@ -99,6 +99,16 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
+import { createTelemetryConsent } from "../telemetry/consent.js";
+import {
+  createTelemetryEmitter,
+  installHostTelemetry,
+  uninstallHostTelemetry,
+  type TelemetryEmitter,
+} from "../telemetry/emitter.js";
+import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
+import { hostStartedProperties } from "../telemetry/hostFacts.js";
+import { noopTelemetrySink, type TelemetrySink } from "../telemetry/sink.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -129,6 +139,8 @@ export type StageflowHostOptions = {
    * Omit for in-process bootstrap that does not listen.
    */
   listen?: { host: string; port: number };
+  /** Delivery target for product telemetry. Tests pass a fake. Defaults to a no-op. */
+  telemetrySink?: TelemetrySink;
 };
 
 export type StageflowHostBootstrap = {
@@ -194,6 +206,8 @@ export type StageflowHostBootstrap = {
    * /livez still answers; /readyz fails.
    */
   serveBlocked?: { code: string; reason: string };
+  /** Product telemetry for this Host. Later emitters call `getHostTelemetry()`. */
+  telemetry: TelemetryEmitter;
 };
 
 
@@ -360,7 +374,24 @@ export async function bootstrapStageflowHost(
     }
   }
 
+  const telemetryLog = rootLogger.child({ component: "telemetry" });
+  const telemetry = createTelemetryEmitter({
+    sink: options.telemetrySink ?? noopTelemetrySink,
+    isEnabled: () =>
+      createTelemetryConsent({
+        homeDir: ctx.globalHome,
+        snapshot: readTelemetryEnvSnapshot(),
+      }).isTelemetryEnabled(),
+    log: {
+      debug(event, msg) {
+        telemetryLog.debug(event, msg);
+      },
+    },
+  });
+  installHostTelemetry(telemetry);
+
   if (serveBlocked !== undefined) {
+    telemetry.emit("host_started", hostStartedProperties());
     const runChangeBus = options.runChangeBus ?? createRunChangeBus();
     const mcpStateless = resolveMcpStateless({
       mcpStateless: options.mcpStateless,
@@ -383,6 +414,7 @@ export async function bootstrapStageflowHost(
       stopEmailSource: () => {},
       storeFilesystem,
       serveBlocked,
+      telemetry,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -738,7 +770,7 @@ export async function bootstrapStageflowHost(
     process.env,
     a2aSecrets,
   );
-  return {
+  const started = {
     a2a,
     a2aManagement: new A2aManagement({
       host: a2a,
@@ -784,8 +816,13 @@ export async function bootstrapStageflowHost(
     sandboxAdvertised,
     operatorHostSlot,
     ...(boundPort !== undefined ? { boundPort } : {}),
+    telemetry,
   };
+  telemetry.emit("host_started", hostStartedProperties());
+  return started;
   } catch (err) {
+    telemetry.dispose();
+    uninstallHostTelemetry(telemetry);
     stopArtifactSearchRepair();
     stopGcInterval();
     stopScheduleSource();

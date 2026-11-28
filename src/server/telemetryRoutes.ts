@@ -6,6 +6,8 @@ import {
   type TelemetryConsentErrorCode,
 } from "../telemetry/consent.js";
 import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
+import { getHostTelemetry } from "../telemetry/emitter.js";
+import { telemetryRegistryListing } from "../telemetry/registry.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -85,12 +87,17 @@ export async function handleTelemetryRoutes(
 
   try {
     if (statePath && method === "GET") {
-      json(res, 200, consent().getState());
+      json(res, 200, {
+        ...consent().getState(),
+        recent: getHostTelemetry().recent(),
+        registry: telemetryRegistryListing(),
+      });
       return true;
     }
     if (statePath && method === "PUT") {
       const parsed = parsePut(await readBody(req));
       const state = consent().setEnabled(parsed.enabled, parsed.promptedVersion);
+      if (!state.enabled) getHostTelemetry().clearQueue();
       json(res, 200, state);
       return true;
     }
