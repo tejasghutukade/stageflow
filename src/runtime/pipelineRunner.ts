@@ -9,6 +9,7 @@ import {
 } from "../config/validateCatalog.js";
 import { loadTaskFromYaml } from "../config/loadTask.js";
 import type { RunDetail, RunOrigin, RunStore } from "../runstore/port.js";
+import type { TelemetryOrigin } from "../telemetry/registry.js";
 import {
   resolveAndValidateCheckout,
   resolveEffectiveGitIdentity,
@@ -208,6 +209,7 @@ async function preparePipeline(options: {
   skipGates?: boolean;
   callerId?: string | null;
   origin?: RunOrigin;
+  telemetryOrigin?: TelemetryOrigin;
   skills?: SkillsPayload;
 }): Promise<PreparedPipeline> {
   const loadResult = await loadPipelineValidated(options.pipeline, {
@@ -394,6 +396,9 @@ async function preparePipeline(options: {
         : {}),
       ...(callerId !== null ? { callerId } : {}),
       ...(options.origin !== undefined ? { origin: options.origin } : {}),
+      ...(options.telemetryOrigin !== undefined
+        ? { telemetryOrigin: options.telemetryOrigin }
+        : {}),
       runManifest,
       skipGates: options.skipGates,
     });
@@ -545,6 +550,7 @@ export async function startPipeline(options: {
   schedulingHalt?: { halted: boolean };
   callerId?: string | null;
   origin?: RunOrigin;
+  telemetryOrigin?: TelemetryOrigin;
   skills?: SkillsPayload;
 }): Promise<StartedPipeline> {
   const cwd = options.cwd ?? process.cwd();
@@ -578,6 +584,9 @@ export async function startPipeline(options: {
     skipGates: options.skipGates,
     callerId: options.callerId,
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
+    ...(options.telemetryOrigin !== undefined
+      ? { telemetryOrigin: options.telemetryOrigin }
+      : {}),
     ...(options.skills !== undefined ? { skills: options.skills } : {}),
   });
   if (prepared.run.created === false) {

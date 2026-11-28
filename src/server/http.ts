@@ -19,6 +19,10 @@ import {
 } from "../agent/providerAuth.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
 import { handleProviderRoutes } from "./providerRoutes.js";
+import {
+  STAGEFLOW_CLIENT_HEADER,
+  telemetryOriginFromClientHeader,
+} from "../telemetry/client.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
 import { handleProjectMcpRoutes } from "./projectMcpRoutes.js";
@@ -1351,6 +1355,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               ...(typed.ciJobUrl !== undefined ? { ciJobUrl: typed.ciJobUrl } : {}),
               ...(typed.skills !== undefined ? { skills: typed.skills } : {}),
               callerId,
+              telemetryOrigin: telemetryOriginFromClientHeader(
+                req.headers[STAGEFLOW_CLIENT_HEADER],
+              ),
             });
           } catch (err) {
             if (err instanceof PipelineValidationError) {
@@ -1428,6 +1435,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const result = await manager.rerun(runId, {
             ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
             callerId,
+            telemetryOrigin: telemetryOriginFromClientHeader(
+              req.headers[STAGEFLOW_CLIENT_HEADER],
+            ),
           });
           if (!result.ok) {
             writeAudit(auditLog, {

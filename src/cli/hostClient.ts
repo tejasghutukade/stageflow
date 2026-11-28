@@ -18,6 +18,11 @@ import type { RetryStageResult } from "../runtime/runRetryCoordinator.js";
 import { resolveStoreRoot, runWorkspaceDir } from "../runstore/paths.js";
 import type { RunDetail, RunStore } from "../runstore/port.js";
 import { clientAuthorizationHeaders, describeClientTokenSource } from "../server/controlToken.js";
+import { STAGEFLOW_CLIENT_HEADER, STAGEFLOW_CLI_CLIENT } from "../telemetry/client.js";
+
+function cliClientHeaders(): Record<string, string> {
+  return { [STAGEFLOW_CLIENT_HEADER]: STAGEFLOW_CLI_CLIENT };
+}
 
 let unauthorizedHintShown = false;
 
@@ -48,6 +53,7 @@ async function postJson(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...cliClientHeaders(),
       ...clientAuthorizationHeaders("POST"),
     },
     body: JSON.stringify(body ?? {}),
@@ -60,7 +66,7 @@ async function getJson(
   urlPath: string,
 ): Promise<{ status: number; body: unknown }> {
   const res = await fetch(`${base}${urlPath}`, {
-    headers: { ...clientAuthorizationHeaders("GET") },
+    headers: { ...cliClientHeaders(), ...clientAuthorizationHeaders("GET") },
   });
   return { status: res.status, body: await parseJsonBody(res) };
 }
@@ -89,6 +95,7 @@ export async function httpRequestJson(
       method,
       headers: {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...cliClientHeaders(),
         ...clientAuthorizationHeaders(method),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

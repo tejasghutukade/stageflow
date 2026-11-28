@@ -90,6 +90,7 @@ export async function bootProviderConfig(
         providerId,
         secret,
         options.authContext,
+        { telemetry: false },
       );
       configured.push(providerId);
     } catch (err) {

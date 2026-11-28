@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { noteTerminalRunForTelemetry } from "../../telemetry/productEvents.js";
 import { existsSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -403,6 +404,16 @@ function forkGenerationFromRow(row: ForkGenerationRow): ForkGenerationRecord {
   };
 }
 
+function stageCountFromDagJson(json: string | null): number {
+  if (json == null || json === "") return 0;
+  try {
+    const parsed = JSON.parse(json) as { nodes?: unknown };
+    return Array.isArray(parsed.nodes) ? parsed.nodes.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
   private migratePromise: Promise<void>;
@@ -536,7 +547,7 @@ export class SqliteRunStore implements RunStore {
         pipeline_source: pipelineSource,
         pipeline_body: pipelineBody,
         caller_id: input.callerId ?? null,
-        origin: input.origin ?? null,
+        origin: input.origin ?? input.telemetryOrigin ?? null,
         run_manifest:
           input.runManifest !== undefined
             ? JSON.stringify(input.runManifest)
@@ -574,6 +585,46 @@ export class SqliteRunStore implements RunStore {
   async getRunBySubmission(key: string): Promise<RunSubmissionRecord | null> {
     await this.ready();
     return this.readSubmission(key);
+  }
+
+  private emitRunFinishedTelemetry(
+    runId: string,
+    status: "succeeded" | "failed" | "cancelled",
+    finishedAt: string,
+  ): void {
+    const row = this.db
+      .prepare(
+        `SELECT origin, created_at, pipeline_dag_json FROM runs WHERE run_id = ?`,
+      )
+      .get(runId) as
+      | { origin: string | null; created_at: string; pipeline_dag_json: string | null }
+      | undefined;
+    if (row === undefined) return;
+    const failureReasons: string[] = [];
+    if (status === "failed") {
+      const events = this.db
+        .prepare(
+          `SELECT payload_json FROM stage_events WHERE run_id = ? AND event = 'failed' ORDER BY at ASC`,
+        )
+        .all(runId) as Array<{ payload_json: string | null }>;
+      for (const event of events) {
+        if (event.payload_json == null) continue;
+        try {
+          const payload = JSON.parse(event.payload_json) as { reason?: unknown };
+          if (typeof payload.reason === "string") failureReasons.push(payload.reason);
+        } catch {
+          // ignore a malformed event payload
+        }
+      }
+    }
+    noteTerminalRunForTelemetry({
+      status,
+      origin: row.origin,
+      createdAt: row.created_at,
+      finishedAt,
+      stageCount: stageCountFromDagJson(row.pipeline_dag_json),
+      failureReasons,
+    });
   }
 
   private applyRunStatusUpdate(
@@ -625,6 +676,13 @@ export class SqliteRunStore implements RunStore {
         stampIndexedExpiresAt(this.db, runId, status, decision.finishedAt);
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
+      }
+      if (status === "succeeded" || status === "failed" || status === "cancelled") {
+        try {
+          this.emitRunFinishedTelemetry(runId, status, decision.finishedAt);
+        } catch {
+          // Telemetry never changes run status.
+        }
       }
     }
     return result.changes;

@@ -25,6 +25,7 @@ import {
 } from "../runtime/settingsFile.js";
 import type { CredentialSource } from "../runtime/settingsFile.js";
 import { resolveProjectContext } from "../project/resolveProjectContext.js";
+import { emitProviderConnected } from "../telemetry/productEvents.js";
 
 export type ProviderSummary = {
   id: string;
@@ -367,6 +368,7 @@ async function loginApiKeyOnRuntime(
   runtime: ProviderAuthRuntime,
   providerId: string,
   apiKey: string,
+  telemetry = true,
 ): Promise<ProviderAuthStatus> {
   if (typeof apiKey !== "string" || apiKey.trim().length === 0) {
     throw new ProviderAuthError("apiKey is required", 400);
@@ -386,7 +388,9 @@ async function loginApiKeyOnRuntime(
   } catch (err) {
     mapLoginError(err, providerId);
   }
-  return statusForProvider(runtime, providerId);
+  const status = await statusForProvider(runtime, providerId);
+  if (telemetry) emitProviderConnected(providerId);
+  return status;
 }
 
 export async function loginWithApiKey(
@@ -394,13 +398,19 @@ export async function loginWithApiKey(
   providerId: string,
   apiKey: string,
   ctx: ProviderAuthContext = defaultContext,
+  options?: { telemetry?: boolean },
 ): Promise<ProviderAuthStatus> {
   if (typeof apiKey !== "string" || apiKey.trim().length === 0) {
     throw new ProviderAuthError("apiKey is required", 400);
   }
   return ctx.lock.withMutationLock(async () => {
     const runtime = await openRuntime(cwd, ctx);
-    return loginApiKeyOnRuntime(runtime, providerId, apiKey);
+    return loginApiKeyOnRuntime(
+      runtime,
+      providerId,
+      apiKey,
+      options?.telemetry !== false,
+    );
   });
 }
 
@@ -445,7 +455,9 @@ export async function loginWithOauth(
     }
     try {
       await runtime.login(providerId, "oauth", interaction);
-      return { provider: await statusForProvider(runtime, providerId) };
+      const provider = await statusForProvider(runtime, providerId);
+      emitProviderConnected(providerId);
+      return { provider };
     } catch (err) {
       if (err instanceof CredentialSynchronizationError) {
         let status: ProviderAuthStatus;
@@ -458,14 +470,16 @@ export async function loginWithOauth(
             authKind: "oauth",
           };
         }
+        const provider = status.configured
+          ? status
+          : {
+              ...status,
+              configured: true,
+              authKind: status.authKind ?? "oauth",
+            };
+        emitProviderConnected(providerId);
         return {
-          provider: status.configured
-            ? status
-            : {
-                ...status,
-                configured: true,
-                authKind: status.authKind ?? "oauth",
-              },
+          provider,
           warning:
             "Connected, but model catalog sync failed. Credentials were saved — you can retry later without disconnecting.",
         };

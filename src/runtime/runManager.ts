@@ -35,6 +35,7 @@ import {
   type RunStore,
   type RunPipelineDagSnapshot,
 } from "../runstore/port.js";
+import type { TelemetryOrigin } from "../telemetry/registry.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { TaskFile } from "../types/task.js";
@@ -1849,6 +1850,7 @@ export class RunManager {
       /** Attribution from auth only — never from request body/query. */
       callerId?: string | null;
       origin?: RunOrigin;
+      telemetryOrigin?: TelemetryOrigin;
       skills?: SkillsPayload;
     },
     submission?: RunSubmission,
@@ -1935,12 +1937,13 @@ export class RunManager {
       input.skills,
       input.dispatchKey,
       input.origin,
+      input.telemetryOrigin,
     );
   }
 
   async rerun(
     runId: string,
-    options?: { pinned?: boolean; callerId?: string | null },
+    options?: { pinned?: boolean; callerId?: string | null; telemetryOrigin?: TelemetryOrigin },
   ): Promise<StartRunResult> {
     if (!this.acceptingWork) {
       return {
@@ -2038,6 +2041,10 @@ export class RunManager {
       undefined,
       pinned,
       options?.callerId,
+      undefined,
+      undefined,
+      undefined,
+      options?.telemetryOrigin,
     );
   }
 
@@ -3171,6 +3178,7 @@ export class RunManager {
     skills?: SkillsPayload,
     dispatchKey?: string,
     origin?: RunOrigin,
+    telemetryOrigin?: TelemetryOrigin,
   ): Promise<StartRunResult> {
     const persistence = pipelinePersistenceForStart(pipeline);
     if (!persistence.ok) {
@@ -3398,6 +3406,7 @@ export class RunManager {
           ? { callerId }
           : {}),
         ...(origin !== undefined ? { origin } : {}),
+        ...(telemetryOrigin !== undefined ? { telemetryOrigin } : {}),
         runManifest,
         skipGates,
       });
@@ -3489,6 +3498,7 @@ export class RunManager {
         schedulingHalt,
         callerId,
         ...(origin !== undefined ? { origin } : {}),
+        ...(telemetryOrigin !== undefined ? { telemetryOrigin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
       });
       if (started.created === false) this.clearReservation(admitted.provisionalId);

@@ -1,4 +1,5 @@
 import type { StageLogLine } from "../agent/activity.js";
+import type { TelemetryOrigin } from "../telemetry/registry.js";
 import type { EvalTargetKind } from "../evals/constants.js";
 import type { ConfigOriginRecord } from "../config/configOrigin.js";
 import type { RunSubmission, RunSubmissionRecord } from "./submission.js";
@@ -522,6 +523,12 @@ export type CreateRunInput = {
   inlinePipeline?: InlinePipelineDefinition;
   callerId?: string;
   origin?: RunOrigin;
+  /**
+   * Who started this run on the Host. Stored in `runs.origin` when `origin`
+   * is not `eval`. Not returned on run meta. Eval, triggers, schedules and
+   * A2A omit it, so those runs emit no `run_finished`.
+   */
+  telemetryOrigin?: TelemetryOrigin;
   runManifest?: unknown;
   skipGates?: boolean;
 };
