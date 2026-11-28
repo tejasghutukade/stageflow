@@ -108,7 +108,8 @@ import {
 } from "../telemetry/emitter.js";
 import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
 import { hostStartedProperties } from "../telemetry/hostFacts.js";
-import { noopTelemetrySink, type TelemetrySink } from "../telemetry/sink.js";
+import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
+import type { TelemetrySink } from "../telemetry/sink.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -139,7 +140,7 @@ export type StageflowHostOptions = {
    * Omit for in-process bootstrap that does not listen.
    */
   listen?: { host: string; port: number };
-  /** Delivery target for product telemetry. Tests pass a fake. Defaults to a no-op. */
+  /** Delivery target for product telemetry. Tests pass a fake. Defaults to the PostHog sink. */
   telemetrySink?: TelemetrySink;
 };
 
@@ -375,13 +376,18 @@ export async function bootstrapStageflowHost(
   }
 
   const telemetryLog = rootLogger.child({ component: "telemetry" });
+  const telemetryConsent = createTelemetryConsent({
+    homeDir: ctx.globalHome,
+    snapshot: readTelemetryEnvSnapshot(),
+  });
   const telemetry = createTelemetryEmitter({
-    sink: options.telemetrySink ?? noopTelemetrySink,
-    isEnabled: () =>
-      createTelemetryConsent({
-        homeDir: ctx.globalHome,
-        snapshot: readTelemetryEnvSnapshot(),
-      }).isTelemetryEnabled(),
+    sink:
+      options.telemetrySink ??
+      createPostHogTelemetrySink({
+        getInstallId: () => telemetryConsent.getState().installId,
+        env,
+      }),
+    isEnabled: () => telemetryConsent.isTelemetryEnabled(),
     log: {
       debug(event, msg) {
         telemetryLog.debug(event, msg);

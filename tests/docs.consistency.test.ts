@@ -109,7 +109,11 @@ describe("docs", () => {
       return suffix !== undefined && doc.includes(`\`${suffix}\``);
     };
     // Product-telemetry docs are a later change. The key is registered so boot accepts it.
-    const documentedLater = new Set(["STAGEFLOW_TELEMETRY"]);
+    const documentedLater = new Set([
+      "STAGEFLOW_TELEMETRY",
+      "STAGEFLOW_TELEMETRY_ENDPOINT",
+      "STAGEFLOW_TELEMETRY_KEY",
+    ]);
     const missing = [...KNOWN_STAGEFLOW_ENV_KEYS].filter(
       (key) => !dynamic(key) && !documented(key) && !documentedLater.has(key),
     );
