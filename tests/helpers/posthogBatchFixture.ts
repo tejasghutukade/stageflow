@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 export type PosthogBatchBody = {
-  api_key: string;
+  api_key?: string;
   batch: Array<{
     event: string;
     properties: Record<string, unknown>;

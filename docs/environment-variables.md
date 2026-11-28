@@ -115,8 +115,8 @@ Anonymous usage telemetry is off unless you opt in. See [Product telemetry](tele
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `STAGEFLOW_TELEMETRY` | unset | `1` or `true` forces telemetry on (headless). `0` or `false` locks it off. Unset: consent file and locks decide. Read from the env snapshot captured before startup, not from `process.env` after boot |
-| `STAGEFLOW_TELEMETRY_ENDPOINT` | PostHog EU batch URL | Override the HTTP batch capture endpoint (self-hosted or test fixture) |
-| `STAGEFLOW_TELEMETRY_KEY` | built-in placeholder | PostHog project API key. While the placeholder is in effect, the Host does not send telemetry unless you set a real key |
+| `STAGEFLOW_TELEMETRY_ENDPOINT` | `https://telemetry.stage-flow.dev/batch` (Stageflow relay) | Send telemetry to your own relay or a PostHog batch URL instead |
+| `STAGEFLOW_TELEMETRY_KEY` | unset | PostHog project API key to include in each batch. Only needed when `STAGEFLOW_TELEMETRY_ENDPOINT` points straight at PostHog; the Stageflow relay adds its own key |
 
 Lock rules also honor `DO_NOT_TRACK` and `CI` from the same startup snapshot (not listed here because they are not `STAGEFLOW_*` keys).
 

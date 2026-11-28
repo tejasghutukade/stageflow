@@ -11,7 +11,9 @@ Only the **Host** process (`sf ui`, `sf mcp`, or a long-running Host you start a
 
 Delivery uses an in-memory queue on the Host: batches flush every 60 seconds, when 20 events are queued, or on Host shutdown. Each send is a single HTTP attempt with a 3-second timeout. Failures are dropped — nothing is buffered on disk and there is no retry. Consent is checked when an event is enqueued and again when a batch is flushed. Turning telemetry off clears the queue immediately.
 
-The default destination is PostHog Cloud (EU). Payloads set client IP to discard and disable person profiles. Until a real project key ships in the release artifact, the built-in key is a placeholder and **no network send occurs** unless you set `STAGEFLOW_TELEMETRY_KEY`.
+The default destination is Stageflow's telemetry relay at `https://telemetry.stage-flow.dev/batch`, a small Cloudflare Worker whose source is in the repository under `infra/telemetry-relay/`. The relay drops any event or property that is not in the registry below, sets the client IP to discard, disables person profiles, adds the maintainers' PostHog project key from its own secret, and forwards to PostHog Cloud (EU). No PostHog key ships with Stageflow. The relay rate-limits by connecting IP address and does not store or log it, and PostHog sees the relay's address, not yours.
+
+To send somewhere else, set `STAGEFLOW_TELEMETRY_ENDPOINT` to your own relay or to a PostHog batch URL, and `STAGEFLOW_TELEMETRY_KEY` when that endpoint needs a project key.
 
 ## Consent and Install ID
 

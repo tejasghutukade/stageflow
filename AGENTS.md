@@ -211,7 +211,7 @@ Rules every change must keep:
 
 ### Product telemetry
 
-Anonymous usage counts from the Host only. Code: `src/telemetry/` (`consent.ts`, `envSnapshot.ts`, `installEnvSnapshot.ts`, `registry.ts`, `emitter.ts`, `sink.ts`, `posthogSink.ts`, `featureUsage.ts`, `productEvents.ts`, `client.ts`, `hostFacts.ts`), `src/server/telemetryRoutes.ts`, `src/cli/telemetryCommand.ts`, console `ui/src/redesign/telemetry/` and `ui/src/redesign/settings/SettingsPrivacyTelemetryPanel.tsx`. User docs: **[docs/telemetry.md](docs/telemetry.md)**. Read that page before changing consent, the registry, emission, or the sink.
+Anonymous usage counts from the Host only. Code: `src/telemetry/` (`consent.ts`, `envSnapshot.ts`, `installEnvSnapshot.ts`, `registry.ts`, `emitter.ts`, `sink.ts`, `posthogSink.ts`, `featureUsage.ts`, `productEvents.ts`, `client.ts`, `hostFacts.ts`), the relay Worker `infra/telemetry-relay/` (deployed at `telemetry.stage-flow.dev`), `src/server/telemetryRoutes.ts`, `src/cli/telemetryCommand.ts`, console `ui/src/redesign/telemetry/` and `ui/src/redesign/settings/SettingsPrivacyTelemetryPanel.tsx`. User docs: **[docs/telemetry.md](docs/telemetry.md)**. Read that page before changing consent, the registry, emission, or the sink.
 
 Rules every change must keep:
 
@@ -223,8 +223,9 @@ Rules every change must keep:
 - **Drop on failure.** In-memory queue, single attempt, 3s send timeout, no disk buffer, no retry. Telemetry errors must not change runs, exit codes, or operator-visible errors.
 - **Consent at enqueue and flush.** `createTelemetryEmitter` checks `isEnabled` before queueing and again before `sink.send`; turning off clears the queue immediately.
 - **Env snapshot for locks.** Consent reads `readTelemetryEnvSnapshot()` only — values captured in `installEnvSnapshot.ts` before startup overwrites `DO_NOT_TRACK`, never live `process.env` for lock keys.
+- **No PostHog key in the package.** Hosts send to the relay without a key; the relay holds the project key as a Worker secret and forwards only events that pass the registry. Its allowlist (`infra/telemetry-relay/src/allowlist.json`) is generated from the registry: after changing the registry run `npx tsx scripts/generate-telemetry-relay-allowlist.ts` and redeploy the relay before releasing, or new events are dropped. `tests/telemetry.relay.test.ts` fails when the two differ.
 - **No MCP tool for consent.** Operators use the console or `sf telemetry`; do not register an MCP consent tool.
-- **Hermetic tests.** `tests/setup/telemetryNetworkGuard.ts` blocks real PostHog hosts; tests inject `createFakeTelemetrySink()` (`src/telemetry/fakeSink.ts`) or local HTTP fixtures. No test reaches the public telemetry network.
+- **Hermetic tests.** `tests/setup/telemetryNetworkGuard.ts` blocks the real relay and PostHog hosts; tests inject `createFakeTelemetrySink()` (`src/telemetry/fakeSink.ts`) or local HTTP fixtures. No test reaches the public telemetry network.
 
 ## Compound Engineering contributor skills
 

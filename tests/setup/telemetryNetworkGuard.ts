@@ -3,7 +3,7 @@ import https from "node:https";
 import { Writable } from "node:stream";
 import { afterEach, expect } from "vitest";
 
-const BLOCKED = ["posthog.com"];
+const BLOCKED = ["posthog.com", "stage-flow.dev"];
 
 function isBlocked(host: string | undefined): boolean {
   if (typeof host !== "string") return false;

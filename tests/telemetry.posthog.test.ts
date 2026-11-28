@@ -12,10 +12,9 @@ import { TELEMETRY_SEND_TIMEOUT_MS, createTelemetryEmitter, getHostTelemetry } f
 import { hostStartedProperties } from "../src/telemetry/hostFacts.js";
 import {
   createPostHogTelemetrySink,
-  isPlaceholderTelemetryKey,
-  POSTHOG_TELEMETRY_CONFIG,
   STAGEFLOW_TELEMETRY_ENDPOINT_ENV,
   STAGEFLOW_TELEMETRY_KEY_ENV,
+  TELEMETRY_DESTINATION,
 } from "../src/telemetry/posthogSink.js";
 import {
   readTelemetryEnvSnapshot,
@@ -90,18 +89,18 @@ async function startHostWithDefaultSink() {
 }
 
 describe("posthog telemetry sink", () => {
-  it("treats the placeholder project key as a no-op", () => {
-    expect(isPlaceholderTelemetryKey(POSTHOG_TELEMETRY_CONFIG.apiKey)).toBe(true);
-    expect(isPlaceholderTelemetryKey("")).toBe(true);
-    expect(isPlaceholderTelemetryKey("phc_live_key")).toBe(false);
+  it("defaults to the Stageflow relay, not PostHog directly", () => {
+    expect(new URL(TELEMETRY_DESTINATION.endpoint).hostname).toBe("telemetry.stage-flow.dev");
   });
 
-  it("blocks the real PostHog host from tests", async () => {
-    await expect(fetch(POSTHOG_TELEMETRY_CONFIG.endpoint, { method: "POST" })).rejects.toMatchObject({
-      message: expect.stringContaining("Stageflow blocked network access to eu.i.posthog.com"),
-    });
+  it("blocks the real relay and PostHog hosts from tests", async () => {
+    for (const url of [TELEMETRY_DESTINATION.endpoint, "https://eu.i.posthog.com/batch/"]) {
+      await expect(fetch(url, { method: "POST" })).rejects.toMatchObject({
+        message: expect.stringContaining("Stageflow blocked network access to"),
+      });
+    }
     const take = (globalThis as { __takeBlockedTelemetryAttempts?: () => string[] }).__takeBlockedTelemetryAttempts;
-    expect(take?.()).toEqual(["eu.i.posthog.com"]);
+    expect(take?.()).toEqual(["telemetry.stage-flow.dev", "eu.i.posthog.com"]);
   });
 
   it("posts one batch with install id, registry properties and ip discard flags", async () => {
@@ -187,19 +186,18 @@ describe("posthog telemetry sink", () => {
     expect(got.body).toMatchObject({ enabled: false });
   });
 
-  it("does not send with the default placeholder key when the Host omits a custom sink", async () => {
-    delete process.env[STAGEFLOW_TELEMETRY_ENDPOINT_ENV];
+  it("sends no api key when none is configured, so no key ships with Stageflow", async () => {
     delete process.env[STAGEFLOW_TELEMETRY_KEY_ENV];
     const fixture = await startPosthogBatchFixture();
     fixtures.push(fixture);
     process.env[STAGEFLOW_TELEMETRY_ENDPOINT_ENV] = fixture.url;
 
     setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
-    const { call } = await startHostWithDefaultSink();
-    const enable = await call("PUT", "/api/telemetry", { enabled: true });
-    expect(enable.status).toBe(200);
+    await startHostWithDefaultSink();
     await getHostTelemetry().flush();
-    expect(fixture.bodies).toEqual([]);
+    expect(fixture.bodies).toHaveLength(1);
+    expect(fixture.bodies[0]).not.toHaveProperty("api_key");
+    expect(fixture.bodies[0]!.batch.map((event) => event.event)).toContain("host_started");
   });
 
   it("drops a failed send without retrying", async () => {

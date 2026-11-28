@@ -458,3 +458,21 @@ export function validateTelemetryEvent(name: string, properties: unknown): Telem
   }
   return { ok: true, name, properties: normalized };
 }
+
+export type TelemetryRelayAllowlist = Array<{
+  name: TelemetryEventName;
+  properties: Array<{ name: string; type: PropertySpec["type"]; optional: boolean; values?: string[] }>;
+}>;
+
+/** What the telemetry relay accepts. Kept equal to the registry by a test. */
+export function telemetryRelayAllowlist(): TelemetryRelayAllowlist {
+  return telemetryRegistryListing().map((event) => ({
+    name: event.name,
+    properties: event.properties.map((property) => ({
+      name: property.name,
+      type: property.type,
+      optional: property.optional,
+      ...(property.values !== undefined ? { values: property.values } : {}),
+    })),
+  }));
+}
