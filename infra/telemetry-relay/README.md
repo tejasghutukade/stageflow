@@ -28,7 +28,7 @@ npx wrangler secret put POSTHOG_PROJECT_KEY   # the phc_ project key from PostHo
 npx wrangler deploy
 ```
 
-`wrangler deploy` creates the `telemetry.stage-flow.dev` custom domain and its certificate. Worker observability is off so request details are not kept.
+`wrangler deploy` creates the `telemetry.stage-flow.dev` custom domain and its certificate, plus a `telemetry.stage-flow.dev/*` route. The zone also has a `*.stage-flow.dev/*` route to the `stageflow-edge` Worker, which would otherwise catch this hostname; the more specific route wins. Worker observability is off so request details are not kept.
 
 Check it:
 
