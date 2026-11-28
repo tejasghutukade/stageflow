@@ -5,68 +5,135 @@ title: Product telemetry
 
 # Product telemetry
 
-Stageflow can send **anonymous product telemetry** — coarse usage counts, not your prompts, YAML, file paths, names, model ids, artifact content, or secrets. Telemetry is **off by default**. Nothing leaves your machine until you opt in.
+Stageflow can send the maintainers anonymous usage counts, so we can see how many installs are active, which features get used and where runs fail. It is **off until you turn it on**, it never sends your work, and you can check exactly what it sends.
 
-Only the **Host** process (`sf ui`, `sf mcp`, or a long-running Host you start another way) can emit telemetry events. The operator console and CLI **read and write consent** through the Host API or a local consent file; they do not send events. **`sf run` without a running Host sends nothing.**
+## At a glance
 
-Delivery uses an in-memory queue on the Host: batches flush every 60 seconds, when 20 events are queued, or on Host shutdown after active stages have drained. Each send is a single HTTP attempt with a 3-second timeout and at most 100 events; a larger queue goes out as successive batches, and the queue keeps at most 1000 events, dropping the oldest. Failures are dropped — nothing is buffered on disk and there is no retry. The shutdown flush is bounded by that same 3-second timeout and does not change the Host's exit code. Consent is checked when an event is enqueued and again before each batch is sent. Turning telemetry off clears the queue immediately, and events queued under an earlier consent decision are dropped.
+| Question | Answer |
+|----------|--------|
+| Is it on? | **No, not by default.** Nothing is sent until you say yes in the console prompt, in Settings, or with `sf telemetry on`. |
+| What is sent? | Counts and categories only: Stageflow and Node versions, operating system, install type, provider kind, whether runs, agent turns and eval runs succeeded, rough durations, which features were used, and a daily "still active" signal. The full list is under [Events](#events). |
+| What is never sent? | Your prompts, model output, YAML, file paths, repository or project names, stage or pipeline names, model ids, artifact content, hostnames, emails, keys or any other secret. See [What is never sent](#what-is-never-sent). |
+| Who sends it? | Only the Host (`sf ui`, `sf mcp`, or a Host the CLI starts). The browser console and plain CLI commands such as `sf run` send nothing. |
+| How am I identified? | By a random Install ID created on your machine. It is not derived from your hostname, user name, email or paths, and you can reset it. |
+| Where does it go? | To a small relay run by the maintainers (`telemetry.stage-flow.dev`), which checks every event again and forwards it to PostHog Cloud in the EU. The relay discards your IP address. |
+| Who can see it? | The Stageflow maintainers, in aggregate. |
+| Can I see what was sent? | Yes. Settings -> Privacy & telemetry lists every event that can be sent and the most recent events your Host queued or sent. |
+| How do I turn it off? | See [Turn it off](#turn-it-off). Environment variables can lock it off so it cannot be turned on by accident. |
 
-The default destination is Stageflow's telemetry relay at `https://telemetry.stage-flow.dev/batch`, a small Cloudflare Worker whose source is in the repository under `infra/telemetry-relay/`. The relay drops any event or property that is not in the registry below, sets the client IP to discard, disables person profiles, adds the maintainers' PostHog project key from its own secret, and forwards to PostHog Cloud (EU). No PostHog key ships with Stageflow. The relay rate-limits by connecting IP address and does not store or log it, and PostHog sees the relay's address, not yours.
+## Turn it off {#turn-it-off}
 
-To send somewhere else, set `STAGEFLOW_TELEMETRY_ENDPOINT` to your own relay or to a PostHog batch URL. `STAGEFLOW_TELEMETRY_KEY` is included only together with that custom endpoint, when the endpoint needs a project key. A key on its own is not sent to the Stageflow relay.
+Any one of these keeps telemetry off:
+
+- Answer **No thanks** in the console prompt. You are not asked again.
+- Settings -> **Privacy & telemetry** -> switch it off.
+- Run `sf telemetry off`. This works without a running Host.
+- Set `DO_NOT_TRACK=1` or `STAGEFLOW_TELEMETRY=0` in the Host's environment. This **locks** telemetry off: the console, the API and the CLI cannot turn it on.
+- In CI (`CI=true`), telemetry is locked off automatically unless you set `STAGEFLOW_TELEMETRY=1`.
+
+Turning it off also throws away anything still waiting to be sent. Check the current state with `sf telemetry status`, which also names the variable behind a lock.
+
+## What an event looks like
+
+This is a complete `run_finished` event as the Host sends it to the relay. Every event has this shape; only the event name and its properties change.
+
+```json
+{
+  "batch": [
+    {
+      "event": "run_finished",
+      "distinct_id": "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b",
+      "timestamp": "2026-11-28T12:00:00.000Z",
+      "properties": {
+        "status": "failed",
+        "duration_bucket": "1m_10m",
+        "stage_count_bucket": "2_5",
+        "origin": "ui",
+        "error_code": "CHANNEL_TIMEOUT",
+        "$ip": null,
+        "$process_person_profile": false
+      }
+    }
+  ]
+}
+```
+
+`distinct_id` is your Install ID. `$ip: null` and `$process_person_profile: false` tell PostHog not to store an IP address and not to build a person profile. Every property value comes from a fixed list or is a number, so there is no field where text from your work could end up.
+
+## What is never sent {#what-is-never-sent}
+
+- Prompts, system messages, operator answers, and model output
+- Pipeline, stage, task, or agent YAML, names, and catalog paths
+- Repository paths, hostnames, emails, or account identifiers
+- Model ids, artifact names, keys, or content
+- Secrets, API keys, tokens, or connection credentials
+- Free-form error messages or stack traces (only codes from Stageflow's published error lists)
+- Page views, clicks, or any browser-side analytics
+- Runs started by triggers, schedules, email, A2A, or eval stage runners (only runs started from the console, the CLI through a Host, or MCP are counted)
+- Agent turns for eval sessions, the operator agent, or the Guide
+
+This is enforced in code, not only by convention: every event and property comes from one closed registry (`src/telemetry/registry.ts`), the Host rejects anything not in it, and the relay checks every event against the same registry again before forwarding.
+
+Third-party telemetry from libraries Stageflow uses (OpenUI, promptfoo, and similar) is blocked separately and cannot be turned on; see [Evals — privacy](evals.md) and [OpenUI telemetry](environment-variables.md#openui-telemetry).
+
+## How it is delivered
+
+Only the **Host** process sends events. The operator console and the CLI **read and write consent** through the Host API or the local consent file; they never send events. **`sf run` without a running Host sends nothing.**
+
+The Host keeps events in memory and sends them every 60 seconds, when 20 are waiting, or when it shuts down (after running stages finish). Each send is one HTTP request with a 3-second timeout and at most 100 events. At most 1000 events wait in memory; the oldest are dropped first. A failed send is dropped, not retried, and nothing is written to disk. Telemetry never slows down or fails a run, changes an exit code, or shows you an error.
+
+Consent is checked when an event is queued and again before each send. Turning telemetry off clears the queue at once, and events queued before you changed your choice are dropped, including when the change came from `sf telemetry` while the Host was running.
+
+## The relay
+
+The default destination is `https://telemetry.stage-flow.dev/batch`, a small Cloudflare Worker run by the maintainers. Its source is in this repository under `infra/telemetry-relay/`. For each request it:
+
+- accepts only known events and drops anything else, and strips any property it does not know;
+- sets the IP address to discard and turns off person profiles;
+- rate-limits by connecting IP address, without storing or logging the address (Worker logging is off);
+- adds the maintainers' PostHog project key from its own secret and forwards to PostHog Cloud (EU).
+
+No PostHog key ships with Stageflow, and PostHog sees the relay's address, not yours.
 
 ## Consent and Install ID
 
 Consent is stored in `$STAGEFLOW_HOME/telemetry.json` (mode 0600):
 
-- **enabled** — whether telemetry may send (default `false`)
-- **installId** — a random UUID created on first use, resettable from Settings without changing your on/off choice
-- **promptedVersion** — which one-time console prompt you answered
-- **decidedAt** — when you last chose on or off
+- **enabled**: whether telemetry may send (default `false`)
+- **installId**: a random UUID created on first use, resettable from Settings without changing your on/off choice
+- **promptedVersion**: which version of the console prompt you answered
+- **decidedAt**: when you last chose on or off
 
 Ways to manage consent:
 
 | Where | What |
 |-------|------|
-| One-time prompt | Appears in the console when you have not decided and telemetry is not locked off |
-| [Settings → Privacy & telemetry](console-settings.md) | Toggle, lock explanation, event allowlist, recent queued/sent events, reset Install ID |
-| [`sf telemetry`](cli-reference.md#sf-telemetry) | `status`, `on`, and `off` against the same file (Host need not be running; no network traffic) |
+| One-time prompt | Appears in the console when you have not decided and telemetry is not locked |
+| [Settings → Privacy & telemetry](console-settings.md#privacy--telemetry) | Switch, lock explanation, the full list of events, recent queued and sent events, reset Install ID |
+| [`sf telemetry`](cli-reference.md#sf-telemetry) | `status`, `on`, and `off` against the same file (no running Host needed; no network traffic) |
 
-There is **no MCP tool** for consent — use the console or `sf telemetry`.
+There is **no MCP tool** for consent, so an agent cannot change it.
 
-When maintainers add a **new category** of data (a new event name), the console prompt version bumps and undecided installs are asked again. Adding a field to an existing event does **not** re-prompt. A choice made in Settings or with `sf telemetry` counts as answering the prompt, and only console answers are re-asked when the prompt version is bumped.
+The prompt asks again only when the maintainers add a **new kind** of data (a new event). Adding a field to an existing event does not ask again. A choice made in Settings or with `sf telemetry` counts as an answer; only answers given in the prompt are asked again after such a change, and the event list in Settings shows what was added.
 
 ## Locks (environment)
 
-Stageflow snapshots `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY`, and `CI` **before** startup overwrites `DO_NOT_TRACK` for third-party library opt-out. Consent and locks read only that snapshot, so your original `DO_NOT_TRACK` value is still honored for product telemetry.
+Stageflow reads `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY`, and `CI` **as you set them**, captured before startup sets `DO_NOT_TRACK=1` for third-party libraries. So your own `DO_NOT_TRACK` choice is honored, and a Host the CLI starts for you gets your original value too.
 
 | Condition | Effect |
 |-----------|--------|
-| `DO_NOT_TRACK=1` or `true` (in the snapshot) | Locked off |
-| `STAGEFLOW_TELEMETRY=0` or `false` (in the snapshot) | Locked off |
-| `CI=true` (in the snapshot) | Locked off unless `STAGEFLOW_TELEMETRY=1` |
-| `STAGEFLOW_TELEMETRY=1` or `true` (in the snapshot) | Forces telemetry on (headless Docker and CI override) |
+| `DO_NOT_TRACK=1` or `true` | Locked off |
+| `STAGEFLOW_TELEMETRY=0` or `false` | Locked off |
+| `CI=true` | Locked off unless `STAGEFLOW_TELEMETRY=1` |
+| `STAGEFLOW_TELEMETRY=1` or `true` | Forced on (for headless Docker or CI where you want it on without the console) |
 
-While locked, the API, CLI, and UI cannot change the stored preference. Settings shows which rule applied.
+While locked or forced on, the console, the API and the CLI cannot change the setting. Settings shows that the setting is locked and whether an environment variable or CI caused it; `sf telemetry status` names the exact variable.
 
 See [Environment variables — Product telemetry](environment-variables.md#product-telemetry) for `STAGEFLOW_TELEMETRY`, `STAGEFLOW_TELEMETRY_ENDPOINT`, and `STAGEFLOW_TELEMETRY_KEY`.
 
-## What is never sent
-
-- Prompts, system messages, operator answers, and model output
-- Pipeline, stage, task, or agent YAML and catalog paths
-- Repository paths, hostnames, emails, or account identifiers
-- Model ids, artifact names, keys, or content
-- Secrets, API keys, tokens, or connection credentials
-- Page views, clicks, or browser-side analytics
-- Runs started by triggers, schedules, email, A2A, or eval stage runners (origins outside `ui`, `cli`, and `mcp` are not reported)
-- Agent turns for eval sessions, the operator agent, or the Guide
-
-Third-party telemetry (OpenUI, promptfoo, and similar) stays blocked separately; see [Evals — privacy](evals.md) and [OpenUI telemetry](environment-variables.md#openui-telemetry).
-
 ## Self-hosted endpoint
 
-Set `STAGEFLOW_TELEMETRY_ENDPOINT` to the batch capture URL of your own collector (PostHog-compatible JSON shape). Set `STAGEFLOW_TELEMETRY_KEY` to the project API key when that endpoint needs one. The key is sent only together with the custom endpoint; the Stageflow relay ignores a client key and adds its own. Telemetry still requires opt-in consent unless `STAGEFLOW_TELEMETRY=1` forces it on.
+Set `STAGEFLOW_TELEMETRY_ENDPOINT` to your own relay or to a PostHog-compatible batch URL to keep telemetry inside your network. Set `STAGEFLOW_TELEMETRY_KEY` to the project API key when that endpoint needs one. The key is sent only together with a custom endpoint; the Stageflow relay ignores any key a client sends and uses its own. Telemetry still needs your opt-in unless `STAGEFLOW_TELEMETRY=1` forces it on.
 
 ## Events {#events}
 
