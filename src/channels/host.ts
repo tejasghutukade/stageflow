@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { StageChannel, StageConfig } from "../types/stage.js";
 import { ChannelRegistry, type ChannelRegistryOptions } from "./registry.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { ChannelSends } from "./ledger.js";
 import { channelKey, channelTarget, stageChannelLimit, validateStageChannels } from "./stageChannels.js";
@@ -142,6 +143,7 @@ export function stageChannels(host: ChannelHost, stage: StageConfig, runId: stri
       const connection = host.registry.resolve(channel.connection);
       const message: OutboundMessage = { text: input.text, ...(input.subject !== undefined ? { subject: input.subject } : {}) };
       const operationKey = hashOf([runId, stageId, key, input.operationKey]);
+      noteFeatureUsed("channel");
       const receipt: SendReceipt = await host.sends.send(
         { connectionId: channel.connection, operationKey, hash: hashOf([key, channel.connection, channelTarget(channel), message]) },
         () => provider.send(connection, target, message, { operationKey, runId, stageId }),

@@ -7,6 +7,7 @@ import {
 } from "../hitl/qaTrail.js";
 import type { RunStore } from "../runstore/port.js";
 import { deriveExecutionPatchFromEvent } from "../runstore/stageExecution.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 import { attemptContext, type StageAttemptContext } from "./stageAttemptContext.js";
 import {
   AskOperatorError,
@@ -226,6 +227,7 @@ export class StageHitlController {
       attemptCtx,
       qaHooks: this.qaHooks,
     });
+    noteFeatureUsed("hitl_gate");
     console.error(`Stage ${stageId} waiting for input.`);
     await this.parkUntilAnswer(runId, stageId, handle, request);
   }

@@ -103,6 +103,7 @@ import { createTelemetryConsent } from "../telemetry/consent.js";
 import {
   createTelemetryEmitter,
   installHostTelemetry,
+  TELEMETRY_HEARTBEAT_INTERVAL_MS,
   uninstallHostTelemetry,
   type TelemetryEmitter,
 } from "../telemetry/emitter.js";
@@ -393,6 +394,7 @@ export async function bootstrapStageflowHost(
         telemetryLog.debug(event, msg);
       },
     },
+    heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
   });
   installHostTelemetry(telemetry);
 

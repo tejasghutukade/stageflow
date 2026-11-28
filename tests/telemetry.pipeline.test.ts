@@ -157,6 +157,7 @@ describe("telemetry emit pipeline", () => {
     expect(on.sink.events).toEqual([]);
     await vi.advanceTimersByTimeAsync(TELEMETRY_FLUSH_INTERVAL_MS);
     expect(on.sink.events).toEqual([
+      { name: "heartbeat", properties: {} },
       {
         name: "host_started",
         properties: hostStartedProperties(),
@@ -174,6 +175,7 @@ describe("telemetry emit pipeline", () => {
     expect(sink.events).toEqual([]);
     await vi.advanceTimersByTimeAsync(0);
     expect(sink.events.map((event) => event.name)).toEqual([
+      "heartbeat",
       "host_started",
       ...Array.from({ length: TELEMETRY_BATCH_SIZE - 1 }, () => "run_finished"),
     ]);
@@ -258,6 +260,7 @@ describe("telemetry emit pipeline", () => {
     const before = await call("GET", "/api/telemetry");
     expect(before.body.registry).toEqual(telemetryRegistryListing());
     expect(before.body.recent).toEqual([
+      expect.objectContaining({ name: "heartbeat", state: "queued", properties: {} }),
       expect.objectContaining({
         name: "host_started",
         state: "queued",
@@ -267,9 +270,10 @@ describe("telemetry emit pipeline", () => {
     await getHostTelemetry().flush();
     const after = await call("GET", "/api/telemetry");
     expect(after.body.recent).toEqual([
+      expect.objectContaining({ name: "heartbeat", state: "sent", properties: {} }),
       expect.objectContaining({ name: "host_started", state: "sent" }),
     ]);
-    expect(sink.events).toHaveLength(1);
+    expect(sink.events).toHaveLength(2);
     expect(after.body).toMatchObject({ enabled: true, locked: null });
   });
 

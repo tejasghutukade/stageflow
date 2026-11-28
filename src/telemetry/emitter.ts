@@ -11,6 +11,7 @@ export const TELEMETRY_BATCH_SIZE = 20;
 export const TELEMETRY_SEND_TIMEOUT_MS = 3_000;
 export const TELEMETRY_SHUTDOWN_TIMEOUT_MS = 3_000;
 export const TELEMETRY_RECENT_LIMIT = 50;
+export const TELEMETRY_HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export class TelemetryValidationError extends Error {
   readonly reason: string;
@@ -32,7 +33,7 @@ export type TelemetryRecentEvent = {
 type QueuedEvent = TelemetryRecentEvent & { id: number };
 
 export type TelemetryEmitter = {
-  emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): void;
+  emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): boolean;
   flush(): Promise<void>;
   shutdown(): Promise<void>;
   dispose(): void;
@@ -51,6 +52,7 @@ export type TelemetryEmitterOptions = {
   shutdownTimeoutMs?: number;
   recentLimit?: number;
   now?: () => Date;
+  heartbeatIntervalMs?: number;
 };
 
 function defaultStrict(): boolean {
@@ -72,6 +74,7 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
   const recent: QueuedEvent[] = [];
   let nextId = 1;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   let chain: Promise<void> = Promise.resolve();
   let closed = false;
   let shutdownPromise: Promise<void> | undefined;
@@ -97,6 +100,12 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     if (timer === undefined) return;
     clearInterval(timer);
     timer = undefined;
+  }
+
+  function stopHeartbeat(): void {
+    if (heartbeatTimer === undefined) return;
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = undefined;
   }
 
   function arm(): void {
@@ -182,14 +191,14 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     dropAllQueued();
   }
 
-  function emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): void {
+  function emit<K extends TelemetryEventName>(name: K, properties: TelemetryEventProperties[K]): boolean {
     try {
-      if (closed || !enabled()) return;
+      if (closed || !enabled()) return false;
       const validated = validateTelemetryEvent(name, properties);
       if (!validated.ok) {
         debug("telemetry.invalid", "telemetry event dropped");
         if (strict) throw new TelemetryValidationError(validated.reason);
-        return;
+        return false;
       }
       const event: QueuedEvent = {
         id: nextId,
@@ -203,9 +212,11 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
       remember(event);
       arm();
       if (queue.length >= batchSize) void flush();
+      return true;
     } catch (error) {
       if (strict && error instanceof TelemetryValidationError) throw error;
       debug("telemetry.emit_failed", "telemetry event dropped");
+      return false;
     }
   }
 
@@ -213,6 +224,7 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     if (shutdownPromise) return shutdownPromise;
     closed = true;
     disarm();
+    stopHeartbeat();
     shutdownPromise = (async () => {
       let timerHandle: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -236,7 +248,17 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
   function dispose(): void {
     closed = true;
     disarm();
+    stopHeartbeat();
     dropAllQueued();
+  }
+
+  const heartbeatIntervalMs = options.heartbeatIntervalMs;
+  if (heartbeatIntervalMs !== undefined && heartbeatIntervalMs > 0) {
+    emit("heartbeat", {});
+    heartbeatTimer = setInterval(() => {
+      emit("heartbeat", {});
+    }, heartbeatIntervalMs);
+    heartbeatTimer.unref?.();
   }
 
   return {
@@ -259,7 +281,9 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
 let installed: TelemetryEmitter | undefined;
 
 const disabledEmitter: TelemetryEmitter = {
-  emit() {},
+  emit() {
+    return false;
+  },
   async flush() {},
   async shutdown() {},
   dispose() {},
