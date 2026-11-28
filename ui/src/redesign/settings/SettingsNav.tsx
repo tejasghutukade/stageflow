@@ -4,6 +4,7 @@ import {
   LuGauge,
   LuPlug,
   LuServer,
+  LuShield,
   LuSlidersHorizontal,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
@@ -14,7 +15,8 @@ export type SettingsSection =
   | "concurrency"
   | "mcp"
   | "project-mcp"
-  | "notifications";
+  | "notifications"
+  | "privacy";
 
 export const SETTINGS_SECTIONS: {
   id: SettingsSection;
@@ -27,6 +29,7 @@ export const SETTINGS_SECTIONS: {
   { id: "mcp", label: "MCP server", icon: LuServer },
   { id: "project-mcp", label: "Project MCP", icon: LuBraces },
   { id: "notifications", label: "Notifications", icon: LuBell },
+  { id: "privacy", label: "Privacy & telemetry", icon: LuShield },
 ];
 
 export function sectionLabel(section: SettingsSection): string {
@@ -106,7 +109,8 @@ export function parseSettingsSection(hash = window.location.hash): SettingsSecti
     raw === "concurrency" ||
     raw === "mcp" ||
     raw === "project-mcp" ||
-    raw === "notifications"
+    raw === "notifications" ||
+    raw === "privacy"
   ) {
     return raw;
   }

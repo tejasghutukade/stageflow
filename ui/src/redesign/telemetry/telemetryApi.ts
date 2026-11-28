@@ -1,4 +1,5 @@
 import { authorizationHeaders, notifyControlTokenRequired } from "../../api/controlToken";
+import type { TelemetryHostState } from "./telemetryPanelModel";
 
 export const TELEMETRY_PROMPT_VERSION = 1;
 
@@ -8,6 +9,7 @@ export type TelemetryConsentState = {
   enabled: boolean;
   storedEnabled: boolean;
   locked: TelemetryLock;
+  forcedOn: boolean;
   installId: string;
   promptedVersion: number | null;
   decidedAt: string | null;
@@ -51,11 +53,11 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
-export async function getTelemetryConsent(): Promise<TelemetryConsentState> {
+export async function getTelemetryConsent(): Promise<TelemetryHostState> {
   const response = await call(ROOT);
   if (response.status === 401) notifyControlTokenRequired();
   if (!response.ok) throw await readError(response);
-  return (await response.json()) as TelemetryConsentState;
+  return (await response.json()) as TelemetryHostState;
 }
 
 export async function putTelemetryConsent(input: {

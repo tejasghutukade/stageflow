@@ -27,6 +27,7 @@ function consentOf(body: Record<string, unknown>): Record<string, unknown> {
     enabled: body.enabled,
     storedEnabled: body.storedEnabled,
     locked: body.locked,
+    forcedOn: body.forcedOn,
     installId: body.installId,
     promptedVersion: body.promptedVersion,
     decidedAt: body.decidedAt,
@@ -113,6 +114,7 @@ describe("telemetry consent HTTP API", () => {
       enabled: false,
       storedEnabled: false,
       locked: null,
+      forcedOn: false,
       installId: expect.stringMatching(UUID),
       promptedVersion: null,
       decidedAt: null,
@@ -214,21 +216,22 @@ describe("telemetry consent HTTP API", () => {
       snapshot: { doNotTrack?: string; stageflowTelemetry?: string; ci?: string };
       locked: "env" | "ci" | null;
       enabled: boolean;
+      forcedOn: boolean;
     }> = [
-      { snapshot: {}, locked: null, enabled: false },
-      { snapshot: { stageflowTelemetry: "0" }, locked: "env", enabled: false },
-      { snapshot: { stageflowTelemetry: "false" }, locked: "env", enabled: false },
-      { snapshot: { stageflowTelemetry: "FALSE" }, locked: "env", enabled: false },
-      { snapshot: { stageflowTelemetry: "1" }, locked: null, enabled: true },
-      { snapshot: { stageflowTelemetry: "true" }, locked: null, enabled: true },
-      { snapshot: { stageflowTelemetry: "yes" }, locked: null, enabled: false },
-      { snapshot: { ci: "true" }, locked: "ci", enabled: false },
-      { snapshot: { ci: "TRUE" }, locked: "ci", enabled: false },
-      { snapshot: { ci: "1" }, locked: null, enabled: false },
-      { snapshot: { ci: "true", stageflowTelemetry: "1" }, locked: null, enabled: true },
-      { snapshot: { doNotTrack: "1", stageflowTelemetry: "1" }, locked: "env", enabled: false },
-      { snapshot: { doNotTrack: "true", ci: "true", stageflowTelemetry: "1" }, locked: "env", enabled: false },
-      { snapshot: { doNotTrack: " 1 " }, locked: "env", enabled: false },
+      { snapshot: {}, locked: null, enabled: false, forcedOn: false },
+      { snapshot: { stageflowTelemetry: "0" }, locked: "env", enabled: false, forcedOn: false },
+      { snapshot: { stageflowTelemetry: "false" }, locked: "env", enabled: false, forcedOn: false },
+      { snapshot: { stageflowTelemetry: "FALSE" }, locked: "env", enabled: false, forcedOn: false },
+      { snapshot: { stageflowTelemetry: "1" }, locked: null, enabled: true, forcedOn: true },
+      { snapshot: { stageflowTelemetry: "true" }, locked: null, enabled: true, forcedOn: true },
+      { snapshot: { stageflowTelemetry: "yes" }, locked: null, enabled: false, forcedOn: false },
+      { snapshot: { ci: "true" }, locked: "ci", enabled: false, forcedOn: false },
+      { snapshot: { ci: "TRUE" }, locked: "ci", enabled: false, forcedOn: false },
+      { snapshot: { ci: "1" }, locked: null, enabled: false, forcedOn: false },
+      { snapshot: { ci: "true", stageflowTelemetry: "1" }, locked: null, enabled: true, forcedOn: true },
+      { snapshot: { doNotTrack: "1", stageflowTelemetry: "1" }, locked: "env", enabled: false, forcedOn: false },
+      { snapshot: { doNotTrack: "true", ci: "true", stageflowTelemetry: "1" }, locked: "env", enabled: false, forcedOn: false },
+      { snapshot: { doNotTrack: " 1 " }, locked: "env", enabled: false, forcedOn: false },
     ];
     let installId: string | undefined;
     for (const entry of cases) {
@@ -239,6 +242,7 @@ describe("telemetry consent HTTP API", () => {
         enabled: entry.enabled,
         storedEnabled: false,
         locked: entry.locked,
+        forcedOn: entry.forcedOn,
         decidedAt: null,
         promptedVersion: null,
       });

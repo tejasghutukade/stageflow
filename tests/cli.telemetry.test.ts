@@ -73,6 +73,7 @@ describe("sf telemetry", () => {
       enabled: false,
       storedEnabled: false,
       locked: null,
+      forcedOn: false,
       installId: expect.stringMatching(UUID),
       promptedVersion: null,
       decidedAt: null,

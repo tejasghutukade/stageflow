@@ -23,6 +23,7 @@ describe("parseSettingsSection", () => {
     expect(parseSettingsSection("#/settings?section=notifications")).toBe(
       "notifications",
     );
+    expect(parseSettingsSection("#/settings?section=privacy")).toBe("privacy");
     expect(parseSettingsSection("#/settings?section=appearance")).toBe("general");
   });
 });

@@ -17,6 +17,7 @@ export type TelemetryConsentState = {
   enabled: boolean;
   storedEnabled: boolean;
   locked: TelemetryLock;
+  forcedOn: boolean;
   installId: string;
   promptedVersion: number | null;
   decidedAt: string | null;
@@ -203,6 +204,7 @@ export function createTelemetryConsent(options: {
       enabled: effectiveEnabled(record.enabled, policy),
       storedEnabled: record.enabled,
       locked: policy.locked,
+      forcedOn: policy.forceEnabled,
       installId: record.installId,
       promptedVersion: record.promptedVersion,
       decidedAt: record.decidedAt,

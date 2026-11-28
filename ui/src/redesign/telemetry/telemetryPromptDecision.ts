@@ -13,6 +13,7 @@ export function shouldShowTelemetryPrompt(input: TelemetryPromptDecisionInput): 
   if (input.dismissed) return false;
   if (input.loading || input.error || !input.state) return false;
   if (input.state.locked !== null) return false;
+  if (input.state.forcedOn) return false;
   if (input.state.decidedAt === null) return true;
   return (input.state.promptedVersion ?? 0) < promptVersion;
 }

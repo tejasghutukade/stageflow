@@ -13,9 +13,12 @@ const consent = {
   enabled: false,
   storedEnabled: false,
   locked: null,
+  forcedOn: false,
   installId: "00000000-0000-4000-8000-000000000004",
   promptedVersion: null,
   decidedAt: null,
+  recent: [],
+  registry: [],
 };
 
 describe("telemetryApi", () => {

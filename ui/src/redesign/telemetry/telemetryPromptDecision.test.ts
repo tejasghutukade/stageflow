@@ -11,6 +11,7 @@ const base: TelemetryConsentState = {
   enabled: false,
   storedEnabled: false,
   locked: null,
+  forcedOn: false,
   installId: "00000000-0000-4000-8000-000000000001",
   promptedVersion: null,
   decidedAt: null,
@@ -48,6 +49,15 @@ describe("shouldShowTelemetryPrompt", () => {
     {
       label: "locked ci hides",
       input: { loading: false, error: false, state: { ...base, locked: "ci" } },
+      expected: false,
+    },
+    {
+      label: "forced on hides",
+      input: {
+        loading: false,
+        error: false,
+        state: { ...base, enabled: true, forcedOn: true },
+      },
       expected: false,
     },
     {
