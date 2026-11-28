@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.69.1] - 2026-11-28
+
+### Fixed
+- TypeSafe (Jev, used for eval failure sorting) is always listed under Providers, connected or not, and can be connected or disconnected from there. The key is stored where eval triage already reads it.
+
 ## [0.69.0] - 2026-11-28
 
 ### Added

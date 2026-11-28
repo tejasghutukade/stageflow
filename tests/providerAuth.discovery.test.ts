@@ -210,8 +210,18 @@ describe("providerAuth discovery", () => {
     const ctx = makeTestContext(runtime);
     const listed = await listProviders(root, ctx);
     const capable = listLoginCapableProviders(runtime);
-    expect(listed.providers.map((p) => p.id)).toEqual(capable.map((p) => p.id));
+    expect(listed.providers.map((p) => p.id)).toEqual([
+      ...[...capable.map((p) => p.id), "typesafe"].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    ]);
     expect(listed.providers).toEqual([
+      {
+        id: "key-login",
+        name: "Key Login",
+        supportsApiKey: true,
+        supportsOauth: false,
+      },
       {
         id: "oauth-only",
         name: "OAuth Only",
@@ -220,8 +230,8 @@ describe("providerAuth discovery", () => {
         oauthLabel: "Sign in with OAuth",
       },
       {
-        id: "key-login",
-        name: "Key Login",
+        id: "typesafe",
+        name: "TypeSafe",
         supportsApiKey: true,
         supportsOauth: false,
       },
