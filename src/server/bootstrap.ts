@@ -13,6 +13,8 @@ import { createFunctionInvoker, registerHostFunctionInvoker } from "../functions
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
+import type { RunTerminalHook } from "../runstore/port.js";
+import { noteRunTerminal } from "../telemetry/productEvents.js";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
 import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
@@ -445,15 +447,23 @@ export async function bootstrapStageflowHost(
   const storeRootDir = options.store
     ? (options.rootDir ?? ctx.globalHome)
     : ctx.globalHome;
+  const onRunTerminal: RunTerminalHook = (event) => {
+    noteRunTerminal(rawStore, event);
+  };
   if (options.store) {
     rawStore = options.store;
     sqliteConnection = sqliteConnectionFromStore(rawStore);
+    const hookable = rawStore as RunStore & {
+      setOnRunTerminal?: (hook: RunTerminalHook) => void;
+    };
+    hookable.setOnRunTerminal?.(onRunTerminal);
   } else {
     try {
       const created = createRunStoreWithConnection({
         rootDir: ctx.globalHome,
         kind: options.storeKind,
         openerMode: "migrate",
+        onRunTerminal,
       });
       rawStore = created.store;
       sqliteConnection = created.connection;

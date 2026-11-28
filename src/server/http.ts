@@ -1355,7 +1355,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               ...(typed.ciJobUrl !== undefined ? { ciJobUrl: typed.ciJobUrl } : {}),
               ...(typed.skills !== undefined ? { skills: typed.skills } : {}),
               callerId,
-              telemetryOrigin: telemetryOriginFromClientHeader(
+              origin: telemetryOriginFromClientHeader(
                 req.headers[STAGEFLOW_CLIENT_HEADER],
               ),
             });
@@ -1435,7 +1435,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const result = await manager.rerun(runId, {
             ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
             callerId,
-            telemetryOrigin: telemetryOriginFromClientHeader(
+            origin: telemetryOriginFromClientHeader(
               req.headers[STAGEFLOW_CLIENT_HEADER],
             ),
           });

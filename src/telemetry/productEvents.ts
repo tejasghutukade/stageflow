@@ -1,3 +1,4 @@
+import type { RunStore, RunTerminalEvent } from "../runstore/port.js";
 import { getHostTelemetry } from "./emitter.js";
 import {
   durationBucket,
@@ -16,6 +17,56 @@ export function emitProviderConnected(providerId: string): void {
   } catch {
     // Telemetry never changes provider login.
   }
+}
+
+export function noteRunTerminal(store: RunStore, event: RunTerminalEvent): void {
+  void emitRunTerminal(store, event);
+}
+
+async function emitRunTerminal(store: RunStore, event: RunTerminalEvent): Promise<void> {
+  try {
+    const [meta, origin] = await Promise.all([
+      store.readRunMeta(event.runId),
+      store.readRunOrigin(event.runId),
+    ]);
+    const failureReasons =
+      event.status === "failed"
+        ? await failureReasonsForRun(store, event.runId, meta.pipeline_dag?.stage_ids ?? [])
+        : [];
+    noteTerminalRunForTelemetry({
+      status: event.status,
+      origin,
+      createdAt: meta.created_at,
+      finishedAt: event.finishedAt,
+      stageCount: meta.pipeline_dag?.nodes.length ?? 0,
+      failureReasons,
+    });
+  } catch {
+    // Telemetry never changes run status.
+  }
+}
+
+async function failureReasonsForRun(
+  store: RunStore,
+  runId: string,
+  stageIds: readonly string[],
+): Promise<string[]> {
+  let ids = stageIds;
+  if (ids.length === 0) {
+    const detail = await store.readRun(runId);
+    ids = detail.stages.map((stage) => stage.stage_id);
+  }
+  const collected: Array<{ at: string; reason: string }> = [];
+  for (const stageId of ids) {
+    const events = await store.listStageEvents(runId, stageId);
+    for (const entry of events) {
+      if (entry.event === "failed" && typeof entry.reason === "string") {
+        collected.push({ at: entry.at ?? "", reason: entry.reason });
+      }
+    }
+  }
+  collected.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return collected.map((entry) => entry.reason);
 }
 
 export function noteTerminalRunForTelemetry(input: {

@@ -416,6 +416,45 @@ describe("sqlite run store", () => {
     expect(listedQueued.map((r) => r.run_id)).toEqual([queued.runId]);
   });
 
+  it("fires onRunTerminal once per terminal transition and ignores a throwing callback", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-terminal-hook-"));
+    const seen: Array<{ runId: string; status: string; finishedAt: string }> = [];
+    let fail = false;
+    const store = createRunStore({
+      rootDir: root,
+      kind: "sqlite",
+      onRunTerminal: (event) => {
+        if (fail) throw new Error("telemetry down");
+        seen.push(event);
+      },
+    });
+    const run = await store.createRun({
+      pipelineId: "docs-only",
+      taskYaml: "id: t\ngoal: g\n",
+    });
+    await store.updateRunStatus(run.runId, "succeeded");
+    const stamped = await store.readRunMeta(run.runId);
+    expect(seen).toEqual([
+      { runId: run.runId, status: "succeeded", finishedAt: stamped.finished_at },
+    ]);
+    await store.updateRunStatus(run.runId, "failed");
+    expect(seen).toHaveLength(1);
+    expect((await store.readRunMeta(run.runId)).finished_at).toBe(stamped.finished_at);
+    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(run.runId, "cancelled");
+    expect(seen.map((event) => event.status)).toEqual(["succeeded", "cancelled"]);
+    expect((await store.readRunMeta(run.runId)).status).toBe("cancelled");
+
+    fail = true;
+    const other = await store.createRun({
+      pipelineId: "docs-only",
+      taskYaml: "id: t\ngoal: g\n",
+    });
+    await store.updateRunStatus(other.runId, "failed");
+    expect((await store.readRunMeta(other.runId)).status).toBe("failed");
+    expect(seen).toHaveLength(2);
+  });
+
   it("sets finished_at once on first terminal transition", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-finished-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });

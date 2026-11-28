@@ -336,6 +336,56 @@ describe("run_finished", () => {
     expect(JSON.stringify(sink.events)).not.toContain(SECRET_PATH);
   });
 
+  it("records rerun origin from the console, the CLI header, and MCP", async () => {
+    const sink = createFakeTelemetrySink();
+    const host = await startHost(
+      scriptedFakeAgent([
+        success("seed"),
+        success("ui-rerun"),
+        success("cli-rerun"),
+        success("mcp-rerun"),
+      ]),
+      sink,
+    );
+    await enable(host.call);
+    const seed = await host.call("POST", "/api/runs", {
+      task: netTask("sample"),
+      pipeline: netPipeline("single"),
+    });
+    expect(seed.status).toBe(202);
+    const seedId = seed.body.runId as string;
+    await finishedRun(host.store, seedId, "succeeded");
+
+    const ui = await host.call("POST", `/api/runs/${encodeURIComponent(seedId)}/rerun`, {});
+    expect(ui.status).toBe(202);
+    const uiId = ui.body.runId as string;
+    const uiMeta = await finishedRun(host.store, uiId, "succeeded");
+    expect(uiMeta.origin).toBeUndefined();
+
+    const cli = await host.call(
+      "POST",
+      `/api/runs/${encodeURIComponent(seedId)}/rerun`,
+      {},
+      { [STAGEFLOW_CLIENT_HEADER]: STAGEFLOW_CLI_CLIENT },
+    );
+    expect(cli.status).toBe(202);
+    const cliId = cli.body.runId as string;
+    expect((await finishedRun(host.store, cliId, "succeeded")).origin).toBeUndefined();
+
+    const mcp = await mcpCall(host.base, "start_run", { from_run: seedId });
+    expect(mcp.isError).toBe(false);
+    const mcpId = mcp.payload.runId as string;
+    expect((await finishedRun(host.store, mcpId, "succeeded")).origin).toBeUndefined();
+
+    await getHostTelemetry().flush();
+    expect(runFinished(sink).map((event) => event.properties.origin)).toEqual([
+      "ui",
+      "ui",
+      "cli",
+      "mcp",
+    ]);
+  });
+
   it("emits nothing while consent is off", async () => {
     const sink = createFakeTelemetrySink();
     const host = await startHost(scriptedFakeAgent([success("quiet")]), sink);

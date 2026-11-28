@@ -6,7 +6,7 @@ import {
   globalStageflowHome,
 } from "../project/globalHome.js";
 import type { EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
-import type { RunStore } from "./port.js";
+import type { RunStore, RunTerminalHook } from "./port.js";
 import {
   flattenNestedGlobalStore,
   isGlobalStageflowHome,
@@ -28,6 +28,8 @@ export type RunStoreConfig = {
   kind?: RunStoreKind | "disk";
   /** Default `assert`; Host and tests that need a fresh schema pass `migrate`. */
   openerMode?: RunStoreOpenerMode;
+  /** Called the first time a run is stamped terminal. Must not affect the write. */
+  onRunTerminal?: RunTerminalHook;
 };
 
 export const DISK_STORE_REJECTED =
@@ -119,7 +121,12 @@ export function createRunStoreWithConnection(
   const storeRoot = resolveStoreRoot(config.rootDir);
   mkdirSync(storeRoot, { recursive: true });
   const openerMode = resolveOpenerMode(config);
-  const store = new SqliteRunStore(storeRoot, { openerMode });
+  const store = new SqliteRunStore(storeRoot, {
+    openerMode,
+    ...(config.onRunTerminal !== undefined
+      ? { onRunTerminal: config.onRunTerminal }
+      : {}),
+  });
   return { store, connection: store.connection };
 }
 

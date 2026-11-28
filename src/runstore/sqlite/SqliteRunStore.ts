@@ -1,5 +1,4 @@
 import Database from "better-sqlite3";
-import { noteTerminalRunForTelemetry } from "../../telemetry/productEvents.js";
 import { existsSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -55,6 +54,7 @@ import {
   type RunStatRow,
   type RunStatus,
   type RunStore,
+  type RunTerminalHook,
   type RunSummary,
   type StageExecution,
   type StageExecutionPatch,
@@ -404,25 +404,17 @@ function forkGenerationFromRow(row: ForkGenerationRow): ForkGenerationRecord {
   };
 }
 
-function stageCountFromDagJson(json: string | null): number {
-  if (json == null || json === "") return 0;
-  try {
-    const parsed = JSON.parse(json) as { nodes?: unknown };
-    return Array.isArray(parsed.nodes) ? parsed.nodes.length : 0;
-  } catch {
-    return 0;
-  }
-}
-
 export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
+  private onRunTerminal?: RunTerminalHook;
 
   constructor(
     private readonly storeRoot: string,
-    options?: { openerMode?: SqliteRunStoreOpenerMode },
+    options?: { openerMode?: SqliteRunStoreOpenerMode; onRunTerminal?: RunTerminalHook },
   ) {
+    this.onRunTerminal = options?.onRunTerminal;
     const openerMode =
       options?.openerMode ??
       (process.env.VITEST === "true" ? "migrate" : "assert");
@@ -444,6 +436,10 @@ export class SqliteRunStore implements RunStore {
     applyStorePragmas(this.db);
     applyPendingMigrations(this.db);
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
+  }
+
+  setOnRunTerminal(hook: RunTerminalHook | undefined): void {
+    this.onRunTerminal = hook;
   }
 
   /** Await one-shot disk import before catalog reads (create paths also wait). */
@@ -547,7 +543,7 @@ export class SqliteRunStore implements RunStore {
         pipeline_source: pipelineSource,
         pipeline_body: pipelineBody,
         caller_id: input.callerId ?? null,
-        origin: input.origin ?? input.telemetryOrigin ?? null,
+        origin: input.origin ?? null,
         run_manifest:
           input.runManifest !== undefined
             ? JSON.stringify(input.runManifest)
@@ -585,46 +581,6 @@ export class SqliteRunStore implements RunStore {
   async getRunBySubmission(key: string): Promise<RunSubmissionRecord | null> {
     await this.ready();
     return this.readSubmission(key);
-  }
-
-  private emitRunFinishedTelemetry(
-    runId: string,
-    status: "succeeded" | "failed" | "cancelled",
-    finishedAt: string,
-  ): void {
-    const row = this.db
-      .prepare(
-        `SELECT origin, created_at, pipeline_dag_json FROM runs WHERE run_id = ?`,
-      )
-      .get(runId) as
-      | { origin: string | null; created_at: string; pipeline_dag_json: string | null }
-      | undefined;
-    if (row === undefined) return;
-    const failureReasons: string[] = [];
-    if (status === "failed") {
-      const events = this.db
-        .prepare(
-          `SELECT payload_json FROM stage_events WHERE run_id = ? AND event = 'failed' ORDER BY at ASC`,
-        )
-        .all(runId) as Array<{ payload_json: string | null }>;
-      for (const event of events) {
-        if (event.payload_json == null) continue;
-        try {
-          const payload = JSON.parse(event.payload_json) as { reason?: unknown };
-          if (typeof payload.reason === "string") failureReasons.push(payload.reason);
-        } catch {
-          // ignore a malformed event payload
-        }
-      }
-    }
-    noteTerminalRunForTelemetry({
-      status,
-      origin: row.origin,
-      createdAt: row.created_at,
-      finishedAt,
-      stageCount: stageCountFromDagJson(row.pipeline_dag_json),
-      failureReasons,
-    });
   }
 
   private applyRunStatusUpdate(
@@ -677,11 +633,14 @@ export class SqliteRunStore implements RunStore {
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
       }
-      if (status === "succeeded" || status === "failed" || status === "cancelled") {
+      if (
+        (status === "succeeded" || status === "failed" || status === "cancelled") &&
+        this.onRunTerminal !== undefined
+      ) {
         try {
-          this.emitRunFinishedTelemetry(runId, status, decision.finishedAt);
+          this.onRunTerminal({ runId, status, finishedAt: decision.finishedAt });
         } catch {
-          // Telemetry never changes run status.
+          // The hook never changes run status.
         }
       }
     }
@@ -932,6 +891,14 @@ export class SqliteRunStore implements RunStore {
   async readRunMeta(runId: string): Promise<RunMeta> {
     await this.ready();
     return this.runMetaFromRow(this.getRunRow(runId));
+  }
+
+  async readRunOrigin(runId: string): Promise<string | null> {
+    await this.ready();
+    const row = this.db
+      .prepare(`SELECT origin FROM runs WHERE run_id = ?`)
+      .get(runId) as { origin: string | null } | undefined;
+    return row?.origin ?? null;
   }
 
   async readTaskYaml(runId: string): Promise<string> {

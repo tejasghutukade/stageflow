@@ -35,7 +35,6 @@ import {
   type RunStore,
   type RunPipelineDagSnapshot,
 } from "../runstore/port.js";
-import type { TelemetryOrigin } from "../telemetry/registry.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { TaskFile } from "../types/task.js";
@@ -1850,7 +1849,6 @@ export class RunManager {
       /** Attribution from auth only — never from request body/query. */
       callerId?: string | null;
       origin?: RunOrigin;
-      telemetryOrigin?: TelemetryOrigin;
       skills?: SkillsPayload;
     },
     submission?: RunSubmission,
@@ -1932,18 +1930,18 @@ export class RunManager {
       derivedProjectRoot,
       resolved.kind === "path" ? resolved.taskPath : undefined,
       submission,
-      undefined,
-      input.callerId,
-      input.skills,
-      input.dispatchKey,
-      input.origin,
-      input.telemetryOrigin,
+      {
+        callerId: input.callerId,
+        skills: input.skills,
+        dispatchKey: input.dispatchKey,
+        origin: input.origin,
+      },
     );
   }
 
   async rerun(
     runId: string,
-    options?: { pinned?: boolean; callerId?: string | null; telemetryOrigin?: TelemetryOrigin },
+    options?: { pinned?: boolean; callerId?: string | null; origin?: RunOrigin },
   ): Promise<StartRunResult> {
     if (!this.acceptingWork) {
       return {
@@ -2039,12 +2037,11 @@ export class RunManager {
       rerunProjectRoot,
       undefined,
       undefined,
-      pinned,
-      options?.callerId,
-      undefined,
-      undefined,
-      undefined,
-      options?.telemetryOrigin,
+      {
+        pinned,
+        callerId: options?.callerId,
+        origin: options?.origin,
+      },
     );
   }
 
@@ -3173,13 +3170,19 @@ export class RunManager {
     projectRoot?: string,
     taskPath?: string,
     submission?: RunSubmission,
-    pinned?: { ref: string; resolvedSha: string },
-    callerId?: string | null,
-    skills?: SkillsPayload,
-    dispatchKey?: string,
-    origin?: RunOrigin,
-    telemetryOrigin?: TelemetryOrigin,
+    options?: {
+      pinned?: { ref: string; resolvedSha: string };
+      callerId?: string | null;
+      skills?: SkillsPayload;
+      dispatchKey?: string;
+      origin?: RunOrigin;
+    },
   ): Promise<StartRunResult> {
+    const pinned = options?.pinned;
+    const callerId = options?.callerId;
+    const skills = options?.skills;
+    const dispatchKey = options?.dispatchKey;
+    const origin = options?.origin;
     const persistence = pipelinePersistenceForStart(pipeline);
     if (!persistence.ok) {
       return {
@@ -3406,7 +3409,6 @@ export class RunManager {
           ? { callerId }
           : {}),
         ...(origin !== undefined ? { origin } : {}),
-        ...(telemetryOrigin !== undefined ? { telemetryOrigin } : {}),
         runManifest,
         skipGates,
       });
@@ -3498,7 +3500,6 @@ export class RunManager {
         schedulingHalt,
         callerId,
         ...(origin !== undefined ? { origin } : {}),
-        ...(telemetryOrigin !== undefined ? { telemetryOrigin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
       });
       if (started.created === false) this.clearReservation(admitted.provisionalId);
