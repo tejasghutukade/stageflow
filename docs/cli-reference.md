@@ -1113,6 +1113,8 @@ sf doctor [--json] [--pipeline <path>] [--strict]
 
 Operator preflight: shared `/readyz` checks (store, home, migrations, git), plus bash, Node, credentials presence/source, TLS CA path existence, free disk, and `.mcp.json` commands on PATH. The published artifact store check reports every drift class it finds (hash mismatch, missing content, orphan directory, stale staging), each with a count and up to five example paths, and prints the store size in B, KiB, MiB, or GiB. A separate line, `search index: N artifacts pending`, is the number of artifacts whose body text is not indexed yet. With `--pipeline`, also diffs that pipeline's `requires:` / `secrets:` / stage MCP against the toolchain manifest and curated stage env (same check as MCP `validate` with `preflight: true` / `start_run`). With `--pipeline`, stages that declare [`channels:`](channels.md) also get a live check of each connection (it never sends a message); a failure is `channel_check_failed` with the connection and reason. `--strict` treats `unknown_version` as failure. Exits non-zero when any check is `fail`.
 
+The update section reads the cached release-check file and the latest update journal on disk (no network): `update_install` (detected install method and one-click vs manual capability), `update_available` (whether a newer stable version was cached), and `update_interrupted` (when a prior update stopped mid-way, with the step reached, versions, backup path, and recovery instructions). With `--json`, the same data is in the top-level `update` object alongside `checks`.
+
 **Never use `sf doctor` as a container `HEALTHCHECK`.** Use `GET /livez` for liveness; doctor is a human/CI preflight tool.
 
 ## `sf graph`

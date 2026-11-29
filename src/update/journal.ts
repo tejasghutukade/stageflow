@@ -14,17 +14,34 @@ import path from "node:path";
 import type { InstallMethod } from "./types.js";
 import type { UpdateLaunchSpec } from "./launchSpec.js";
 import { UPDATE_DIRS_TO_KEEP, UPDATE_JOURNAL_FILE, UPDATE_LOCK_FILE, UPDATES_DIR } from "./constants.js";
+import { interruptedRecoveryView } from "./recovery.js";
+import { isInProgressUpdateJournal } from "./journalTerminal.js";
 
 export type UpdateApplyStep =
   | "preparing"
   | "draining"
   | "backing_up"
   | "handing_off"
+  | "installing"
+  | "verifying"
+  | "restarting"
+  | "health_check"
+  | "rolling_back"
+  | "succeeded"
+  | "rolled_back"
+  | "failed_manual"
+  | "interrupted"
   | "cancelled"
   | "failed";
 
 export type UpdateJournalOutcome = {
-  status: "cancelled" | "failed";
+  status:
+    | "cancelled"
+    | "failed"
+    | "interrupted"
+    | "succeeded"
+    | "rolled_back"
+    | "failed_manual";
   code: string | null;
   step: string;
 };
@@ -45,7 +62,7 @@ export type UpdateJournal = {
 
 export type UpdateApplyState = {
   updateId: string;
-  step: "preparing" | "draining" | "backing_up" | "handing_off";
+  step: UpdateApplyStep;
   fromVersion: string;
   toVersion: string;
   installMethod: InstallMethod;
@@ -60,6 +77,10 @@ export type UpdateLastOutcome = {
   code: string | null;
   step: string;
   at: string;
+  fromVersion?: string;
+  toVersion?: string;
+  backupPath?: string | null;
+  recoveryInstructions?: string;
 };
 
 export type UpdateLockBody = {
@@ -67,13 +88,6 @@ export type UpdateLockBody = {
   pid: number;
   startedAt: string;
 };
-
-const IN_PROGRESS: ReadonlySet<UpdateApplyStep> = new Set([
-  "preparing",
-  "draining",
-  "backing_up",
-  "handing_off",
-]);
 
 export function newUpdateId(): string {
   return `upd_${randomBytes(8).toString("hex")}`;
@@ -212,11 +226,11 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
   lastOutcome: UpdateLastOutcome | null;
 } {
   if (!journal) return { apply: null, lastOutcome: null };
-  if (IN_PROGRESS.has(journal.step) && journal.outcome === null) {
+  if (isInProgressUpdateJournal(journal)) {
     return {
       apply: {
         updateId: journal.updateId,
-        step: journal.step as UpdateApplyState["step"],
+        step: journal.step,
         fromVersion: journal.fromVersion,
         toVersion: journal.toVersion,
         installMethod: journal.installMethod,
@@ -227,6 +241,7 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
       lastOutcome: null,
     };
   }
+  const recovery = interruptedRecoveryView(journal);
   return {
     apply: null,
     lastOutcome: {
@@ -235,6 +250,14 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
       code: journal.outcome?.code ?? null,
       step: journal.outcome?.step ?? journal.step,
       at: journal.updatedAt,
+      ...(recovery
+        ? {
+            fromVersion: recovery.fromVersion,
+            toVersion: recovery.toVersion,
+            backupPath: recovery.backupPath,
+            recoveryInstructions: recovery.recoveryInstructions,
+          }
+        : {}),
     },
   };
 }

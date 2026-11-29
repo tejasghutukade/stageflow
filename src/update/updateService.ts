@@ -24,6 +24,7 @@ import { probeInstallEnvironmentFromProcess } from "./liveInstallProbe.js";
 import { runUpdatePreflight, type UpdatePreflightReaders, type UpdatePreflightSignals } from "./preflight.js";
 import type { UpdatePreflightOutcome } from "./preflightTypes.js";
 import { UpdateApplyController, type UpdateApplyResult, type UpdateCancelResult, type UpdateDrain } from "./apply.js";
+import { reconcileInterruptedUpdateAtBoot } from "./interruptedAtBoot.js";
 import { updateDrainDeadlineMs } from "./constants.js";
 import { PendingUpdateExecutor, type UpdateExecutor } from "./executor.js";
 import { captureProcessLaunchSpec, type UpdateLaunchSpec } from "./launchSpec.js";
@@ -46,6 +47,7 @@ export type UpdateServiceDeps = {
   drainDeadlineMs?: number;
   sleep?: (ms: number) => Promise<void>;
   pollMs?: number;
+  isPidAlive?: (pid: number | null) => boolean;
 };
 
 export class UpdateService {
@@ -84,6 +86,10 @@ export class UpdateService {
     this.cachePath = updateCachePath(this.homeDir, deps.cacheFileName ?? UPDATE_CACHE_FILE);
     this.skipPath = updateSkipPath(this.homeDir, UPDATE_SKIP_FILE);
     this.skipSchedule = deps.skipSchedule === true;
+    reconcileInterruptedUpdateAtBoot(this.homeDir, {
+      now: this.now,
+      ...(deps.isPidAlive ? { isPidAlive: deps.isPidAlive } : {}),
+    });
     this.applyController = new UpdateApplyController({
       homeDir: this.homeDir,
       currentVersion: this.currentVersion,

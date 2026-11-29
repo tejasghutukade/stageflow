@@ -28,6 +28,8 @@ import type { RunStore } from "../runstore/port.js";
 import { artifactSearchDoctorCheck, publishedArtifactStoreDoctorCheck } from "../diagnostics/artifactStoreCheck.js";
 import { runStoreIntegrityCheck } from "../runstore/sqlite/applyStorePragmas.js";
 import Database from "better-sqlite3";
+import { readDoctorUpdateSection, type DoctorUpdateSection } from "../diagnostics/updateDoctor.js";
+import type { InstallDescriptor } from "../update/types.js";
 
 export type DoctorCheckStatus = "pass" | "warn" | "fail" | "skipped";
 
@@ -43,6 +45,7 @@ export type DoctorResult = {
   ok: boolean;
   checks: DoctorCheck[];
   preflight?: PipelinePreflightResult;
+  update?: DoctorUpdateSection;
 };
 
 export type DoctorCommandIo = {
@@ -370,6 +373,41 @@ async function mcpCommandsCheck(cwd: string): Promise<DoctorCheck[]> {
   }
 }
 
+function updateSectionToChecks(update: DoctorUpdateSection): DoctorCheck[] {
+  const cap =
+    update.capability.kind === "auto"
+      ? "one-click update available"
+      : update.capability.kind === "command"
+        ? `manual update (${update.capability.reason})`
+        : `notify only (${update.capability.reason})`;
+  const availability = update.available
+    ? update.latest
+      ? `update available: ${update.latest}`
+      : "update available"
+    : "up to date";
+  const checks: DoctorCheck[] = [
+    {
+      id: "update_install",
+      status: "pass",
+      message: `Install method ${update.installMethod}; ${cap}`,
+    },
+    {
+      id: "update_available",
+      status: update.available ? "warn" : "pass",
+      message: `${availability} (current ${update.current})`,
+    },
+  ];
+  if (update.interrupted) {
+    checks.push({
+      id: "update_interrupted",
+      status: "warn",
+      code: "update_interrupted",
+      message: `Interrupted update at step ${update.interrupted.step} (${update.interrupted.fromVersion} → ${update.interrupted.toVersion}). ${update.interrupted.recoveryInstructions}`,
+    });
+  }
+  return checks;
+}
+
 function preflightToDoctorChecks(
   preflight: PipelinePreflightResult,
   strict: boolean,
@@ -411,6 +449,7 @@ export async function runDoctorChecks(options?: {
   env?: NodeJS.ProcessEnv;
   pipeline?: string;
   strict?: boolean;
+  installProbe?: () => InstallDescriptor;
 }): Promise<DoctorResult> {
   const cwd = options?.cwd ?? process.cwd();
   const home = options?.homeDir ?? globalStageflowHome();
@@ -472,6 +511,12 @@ export async function runDoctorChecks(options?: {
   checks.push(...(await mcpCommandsCheck(cwd)));
   checks.push(evalEngineCheck(home));
 
+  const update = readDoctorUpdateSection({
+    homeDir: home,
+    ...(options?.installProbe ? { probe: options.installProbe } : {}),
+  });
+  checks.push(...updateSectionToChecks(update));
+
   let preflight: PipelinePreflightResult | undefined;
   if (options?.pipeline !== undefined) {
     const outcome = await loadPipelineOutcome(options.pipeline, { cwd });
@@ -501,7 +546,7 @@ export async function runDoctorChecks(options?: {
   }
 
   const ok = !checks.some((c) => c.status === "fail");
-  return { ok, checks, ...(preflight !== undefined ? { preflight } : {}) };
+  return { ok, checks, update, ...(preflight !== undefined ? { preflight } : {}) };
 }
 
 type ParsedDoctorArgs = {
@@ -584,7 +629,7 @@ export async function runDoctorCommand(
 export const DOCTOR_USAGE = `Usage:
   sf doctor [--json] [--pipeline <path>] [--strict]
 
-Run Host preflight checks (shared /readyz store/home/migrations/git, full PRAGMA integrity_check, plus bash, Node, credentials, TLS CA paths, free disk, MCP commands).
+Run Host preflight checks (shared /readyz store/home/migrations/git, full PRAGMA integrity_check, plus bash, Node, credentials, TLS CA paths, free disk, MCP commands, cached update availability, install method, and interrupted-update recovery from the local journal).
 With --pipeline, also checks pipeline requires:/secrets:/mcp against the toolchain manifest and curated stage env.
 --strict treats unknown_version as failure (default: warn/pass).
 Do not use sf doctor as a container HEALTHCHECK — use GET /livez instead.
