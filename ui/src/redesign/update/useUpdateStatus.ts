@@ -1,0 +1,52 @@
+import { useCallback, useEffect, useState } from "react";
+import { controlTokenReady, wasControlTokenRequired } from "../../api/controlToken";
+import { getUpdateStatus } from "./updateApi";
+import type { UpdateStatus } from "./updateTypes";
+
+const POLL_MS = 10 * 60 * 1000;
+
+export type UpdateStatusState = {
+  status: UpdateStatus | null;
+  loading: boolean;
+  error: boolean;
+  reload: (force?: boolean) => Promise<void>;
+  setStatus: (next: UpdateStatus) => void;
+};
+
+export function useUpdateStatus(): UpdateStatusState {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const reload = useCallback(async () => {
+    if (wasControlTokenRequired()) return;
+    try {
+      await controlTokenReady;
+      if (wasControlTokenRequired()) return;
+      const next = await getUpdateStatus();
+      setStatus(next);
+      setError(false);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    const interval = window.setInterval(() => {
+      void reload();
+    }, POLL_MS);
+    const onFocus = () => {
+      void reload();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [reload]);
+
+  return { status, loading, error, reload, setStatus };
+}

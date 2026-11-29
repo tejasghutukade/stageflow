@@ -2,6 +2,7 @@ export const UPDATE_CHECK_ENV = "STAGEFLOW_UPDATE_CHECK";
 export const UPDATE_NPM_REGISTRY_ENV = "STAGEFLOW_NPM_REGISTRY";
 
 export const UPDATE_CACHE_FILE = "update-cache.json";
+export const UPDATE_SKIP_FILE = "update-skip.json";
 
 export const GITHUB_REPO = "tejasghutukade/stageflow";
 

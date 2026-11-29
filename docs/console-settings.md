@@ -7,6 +7,8 @@ title: Console - Settings
 
 `#/settings`, reached from the footer of the app rail. A left nav lists six sections; the content is centered.
 
+When the Host finds a newer stable release, the rail footer also shows **Update available · vX** (with a dot). Open it to read release notes, check again, or skip that version. It stays hidden when you are up to date, checks are off, or you skipped the offer.
+
 | Section | What it does |
 |---------|--------------|
 | [General](#general) | Workshop model and disk usage |

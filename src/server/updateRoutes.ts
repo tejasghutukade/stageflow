@@ -27,7 +27,8 @@ export async function handleUpdateRoutes(
     pathname !== "/api/update/check" &&
     pathname !== "/api/update/preflight" &&
     pathname !== "/api/update/apply" &&
-    pathname !== "/api/update/cancel"
+    pathname !== "/api/update/cancel" &&
+    pathname !== "/api/update/skip"
   ) {
     return false;
   }
@@ -85,6 +86,19 @@ export async function handleUpdateRoutes(
       return true;
     }
     json(res, result.status, result.body);
+    return true;
+  }
+  if (pathname === "/api/update/skip" && method === "POST") {
+    const result = service.skipLatest();
+    if (!result.ok) {
+      json(res, 400, { code: result.code });
+      return true;
+    }
+    json(res, 200, result.status);
+    return true;
+  }
+  if (pathname === "/api/update/skip" && method === "DELETE") {
+    json(res, 200, service.unskip());
     return true;
   }
   json(res, 405, { error: "Method not allowed" });
