@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.1] - 2026-11-29
+
+### Added
+- Internal: an architecture test keeps new direct database, process and filesystem access out of feature code.
+
 ## [0.71.0] - 2026-11-29
 
 ### Added

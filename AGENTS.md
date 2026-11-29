@@ -93,6 +93,15 @@ Related docs: [evals.md](docs/evals.md), [envelopes.md](docs/envelopes.md), [hit
 3. No comments unless logic is non-obvious
 4. Do not commit secrets or `.env` files
 
+### Architecture boundaries
+
+Feature code reaches the database, child processes and the filesystem only through interfaces. `tests/architecture.boundaries.test.ts` enforces this with an allowlist (`tests/architecture/boundaries.allowlist.json`) of the files that still import `better-sqlite3`, `child_process` or `fs` directly.
+
+- Do not add a file to the allowlist to make a feature work. Use or add an interface instead.
+- A new adapter (the one place that talks to the database, a process or the disk for an interface) may be added to the allowlist; say why in the PR.
+- When your change removes the last such import from a file, remove that file from the allowlist. The test fails until you do.
+- A new interface method ships with its conformance test in the same PR.
+
 ### Reusable JavaScript functions
 
 Read [docs/functions.md](docs/functions.md) before changing function authoring, execution, access or attachments. The field reference is [YAML catalog: Functions](docs/yaml-catalog.md#functions), the REST routes are in [docs/function-api.md](docs/function-api.md), and the MCP tools are in [docs/mcp.md](docs/mcp.md#function-tools). The design spec `docs/specs/reusable-functions.md` is not in the repository; it may exist in a maintainer's local checkout, so ask for it if you need its requirement ids. Where merged code differs from it, the code and the user docs win. Record a contract change in the user docs in the same change.
