@@ -727,6 +727,7 @@ export function enforceBearerAuth(
   req: IncomingMessage,
   res: ServerResponse,
   required: ControlScope,
+  denied?: { body: Record<string, unknown> },
 ): EnforceBearerResult {
   if (!hasAnyToken(tokens)) return { ok: true, auth: undefined };
   const granted = authenticateBearer(tokens, req.headers.authorization);
@@ -741,7 +742,7 @@ export function enforceBearerAuth(
     return { ok: false };
   }
   if (!scopeSatisfies(granted.scope, required)) {
-    const payload = JSON.stringify({ error: "Forbidden" });
+    const payload = JSON.stringify(denied?.body ?? { error: "Forbidden" });
     res.writeHead(403, {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Length": Buffer.byteLength(payload),

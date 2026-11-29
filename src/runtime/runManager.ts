@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { hostWorkRefusal } from "./hostWorkGate.js";
 import { constants } from "node:fs";
 import { RunSubmissionExistsError, type RunSubmission, type RunSubmissionRecord } from "../runstore/submission.js";
 import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -603,6 +604,9 @@ export class RunManager {
   private readonly projectRoot: string;
   private readonly isGitProject: boolean;
   private acceptingWork = true;
+  private shutdownStarted = false;
+  private pausedForUpdate = false;
+  private readonly updateHeldRuns = new Set<string>();
   private publishedStoreHealthCache?: { home: string; at: number; computedAt: string; disk: import("../runstore/diskUsage.js").DiskBreakdown };
 
   constructor(
@@ -686,6 +690,7 @@ export class RunManager {
   }
 
   stopAcceptingWork(): void {
+    this.shutdownStarted = true;
     const wasAccepting = this.acceptingWork;
     this.acceptingWork = false;
     if (wasAccepting) {
@@ -704,7 +709,45 @@ export class RunManager {
   }
 
   isAcceptingWork(): boolean {
-    return this.acceptingWork;
+    return this.acceptingWork && hostWorkRefusal() === null;
+  }
+
+  pauseForUpdate(): void {
+    this.pausedForUpdate = true;
+    this.acceptingWork = false;
+    for (const [runId, halt] of this.schedulingHalts) {
+      if (!halt.halted) {
+        halt.halted = true;
+        halt.hostShutdown = true;
+        this.updateHeldRuns.add(runId);
+      }
+    }
+  }
+
+  resumeAfterUpdate(): void {
+    if (!this.pausedForUpdate || this.shutdownStarted) return;
+    this.pausedForUpdate = false;
+    this.acceptingWork = true;
+    for (const runId of this.updateHeldRuns) {
+      const halt = this.schedulingHalts.get(runId);
+      if (halt?.hostShutdown) {
+        halt.halted = false;
+        halt.hostShutdown = false;
+      }
+    }
+    this.updateHeldRuns.clear();
+    void this.resumeStalledSchedules().catch((err: unknown) => {
+      log.error("resume.after_update_failed", err instanceof Error ? err.message : String(err));
+    });
+  }
+
+  private refuseNewWork(): { ok: false; reason: string; status: 503; code: "host_updating" | "shutting_down" } | null {
+    const refused = hostWorkRefusal();
+    if (refused) return refused;
+    if (!this.acceptingWork) {
+      return { ok: false, reason: "Host is shutting down", status: 503, code: "shutting_down" };
+    }
+    return null;
   }
 
   async drainActiveStages(options: {
@@ -1857,14 +1900,8 @@ export class RunManager {
     },
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
-    if (!this.acceptingWork) {
-      return {
-        ok: false,
-        reason: "Host is shutting down",
-        status: 503,
-        code: "shutting_down",
-      };
-    }
+    const blocked = this.refuseNewWork();
+    if (blocked) return blocked;
     const hostCwd = this.options.cwd ?? process.cwd();
     const wireRoot =
       typeof input.projectRoot === "string" && input.projectRoot.trim().length > 0
@@ -1947,14 +1984,8 @@ export class RunManager {
     runId: string,
     options?: { pinned?: boolean; callerId?: string | null; origin?: RunOrigin },
   ): Promise<StartRunResult> {
-    if (!this.acceptingWork) {
-      return {
-        ok: false,
-        reason: "Host is shutting down",
-        status: 503,
-        code: "shutting_down",
-      };
-    }
+    const blocked = this.refuseNewWork();
+    if (blocked) return blocked;
     const cwd = this.options.cwd ?? process.cwd();
 
     let pipeline: string | InlinePipelineDefinition;
@@ -2062,14 +2093,8 @@ export class RunManager {
     stageId: string,
     options?: { source?: "explicit" | "auto" },
   ): Promise<RetryStageResult> {
-    if (!this.acceptingWork) {
-      return {
-        ok: false,
-        reason: "Host is shutting down",
-        status: 503,
-        code: "shutting_down",
-      };
-    }
+    const blocked = this.refuseNewWork();
+    if (blocked) return blocked;
     const resumeKey = waitKey(runId, stageId);
     if (this.resumeInFlight.has(resumeKey) || this.retryInFlight.has(resumeKey)) {
       return {
@@ -2284,14 +2309,8 @@ export class RunManager {
       beforeAttemptStart?: (attempt: number) => Promise<void>;
     },
   ): Promise<RetryStageResult> {
-    if (!this.acceptingWork) {
-      return {
-        ok: false,
-        reason: "Host is shutting down",
-        status: 503,
-        code: "shutting_down",
-      };
-    }
+    const blocked = this.refuseNewWork();
+    if (blocked) return blocked;
     const retryKey = waitKey(runId, stageId);
     if (this.retryInFlight.has(retryKey)) {
       return {

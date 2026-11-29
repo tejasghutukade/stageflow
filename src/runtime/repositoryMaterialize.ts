@@ -59,6 +59,7 @@ export type StartFailureCode =
   | "connect_failed"
   | "oauth_backend_unsupported"
   | "shutting_down"
+  | "host_updating"
   | "autostart_disabled"
   | "ensure_project_not_allowed"
   | "claude_as_root";

@@ -1,4 +1,5 @@
 import type { ChecksDisabledReason, UpdateCheckErrorCode } from "./constants.js";
+import type { UpdateApplyState, UpdateLastOutcome } from "./journal.js";
 import type { InstallMethod, UpdateBlockReason, UpdateCapability } from "./types.js";
 
 export type UpdateReleaseNote = {
@@ -24,4 +25,6 @@ export type UpdateStatus = {
   lastCheckError: UpdateCheckErrorCode | null;
   checksEnabled: boolean;
   checksDisabledReason: ChecksDisabledReason | null;
+  apply: UpdateApplyState | null;
+  lastOutcome: UpdateLastOutcome | null;
 };

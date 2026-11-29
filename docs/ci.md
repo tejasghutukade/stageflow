@@ -439,7 +439,7 @@ Preflight returns `200` with `version`, `ok`, `blockers`, `warnings`, and `backu
 | `update_agent_turns` | Blocker — streaming agent turn |
 | `update_author_turns` | Blocker — Workshop, agent-author, or Guide author turn |
 | `update_other_processes` | Blocker — another process using the same package install |
-| `update_in_progress` | Blocker — update apply already running (journal lock; v1 hook returns idle) |
+| `update_in_progress` | Blocker — `update.lock` is held |
 | `update_disk_low` | Blocker — free space under 2× migrated database size plus package allowance |
 | `node_engine_unsupported` | Blocker — running Node does not satisfy target `engines.node` |
 | `update_not_allowed` | Blocker — install capability is not `auto` |
@@ -447,6 +447,21 @@ Preflight returns `200` with `version`, `ok`, `blockers`, `warnings`, and `backu
 | `update_triggers_due_soon` | Warning — schedule trigger due within 15 minutes |
 | `update_inbound_active` | Warning — enabled public web chat or inbound agent channel |
 | `update_process_list_unreadable` | Warning — could not read the process list (darwin/linux best effort) |
+
+### `POST /api/update/apply` and `POST /api/update/cancel` (operator, drive token)
+
+Body is `{ "version", "confirm" }`. Both must equal the cached `latest`. A read token or any non-drive caller gets `403` `update_not_allowed`.
+
+| Code | When |
+|------|------|
+| `update_version_mismatch` | Missing fields (`400`) or `version` / `confirm` is not the cached `latest` (`409`) |
+| `update_not_allowed` | Caller is not a full-control operator, or the install capability is not `auto` (`403`) |
+| `update_preflight_failed` | Preflight blockers other than active stages (`412`, body includes `blockers`) |
+| `update_in_progress` | An apply lock is already held (`409`) |
+| `host_updating` | New runs, trigger fires, agent turns, and eval runs while the Host is draining (`503`) |
+| `update_drain_timeout` | The drain deadline elapsed. The apply is `cancelled` and the Host accepts work again |
+
+`202` returns the apply state (`preparing`, `draining`, `backing_up`, or `handing_off`). Cancel is accepted only while `draining`. The drain deadline is `STAGEFLOW_UPDATE_DRAIN_MS` (default 30 minutes). The drain waits for active stages to finish; it does not signal them.
 
 ## Host lifecycle (sf ui / sf mcp)
 
@@ -469,6 +484,7 @@ Preflight returns `200` with `version`, `ok`, `blockers`, `warnings`, and `backu
 | Variable | Effect |
 |----------|--------|
 | `STAGEFLOW_SHUTDOWN_GRACE_MS` | SIGTERM/SIGINT drain budget in ms (default `8000`). Workers get grace − 2000 ms; the final 2 s are reserved for `interrupted` writes and WAL close. Pair with compose `stop_grace_period` — raising grace without raising `stop_grace_period` truncates the drain under `docker stop`'s default 10 s window |
+| `STAGEFLOW_UPDATE_DRAIN_MS` | How long `POST /api/update/apply` waits for active stages to finish before cancelling (default 30 minutes). The update drain does not SIGTERM or SIGKILL stage workers |
 | `STAGEFLOW_LOG_FORMAT` | `json` or `pretty`. Default: `pretty` on a TTY, `json` otherwise (container / piped logs) |
 | `STAGEFLOW_LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error` (default `info`) |
 | `STAGEFLOW_NO_AUTOSTART` | When set (truthy, not `0`/`false`), CLI verbs that would spawn a detached Host refuse with `autostart_disabled` instead — required for container images where the entrypoint already runs the Host |

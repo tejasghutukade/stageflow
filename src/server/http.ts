@@ -637,6 +637,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             req,
             res,
             scope,
+            pathname === "/api/update" || pathname.startsWith("/api/update/")
+              ? { body: { code: "update_not_allowed", error: "Forbidden" } }
+              : undefined,
           );
           if (!authResult.ok) return true;
           return runWithRequestAuth(

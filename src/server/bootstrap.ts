@@ -114,6 +114,7 @@ import { hostStartedProperties } from "../telemetry/hostFacts.js";
 import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
 import type { TelemetrySink } from "../telemetry/sink.js";
 import { UpdateService, type UpdateServiceDeps } from "../update/updateService.js";
+import { drainFromRunManager, type UpdateDrain } from "../update/runManagerDrain.js";
 import {
   createLivePreflightReaders,
   createLivePreflightSignals,
@@ -159,6 +160,10 @@ export type StageflowHostOptions = {
   /** When set, bootstrap uses this instead of constructing UpdateService. */
   updateService?: UpdateService;
   updateSkipSchedule?: boolean;
+  updateLaunch?: import("../update/launchSpec.js").UpdateLaunchSpec;
+  updateExecutor?: import("../update/executor.js").UpdateExecutor;
+  updateDrain?: UpdateDrain;
+  updateDrainDeadlineMs?: number;
   stageProcessLauncher?: import("../runtime/stageProcessLauncher.js").StageProcessLauncher;
 };
 
@@ -434,6 +439,9 @@ export async function bootstrapStageflowHost(
     ...(options.updateNow ? { now: options.updateNow } : {}),
     ...(options.updateProbe ? { probe: options.updateProbe } : {}),
     ...(options.updateSkipSchedule ? { skipSchedule: true } : {}),
+    ...(options.updateLaunch ? { launch: options.updateLaunch } : {}),
+    ...(options.updateExecutor ? { executor: options.updateExecutor } : {}),
+    ...(options.updateDrainDeadlineMs !== undefined ? { drainDeadlineMs: options.updateDrainDeadlineMs } : {}),
   };
   const updateService =
     options.updateService ?? new UpdateService(updateServiceDeps);
@@ -801,7 +809,12 @@ export async function bootstrapStageflowHost(
     agentHost: () => agentHost,
     probe:
       options.updateProbe ?? (() => probeInstallEnvironmentFromProcess({ env })),
+    updateInProgress: () => updateService.isUpdateInProgress(),
   };
+  updateService.configureApply({
+    drain: options.updateDrain ?? drainFromRunManager(manager),
+    store,
+  });
   updateService.configurePreflight({
     signals: createLivePreflightSignals(preflightHost),
     readers: createLivePreflightReaders(preflightHost),

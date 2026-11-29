@@ -35,3 +35,19 @@ export type ChecksDisabledReason = (typeof CHECKS_DISABLED_REASONS)[number];
 export const UPDATE_PACKAGE_ALLOWANCE_BYTES = 200 * 1024 * 1024;
 export const UPDATE_DISK_MULTIPLIER = 2;
 export const UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS = 15 * 60 * 1000;
+
+export const UPDATE_DRAIN_DEADLINE_ENV = "STAGEFLOW_UPDATE_DRAIN_MS";
+export const DEFAULT_UPDATE_DRAIN_MS = 30 * 60 * 1000;
+export const UPDATE_DRAIN_POLL_MS = 25;
+export const UPDATE_LOCK_FILE = "update.lock";
+export const UPDATES_DIR = "updates";
+export const UPDATE_JOURNAL_FILE = "journal.json";
+export const UPDATE_DIRS_TO_KEEP = 3;
+
+export function updateDrainDeadlineMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[UPDATE_DRAIN_DEADLINE_ENV];
+  if (raw === undefined || raw.trim() === "") return DEFAULT_UPDATE_DRAIN_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_UPDATE_DRAIN_MS;
+  return parsed;
+}

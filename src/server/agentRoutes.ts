@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AgentError, isAgentError } from "../agents/errors.js";
+import { HostNotAcceptingError } from "../runtime/hostWorkGate.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
 import { describeToolkit } from "../toolkit/index.js";
 import { isSessionStatus, type SessionQuery } from "../agents/store.js";
@@ -397,6 +398,8 @@ export async function handleAgentRoutes(
       }
       if (error instanceof URIError) {
         json(res, 400, { code: "agent.invalid", message: "Malformed path" });
+      } else if (error instanceof HostNotAcceptingError) {
+        json(res, error.status, { code: error.code, error: error.message });
       } else if (isAgentError(error)) {
         json(res, error.httpStatus, {
           code: error.code,

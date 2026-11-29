@@ -28,6 +28,8 @@ describe("sf update --check", () => {
       lastCheckError: null,
       checksEnabled: true,
       checksDisabledReason: null,
+      apply: null,
+      lastOutcome: null,
     };
     expect(updateCheckExitCode(upToDate)).toBe(0);
     expect(updateCheckExitCode({ ...upToDate, available: true, latest: "1.0.1" })).toBe(10);

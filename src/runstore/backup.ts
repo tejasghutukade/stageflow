@@ -55,7 +55,8 @@ export type BackupContentsFlag =
   | "agent/auth.json"
   | "artifacts"
   | "a2a-artifacts"
-  | "manifest.json";
+  | "manifest.json"
+  | "identity/consumer-identity.db";
 
 export type BackupManifest = {
   created_at: string;
@@ -92,6 +93,7 @@ export type CreateBackupOptions = {
   noCredentials?: boolean;
   includeA2aArtifacts?: boolean;
   noArtifacts?: boolean;
+  includeMigratedDatabases?: boolean;
   freeSpace?: (rootPath: string) => Promise<{ freeBytes: number }>;
   now?: () => Date;
 };
@@ -169,6 +171,16 @@ function stateDbTripletBytes(homeDir: string): number {
     total += statSync(p).size;
   }
   return total;
+}
+
+function vacuumSqliteInto(source: string, dest: string): void {
+  const db = new Database(source, { fileMustExist: true });
+  try {
+    const escaped = dest.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+  } finally {
+    db.close();
+  }
 }
 
 export function verifyDbSnapshot(
@@ -382,6 +394,20 @@ export async function createBackup(
       const a2aRoot = path.join(homeDir, "a2a-artifacts");
       if (existsSync(a2aRoot)) {
         contents.push("a2a-artifacts");
+      }
+    }
+
+    if (options.includeMigratedDatabases === true) {
+      const identitySrc = path.join(homeDir, "identity", "consumer-identity.db");
+      if (existsSync(identitySrc)) {
+        const identityCopy = path.join(staging, "consumer-identity.db");
+        vacuumSqliteInto(identitySrc, identityCopy);
+        members.push({
+          name: "identity/consumer-identity.db",
+          filePath: identityCopy,
+          mode: 0o600,
+        });
+        contents.push("identity/consumer-identity.db");
       }
     }
 

@@ -42,6 +42,7 @@ export const NETWORK_ERROR_CODES = [
   "insufficient_disk",
   "disk_check_failed",
   "shutting_down",
+  "host_updating",
   "start.token_rejected",
   "inline_pipeline_too_large",
   "skills_invalid_name",

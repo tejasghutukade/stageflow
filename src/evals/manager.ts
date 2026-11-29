@@ -6,6 +6,7 @@ import { loadEvalOutcome } from "../config/loadEval.js";
 import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
 import type { RunStore } from "../runstore/port.js";
+import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
 import { getHostTelemetry } from "../telemetry/emitter.js";
 import { isCoarseErrorCode, type TelemetryEvalStatus, type TelemetryEventProperties } from "../telemetry/registry.js";
 import {
@@ -346,6 +347,7 @@ export class EvalRunManager {
   }
 
   async start(input: StartEvalRunInput): Promise<{ evalRunId: string; runNumber: number }> {
+    assertHostAcceptingWork();
     this.claim();
     let handedOff = false;
     try {

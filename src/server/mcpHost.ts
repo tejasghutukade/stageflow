@@ -53,6 +53,10 @@ export type McpServerOptions = {
   updateProbe?: () => import("../update/types.js").InstallDescriptor;
   updateService?: import("../update/updateService.js").UpdateService;
   updateSkipSchedule?: boolean;
+  updateLaunch?: import("../update/launchSpec.js").UpdateLaunchSpec;
+  updateExecutor?: import("../update/executor.js").UpdateExecutor;
+  updateDrain?: import("../update/runManagerDrain.js").UpdateDrain;
+  updateDrainDeadlineMs?: number;
 };
 
 export async function startMcpServer(
@@ -68,6 +72,10 @@ export async function startMcpServer(
     ...(options.updateProbe ? { updateProbe: options.updateProbe } : {}),
     ...(options.updateService ? { updateService: options.updateService } : {}),
     ...(options.updateSkipSchedule ? { updateSkipSchedule: true } : {}),
+    ...(options.updateLaunch ? { updateLaunch: options.updateLaunch } : {}),
+    ...(options.updateExecutor ? { updateExecutor: options.updateExecutor } : {}),
+    ...(options.updateDrain ? { updateDrain: options.updateDrain } : {}),
+    ...(options.updateDrainDeadlineMs !== undefined ? { updateDrainDeadlineMs: options.updateDrainDeadlineMs } : {}),
   });
   try {
     return await launchMcpServer(boot, options, host, port);

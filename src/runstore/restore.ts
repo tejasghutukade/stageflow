@@ -94,6 +94,7 @@ const ALLOWED_TOP_LEVEL = new Set([
   "settings.json",
   "agent/auth.json",
   "manifest.json",
+  "identity/consumer-identity.db",
 ]);
 
 function isAllowedRestoreMember(name: string): boolean {
@@ -645,6 +646,22 @@ export async function applyRestoreArchive(options: {
           } catch {
             // best-effort
           }
+        }
+      }
+      const identitySrc = path.join(verified.stagingDir, "identity", "consumer-identity.db");
+      if (existsSync(identitySrc)) {
+        const identityDir = path.join(homeDir, "identity");
+        mkdirSync(identityDir, { recursive: true, mode: 0o700 });
+        const identityDest = path.join(identityDir, "consumer-identity.db");
+        for (const suffix of ["", "-wal", "-shm"]) {
+          const sidecar = `${identityDest}${suffix}`;
+          if (existsSync(sidecar)) rmSync(sidecar, { force: true });
+        }
+        copyFileSync(identitySrc, identityDest);
+        try {
+          chmodSync(identityDest, 0o600);
+        } catch {
+          // best-effort
         }
       }
       } catch (error) {

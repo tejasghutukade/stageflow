@@ -16,6 +16,11 @@ import type { InstallDescriptor } from "./types.js";
 import { probeInstallEnvironmentFromProcess } from "./liveInstallProbe.js";
 import { runUpdatePreflight, type UpdatePreflightReaders, type UpdatePreflightSignals } from "./preflight.js";
 import type { UpdatePreflightOutcome } from "./preflightTypes.js";
+import { UpdateApplyController, type UpdateApplyResult, type UpdateCancelResult, type UpdateDrain } from "./apply.js";
+import { updateDrainDeadlineMs } from "./constants.js";
+import { PendingUpdateExecutor, type UpdateExecutor } from "./executor.js";
+import { captureProcessLaunchSpec, type UpdateLaunchSpec } from "./launchSpec.js";
+import type { RunStore } from "../runstore/port.js";
 
 export type UpdateServiceDeps = {
   homeDir: string;
@@ -29,6 +34,11 @@ export type UpdateServiceDeps = {
   telemetryCi?: string;
   cacheFileName?: string;
   skipSchedule?: boolean;
+  launch?: UpdateLaunchSpec;
+  executor?: UpdateExecutor;
+  drainDeadlineMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  pollMs?: number;
 };
 
 export class UpdateService {
@@ -51,6 +61,7 @@ export class UpdateService {
   private preflightSignals: UpdatePreflightSignals | undefined;
   private preflightReaders: UpdatePreflightReaders | undefined;
   private workshopTurnsInFlight: (() => number) | undefined;
+  private readonly applyController: UpdateApplyController;
 
   constructor(deps: UpdateServiceDeps) {
     this.homeDir = deps.homeDir;
@@ -64,6 +75,16 @@ export class UpdateService {
     this.telemetryCi = deps.telemetryCi;
     this.cachePath = updateCachePath(this.homeDir, deps.cacheFileName ?? UPDATE_CACHE_FILE);
     this.skipSchedule = deps.skipSchedule === true;
+    this.applyController = new UpdateApplyController({
+      homeDir: this.homeDir,
+      currentVersion: this.currentVersion,
+      launch: deps.launch ?? captureProcessLaunchSpec(),
+      executor: deps.executor ?? new PendingUpdateExecutor(),
+      drainDeadlineMs: deps.drainDeadlineMs ?? updateDrainDeadlineMs(this.env),
+      now: this.now,
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
+    });
     this.restoreCache();
     if (!this.skipSchedule) this.scheduleNext(UPDATE_FIRST_CHECK_DELAY_MS);
   }
@@ -86,6 +107,26 @@ export class UpdateService {
 
   setWorkshopTurnsInFlight(fn: () => number): void {
     this.workshopTurnsInFlight = fn;
+  }
+
+  configureApply(options: { drain: UpdateDrain; store: RunStore }): void {
+    this.applyController.configure(options);
+  }
+
+  isUpdateInProgress(): boolean {
+    return this.applyController.isInProgress();
+  }
+
+  async apply(body: unknown): Promise<UpdateApplyResult> {
+    return this.applyController.apply({
+      body,
+      status: this.getStatus(),
+      preflight: (version) => this.preflight(version),
+    });
+  }
+
+  async cancelApply(): Promise<UpdateCancelResult> {
+    return this.applyController.cancel();
   }
 
   async preflight(version: string): Promise<UpdatePreflightOutcome> {
@@ -123,6 +164,7 @@ export class UpdateService {
       capability: base.capability,
       checksEnabled: true,
       checksDisabledReason: null,
+      ...this.applyController.views(),
     };
   }
 
@@ -209,6 +251,7 @@ export class UpdateService {
       lastCheckError: null,
       checksEnabled: policy.checksEnabled,
       checksDisabledReason: policy.checksDisabledReason,
+      ...this.applyController.views(),
     };
   }
 

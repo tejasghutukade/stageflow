@@ -10,6 +10,7 @@ import { BodyError, readJsonBody, writeFrame } from "../ndjson.js";
 import { SlidingWindowLimiter } from "../../util/slidingWindowLimiter.js";
 import type { ConsumerAuthorization } from "../../identity/authorization.js";
 import { ConsumerAccessError } from "../../identity/types.js";
+import { HostNotAcceptingError } from "../../runtime/hostWorkGate.js";
 import { webChatVisitorAssistantText, webChatVisitorParts } from "../../channels/renderUiPart.js";
 import type { StepUpOutcome } from "../../identity/stepUp.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPart.js";
@@ -90,6 +91,7 @@ function errorFrame(error: WebChatError): Record<string, unknown> {
 }
 
 function toWebChatError(error: unknown): WebChatError {
+  if (error instanceof HostNotAcceptingError) return new WebChatError(error.code, undefined, error.message);
   if (error instanceof ConsumerAccessError) return new WebChatError(error.code);
   if (error instanceof WebChatError) return error;
   if (isAgentError(error)) {

@@ -1,0 +1,240 @@
+import { randomBytes } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import type { InstallMethod } from "./types.js";
+import type { UpdateLaunchSpec } from "./launchSpec.js";
+import { UPDATE_DIRS_TO_KEEP, UPDATE_JOURNAL_FILE, UPDATE_LOCK_FILE, UPDATES_DIR } from "./constants.js";
+
+export type UpdateApplyStep =
+  | "preparing"
+  | "draining"
+  | "backing_up"
+  | "handing_off"
+  | "cancelled"
+  | "failed";
+
+export type UpdateJournalOutcome = {
+  status: "cancelled" | "failed";
+  code: string | null;
+  step: string;
+};
+
+export type UpdateJournal = {
+  updateId: string;
+  fromVersion: string;
+  toVersion: string;
+  installMethod: InstallMethod;
+  step: UpdateApplyStep;
+  launch: UpdateLaunchSpec;
+  backupPath: string | null;
+  updaterPid: number | null;
+  startedAt: string;
+  updatedAt: string;
+  outcome: UpdateJournalOutcome | null;
+};
+
+export type UpdateApplyState = {
+  updateId: string;
+  step: "preparing" | "draining" | "backing_up" | "handing_off";
+  fromVersion: string;
+  toVersion: string;
+  installMethod: InstallMethod;
+  backupPath: string | null;
+  startedAt: string;
+  updatedAt: string;
+};
+
+export type UpdateLastOutcome = {
+  updateId: string;
+  status: UpdateJournalOutcome["status"];
+  code: string | null;
+  step: string;
+  at: string;
+};
+
+export type UpdateLockBody = {
+  updateId: string;
+  pid: number;
+  startedAt: string;
+};
+
+const IN_PROGRESS: ReadonlySet<UpdateApplyStep> = new Set([
+  "preparing",
+  "draining",
+  "backing_up",
+  "handing_off",
+]);
+
+export function newUpdateId(): string {
+  return `upd_${randomBytes(8).toString("hex")}`;
+}
+
+export function updatesRoot(homeDir: string): string {
+  return path.join(homeDir, UPDATES_DIR);
+}
+
+export function updateDir(homeDir: string, updateId: string): string {
+  return path.join(updatesRoot(homeDir), updateId);
+}
+
+export function updateJournalPath(homeDir: string, updateId: string): string {
+  return path.join(updateDir(homeDir, updateId), UPDATE_JOURNAL_FILE);
+}
+
+export function updateLockPath(homeDir: string): string {
+  return path.join(homeDir, UPDATE_LOCK_FILE);
+}
+
+export function updateLockExists(homeDir: string): boolean {
+  return existsSync(updateLockPath(homeDir));
+}
+
+export function tryAcquireUpdateLock(homeDir: string, body: UpdateLockBody): boolean {
+  mkdirSync(homeDir, { recursive: true });
+  try {
+    writeFileSync(updateLockPath(homeDir), `${JSON.stringify(body)}\n`, { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw err;
+  }
+}
+
+export function releaseUpdateLock(homeDir: string, updateId: string): void {
+  const file = updateLockPath(homeDir);
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<UpdateLockBody>;
+    if (parsed.updateId !== updateId) return;
+    unlinkSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+}
+
+export function writeUpdateJournal(homeDir: string, journal: UpdateJournal): void {
+  const file = updateJournalPath(homeDir, journal.updateId);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  const body: UpdateJournal = {
+    updateId: journal.updateId,
+    fromVersion: journal.fromVersion,
+    toVersion: journal.toVersion,
+    installMethod: journal.installMethod,
+    step: journal.step,
+    launch: {
+      argv: [...journal.launch.argv],
+      cwd: journal.launch.cwd,
+      mode: journal.launch.mode,
+    },
+    backupPath: journal.backupPath,
+    updaterPid: journal.updaterPid,
+    startedAt: journal.startedAt,
+    updatedAt: journal.updatedAt,
+    outcome: journal.outcome
+      ? { status: journal.outcome.status, code: journal.outcome.code, step: journal.outcome.step }
+      : null,
+  };
+  try {
+    writeFileSync(tmp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // the rename may have consumed the temp file
+    }
+    throw err;
+  }
+}
+
+export function readUpdateJournal(homeDir: string, updateId: string): UpdateJournal | null {
+  const file = updateJournalPath(homeDir, updateId);
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as UpdateJournal;
+  } catch {
+    return null;
+  }
+}
+
+export function readLatestUpdateJournal(homeDir: string): UpdateJournal | null {
+  const root = updatesRoot(homeDir);
+  if (!existsSync(root)) return null;
+  let best: UpdateJournal | null = null;
+  for (const name of readdirSync(root)) {
+    const journal = readUpdateJournal(homeDir, name);
+    if (!journal || typeof journal.updatedAt !== "string") continue;
+    if (!best || journal.updatedAt > best.updatedAt) best = journal;
+  }
+  return best;
+}
+
+export function pruneUpdateDirectories(homeDir: string, currentId: string, keep = UPDATE_DIRS_TO_KEEP): void {
+  const root = updatesRoot(homeDir);
+  if (!existsSync(root)) return;
+  const dirs = readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => {
+      const full = path.join(root, entry.name);
+      let stamp = 0;
+      try {
+        stamp = statSync(full).mtimeMs;
+      } catch {
+        stamp = 0;
+      }
+      const journal = readUpdateJournal(homeDir, entry.name);
+      const started = journal ? Date.parse(journal.startedAt) : NaN;
+      if (Number.isFinite(started)) stamp = started;
+      return { name: entry.name, full, stamp };
+    })
+    .sort((a, b) => b.stamp - a.stamp);
+  const keepNames = new Set(dirs.slice(0, keep).map((entry) => entry.name));
+  keepNames.add(currentId);
+  for (const entry of dirs) {
+    if (keepNames.has(entry.name)) continue;
+    rmSync(entry.full, { recursive: true, force: true });
+  }
+}
+
+export function viewsFromJournal(journal: UpdateJournal | null): {
+  apply: UpdateApplyState | null;
+  lastOutcome: UpdateLastOutcome | null;
+} {
+  if (!journal) return { apply: null, lastOutcome: null };
+  if (IN_PROGRESS.has(journal.step) && journal.outcome === null) {
+    return {
+      apply: {
+        updateId: journal.updateId,
+        step: journal.step as UpdateApplyState["step"],
+        fromVersion: journal.fromVersion,
+        toVersion: journal.toVersion,
+        installMethod: journal.installMethod,
+        backupPath: journal.backupPath,
+        startedAt: journal.startedAt,
+        updatedAt: journal.updatedAt,
+      },
+      lastOutcome: null,
+    };
+  }
+  return {
+    apply: null,
+    lastOutcome: {
+      updateId: journal.updateId,
+      status: journal.outcome?.status ?? (journal.step === "cancelled" ? "cancelled" : "failed"),
+      code: journal.outcome?.code ?? null,
+      step: journal.outcome?.step ?? journal.step,
+      at: journal.updatedAt,
+    },
+  };
+}
