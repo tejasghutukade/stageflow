@@ -3,12 +3,14 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
-import { hostMcpCatalogPath, mcpSecretsPath } from "../src/config/mcpHostCatalog.js";
+import { hostMcpCatalogPath } from "../src/config/mcpHostCatalog.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
+
+const mcpSecretsPath = (home: string): string => path.join(home, "secrets", "mcp-secrets.json");
 
 let catalogRoot: string;
 let cleanup: () => Promise<void>;

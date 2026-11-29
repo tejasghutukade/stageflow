@@ -1,76 +1,69 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { ChannelError } from "./errors.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import { bindSyncSecrets, STORE_NAME_PATTERN, type SecretChange, type SyncSecrets } from "../secrets/fileSecretSource.js";
+import { SecretSourceError, type SecretNamespace, type SecretSource } from "../secrets/secretSource.js";
+import { ChannelError, type ChannelErrorCode } from "./errors.js";
 
-export const STORE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
-const MAX_STORE_BYTES = 1048576;
-const MAX_SECRET_LENGTH = 8192;
+export { STORE_NAME_PATTERN };
 
 /** Read side used when resolving `store:NAME` references. */
 export interface SecretReader {
   get(name: string): string | undefined;
 }
 
+const ERROR_CODES: Record<SecretSourceError["code"], ChannelErrorCode> = {
+  SECRET_INVALID_INPUT: "CHANNEL_INVALID_INPUT",
+  SECRET_STORAGE_FAILED: "CHANNEL_STORAGE_FAILED",
+  SECRET_RESOURCE_LIMIT: "CHANNEL_RESOURCE_LIMIT",
+  SECRET_OWNER_UNSUPPORTED: "CHANNEL_STORAGE_FAILED",
+};
+
+function mapped<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof SecretSourceError) throw new ChannelError(ERROR_CODES[error.code]);
+    throw error;
+  }
+}
+
 /**
- * Secrets entered through the console. One JSON file, owner-only, replaced atomically. It lives
- * in the credential root next to provider auth, so it has the same trust level as that file:
- * anything running as the same user can read it. Values are never logged or returned by the API.
+ * Synchronous adapter over a `SecretSource` namespace for one owner (`channels` unless told
+ * otherwise). Secrets entered through the console live in the credential root next to provider
+ * auth, so they have the same trust level as that file: anything running as the same user can
+ * read it. Values are never logged or returned by the API. Source errors become `ChannelError`.
  */
 export class ChannelSecretStore implements SecretReader {
-  constructor(private readonly file: string) {}
+  private readonly secrets: SyncSecrets;
 
-  private read(): Record<string, string> {
-    if (!existsSync(this.file)) return {};
-    try {
-      if (statSync(this.file).size > MAX_STORE_BYTES) throw new ChannelError("CHANNEL_RESOURCE_LIMIT");
-      const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ChannelError("CHANNEL_STORAGE_FAILED");
-      const out: Record<string, string> = {};
-      for (const [name, value] of Object.entries(parsed)) if (typeof value === "string") out[name] = value;
-      return out;
-    } catch (error) {
-      if (error instanceof ChannelError) throw error;
-      throw new ChannelError("CHANNEL_STORAGE_FAILED");
-    }
-  }
-
-  private write(values: Record<string, string>): void {
-    const temporary = `${this.file}.${process.pid}.tmp`;
-    try {
-      mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      writeFileSync(temporary, JSON.stringify(values), { mode: 0o600 });
-      renameSync(temporary, this.file);
-      chmodSync(this.file, 0o600);
-    } catch {
-      throw new ChannelError("CHANNEL_STORAGE_FAILED");
-    }
+  constructor(source: SecretSource, owner: OwnerScope = LOCAL_OWNER, namespace: SecretNamespace = "channels") {
+    this.secrets = mapped(() => bindSyncSecrets(source, owner, namespace));
   }
 
   get(name: string): string | undefined {
-    return this.read()[name];
+    return mapped(() => this.secrets.get(name));
   }
 
   has(name: string): boolean {
-    return this.get(name) !== undefined;
+    return mapped(() => this.secrets.has(name));
+  }
+
+  list(): string[] {
+    return mapped(() => this.secrets.list());
   }
 
   set(name: string, value: string): void {
-    if (!STORE_NAME_PATTERN.test(name) || value.length === 0 || value.length > MAX_SECRET_LENGTH || /[\r\n\0]/.test(value)) {
-      throw new ChannelError("CHANNEL_INVALID_INPUT");
-    }
-    this.write({ ...this.read(), [name]: value });
+    mapped(() => this.secrets.set(name, value));
   }
 
   delete(name: string): void {
-    const values = this.read();
-    if (!(name in values)) return;
-    delete values[name];
-    this.write(values);
+    mapped(() => this.secrets.delete(name));
+  }
+
+  setMany(changes: SecretChange[]): void {
+    mapped(() => this.secrets.setMany(changes));
   }
 
   deleteWithPrefix(prefix: string): void {
-    const values = this.read();
-    const kept = Object.fromEntries(Object.entries(values).filter(([name]) => !name.startsWith(prefix)));
-    if (Object.keys(kept).length !== Object.keys(values).length) this.write(kept);
+    mapped(() => this.secrets.deleteWithPrefix(prefix));
   }
 }

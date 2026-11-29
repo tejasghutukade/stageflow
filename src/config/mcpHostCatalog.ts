@@ -10,8 +10,16 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
-import { globalStageflowHome } from "../project/globalHome.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
+import {
+  bindSyncSecrets,
+  createFileSecretSource,
+  mcpSecretsFilePath,
+  type SyncSecrets,
+} from "../secrets/fileSecretSource.js";
+import { SecretSourceError, type SecretSource } from "../secrets/secretSource.js";
 import {
   assertSafeMcpUrl,
   extractSecrets,
@@ -21,7 +29,7 @@ import {
 /**
  * Host-level MCP state kept under $STAGEFLOW_HOME so it survives image rebuilds:
  * - `mcp/.mcp.json` — servers added from the console, merged over the project `.mcp.json`
- * - `secrets/mcp-secrets.json` — write-only values that fill `${VAR}` in those configs
+ * - the MCP secrets file under `secrets/` (via the secret source) — write-only values that fill `${VAR}` in those configs
  */
 
 export type HostMcpError = Error & {
@@ -60,8 +68,43 @@ export function hostMcpCatalogPath(home: string = globalStageflowHome()): string
   return path.join(home, "mcp", ".mcp.json");
 }
 
-export function mcpSecretsPath(home: string = globalStageflowHome()): string {
-  return path.join(home, "secrets", "mcp-secrets.json");
+function mcpSecrets(home: string, source?: SecretSource): SyncSecrets {
+  return bindSyncSecrets(
+    source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
+    LOCAL_OWNER,
+    "mcp",
+  );
+}
+
+function corruptSecrets(home: string): McpHostStateError {
+  return new McpHostStateError(
+    mcpSecretsFilePath(home),
+    "is not a JSON object of secret names to values",
+  );
+}
+
+/** Reads through the secret source; an unreadable or malformed file is a McpHostStateError, never empty. */
+function readableMcpSecrets<T>(
+  home: string,
+  read: (secrets: SyncSecrets) => T,
+  source?: SecretSource,
+): T {
+  try {
+    return read(mcpSecrets(home, source));
+  } catch (err) {
+    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw corruptSecrets(home);
+    throw err;
+  }
+}
+
+/** Checks the file can be trusted before any change, so a write failure is not reported as corruption. */
+function changeMcpSecrets<T>(
+  home: string,
+  change: (secrets: SyncSecrets) => T,
+  source?: SecretSource,
+): T {
+  readableMcpSecrets(home, (secrets) => secrets.list(), source);
+  return change(mcpSecrets(home, source));
 }
 
 /** Write via a uniquely named tmp file created with the final mode, then rename into place. */
@@ -353,9 +396,10 @@ export function saveHostMcpServer(
   name: string,
   entry: unknown,
   home: string = globalStageflowHome(),
+  source?: SecretSource,
 ): SaveServerResult {
   const validated = validateServerEntry(name, entry);
-  const secrets = readMcpSecrets(home);
+  const secrets = readMcpSecrets(home, source);
   const servers = readHostMcpServers(home);
   const { entry: stored, secrets: pending } = extractSecrets(
     validated,
@@ -369,15 +413,30 @@ export function saveHostMcpServer(
     writeHostMcpServers(servers, home);
     return { name, secretsStored: [] };
   }
-  const secretsFile = mcpSecretsPath(home);
-  const previous = existsSync(secretsFile) ? readFileSync(secretsFile, "utf8") : undefined;
-  writeMcpSecretsFile({ ...secrets, ...pending }, home);
+  const secretsFile = mcpSecretsFilePath(home);
+  const hadSecretsFile = existsSync(secretsFile);
+  changeMcpSecrets(
+    home,
+    (store) =>
+      store.setMany(names.map((secretName) => ({ name: secretName, value: pending[secretName]! }))),
+    source,
+  );
   try {
     writeHostMcpServers(servers, home);
   } catch (err) {
     try {
-      if (previous === undefined) rmSync(secretsFile, { force: true });
-      else atomicWrite(secretsFile, previous, 0o600);
+      if (!hadSecretsFile) {
+        rmSync(secretsFile, { force: true });
+      } else {
+        changeMcpSecrets(
+          home,
+          (store) =>
+            store.setMany(
+              names.map((secretName) => ({ name: secretName, value: secrets[secretName] ?? null })),
+            ),
+          source,
+        );
+      }
     } catch {
       /* best effort: the original error is the one to report */
     }
@@ -415,22 +474,15 @@ export function parsePastedMcpJson(raw: unknown): Record<string, unknown> {
   return inner;
 }
 
-export function readMcpSecrets(home: string = globalStageflowHome()): Record<string, string> {
-  const file = mcpSecretsPath(home);
-  const parsed = readJsonState(file);
-  if (parsed === undefined) return {};
-  if (!isPlainObject(parsed)) {
-    throw new McpHostStateError(file, "is not a JSON object of secret names to values");
-  }
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(parsed)) {
-    if (typeof value === "string" && SECRET_NAME.test(name)) out[name] = value;
-  }
-  return out;
-}
-
-function writeMcpSecretsFile(secrets: Record<string, string>, home: string): void {
-  atomicWrite(mcpSecretsPath(home), `${JSON.stringify(secrets, null, 2)}\n`, 0o600);
+export function readMcpSecrets(
+  home: string = globalStageflowHome(),
+  source?: SecretSource,
+): Record<string, string> {
+  return readableMcpSecrets(
+    home,
+    (store) => Object.fromEntries(store.list().map((name) => [name, store.get(name)!])),
+    source,
+  );
 }
 
 function assertUsableSecret(name: string, value: string): void {
@@ -446,25 +498,32 @@ export function setMcpSecret(
   name: string,
   value: string,
   home: string = globalStageflowHome(),
+  source?: SecretSource,
 ): void {
   assertUsableSecret(name, value);
-  const secrets = readMcpSecrets(home);
-  secrets[name] = value;
-  writeMcpSecretsFile(secrets, home);
+  changeMcpSecrets(home, (store) => store.set(name, value), source);
 }
 
 export function deleteMcpSecret(
   name: string,
   home: string = globalStageflowHome(),
+  source?: SecretSource,
 ): boolean {
-  const secrets = readMcpSecrets(home);
-  if (!Object.hasOwn(secrets, name)) return false;
-  delete secrets[name];
-  writeMcpSecretsFile(secrets, home);
-  return true;
+  return changeMcpSecrets(
+    home,
+    (store) => {
+      if (!store.has(name)) return false;
+      store.delete(name);
+      return true;
+    },
+    source,
+  );
 }
 
 /** Secret names only; values never leave the store through the API. */
-export function listMcpSecretNames(home: string = globalStageflowHome()): string[] {
-  return Object.keys(readMcpSecrets(home)).sort();
+export function listMcpSecretNames(
+  home: string = globalStageflowHome(),
+  source?: SecretSource,
+): string[] {
+  return readableMcpSecrets(home, (store) => store.list(), source).sort();
 }

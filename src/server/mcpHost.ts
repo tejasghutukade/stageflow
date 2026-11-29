@@ -122,6 +122,8 @@ async function launchMcpServer(
           ...(boot.evalRunManager ? { evalRunManager: boot.evalRunManager } : {}),
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
           ...(boot.channels ? { channels: boot.channels } : {}),
+          ...(boot.secretSource ? { secretSource: boot.secretSource } : {}),
+          ...(boot.secrets ? { secrets: boot.secrets } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
         });

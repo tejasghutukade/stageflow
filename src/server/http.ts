@@ -510,6 +510,10 @@ export type OperatorRouteDeps = {
   evalServices?: EvalServices;
   /** Host connections. Guide and MCP use the same service the console does. */
   channels?: ChannelService;
+  /** Shared secret source from Host bootstrap. */
+  secretSource?: import("../secrets/secretSource.js").SecretSource;
+  /** Channel-namespace secrets for trigger routes. */
+  secrets?: import("../channels/secretStore.js").ChannelSecretStore;
   /** Host memories. Guide and MCP use the same host the console does. */
   memories?: MemoryHost;
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
@@ -3666,6 +3670,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             projectRoot: rootDir,
             readJsonBody,
             json,
+            ...(deps.secretSource ? { secretSource: deps.secretSource } : {}),
           })
         ) {
           return true;
@@ -3698,6 +3703,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             readJsonBody,
             readRawBody,
             auditLog,
+            ...(deps.secrets ? { secrets: deps.secrets } : {}),
           })
         ) {
           return true;
@@ -4052,6 +4058,8 @@ async function launchUiServer(
           ...(boot.evalRunManager ? { evalRunManager: boot.evalRunManager } : {}),
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
           ...(boot.channels ? { channels: boot.channels } : {}),
+          ...(boot.secretSource ? { secretSource: boot.secretSource } : {}),
+          ...(boot.secrets ? { secrets: boot.secrets } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.sandboxAdvertised ? { sandboxAdvertised: boot.sandboxAdvertised } : {}),
           ...(options.agentConversationBackend

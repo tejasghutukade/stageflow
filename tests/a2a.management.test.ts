@@ -14,6 +14,7 @@ import { a2aWriteTargetPath, hostA2aConfigFile, resolveA2aConfigPath } from "../
 import { createA2aHost, type A2aHost } from "../src/a2a/server.js";
 import { A2aStore } from "../src/a2a/store.js";
 import { ChannelSecretStore } from "../src/channels/secretStore.js";
+import { createFileSecretSource } from "../src/secrets/fileSecretSource.js";
 import { runA2aCommand } from "../src/cli/a2aCommand.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
@@ -67,7 +68,7 @@ async function setup(options: { env?: NodeJS.ProcessEnv } = {}) {
   const { store, connection } = createRunStoreWithConnection({ rootDir: storeRoot });
   await store.ensureProject(projectRoot);
   const manager = new RunManager({ agent: supplierAgent(), store, cwd: base });
-  const secrets = new ChannelSecretStore(path.join(base, "creds", "channel-secrets.json"));
+  const secrets = new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }));
   const env = { STAGEFLOW_PUBLIC_URL: "https://ws.stage-flow.dev", ...options.env };
   const configFile = path.join(base, "home", "a2a.yaml");
   const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, connection }, undefined, env, secrets);
@@ -687,7 +688,7 @@ describe("token_store callers", () => {
     const config = parse(await readFile(configPath, "utf8"));
     config.callers = callers;
     await writeFile(configPath, stringify(config));
-    return { configPath, secrets: new ChannelSecretStore(path.join(base, "secrets.json")) };
+    return { configPath, secrets: new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base })) };
   };
 
   it("authenticates a stored digest and rejects missing, malformed or ambiguous entries without printing values", async () => {

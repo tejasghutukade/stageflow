@@ -30,11 +30,13 @@ import {
   loadMcpCatalog,
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
+import { globalStageflowHome } from "../project/globalHome.js";
 
 export type ProjectMcpRoutesCtx = {
   projectRoot: string;
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   json: (res: ServerResponse, status: number, body: unknown) => void;
+  secretSource?: import("../secrets/secretSource.js").SecretSource;
 };
 
 function requestAbortSignal(req: IncomingMessage): AbortSignal {
@@ -82,7 +84,8 @@ async function handleRoutes(
   res: ServerResponse,
   ctx: ProjectMcpRoutesCtx,
 ): Promise<boolean> {
-  const { projectRoot, json, readJsonBody } = ctx;
+  const { projectRoot, json, readJsonBody, secretSource } = ctx;
+  const home = globalStageflowHome();
 
   const hostFailure = (err: unknown): boolean => {
     const code = (err as Partial<HostMcpError> | undefined)?.code;
@@ -131,7 +134,7 @@ async function handleRoutes(
       const errors: Array<{ name: string; error: string }> = [];
       for (const [name, entry] of Object.entries(entries)) {
         try {
-          const saved = saveHostMcpServer(name, entry);
+          const saved = saveHostMcpServer(name, entry, home, secretSource);
           added.push(name);
           secretsStored.push(...saved.secretsStored);
         } catch (err) {
@@ -155,7 +158,7 @@ async function handleRoutes(
     for (const [server, entry] of Object.entries(servers)) {
       for (const v of requiredVars(entry)) usedBy.set(v, [...(usedBy.get(v) ?? []), server]);
     }
-    const stored = new Set(listMcpSecretNames());
+    const stored = new Set(listMcpSecretNames(home, secretSource));
     const allowed = new Set(mcpEnvAllowNames());
     json(res, 200, {
       secrets: [...stored].map((name) => ({ name, usedBy: usedBy.get(name) ?? [] })),
@@ -175,7 +178,7 @@ async function handleRoutes(
     const name = nameParam(secretMatch[1]);
     if (name === undefined) return true;
     if (method === "DELETE") {
-      if (!deleteMcpSecret(name)) json(res, 404, { error: "Secret not found", code: "not_found" });
+      if (!deleteMcpSecret(name, home, secretSource)) json(res, 404, { error: "Secret not found", code: "not_found" });
       else json(res, 200, { name });
       return true;
     }
@@ -186,7 +189,7 @@ async function handleRoutes(
       return true;
     }
     try {
-      setMcpSecret(name, body.value);
+      setMcpSecret(name, body.value, home, secretSource);
       json(res, 200, { name });
     } catch (err) {
       if (!hostFailure(err)) throw err;
@@ -262,7 +265,7 @@ async function handleRoutes(
     const body = await bodyObject();
     if (!body) return true;
     try {
-      json(res, 200, saveHostMcpServer(name, body.config));
+      json(res, 200, saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
       if (!hostFailure(err)) throw err;
     }

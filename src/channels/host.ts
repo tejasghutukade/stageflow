@@ -45,12 +45,15 @@ export class ChannelHost {
 
 const hosts = new Map<string, { host: ChannelHost; releasing?: Promise<void> }>();
 
-export function channelHostFor(cwd: string): ChannelHost {
+export function channelHostFor(
+  cwd: string,
+  options: Omit<ChannelRegistryOptions, "cwd"> = {},
+): ChannelHost {
   const key = path.resolve(cwd);
   let entry = hosts.get(key);
   if (entry?.releasing) throw new ChannelError("CHANNEL_CONNECTION_FAILED", true);
   if (!entry) {
-    entry = { host: new ChannelHost(key) };
+    entry = { host: new ChannelHost(key, options) };
     hosts.set(key, entry);
   }
   return entry.host;
