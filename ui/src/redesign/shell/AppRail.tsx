@@ -11,8 +11,11 @@ import { useProviderSummary } from "./useProviderSummary";
 import { UpdateRailItem } from "../update/UpdateRailItem";
 import { useUpdateReconnectWatcher } from "../update/useUpdateReconnectWatcher";
 import { useUpdateStatus } from "../update/useUpdateStatus";
+import { showUpdateRailItem, updateRailLabel } from "../update/updatePanelModel";
+import { settingsPath } from "../settings/SettingsNav";
 import {
   LuChevronsUpDown,
+  LuDownload,
   LuPlug,
   LuPlus,
   LuSearch,
@@ -277,8 +280,9 @@ export function AppRail({
           onReload={update.reload}
         />
 
+        <div className="flex items-center">
         <a
-          className="flex h-[30px] items-center gap-2 rounded-lg px-2.5 no-underline"
+          className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 no-underline"
           href="#/settings"
           title="Provider settings"
           onClick={(e) => {
@@ -295,6 +299,18 @@ export function AppRail({
           </span>
           <LuSettings className="size-3.5 shrink-0 text-[var(--sf-text-3)]" aria-hidden="true" />
         </a>
+        {showUpdateRailItem(update.status) && update.status ? (
+          <a
+            className="flex size-[30px] shrink-0 items-center justify-center rounded-lg no-underline"
+            href={`#${settingsPath("updates")}`}
+            title={updateRailLabel(update.status)}
+            aria-label={updateRailLabel(update.status)}
+            data-testid="rail-update-indicator"
+          >
+            <LuDownload className="size-3.5 text-[var(--sf-needs)]" aria-hidden="true" />
+          </a>
+        ) : null}
+        </div>
       </div>
     </nav>
   );
