@@ -235,7 +235,7 @@ export class UpdateService {
     this.lastManualCheckMs = now;
     const checked = await this.runCheck();
     this.persist(checked);
-    return { status: this.withSkipped(checked) };
+    return { status: this.getStatus() };
   }
 
   private materializeCapability(

@@ -26,8 +26,8 @@ const autoInstall: InstallDescriptor = {
 };
 
 const notifyInstall: InstallDescriptor = {
-  method: "docker",
-  capability: { kind: "notify", reason: "docker" },
+  method: "unknown",
+  capability: { kind: "notify", reason: "not_global_install" },
   packageDir: null,
   globalPrefix: null,
 };

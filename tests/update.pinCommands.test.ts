@@ -121,3 +121,48 @@ describe("pinUpdateCapability", () => {
     expect(prefix.commands.find((c) => c.id === "npm_global")?.text).toBe("npm install -g stageflow@0.71.0");
   });
 });
+describe("check and status return the same pinned commands", () => {
+  it("POST check output matches GET status for a command-only install", async () => {
+    const { UpdateService } = await import("../src/update/updateService.js");
+    const { withIsolatedHome } = await import("./helpers/projectContext.js");
+    const { globalStageflowHome } = await import("../src/project/globalHome.js");
+    await withIsolatedHome(async () => {
+      const packument = JSON.stringify({
+        "dist-tags": { latest: "0.10.0" },
+        versions: { "0.9.0": {}, "0.10.0": {} },
+      });
+      const service = new UpdateService({
+        homeDir: globalStageflowHome(),
+        currentVersion: "0.9.0",
+        runningNode: "20.18.0",
+        env: {},
+        telemetryCi: "false",
+        skipSchedule: true,
+        probe: () => ({
+          method: "pnpm-global",
+          capability: {
+            kind: "command",
+            reason: "not_global_install",
+            commands: [{ id: "pnpm_global", text: "pnpm add -g stageflow@<version>" }],
+          },
+          packageDir: "/p",
+          globalPrefix: null,
+        }),
+        fetch: (async (input: string | URL | Request) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const body = url.startsWith("https://api.github.com/") ? "[]" : packument;
+          return new Response(body, { status: 200 });
+        }) as typeof fetch,
+      });
+      try {
+        const { status } = await service.checkNow();
+        const text = JSON.stringify(status.capability);
+        expect(text).toContain("stageflow@0.10.0");
+        expect(text).not.toContain("<version>");
+        expect(status.capability).toEqual(service.getStatus().capability);
+      } finally {
+        service.dispose();
+      }
+    });
+  });
+});
