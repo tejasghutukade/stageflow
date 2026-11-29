@@ -353,7 +353,7 @@ Stdout is lifecycle-oriented. Per-line bytes are capped (`STAGEFLOW_LOG_MAX_LINE
 
 ## Updating and rolling back
 
-When the console detects a newer release on a Docker install, **Settings → Update** (rail footer **Update available**) shows the exact commands to run on the host. Stageflow inside the container cannot replace its own image. It never runs `docker` or `sudo` for you.
+When the console detects a newer release on a Docker install, **Settings → Updates** (rail footer **Update available**) shows the exact commands to run on the host. See [Updates](updates.md) for checks, the ghcr.io gate, and privacy. Stageflow inside the container cannot replace its own image. It never runs `docker` or `sudo` for you.
 
 **Update (after taking a backup):**
 

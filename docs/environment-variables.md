@@ -36,11 +36,11 @@ Every variable the Host and CLI read, in one place. Details live in the page eac
 | `STAGEFLOW_BUILD_SHA` | Commit surfaced on health and `--version --json` |
 | `STAGEFLOW_IMAGE_DIGEST` | Image digest recorded in run manifests |
 | `STAGEFLOW_IN_DOCKER` | `1` marks a container for browser human-login hints |
-| `STAGEFLOW_INSTALL_METHOD` | Overrides automatic install detection for updates (`npm-global`, `docker`, `source`, `npx`, `project-local`, `pnpm-global`, `yarn-global`, `bun-global`, `version-manager-shim`, `managed`, `unknown`). Invalid values are ignored; the Docker image sets `docker`. See the update notifier spec in the repo |
-| `STAGEFLOW_UPDATE_CHECK` | `0` turns off background and manual update checks for this Host |
+| `STAGEFLOW_INSTALL_METHOD` | Overrides automatic install detection for updates (`npm-global`, `docker`, `source`, `npx`, `project-local`, `pnpm-global`, `yarn-global`, `bun-global`, `version-manager-shim`, `managed`, `unknown`). Invalid values are ignored; the Docker image sets `docker`. See [Updates](updates.md#install-detection-and-override) |
+| `STAGEFLOW_UPDATE_CHECK` | `0` turns off background and manual update checks for this Host. See [Updates — turning checks off](updates.md#turning-checks-off) |
 | `STAGEFLOW_UPDATE_DRAIN_MS` | How long an apply waits for active stages to finish before cancelling (default 30 minutes). The update drain does not signal stage workers |
 | `STAGEFLOW_UPDATE_PROGRESS_FILE` | Set by the detached updater on the relaunched Host. The Host writes migration timestamps there so the health check can wait. Operators leave this unset |
-| `STAGEFLOW_NPM_REGISTRY` | npm registry base URL used for release lookups (before `npm_config_registry` / `NPM_CONFIG_REGISTRY`, then the public registry) |
+| `STAGEFLOW_NPM_REGISTRY` | npm registry base URL used for release lookups (before `npm_config_registry` / `NPM_CONFIG_REGISTRY`, then the public registry). See [Updates — network](updates.md#network-and-privacy) |
 | `STAGEFLOW_LOG_FORMAT`, `STAGEFLOW_LOG_LEVEL`, `STAGEFLOW_LOG_MAX_LINE_BYTES` | Host logging. See [CLI reference](cli-reference.md#environment-variables-selected) |
 
 The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node install's `lib/node_modules/npm/bin/npm-cli.js`, not `npm` on `PATH`). Tests set `SF_UPDATE_NODE_PATH` to a Node binary path; resolution uses that path instead, and the value is never written to disk. `SF_UPDATE_INSTALL_TIMEOUT_MS` (default 10 minutes), `SF_UPDATE_HEALTH_BASE_MS` (default 120 seconds), `SF_UPDATE_HEALTH_CAP_MS` (default 30 minutes), `SF_UPDATE_LOCK_WAIT_MS`, and `SF_UPDATE_POLL_MS` override those deadlines. They are not `STAGEFLOW_*` keys.

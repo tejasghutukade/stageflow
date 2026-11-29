@@ -51,7 +51,7 @@ The tool servers agents and stages can use. The panel has two parts. Full refere
 
 **Check for Stageflow releases:** the on/off switch writes the Host `updateCheckEnabled` setting. It is disabled when an environment variable (`STAGEFLOW_UPDATE_CHECK=0`), CI, a managed console, or a source checkout turns checks off.
 
-The panel shows the current and latest version, when the Host last checked, **Check now**, and **Unskip** when you skipped the current offer. **Release notes and update** opens the same update panel as the rail footer (preflight, one-click install for npm global, manual commands for other install types).
+The panel shows the current and latest version, when the Host last checked, **Check now**, and **Unskip** when you skipped the current offer. **Release notes and update** opens the same update panel as the rail footer (preflight, one-click install for npm global, manual commands for other install types). Details: [Updates](updates.md).
 
 ## Notifications
 

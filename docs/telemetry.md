@@ -76,6 +76,8 @@ This is enforced in code, not only by convention: every event and property comes
 
 Third-party telemetry from libraries Stageflow uses (OpenUI, promptfoo, and similar) is blocked separately and cannot be turned on; see [Evals — privacy](evals.md) and [OpenUI telemetry](environment-variables.md#openui-telemetry).
 
+Background **release update checks** (npm registry, container registry, GitHub release notes) are separate from this opt-in telemetry: they send no Install ID or project data and add no telemetry events. See [Updates — network and privacy](updates.md#network-and-privacy).
+
 ## How it is delivered
 
 Only the **Host** process sends events. The operator console and the CLI **read and write consent** through the Host API or the local consent file; they never send events. **`sf run` without a running Host sends nothing.**

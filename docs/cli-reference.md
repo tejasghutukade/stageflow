@@ -1097,7 +1097,7 @@ sf telemetry off [--json]
 
 ## `sf update`
 
-Check for a newer stable release, apply it, or roll the last update back.
+Check for a newer stable release, apply it, or roll the last update back. End-to-end behaviour, install methods, and privacy: [Updates](updates.md).
 
 ```bash
 sf update --check [--json]

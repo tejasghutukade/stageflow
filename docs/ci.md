@@ -425,6 +425,13 @@ Adjust task, pipeline, and secrets for your project. Dogfood release automation 
 
 With `--json`, stdout is one `UpdateStatus` object (same fields as `GET /api/update`).
 
+| `lastCheckError` | When |
+|------------------|------|
+| `update_check_failed` | Packument parse error or no `latest` dist-tag |
+| `update_registry_timeout` | Registry or GitHub request timed out (5 s) |
+| `update_registry_error` | Registry HTTP error or network failure |
+| `update_check_rate_limited` | `POST /api/update/check` more than once per minute (`429`) |
+
 ## `sf update` apply and rollback
 
 `sf update [--yes] [--json]` applies the latest stable release. `sf update --rollback [--yes] [--json]` restores the newest update backup and reinstalls its previous version. `--check` codes above are unchanged. `--json` prints one object on stdout (fields in [the CLI reference](cli-reference.md#sf-update)); progress is on stderr.
@@ -465,6 +472,14 @@ Preflight returns `200` with `version`, `ok`, `blockers`, `warnings`, and `backu
 | `update_inbound_active` | Warning — enabled public web chat or inbound agent channel |
 | `update_process_list_unreadable` | Warning — could not read the process list (darwin/linux best effort) |
 
+### Update API (operator, drive token)
+
+| Code | When |
+|------|------|
+| `update_unavailable` | Update service not wired on this Host (`503`) |
+| `update_check_setting_invalid` | Body to enable/disable checks is not a boolean (`400`) |
+| `update_nothing_to_skip` | Skip requested but there is no `latest` cached |
+
 ### `POST /api/update/apply` and `POST /api/update/cancel` (operator, drive token)
 
 Body is `{ "version", "confirm" }`. Both must equal the cached `latest`. A read token or any non-drive caller gets `403` `update_not_allowed`.
@@ -479,6 +494,26 @@ Body is `{ "version", "confirm" }`. Both must equal the cached `latest`. A read 
 | `update_drain_timeout` | The drain deadline elapsed. The apply is `cancelled` and the Host accepts work again |
 
 `202` returns the apply state (`preparing`, `draining`, `backing_up`, or `handing_off`). Cancel is accepted only while `draining`. The drain deadline is `STAGEFLOW_UPDATE_DRAIN_MS` (default 30 minutes). The drain waits for active stages to finish; it does not signal them.
+
+### Updater and journal outcome codes
+
+Recorded on `lastOutcome.code` (console, `GET /api/update`, `sf doctor`, `sf update --json`):
+
+| Code | When |
+|------|------|
+| `update_install_failed` | `npm install -g` failed or timed out |
+| `update_verify_failed` | Installed `--version` or native-module check failed |
+| `update_start_failed` | New Host exited during health check (config, `STORE_NEWER`, crash, …) |
+| `update_health_timeout` | New Host did not become ready within the health deadline |
+| `update_rollback_failed` | Automatic rollback did not finish (`failed_manual`; see recovery text) |
+| `update_interrupted` | Updater process gone while journal was non-terminal (power loss, kill, crash) |
+| `update_disk_low` | Backup step could not fit on disk |
+
+### CLI-only refusal codes
+
+| Code | When |
+|------|------|
+| `update_no_backup` | `sf update --rollback` with no qualifying backup on disk |
 
 ## Host lifecycle (sf ui / sf mcp)
 
