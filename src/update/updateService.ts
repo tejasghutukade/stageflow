@@ -7,8 +7,15 @@ import {
   UPDATE_CHECK_JITTER_MS,
   UPDATE_FIRST_CHECK_DELAY_MS,
   UPDATE_MANUAL_CHECK_COOLDOWN_MS,
+  UPDATE_SKIP_FILE,
 } from "./constants.js";
 import { readUpdateCache, writeUpdateCache, updateCachePath } from "./cache.js";
+import {
+  clearSkippedVersion,
+  readSkippedVersion,
+  updateSkipPath,
+  writeSkippedVersion,
+} from "./skipStore.js";
 import { resolveUpdateCheckPolicy } from "./checkPolicy.js";
 import { checkReleasesFromRegistry } from "./releaseSource.js";
 import type { UpdateStatus } from "./statusTypes.js";
@@ -40,6 +47,7 @@ export class UpdateService {
   private readonly probe: () => InstallDescriptor;
   private readonly telemetryCi?: string;
   private readonly cachePath: string;
+  private readonly skipPath: string;
   private readonly skipSchedule: boolean;
 
   private cached: UpdateStatus | null = null;
@@ -58,6 +66,7 @@ export class UpdateService {
     this.probe = deps.probe ?? (() => probeInstallEnvironmentFromProcess({ env: this.env }));
     this.telemetryCi = deps.telemetryCi;
     this.cachePath = updateCachePath(this.homeDir, deps.cacheFileName ?? UPDATE_CACHE_FILE);
+    this.skipPath = updateSkipPath(this.homeDir, UPDATE_SKIP_FILE);
     this.skipSchedule = deps.skipSchedule === true;
     this.restoreCache();
     if (!this.skipSchedule) this.scheduleNext(UPDATE_FIRST_CHECK_DELAY_MS);
@@ -73,21 +82,33 @@ export class UpdateService {
 
   getStatus(): UpdateStatus {
     const base = this.baseStatus(this.cached?.checkedAt ?? null);
-    if (!base.checksEnabled || this.cached === null) return base;
-    return {
+    if (!base.checksEnabled || this.cached === null) return this.withSkipped(base);
+    return this.withSkipped({
       ...this.cached,
       installMethod: base.installMethod,
       capability: base.capability,
       checksEnabled: true,
       checksDisabledReason: null,
-    };
+    });
+  }
+
+  skipLatest(): { ok: true; status: UpdateStatus } | { ok: false; code: "update_nothing_to_skip" } {
+    const status = this.getStatus();
+    if (status.latest === null) return { ok: false, code: "update_nothing_to_skip" };
+    writeSkippedVersion(this.skipPath, status.latest);
+    return { ok: true, status: this.getStatus() };
+  }
+
+  unskip(): UpdateStatus {
+    clearSkippedVersion(this.skipPath);
+    return this.getStatus();
   }
 
   async checkNow(options?: { force?: boolean }): Promise<{ status: UpdateStatus; rateLimited?: boolean }> {
     const base = this.baseStatus(this.cached?.checkedAt ?? null);
     if (!base.checksEnabled) {
       this.cached = base;
-      return { status: base };
+      return { status: this.withSkipped(base) };
     }
     const now = this.now();
     if (!options?.force && now - this.lastManualCheckMs < UPDATE_MANUAL_CHECK_COOLDOWN_MS) {
@@ -96,7 +117,13 @@ export class UpdateService {
     this.lastManualCheckMs = now;
     const checked = await this.runCheck();
     this.persist(checked);
-    return { status: checked };
+    return { status: this.withSkipped(checked) };
+  }
+
+  private withSkipped(status: UpdateStatus): UpdateStatus {
+    const skippedVersion = readSkippedVersion(this.skipPath);
+    const skipped = status.latest !== null && skippedVersion === status.latest;
+    return { ...status, skipped };
   }
 
   private restoreCache(): void {

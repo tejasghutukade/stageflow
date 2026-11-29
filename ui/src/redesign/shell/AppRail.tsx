@@ -8,6 +8,8 @@ import {
 } from "./capacitySlots";
 import { usePinnedPipelines } from "./usePinnedPipelines";
 import { useProviderSummary } from "./useProviderSummary";
+import { UpdateRailItem } from "../update/UpdateRailItem";
+import { useUpdateStatus } from "../update/useUpdateStatus";
 import {
   LuChevronsUpDown,
   LuPlug,
@@ -49,6 +51,7 @@ export function AppRail({
 }: AppRailProps) {
   const pins = usePinnedPipelines();
   const providers = useProviderSummary();
+  const update = useUpdateStatus();
   const slotKinds = health ? capacitySlotKinds(health, heldWaitingCount) : [];
   const hint = capacityHintLine(heldWaitingCount);
   const providerIconClass = providers.failed
@@ -265,6 +268,8 @@ export function AppRail({
             <p className="text-xs leading-[1.35] text-[var(--sf-text-3)]">{hint}</p>
           ) : null}
         </div>
+
+        <UpdateRailItem status={update.status} onStatus={update.setStatus} />
 
         <a
           className="flex h-[30px] items-center gap-2 rounded-lg px-2.5 no-underline"

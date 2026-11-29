@@ -246,6 +246,36 @@ describe("UpdateService status rules", () => {
     expect(resolveNpmRegistryUrl({})).toBe("https://registry.npmjs.org");
   });
 
+  it("marks skipped when the stored skip matches latest and clears when latest moves", async () => {
+    await withIsolatedHome(async () => {
+      const home = globalStageflowHome();
+      const first = makeService(home);
+      try {
+        const { status } = await first.checkNow();
+        expect(status.latest).toBe("0.10.1");
+        expect(first.skipLatest().ok).toBe(true);
+        expect(first.getStatus().skipped).toBe(true);
+        expect(first.unskip().skipped).toBe(false);
+        first.skipLatest();
+      } finally {
+        first.dispose();
+      }
+
+      const bumped = makeService(home, {
+        fetch: fakeFetch(
+          npmPackumentBody({ latest: "0.10.2", versions: { "0.10.2": {}, "0.10.1": {}, "0.9.0": {} } }),
+        ),
+      });
+      try {
+        await bumped.checkNow();
+        expect(bumped.getStatus().skipped).toBe(false);
+        expect(bumped.getStatus().latest).toBe("0.10.2");
+      } finally {
+        bumped.dispose();
+      }
+    });
+  });
+
   it("sanitizes release notes to inert text", async () => {
     await withIsolatedHome(async () => {
       const service = makeService(globalStageflowHome(), {

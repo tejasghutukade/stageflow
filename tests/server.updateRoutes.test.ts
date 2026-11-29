@@ -360,4 +360,103 @@ describe("update HTTP routes", () => {
       }
     });
   });
+
+  it("skips and unskips the latest version, persists across restart", async () => {
+    await withIsolatedHome(async () => {
+      const fixture = await httpFixture();
+      try {
+        const home = globalStageflowHome();
+        const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+        process.env.STAGEFLOW_NPM_REGISTRY = fixture.url;
+        queueRegistryResponse(
+          fixture,
+          npmPackumentBody({
+            latest: "0.71.0",
+            versions: { "0.71.0": {}, [PACKAGE_VERSION]: {} },
+          }),
+        );
+        queueGitHubReleases(fixture, []);
+
+        const startOnce = async () =>
+          startMcpServer({
+            agent: scriptedFakeAgent([]),
+            cwd: home,
+            rootDir: home,
+            store,
+            port: 0,
+            mcpStateless: true,
+            controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE }),
+            updateFetch: installFixtureFetch(fixture.url),
+            updateProbe: () => npmGlobal,
+            updateSkipSchedule: true,
+          });
+
+        const first = await startOnce();
+        try {
+          await fetch(`${first.url}/api/update/check`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          const skipRes = await fetch(`${first.url}/api/update/skip`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          expect(skipRes.status).toBe(200);
+          const skipped = (await skipRes.json()) as { skipped: boolean; available: boolean };
+          expect(skipped.skipped).toBe(true);
+          expect(skipped.available).toBe(true);
+
+          const getRes = await fetch(`${first.url}/api/update`, {
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          expect(((await getRes.json()) as { skipped: boolean }).skipped).toBe(true);
+        } finally {
+          await closeServer(first.server);
+        }
+
+        const second = await startOnce();
+        try {
+          const res = await fetch(`${second.url}/api/update`, {
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          const body = (await res.json()) as { skipped: boolean; latest: string };
+          expect(body.skipped).toBe(true);
+          expect(body.latest).toBe("0.71.0");
+
+          const unskipRes = await fetch(`${second.url}/api/update/skip`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          expect(unskipRes.status).toBe(200);
+          expect(((await unskipRes.json()) as { skipped: boolean }).skipped).toBe(false);
+        } finally {
+          await closeServer(second.server);
+        }
+
+        queueRegistryResponse(
+          fixture,
+          npmPackumentBody({
+            latest: "0.72.0",
+            versions: { "0.72.0": {}, "0.71.0": {}, [PACKAGE_VERSION]: {} },
+          }),
+        );
+        queueGitHubReleases(fixture, []);
+        const fourth = await startOnce();
+        try {
+          const checkRes = await fetch(`${fourth.url}/api/update/check`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${DRIVE}` },
+          });
+          const body = (await checkRes.json()) as { skipped: boolean; latest: string };
+          expect(body.latest).toBe("0.72.0");
+          expect(body.skipped).toBe(false);
+        } finally {
+          await closeServer(fourth.server);
+        }
+      } finally {
+        delete process.env.STAGEFLOW_NPM_REGISTRY;
+        await fixture.close();
+      }
+    });
+  });
 });
