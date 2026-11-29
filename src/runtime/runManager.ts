@@ -767,6 +767,10 @@ export class RunManager {
     return [...this.active.keys()];
   }
 
+  getActiveStageProcessList(): ReturnType<StageProcessLauncher["getActiveStageProcesses"]> {
+    return this.stageProcessLauncher?.getActiveStageProcesses() ?? [];
+  }
+
   getHealth(): CapacityHealth {
     const activeRunIds = this.getActiveRunIds();
     const activeCount = this.getActiveCount();

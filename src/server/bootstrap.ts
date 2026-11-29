@@ -114,6 +114,11 @@ import { hostStartedProperties } from "../telemetry/hostFacts.js";
 import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
 import type { TelemetrySink } from "../telemetry/sink.js";
 import { UpdateService, type UpdateServiceDeps } from "../update/updateService.js";
+import {
+  createLivePreflightReaders,
+  createLivePreflightSignals,
+} from "../update/livePreflight.js";
+import { probeInstallEnvironmentFromProcess } from "../update/liveInstallProbe.js";
 import type { InstallDescriptor } from "../update/types.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
@@ -154,6 +159,7 @@ export type StageflowHostOptions = {
   /** When set, bootstrap uses this instead of constructing UpdateService. */
   updateService?: UpdateService;
   updateSkipSchedule?: boolean;
+  stageProcessLauncher?: import("../runtime/stageProcessLauncher.js").StageProcessLauncher;
 };
 
 export type StageflowHostBootstrap = {
@@ -562,6 +568,12 @@ export async function bootstrapStageflowHost(
     projectRoot: rootDir,
     isGitProject,
     store,
+    ...(options.stageProcessLauncher
+      ? {
+          stageProcessLauncher: options.stageProcessLauncher,
+          executionMode: "process" as const,
+        }
+      : {}),
     maxConcurrent:
       options.maxConcurrent ??
       (hostConfig?.maxConcurrentRunsExplicit
@@ -780,6 +792,20 @@ export async function bootstrapStageflowHost(
     void channels.stop();
   };
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
+  const preflightHost = {
+    homeDir: ctx.globalHome,
+    cwd,
+    store,
+    manager,
+    evalRunManager,
+    agentHost: () => agentHost,
+    probe:
+      options.updateProbe ?? (() => probeInstallEnvironmentFromProcess({ env })),
+  };
+  updateService.configurePreflight({
+    signals: createLivePreflightSignals(preflightHost),
+    readers: createLivePreflightReaders(preflightHost),
+  });
   const mcpStateless = resolveMcpStateless({
     mcpStateless: options.mcpStateless,
   });

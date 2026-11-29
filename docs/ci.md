@@ -425,6 +425,29 @@ Adjust task, pipeline, and secrets for your project. Dogfood release automation 
 
 With `--json`, stdout is one `UpdateStatus` object (same fields as `GET /api/update`).
 
+### `GET /api/update/preflight` (operator, drive token)
+
+Query `version` must equal the cached `latest` from `GET /api/update` (after a successful check); otherwise the Host responds `409` with `update_version_mismatch`.
+
+Preflight returns `200` with `version`, `ok`, `blockers`, `warnings`, and `backup` (`estimatedBytes`, `freeBytes`, `requiredBytes`). It changes no state.
+
+| Code | Role |
+|------|------|
+| `update_version_mismatch` | Query `version` ≠ cached `latest` (HTTP `409`) |
+| `update_active_stages` | Blocker — stage worker processes still running |
+| `update_eval_running` | Blocker — eval run in progress |
+| `update_agent_turns` | Blocker — streaming agent turn |
+| `update_author_turns` | Blocker — Workshop, agent-author, or Guide author turn |
+| `update_other_processes` | Blocker — another process using the same package install |
+| `update_in_progress` | Blocker — update apply already running (journal lock; v1 hook returns idle) |
+| `update_disk_low` | Blocker — free space under 2× migrated database size plus package allowance |
+| `node_engine_unsupported` | Blocker — running Node does not satisfy target `engines.node` |
+| `update_not_allowed` | Blocker — install capability is not `auto` |
+| `update_hitl_gates_waiting` | Warning — runs parked at HITL gates (resume after restart) |
+| `update_triggers_due_soon` | Warning — schedule trigger due within 15 minutes |
+| `update_inbound_active` | Warning — enabled public web chat or inbound agent channel |
+| `update_process_list_unreadable` | Warning — could not read the process list (darwin/linux best effort) |
+
 ## Host lifecycle (sf ui / sf mcp)
 
 `sf run`'s exit codes `0` / `1` / `2` above are unchanged. The long-lived Host (`sf ui` / `sf mcp`) uses a separate exit table.

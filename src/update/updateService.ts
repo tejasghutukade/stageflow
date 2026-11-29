@@ -14,6 +14,8 @@ import { checkReleasesFromRegistry } from "./releaseSource.js";
 import type { UpdateStatus } from "./statusTypes.js";
 import type { InstallDescriptor } from "./types.js";
 import { probeInstallEnvironmentFromProcess } from "./liveInstallProbe.js";
+import { runUpdatePreflight, type UpdatePreflightReaders, type UpdatePreflightSignals } from "./preflight.js";
+import type { UpdatePreflightOutcome } from "./preflightTypes.js";
 
 export type UpdateServiceDeps = {
   homeDir: string;
@@ -46,6 +48,9 @@ export class UpdateService {
   private lastManualCheckMs = 0;
   private scheduleTimer: NodeJS.Timeout | undefined;
   private disposed = false;
+  private preflightSignals: UpdatePreflightSignals | undefined;
+  private preflightReaders: UpdatePreflightReaders | undefined;
+  private workshopTurnsInFlight: (() => number) | undefined;
 
   constructor(deps: UpdateServiceDeps) {
     this.homeDir = deps.homeDir;
@@ -69,6 +74,44 @@ export class UpdateService {
       clearTimeout(this.scheduleTimer);
       this.scheduleTimer = undefined;
     }
+  }
+
+  configurePreflight(options: {
+    signals: UpdatePreflightSignals;
+    readers: UpdatePreflightReaders;
+  }): void {
+    this.preflightSignals = options.signals;
+    this.preflightReaders = options.readers;
+  }
+
+  setWorkshopTurnsInFlight(fn: () => number): void {
+    this.workshopTurnsInFlight = fn;
+  }
+
+  async preflight(version: string): Promise<UpdatePreflightOutcome> {
+    const status = this.getStatus();
+    if (this.preflightSignals === undefined || this.preflightReaders === undefined) {
+      return { status: 409, code: "update_version_mismatch" };
+    }
+    const base = this.preflightSignals;
+    const workshop = this.workshopTurnsInFlight;
+    const signals: UpdatePreflightSignals =
+      workshop === undefined
+        ? base
+        : {
+            ...base,
+            authorTurnsInFlight: () => base.authorTurnsInFlight() + workshop(),
+          };
+    return runUpdatePreflight({
+      version,
+      cachedLatest: status.latest,
+      capability: status.capability,
+      nodeOk: status.nodeOk,
+      nodeUnsupportedReason: status.nodeUnsupportedReason,
+      homeDir: this.homeDir,
+      signals,
+      readers: this.preflightReaders,
+    });
   }
 
   getStatus(): UpdateStatus {

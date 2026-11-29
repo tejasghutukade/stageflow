@@ -510,6 +510,7 @@ export type OperatorRouteDeps = {
   memories?: MemoryHost;
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
   sandboxAdvertised?: { origins: string[]; cardsReachable: boolean };
+  updateService?: import("../update/updateService.js").UpdateService;
 };
 
 /**
@@ -595,6 +596,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
   if (deps.operatorHostSlot) deps.operatorHostSlot.current = operatorHost;
   const workshopChatRegistry =
     deps.workshopChatRegistry ?? new WorkshopChatSessionRegistry(operatorHost);
+  deps.updateService?.setWorkshopTurnsInFlight(() => workshopChatRegistry.turnsInFlightCount());
   const hostActivity = async (): Promise<HostActivity> => ({
     evals: deps.evalRunManager?.isBusy() ? 1 : 0,
     agent_turns: agentHost?.chat.activeTurnCount() ?? 0,
@@ -769,7 +771,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
         if (pathname === "/api/update" || pathname.startsWith("/api/update/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res)) return true;
-          if (await handleUpdateRoutes(req, method, pathname, res, json, boot.updateService)) return true;
+          if (await handleUpdateRoutes(req, method, pathname, res, json, boot.updateService, url)) return true;
         }
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
@@ -4035,6 +4037,7 @@ async function launchUiServer(
             : {}),
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
+          ...(boot.updateService ? { updateService: boot.updateService } : {}),
         });
   const envelope = await createHttpHost({
     boot,

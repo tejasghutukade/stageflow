@@ -114,6 +114,7 @@ async function launchMcpServer(
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
           ...(boot.channels ? { channels: boot.channels } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
+          ...(boot.updateService ? { updateService: boot.updateService } : {}),
         });
   const envelope = await createHttpHost({
     boot,

@@ -31,3 +31,7 @@ export const CHECKS_DISABLED_REASONS = [
 ] as const;
 
 export type ChecksDisabledReason = (typeof CHECKS_DISABLED_REASONS)[number];
+
+export const UPDATE_PACKAGE_ALLOWANCE_BYTES = 200 * 1024 * 1024;
+export const UPDATE_DISK_MULTIPLIER = 2;
+export const UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS = 15 * 60 * 1000;
