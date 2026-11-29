@@ -15,10 +15,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { resolveCliHelp } from "../src/cli.js";
-import { newUpdateId, readUpdateJournal, updateLockExists, writeUpdateJournal, type UpdateJournal } from "../src/update/journal.js";
+import { globalStageflowHome } from "../src/project/globalHome.js";
+import { createRunStore } from "../src/runstore/createStore.js";
+import { loadControlTokens } from "../src/server/controlToken.js";
+import { startMcpServer } from "../src/server/mcpHost.js";
+import { newUpdateId, readUpdateJournal, updateLockExists, viewsFromJournal, writeUpdateJournal, type UpdateJournal } from "../src/update/journal.js";
 import { copyUpdaterScript } from "../src/update/productionExecutor.js";
+import { UpdateService } from "../src/update/updateService.js";
+import type { InstallDescriptor } from "../src/update/types.js";
 import { freePort } from "./helpers/freePort.js";
+import { withIsolatedHome } from "./helpers/projectContext.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
@@ -39,7 +47,10 @@ function entryDir(prefix) {
 async function main() {
   if (process.env.SF_UPDATE_NPM_PID_FILE) fs.writeFileSync(process.env.SF_UPDATE_NPM_PID_FILE, String(process.pid));
   const args = process.argv.slice(2);
-  if (process.env.SF_UPDATE_NPM_LOG) {
+  if (process.env.SF_UPDATE_NPM_CALLS) {
+    fs.appendFileSync(process.env.SF_UPDATE_NPM_CALLS, JSON.stringify({ args }) + "\\n");
+  }
+  if (process.env.SF_UPDATE_NPM_LOG && !fs.existsSync(process.env.SF_UPDATE_NPM_LOG)) {
     fs.writeFileSync(process.env.SF_UPDATE_NPM_LOG, JSON.stringify({
       args,
       script: process.argv[1],
@@ -48,6 +59,28 @@ async function main() {
       openui: process.env.OPENUI_TELEMETRY_DISABLED || "",
       notifier: process.env.npm_config_update_notifier || "",
     }) + "\\n");
+  }
+  if (process.env.SF_UPDATE_NPM_LEAK) process.stdout.write(process.env.SF_UPDATE_NPM_LEAK + "\\n");
+  const spec = args.find((arg) => arg.indexOf("stageflow@") === 0) || "";
+  const requested = spec.slice("stageflow@".length);
+  const preferOffline = args.indexOf("--prefer-offline") >= 0;
+  const fromVersion = (process.env.SF_UPDATE_FROM_VERSION || "").trim();
+  if (preferOffline || (fromVersion !== "" && requested === fromVersion)) {
+    const rollbackMode = process.env.SF_UPDATE_ROLLBACK_NPM || "ok";
+    if (rollbackMode === "fail" || (rollbackMode === "offline-fail" && preferOffline)) {
+      process.stderr.write("rollback install failed\\n");
+      process.exit(1);
+    }
+    const prefixFlag = args.indexOf("--prefix");
+    const prefix = prefixFlag >= 0 ? args[prefixFlag + 1] : "";
+    if (!prefix) process.exit(1);
+    const dest = entryDir(prefix);
+    fs.mkdirSync(dest, { recursive: true });
+    if (!process.env.SF_UPDATE_HOST_TEMPLATE) process.exit(1);
+    fs.copyFileSync(process.env.SF_UPDATE_HOST_TEMPLATE, path.join(dest, "cli.js"));
+    fs.writeFileSync(path.join(dest, "version.txt"), requested + "\\n");
+    process.stdout.write("npm-ok\\n");
+    process.exit(0);
   }
   const mode = process.env.SF_UPDATE_NPM_MODE || "ok";
   if (mode === "hold") {
@@ -109,6 +142,24 @@ if (args[0] === "--version") {
   if (process.env.SF_UPDATE_NATIVE_CHECK === "fail") process.exit(1);
   process.stdout.write("ok\\n");
   process.exit(0);
+} else if (args[0] === "restore") {
+  const home = process.env.STAGEFLOW_HOME;
+  if (!home) process.exit(1);
+  if (process.env.SF_UPDATE_RESTORE_FAIL === "1") {
+    process.stderr.write("restore failed\\n");
+    process.exit(1);
+  }
+  let file;
+  for (const arg of args.slice(1)) {
+    if (!arg.startsWith("-")) { file = arg; break; }
+  }
+  if (!file || args.indexOf("--force") < 0) process.exit(1);
+  fs.copyFileSync(file, path.join(home, "state.db"));
+  const at = Date.now();
+  fs.writeFileSync(path.join(home, "restore-at"), String(at));
+  fs.appendFileSync(path.join(home, "lifecycle.jsonl"), JSON.stringify({ event: "restore", at }) + "\\n");
+  if (args.indexOf("--json") >= 0) process.stdout.write(JSON.stringify({ ok: true }) + "\\n");
+  process.exit(0);
 } else {
   const port = Number(opt("--port"));
   const home = opt("--home");
@@ -126,8 +177,15 @@ if (args[0] === "--version") {
     try { fs.unlinkSync(lockPath); } catch (err) {}
   }
   fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, hostname: os.hostname(), startedAt: new Date().toISOString() }));
-  const never = args.includes("--never-ready");
-  const readyAfter = Number(opt("--ready-after-ms") || "0");
+  const version = fs.readFileSync(versionFile, "utf8").trim();
+  const fromVersion = (process.env.SF_UPDATE_FROM_VERSION || "").trim();
+  const rollbackHost = fromVersion !== "" && version === fromVersion;
+  fs.appendFileSync(path.join(home, "lifecycle.jsonl"), JSON.stringify({ event: "serve", version, at: Date.now() }) + "\\n");
+  if (!rollbackHost && process.env.SF_UPDATE_DB_MARKER) {
+    fs.writeFileSync(path.join(home, "state.db"), process.env.SF_UPDATE_DB_MARKER);
+  }
+  const never = !rollbackHost && args.includes("--never-ready");
+  const readyAfter = rollbackHost ? 0 : Number(opt("--ready-after-ms") || "0");
   const started = Date.now();
   const progressMs = Number(opt("--progress-ms") || "0");
   const progressFile = process.env.STAGEFLOW_UPDATE_PROGRESS_FILE;
@@ -142,10 +200,9 @@ if (args[0] === "--version") {
     fs.renameSync(tmp, progressFile);
   }
   if (progressMs > 0) writeProgress();
-  const exitWhen = opt("--exit-when-healthy");
+  const exitWhen = rollbackHost ? undefined : opt("--exit-when-healthy");
   let sawReady = false;
   let sawLive = false;
-  const version = fs.readFileSync(versionFile, "utf8").trim();
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     let status = 200;
@@ -183,7 +240,7 @@ if (args[0] === "--version") {
     if (progressMs > 0 && progressFile) {
       progressTimer = setInterval(writeProgress, progressMs);
     }
-    const exitAfter = Number(opt("--exit-after-ms") || "0");
+    const exitAfter = rollbackHost ? 0 : Number(opt("--exit-after-ms") || "0");
     if (exitAfter > 0) setTimeout(() => shutdown(Number(opt("--exit-code") || "1")), exitAfter);
   });
 }
@@ -248,6 +305,10 @@ type FixtureOptions = {
   installTimeoutMs?: string;
   versionDelayMs?: string;
   deletePackage?: boolean;
+  rollbackNpm?: string;
+  fromVersion?: string;
+  dbMarker?: string;
+  restoreFail?: boolean;
 };
 
 type Fixture = {
@@ -271,6 +332,7 @@ async function setup(options: FixtureOptions = {}): Promise<Fixture> {
   const port = await freePort();
   const sentinel = `sf-sentinel-${randomBytes(8).toString("hex")}`;
   const toVersion = options.toVersion ?? "9.9.9";
+  const fromVersion = options.fromVersion ?? "0.1.0";
   const fakeNode = path.join(home, "fake-node", "bin", "node");
   const npmCli = path.join(home, "fake-node", "lib", "node_modules", "npm", "bin", "npm-cli.js");
   const decoyDir = path.join(home, "decoy");
@@ -296,9 +358,13 @@ async function setup(options: FixtureOptions = {}): Promise<Fixture> {
   if (options.exitAfterMs !== undefined) hostArgs.push("--exit-after-ms", String(options.exitAfterMs));
   if (options.exitCode !== undefined) hostArgs.push("--exit-code", String(options.exitCode));
   const now = new Date().toISOString();
+  const backupPath = path.join(updateDir, "backup.tar.gz");
+  const backupBody = "db-before-update\n";
+  writeFileSync(backupPath, backupBody);
+  writeFileSync(path.join(home, "state.db"), backupBody);
   const journal: UpdateJournal = {
     updateId,
-    fromVersion: "0.1.0",
+    fromVersion,
     toVersion,
     installMethod: "npm-global",
     step: "handing_off",
@@ -308,7 +374,7 @@ async function setup(options: FixtureOptions = {}): Promise<Fixture> {
       mode: options.mode ?? "detached",
       hostUrl: `http://127.0.0.1:${port}`,
     },
-    backupPath: null,
+    backupPath,
     globalPrefix: prefix,
     updaterPid: null,
     startedAt: now,
@@ -346,14 +412,20 @@ async function setup(options: FixtureOptions = {}): Promise<Fixture> {
     SF_UPDATE_POLL_MS: "20",
     SF_UPDATE_LOCK_WAIT_MS: "8000",
     SF_UPDATE_INSTALL_TIMEOUT_MS: options.installTimeoutMs ?? "20000",
+    SF_UPDATE_FROM_VERSION: fromVersion,
+    SF_UPDATE_NPM_CALLS: path.join(home, "npm-calls.jsonl"),
+    SF_UPDATE_ROLLBACK_NPM: options.rollbackNpm ?? "ok",
+    STAGEFLOW_HOME: home,
     PATH: `${decoyDir}${path.delimiter}${env.PATH ?? ""}`,
   });
+  if (options.dbMarker) env.SF_UPDATE_DB_MARKER = options.dbMarker;
+  if (options.restoreFail) env.SF_UPDATE_RESTORE_FAIL = "1";
   if (options.versionDelayMs) env.SF_UPDATE_VERSION_DELAY_MS = options.versionDelayMs;
   if (options.deletePackage) env.SF_UPDATE_DELETE_DIR = pkg;
   return { home, updateDir, updateId, prefix, port, sentinel, env, releaseFile };
 }
 
-function spawnUpdater(fixture: Fixture): ChildProcess {
+function spawnUpdater(fixture: Fixture, capture?: { chunks: string[] }): ChildProcess {
   const script = copyUpdaterScript(fixture.updateDir);
   const child = spawn(process.execPath, [script], {
     cwd: fixture.updateDir,
@@ -361,8 +433,15 @@ function spawnUpdater(fixture: Fixture): ChildProcess {
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(child);
-  child.stdout?.resume();
-  child.stderr?.resume();
+  if (capture) {
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { capture.chunks.push(chunk); });
+    child.stderr?.on("data", (chunk: string) => { capture.chunks.push(chunk); });
+  } else {
+    child.stdout?.resume();
+    child.stderr?.resume();
+  }
   return child;
 }
 
@@ -376,13 +455,32 @@ function exited(child: ChildProcess): Promise<number | null> {
   });
 }
 
-async function waitFor(label: string, predicate: () => boolean, ms = 8000): Promise<void> {
+async function waitFor(label: string, predicate: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < ms) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(`${label} timed out`);
+}
+
+async function assertRolledBack(fixture: Fixture, child: ChildProcess, code: string, step: string): Promise<void> {
+  expect(await exited(child)).toBe(1);
+  const journal = journalOf(fixture);
+  expect(journal?.step).toBe("rolled_back");
+  expect(journal?.outcome).toMatchObject({ status: "rolled_back", code, step });
+  expect(updateLockExists(fixture.home)).toBe(false);
+  const fromVersion = journal?.fromVersion ?? "";
+  await waitFor("old host", async () => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${fixture.port}/livez`);
+      if (!res.ok) return false;
+      const body = await res.json() as { version?: string };
+      return body.version === fromVersion;
+    } catch {
+      return false;
+    }
+  });
 }
 
 function journalOf(fixture: Fixture): UpdateJournal | null {
@@ -479,28 +577,30 @@ describe("detached updater", () => {
     }
   }, 20_000);
 
-  it("fails verification when the installed version is wrong", async () => {
+  it("rolls back when the installed version is wrong and serves the old version", async () => {
     const fixture = await setup({ installedVersion: "0.0.1" });
     const child = spawnUpdater(fixture);
-    expect(await exited(child)).toBe(1);
-    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_verify_failed", step: "verifying" });
+    await assertRolledBack(fixture, child, "update_verify_failed", "verifying");
     expect(stepLines(fixture)).not.toContain("restarting");
-    expect(updateLockExists(fixture.home)).toBe(false);
+    expect(stepLines(fixture)).toContain("rolling_back");
   });
 
-  it("fails the install when npm exits non-zero", async () => {
+  it("rolls back when npm exits non-zero and serves the old version", async () => {
     const fixture = await setup({ npmMode: "fail" });
     const child = spawnUpdater(fixture);
-    expect(await exited(child)).toBe(1);
-    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_install_failed", step: "installing" });
+    await assertRolledBack(fixture, child, "update_install_failed", "installing");
     expect(stepLines(fixture)).not.toContain("verifying");
+    const calls = readFileSync(path.join(fixture.home, "npm-calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[] });
+    expect(calls[0]?.args).not.toContain("--prefer-offline");
+    expect(calls[1]?.args).toContain("--prefer-offline");
+    expect(calls[1]?.args).toContain("stageflow@0.1.0");
+    expect(calls).toHaveLength(2);
   });
 
-  it("fails the install on timeout without leaving npm running", async () => {
+  it("rolls back when npm hangs past the timeout and does not leave npm running", async () => {
     const fixture = await setup({ npmMode: "hold", installTimeoutMs: "400" });
     const child = spawnUpdater(fixture);
-    expect(await exited(child)).toBe(1);
-    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_install_failed" });
+    await assertRolledBack(fixture, child, "update_install_failed", "installing");
     expect(stepLines(fixture)).not.toContain("verifying");
     const npmPid = Number(readFileSync(path.join(fixture.home, "npm.pid"), "utf8"));
     let alive = true;
@@ -518,9 +618,8 @@ describe("detached updater", () => {
     const extendedChild = spawnUpdater(extended);
     await waitFor("extended health", () => journalOf(extended)?.step === "health_check");
     const extendedAt = Date.now();
-    expect(await exited(extendedChild)).toBe(1);
+    await assertRolledBack(extended, extendedChild, "update_health_timeout", "health_check");
     expect(Date.now() - extendedAt).toBeGreaterThan(3000);
-    expect(journalOf(extended)?.outcome).toMatchObject({ status: "failed", code: "update_health_timeout", step: "health_check" });
 
     const stuck = await setup({
       neverReady: true,
@@ -528,16 +627,17 @@ describe("detached updater", () => {
       healthCapMs: "400",
     });
     const stuckChild = spawnUpdater(stuck);
-    expect(await exited(stuckChild)).toBe(1);
-    expect(journalOf(stuck)?.outcome).toMatchObject({ status: "failed", code: "update_health_timeout", step: "health_check" });
-    expect(updateLockExists(stuck.home)).toBe(false);
+    await assertRolledBack(stuck, stuckChild, "update_health_timeout", "health_check");
   }, 30_000);
 
-  it("fails immediately when the new host exits during the health check", async () => {
-    const fixture = await setup({ neverReady: true, exitAfterMs: 200, exitCode: 3, healthBaseMs: "5000" });
+  it.each([
+    ["BAD_CONFIG", 3],
+    ["STORE_NEWER", 4],
+    ["CRASH", 1],
+  ])("rolls back when the new host exits %s (%i)", async (_name, code) => {
+    const fixture = await setup({ neverReady: true, exitAfterMs: 200, exitCode: code, healthBaseMs: "5000" });
     const child = spawnUpdater(fixture);
-    expect(await exited(child)).toBe(1);
-    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_start_failed", step: "health_check" });
+    await assertRolledBack(fixture, child, "update_start_failed", "health_check");
   });
 
   it("defers SIGINT until the install finishes, then stops without restarting", async () => {
@@ -550,6 +650,7 @@ describe("detached updater", () => {
     expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_interrupted", step: "installing" });
     expect(readFileSync(path.join(fixture.updateDir, "update.log"), "utf8")).toContain("stopping without restart");
     expect(stepLines(fixture)).not.toContain("restarting");
+    expect(stepLines(fixture)).not.toContain("rolling_back");
     expect(existsSync(path.join(fixture.home, "sentinel-received.txt"))).toBe(false);
     expect(updateLockExists(fixture.home)).toBe(false);
   });
@@ -610,5 +711,165 @@ describe("detached updater", () => {
     expect(await exited(child)).toBe(0);
     expect(output.trim()).toBe("ok");
     expect(existsSync(path.join(home, "state.db"))).toBe(false);
+  }, 60_000);
+
+  it("restores the database before the old host starts", async () => {
+    const marker = "migrated-marker";
+    const fixture = await setup({
+      neverReady: true,
+      exitAfterMs: 150,
+      exitCode: 1,
+      dbMarker: marker,
+      healthBaseMs: "5000",
+    });
+    const child = spawnUpdater(fixture);
+    await assertRolledBack(fixture, child, "update_start_failed", "health_check");
+    expect(readFileSync(path.join(fixture.home, "state.db"), "utf8")).toBe("db-before-update\n");
+    expect(readFileSync(path.join(fixture.home, "state.db"), "utf8")).not.toContain(marker);
+    const log = readFileSync(path.join(fixture.updateDir, "update.log"), "utf8");
+    const restoreAt = log.indexOf("rollback restore");
+    const relaunchAt = log.indexOf("rollback relaunch");
+    expect(restoreAt).toBeGreaterThan(-1);
+    expect(relaunchAt).toBeGreaterThan(restoreAt);
+    const events = readFileSync(path.join(fixture.home, "lifecycle.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { event: string; version?: string; at: number });
+    const restore = events.find((event) => event.event === "restore");
+    const oldServe = events.filter((event) => event.event === "serve" && event.version === "0.1.0");
+    expect(restore).toBeDefined();
+    expect(oldServe.length).toBeGreaterThan(0);
+    expect(oldServe.every((event) => event.at >= (restore?.at ?? Number.POSITIVE_INFINITY))).toBe(true);
+    expect(events.some((event) => event.event === "serve" && event.version === "9.9.9" && event.at < (restore?.at ?? 0))).toBe(true);
+  });
+
+  it("ends failed_manual when the rollback reinstall fails and prints both commands", async () => {
+    const fixture = await setup({ npmMode: "fail", rollbackNpm: "fail", mode: "attached" });
+    const capture = { chunks: [] as string[] };
+    const child = spawnUpdater(fixture, capture);
+    expect(await exited(child)).toBe(1);
+    const journal = journalOf(fixture);
+    expect(journal?.step).toBe("failed_manual");
+    expect(journal?.outcome).toMatchObject({
+      status: "failed_manual",
+      code: "update_rollback_failed",
+      step: "installing",
+      failedAt: { code: "update_install_failed", step: "installing" },
+    });
+    const install = "npm install -g stageflow@0.1.0";
+    const restore = `sf restore ${journal?.backupPath}`;
+    const log = readFileSync(path.join(fixture.updateDir, "update.log"), "utf8");
+    expect(log).toContain(install);
+    expect(log).toContain(restore);
+    const output = capture.chunks.join("");
+    expect(output).toContain(install);
+    expect(output).toContain(restore);
+    expect(updateLockExists(fixture.home)).toBe(false);
+    const view = viewsFromJournal(journal);
+    expect(view.lastOutcome?.recoveryInstructions).toContain(install);
+    expect(view.lastOutcome?.recoveryInstructions).toContain(restore);
+    expect(view.lastOutcome?.failedAt).toMatchObject({ code: "update_install_failed", step: "installing" });
+  });
+
+  it("scrubs sentinel secrets and npm auth forms out of the update log", async () => {
+    const fixture = await setup({ npmMode: "fail" });
+    const secret = "sentinel-secret-value";
+    fixture.env.NPM_TOKEN = secret;
+    fixture.env.SF_UPDATE_NPM_LEAK = [
+      `leaked ${secret} end`,
+      "_authToken=npm-auth-token-value",
+      "_auth=npm-auth-basic",
+      "//registry.npmjs.org/:_password=npm-password-value",
+      "Authorization: Bearer npm-bearer-value",
+      "https://builder:npm-url-password@registry.npmjs.org/stageflow",
+    ].join(" ");
+    const child = spawnUpdater(fixture);
+    await assertRolledBack(fixture, child, "update_install_failed", "installing");
+    const log = readFileSync(path.join(fixture.updateDir, "update.log"), "utf8");
+    expect(log).not.toContain(secret);
+    expect(log).not.toContain("npm-auth-token-value");
+    expect(log).not.toContain("npm-auth-basic");
+    expect(log).not.toContain("npm-password-value");
+    expect(log).not.toContain("npm-bearer-value");
+    expect(log).not.toContain("npm-url-password");
+    expect(log).toContain("[REDACTED]");
+  });
+
+  it("keeps the newest three update directories and the current one", async () => {
+    const fixture = await setup();
+    const stamps = [
+      ["upd_old_a", "2020-01-01T00:00:00.000Z"],
+      ["upd_old_b", "2020-01-02T00:00:00.000Z"],
+      ["upd_old_c", "2020-01-03T00:00:00.000Z"],
+      ["upd_old_d", "2020-01-04T00:00:00.000Z"],
+    ] as const;
+    for (const [id, startedAt] of stamps) {
+      const dir = path.join(fixture.home, "updates", id);
+      mkdirSync(dir, { recursive: true });
+      writeUpdateJournal(fixture.home, {
+        ...(journalOf(fixture) as UpdateJournal),
+        updateId: id,
+        startedAt,
+        updatedAt: startedAt,
+      });
+    }
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(0);
+    const names = readdirSync(path.join(fixture.home, "updates")).sort();
+    expect(names).toEqual([fixture.updateId, "upd_old_c", "upd_old_d"].sort());
+    expect(names).toContain(fixture.updateId);
+  });
+
+  it("reports the failed step on GET /api/update after rolling back", async () => {
+    const fixture = await setup({ npmMode: "fail" });
+    const child = spawnUpdater(fixture);
+    await assertRolledBack(fixture, child, "update_install_failed", "installing");
+    const token = "c".repeat(32);
+    const probe: InstallDescriptor = {
+      method: "npm-global",
+      capability: { kind: "auto" },
+      packageDir: "/pkg",
+      globalPrefix: fixture.prefix,
+    };
+    await withIsolatedHome(async () => {
+      const service = new UpdateService({
+        homeDir: fixture.home,
+        currentVersion: "0.1.0",
+        probe: () => probe,
+        skipSchedule: true,
+        isPidAlive: () => false,
+      });
+      const store = createRunStore({ rootDir: globalStageflowHome(), openerMode: "migrate" });
+      const started = await startMcpServer({
+        agent: scriptedFakeAgent([]),
+        cwd: fixture.home,
+        rootDir: fixture.home,
+        store,
+        port: 0,
+        mcpStateless: true,
+        controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: token }),
+        updateService: service,
+      });
+      try {
+        const res = await fetch(`${started.url}/api/update`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const body = await res.json() as {
+          lastOutcome?: { status?: string; code?: string; step?: string; recoveryInstructions?: string };
+        };
+        expect(res.status).toBe(200);
+        expect(body.lastOutcome).toMatchObject({
+          status: "rolled_back",
+          code: "update_install_failed",
+          step: "installing",
+        });
+        expect(body.lastOutcome?.recoveryInstructions).toContain("rolled back to 0.1.0");
+        expect(body.lastOutcome?.recoveryInstructions).toContain("installing");
+        expect(body.lastOutcome?.recoveryInstructions).toContain("update_install_failed");
+      } finally {
+        service.dispose();
+        await new Promise<void>((resolve, reject) => {
+          started.server.close((err) => (err ? reject(err) : resolve()));
+        });
+        await store.close();
+      }
+    });
   }, 60_000);
 });

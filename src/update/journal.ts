@@ -14,7 +14,7 @@ import path from "node:path";
 import type { InstallMethod } from "./types.js";
 import type { UpdateLaunchSpec } from "./launchSpec.js";
 import { UPDATE_DIRS_TO_KEEP, UPDATE_JOURNAL_FILE, UPDATE_LOCK_FILE, UPDATES_DIR } from "./constants.js";
-import { interruptedRecoveryView } from "./recovery.js";
+import { interruptedRecoveryView, outcomeRecoveryView } from "./recovery.js";
 import { isInProgressUpdateJournal } from "./journalTerminal.js";
 
 export type UpdateApplyStep =
@@ -44,6 +44,12 @@ export type UpdateJournalOutcome = {
     | "failed_manual";
   code: string | null;
   step: string;
+  /** Original failure, kept when rollback itself fails (`failed_manual`). */
+  failedAt?: {
+    code: string;
+    step: string;
+    rollbackStep?: string;
+  };
 };
 
 export type UpdateJournal = {
@@ -82,6 +88,11 @@ export type UpdateLastOutcome = {
   toVersion?: string;
   backupPath?: string | null;
   recoveryInstructions?: string;
+  failedAt?: {
+    code: string;
+    step: string;
+    rollbackStep?: string;
+  };
 };
 
 export type UpdateLockBody = {
@@ -177,7 +188,22 @@ export function writeUpdateJournal(homeDir: string, journal: UpdateJournal): voi
     startedAt: journal.startedAt,
     updatedAt: journal.updatedAt,
     outcome: journal.outcome
-      ? { status: journal.outcome.status, code: journal.outcome.code, step: journal.outcome.step }
+      ? {
+          status: journal.outcome.status,
+          code: journal.outcome.code,
+          step: journal.outcome.step,
+          ...(journal.outcome.failedAt
+            ? {
+                failedAt: {
+                  code: journal.outcome.failedAt.code,
+                  step: journal.outcome.failedAt.step,
+                  ...(journal.outcome.failedAt.rollbackStep
+                    ? { rollbackStep: journal.outcome.failedAt.rollbackStep }
+                    : {}),
+                },
+              }
+            : {}),
+        }
       : null,
   };
   try {
@@ -262,7 +288,10 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
       lastOutcome: null,
     };
   }
-  const recovery = interruptedRecoveryView(journal);
+  const interrupted = interruptedRecoveryView(journal);
+  const outcomeRecovery = interrupted ? null : outcomeRecoveryView(journal);
+  const recovery = interrupted ?? outcomeRecovery;
+  const failedAt = outcomeRecovery?.failedAt;
   return {
     apply: null,
     lastOutcome: {
@@ -281,6 +310,7 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
             recoveryInstructions: recovery.recoveryInstructions,
           }
         : {}),
+      ...(failedAt ? { failedAt } : {}),
     },
   };
 }
