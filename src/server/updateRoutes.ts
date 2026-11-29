@@ -28,7 +28,8 @@ export async function handleUpdateRoutes(
     pathname !== "/api/update/preflight" &&
     pathname !== "/api/update/apply" &&
     pathname !== "/api/update/cancel" &&
-    pathname !== "/api/update/skip"
+    pathname !== "/api/update/skip" &&
+    pathname !== "/api/update/settings"
   ) {
     return false;
   }
@@ -99,6 +100,25 @@ export async function handleUpdateRoutes(
   }
   if (pathname === "/api/update/skip" && method === "DELETE") {
     json(res, 200, service.unskip());
+    return true;
+  }
+  if (pathname === "/api/update/settings" && method === "PUT") {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      json(res, 400, { code: "update_check_setting_invalid" });
+      return true;
+    }
+    const record = body !== null && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+    const checksEnabled = record?.checksEnabled;
+    if (typeof checksEnabled !== "boolean") {
+      json(res, 400, { code: "update_check_setting_invalid" });
+      return true;
+    }
+    json(res, 200, service.setUpdateCheckEnabled(checksEnabled));
     return true;
   }
   json(res, 405, { error: "Method not allowed" });

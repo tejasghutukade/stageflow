@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  FIXTURE_APPLY_DRAINING,
   FIXTURE_AVAILABLE,
   FIXTURE_CHECK_ERROR,
   FIXTURE_CHECKS_DISABLED,
@@ -7,7 +8,7 @@ import {
   FIXTURE_NODE_UNSUPPORTED,
   FIXTURE_SKIPPED,
 } from "./updateFixtures";
-import { showUpdateRailItem, skipActionLabel, updateRailLabel } from "./updatePanelModel";
+import { showUpdateRailItem, skipActionLabel, updateApplyInProgress, updateRailLabel } from "./updatePanelModel";
 
 describe("updatePanelModel rail visibility", () => {
   it("shows the rail item only when an update is available and not skipped", () => {
@@ -25,6 +26,12 @@ describe("updatePanelModel rail visibility", () => {
 
   it("labels the rail with the latest version", () => {
     expect(updateRailLabel(FIXTURE_AVAILABLE)).toBe("Update available · v0.10.0");
+  });
+
+  it("shows applying copy on the rail and detects in-progress apply", () => {
+    expect(updateApplyInProgress(FIXTURE_APPLY_DRAINING)).toBe(true);
+    expect(updateRailLabel(FIXTURE_APPLY_DRAINING)).toContain("Updating");
+    expect(updateRailLabel(FIXTURE_APPLY_DRAINING)).toContain("Draining");
   });
 
   it("switches skip action copy", () => {

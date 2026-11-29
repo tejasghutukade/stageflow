@@ -110,7 +110,17 @@ export class UpdateApplyController {
   }
 
   views(): { apply: UpdateApplyState | null; lastOutcome: UpdateLastOutcome | null } {
-    return viewsFromJournal(this.journal ?? readLatestUpdateJournal(this.homeDir));
+    const base = viewsFromJournal(this.journal ?? readLatestUpdateJournal(this.homeDir));
+    if (base.apply?.step === "draining" && this.drain !== undefined) {
+      return {
+        ...base,
+        apply: {
+          ...base.apply,
+          waitingOn: { activeStages: this.drain.activeStageCount() },
+        },
+      };
+    }
+    return base;
   }
 
   async apply(input: {

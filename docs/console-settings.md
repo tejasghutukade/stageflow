@@ -7,7 +7,7 @@ title: Console - Settings
 
 `#/settings`, reached from the footer of the app rail. A left nav lists six sections; the content is centered.
 
-When the Host finds a newer stable release, the rail footer also shows **Update available · vX** (with a dot). Open it to read release notes, check again, or skip that version. It stays hidden when you are up to date, checks are off, or you skipped the offer.
+When the Host finds a newer stable release, the rail footer also shows **Update available · vX** (with a dot). Open it to read release notes, check again, or skip that version. It stays hidden when you are up to date, checks are off, or you skipped the offer — use **Settings → Updates** to unskip or turn checks back on. While an npm global update runs, the rail shows **Updating…** with the current step.
 
 | Section | What it does |
 |---------|--------------|
@@ -17,6 +17,8 @@ When the Host finds a newer stable release, the rail footer also shows **Update 
 | [MCP server](#mcp-server) | How a client reaches this console over MCP |
 | [Project MCP](#project-mcp) | MCP servers and their secrets and sign-ins |
 | [Notifications](#notifications) | Desktop notifications |
+| [Updates](#updates) | Version checks, skipped offers, and one-click update |
+| [Privacy & telemetry](#privacy--telemetry) | Anonymous usage counts |
 
 The console is dark; there is no theme picker. If a request is rejected, the control-token dialog shows the token file path from the Host (`cat <path>`). The token is printed on first start; later starts reuse it and print the file path. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`.
 
@@ -44,6 +46,12 @@ The tool servers agents and stages can use. The panel has two parts. Full refere
 
 - **Project MCP**: the server list. Servers from the project `.mcp.json` are read-only here; servers saved from the console (stored on the Host, not in the project) can be added (**Add server**, or paste a snippet from the server's docs), edited and removed. **Check** connects and lists the server's tools; **Sign in** runs the OAuth flow for servers that need it (agents and Check use it, pipeline stages do not); **Sign out** drops it.
 - **MCP secrets**: values for the `${NAME}` placeholders in server configs. Stored on the Host and never shown again. Enter a value to set or replace it; remove to delete.
+
+## Updates
+
+**Check for Stageflow releases:** the on/off switch writes the Host `updateCheckEnabled` setting. It is disabled when an environment variable (`STAGEFLOW_UPDATE_CHECK=0`), CI, a managed console, or a source checkout turns checks off.
+
+The panel shows the current and latest version, when the Host last checked, **Check now**, and **Unskip** when you skipped the current offer. **Release notes and update** opens the same update panel as the rail footer (preflight, one-click install for npm global, manual commands for other install types).
 
 ## Notifications
 

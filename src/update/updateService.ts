@@ -1,6 +1,7 @@
 import path from "node:path";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { SETTINGS_FILE_NAME } from "../runtime/settingsFile.js";
+import { writeUpdateCheckEnabled } from "./updateSettings.js";
 import {
   UPDATE_CACHE_FILE,
   UPDATE_CHECK_INTERVAL_MS,
@@ -219,6 +220,12 @@ export class UpdateService {
 
   unskip(): UpdateStatus {
     clearSkippedVersion(this.skipPath);
+    return this.getStatus();
+  }
+
+  setUpdateCheckEnabled(enabled: boolean): UpdateStatus {
+    const settingsFilePath = path.join(this.homeDir, SETTINGS_FILE_NAME);
+    writeUpdateCheckEnabled(settingsFilePath, enabled);
     return this.getStatus();
   }
 

@@ -1,4 +1,4 @@
-import type { UpdateStatus } from "./updateTypes";
+import type { UpdateApplyState, UpdateLastOutcome, UpdatePreflightResult, UpdateStatus } from "./updateTypes";
 
 const base: UpdateStatus = {
   current: "0.9.0",
@@ -23,7 +23,138 @@ const base: UpdateStatus = {
   lastCheckError: null,
   checksEnabled: true,
   checksDisabledReason: null,
+  apply: null,
+  lastOutcome: null,
 };
+
+function applyFixture(step: UpdateApplyState["step"], extra: Partial<UpdateApplyState> = {}): UpdateStatus {
+  return {
+    ...base,
+    apply: {
+      updateId: "upd-1",
+      step,
+      fromVersion: "0.9.0",
+      toVersion: "0.10.0",
+      installMethod: "npm-global",
+      backupPath: step === "draining" || step === "preparing" ? null : "/data/updates/upd-1/backup",
+      startedAt: "2026-01-02T12:00:00.000Z",
+      updatedAt: "2026-01-02T12:01:00.000Z",
+      ...extra,
+    },
+    lastOutcome: null,
+  };
+}
+
+export const FIXTURE_APPLY_DRAINING: UpdateStatus = applyFixture("draining", {
+  waitingOn: { activeStages: 2 },
+});
+
+export const FIXTURE_APPLY_BACKING_UP: UpdateStatus = applyFixture("backing_up");
+export const FIXTURE_APPLY_INSTALLING: UpdateStatus = applyFixture("installing");
+export const FIXTURE_APPLY_RESTARTING: UpdateStatus = applyFixture("restarting");
+export const FIXTURE_APPLY_HEALTH: UpdateStatus = applyFixture("health_check");
+
+export const FIXTURE_OUTCOME_CANCELLED: UpdateStatus = {
+  ...base,
+  apply: null,
+  lastOutcome: {
+    updateId: "upd-c",
+    status: "cancelled",
+    code: null,
+    step: "draining",
+    at: "2026-01-02T12:05:00.000Z",
+  },
+};
+
+export const FIXTURE_OUTCOME_DRAIN_TIMEOUT: UpdateStatus = {
+  ...base,
+  apply: null,
+  lastOutcome: {
+    updateId: "upd-t",
+    status: "cancelled",
+    code: "update_drain_timeout",
+    step: "draining",
+    at: "2026-01-02T12:30:00.000Z",
+  },
+};
+
+export const FIXTURE_OUTCOME_ROLLED_BACK: UpdateStatus = {
+  ...base,
+  apply: null,
+  lastOutcome: {
+    updateId: "upd-r",
+    status: "rolled_back",
+    code: "update_install_failed",
+    step: "installing",
+    at: "2026-01-02T13:00:00.000Z",
+    fromVersion: "0.9.0",
+    toVersion: "0.10.0",
+    recoveryInstructions: "The update failed at installing (update_install_failed) and was rolled back to 0.9.0.",
+  },
+};
+
+export const FIXTURE_OUTCOME_FAILED_MANUAL: UpdateStatus = {
+  ...base,
+  apply: null,
+  lastOutcome: {
+    updateId: "upd-fm",
+    status: "failed_manual",
+    code: "update_rollback_failed",
+    step: "rolling_back",
+    at: "2026-01-02T13:00:00.000Z",
+    fromVersion: "0.9.0",
+    recoveryInstructions: "Rollback failed after installing (update_install_failed). Run these commands:\nnpm install -g stageflow@0.9.0\nsf restore <backup>",
+    failedAt: { code: "update_install_failed", step: "installing" },
+  },
+};
+
+export const FIXTURE_OUTCOME_INTERRUPTED: UpdateStatus = {
+  ...base,
+  apply: null,
+  lastOutcome: {
+    updateId: "upd-i",
+    status: "interrupted",
+    code: "update_interrupted",
+    step: "installing",
+    at: "2026-01-02T13:00:00.000Z",
+    fromVersion: "0.9.0",
+    toVersion: "0.10.0",
+    backupPath: "/data/updates/upd-i/backup",
+    recoveryInstructions:
+      "The install may be incomplete: run `npm install -g stageflow@0.10.0`, then run `sf restore /data/updates/upd-i/backup` if the Host will not start.",
+  },
+};
+
+export const FIXTURE_PREFLIGHT_BLOCKERS: UpdatePreflightResult = {
+  version: "0.10.0",
+  ok: false,
+  blockers: [
+    { code: "update_eval_running" },
+    { code: "update_disk_low", freeBytes: 1000, requiredBytes: 9_000_000, estimatedBytes: 4_000_000 },
+  ],
+  warnings: [{ code: "update_hitl_gates_waiting", count: 1 }],
+  backup: { estimatedBytes: 4_000_000, freeBytes: 1000, requiredBytes: 9_000_000 },
+};
+
+export const FIXTURE_PREFLIGHT_WARNINGS: UpdatePreflightResult = {
+  version: "0.10.0",
+  ok: true,
+  blockers: [],
+  warnings: [
+    { code: "update_hitl_gates_waiting", count: 2 },
+    { code: "update_triggers_due_soon", count: 1, withinMs: 900_000 },
+    { code: "update_inbound_active" },
+  ],
+  backup: {
+    estimatedBytes: 50_000_000,
+    freeBytes: 20_000_000_000,
+    requiredBytes: 150_000_000,
+  },
+};
+
+export function outcomeFixture(lastOutcome: UpdateLastOutcome): UpdateStatus {
+  return { ...base, apply: null, lastOutcome };
+}
 
 export const FIXTURE_AVAILABLE: UpdateStatus = { ...base };
 

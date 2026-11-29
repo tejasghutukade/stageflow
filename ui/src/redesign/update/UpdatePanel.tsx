@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { LuDownload } from "react-icons/lu";
 import {
   BTN,
@@ -8,12 +8,24 @@ import {
   MONO,
 } from "../evals/datasets/DialogShell";
 import {
+  UpdateApplyProgress,
+  UpdateCancelButton,
+  UpdateLastOutcomeBlock,
+  UpdatePostReloadBanner,
+} from "./UpdateApplySection";
+import { UpdateConfirmDialog } from "./UpdateConfirmDialog";
+import { UpdateCommandList } from "./UpdateCommandRows";
+import {
+  applyUpdate,
+  cancelUpdateApply,
   checkUpdateNow,
+  getUpdateStatus,
   createHostBackup,
+  fetchUpdatePreflight,
   skipUpdateVersion,
   unskipUpdateVersion,
+  UpdateApiError,
 } from "./updateApi";
-import { UpdateCommandList } from "./UpdateCommandRows";
 import {
   checksDisabledHeadline,
   formatCheckedAt,
@@ -23,13 +35,17 @@ import {
   MINOR_UPDATE_WARNING,
   minorWarningVisible,
   skipActionLabel,
+  updateApplyErrorMessage,
+  updateApplyInProgress,
+  updatePrimaryDisabled,
 } from "./updatePanelModel";
-import type { UpdateStatus } from "./updateTypes";
+import type { UpdatePreflightResult, UpdateStatus } from "./updateTypes";
 
 export type UpdatePanelProps = {
   status: UpdateStatus;
   onClose: () => void;
   onStatus: (next: UpdateStatus) => void;
+  onReload: () => Promise<void>;
 };
 
 export function UpdatePanelBody({
@@ -42,6 +58,11 @@ export function UpdatePanelBody({
   backupBusy,
   backupNotice,
   onBackupNow,
+  applyBusy,
+  applyError,
+  onStartUpdate,
+  onCancelApply,
+  cancelBusy,
 }: {
   status: UpdateStatus;
   checkBusy: boolean;
@@ -52,9 +73,17 @@ export function UpdatePanelBody({
   backupBusy?: boolean;
   backupNotice?: string | null;
   onBackupNow?: () => void;
+  applyBusy: boolean;
+  applyError: string | null;
+  onStartUpdate: () => void;
+  onCancelApply: () => void;
+  cancelBusy: boolean;
 }) {
+  const inProgress = updateApplyInProgress(status);
   return (
     <div className="flex flex-col gap-5 px-5 pb-5" data-testid="update-panel-body">
+      <UpdatePostReloadBanner status={status} />
+
       {!status.checksEnabled ? (
         <p className="text-[13px] text-[var(--sf-text-2)]">
           {checksDisabledHeadline(status.checksDisabledReason)}
@@ -73,6 +102,9 @@ export function UpdatePanelBody({
           </span>
         </div>
       </div>
+
+      {status.apply ? <UpdateApplyProgress apply={status.apply} /> : null}
+      {!status.apply && status.lastOutcome ? <UpdateLastOutcomeBlock status={status} /> : null}
 
       {status.available && status.kind ? (
         <div className="flex flex-col gap-2">
@@ -156,6 +188,30 @@ export function UpdatePanelBody({
         </div>
       ) : null}
 
+      {status.available && status.capability.kind === "auto" ? (
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            className={`${BTN_PRIMARY} self-start`}
+            disabled={updatePrimaryDisabled(status) || applyBusy}
+            data-testid="update-start"
+            onClick={onStartUpdate}
+          >
+            {inProgress ? "Update in progress…" : `Update to v${status.latest ?? ""}`}
+          </button>
+          {applyError ? (
+            <p className="text-xs text-[var(--sf-fail)]" data-testid="update-apply-error">
+              {applyError}
+            </p>
+          ) : null}
+          <UpdateCancelButton
+            apply={status.apply}
+            busy={cancelBusy}
+            onCancel={onCancelApply}
+          />
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-1">
         <span className={LABEL}>Last checked</span>
         <span className="text-[13px] text-[var(--sf-text-2)]">{formatCheckedAt(status.checkedAt)}</span>
@@ -178,7 +234,7 @@ export function UpdatePanelBody({
           Check now
         </button>
         {status.latest && status.checksEnabled ? (
-          <button type="button" className={BTN} disabled={skipBusy} onClick={onSkipToggle}>
+          <button type="button" className={BTN} disabled={skipBusy || inProgress} onClick={onSkipToggle}>
             {skipActionLabel(status.skipped)}
           </button>
         ) : null}
@@ -187,12 +243,18 @@ export function UpdatePanelBody({
   );
 }
 
-export function UpdatePanel({ status, onClose, onStatus }: UpdatePanelProps) {
+export function UpdatePanel({ status, onClose, onStatus, onReload }: UpdatePanelProps) {
   const [checkBusy, setCheckBusy] = useState(false);
   const [skipBusy, setSkipBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [checkNotice, setCheckNotice] = useState("");
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [preflight, setPreflight] = useState<UpdatePreflightResult | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
 
   const onCheckNow = useCallback(async () => {
     if (checkBusy) return;
@@ -239,32 +301,109 @@ export function UpdatePanel({ status, onClose, onStatus }: UpdatePanelProps) {
     }
   }, [backupBusy]);
 
+  const openConfirm = useCallback(() => {
+    setApplyError(null);
+    setPreflight(null);
+    setPreflightError(null);
+    setConfirmOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!confirmOpen || !status.latest) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await fetchUpdatePreflight(status.latest!);
+        if (!cancelled) setPreflight(result);
+      } catch {
+        if (!cancelled) setPreflightError("Could not load preflight.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [confirmOpen, status.latest]);
+
+  const onConfirmApply = useCallback(async () => {
+    if (!status.latest || applyBusy) return;
+    setApplyBusy(true);
+    setApplyError(null);
+    try {
+      await applyUpdate(status.latest);
+      setConfirmOpen(false);
+      const next = await getUpdateStatus();
+      onStatus(next);
+      await onReload();
+    } catch (err) {
+      if (err instanceof UpdateApiError) {
+        setApplyError(updateApplyErrorMessage(err.code, err.status));
+        setConfirmOpen(false);
+      } else {
+        setApplyError("Update failed");
+      }
+    } finally {
+      setApplyBusy(false);
+    }
+  }, [applyBusy, onReload, status.latest]);
+
+  const onCancelApply = useCallback(async () => {
+    if (cancelBusy) return;
+    setCancelBusy(true);
+    try {
+      const next = await cancelUpdateApply();
+      onStatus(next);
+    } catch {
+      setApplyError("Cancel failed");
+    } finally {
+      setCancelBusy(false);
+    }
+  }, [cancelBusy, onStatus]);
+
   return (
-    <DialogShell
-      title="Stageflow update"
-      subtitle={status.latest ? `v${status.latest} is available` : "Check for updates"}
-      width="w-[560px]"
-      onClose={onClose}
-    >
-      <div className="flex items-center gap-2 border-b border-[var(--sf-hairline)] px-5 py-3 text-[var(--sf-text-3)]">
-        <LuDownload className="size-4" aria-hidden="true" />
-        <span className="text-[13px]">
-          {status.available
-            ? "A newer stable release is available."
-            : "You are up to date on the latest stable release."}
-        </span>
-      </div>
-      <UpdatePanelBody
-        status={status}
-        checkBusy={checkBusy}
-        checkNotice={checkNotice}
-        onCheckNow={() => void onCheckNow()}
-        onSkipToggle={() => void onSkipToggle()}
-        skipBusy={skipBusy}
-        backupBusy={backupBusy}
-        backupNotice={backupNotice}
-        onBackupNow={status.installMethod === "docker" ? () => void onBackupNow() : undefined}
-      />
-    </DialogShell>
+    <>
+      <DialogShell
+        title="Stageflow update"
+        subtitle={status.latest ? `v${status.latest} is available` : "Check for updates"}
+        width="w-[560px]"
+        onClose={onClose}
+      >
+        <div className="flex items-center gap-2 border-b border-[var(--sf-hairline)] px-5 py-3 text-[var(--sf-text-3)]">
+          <LuDownload className="size-4" aria-hidden="true" />
+          <span className="text-[13px]">
+            {updateApplyInProgress(status)
+              ? `Updating to v${status.apply?.toVersion ?? status.latest ?? ""}…`
+              : status.available
+                ? "A newer stable release is available."
+                : "You are up to date on the latest stable release."}
+          </span>
+        </div>
+        <UpdatePanelBody
+          status={status}
+          checkBusy={checkBusy}
+          checkNotice={checkNotice}
+          onCheckNow={() => void onCheckNow()}
+          onSkipToggle={() => void onSkipToggle()}
+          skipBusy={skipBusy}
+          backupBusy={backupBusy}
+          backupNotice={backupNotice}
+          onBackupNow={status.installMethod === "docker" ? () => void onBackupNow() : undefined}
+          applyBusy={applyBusy}
+          applyError={applyError}
+          onStartUpdate={openConfirm}
+          onCancelApply={() => void onCancelApply()}
+          cancelBusy={cancelBusy}
+        />
+      </DialogShell>
+      {confirmOpen ? (
+        <UpdateConfirmDialog
+          status={status}
+          preflight={preflight}
+          preflightError={preflightError}
+          busy={applyBusy}
+          onClose={() => setConfirmOpen(false)}
+          onConfirm={() => void onConfirmApply()}
+        />
+      ) : null}
+    </>
   );
 }
