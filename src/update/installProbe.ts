@@ -136,6 +136,18 @@ function npmGlobalInstallCommand(): UpdateCommand[] {
 function dockerCommands(): UpdateCommand[] {
   return [
     { id: "docker_pull", text: "docker pull ghcr.io/tejasghutukade/stageflow:<version>" },
+    {
+      id: "docker_compose",
+      text:
+        "docker compose pull && docker compose up -d",
+    },
+    {
+      id: "docker_run",
+      text:
+        "docker run --rm --name stageflow -p 127.0.0.1:3847:3847 -v stageflow-data:/data ghcr.io/tejasghutukade/stageflow:<version> sf ui",
+    },
+    { id: "docker_rollback_pull", text: "docker pull ghcr.io/tejasghutukade/stageflow:<previous>" },
+    { id: "docker_rollback_restore", text: "sf restore <backup>" },
   ];
 }
 

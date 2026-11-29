@@ -9,9 +9,11 @@ import {
 } from "../evals/datasets/DialogShell";
 import {
   checkUpdateNow,
+  createHostBackup,
   skipUpdateVersion,
   unskipUpdateVersion,
 } from "./updateApi";
+import { UpdateCommandList } from "./UpdateCommandRows";
 import {
   checksDisabledHeadline,
   formatCheckedAt,
@@ -37,6 +39,9 @@ export function UpdatePanelBody({
   onCheckNow,
   onSkipToggle,
   skipBusy,
+  backupBusy,
+  backupNotice,
+  onBackupNow,
 }: {
   status: UpdateStatus;
   checkBusy: boolean;
@@ -44,6 +49,9 @@ export function UpdatePanelBody({
   onCheckNow: () => void;
   onSkipToggle: () => void;
   skipBusy: boolean;
+  backupBusy?: boolean;
+  backupNotice?: string | null;
+  onBackupNow?: () => void;
 }) {
   return (
     <div className="flex flex-col gap-5 px-5 pb-5" data-testid="update-panel-body">
@@ -123,6 +131,31 @@ export function UpdatePanelBody({
         </span>
       </div>
 
+      {status.available && status.capability.kind === "command" ? (
+        <div className="flex flex-col gap-2">
+          <span className={LABEL}>Update manually</span>
+          <UpdateCommandList commands={status.capability.commands} />
+          {status.installMethod === "docker" && onBackupNow ? (
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                className={`${BTN} self-start`}
+                disabled={backupBusy}
+                onClick={onBackupNow}
+                data-testid="update-backup-now"
+              >
+                Back up now
+              </button>
+              {backupNotice ? (
+                <p className="text-xs text-[var(--sf-text-2)]" data-testid="update-backup-notice">
+                  {backupNotice}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-1">
         <span className={LABEL}>Last checked</span>
         <span className="text-[13px] text-[var(--sf-text-2)]">{formatCheckedAt(status.checkedAt)}</span>
@@ -157,7 +190,9 @@ export function UpdatePanelBody({
 export function UpdatePanel({ status, onClose, onStatus }: UpdatePanelProps) {
   const [checkBusy, setCheckBusy] = useState(false);
   const [skipBusy, setSkipBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [checkNotice, setCheckNotice] = useState("");
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
 
   const onCheckNow = useCallback(async () => {
     if (checkBusy) return;
@@ -190,6 +225,20 @@ export function UpdatePanel({ status, onClose, onStatus }: UpdatePanelProps) {
     }
   }, [onClose, onStatus, skipBusy, status.skipped]);
 
+  const onBackupNow = useCallback(async () => {
+    if (backupBusy) return;
+    setBackupNotice(null);
+    setBackupBusy(true);
+    try {
+      const result = await createHostBackup();
+      setBackupNotice(`Backup written to ${result.path}`);
+    } catch {
+      setBackupNotice("Backup failed");
+    } finally {
+      setBackupBusy(false);
+    }
+  }, [backupBusy]);
+
   return (
     <DialogShell
       title="Stageflow update"
@@ -212,6 +261,9 @@ export function UpdatePanel({ status, onClose, onStatus }: UpdatePanelProps) {
         onCheckNow={() => void onCheckNow()}
         onSkipToggle={() => void onSkipToggle()}
         skipBusy={skipBusy}
+        backupBusy={backupBusy}
+        backupNotice={backupNotice}
+        onBackupNow={status.installMethod === "docker" ? () => void onBackupNow() : undefined}
       />
     </DialogShell>
   );

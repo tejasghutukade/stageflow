@@ -5,6 +5,8 @@ import {
   UPDATE_FETCH_USER_AGENT,
   type UpdateCheckErrorCode,
 } from "./constants.js";
+import { dockerImageTagPublished } from "./dockerRegistry.js";
+import type { InstallMethod } from "./types.js";
 import { resolveNpmRegistryUrl } from "./registryConfig.js";
 import { sanitizeReleaseNotes } from "./sanitizeNotes.js";
 import type { UpdateReleaseNote } from "./statusTypes.js";
@@ -27,7 +29,7 @@ export type RegistryPackageMeta = {
 export type ReleaseCheckResult =
   | {
       ok: true;
-      latest: string;
+      latest: string | null;
       available: boolean;
       kind: "patch" | "minor" | "major" | null;
       nodeOk: boolean;
@@ -164,7 +166,7 @@ function blankNotes(versions: string[]): UpdateReleaseNote[] {
 
 export async function checkReleasesFromRegistry(
   deps: ReleaseSourceDeps,
-  input: { currentVersion: string; runningNode: string },
+  input: { currentVersion: string; runningNode: string; installMethod?: InstallMethod },
 ): Promise<ReleaseCheckResult> {
   const meta = await fetchRegistryPackageMeta(deps);
   if ("code" in meta) return { ok: false, code: meta.code };
@@ -177,13 +179,19 @@ export async function checkReleasesFromRegistry(
     ? [...versionsBetweenExclusive(input.currentVersion, meta.latest, meta.allVersions), meta.latest]
     : [];
   const uniqueRange = [...new Set(inRange)].sort((a, b) => compareVersionsLoose(a, b) ?? 0);
-  const releases = available ? await fetchGitHubReleaseNotes(deps, uniqueRange) : [];
+  let offerUpdate = available;
+  if (offerUpdate && input.installMethod === "docker") {
+    const tagPublished = await dockerImageTagPublished(deps, meta.latest);
+    if (!tagPublished) offerUpdate = false;
+  }
+
+  const releases = offerUpdate ? await fetchGitHubReleaseNotes(deps, uniqueRange) : [];
 
   return {
     ok: true,
-    latest: meta.latest,
-    available,
-    kind,
+    latest: offerUpdate ? meta.latest : null,
+    available: offerUpdate,
+    kind: offerUpdate ? kind : null,
     nodeOk,
     enginesNode: meta.enginesNode,
     releases,
