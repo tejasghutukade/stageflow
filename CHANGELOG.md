@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-11-29
+
+### Added
+- **In-console and CLI updates** for stable releases: the Host can check npm for newer versions (opt-in, off in CI and managed consoles), show release notes in **Settings → Updates** and the rail footer, and apply **npm global** upgrades on macOS and Linux when the prefix is writable — with drain, backup, detached updater, health check, and automatic rollback on failure. Other install methods get copyable commands (Docker, pnpm/yarn/bun globals, source). CLI: `sf update --check`, `sf update [--yes]`, `sf update --rollback [--yes]`. See [Updates](docs/updates.md).
+
 ## [0.70.0] - 2026-11-28
 
 ### Added
