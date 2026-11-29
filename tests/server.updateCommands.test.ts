@@ -11,6 +11,7 @@ import { probeInstallEnvironment } from "../src/update/installProbe.js";
 import type { InstallDescriptor, InstallProbeInput } from "../src/update/types.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
 import {
+  MOCK_UPDATE_LATEST,
   npmPackumentBody,
   queueDockerTagCheck,
   queueGitHubReleases,
@@ -65,7 +66,7 @@ function probeDescriptor(overrides: Partial<InstallProbeInput>): InstallDescript
   return probeInstallEnvironment(input);
 }
 
-const TARGET = "0.71.0";
+const TARGET = MOCK_UPDATE_LATEST;
 
 
 // The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.

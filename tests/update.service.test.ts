@@ -7,7 +7,12 @@ import { resolveNpmRegistryUrl } from "../src/update/registryConfig.js";
 import { PACKAGE_VERSION } from "../src/package-meta.js";
 import { UpdateService } from "../src/update/updateService.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
-import { npmPackumentBody, queueGitHubReleases, queueRegistryResponse } from "./helpers/updateRegistryFixture.js";
+import {
+  MOCK_UPDATE_LATEST,
+  npmPackumentBody,
+  queueGitHubReleases,
+  queueRegistryResponse,
+} from "./helpers/updateRegistryFixture.js";
 import type { InstallDescriptor } from "../src/update/types.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
@@ -47,8 +52,8 @@ describe("UpdateService", () => {
         queueRegistryResponse(
           fixture,
           npmPackumentBody({
-            latest: "0.71.0",
-            versions: { "0.71.0": {}, [PACKAGE_VERSION]: {} },
+            latest: MOCK_UPDATE_LATEST,
+            versions: { [MOCK_UPDATE_LATEST]: {}, [PACKAGE_VERSION]: {} },
           }),
         );
         fixture.queue.push({ status: 500, body: "fail" });
