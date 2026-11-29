@@ -309,6 +309,8 @@ type FixtureOptions = {
   fromVersion?: string;
   dbMarker?: string;
   restoreFail?: boolean;
+  restart?: boolean;
+  action?: "apply" | "rollback";
 };
 
 type Fixture = {
@@ -375,6 +377,8 @@ async function setup(options: FixtureOptions = {}): Promise<Fixture> {
       hostUrl: `http://127.0.0.1:${port}`,
     },
     backupPath,
+    ...(options.restart === false ? { restart: false as const } : {}),
+    ...(options.action === "rollback" ? { action: "rollback" as const } : {}),
     globalPrefix: prefix,
     updaterPid: null,
     startedAt: now,
@@ -872,4 +876,62 @@ describe("detached updater", () => {
       }
     });
   }, 60_000);
+
+  it("skips restart and health when restart is false", async () => {
+    const fixture = await setup({ restart: false });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(0);
+    const journal = journalOf(fixture);
+    expect(journal?.step).toBe("succeeded");
+    expect(journal?.restart).toBe(false);
+    expect(journal?.outcome).toEqual({ status: "succeeded", code: null, step: "succeeded" });
+    expect(stepLines(fixture)).toEqual(["installing", "verifying", "succeeded"]);
+    expect(existsSync(path.join(fixture.home, "host.pid"))).toBe(false);
+    expect(existsSync(path.join(fixture.home, "restore-at"))).toBe(false);
+    expect(readFileSync(path.join(path.dirname(installedCli(fixture.prefix)), "version.txt"), "utf8").trim()).toBe("9.9.9");
+    expect(updateLockExists(fixture.home)).toBe(false);
+  });
+
+  it("rolls back a restart-false install failure without relaunching", async () => {
+    const fixture = await setup({ restart: false, npmMode: "fail", fromVersion: "1.4.2" });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(1);
+    const journal = journalOf(fixture);
+    expect(journal?.step).toBe("rolled_back");
+    expect(journal?.outcome).toMatchObject({
+      status: "rolled_back",
+      code: "update_install_failed",
+      step: "installing",
+    });
+    expect(stepLines(fixture)).toEqual(["installing", "rolling_back", "rolled_back"]);
+    expect(existsSync(path.join(fixture.home, "host.pid"))).toBe(false);
+    expect(existsSync(path.join(fixture.home, "restore-at"))).toBe(true);
+    expect(readFileSync(path.join(path.dirname(installedCli(fixture.prefix)), "version.txt"), "utf8").trim()).toBe("1.4.2");
+    const calls = readFileSync(path.join(fixture.home, "npm-calls.jsonl"), "utf8");
+    expect(calls).toContain("stageflow@9.9.9");
+    expect(calls).toContain("stageflow@1.4.2");
+    expect(calls).toContain("--prefer-offline");
+  });
+
+  it("reinstalls and restores in rollback-only mode without installing the target", async () => {
+    const fixture = await setup({
+      action: "rollback",
+      restart: false,
+      npmMode: "fail",
+      fromVersion: "1.4.2",
+    });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(0);
+    const journal = journalOf(fixture);
+    expect(journal?.action).toBe("rollback");
+    expect(journal?.step).toBe("rolled_back");
+    expect(journal?.outcome).toEqual({ status: "rolled_back", code: null, step: "rolled_back" });
+    expect(stepLines(fixture)).toEqual(["rolling_back", "rolled_back"]);
+    expect(existsSync(path.join(fixture.home, "host.pid"))).toBe(false);
+    expect(existsSync(path.join(fixture.home, "restore-at"))).toBe(true);
+    expect(readFileSync(path.join(path.dirname(installedCli(fixture.prefix)), "version.txt"), "utf8").trim()).toBe("1.4.2");
+    const calls = readFileSync(path.join(fixture.home, "npm-calls.jsonl"), "utf8");
+    expect(calls).not.toContain("stageflow@9.9.9");
+    expect(calls).toContain("stageflow@1.4.2");
+  });
 });

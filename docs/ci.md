@@ -425,6 +425,23 @@ Adjust task, pipeline, and secrets for your project. Dogfood release automation 
 
 With `--json`, stdout is one `UpdateStatus` object (same fields as `GET /api/update`).
 
+## `sf update` apply and rollback
+
+`sf update [--yes] [--json]` applies the latest stable release. `sf update --rollback [--yes] [--json]` restores the newest update backup and reinstalls its previous version. `--check` codes above are unchanged. `--json` prints one object on stdout (fields in [the CLI reference](cli-reference.md#sf-update)); progress is on stderr.
+
+| Code | Apply | Rollback |
+|------|-------|----------|
+| `0` | Installed and verified (`succeeded`), or already up to date | Previous version reinstalled and the backup restored |
+| `1` | Refused or failed before a terminal outcome: non-TTY without `--yes`, confirmation declined, preflight blockers, Host rejected the apply, check error | Refused: Host still running, no update backup, non-TTY without `--yes`, confirmation declined, or an update already in progress |
+| `11` | Checks are disabled, so there is no target version | — |
+| `12` | Install cannot update itself. The pinned command is printed. Nothing is changed | In-place rollback is not available for this install. Nothing is changed |
+| `13` | Apply failed and the updater rolled back (`rolled_back`) | — |
+| `14` | Rollback did not finish (`failed_manual`) | Rollback did not finish (`failed_manual`) |
+| `15` | Apply cancelled during drain | — |
+| `16` | Apply `failed` or `interrupted` | Rollback failed before `rolled_back` |
+
+A Host-down apply that succeeds does not start the Host. The text output includes `sf ui` and `sf mcp`. JSON includes `hostStart: "sf ui"`.
+
 ### `GET /api/update/preflight` (operator, drive token)
 
 Query `version` must equal the cached `latest` from `GET /api/update` (after a successful check); otherwise the Host responds `409` with `update_version_mismatch`.

@@ -140,6 +140,8 @@ const USAGE = `Usage:
   sf ready [--json] [--pipeline <path>]
   sf telemetry status|on|off [--json]
   sf update --check [--json]
+  sf update [--yes] [--json]
+  sf update --rollback [--yes] [--json]
   sf doctor [--json] [--pipeline <path>] [--strict]
   sf host status [--json]
   sf starters list|install [--json]

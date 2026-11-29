@@ -98,6 +98,8 @@ function writeJournal() {
         ? { hostUrl: journal.launch.hostUrl }
         : {}),
     },
+    ...(journal.restart === false ? { restart: false } : {}),
+    ...(journal.action === "rollback" ? { action: "rollback" } : {}),
     backupPath: journal.backupPath ?? null,
     globalPrefix: journal.globalPrefix ?? null,
     updaterPid: journal.updaterPid ?? null,
@@ -265,6 +267,13 @@ async function rollback(code, failedStep) {
     rollbackStep = "restore";
     log("rollback restore");
     await restoreBackup();
+    if (journal.restart === false) {
+      journal.outcome = { status: "rolled_back", code, step: failedStep };
+      transition("rolled_back");
+      pruneUpdates();
+      releaseLock();
+      process.exit(1);
+    }
     rollbackStep = "relaunch";
     log("rollback relaunch");
     launchHost();
@@ -285,6 +294,44 @@ async function rollback(code, failedStep) {
     await waitExit(hostChild);
   }
   process.exit(1);
+}
+
+async function rollbackOnly() {
+  if (finishing) return;
+  finishing = true;
+  const origin = { code: "update_rollback_failed", step: "rolling_back" };
+  let rollbackStep = "reinstall";
+  try {
+    transition("rolling_back");
+    log("rollback reinstall");
+    await reinstallPrevious();
+    rollbackStep = "verify";
+    log("rollback verify");
+    await verifyInstalled(journal.fromVersion);
+    rollbackStep = "restore";
+    log("rollback restore");
+    await restoreBackup();
+    if (journal.restart !== false) {
+      rollbackStep = "relaunch";
+      log("rollback relaunch");
+      launchHost();
+      rollbackStep = "health";
+      log("rollback health");
+      const health = await pollHealth(journal.fromVersion);
+      if (health !== "ok") throw new Error(health);
+    }
+    journal.outcome = { status: "rolled_back", code: null, step: "rolled_back" };
+    transition("rolled_back");
+    pruneUpdates();
+    releaseLock();
+  } catch (err) {
+    await failManual(origin, rollbackStep, err);
+    return;
+  }
+  if (journal.restart !== false && journal.launch.mode === "attached" && hostChild) {
+    await waitExit(hostChild);
+  }
+  process.exit(0);
 }
 
 async function failUpdate(code) {
@@ -671,6 +718,13 @@ async function main() {
     return;
   }
 
+  if (journal.action === "rollback") {
+    process.off("SIGINT", onInstallSignal);
+    process.off("SIGTERM", onInstallSignal);
+    await rollbackOnly();
+    return;
+  }
+
   transition("installing");
   let install;
   try {
@@ -700,6 +754,14 @@ async function main() {
   } catch {
     await failUpdate("update_verify_failed");
     return;
+  }
+
+  if (journal.restart === false) {
+    journal.outcome = { status: "succeeded", code: null, step: "succeeded" };
+    transition("succeeded");
+    pruneUpdates();
+    releaseLock();
+    process.exit(0);
   }
 
   transition("restarting");

@@ -1097,13 +1097,46 @@ sf telemetry off [--json]
 
 ## `sf update`
 
-Check for newer stable Stageflow releases. When a Host is running for this data directory, the command uses `POST /api/update/check`. Otherwise it checks the registry directly.
+Check for a newer stable release, apply it, or roll the last update back.
 
 ```bash
 sf update --check [--json]
+sf update [--yes] [--json]
+sf update --rollback [--yes] [--json]
 ```
 
-Exit `0` when up to date, `10` when an update is available, `11` when checks are disabled, `1` on a check error. With `--json`, prints one JSON object matching the Host `GET /api/update` shape (`current`, `latest`, `available`, `kind`, `installMethod`, `capability`, `nodeOk`, `enginesNode`, `releases`, `checkedAt`, `lastCheckError`, `checksEnabled`, `checksDisabledReason`).
+`--check` prints the current version, the latest stable version, and the install method. When a Host is running for this data directory, it uses `POST /api/update/check`. Otherwise it checks the registry directly. Exit `0` when up to date, `10` when an update is available, `11` when checks are disabled, `1` on a check error. With `--json`, prints one JSON object matching the Host `GET /api/update` shape (`current`, `latest`, `available`, `kind`, `installMethod`, `capability`, `nodeOk`, `enginesNode`, `releases`, `checkedAt`, `lastCheckError`, `checksEnabled`, `checksDisabledReason`).
+
+Without `--check`, `sf update` applies the latest stable version:
+
+- **Host running** for this data directory: `GET /api/update/preflight`, then `POST /api/update/apply` with `{ "version", "confirm" }` both set to that version. The command prints blockers and warnings, then follows `GET /api/update` until the outcome is terminal. While the Host restarts and that route is briefly unreachable, it polls `GET /livez` and continues.
+- **Host down, install can update itself** (`capability.kind` is `auto`): takes the same database backup the Host uses (`includeMigratedDatabases`, no credentials, no artifact bytes), then runs the standalone updater in-process with `restart: false`. Install and verify still roll back (reinstall the previous version, then `sf restore`) on failure. The Host is not restarted. The output tells you to start it with `sf ui` or `sf mcp`.
+- **Any other install:** prints the pinned command text from the status and exits `12`. Nothing is installed and no backup is written.
+
+`--yes` skips the confirmation prompt. If stdin is not a terminal and `--yes` is absent, the command refuses with a clear message and a non-zero exit. It does not wait for input.
+
+`--rollback` restores the newest update journal that has a backup and a terminal outcome of `succeeded`, `rolled_back`, or `failed_manual`. It reinstalls that journal's `fromVersion` and restores its backup through the same updater (`action: "rollback"`, `restart: false`). It warns that runs and changes since that update will be lost. If a Host is running for this data directory, it refuses and tells you to stop the Host. It does not stop the Host. With no update backup, it refuses and changes nothing.
+
+`--json` on apply or rollback prints one object on stdout. Progress lines go to stderr. Fields:
+
+| Field | When |
+|-------|------|
+| `ok` | `true` when the apply succeeded or the rollback finished |
+| `exitCode` | The process exit code |
+| `outcome` | `succeeded`, `rolled_back`, `failed_manual`, `cancelled`, `failed`, `interrupted`, or `up_to_date` |
+| `code` | Failure or refusal code, or `null` |
+| `step` | Journal step for a finished updater run |
+| `updateId` | Update directory id |
+| `fromVersion`, `toVersion` | Versions recorded for the apply or rollback |
+| `backupPath` | Backup archive, when one was taken or restored |
+| `installMethod` | Detected install method |
+| `hostStart` | `sf ui` after a Host-down install that did not restart the Host |
+| `commands` | Pinned command list when the exit is `12` (`id`, `text`) |
+| `reason` | Why the install is not automatic, when the exit is `12` |
+| `blockers`, `warnings` | Preflight items when apply is refused before it starts |
+| `message` | Refusal text (`confirmation_required`, `host_running`, `update_no_backup`) |
+
+Exit codes for apply and rollback are in [CI / exit codes](ci.md#sf-update-apply-and-rollback).
 
 ## `sf doctor`
 

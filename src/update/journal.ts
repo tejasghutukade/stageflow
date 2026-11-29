@@ -52,6 +52,9 @@ export type UpdateJournalOutcome = {
   };
 };
 
+/** `rollback` reinstalls `fromVersion` and restores the backup. Omitted means a normal apply. */
+export type UpdateJournalAction = "apply" | "rollback";
+
 export type UpdateJournal = {
   updateId: string;
   fromVersion: string;
@@ -59,6 +62,12 @@ export type UpdateJournal = {
   installMethod: InstallMethod;
   step: UpdateApplyStep;
   launch: UpdateLaunchSpec;
+  /**
+   * When false, install and verify still run, and a failed install still rolls back,
+   * but the updater does not restart the Host or health-check it. Omitted means true.
+   */
+  restart?: boolean;
+  action?: UpdateJournalAction;
   backupPath: string | null;
   globalPrefix: string | null;
   updaterPid: number | null;
@@ -182,6 +191,8 @@ export function writeUpdateJournal(homeDir: string, journal: UpdateJournal): voi
         ? { hostUrl: journal.launch.hostUrl }
         : {}),
     },
+    ...(journal.restart === false ? { restart: false as const } : {}),
+    ...(journal.action === "rollback" ? { action: "rollback" as const } : {}),
     backupPath: journal.backupPath,
     globalPrefix: journal.globalPrefix ?? null,
     updaterPid: journal.updaterPid,
@@ -229,16 +240,21 @@ export function readUpdateJournal(homeDir: string, updateId: string): UpdateJour
   }
 }
 
-export function readLatestUpdateJournal(homeDir: string): UpdateJournal | null {
+export function listUpdateJournals(homeDir: string): UpdateJournal[] {
   const root = updatesRoot(homeDir);
-  if (!existsSync(root)) return null;
-  let best: UpdateJournal | null = null;
+  if (!existsSync(root)) return [];
+  const journals: UpdateJournal[] = [];
   for (const name of readdirSync(root)) {
     const journal = readUpdateJournal(homeDir, name);
     if (!journal || typeof journal.updatedAt !== "string") continue;
-    if (!best || journal.updatedAt > best.updatedAt) best = journal;
+    journals.push(journal);
   }
-  return best;
+  journals.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  return journals;
+}
+
+export function readLatestUpdateJournal(homeDir: string): UpdateJournal | null {
+  return listUpdateJournals(homeDir)[0] ?? null;
 }
 
 export function pruneUpdateDirectories(homeDir: string, currentId: string, keep = UPDATE_DIRS_TO_KEEP): void {

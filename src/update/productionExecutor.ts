@@ -41,6 +41,29 @@ function waitForExit(child: ChildProcess): Promise<number> {
   });
 }
 
+export async function runUpdaterScript(
+  updateDir: string,
+  options: {
+    execPath?: string;
+    env?: NodeJS.ProcessEnv;
+    onOutput?: (text: string) => void;
+  } = {},
+): Promise<number> {
+  const script = copyUpdaterScript(updateDir);
+  const child = spawnDefault(options.execPath ?? process.execPath, [script], {
+    cwd: updateDir,
+    env: options.env ?? process.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  const forward = (chunk: Buffer | string) => {
+    options.onOutput?.(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+  };
+  child.stdout?.on("data", forward);
+  child.stderr?.on("data", forward);
+  return waitForExit(child);
+}
+
 export async function executeUpdateHandOff(
   request: UpdateHandOff,
   deps: UpdateHandoffDeps = {},
