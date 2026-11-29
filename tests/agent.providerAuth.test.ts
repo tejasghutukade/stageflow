@@ -207,6 +207,12 @@ describe("providerAuth", () => {
         supportsOauth: true,
         oauthLabel: "OAuth Provider OAuth",
       },
+      {
+        id: "typesafe",
+        name: "TypeSafe",
+        supportsApiKey: true,
+        supportsOauth: false,
+      },
     ]);
     expect(JSON.stringify(listed)).not.toMatch(
       /accessToken|refreshToken|"key"\s*:|sk-[a-zA-Z0-9]/,
@@ -486,6 +492,7 @@ describe("inspectProviderReadiness", () => {
       expect(inspect.providers.map((p) => p.id)).toEqual([
         "key-provider",
         "oauth-provider",
+        "typesafe",
       ]);
       expect(inspect.providers[0]).toEqual({
         id: "key-provider",
