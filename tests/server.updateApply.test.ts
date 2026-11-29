@@ -14,6 +14,7 @@ import { okEnvelope } from "./helpers/envelopes.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
 import { npmPackumentBody, queueGitHubReleases, queueRegistryResponse } from "./helpers/updateRegistryFixture.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const DRIVE = "d".repeat(32);
 const READ = "r".repeat(32);
@@ -230,6 +231,7 @@ describe("POST /api/update/apply", () => {
         expect(((await second.json()) as { code: string }).code).toBe("update_in_progress");
 
         const run = await host.manager!.startRun({
+          owner: LOCAL_OWNER,
           task: { id: "t", goal: "g" },
           pipeline: {
             id: "p",
@@ -257,6 +259,7 @@ describe("POST /api/update/apply", () => {
         expect(cancel.status).toBe(200);
         stages = 0;
         const resumed = await host.manager!.startRun({
+          owner: LOCAL_OWNER,
           task: { id: "t", goal: "g" },
           pipeline: {
             id: "p",

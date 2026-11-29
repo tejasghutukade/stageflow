@@ -15,6 +15,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent/port.js";
 import { mailServer } from "./fixtures/mailServers.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -228,7 +229,7 @@ it("replies through in-process stage execution with a reply-only grant", async (
   await writeFile(path.join(root, "pipelines", "reply.pipeline.yaml"), "id: reply\nstages:\n  - id: reply\n    uses: ../stages/reply.yaml\n    entry: true\n");
   await writeFile(path.join(root, "stages", "reply.yaml"), `id: reply\nmodel: test\nsystem_prompt: Reply\nemail:\n  - accountId: ${account.accountId}\n    operations: [reply]\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
   const loaded = await loadPipeline("pipelines/reply.pipeline.yaml", { cwd: root }); const store = createRunStore({ rootDir: root });
-  const run = await store.createRun({ pipelineId: "reply", taskYaml: "id: reply\ngoal: Reply\n" });
+  const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "reply", taskYaml: "id: reply\ngoal: Reply\n" });
   const agent = { openStage(stageInput: StageRunInput) { return createCompletedOnlyStageHandle({ stageId: "reply", run: async () => {
     expect((await stageInput.email!.reply(input)).accepted).toEqual(["reply@example.com"]);
     await expect(stageInput.email!.getMessage(input.ref)).rejects.toMatchObject({ code: "EMAIL_UNAUTHORIZED" });

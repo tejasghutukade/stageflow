@@ -24,6 +24,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -57,6 +58,7 @@ async function indexOne(
   const stageId = opts?.stageId ?? "summarize";
   const pipelineId = opts?.pipelineId ?? "sales";
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId,
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,

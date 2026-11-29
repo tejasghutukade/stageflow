@@ -17,6 +17,7 @@ import {
   SAMPLE_TASK,
   SINGLE_PIPELINE,
 } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -106,6 +107,7 @@ describe("runRunsCommand mutate", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -158,6 +160,7 @@ describe("runRunsCommand mutate", () => {
       message: "Need input",
     };
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -233,6 +236,7 @@ describe("runRunsCommand mutate", () => {
       cwd: fixtures,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -282,6 +286,7 @@ describe("runRunsCommand mutate", () => {
     const { server, baseUrl } = await startService(store, scriptedFakeAgent([]));
     try {
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "test-pipeline",
         taskYaml: "id: a\ngoal: g\n",
         taskId: "a",

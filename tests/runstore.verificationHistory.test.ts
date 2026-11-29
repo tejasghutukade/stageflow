@@ -5,12 +5,14 @@ import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { linearCompatDagSnapshot } from "../src/runstore/pipelineDagSnapshot.js";
 import { readStageVerificationHistory } from "../src/runstore/verificationHistory.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("stage verification history", () => {
   it("keeps check evidence grouped with each immutable attempt", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-verification-history-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: verify\ngoal: test\n",
       pipelineDag: linearCompatDagSnapshot(["verify"]),

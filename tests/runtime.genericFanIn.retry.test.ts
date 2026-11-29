@@ -17,6 +17,7 @@ import { okEnvelope, failEnvelope } from "./helpers/envelopes.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { waitFor } from "./helpers/waitFor.js";
 import { seedDiamondRun } from "./helpers/seedDiamondRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -172,6 +173,7 @@ describe("generic fan-in retry invalidation", () => {
         maxActiveStagesPerRun: 4,
       });
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: pipelinePath("diamond-fan-in"),
       });
@@ -240,6 +242,7 @@ describe("generic fan-in retry invalidation", () => {
       maxActiveStagesPerRun: 4,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("diamond-fan-in-accepted"),
     });
@@ -297,6 +300,7 @@ describe("generic fan-in retry invalidation", () => {
       maxActiveStagesPerRun: 4,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("diamond-fan-in-accepted"),
     });
@@ -354,6 +358,7 @@ describe("generic fan-in retry invalidation", () => {
       executionMode: "inprocess",
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("diamond-fan-in-accepted"),
     });

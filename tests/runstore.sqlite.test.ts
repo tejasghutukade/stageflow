@@ -10,12 +10,14 @@ import {
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import { plantDiskEraRun } from "./helpers/plantDiskEraRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("sqlite run store", () => {
   it("persists runs, events, and envelopes", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -54,6 +56,7 @@ describe("sqlite run store", () => {
     const checkout = "/data/worktrees/" + runId;
     const sha = "c".repeat(40);
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       runId,
       pipelineId: "docs-only",
       taskYaml: "id: t\nrepository: acme/api\nref: main\n",
@@ -123,6 +126,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-ci-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       ...input,
@@ -192,6 +196,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-migrate2-"));
     const sqlite = createRunStore({ rootDir: root, kind: "sqlite" });
     await sqlite.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: only\ngoal: db\n",
       taskId: "only",
@@ -223,6 +228,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-wait-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
@@ -247,6 +253,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-concurrent-"));
     const primary = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await primary.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -298,11 +305,13 @@ describe("sqlite run store", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-list-all-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const a = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
       await new Promise((r) => setTimeout(r, 5));
       const b = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "single",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -315,10 +324,12 @@ describe("sqlite run store", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-list-status-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const running = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
       const failed = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -334,6 +345,7 @@ describe("sqlite run store", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-list-since-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const older = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -341,6 +353,7 @@ describe("sqlite run store", () => {
       const cutoff = new Date().toISOString();
       await new Promise((r) => setTimeout(r, 5));
       const newer = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -355,11 +368,13 @@ describe("sqlite run store", () => {
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const pipePath = path.join(root, "pipelines", "docs-only.pipeline.yaml");
       const match = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
         pipelinePath: pipePath,
       });
       await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "single",
         taskYaml: "id: t\ngoal: g\n",
         pipelinePath: path.join(root, "pipelines", "single.pipeline.yaml"),
@@ -376,16 +391,19 @@ describe("sqlite run store", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-list-and-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const keep = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
       await store.updateRunStatus(keep.runId, "succeeded");
       const wrongStatus = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
       await store.updateRunStatus(wrongStatus.runId, "failed");
       await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "single",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -402,10 +420,12 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-status-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const running = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
     const queued = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       status: "queued",
@@ -429,6 +449,7 @@ describe("sqlite run store", () => {
       },
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -447,6 +468,7 @@ describe("sqlite run store", () => {
 
     fail = true;
     const other = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -459,6 +481,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-finished-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -489,6 +512,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-lifecycle-meta-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -527,6 +551,7 @@ describe("sqlite run store", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-sqlite-close-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",

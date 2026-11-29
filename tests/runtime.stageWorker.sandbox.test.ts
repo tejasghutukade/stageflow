@@ -19,6 +19,7 @@ import {
 } from "../src/runtime/sandboxContainer.js";
 import { attemptWorkspaceDir } from "../src/runstore/workspaceLayout.js";
 import { fileURLToPath } from "node:url";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fakeDockerBin = fileURLToPath(
   new URL("./fixtures/fakeSandboxDocker.mjs", import.meta.url),
@@ -166,6 +167,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeSingleStagePipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -190,6 +192,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeSingleStagePipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -218,6 +221,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeSingleStagePipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -245,6 +249,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeSingleStagePipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -272,6 +277,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeTwoIndependentStagesPipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "duo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -328,6 +334,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     );
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -404,6 +411,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const pipelineFile = await writeSingleStagePipeline(root);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "solo",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",

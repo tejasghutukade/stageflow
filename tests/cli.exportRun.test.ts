@@ -11,6 +11,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
 import type { RunStatus } from "../src/runstore/port.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -27,6 +28,7 @@ async function seedRun(
   const stageIds = options.stageIds ?? ["stage-a", "stage-b"];
   const completeStages = options.completeStages ?? true;
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "test-pipeline",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",
@@ -235,6 +237,7 @@ describe("runExportRunCommand", () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-export-created-"));
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "test-pipeline",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",

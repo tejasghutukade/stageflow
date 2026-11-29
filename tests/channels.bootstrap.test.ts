@@ -9,6 +9,7 @@ import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent
 import { releaseChannelHost } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const roots: string[] = [];
 let provider: ReturnType<typeof fakeChannelProvider>;
@@ -32,7 +33,7 @@ async function workspace(stageChannels: string, pipelineChannels = "") {
   await writeFile(path.join(root, "stages", "notify.yaml"), `id: notify\nmodel: model\nsystem_prompt: notify\n${stageChannels}io:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
   const loaded = await loadPipeline("pipelines/notify.pipeline.yaml", { cwd: root });
   const store = createRunStore({ rootDir: root });
-  const run = await store.createRun({ pipelineId: "notify", taskYaml: "id: notification\ngoal: Notify\n" });
+  const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "notify", taskYaml: "id: notification\ngoal: Notify\n" });
   return { root, loaded, store, run };
 }
 

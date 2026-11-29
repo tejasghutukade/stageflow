@@ -13,6 +13,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const temps: string[] = [];
 const fixtures = path.resolve(
@@ -206,6 +207,7 @@ describe("per-project concurrency cap", () => {
     });
 
     const hold1 = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineH1,
       task: { id: "h1", goal: "hold-1" },
     });
@@ -213,6 +215,7 @@ describe("per-project concurrency cap", () => {
     if (!hold1.ok) return;
 
     const hold2 = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineH2,
       task: { id: "h2", goal: "hold-2" },
     });
@@ -221,6 +224,7 @@ describe("per-project concurrency cap", () => {
     expect(manager.getActiveCount()).toBe(2);
 
     const a1 = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "a-1", goal: "active-a" },
     });
@@ -229,6 +233,7 @@ describe("per-project concurrency cap", () => {
     expect(a1.queued).toBe(true);
 
     const a2 = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "a-2", goal: "queued-a" },
     });
@@ -245,6 +250,7 @@ describe("per-project concurrency cap", () => {
     expect(manager.getActiveCount()).toBe(2);
 
     const b1 = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineB,
       task: { id: "b-1", goal: "other-project" },
     });

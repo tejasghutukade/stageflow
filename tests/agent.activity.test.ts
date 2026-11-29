@@ -22,6 +22,7 @@ import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { runStage } from "../src/runtime/stageRunner.js";
 import { emptyStageUsage } from "../src/types/usage.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function captureStderr() {
   const chunks: string[] = [];
@@ -162,6 +163,7 @@ describe("stage activity observer", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-act-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: demo\n",
       taskId: "t",
@@ -187,6 +189,7 @@ describe("stage activity observer", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-act-run-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: demo\n",
       taskId: "t",

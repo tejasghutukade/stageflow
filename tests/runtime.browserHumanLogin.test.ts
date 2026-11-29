@@ -13,6 +13,7 @@ import { createInMemoryProfileLock } from "../src/browser/memoryProfileLock.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type Call = { args: string[]; env: Record<string, string> };
 
@@ -110,7 +111,7 @@ function setup(options: {
 }
 
 async function start(s: ReturnType<typeof setup>) {
-  const started = await s.manager.startRun({ task: path.resolve("tests/fixtures/tasks/sample.task.yaml"), pipeline: FIXTURE });
+  const started = await s.manager.startRun({ owner: LOCAL_OWNER,  task: path.resolve("tests/fixtures/tasks/sample.task.yaml"), pipeline: FIXTURE });
   if (!started.ok) throw new Error(JSON.stringify(started));
   const status = async (id: string) =>
     (await s.store.readRun(started.runId)).stages.find((x) => x.stage_id === id);

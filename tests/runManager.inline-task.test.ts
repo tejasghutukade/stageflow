@@ -9,6 +9,7 @@ import { createCompletedOnlyStageHandle } from "../src/agent/port.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { loadTaskFromYaml } from "../src/config/loadTask.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -50,6 +51,7 @@ describe("run manager inline task", () => {
     const manager = new RunManager({ agent, cwd: fixtures, store });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "inline-demo",
@@ -82,6 +84,7 @@ describe("run manager inline task", () => {
     const manager = new RunManager({ agent, cwd: fixtures, store });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: "tasks/sample.task.yaml",
     });
@@ -103,6 +106,7 @@ describe("run manager inline task", () => {
     });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: 1, goal: "x" } as unknown as { id: string; goal: string },
     });
@@ -158,6 +162,7 @@ describe("run manager inline task", () => {
     });
 
     const firstPromise = manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "a", goal: "first" },
     });
@@ -168,6 +173,7 @@ describe("run manager inline task", () => {
     expect(manager.getActiveCount()).toBeGreaterThan(0);
 
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "b", goal: "second" },
     });

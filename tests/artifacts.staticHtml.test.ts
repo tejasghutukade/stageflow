@@ -16,6 +16,7 @@ import { buildArtifactListedPath } from "../src/runtime/artifactPath.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
 import { startTestService } from "./helpers/testInProcessService.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -45,6 +46,7 @@ async function indexFiles(
 ): Promise<string> {
   const stageId = "summarize";
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "sales",
     taskYaml: "id: t\ngoal: g\n",
     projectRoot: options.projectRoot,

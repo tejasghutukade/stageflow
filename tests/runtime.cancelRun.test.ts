@@ -17,6 +17,7 @@ import {
   pipelinePath,
   SAMPLE_TASK,
 } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -94,6 +95,7 @@ describe("runtime cancelRun", () => {
     });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("single"),
     });
@@ -126,6 +128,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-launcher-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -165,6 +168,7 @@ describe("runtime cancelRun", () => {
     });
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -240,6 +244,7 @@ describe("runtime cancelRun", () => {
     });
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -274,6 +279,7 @@ describe("runtime cancelRun", () => {
     });
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -289,6 +295,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-sched-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

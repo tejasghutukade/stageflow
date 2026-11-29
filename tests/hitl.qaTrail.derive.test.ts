@@ -21,6 +21,7 @@ import {
   type AskOperatorAnswer,
   type AskOperatorPrompt,
 } from "../src/tools/askOperator.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtureDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -73,6 +74,7 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-qa-ae3-scope-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",
@@ -106,6 +108,7 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-qa-derive-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",
@@ -137,6 +140,7 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-qa-sqlite-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",
@@ -214,6 +218,7 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-qa-ae5-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",

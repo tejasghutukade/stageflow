@@ -6,6 +6,7 @@ import type { StageRunInput } from "../src/agent/port.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { runPipeline } from "../src/runtime/pipelineRunner.js";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 async function writeRepairCatalog(
   root: string,
@@ -82,6 +83,7 @@ describe("automatic completion repair", () => {
     };
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -121,6 +123,7 @@ describe("automatic completion repair", () => {
     ]);
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -165,6 +168,7 @@ describe("automatic completion repair", () => {
     };
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -184,6 +188,7 @@ describe("automatic completion repair", () => {
     const store = createRunStore({ rootDir: root });
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([{ type: "never_emit" }]),
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -263,6 +268,7 @@ describe("automatic completion repair", () => {
     };
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",

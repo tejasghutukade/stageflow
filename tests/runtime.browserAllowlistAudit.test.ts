@@ -12,6 +12,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 let root: string;
 const saved: Record<string, string | undefined> = {};
@@ -81,6 +82,7 @@ async function run(browser: unknown, opts: { failEvents?: boolean; args?: string
       })
     : real;
   const started = await startPipeline({
+    owner: LOCAL_OWNER,
     agent: scriptedFakeAgent([emit(opts.args)]),
     store,
     taskYaml: "id: t\ngoal: g\n",

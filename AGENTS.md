@@ -45,6 +45,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `tools/` | Pi tools (`ask_operator`, `emit_stage_envelope`, …) |
 | `evals/` | Evals: stats, scoring, compare, plan and snapshot, run manager, graders (envelope and conversation), case runners (`runner/`: stage in `stageCaseRunner.ts`, agent in `agentCaseRunner.ts` with user drivers and the simulator), `EvalEngine` interface with `FakeEngine` and the promptfoo engine (`engine/promptfoo/`), read models for the API (see Evals below) |
 | `envelope/` | Envelope schema and validation |
+| `owner/` | Owner scope: the one owner type, its resolver and request context. Code below the HTTP/MCP layer takes an owner as an argument |
 
 Entry point: `src/cli.ts`. Library exports: `src/index.ts`.
 

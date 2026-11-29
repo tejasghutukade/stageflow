@@ -13,6 +13,7 @@ import { pipelinePath } from "./helpers/fixturePaths.js";
 import { gatedAgent, recordingAgent } from "./helpers/admissionAgents.js";
 import { plantMiniProject } from "./helpers/miniProject.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -58,6 +59,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "a", goal: "hold" },
     });
@@ -67,6 +69,7 @@ describe("runtime admission queue (U8)", () => {
     expect(manager.getMaxConcurrent()).toBe(1);
 
     const queued = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "b", goal: "wait" },
     });
@@ -118,6 +121,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const holder = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "hold", goal: "hold" },
     });
@@ -127,6 +131,7 @@ describe("runtime admission queue (U8)", () => {
     const queuedIds: string[] = [];
     for (const pipeline of [pipelineA, pipelineB, pipelineA, pipelineB]) {
       const result = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline,
         task: { id: `q-${queuedIds.length}`, goal: "queued" },
       });
@@ -176,6 +181,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "a", goal: "hold" },
     });
@@ -184,6 +190,7 @@ describe("runtime admission queue (U8)", () => {
     expect(manager.getActiveCount()).toBe(1);
 
     const queued = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "b", goal: "queued" },
     });
@@ -192,6 +199,7 @@ describe("runtime admission queue (U8)", () => {
     expect(queued.queued).toBe(true);
 
     const rejected = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "c", goal: "reject" },
     });
@@ -223,6 +231,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "a", goal: "hold", checkout },
     });
@@ -231,6 +240,7 @@ describe("runtime admission queue (U8)", () => {
     expect(manager.getActiveCount()).toBe(1);
 
     const conflict = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "b", goal: "conflict", checkout },
     });
@@ -257,6 +267,7 @@ describe("runtime admission queue (U8)", () => {
     const createdIds: string[] = [];
     for (let i = 0; i < 3; i++) {
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: loaded.pipeline.id,
         taskYaml,
         pipelineDag: dag,
@@ -319,6 +330,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "a", goal: "hold" },
     });
@@ -326,6 +338,7 @@ describe("runtime admission queue (U8)", () => {
     if (!first.ok) return;
 
     const queued = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "b", goal: "cancel-me" },
     });
@@ -376,6 +389,7 @@ describe("runtime admission queue (U8)", () => {
       });
 
       const first = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "a", goal: "hold" },
       });
@@ -383,6 +397,7 @@ describe("runtime admission queue (U8)", () => {
       if (!first.ok) return;
 
       const queued = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "b", goal: "cancel-mid-dequeue" },
       });
@@ -468,6 +483,7 @@ describe("runtime admission queue (U8)", () => {
       });
 
       const first = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "a", goal: "hold" },
       });
@@ -475,6 +491,7 @@ describe("runtime admission queue (U8)", () => {
       if (!first.ok) return;
 
       const queued = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "b", goal: "dequeue-race" },
       });
@@ -488,6 +505,7 @@ describe("runtime admission queue (U8)", () => {
       await waitFor(async () => diskCheckEntered);
 
       const filler = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "c", goal: "fill-slot" },
       });
@@ -502,6 +520,7 @@ describe("runtime admission queue (U8)", () => {
       });
 
       const probe = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("single"),
         task: { id: "d", goal: "probe-depth" },
       });
@@ -544,6 +563,7 @@ describe("runtime admission queue (U8)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "a", goal: "hold" },
     });
@@ -551,6 +571,7 @@ describe("runtime admission queue (U8)", () => {
     if (!first.ok) return;
 
     const queued = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "b", goal: "wait" },
     });

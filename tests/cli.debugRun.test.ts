@@ -16,6 +16,7 @@ import { linearCompatDagSnapshot } from "../src/runstore/pipelineDagSnapshot.js"
 import { attemptStreamLogPath } from "../src/runstore/workspaceLayout.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { startMcpServer } from "../src/server/mcpHost.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const READ = "r".repeat(32);
 const DRIVE = "d".repeat(32);
@@ -35,6 +36,7 @@ async function seedFailedRun(options?: {
 }): Promise<{ runId: string; store: ReturnType<typeof createRunStore> }> {
   const store = createRunStore({ rootDir: globalStageflowHome() });
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "test-pipeline",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",

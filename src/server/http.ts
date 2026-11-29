@@ -274,6 +274,7 @@ import {
 } from "./shutdown.js";
 import { writeAudit } from "../logging/audit.js";
 import { logger as rootLogger } from "../logging/logger.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import {
   callerIdFromRequestAuth,
   getRequestAuth,
@@ -645,14 +646,20 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined,
           );
           if (!authResult.ok) return true;
-          return runWithRequestAuth(
-            requestAuthFromBearer(authResult.auth, "rest"),
-            () => handleOperatorRequest(),
+          const auth = requestAuthFromBearer(authResult.auth, "rest");
+          return runWithRequestAuth(auth, () =>
+            runWithOwner(
+              boot.ownerResolver({ surface: "rest", callerId: auth?.caller_id ?? null }),
+              () => handleOperatorRequest(),
+            ),
           );
         }
       }
 
-      return handleOperatorRequest();
+      return runWithOwner(
+        boot.ownerResolver({ surface: "rest", callerId: null }),
+        () => handleOperatorRequest(),
+      );
 
       async function handleOperatorRequest(): Promise<boolean> {
       try {
@@ -1380,6 +1387,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               origin: telemetryOriginFromClientHeader(
                 req.headers[STAGEFLOW_CLIENT_HEADER],
               ),
+              owner: getRequestOwner(),
             });
           } catch (err) {
             if (err instanceof PipelineValidationError) {
@@ -1460,6 +1468,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             origin: telemetryOriginFromClientHeader(
               req.headers[STAGEFLOW_CLIENT_HEADER],
             ),
+            owner: getRequestOwner(),
           });
           if (!result.ok) {
             writeAudit(auditLog, {

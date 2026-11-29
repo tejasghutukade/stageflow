@@ -20,6 +20,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";
 import { grantedStageflowTools, TOOL_META, toolsInGroup } from "../src/toolkit/meta.js";
 import { mcpUrl } from "./helpers/mcpCall.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
@@ -219,6 +220,7 @@ describe("artifact MCP tools", () => {
     const db = sqliteConnectionFromStore(store)!;
     expect(db.prepare(`SELECT hidden, source FROM artifacts WHERE id = 'weekly'`).get()).toEqual({ hidden: 0, source: "mcp" });
     const evalRun = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,

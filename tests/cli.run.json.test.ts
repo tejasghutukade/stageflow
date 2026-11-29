@@ -18,6 +18,7 @@ import { validateCatalog } from "../src/config/validateCatalog.js";
 import { gatedAgent } from "./helpers/admissionAgents.js";
 import { SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { spawnTestGlobalService, type TestGlobalService } from "./helpers/testGlobalService.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "src", "cli.ts");
@@ -106,6 +107,7 @@ describe("sf run start-failure mapping (U2)", () => {
       executionMode: "inprocess",
     });
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: singlePipeline,
       task: { id: "hold", goal: "hold slot" },
     });
@@ -118,7 +120,7 @@ describe("sf run start-failure mapping (U2)", () => {
       {
         cwd: fixtures,
         io: cap.io,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);
@@ -144,6 +146,7 @@ describe("sf run start-failure mapping (U2)", () => {
       executionMode: "inprocess",
     });
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: singlePipeline,
       task: { id: "hold", goal: "hold slot" },
     });
@@ -156,7 +159,7 @@ describe("sf run start-failure mapping (U2)", () => {
       {
         cwd: fixtures,
         io: cap.io,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);
@@ -345,7 +348,7 @@ describe("sf run --json completion (U3)", () => {
         {
           cwd,
           io: cap.io,
-          startRun: (input) => manager.startRun(input),
+          startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
         },
       );
       expect(code).toBe(1);
@@ -427,7 +430,7 @@ describe("sf run --json completion (U3)", () => {
         {
           cwd,
           io: cap.io,
-          startRun: (input) => manager.startRun(input),
+          startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
         },
       );
       expect(code).toBe(0);
@@ -480,7 +483,7 @@ describe("sf run --json completion (U3)", () => {
         {
           cwd,
           io: cap.io,
-          startRun: (input) => manager.startRun(input),
+          startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
         },
       );
       expect(code).toBe(0);
@@ -534,7 +537,7 @@ describe("sf run --json completion (U3)", () => {
       {
         cwd: fixtures,
         io: cap.io,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(2);
@@ -680,7 +683,7 @@ describe("sf run --json --include stages (U3)", () => {
         projectRoot: storeRoot,
         io: cap.io,
         store,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(0);
@@ -742,7 +745,7 @@ describe("sf run --json --include stages (U3)", () => {
         projectRoot: storeRoot,
         io: cap.io,
         store,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);
@@ -835,7 +838,7 @@ describe("sf run repository binding overrides (U7)", () => {
       {
         io: cap.io,
         cwd: root,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);
@@ -880,7 +883,7 @@ describe("sf run repository binding overrides (U7)", () => {
       {
         io: cap.io,
         cwd: root,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);

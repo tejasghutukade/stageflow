@@ -16,6 +16,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import type { StagePort } from "../src/agent/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const sentinel = "u5-run-access-token-sentinel";
 const refreshSentinel = "u5-run-refresh-token-sentinel";
@@ -215,6 +216,7 @@ describe("host-login preflight and sf run --json", () => {
         mcpServers: { docs: { url: "https://boards.example/mcp" } },
       }));
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: { id: "t", goal: "g" },
         pipeline,
         projectRoot: root,

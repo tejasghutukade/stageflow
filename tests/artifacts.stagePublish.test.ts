@@ -40,6 +40,7 @@ import type { StageConfig } from "../src/types/stage.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const cleanups: Array<() => Promise<void>> = [];
@@ -675,12 +676,14 @@ describe("expect attempts and eval publishes", () => {
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     const evalRun = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "publish-note",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
       origin: "eval",
     });
     const normal = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "publish-note",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
@@ -726,11 +729,13 @@ describe("expect attempts and eval publishes", () => {
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     const production = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "publish-note",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
     });
     const evalRun = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "publish-note",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
@@ -792,8 +797,8 @@ describe("expect attempts and eval publishes", () => {
     const rootB = await store.ensureProject(projectB);
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
-    const runA = await store.createRun({ pipelineId: "pipe-p", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });
-    const runB = await store.createRun({ pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootB });
+    const runA = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-p", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });
+    const runB = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootB });
     const body = { id: "note", kind: "static.markdown", title: "Note", bytes: Buffer.from("# note\n") };
     await publishSessionArtifact(
       { db, roots },
@@ -813,7 +818,7 @@ describe("expect attempts and eval publishes", () => {
       },
       { ...body, title: "From Q", bytes: Buffer.from("# other\n") },
     );
-    const runC = await store.createRun({ pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });
+    const runC = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });
     db.prepare(
       `INSERT INTO artifact_attempt_publishes (run_id, stage_id, attempt, artifact_key, version, unchanged, created_at)
        VALUES (?, 'publish-note', 1, 'note', 1, 0, '2026-01-01T00:00:00.000Z')`,

@@ -24,6 +24,7 @@ import { failEnvelope, okEnvelope } from "./helpers/envelopes.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -282,6 +283,7 @@ describe("fork routing integration", () => {
 
       const manager = new RunManager({ agent, store, cwd: fixtures });
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: pipelinePath(pipeline),
       });
@@ -324,6 +326,7 @@ describe("fork routing integration", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("fork-route-cascade"),
     });
@@ -361,6 +364,7 @@ describe("fork routing integration", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "fork-route-cascade",
       taskYaml,
       taskId: "sample",
@@ -438,6 +442,7 @@ describe("fork routing integration", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "fork-route-cascade",
       taskYaml,
       taskId: "sample",
@@ -520,6 +525,7 @@ describe("forward route if eq scheduling", () => {
       ),
     };
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,
@@ -602,6 +608,7 @@ describe("forward route if eq scheduling", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath(pipeline),
     });
@@ -641,6 +648,7 @@ describe("resume after exclusive route-if", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("route-if-exclusive"),
     });
@@ -673,6 +681,7 @@ describe("resume after exclusive route-if", () => {
       cwd: fixtures,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,
@@ -788,6 +797,7 @@ describe("function route", () => {
     });
     mutate?.(loaded);
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,
@@ -923,6 +933,7 @@ describe("function route", () => {
     });
     const envelope = okEnvelope("choose-ok");
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,
@@ -976,6 +987,7 @@ describe("function route", () => {
     });
     const envelope = okEnvelope("choose-ok");
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,

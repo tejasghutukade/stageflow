@@ -14,6 +14,7 @@ import {
   DEFAULT_MAX_CONNECTIONS,
   DEFAULT_REQUEST_TIMEOUT_MS,
 } from "../src/server/createHttpHost.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const DRIVE = "d".repeat(32);
 const READ = "r".repeat(32);
@@ -63,6 +64,7 @@ describe("createHttpHost shared listen", () => {
     });
     try {
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
         status: "running",

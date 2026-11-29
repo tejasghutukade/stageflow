@@ -36,6 +36,7 @@ import type {
 import type { SuggestionStatus } from "../evals/triage/constants.js";
 import type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type { ConfigOriginRecord };
 
@@ -131,6 +132,8 @@ export type RunMeta = {
   origin?: Extract<RunOrigin, "eval">;
   run_manifest?: unknown;
   skip_gates?: boolean;
+  /** Owner that started the run. Not exposed on HTTP, MCP, or CLI JSON. */
+  ownerScope: string;
   /**
    * Parsed inline pipeline body for stage-worker reload when there is no
    * pipeline_path. Derived from stored pipeline_body.
@@ -538,6 +541,7 @@ export type CreateRunInput = {
   origin?: RunOrigin;
   runManifest?: unknown;
   skipGates?: boolean;
+  owner: OwnerScope;
 };
 
 export type ListRunsFilter = {

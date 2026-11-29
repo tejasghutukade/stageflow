@@ -19,6 +19,7 @@ import { runPipeline } from "../src/runtime/pipelineRunner.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { CompletionContract } from "../src/types/completion.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const before = { entries: [{ path: "src/app.ts", fingerprint: "before" }] };
 
@@ -427,6 +428,7 @@ describe("function-verify fixture", () => {
       },
     };
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -474,6 +476,7 @@ describe("function-verify fixture", () => {
       },
     };
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",

@@ -28,6 +28,7 @@ import {
   bindRunWorkspaceEnv,
   buildStageRoots,
 } from "../src/runtime/stageRoots.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -127,10 +128,12 @@ describe("parallel pipeline runs (U1)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "a", goal: "first" },
     });
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "b", goal: "second" },
     });
@@ -139,6 +142,7 @@ describe("parallel pipeline runs (U1)", () => {
     if (!first.ok || !second.ok) return;
 
     const third = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "c", goal: "third" },
     });
@@ -174,6 +178,7 @@ describe("parallel pipeline runs (U1)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "a", goal: "first", checkout },
     });
@@ -181,6 +186,7 @@ describe("parallel pipeline runs (U1)", () => {
     if (!first.ok) return;
 
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "b", goal: "second", checkout },
     });
@@ -197,6 +203,7 @@ describe("parallel pipeline runs (U1)", () => {
 
     const otherCheckout = await mkdtemp(path.join(tmpdir(), "sf-checkout-b-"));
     const peer = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "c", goal: "peer", checkout: otherCheckout },
     });
@@ -236,6 +243,7 @@ describe("parallel pipeline runs (U1)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: SAMPLE_TASK,
     });
@@ -256,6 +264,7 @@ describe("parallel pipeline runs (U1)", () => {
     expect(manager.getActiveCount()).toBe(1);
 
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: { id: "blocked", goal: "should not start" },
     });
@@ -285,6 +294,7 @@ describe("parallel pipeline runs (U1)", () => {
     });
 
     const source = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       pipelinePath: DOCS_ONLY_PIPELINE,
       taskYaml: `id: snap\ngoal: from copy\ncheckout: ${checkout}\n`,
@@ -293,12 +303,13 @@ describe("parallel pipeline runs (U1)", () => {
     });
 
     const active = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "holder", goal: "holds lease", checkout },
     });
     expect(active.ok).toBe(true);
 
-    const rerunBusy = await manager.rerun(source.runId);
+    const rerunBusy = await manager.rerun(source.runId, { owner: LOCAL_OWNER });
     expect(rerunBusy.ok).toBe(false);
     if (!rerunBusy.ok) {
       expect(rerunBusy.code).toBe("busy_checkout");
@@ -321,12 +332,13 @@ describe("parallel pipeline runs (U1)", () => {
       maxConcurrent: 1,
     });
     const holder = await manager2.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "other", goal: "other checkout" },
     });
     expect(holder.ok).toBe(true);
 
-    const rerunCap = await manager2.rerun(source.runId);
+    const rerunCap = await manager2.rerun(source.runId, { owner: LOCAL_OWNER });
     expect(rerunCap.ok).toBe(false);
     if (!rerunCap.ok) {
       expect(rerunCap.code).toBe("busy_capacity");
@@ -349,6 +361,7 @@ describe("parallel pipeline runs (U1)", () => {
 
     await expect(
       manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: "no-such-pipeline-xyz",
         task: { id: "boom", goal: "fail after reserve", checkout },
       }),
@@ -366,6 +379,7 @@ describe("parallel pipeline runs (U1)", () => {
       maxConcurrent: 2,
     });
     const peer = await manager2.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "peer", goal: "takes freed lease", checkout },
     });
@@ -433,6 +447,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: { id: "a", goal: "bound-a", checkout: checkoutA },
     });
@@ -448,6 +463,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
     });
 
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: { id: "b", goal: "bound-b", checkout: checkoutB },
     });
@@ -467,6 +483,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
     ).toBe(true);
 
     const sameCheckout = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "c", goal: "same-as-a", checkout: checkoutA },
     });
@@ -504,6 +521,7 @@ async function seedWaitingRun(
   const pipelineId = opts.pipelineId ?? "single";
   const locators = catalogLocators(pipelineId);
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: locators.pipelineId,
     pipelinePath: locators.pipelinePath,
     taskYaml,
@@ -538,6 +556,7 @@ async function seedIntraRunMultiWait(
   const taskYaml = `id: ${opts.taskId}\ngoal: wait\n`;
   const locators = catalogLocators("parallel-hitl-multi-wait");
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: locators.pipelineId,
     pipelinePath: locators.pipelinePath,
     taskYaml,
@@ -614,6 +633,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     );
 
     const sameAsA = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "peer-a", goal: "same as A", checkout: checkoutA },
     });
@@ -643,6 +663,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(manager.getActiveRunIds()).toContain(runB.runId);
 
     const sameAsB = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "peer-b", goal: "same as B", checkout: checkoutB },
     });
@@ -692,6 +713,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(manager.getActiveCount()).toBe(2);
 
     const overCap = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "new", goal: "blocked by capacity" },
     });
@@ -720,6 +742,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(manager.getActiveRunIds()).toContain(runB.runId);
 
     const stillCap = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "still", goal: "still at max with B waiting" },
     });
@@ -778,6 +801,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     ).toBe(true);
 
     const conflict = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "peer", goal: "same checkout", checkout },
     });
@@ -942,6 +966,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     });
 
     const holder = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "holder", goal: "holds lease", checkout },
     });
@@ -978,6 +1003,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     });
 
     const runOrphan = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: orphan\ngoal: stuck\n",
       taskId: "orphan",
@@ -1096,6 +1122,7 @@ describe("CLI-equivalent startRun (S5)", () => {
       });
 
       const first = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("docs-only"),
         task: { id: "a", goal: "first" },
         ...checkoutOverride,
@@ -1111,6 +1138,7 @@ describe("CLI-equivalent startRun (S5)", () => {
       });
 
       const second = await manager.startRun({
+        owner: LOCAL_OWNER,
         pipeline: pipelinePath("docs-only"),
         task: { id: "b", goal: "second" },
         ...checkoutOverride,

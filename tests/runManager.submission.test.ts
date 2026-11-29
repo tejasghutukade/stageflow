@@ -9,8 +9,9 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { createCompletedOnlyStageHandle, runStageViaOpen, type StagePort } from "../src/agent/port.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { RunSubmissionExistsError } from "../src/runstore/submission.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
-const input = { pipeline: path.resolve("tests/fixtures/pipelines/single.pipeline.yaml"), task: { id: "submitted", goal: "Exercise durable starts" } };
+const input = { owner: LOCAL_OWNER, pipeline: path.resolve("tests/fixtures/pipelines/single.pipeline.yaml"), task: { id: "submitted", goal: "Exercise durable starts" } };
 const submission = { key: "a2a:invocation-one", requestHash: "a".repeat(64) };
 
 describe("durable run submissions", () => {
@@ -45,7 +46,7 @@ describe("durable run submissions", () => {
   it("reconnects through the committed submission after a lost response, without launching a worker", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-submit-restart-"));
     const store = createRunStore({ rootDir: root });
-    const created = await store.createRun({ pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission });
+    const created = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission });
     const reopened = createRunStore({ rootDir: root });
     const agent = scriptedFakeAgent([]);
     const launch = vi.spyOn(agent, "openStage");
@@ -59,7 +60,7 @@ describe("durable run submissions", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-submit-unique-"));
     const first = createRunStore({ rootDir: root });
     const second = createRunStore({ rootDir: root });
-    const request = { pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission };
+    const request = { owner: LOCAL_OWNER, pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission };
     const results = await Promise.allSettled([first.createRun(request), second.createRun(request)]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result) => result.status === "rejected");
@@ -74,7 +75,7 @@ describe("durable run submissions", () => {
     const connection = new Database(path.join(storeRootFor(root), "state.db"));
     try {
       connection.exec("CREATE TRIGGER reject_submission BEFORE INSERT ON run_submissions BEGIN SELECT RAISE(ABORT, 'injected association failure'); END");
-      await expect(store.createRun({ pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission })).rejects.toThrow("injected association failure");
+      await expect(store.createRun({ owner: LOCAL_OWNER,  pipelineId: "single", taskYaml: "id: task\ngoal: test\n", submission })).rejects.toThrow("injected association failure");
       expect(await store.listRuns()).toEqual([]);
       expect(await store.getRunBySubmission(submission.key)).toBeNull();
     } finally { connection.close(); }

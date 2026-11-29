@@ -9,6 +9,7 @@ import { createCompletedOnlyStageHandle } from "../src/agent/port.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -44,6 +45,7 @@ describe("run manager re-run", () => {
     const store = createRunStore({ rootDir: root });
     const sourceTask = "id: snap\ngoal: from copy\n";
     const source = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("docs-only"),
       taskYaml: sourceTask,
       taskId: "snap",
@@ -61,7 +63,7 @@ describe("run manager re-run", () => {
       store,
     });
 
-    const result = await manager.rerun(source.runId);
+    const result = await manager.rerun(source.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
@@ -123,12 +125,14 @@ describe("run manager re-run", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("docs-only"),
     });
     expect(first.ok).toBe(true);
 
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("docs-only"),
     });
@@ -189,6 +193,7 @@ describe("run manager re-run", () => {
     };
 
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: SAMPLE_TASK,
@@ -218,6 +223,7 @@ describe("run manager re-run", () => {
 
     const manager = new RunManager({ agent, cwd: fixtures, store });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -241,7 +247,7 @@ describe("run manager re-run", () => {
       await new Promise((r) => setTimeout(r, 20));
     }
 
-    const rerun = await manager.rerun(started.runId);
+    const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(rerun.ok).toBe(true);
     if (!rerun.ok) return;
     expect(rerun.runId).not.toBe(started.runId);
@@ -265,6 +271,7 @@ describe("run manager re-run", () => {
     const manager = new RunManager({ agent, cwd: fixtures, store });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("docs-only"),
       gitSha: "deadbeef",
@@ -285,7 +292,7 @@ describe("run manager re-run", () => {
       "https://github.com/acme/repo/actions/runs/99",
     );
 
-    const result = await manager.rerun(started.runId);
+    const result = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.runId).not.toBe(started.runId);

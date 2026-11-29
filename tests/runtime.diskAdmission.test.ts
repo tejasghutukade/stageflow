@@ -19,6 +19,7 @@ import { gatedAgent, recordingAgent } from "./helpers/admissionAgents.js";
 import { pipelinePath } from "./helpers/fixturePaths.js";
 import { plantMiniProject } from "./helpers/miniProject.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -93,6 +94,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "ok", goal: "above floor" },
     });
@@ -115,6 +117,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
 
     const rejected = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "nope", goal: "below floor" },
     });
@@ -170,6 +173,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
 
     const holder = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "hold", goal: "hold" },
     });
@@ -177,6 +181,7 @@ describe("runtime disk-floor admission (U9)", () => {
     if (!holder.ok) return;
 
     const queuedA = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "qa", goal: "queued-a" },
     });
@@ -185,6 +190,7 @@ describe("runtime disk-floor admission (U9)", () => {
     expect(queuedA.queued).toBe(true);
 
     const queuedB = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineB,
       task: { id: "qb", goal: "queued-b" },
     });
@@ -250,6 +256,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
 
     const holder = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineA,
       task: { id: "hold", goal: "hold" },
     });
@@ -257,6 +264,7 @@ describe("runtime disk-floor admission (U9)", () => {
     if (!holder.ok) return;
 
     const queuedB = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelineB,
       task: { id: "qb", goal: "queued-b" },
     });
@@ -294,6 +302,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
 
     const diskFail = await diskManager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "disk", goal: "disk" },
     });
@@ -336,6 +345,7 @@ describe("runtime disk-floor admission (U9)", () => {
       },
     });
     const rejected = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "t", goal: "disk-throw" },
     });

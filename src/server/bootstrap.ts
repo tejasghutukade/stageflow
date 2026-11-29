@@ -63,6 +63,8 @@ import { emailHostFor, releaseEmailHost } from "../email/host.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { localOwnerResolver, type OwnerResolver } from "../owner/resolve.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import type { TriggerFireEvent } from "../runtime/triggerPort.js";
 import {
@@ -234,6 +236,8 @@ export type StageflowHostBootstrap = {
   telemetry: TelemetryEmitter;
   /** Background update checks and cached status. */
   updateService?: UpdateService;
+  /** Resolves the request owner for REST/MCP. */
+  ownerResolver: OwnerResolver;
 };
 
 
@@ -472,6 +476,7 @@ export async function bootstrapStageflowHost(
       serveBlocked,
       telemetry,
       updateService,
+      ownerResolver: localOwnerResolver,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -679,6 +684,7 @@ export async function bootstrapStageflowHost(
         ...(event.project_root !== undefined
           ? { project_root: event.project_root }
           : {}),
+        owner: LOCAL_OWNER,
       });
       if (!result.ok) {
         bootLog.error(
@@ -908,6 +914,7 @@ export async function bootstrapStageflowHost(
     ...(boundPort !== undefined ? { boundPort } : {}),
     telemetry,
     updateService,
+    ownerResolver: localOwnerResolver,
   };
   telemetry.emit("host_started", hostStartedProperties());
   return started;

@@ -12,6 +12,7 @@ import {
   linearCompatDagSnapshot,
   parsePipelineDagSnapshot,
 } from "../src/runstore/pipelineDagSnapshot.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const owned = path.join(fixtures, "pipeline-owned");
@@ -93,6 +94,7 @@ describe("pipeline DAG snapshot persistence", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-dag-malformed-if-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "malformed-if",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -303,6 +305,7 @@ describe("pipeline DAG snapshot persistence", () => {
     const snapshot = buildPipelineDagSnapshotFromLoaded(loaded);
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -330,6 +333,7 @@ describe("pipeline DAG snapshot persistence", () => {
     const snapshot = buildPipelineDagSnapshotFromLoaded(loaded);
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -354,6 +358,7 @@ describe("pipeline DAG snapshot persistence", () => {
 
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml: "id: t\ngoal: fan\n",
       pipelineDag: snapshot,
@@ -416,6 +421,7 @@ describe("appendCloneInstances", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-dag-clone-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "clone-id",
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: frozen,

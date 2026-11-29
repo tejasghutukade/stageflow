@@ -5,6 +5,7 @@ import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
 import type { FeedbackLoopConfig } from "../src/types/pipeline.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const policy: FeedbackLoopConfig = {
   target: "plan",
@@ -34,6 +35,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-loop-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -91,6 +93,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-replay-uniq-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -128,6 +131,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-pass-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -202,6 +206,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-fork-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -277,6 +282,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-read-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -350,6 +356,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-reopen-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -398,6 +405,7 @@ describe("runstore feedback loops (sqlite)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fb-cas-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });

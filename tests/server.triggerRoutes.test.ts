@@ -12,6 +12,7 @@ import { startTestService } from "./helpers/testInProcessService.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { triggerStoreId } from "../src/config/triggerCatalog.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const triggerFixture = path.join(fixtures, "triggers", "manual-hello-world.trigger.yaml");
@@ -907,11 +908,13 @@ describe("trigger HTTP routes", () => {
         enabled: true,
       });
       const { runId: older } = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "hello",
         taskYaml: "id: t\ngoal: g\n",
       });
       await store.recordTriggerFired(storeId, older);
       const { runId: newer } = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "hello",
         taskYaml: "id: t2\ngoal: g\n",
       });

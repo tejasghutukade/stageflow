@@ -25,6 +25,7 @@ import {
 } from "../src/runtime/stageRecovery.js";
 import { attemptContext } from "../src/runtime/stageAttemptContext.js";
 import { deriveExecutionPatchFromEvent } from "../src/runstore/stageExecution.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -167,6 +168,7 @@ describe("runtime stage recovery", () => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-recovery-exec-`));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -204,6 +206,7 @@ describe("runtime stage recovery", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -249,6 +252,7 @@ describe("runtime stage recovery", () => {
       const root = await mkdtemp(path.join(tmpdir(), `sf-recovery-sync-`));
       const store = createRunStore({ rootDir: root });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -276,6 +280,7 @@ describe("runtime stage recovery", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "parallel-retry-fanout",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -317,6 +322,7 @@ describe("runtime stage recovery", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -356,6 +362,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -406,6 +413,7 @@ describe("runtime stage recovery reconcile", () => {
         );
         const store = createRunStore({ rootDir: root });
         const run = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "docs-only",
           taskYaml: "id: t\ngoal: g\n",
         });
@@ -480,6 +488,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -519,6 +528,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       status: "queued",
@@ -547,6 +557,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -589,6 +600,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "parallel-after-clarify",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -633,6 +645,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("single"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -696,6 +709,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "parallel-hitl-fork",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -766,6 +780,7 @@ describe("runtime stage recovery abandon", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -804,6 +819,7 @@ describe("runtime stage recovery abandon", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -845,6 +861,7 @@ describe("runtime stage recovery abandon", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -910,6 +927,7 @@ describe("runtime stage recovery abandon", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -936,6 +954,7 @@ describe("runtime stage recovery abandon", () => {
     );
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -983,6 +1002,7 @@ describe("runtime stage recovery abandon", () => {
     const manager = new RunManager({ agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -1043,6 +1063,7 @@ describe("runtime stage recovery abandon", () => {
       const manager = new RunManager({ agent, store, cwd: fixtures });
 
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: pipelinePath("parallel-retry-fanout"),
       });
@@ -1181,6 +1202,7 @@ describe("runtime stage recovery abandon parallel interaction", () => {
 
       const manager = new RunManager({ agent, store, cwd: fixtures });
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: pipelinePath("parallel-retry-fanout"),
       });

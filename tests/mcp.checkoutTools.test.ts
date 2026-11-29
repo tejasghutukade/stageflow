@@ -16,6 +16,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const temps: string[] = [];
 
@@ -70,6 +71,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\nrepository: acme/api\nref: main\n",
       taskId: "t",
@@ -119,6 +121,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -139,6 +142,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -164,6 +168,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -193,6 +198,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -222,6 +228,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -251,6 +258,7 @@ describe("checkout visibility tools (U8)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -329,6 +337,7 @@ describe("checkout visibility tools (U8)", () => {
       expect(await restFile.text()).toBe("fresh\n");
 
       const unbound = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: u\ngoal: g\n",
         taskId: "u",

@@ -7,6 +7,7 @@ import { casesFromRuns, listDatasetCandidates } from "../src/config/datasetCandi
 import { createRunStore } from "../src/runstore/createStore.js";
 import { linearCompatDagSnapshot } from "../src/runstore/pipelineDagSnapshot.js";
 import type { RunStatus, RunStore } from "../src/runstore/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const PIPELINE = "/proj/pipelines/review.pipeline.yaml";
 
@@ -31,6 +32,7 @@ async function addRun(
   },
 ): Promise<string> {
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: opts.pipelineId,
     taskYaml: task(opts.input),
     ...(opts.pipelinePath !== undefined ? { pipelinePath: opts.pipelinePath } : {}),

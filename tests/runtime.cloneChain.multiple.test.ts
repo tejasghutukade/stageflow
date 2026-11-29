@@ -15,6 +15,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../src/runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope, TerminalEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -151,6 +152,7 @@ async function prepareCloneChainRun(
     cwd: fixtures,
   });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml,
     taskId: task.id,

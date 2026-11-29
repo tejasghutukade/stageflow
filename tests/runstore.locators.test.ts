@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("run store locators", () => {
   it.each([
@@ -32,6 +33,7 @@ describe("run store locators", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-locators-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -63,6 +65,7 @@ describe("run store locators", () => {
       ],
     };
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "standalone-check",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -82,6 +85,7 @@ describe("run store locators", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-locators-non-inline-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       pipelinePath: path.resolve("/abs/pipeline.yaml"),

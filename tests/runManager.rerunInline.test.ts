@@ -18,6 +18,7 @@ import {
   iterateExportNdjson,
   projectRunForExport,
 } from "../src/cli/exportAllCommand.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -95,6 +96,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const pipeline = demoInline("inline-rerun-ok");
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "inline" },
       skipGates: true,
@@ -117,7 +119,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const body = await store.readPipelineBody(started.runId);
     expect(body).toBe(JSON.stringify(pipeline));
 
-    const rerun = await manager.rerun(started.runId);
+    const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(rerun.ok).toBe(true);
     if (!rerun.ok) return;
     expect(rerun.runId).not.toBe(started.runId);
@@ -148,6 +150,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const manager = new RunManager({ agent, cwd: fixtures, store });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: { id: "t", goal: "path" },
     });
@@ -164,7 +167,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     expect(meta.pipeline_path).toBeTruthy();
     expect(await store.readPipelineBody(started.runId)).toBeNull();
 
-    const rerun = await manager.rerun(started.runId);
+    const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(rerun.ok).toBe(true);
     if (!rerun.ok) return;
 
@@ -178,6 +181,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-rerun-legacy-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "legacy",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -186,7 +190,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
       cwd: fixtures,
       store,
     });
-    const result = await manager.rerun(created.runId);
+    const result = await manager.rerun(created.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.status).toBe(400);
@@ -215,6 +219,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     };
     const before = await store.listRuns();
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "big" },
     });
@@ -234,6 +239,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const loaded = await loadPipelineFromObject(pipeline, { cwd: fixtures });
     const dag = buildPipelineDagSnapshotFromLoaded(loaded);
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: dag,
@@ -269,6 +275,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const pipeline = demoInline("export-inline");
     const body = JSON.stringify(pipeline);
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       pipelineSource: "inline",

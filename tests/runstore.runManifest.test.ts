@@ -23,6 +23,7 @@ import {
   registerNamedSecrets,
 } from "../src/logging/namedSecrets.js";
 import type { LoadedStageConfig } from "../src/types/stage.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const stages: LoadedStageConfig[] = [
   {
@@ -172,6 +173,7 @@ describe("runManifest store integration", () => {
       namedSecrets: [{ name: "LEAK", value: secret }],
     });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",

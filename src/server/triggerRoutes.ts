@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { acceptWebhook } from "../runtime/webhookAccept.js";
 import { mapStartFailure } from "./operatorResults.js";
@@ -226,6 +227,7 @@ export async function handleTriggerRoutes(
       cwd,
       task,
       ...(projectRootWire ? { project_root: projectRootWire } : {}),
+      owner: LOCAL_OWNER,
     });
     if (!result.ok) {
       writeAudit(auditLog, {
@@ -326,6 +328,7 @@ export async function handleTriggerRoutes(
       cwd,
       task: accepted.task,
       project_root: located.match.project_root,
+      owner: LOCAL_OWNER,
     });
     if (!result.ok) {
       writeAudit(auditLog, {

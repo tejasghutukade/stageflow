@@ -16,6 +16,7 @@ import {
   type AskOperatorAnswer,
   type AskOperatorPrompt,
 } from "../src/tools/askOperator.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtureDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -41,6 +42,7 @@ describe("qaTrail append helpers", () => {
     const store = createRunStore({ rootDir: root });
     const { prompt, answer } = await loadPair("free_text.json");
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",
@@ -73,6 +75,7 @@ describe("qaTrail append helpers", () => {
     const store = createRunStore({ rootDir: root });
     const { prompt } = await loadPair("confirm.json");
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       taskYaml: "id: sample\n",
       taskId: "sample",

@@ -18,6 +18,7 @@ import type { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.j
 import type { StageLaunchInput } from "../src/runtime/stageProcessLauncher.js";
 import { outcomeToWorkerResult, STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
 import { exitForOutcome } from "../src/runtime/stageWorker.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -47,6 +48,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-skip-gates-loop-on-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -92,6 +94,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-skip-gates-loop-off-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -118,6 +121,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-skip-gates-stage-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -180,6 +184,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       stageProcessLauncher: { launch } as unknown as StageProcessLauncher,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: sampleTask,
       pipeline: pipelinePath("single"),
       skipGates: true,

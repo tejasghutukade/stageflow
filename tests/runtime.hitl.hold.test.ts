@@ -14,6 +14,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -36,6 +37,7 @@ async function seedWaitingClarify(opts: {
   const store = createRunStore({ rootDir: root });
   const taskYaml = await readFile(SAMPLE_TASK, "utf8");
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     ...catalogLocators("single"),
     taskYaml,
     taskId: "sample",
@@ -120,6 +122,7 @@ describe("runtime HITL hold/resume (U4)", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: SAMPLE_TASK,
     });
@@ -203,6 +206,7 @@ describe("runtime HITL hold/resume (U4)", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
       task: SAMPLE_TASK,
     });
@@ -252,6 +256,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });
@@ -336,6 +341,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });
@@ -434,6 +440,7 @@ describe("runtime HITL hold/resume (U4)", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("parallel-hitl-fork"),
       taskYaml,
       taskId: "sample",

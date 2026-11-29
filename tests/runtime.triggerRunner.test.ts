@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,7 +72,7 @@ describe("fireTrigger", () => {
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const runManager = new RunManager({ agent, cwd: root, store });
 
-      const result = await fireTrigger("manual-hello-world", store, runManager, {
+      const result = await fireTrigger("manual-hello-world", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
         project_root: wireRoot,
       });
@@ -112,7 +113,7 @@ describe("fireTrigger", () => {
         store,
       });
 
-      const result = await fireTrigger("no-such-trigger", store, runManager, { cwd: root });
+      const result = await fireTrigger("no-such-trigger", store, runManager, { owner: LOCAL_OWNER,  cwd: root });
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.status).toBe(404);
@@ -135,7 +136,7 @@ describe("fireTrigger", () => {
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const runManager = new RunManager({ agent, cwd: root, store });
 
-      const result = await fireTrigger("dynamic-hello", store, runManager, {
+      const result = await fireTrigger("dynamic-hello", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
         project_root: wireRoot,
         task: { id: "inline-task", goal: "Say hello dynamically" },
@@ -177,7 +178,7 @@ describe("fireTrigger", () => {
         store,
       });
 
-      const result = await fireTrigger("dynamic-hello", store, runManager, {
+      const result = await fireTrigger("dynamic-hello", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
         project_root: wireRoot,
       });
@@ -207,7 +208,7 @@ describe("fireTrigger", () => {
         store,
       });
 
-      const result = await fireTrigger("manual-hello-world", store, runManager, {
+      const result = await fireTrigger("manual-hello-world", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
         project_root: wireRoot,
         task: { id: "inline-task", goal: "Say hello dynamically" },

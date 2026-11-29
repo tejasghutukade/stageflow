@@ -16,6 +16,7 @@ import {
 import { syncRunStatusFromStages } from "../src/runtime/stageRecovery.js";
 import { pipelinePath } from "./helpers/fixturePaths.js";
 import { seedDiamondRun } from "./helpers/seedDiamondRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -527,6 +528,7 @@ describe("run projection", () => {
     const store = createRunStore({ rootDir: root });
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
@@ -560,6 +562,7 @@ describe("syncRunStatusFromStages", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-recovery-fork-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: test\n",
       taskId: "t",

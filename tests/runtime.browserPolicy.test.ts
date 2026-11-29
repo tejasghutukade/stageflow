@@ -12,6 +12,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { listArtifactNames } from "../src/runstore/workspaceLayout.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const COOKIE = "AQEDAR0v3xYz9abcDEF1234567890ghIJKlmnOPqrSTuv";
 let root: string;
@@ -78,6 +79,7 @@ describe("browser stage with cookie-looking output", () => {
     const audit = createMemoryAuditSink();
     const { support, store } = setup(audit);
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([emit]),
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -111,6 +113,7 @@ describe("browser stage with cookie-looking output", () => {
   it("stores cookie-like text unchanged for a NON-browser stage", async () => {
     const { store } = setup(createMemoryAuditSink());
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([emit]),
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -128,6 +131,7 @@ describe("browser stage with cookie-looking output", () => {
     const audit = createMemoryAuditSink();
     const { support, store } = setup(audit, ["blocked.example"]);
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([emit]),
       store,
       taskYaml: "id: t\ngoal: g\n",

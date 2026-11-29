@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { existsSync } from "node:fs";
 import { lstat, mkdtemp, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -27,6 +28,7 @@ import { decodeBase64, handleArtifactRoutes } from "../src/server/artifactRoutes
 import { STATIC_HTML_CONTENT_SECURITY_POLICY } from "../src/artifacts/content.js";
 import Database from "better-sqlite3";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 const previousHome = process.env.STAGEFLOW_HOME;
@@ -412,6 +414,7 @@ describe("publish and version artifacts", () => {
     const { store, project } = await openStore();
     const stageId = "summarize";
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
@@ -574,7 +577,7 @@ describe("publish and version artifacts", () => {
   it("applies migration 026 on a fresh store and on a store that was at version 24", async () => {
     const fresh = await openStore();
     const freshDb = sqliteConnectionFromStore(fresh.store)!;
-    expect(freshDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(freshDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const artifactCols = freshDb.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>;
     const versionCols = freshDb.prepare(`PRAGMA table_info(artifact_versions)`).all() as Array<{ name: string }>;
     expect(artifactCols.map((col) => col.name)).toContain("source");
@@ -601,7 +604,7 @@ describe("publish and version artifacts", () => {
     const migrated = createRunStore({ rootDir: home });
     cleanups.push(() => migrated.close());
     const migratedDb = sqliteConnectionFromStore(migrated)!;
-    expect(migratedDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(migratedDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect((migratedDb.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>).map((col) => col.name)).toContain(
       "source",
     );

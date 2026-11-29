@@ -28,6 +28,7 @@ import { MIGRATION_014 } from "../src/runstore/sqlite/migrations/014-agent-deliv
 import { EVAL_RUN_STATUSES } from "../src/evals/constants.js";
 import { EvalStoreError } from "../src/evals/storeError.js";
 import type { CreateEvalRunInput } from "../src/evals/storeTypes.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const MIGRATIONS_TO_14: SqliteMigration[] = [
   MIGRATION_001,
@@ -148,7 +149,7 @@ describe("migration 015", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-evals-fresh-"));
     createRunStore({ rootDir: root, kind: "sqlite" });
     const db = new Database(path.join(storeRootFor(root), "state.db"));
-    expect(CURRENT_SCHEMA_VERSION).toBe(32);
+    expect(CURRENT_SCHEMA_VERSION).toBe(33);
     expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const objects = db.prepare(`SELECT type, name, sql FROM sqlite_master`).all() as Array<{
       type: string;
@@ -469,8 +470,8 @@ describe("grader versions", () => {
 
 describe("runs.origin filter", () => {
   async function seedRuns(store: RunStore): Promise<{ normal: string; eval: string }> {
-    const normal = await store.createRun({ pipelineId: "p", taskYaml: "id: t\n" });
-    const evalRun = await store.createRun({ pipelineId: "p", taskYaml: "id: t\n", origin: "eval" });
+    const normal = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\n" });
+    const evalRun = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\n", origin: "eval" });
     return { normal: normal.runId, eval: evalRun.runId };
   }
 

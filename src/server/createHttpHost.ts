@@ -30,6 +30,7 @@ import {
   resolveClientBearerToken,
   type ControlTokens,
 } from "./controlToken.js";
+import { runWithOwner } from "../owner/context.js";
 import {
   requestAuthFromBearer,
   runWithRequestAuth,
@@ -255,9 +256,12 @@ export async function createHttpHost(
       if (!mcpAuth.ok) return;
       res.setTimeout(0);
       try {
-        await runWithRequestAuth(
-          requestAuthFromBearer(mcpAuth.auth, "mcp"),
-          () => boot.mcpHandler.handle(req, res),
+        const auth = requestAuthFromBearer(mcpAuth.auth, "mcp");
+        await runWithRequestAuth(auth, () =>
+          runWithOwner(
+            boot.ownerResolver({ surface: "mcp", callerId: auth?.caller_id ?? null }),
+            () => boot.mcpHandler.handle(req, res),
+          ),
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

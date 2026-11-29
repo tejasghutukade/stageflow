@@ -11,6 +11,7 @@ import { createLocalProfileStore } from "../src/browser/localProfileStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type Call = { args: string[]; env: Record<string, string> };
 
@@ -82,6 +83,7 @@ async function run(finalUrl: string, emits: Scripted) {
   };
   const store = createRunStore({ rootDir: path.join(root, "store") });
   const started = await startPipeline({
+    owner: LOCAL_OWNER,
     agent: agentFor(emits, prompts),
     store,
     taskYaml: "id: t\ngoal: g\n",

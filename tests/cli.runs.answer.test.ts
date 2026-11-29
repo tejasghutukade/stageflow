@@ -20,6 +20,7 @@ import {
   SINGLE_PIPELINE,
 } from "./helpers/fixturePaths.js";
 import { alreadyUp, startTestService } from "./helpers/testInProcessService.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -99,6 +100,7 @@ describe("runRunsCommand answer", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -160,6 +162,7 @@ describe("runRunsCommand answer", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -221,6 +224,7 @@ describe("runRunsCommand answer", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -275,6 +279,7 @@ describe("runRunsCommand answer", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -346,6 +351,7 @@ describe("runRunsCommand answer", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -394,6 +400,7 @@ describe("runRunsCommand answer", () => {
     const taskYaml = await readFile(SAMPLE_TASK, "utf8");
     const locators = catalogLocators("single");
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       ...locators,
       taskYaml,
       taskId: "sample",

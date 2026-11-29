@@ -8,6 +8,7 @@ import {
   type ValidationFinding,
 } from "../config/validateCatalog.js";
 import { loadTaskFromYaml } from "../config/loadTask.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunDetail, RunOrigin, RunStore } from "../runstore/port.js";
 import {
   resolveAndValidateCheckout,
@@ -209,6 +210,7 @@ async function preparePipeline(options: {
   callerId?: string | null;
   origin?: RunOrigin;
   skills?: SkillsPayload;
+  owner: OwnerScope;
 }): Promise<PreparedPipeline> {
   const loadResult = await loadPipelineValidated(options.pipeline, {
     cwd: options.cwd,
@@ -396,6 +398,7 @@ async function preparePipeline(options: {
       ...(options.origin !== undefined ? { origin: options.origin } : {}),
       runManifest,
       skipGates: options.skipGates,
+      owner: options.owner,
     });
   }
   if (options.skills !== undefined && Object.keys(options.skills).length > 0) {
@@ -487,6 +490,7 @@ export async function runPipeline(options: {
   browser?: StageBrowserSupport;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
+  owner: OwnerScope;
 }): Promise<PipelineRunResult> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
@@ -505,6 +509,7 @@ export async function runPipeline(options: {
     browser: options.browser,
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
+    owner: options.owner,
   });
   return executeStages(prepared, {
     maxActiveStagesPerRun: options.maxActiveStagesPerRun,
@@ -546,6 +551,7 @@ export async function startPipeline(options: {
   callerId?: string | null;
   origin?: RunOrigin;
   skills?: SkillsPayload;
+  owner: OwnerScope;
 }): Promise<StartedPipeline> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
@@ -579,6 +585,7 @@ export async function startPipeline(options: {
     callerId: options.callerId,
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(options.skills !== undefined ? { skills: options.skills } : {}),
+    owner: options.owner,
   });
   if (prepared.run.created === false) {
     const meta = await prepared.store.readRunMeta(prepared.run.runId);

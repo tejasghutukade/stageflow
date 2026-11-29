@@ -38,6 +38,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { updateMcpOAuthTokensForUrl } from "pi-mcp-adapter/oauth";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { validateCatalog } from "../src/config/validateCatalog.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -46,6 +47,7 @@ describe("HTTP verification history", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-http-verification-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: task\ngoal: verify\n",
       pipelineDag: linearCompatDagSnapshot(["verify"]),
@@ -100,6 +102,7 @@ describe("HTTP verification history", () => {
       include_failed_checks: true,
     };
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: task\ngoal: verify\n",
       pipelineDag: dag,
@@ -1208,6 +1211,7 @@ describe("localhost HTTP API", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-http-"));
     const store = createRunStore({ rootDir: root });
     const seeded = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: existing\ngoal: prior\n",
       taskId: "existing",
@@ -1715,6 +1719,7 @@ describe("localhost HTTP API", () => {
 
     try {
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: fail\n",
         taskId: "t",
@@ -2241,6 +2246,7 @@ describe("localhost HTTP API", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-http-art-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -2285,6 +2291,7 @@ describe("localhost HTTP API", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-http-art-png-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -3074,6 +3081,7 @@ describe("localhost HTTP API", () => {
 
       try {
         const run = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "docs-only",
           taskYaml: "id: t\ngoal: g\n",
         });
@@ -3111,6 +3119,7 @@ describe("localhost HTTP API", () => {
 
       try {
         const run = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "docs-only",
           taskYaml: "id: t\ngoal: g\n",
         });
@@ -3943,6 +3952,7 @@ describe("localhost HTTP API", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-http-providers-deny-"));
       const store = createRunStore({ rootDir: root });
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: a\ngoal: g\n",
         taskId: "a",
@@ -4137,6 +4147,7 @@ describe("project MCP catalog HTTP", () => {
     );
     const store = createRunStore({ rootDir: root });
     await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",

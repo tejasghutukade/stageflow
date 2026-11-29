@@ -37,6 +37,7 @@ import {
 } from "../src/telemetry/envSnapshot.js";
 import { closeServer } from "./helpers/closeServer.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const DRIVE = "d".repeat(32);
 const servers: Array<{ close: (cb?: () => void) => void }> = [];
@@ -262,6 +263,7 @@ describe("telemetry emit pipeline", () => {
     const manager = host.manager;
     if (!manager) throw new Error("expected a run manager");
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: path.resolve("tests/fixtures/pipelines/single.pipeline.yaml"),
       task: path.resolve("tests/fixtures/tasks/sample.task.yaml"),
       projectRoot: host.home,

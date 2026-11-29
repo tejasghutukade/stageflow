@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +21,7 @@ import { startTestService } from "./helpers/testInProcessService.js";
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -58,6 +60,7 @@ async function indexFiles(
 ): Promise<string> {
   const stageId = options.stageId ?? "summarize";
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: options.pipelineId ?? "sales",
     taskYaml: "id: t\ngoal: g\n",
     projectRoot: options.projectRoot,
@@ -314,7 +317,7 @@ describe("artifact index", () => {
     const freshRoot = await temp("sf-art-fresh-");
     const fresh = createRunStore({ rootDir: freshRoot, kind: "sqlite" });
     const freshDb = sqliteConnectionFromStore(fresh)!;
-    expect(freshDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(freshDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(
       freshDb.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('artifacts', 'artifact_versions')`).all(),
     ).toHaveLength(2);
@@ -333,7 +336,7 @@ describe("artifact index", () => {
     db.close();
     const migrated = createRunStore({ rootDir: existingRoot, kind: "sqlite" });
     const migratedDb = sqliteConnectionFromStore(migrated)!;
-    expect(migratedDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(migratedDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(migratedDb.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifacts'`).get()).toBeTruthy();
     expect(migratedDb.prepare(`SELECT run_id FROM runs`).all()).toEqual([{ run_id: runId }]);
     await migrated.close();
@@ -448,6 +451,7 @@ describe("artifact index", () => {
   it("indexes a null project_root as the workspace catalog id", async () => {
     const store = await openStore();
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
     });

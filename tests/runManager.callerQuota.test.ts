@@ -13,6 +13,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const temps: string[] = [];
 const fixtures = path.resolve(
@@ -253,6 +254,7 @@ describe("per-caller concurrency quota", () => {
     });
 
     const holdCi = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "hold-ci", goal: "hold-ci" },
       callerId: "ci",
@@ -261,6 +263,7 @@ describe("per-caller concurrency quota", () => {
     if (!holdCi.ok) return;
 
     const holdFiller = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "hold-filler", goal: "hold-filler" },
       callerId: "filler",
@@ -270,6 +273,7 @@ describe("per-caller concurrency quota", () => {
     expect(manager.getActiveCount()).toBe(2);
 
     const queuedCi = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "queued-ci", goal: "blocked-ci" },
       callerId: "ci",
@@ -279,6 +283,7 @@ describe("per-caller concurrency quota", () => {
     expect(queuedCi.queued).toBe(true);
 
     const queuedOther = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "queued-other", goal: "progress-other" },
       callerId: "other",

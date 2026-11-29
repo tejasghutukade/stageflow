@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { FIXTURES_ROOT, pipelinePath, netPipeline, SAMPLE_TASK, SINGLE_PIPELINE, DOCS_ONLY_PIPELINE, LINEAR_EXPLICIT_PIPELINE, BROKEN_PIPELINE, CYCLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -236,7 +237,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
       {
         cwd: fixtures,
         io: cap.io,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(1);
@@ -279,7 +280,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
       {
         cwd: fixtures,
         io: cap.io,
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
       },
     );
     expect(code).toBe(2);

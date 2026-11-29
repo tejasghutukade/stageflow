@@ -11,6 +11,7 @@ import { functionFilePath } from "../src/config/loadFunction.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import { globalStageflowHome, resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -21,6 +22,7 @@ async function seedArtifact(
 ): Promise<{ runId: string; workspaceDir: string }> {
   const store = createRunStore({ rootDir: globalStageflowHome() });
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "docs-only",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",
@@ -44,6 +46,7 @@ async function indexEnvelopeArtifacts(
   const stageId = options.stageId ?? "summarize";
   const pipelineId = options.pipelineId ?? "sales";
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId,
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,

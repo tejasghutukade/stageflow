@@ -17,6 +17,7 @@ import {
 } from "../src/runtime/settingsFile.js";
 import { globalSettingsFilePath } from "../src/runtime/settingsFile.js";
 import { initTempGitRepo, withIsolatedHome } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("runtime store resolution", () => {
   it("AE1: createRunStore from subdirectory context writes to git-root store", async () => {
@@ -26,6 +27,7 @@ describe("runtime store resolution", () => {
         const ctx = resolveProjectContext(nested);
         const store = createRunStore({ rootDir: ctx.projectRoot });
         const created = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "p1",
           taskYaml: "id: t1\n",
           taskId: "t1",

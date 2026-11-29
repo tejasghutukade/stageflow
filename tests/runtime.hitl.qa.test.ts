@@ -14,6 +14,7 @@ import {
   type AskOperatorAnswer,
   type AskOperatorPrompt,
 } from "../src/tools/askOperator.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -68,6 +69,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });
@@ -119,6 +121,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });
@@ -180,6 +183,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });
@@ -225,6 +229,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });

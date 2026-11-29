@@ -22,6 +22,7 @@ import {
   createAskOperatorTool,
   type AskOperatorPrompt,
 } from "../src/tools/askOperator.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -287,6 +288,7 @@ describe("ask_operator wiring (U3)", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
       task: SAMPLE_TASK,
     });

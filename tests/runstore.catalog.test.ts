@@ -10,6 +10,7 @@ import {
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import { plantDiskEraRun } from "./helpers/plantDiskEraRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("runstore catalog", () => {
   it("lists runs newest first with derived status", async () => {
@@ -25,6 +26,7 @@ describe("runstore catalog", () => {
       await store.ready();
     }
     const a = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t1\ngoal: first\n",
       taskId: "t1",
@@ -75,6 +77,7 @@ describe("runstore catalog", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cat-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: demo\n",
       taskId: "t",
@@ -321,6 +324,7 @@ describe("runstore catalog", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cat-list-wait-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
@@ -386,6 +390,7 @@ describe("runstore catalog", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cat-list-fail-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: fail\n",
       taskId: "t",
@@ -419,6 +424,7 @@ describe("runstore catalog", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cat-wait-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
@@ -442,6 +448,7 @@ describe("runstore catalog", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cat-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",

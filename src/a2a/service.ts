@@ -8,6 +8,7 @@ import { waitRun } from "../runread/waitRun.js";
 import { readYamlObject } from "../config/readYamlObject.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -224,6 +225,7 @@ export class A2aInvocations {
             : {}),
           ...(publication.ref !== undefined ? { ref: publication.ref } : {}),
         },
+        owner: LOCAL_OWNER,
       },
       { key: submissionKey, requestHash: hash },
     );
@@ -374,6 +376,7 @@ export class A2aInvocations {
           pipeline: pipelineArg,
           task: taskInput,
           ...(runProjectRoot !== undefined ? { projectRoot: runProjectRoot } : {}),
+          owner: LOCAL_OWNER,
         },
         { key: submissionKey, requestHash: hash },
       );

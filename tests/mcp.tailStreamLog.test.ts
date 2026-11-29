@@ -9,6 +9,7 @@ import { encodeStreamLogHeader } from "../src/runtime/stageStreamLog.js";
 import { readStreamLogTail } from "../src/runread/tailStreamLog.js";
 import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 async function writeFixtureLog(base: number, content: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-tail-fixture-"));
@@ -123,6 +124,7 @@ describe("tail_stage_log (MCP)", () => {
   // with no active-worker tracking) never sees it.
   async function createRun(store: ReturnType<typeof createRunStore>) {
     return store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
     });

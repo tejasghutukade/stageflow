@@ -15,6 +15,7 @@ import { createWriteStageArtifactTool } from "../src/tools/writeStageArtifact.js
 import type { AskOperatorAnswer, AskOperatorPrompt } from "../src/tools/askOperator.js";
 import type { PreEmitCheck } from "../src/types/preEmitCheck.js";
 import type { StageGateKind } from "../src/types/stage.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const approvedSuccess = {
   status: "success" as const,
@@ -275,6 +276,7 @@ describe("emit_stage_envelope pre_emit_checks: gate", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-emit-gate-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "plan-review-proving",
       taskYaml: "id: t\ngoal: g\n",
     });

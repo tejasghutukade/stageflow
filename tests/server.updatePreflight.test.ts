@@ -19,6 +19,7 @@ import {
 } from "./helpers/updateRegistryFixture.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const DRIVE = "d".repeat(32);
 const mockWorker = fileURLToPath(
@@ -148,6 +149,7 @@ describe("GET /api/update/preflight", () => {
         });
         try {
           const run = await store.createRun({
+            owner: LOCAL_OWNER,
             pipelineId: "p",
             taskYaml: "id: t\ngoal: g\n",
             taskId: "t",
@@ -195,6 +197,7 @@ describe("GET /api/update/preflight", () => {
         const home = globalStageflowHome();
         const store = createRunStore({ rootDir: home, openerMode: "migrate" });
         const created = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "p",
           taskYaml: "id: t\ngoal: g\n",
           taskId: "t",

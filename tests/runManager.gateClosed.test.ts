@@ -7,6 +7,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -34,7 +35,7 @@ async function waitingRun() {
   const manager = new RunManager({ agent, store, cwd: fixtures });
   const closed: Array<[string, string | undefined]> = [];
   manager.onGateClosed((runId, stageId) => closed.push([runId, stageId]));
-  const started = await manager.startRun({ pipeline: pipelinePath("single"), task: SAMPLE_TASK });
+  const started = await manager.startRun({ owner: LOCAL_OWNER,  pipeline: pipelinePath("single"), task: SAMPLE_TASK });
   if (!started.ok) throw new Error("start failed");
   await waitFor(async () => {
     const detail = await store.readRun(started.runId);

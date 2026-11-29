@@ -12,6 +12,7 @@ import { EVAL_INTERNAL_RUN_CASE_PATH, type EvalInternalServices } from "../src/s
 import { createOperatorRoutes } from "../src/server/http.js";
 import type { RunManager } from "../src/runtime/runManager.js";
 import type { RunStore } from "../src/runstore/port.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { okRun, samplePlan } from "./evals/promptfooHelpers.js";
 
 const DRIVE = "d".repeat(32);
@@ -48,7 +49,7 @@ async function start(evalServices: Parameters<typeof createOperatorRoutes>[0]["e
       pathname: url.pathname,
       method: req.method ?? "GET",
       json,
-      boot: {} as never,
+      boot: { ownerResolver: localOwnerResolver } as never,
     });
     if (!handled) json(res, 404, { error: "Not found" });
   });

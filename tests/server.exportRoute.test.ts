@@ -6,6 +6,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { startMcpServer } from "../src/server/mcpHost.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const READ = "r".repeat(32);
 
@@ -51,10 +52,12 @@ describe("GET /api/export mid-stream failure", () => {
       });
       try {
         await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "p",
           taskYaml: "id: t\ngoal: g\n",
         });
         await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "p",
           taskYaml: "id: t\ngoal: g\n",
         });

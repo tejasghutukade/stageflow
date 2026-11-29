@@ -26,6 +26,7 @@ import { okEnvelope } from "./helpers/envelopes.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -84,6 +85,7 @@ async function createRunFor(
     cwd: fixtures,
   });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml: "id: t\ngoal: g\n",
     pipelineDag: {
@@ -284,6 +286,7 @@ describe("hydrateScheduleFromStore cascade skip", () => {
       clarify.fork = { select: "subset", allow_none: true };
     }
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: {
@@ -419,6 +422,7 @@ describe("resume after premature succeeded+skipped", () => {
       cwd: fixtures,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: "sample",
@@ -482,6 +486,7 @@ describe("resume after premature succeeded+skipped", () => {
       cwd: fixtures,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: "sample",
@@ -550,6 +555,7 @@ describe("resume after premature succeeded+skipped", () => {
       cwd: fixtures,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: "sample",
@@ -607,6 +613,7 @@ describe("hydrateScheduleForRetryRoots superseded clones", () => {
       count: 2,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: snapshot,

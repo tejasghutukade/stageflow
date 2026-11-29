@@ -13,6 +13,7 @@ import type { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.j
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { catalogLocators } from "./helpers/fixturePaths.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -36,6 +37,7 @@ async function createWaitingRun(root: string) {
   const store = createRunStore({ rootDir: root });
   const taskYaml = "id: sample\ngoal: process-mode-hitl\n";
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     ...catalogLocators("linear-explicit"),
     taskYaml,
     taskId: "sample",
@@ -316,6 +318,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
         try {
           const store = createRunStore({ rootDir: root });
           const run = await store.createRun({
+            owner: LOCAL_OWNER,
             pipelineId: "secret-gate",
             pipelinePath: pipelineFile,
             projectRoot: root,

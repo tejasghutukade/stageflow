@@ -7,6 +7,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -61,6 +62,7 @@ describe("run manager inline pipeline", () => {
     };
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "run inline pipeline" },
     });
@@ -100,6 +102,7 @@ describe("run manager inline pipeline", () => {
     };
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "run inline pipeline" },
     });
@@ -141,6 +144,7 @@ describe("run manager inline pipeline", () => {
     };
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "wire root" },
       projectRoot: wireRoot,
@@ -180,6 +184,7 @@ describe("run manager inline pipeline", () => {
     };
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline,
       task: { id: "t", goal: "run inline pipeline" },
     });
@@ -197,7 +202,7 @@ describe("run manager inline pipeline", () => {
       JSON.stringify(pipeline),
     );
 
-    const rerunResult = await manager.rerun(result.runId);
+    const rerunResult = await manager.rerun(result.runId, { owner: LOCAL_OWNER });
     expect(rerunResult.ok).toBe(true);
     if (!rerunResult.ok) return;
 

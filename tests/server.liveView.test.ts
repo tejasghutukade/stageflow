@@ -16,6 +16,7 @@ import { loadControlTokens } from "../src/server/controlToken.js";
 import { json } from "../src/server/createHttpHost.js";
 import { createOperatorRoutes } from "../src/server/http.js";
 import { LIVE_VIEW_CSRF_HEADER, LIVE_VIEW_MAX_DIALOG_BYTES, LIVE_VIEW_MAX_INPUT_BYTES } from "../src/server/liveViewRoutes.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 
 const DRIVE = "d".repeat(32);
 const READ = "r".repeat(32);
@@ -169,7 +170,7 @@ async function startHarness(
       pathname: url.pathname,
       method: req.method ?? "GET",
       json,
-      boot: {} as never,
+      boot: { ownerResolver: localOwnerResolver } as never,
     });
     if (!handled) json(res, 404, { error: "Not found" });
   });

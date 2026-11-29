@@ -2,6 +2,7 @@ import path from "node:path";
 import { isStageTimeoutReason } from "../../agent/stageTimeout.js";
 import { loadPipelineOutcome } from "../../config/loadPipeline.js";
 import { readYamlObject } from "../../config/readYamlObject.js";
+import { LOCAL_OWNER } from "../../owner/ownerScope.js";
 import { projectRun } from "../../projection/projectRun.js";
 import { isWaitingProjection } from "../../runread/waitRun.js";
 import type { RunStore, StageSnapshot } from "../../runstore/port.js";
@@ -339,7 +340,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
     const startedAt = Date.now();
     let started;
     try {
-      started = await startWithRetry(state, { pipeline, task, projectRoot: plan.projectRoot, origin: "eval" });
+      started = await startWithRetry(state, { pipeline, task, projectRoot: plan.projectRoot, origin: "eval", owner: LOCAL_OWNER });
     } catch (err) {
       if (err instanceof PipelineValidationError) {
         const first = err.result.findings.find((f) => f.severity === "error") ?? err.result.findings[0];

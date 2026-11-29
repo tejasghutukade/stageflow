@@ -15,6 +15,7 @@ import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { seedDiamondRun } from "./helpers/seedDiamondRun.js";
 import { alreadyUp, startTestService } from "./helpers/testInProcessService.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function captureIo() {
   const stdout: string[] = [];
@@ -49,6 +50,7 @@ async function seedRun(
   const stageIds = options.stageIds ?? ["stage-a", "stage-b"];
   const completeStages = options.completeStages ?? true;
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "test-pipeline",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",
@@ -262,6 +264,7 @@ describe("runRunsCommand inspect/wait", () => {
       include_failed_checks: true,
     };
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: dag,
@@ -306,6 +309,7 @@ describe("runRunsCommand inspect/wait", () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-runs-waiting-"));
     const store = createRunStore({ rootDir: projectRoot });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "test-pipeline",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",

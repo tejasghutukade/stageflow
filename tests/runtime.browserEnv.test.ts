@@ -15,6 +15,7 @@ import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type Launched = { stageId: string; attempt: number; env: Record<string, string> };
 
@@ -145,6 +146,7 @@ async function run(
   const launched: Launched[] = [];
   const launcher = fakeWorkerLauncher(store, launched, failFirstAttemptOf);
   const started = await startPipeline({
+    owner: LOCAL_OWNER,
     agent: scriptedFakeAgent([]),
     store,
     taskYaml: "id: t\ngoal: g\n",

@@ -4,6 +4,7 @@ import { loadPipeline } from "../../src/config/loadPipeline.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../../src/runstore/pipelineDagSnapshot.js";
 import type { RunStatus, RunStore, StageSnapshot } from "../../src/runstore/port.js";
 import { pipelinePath } from "./fixturePaths.js";
+import { LOCAL_OWNER } from "../../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 
@@ -15,6 +16,7 @@ export async function seedDiamondRun(
 ): Promise<{ runId: string }> {
   const loaded = await loadPipeline(pipelinePath(stem), { cwd: fixtures });
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml: "id: t\ngoal: g\n",
     taskId: "t",

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURES_ROOT, pipelinePath, SAMPLE_TASK, SINGLE_PIPELINE, DOCS_ONLY_PIPELINE, LINEAR_EXPLICIT_PIPELINE, BROKEN_PIPELINE, CYCLE_PIPELINE } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const readFileMock = vi.hoisted(() => vi.fn());
 
@@ -50,6 +51,7 @@ describe("preparePipeline validation gate", () => {
 
     await expect(
       runPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskPath: sampleTaskPath,
@@ -73,6 +75,7 @@ describe("preparePipeline validation gate", () => {
     let caught: PipelineValidationError | undefined;
     try {
       await runPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskPath: sampleTaskPath,
@@ -113,6 +116,7 @@ describe("preparePipeline validation gate", () => {
     ]);
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: sampleTaskPath,
@@ -132,6 +136,7 @@ describe("preparePipeline validation gate", () => {
 
     await expect(
       startPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskYaml: "id: t\ngoal: g\n",

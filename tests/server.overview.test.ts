@@ -5,6 +5,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { startMcpServer } from "../src/server/mcpHost.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const READ = "r".repeat(32);
 
@@ -47,13 +48,13 @@ const auth = { Authorization: `Bearer ${READ}` };
 describe("GET /api/overview", () => {
   it("summarises runs in the default 7 day window with cost and per-pipeline rows", async () => {
     await withHost(async ({ base, store }) => {
-      const ok = await store.createRun({ pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
+      const ok = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
       await store.createStageExecution(ok.runId, "plan");
       await store.updateStageExecution(ok.runId, "plan", 1, { cost_usd: 0.4 });
       await store.updateRunStatus(ok.runId, "succeeded");
-      const bad = await store.createRun({ pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
+      const bad = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
       await store.updateRunStatus(bad.runId, "failed");
-      await store.createRun({ pipelineId: "bugfix-loop", taskYaml: "id: t\ngoal: g\n" });
+      await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "bugfix-loop", taskYaml: "id: t\ngoal: g\n" });
 
       const res = await fetch(`${base}/api/overview`, { headers: auth });
       expect(res.status).toBe(200);
