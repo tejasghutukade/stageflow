@@ -15,7 +15,7 @@ This skill was checked against Stageflow 0.57.0. The image is published when tha
 
 ## Published image
 
-The image is `ghcr.io/tejasghutukade/stageflow`. Each release is tagged `x.y.z` and `x.y` (same digest, linux/amd64 and linux/arm64). For this release that is `0.70.0` and `0.69`. Prefer a digest pin (`ghcr.io/tejasghutukade/stageflow@sha256:…`) for anything you will run again. The image is signed with keyless cosign on that digest.
+The image is `ghcr.io/tejasghutukade/stageflow`. Each release is tagged `x.y.z` and `x.y` (same digest, linux/amd64 and linux/arm64). For this release that is `0.70.0` and `0.70`. Prefer a digest pin (`ghcr.io/tejasghutukade/stageflow@sha256:…`) for anything you will run again. The image is signed with keyless cosign on that digest.
 The image already contains the CLI at `/usr/local/bin/sf`, the console assets, and the eval engine (promptfoo, about 1.2 GB under `/data/eval-engine/`). It does not contain a browser, `gh`, or your project's pipelines. It does not mount a Docker socket, so stage shell tools run inside this container.
 
 Defaults baked into the image:
