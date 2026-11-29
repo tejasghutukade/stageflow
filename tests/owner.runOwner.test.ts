@@ -16,6 +16,9 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { fireTrigger } from "../src/runtime/triggerRunner.js";
 import { startUiServer } from "../src/server/http.js";
 import { mcpCall } from "./helpers/mcpCall.js";
+import { gatedAgent } from "./helpers/admissionAgents.js";
+import { pipelinePath } from "./helpers/fixturePaths.js";
+import { waitFor } from "./helpers/waitFor.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -30,14 +33,16 @@ afterEach(async () => {
   await Promise.all(
     servers.splice(0).map(
       (server) =>
-        new Promise<void>((resolve, reject) => {
-          server.close((err) => (err ? reject(err) : resolve()));
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
         }),
     ),
   );
   resetGlobalStageflowHomeForTests();
   clearFindProjectRootCacheForTests();
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  for (const dir of dirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
 });
 
 function success() {
@@ -103,6 +108,10 @@ describe("run owner_scope", () => {
     const detailBody = await detail.text();
     expect(detailBody).not.toContain("ownerScope");
     expect(detailBody).not.toContain("owner_scope");
+    await waitFor(async () => {
+      const status = (await host.store.readRunMeta(body.runId)).status;
+      return status === "succeeded" || status === "failed";
+    });
   });
 
   it("records local owner for an MCP-started run", async () => {
@@ -116,6 +125,10 @@ describe("run owner_scope", () => {
     expect(ownerScopeFromDb(host.home, runId)).toBe("local");
     expect(JSON.stringify(started.payload)).not.toContain("ownerScope");
     expect(JSON.stringify(started.payload)).not.toContain("owner_scope");
+    await waitFor(async () => {
+      const status = (await host.store.readRunMeta(runId)).status;
+      return status === "succeeded" || status === "failed";
+    });
   });
 
   it("records local owner for a trigger-fired run", async () => {
@@ -177,17 +190,8 @@ describe("run owner_scope", () => {
       release = resolve;
     });
     const seenOwners: string[] = [];
-    const baseAgent = scriptedFakeAgent([success(), success()]);
     const manager = new RunManager({
-      agent: {
-        openStage(input) {
-          return baseAgent.openStage(input);
-        },
-        async runStage(input) {
-          await gate;
-          return baseAgent.runStage(input);
-        },
-      },
+      agent: gatedAgent(gate),
       store,
       cwd: fixtures,
       maxConcurrent: 1,
@@ -200,15 +204,16 @@ describe("run owner_scope", () => {
 
     const first = await manager.startRun({
       owner: LOCAL_OWNER,
-      pipeline: path.join(fixtures, "pipelines", "single.pipeline.yaml"),
+      pipeline: pipelinePath("single"),
       task: { id: "hold", goal: "hold" },
     });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
+    expect(manager.getActiveCount()).toBe(1);
 
     const queued = await manager.startRun({
       owner: LOCAL_OWNER,
-      pipeline: path.join(fixtures, "pipelines", "single.pipeline.yaml"),
+      pipeline: pipelinePath("single"),
       task: { id: "queued", goal: "queued" },
     });
     expect(queued.ok).toBe(true);
@@ -225,6 +230,10 @@ describe("run owner_scope", () => {
     expect((await store.readRunMeta(queued.runId)).ownerScope).toBe("tenant-x");
 
     release();
+    await waitFor(async () => {
+      const m = await store.readRunMeta(queued.runId);
+      return m.status === "running" || m.status === "succeeded";
+    });
     await queued.done;
     expect(seenOwners).toContain("tenant-x");
     expect(ownerScopeFromDb(home, queued.runId)).toBe("tenant-x");
