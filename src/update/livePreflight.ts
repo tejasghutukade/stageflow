@@ -19,7 +19,7 @@ const statfsAsync = promisify(statfs);
 async function readFreeBytes(homeDir: string): Promise<number> {
   try {
     const stats = await statfsAsync(homeDir);
-    return Number(stats.bfree) * Number(stats.bsize);
+    return Number(stats.bavail) * Number(stats.bsize);
   } catch {
     return 0;
   }

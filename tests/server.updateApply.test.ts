@@ -238,6 +238,12 @@ describe("POST /api/update/apply", () => {
         expect(run.ok).toBe(false);
         if (!run.ok) expect(run.code).toBe("host_updating");
 
+        for (const turnPath of ["/api/guide/threads/t1/messages", "/api/agent-author/chat", "/api/workshop/chat"]) {
+          const turn = await fetch(`${host.url}${turnPath}`, { method: "POST", headers, body: "{}" });
+          expect(turn.status).toBe(503);
+          expect(((await turn.json()) as { code: string }).code).toBe("host_updating");
+        }
+
         const status = await fetch(`${host.url}/api/update`, { headers: { Authorization: `Bearer ${DRIVE}` } });
         expect(((await status.json()) as { apply: { step: string } | null }).apply?.step).toBe("draining");
 

@@ -501,6 +501,7 @@ Recorded on `lastOutcome.code` (console, `GET /api/update`, `sf doctor`, `sf upd
 
 | Code | When |
 |------|------|
+| `update_backup_failed` | The pre-update backup could not be written (other than low disk); nothing was installed and the Host resumed work |
 | `update_install_failed` | `npm install -g` failed or timed out |
 | `update_verify_failed` | Installed `--version` or native-module check failed |
 | `update_start_failed` | New Host exited during health check (config, `STORE_NEWER`, crash, …) |

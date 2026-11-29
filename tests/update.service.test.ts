@@ -197,6 +197,7 @@ describe("UpdateService status rules", () => {
         expect(status.nodeOk).toBe(false);
         expect(status.enginesNode).toBe(">=22");
         expect(status.nodeUnsupportedReason).toBe("node_engine_unsupported");
+        expect(status.capability).toEqual({ kind: "notify", reason: "node_engine_unsupported" });
       } finally {
         service.dispose();
       }

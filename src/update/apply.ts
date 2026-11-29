@@ -136,7 +136,9 @@ export class UpdateApplyController {
     if (input.status.latest === null || parsed.version !== input.status.latest || parsed.confirm !== parsed.version) {
       return { status: 409, body: { code: "update_version_mismatch" } };
     }
-    if (input.status.capability.kind !== "auto") {
+    const nodeBlocked =
+      input.status.capability.kind === "notify" && input.status.capability.reason === "node_engine_unsupported";
+    if (input.status.capability.kind !== "auto" && !nodeBlocked) {
       return { status: 403, body: { code: "update_not_allowed" } };
     }
     if (this.isInProgress()) {
@@ -259,7 +261,9 @@ export class UpdateApplyController {
     } catch (err) {
       const code = err instanceof BackupError && err.code === "backup_insufficient_disk"
         ? "update_disk_low"
-        : "update_install_failed";
+        : this.journal?.step === "handing_off"
+          ? "update_start_failed"
+          : "update_backup_failed";
       this.finishFailed(code);
     }
   }

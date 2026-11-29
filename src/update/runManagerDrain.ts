@@ -7,6 +7,7 @@ export function drainFromRunManager(manager: RunManager): UpdateDrain {
   return {
     pause: () => manager.pauseForUpdate(),
     resume: () => manager.resumeAfterUpdate(),
-    activeStageCount: () => manager.getHealth().activeStageProcesses,
+    // In-process stages have no worker process; a run with a live scheduler still counts.
+    activeStageCount: () => Math.max(manager.getHealth().activeStageProcesses, manager.getActiveCount()),
   };
 }

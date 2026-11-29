@@ -229,6 +229,8 @@ import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.j
 import { handleChannelRoutes } from "./channelRoutes.js";
 import { handleTelemetryRoutes } from "./telemetryRoutes.js";
 import { handleUpdateRoutes } from "./updateRoutes.js";
+import { hostWorkRefusal } from "../runtime/hostWorkGate.js";
+
 import { handleBrowserProfileRoutes } from "./browserProfileRoutes.js";
 import { handleEvalInternalRoutes, isEvalInternalPath, type EvalServices } from "./evalInternalRoutes.js";
 import { handleMemoryRoutes } from "./memoryRoutes.js";
@@ -657,6 +659,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (await liveView.handle(req, res)) return true;
         if (isEvalInternalPath(pathname) && (await handleEvalInternalRoutes(req, method, pathname, evalServices, res, json))) return true;
 
+        if (method === "POST" && isAuthoringTurnPath(pathname)) {
+          const refused = hostWorkRefusal();
+          if (refused) {
+            json(res, refused.status, { code: refused.code, error: refused.reason });
+            return true;
+          }
+        }
         if (
           pathname === "/api/agent-author/chat" ||
           pathname === "/api/agent-author/undo" ||
@@ -4121,3 +4130,11 @@ export async function startUiServer(
 }
 
 export { DEFAULT_PORT };
+
+function isAuthoringTurnPath(pathname: string): boolean {
+  return (
+    pathname === "/api/agent-author/chat" ||
+    pathname === "/api/workshop/chat" ||
+    /^\/api\/guide\/threads\/[^/]+\/messages$/.test(pathname)
+  );
+}

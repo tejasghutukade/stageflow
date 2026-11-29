@@ -59,10 +59,10 @@ export function kindHeadline(kind: UpdateStatus["kind"]): string {
 }
 
 export const MINOR_UPDATE_WARNING =
-  "A minor update migrates the run store forward. You can only undo it by restoring the backup.";
+  "This update migrates the run store forward. You can only undo it by restoring the backup.";
 
 export function minorWarningVisible(kind: UpdateStatus["kind"]): boolean {
-  return kind === "minor";
+  return kind === "minor" || kind === "major";
 }
 
 const CHECK_ERROR_LABELS: Record<string, string> = {

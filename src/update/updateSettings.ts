@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export function readUpdateCheckEnabledFromFile(filePath: string): boolean | undefined {
@@ -27,5 +27,7 @@ export function writeUpdateCheckEnabled(filePath: string, enabled: boolean): voi
   }
   record.updateCheckEnabled = enabled;
   mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  renameSync(tmp, filePath);
 }

@@ -796,15 +796,20 @@ describe("detached updater", () => {
     expect(log).toContain("[REDACTED]");
   });
 
-  it("keeps the newest three update directories and the current one", async () => {
+  it("keeps the newest rollback backups apart from cancelled attempts, and the current one", async () => {
     const fixture = await setup();
+    const succeeded = { status: "succeeded" as const, code: null, step: "succeeded" };
+    const cancelled = { status: "cancelled" as const, code: null, step: "draining" };
     const stamps = [
-      ["upd_old_a", "2020-01-01T00:00:00.000Z"],
-      ["upd_old_b", "2020-01-02T00:00:00.000Z"],
-      ["upd_old_c", "2020-01-03T00:00:00.000Z"],
-      ["upd_old_d", "2020-01-04T00:00:00.000Z"],
+      ["upd_ok_a", "2020-01-01T00:00:00.000Z", succeeded],
+      ["upd_ok_b", "2020-01-02T00:00:00.000Z", succeeded],
+      ["upd_ok_c", "2020-01-03T00:00:00.000Z", succeeded],
+      ["upd_cx_d", "2020-01-04T00:00:00.000Z", cancelled],
+      ["upd_cx_e", "2020-01-05T00:00:00.000Z", cancelled],
+      ["upd_cx_f", "2020-01-06T00:00:00.000Z", cancelled],
+      ["upd_cx_g", "2020-01-07T00:00:00.000Z", cancelled],
     ] as const;
-    for (const [id, startedAt] of stamps) {
+    for (const [id, startedAt, outcome] of stamps) {
       const dir = path.join(fixture.home, "updates", id);
       mkdirSync(dir, { recursive: true });
       writeUpdateJournal(fixture.home, {
@@ -812,13 +817,15 @@ describe("detached updater", () => {
         updateId: id,
         startedAt,
         updatedAt: startedAt,
+        step: outcome.status,
+        backupPath: path.join(dir, "backup.tar.gz"),
+        outcome,
       });
     }
     const child = spawnUpdater(fixture);
     expect(await exited(child)).toBe(0);
     const names = readdirSync(path.join(fixture.home, "updates")).sort();
-    expect(names).toEqual([fixture.updateId, "upd_old_c", "upd_old_d"].sort());
-    expect(names).toContain(fixture.updateId);
+    expect(names).toEqual([fixture.updateId, "upd_ok_b", "upd_ok_c", "upd_cx_e", "upd_cx_f", "upd_cx_g"].sort());
   });
 
   it("reports the failed step on GET /api/update after rolling back", async () => {

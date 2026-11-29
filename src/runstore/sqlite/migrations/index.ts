@@ -137,13 +137,13 @@ export function assertSchemaVersion(
   }
 }
 
-function noteUpdateMigrationProgress(migration: number): void {
+function noteUpdateMigrationProgress(migration: number, done = false): void {
   const file = process.env.STAGEFLOW_UPDATE_PROGRESS_FILE;
   if (file === undefined || file.trim() === "") return;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ at: new Date().toISOString(), migration })}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `${JSON.stringify({ at: new Date().toISOString(), migration, done })}\n`, { mode: 0o600 });
     renameSync(tmp, file);
   } catch {
     // progress only extends the updater's health deadline
@@ -160,6 +160,7 @@ export function applyPendingMigrations(
   if (version > maxKnown) {
     throwStoreSchemaTooNew(db, version, maxKnown);
   }
+  const startVersion = version;
   for (const migration of migrations) {
     if (migration.version <= version) continue;
     if (migration.version !== version + 1) {
@@ -184,4 +185,5 @@ export function applyPendingMigrations(
     })();
     version = migration.version;
   }
+  if (version !== startVersion) noteUpdateMigrationProgress(version, true);
 }

@@ -1,3 +1,4 @@
+import { childEnvWithOriginalTelemetryEnv } from "../telemetry/envSnapshot.js";
 import { spawn as spawnDefault, type ChildProcess } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
@@ -82,6 +83,7 @@ export async function executeUpdateHandOff(
   try {
     child = spawnImpl(execPath, [script], {
       cwd: request.updateDir,
+      env: childEnvWithOriginalTelemetryEnv(),
       detached: mode === "detached",
       stdio: mode === "attached" ? "inherit" : ["ignore", logFd, logFd],
       windowsHide: true,

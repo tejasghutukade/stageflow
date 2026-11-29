@@ -99,7 +99,7 @@ Under `$STAGEFLOW_HOME` (see [Data directory](data-directory.md)):
 | `update.lock` | One apply at a time (separate from `host.lock`) |
 | `updates/<update-id>/` | Per apply: `journal.json`, `updater.mjs`, `update.log`, `backup.tar.gz`, optional `progress.json` |
 
-The Host keeps the **last three** update directories and deletes older ones. `journal.json` records id, versions, step, launch spec (argv, cwd, attached/detached — **not** environment), backup path, and outcome. Secrets in npm output are scrubbed in `update.log`.
+The Host keeps the current update directory, the **three newest successful updates** (the backups `sf update --rollback` can restore) and the **three newest other attempts** (cancelled, failed or rolled back, for their logs), and deletes the rest. `journal.json` records id, versions, step, launch spec (argv, cwd, attached/detached — **not** environment), backup path, and outcome. Secrets in npm output are scrubbed in `update.log`.
 
 ## Turning checks off
 

@@ -146,6 +146,7 @@ function pruneUpdates() {
       .map((entry) => {
         const full = path.join(root, entry.name);
         let stamp = 0;
+        let rollbackSource = false;
         try {
           stamp = fs.statSync(full).mtimeMs;
         } catch {
@@ -155,13 +156,18 @@ function pruneUpdates() {
           const body = JSON.parse(fs.readFileSync(path.join(full, "journal.json"), "utf8"));
           const started = Date.parse(body.startedAt);
           if (Number.isFinite(started)) stamp = started;
+          rollbackSource = body.outcome?.status === "succeeded" && body.action !== "rollback";
         } catch {
           // a directory without a readable journal sorts by mtime
         }
-        return { name: entry.name, full, stamp };
+        return { name: entry.name, full, stamp, rollbackSource };
       })
       .sort((a, b) => b.stamp - a.stamp);
-    const keep = new Set(dirs.slice(0, 3).map((entry) => entry.name));
+    // Keep the backups sf update --rollback can use apart from failed or cancelled attempts.
+    const keep = new Set([
+      ...dirs.filter((entry) => entry.rollbackSource).slice(0, 3).map((entry) => entry.name),
+      ...dirs.filter((entry) => !entry.rollbackSource).slice(0, 3).map((entry) => entry.name),
+    ]);
     keep.add(journal.updateId);
     for (const entry of dirs) {
       if (keep.has(entry.name)) continue;
@@ -577,12 +583,12 @@ function childEnv() {
   return env;
 }
 
-function readProgressAt() {
+function readProgress() {
   try {
     const body = JSON.parse(fs.readFileSync(progressPath, "utf8"));
-    return typeof body.at === "string" ? body.at : "";
+    return { at: typeof body.at === "string" ? body.at : "", done: body.done === true };
   } catch {
-    return "";
+    return { at: "", done: false };
   }
 }
 
@@ -619,6 +625,7 @@ function waitExit(child) {
 }
 
 function launchHost() {
+  try { fs.rmSync(progressPath, { force: true }); } catch { /* a stale record only extends the wait */ }
   const argv = journal.launch.argv;
   if (argv.length === 0 || typeof argv[0] !== "string" || typeof journal.launch.cwd !== "string") {
     throw new Error("missing launch");
@@ -678,9 +685,11 @@ async function pollHealth(expectedVersion) {
     ) {
       return "ok";
     }
-    const progress = readProgressAt();
-    if (progress !== "" && progress !== lastProgress && hostExit === null && hostChild && pidAlive(hostChild.pid)) {
-      lastProgress = progress;
+    const progress = readProgress();
+    const alive = hostExit === null && hostChild && pidAlive(hostChild.pid);
+    // A single migration can outlast the base deadline; keep waiting while one is running, up to the cap.
+    if (alive && progress.at !== "" && (progress.at !== lastProgress || !progress.done)) {
+      lastProgress = progress.at;
       deadline = Math.min(Date.now() + base, hard);
     }
     await sleep(pollMs);

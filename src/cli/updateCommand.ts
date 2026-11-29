@@ -845,11 +845,15 @@ function blockersOf(body: unknown): unknown[] | null {
   return Array.isArray(blockers) ? blockers : null;
 }
 
-const ROLLBACK_OUTCOMES = new Set(["succeeded", "rolled_back", "failed_manual"]);
-
 function latestBackupJournal(home: string): UpdateJournal | null {
   for (const journal of listUpdateJournals(home)) {
-    if (journal.outcome === null || !ROLLBACK_OUTCOMES.has(journal.outcome.status)) continue;
+    const status = journal.outcome?.status;
+    // A finished sf update --rollback already restored the newest update; running it again would repeat that restore.
+    if (journal.action === "rollback") {
+      if (status === "rolled_back" || status === "succeeded") return null;
+      continue;
+    }
+    if (status !== "succeeded" && status !== "failed_manual") continue;
     const backup = journal.backupPath?.trim() ?? "";
     if (backup === "" || !existsSync(backup)) continue;
     return journal;

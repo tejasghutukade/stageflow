@@ -544,6 +544,13 @@ describe("sf update apply and rollback", () => {
       const calls = readFileSync(path.join(home, "npm-calls.jsonl"), "utf8");
       expect(calls).toContain(`stageflow@${FROM}`);
       expect(calls).not.toContain(`stageflow@${LATEST}`);
+
+      const again = await runUpdateCommand(["--rollback", "--yes", "--json"], () => {}, {
+        ...directOptions(prefix),
+        error: () => {},
+      });
+      expect(again).toBe(1);
+      expect(listUpdateJournals(home).filter((journal) => journal.action === "rollback")).toHaveLength(1);
     });
   });
 

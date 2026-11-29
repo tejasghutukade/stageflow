@@ -258,6 +258,11 @@ export function readLatestUpdateJournal(homeDir: string): UpdateJournal | null {
   return listUpdateJournals(homeDir)[0] ?? null;
 }
 
+/** A finished forward update whose backup sf update --rollback can restore. */
+export function isRollbackSource(journal: UpdateJournal | null): boolean {
+  return journal !== null && journal.outcome?.status === "succeeded" && journal.action !== "rollback" && journal.backupPath !== null;
+}
+
 export function pruneUpdateDirectories(homeDir: string, currentId: string, keep = UPDATE_DIRS_TO_KEEP): void {
   const root = updatesRoot(homeDir);
   if (!existsSync(root)) return;
@@ -274,10 +279,14 @@ export function pruneUpdateDirectories(homeDir: string, currentId: string, keep 
       const journal = readUpdateJournal(homeDir, entry.name);
       const started = journal ? Date.parse(journal.startedAt) : NaN;
       if (Number.isFinite(started)) stamp = started;
-      return { name: entry.name, full, stamp };
+      const rollbackSource = isRollbackSource(journal);
+      return { name: entry.name, full, stamp, rollbackSource };
     })
     .sort((a, b) => b.stamp - a.stamp);
-  const keepNames = new Set(dirs.slice(0, keep).map((entry) => entry.name));
+  const keepNames = new Set([
+    ...dirs.filter((entry) => entry.rollbackSource).slice(0, keep).map((entry) => entry.name),
+    ...dirs.filter((entry) => !entry.rollbackSource).slice(0, keep).map((entry) => entry.name),
+  ]);
   keepNames.add(currentId);
   for (const entry of dirs) {
     if (keepNames.has(entry.name)) continue;

@@ -58,6 +58,8 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "workshop/autosave/", kind: "never", reason: "older Workshop autosaves" },
   { path: "host.lock", kind: "never", reason: "belongs to the running Host" },
   { path: "update.lock", kind: "never", reason: "one apply at a time; belongs to the running update" },
+  { path: "update-cache.json", kind: "never", reason: "cached release check; rebuilt by the next check" },
+  { path: "update-skip.json", kind: "never", reason: "skipped version; per-Host preference, not data" },
   { path: "updates/", kind: "never", reason: "per-apply journal and backup; not part of an archive" },
   { path: "host-id", kind: "never", reason: "identifies this directory; read for the manifest only" },
   { path: "service.log", kind: "never", reason: "log" },

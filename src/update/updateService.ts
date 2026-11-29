@@ -247,8 +247,11 @@ export class UpdateService {
 
   private materializeCapability(
     capability: UpdateCapability,
-    status: Pick<UpdateStatus, "latest" | "current" | "kind" | "installMethod" | "available">,
+    status: Pick<UpdateStatus, "latest" | "current" | "kind" | "installMethod" | "available" | "nodeOk">,
   ): UpdateCapability {
+    if (status.available && status.nodeOk === false && capability.kind === "auto") {
+      return { kind: "notify", reason: "node_engine_unsupported" };
+    }
     if (!status.available || status.latest === null || capability.kind !== "command") {
       return capability;
     }
