@@ -28,6 +28,8 @@ export type FactorySettings = {
   maxConcurrent?: number;
   credentialSource?: CredentialSource;
   workshopModel?: string;
+  /** Written by the update notifier; kept here so saving other settings does not turn checks back on. */
+  updateCheckEnabled?: boolean;
 };
 
 export function globalSettingsFilePath(): string {
@@ -126,6 +128,9 @@ function parseFactorySettingsFromRaw(
   if (workshopModel !== undefined) {
     settings.workshopModel = workshopModel;
   }
+  if (typeof raw.updateCheckEnabled === "boolean") {
+    settings.updateCheckEnabled = raw.updateCheckEnabled;
+  }
   return settings;
 }
 
@@ -139,6 +144,9 @@ function serializeFactorySettings(next: FactorySettings): Record<string, unknown
   }
   if (next.workshopModel !== undefined) {
     out.workshopModel = next.workshopModel;
+  }
+  if (next.updateCheckEnabled !== undefined) {
+    out.updateCheckEnabled = next.updateCheckEnabled;
   }
   return out;
 }
@@ -175,6 +183,9 @@ function applyFactorySettingsPatch(
   }
   if (patch.workshopModel !== undefined) {
     next.workshopModel = parseWorkshopModelSetting(patch.workshopModel);
+  }
+  if (patch.updateCheckEnabled !== undefined) {
+    next.updateCheckEnabled = patch.updateCheckEnabled;
   }
   return next;
 }
