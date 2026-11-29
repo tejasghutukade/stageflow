@@ -178,6 +178,39 @@ describe("ShutdownController", () => {
     await store.close();
   });
 
+  it("runs afterStageDrain after stages drain without changing the exit code", async () => {
+    const server = await listen();
+    servers.push(server);
+    const order: string[] = [];
+    const controller = new ShutdownController({
+      server,
+      host: {
+        stopAcceptingWork() {
+          order.push("stop");
+        },
+        async drainActiveStages() {
+          order.push("drain");
+          return { forced: false };
+        },
+        async closeStore() {
+          order.push("store");
+        },
+      },
+      graceMs: 400,
+      installSignals: false,
+      afterStageDrain: async () => {
+        order.push("telemetry");
+        throw new Error("telemetry flush failed");
+      },
+    });
+    controllers.push(controller);
+    const outcome = await controller.beginDrain();
+    expect(outcome).toEqual({ exitCode: HOST_EXIT.CLEAN, forced: false, escalated: false });
+    expect(order.indexOf("drain")).toBeGreaterThan(order.indexOf("stop"));
+    expect(order.indexOf("telemetry")).toBeGreaterThan(order.indexOf("drain"));
+    expect(controller.isDraining()).toBe(false);
+  });
+
   it("repeat beginDrain joins the same promise", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-join-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });

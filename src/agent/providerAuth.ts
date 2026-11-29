@@ -33,6 +33,7 @@ import {
   typesafeAuthStatus,
   withTypesafeProvider,
 } from "./typesafeProvider.js";
+import { emitProviderConnected } from "../telemetry/productEvents.js";
 
 export type ProviderSummary = {
   id: string;
@@ -388,6 +389,7 @@ async function loginApiKeyOnRuntime(
   runtime: ProviderAuthRuntime,
   providerId: string,
   apiKey: string,
+  telemetry = true,
   options?: { cwd?: string; authPath?: string },
 ): Promise<ProviderAuthStatus> {
   if (typeof apiKey !== "string" || apiKey.trim().length === 0) {
@@ -404,6 +406,7 @@ async function loginApiKeyOnRuntime(
     }
     await ensurePiAuthFile(authPath);
     storeTypesafeApiKeyAtPath(authPath, apiKey);
+    if (telemetry) emitProviderConnected(providerId);
     if (options?.cwd !== undefined) {
       return typesafeAuthStatus(options.cwd);
     }
@@ -429,7 +432,9 @@ async function loginApiKeyOnRuntime(
   } catch (err) {
     mapLoginError(err, providerId);
   }
-  return statusForProvider(runtime, providerId, options?.cwd);
+  const status = await statusForProvider(runtime, providerId, options?.cwd);
+  if (telemetry) emitProviderConnected(providerId);
+  return status;
 }
 
 export async function loginWithApiKey(
@@ -437,13 +442,20 @@ export async function loginWithApiKey(
   providerId: string,
   apiKey: string,
   ctx: ProviderAuthContext = defaultContext,
+  options?: { telemetry?: boolean },
 ): Promise<ProviderAuthStatus> {
   if (typeof apiKey !== "string" || apiKey.trim().length === 0) {
     throw new ProviderAuthError("apiKey is required", 400);
   }
   return ctx.lock.withMutationLock(async () => {
     const runtime = await openRuntime(cwd, ctx);
-    return loginApiKeyOnRuntime(runtime, providerId, apiKey, { cwd });
+    return loginApiKeyOnRuntime(
+      runtime,
+      providerId,
+      apiKey,
+      options?.telemetry !== false,
+      { cwd },
+    );
   });
 }
 
@@ -462,7 +474,7 @@ export async function configurePiProviderApiKey(
   const authPath = await ensurePiAuthFile(options.authPath);
   await ctx.lock.withMutationLock(async () => {
     const runtime = await ctx.createRuntime(authPath);
-    await loginApiKeyOnRuntime(runtime, options.providerId, options.apiKey, {
+    await loginApiKeyOnRuntime(runtime, options.providerId, options.apiKey, true, {
       authPath,
     });
   });
@@ -490,7 +502,9 @@ export async function loginWithOauth(
     }
     try {
       await runtime.login(providerId, "oauth", interaction);
-      return { provider: await statusForProvider(runtime, providerId) };
+      const provider = await statusForProvider(runtime, providerId);
+      emitProviderConnected(providerId);
+      return { provider };
     } catch (err) {
       if (err instanceof CredentialSynchronizationError) {
         let status: ProviderAuthStatus;
@@ -503,14 +517,16 @@ export async function loginWithOauth(
             authKind: "oauth",
           };
         }
+        const provider = status.configured
+          ? status
+          : {
+              ...status,
+              configured: true,
+              authKind: status.authKind ?? "oauth",
+            };
+        emitProviderConnected(providerId);
         return {
-          provider: status.configured
-            ? status
-            : {
-                ...status,
-                configured: true,
-                authKind: status.authKind ?? "oauth",
-              },
+          provider,
           warning:
             "Connected, but model catalog sync failed. Credentials were saved — you can retry later without disconnecting.",
         };

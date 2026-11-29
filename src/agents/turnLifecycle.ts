@@ -1,5 +1,8 @@
 import type { UiPart } from "../artifacts/uiPart.js";
+import { getHostTelemetry } from "../telemetry/emitter.js";
+import { isCoarseErrorCode, type TelemetryEventProperties } from "../telemetry/registry.js";
 import type { ApprovalBroker, ApprovalOutcome } from "./approvalBroker.js";
+import { isEvalSession } from "./evalSession.js";
 import type { AgentApproval, AgentStore, ApprovalActor, SessionStatus, TurnStatus } from "./store.js";
 
 /** Turn statuses nothing can leave. */
@@ -100,7 +103,27 @@ export class TurnLifecycle {
       return ids;
     });
     for (const approvalId of closed) this.broker.settle(approvalId, "expired");
+    this.noteTurnFinished(turn.sessionId, input);
     return true;
+  }
+
+  /**
+   * Project-agent turns only. An eval session is counted on `eval_run_finished` instead, so its turns emit nothing.
+   * The operator agent and the Guide do not use this lifecycle.
+   * A later channel-delivery correction is not a second event.
+   */
+  private noteTurnFinished(sessionId: string, input: FinishInput): void {
+    try {
+      const session = this.store.getSession(sessionId);
+      if (!session || isEvalSession(session)) return;
+      const properties: TelemetryEventProperties["agent_turn_finished"] = { status: input.status };
+      if (input.status === "failed" && input.errorCode && isCoarseErrorCode(input.errorCode)) {
+        properties.error_code = input.errorCode;
+      }
+      getHostTelemetry().emit("agent_turn_finished", properties);
+    } catch {
+      /* a telemetry failure never changes the turn */
+    }
   }
 
   /** The Host restarted: nothing can resume running turns, so they fail and their approvals close. */

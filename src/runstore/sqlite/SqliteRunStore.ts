@@ -54,6 +54,7 @@ import {
   type RunStatRow,
   type RunStatus,
   type RunStore,
+  type RunTerminalHook,
   type RunSummary,
   type StageExecution,
   type StageExecutionPatch,
@@ -407,11 +408,13 @@ export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
+  private onRunTerminal?: RunTerminalHook;
 
   constructor(
     private readonly storeRoot: string,
-    options?: { openerMode?: SqliteRunStoreOpenerMode },
+    options?: { openerMode?: SqliteRunStoreOpenerMode; onRunTerminal?: RunTerminalHook },
   ) {
+    this.onRunTerminal = options?.onRunTerminal;
     const openerMode =
       options?.openerMode ??
       (process.env.VITEST === "true" ? "migrate" : "assert");
@@ -433,6 +436,10 @@ export class SqliteRunStore implements RunStore {
     applyStorePragmas(this.db);
     applyPendingMigrations(this.db);
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
+  }
+
+  setOnRunTerminal(hook: RunTerminalHook | undefined): void {
+    this.onRunTerminal = hook;
   }
 
   /** Await one-shot disk import before catalog reads (create paths also wait). */
@@ -625,6 +632,16 @@ export class SqliteRunStore implements RunStore {
         stampIndexedExpiresAt(this.db, runId, status, decision.finishedAt);
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
+      }
+      if (
+        (status === "succeeded" || status === "failed" || status === "cancelled") &&
+        this.onRunTerminal !== undefined
+      ) {
+        try {
+          this.onRunTerminal({ runId, status, finishedAt: decision.finishedAt });
+        } catch {
+          // The hook never changes run status.
+        }
       }
     }
     return result.changes;
@@ -874,6 +891,14 @@ export class SqliteRunStore implements RunStore {
   async readRunMeta(runId: string): Promise<RunMeta> {
     await this.ready();
     return this.runMetaFromRow(this.getRunRow(runId));
+  }
+
+  async readRunOrigin(runId: string): Promise<string | null> {
+    await this.ready();
+    const row = this.db
+      .prepare(`SELECT origin FROM runs WHERE run_id = ?`)
+      .get(runId) as { origin: string | null } | undefined;
+    return row?.origin ?? null;
   }
 
   async readTaskYaml(runId: string): Promise<string> {

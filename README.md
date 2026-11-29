@@ -70,12 +70,12 @@ See [Architecture](docs/architecture.md) for component boundaries, execution flo
 
 ### Docker (recommended)
 
-Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.69` is the current minor tag (`0.69.1` is that exact release).
+Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.70` is the current minor tag (`0.70.0` is that exact release).
 ```bash
 docker run --rm --name stageflow \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
-  ghcr.io/tejasghutukade/stageflow:0.69 \  sf ui
+  ghcr.io/tejasghutukade/stageflow:0.70 \  sf ui
 ```
 
 Open [http://127.0.0.1:3847](http://127.0.0.1:3847). Connect a provider under **Settings → Providers**, then **New pipeline** on the Pipelines page. The `stageflow-data` volume keeps that state across runs.
@@ -90,7 +90,7 @@ docker run --rm --name stageflow \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
   -v "$PWD":/project \
-  ghcr.io/tejasghutukade/stageflow:0.69 \  sf ui
+  ghcr.io/tejasghutukade/stageflow:0.70 \  sf ui
 ```
 
 Building from this checkout, instead of pulling, is [Docker — Local try](docs/docker.md#local-try-compose).
@@ -233,6 +233,10 @@ See [docs/ci.md](docs/ci.md) for the full CI recipe and [`.github/actions/sf-run
 
 Runtime state (SQLite `state.db` and per-run workspaces) is **global** — `~/.stageflow/` (`$STAGEFLOW_HOME`) — shared across every project on the machine. `sf_owned` auth lives at `~/.stageflow/agent/auth.json`. Per-project settings (`maxConcurrent`, `credentialSource`) still live at `<git-root>/.stageflow/settings.json`. If `.stageflow` is missing and `.software-factory` exists from an older install, the next store open renames it to `.stageflow` once.
 
+## Privacy and telemetry
+
+Stageflow sends nothing to its maintainers unless you opt in. If you do, the Host sends anonymous usage counts (versions, run outcomes, which features are used), never your prompts, code, YAML, paths, names or secrets. Turn it off or keep it off with **No thanks** in the console prompt, Settings -> Privacy & telemetry, `sf telemetry off`, or `DO_NOT_TRACK=1` (which locks it off). Details and the full event list: [docs/telemetry.md](docs/telemetry.md).
+
 ## MCP
 
 Host MCP via `sf ui` or `sf mcp` at `http://127.0.0.1:3847/mcp` (URL printed on boot). A bare `/mcp` URL loads the 18 core tools; add `?toolsets=all` (or named sets) for the full 63 — see [Toolsets](docs/mcp.md#toolsets). Sessions are the default. Point a Cursor (or other) MCP client at that URL. Do not run both hosts against the same store.
@@ -312,6 +316,7 @@ Full docs: **[tejasghutukade.github.io/stageflow](https://tejasghutukade.github.
 | [docs/agents.md](docs/agents.md) | Agents: definition, runtime, approvals, channels, schedules, web chat |
 | [docs/mcp-servers.md](docs/mcp-servers.md) | Add MCP servers, secrets and OAuth; use them from agents and stages |
 | [docs/channels.md](docs/channels.md) | Connections and communication channels |
+| [docs/telemetry.md](docs/telemetry.md) | Opt-in product telemetry: what is sent and never sent, how to turn it off, the relay |
 | [docs/environment-variables.md](docs/environment-variables.md) | Every `STAGEFLOW_*` environment variable |
 | [docs/workshop.md](docs/workshop.md) | Workshop Author — chat-draft a pipeline, save it, and run it |
 | [docs/skills-suite.md](docs/skills-suite.md) | Harness skills — router + jobs for Cursor, Claude Code, Codex, Pi, OpenCode |

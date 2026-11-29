@@ -34,6 +34,7 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import type { StageMcpTools } from "../types/stage.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 
 export const STAGE_MCP_NATIVE_TOOLS_REASON =
   "Cursor models run their own file and shell tools outside this agent's grants and approvals. Choose another provider's model, or set STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS=1 on the Host to accept that.";
@@ -554,6 +555,7 @@ export async function serveStageMcpCall(input: {
   if (input.signal.aborted) return cancelled();
   const server = input.frozen.find((item) => item.name === input.server);
   if (!server || !stageMcpToolPermitted(input.stage, input.server, input.tool)) return denied();
+  noteFeatureUsed("mcp");
   prepareMcpOAuth();
   if (input.signal.aborted) return cancelled();
   const secrets = [...await grantSecrets(server)];

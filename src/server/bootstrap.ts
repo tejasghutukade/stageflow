@@ -1,3 +1,4 @@
+import "../telemetry/installEnvSnapshot.js";
 import "../artifacts/library/telemetryEnv.js";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -12,6 +13,8 @@ import { createFunctionInvoker, registerHostFunctionInvoker } from "../functions
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
+import type { RunTerminalHook } from "../runstore/port.js";
+import { noteRunTerminal } from "../telemetry/productEvents.js";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
 import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
@@ -98,6 +101,18 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
+import { createTelemetryConsent, telemetryForcedOn } from "../telemetry/consent.js";
+import {
+  createTelemetryEmitter,
+  installHostTelemetry,
+  TELEMETRY_HEARTBEAT_INTERVAL_MS,
+  uninstallHostTelemetry,
+  type TelemetryEmitter,
+} from "../telemetry/emitter.js";
+import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
+import { hostStartedProperties } from "../telemetry/hostFacts.js";
+import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
+import type { TelemetrySink } from "../telemetry/sink.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -128,6 +143,8 @@ export type StageflowHostOptions = {
    * Omit for in-process bootstrap that does not listen.
    */
   listen?: { host: string; port: number };
+  /** Delivery target for product telemetry. Tests pass a fake. Defaults to the PostHog sink. */
+  telemetrySink?: TelemetrySink;
 };
 
 export type StageflowHostBootstrap = {
@@ -193,6 +210,8 @@ export type StageflowHostBootstrap = {
    * /livez still answers; /readyz fails.
    */
   serveBlocked?: { code: string; reason: string };
+  /** Product telemetry for this Host. Later emitters call `getHostTelemetry()`. */
+  telemetry: TelemetryEmitter;
 };
 
 
@@ -359,7 +378,40 @@ export async function bootstrapStageflowHost(
     }
   }
 
+  const telemetryLog = rootLogger.child({ component: "telemetry" });
+  const telemetrySnapshot = readTelemetryEnvSnapshot();
+  const telemetryConsent = createTelemetryConsent({
+    homeDir: ctx.globalHome,
+    snapshot: telemetrySnapshot,
+  });
+  const telemetryForced = telemetryForcedOn(telemetrySnapshot);
+  const telemetry = createTelemetryEmitter({
+    sink:
+      options.telemetrySink ??
+      createPostHogTelemetrySink({
+        getInstallId: () => telemetryConsent.getState().installId,
+        env,
+      }),
+    consentState: () => {
+      if (telemetryForced) return { enabled: true, decision: null };
+      if (!telemetryConsent.isTelemetryEnabled()) return { enabled: false, decision: null };
+      const state = telemetryConsent.getState();
+      return {
+        enabled: state.enabled,
+        decision: state.decidedAt,
+      };
+    },
+    log: {
+      debug(event, msg) {
+        telemetryLog.debug(event, msg);
+      },
+    },
+    heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
+  });
+  installHostTelemetry(telemetry);
+
   if (serveBlocked !== undefined) {
+    telemetry.emit("host_started", hostStartedProperties());
     const runChangeBus = options.runChangeBus ?? createRunChangeBus();
     const mcpStateless = resolveMcpStateless({
       mcpStateless: options.mcpStateless,
@@ -382,6 +434,7 @@ export async function bootstrapStageflowHost(
       stopEmailSource: () => {},
       storeFilesystem,
       serveBlocked,
+      telemetry,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -398,15 +451,23 @@ export async function bootstrapStageflowHost(
   const storeRootDir = options.store
     ? (options.rootDir ?? ctx.globalHome)
     : ctx.globalHome;
+  const onRunTerminal: RunTerminalHook = (event) => {
+    noteRunTerminal(rawStore, event);
+  };
   if (options.store) {
     rawStore = options.store;
     sqliteConnection = sqliteConnectionFromStore(rawStore);
+    const hookable = rawStore as RunStore & {
+      setOnRunTerminal?: (hook: RunTerminalHook) => void;
+    };
+    hookable.setOnRunTerminal?.(onRunTerminal);
   } else {
     try {
       const created = createRunStoreWithConnection({
         rootDir: ctx.globalHome,
         kind: options.storeKind,
         openerMode: "migrate",
+        onRunTerminal,
       });
       rawStore = created.store;
       sqliteConnection = created.connection;
@@ -737,7 +798,7 @@ export async function bootstrapStageflowHost(
     process.env,
     a2aSecrets,
   );
-  return {
+  const started = {
     a2a,
     a2aManagement: new A2aManagement({
       host: a2a,
@@ -783,8 +844,13 @@ export async function bootstrapStageflowHost(
     sandboxAdvertised,
     operatorHostSlot,
     ...(boundPort !== undefined ? { boundPort } : {}),
+    telemetry,
   };
+  telemetry.emit("host_started", hostStartedProperties());
+  return started;
   } catch (err) {
+    telemetry.dispose();
+    uninstallHostTelemetry(telemetry);
     stopArtifactSearchRepair();
     stopGcInterval();
     stopScheduleSource();

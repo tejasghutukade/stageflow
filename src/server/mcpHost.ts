@@ -19,6 +19,7 @@ import {
   type HttpHostRouteContext,
 } from "./createHttpHost.js";
 import { createOperatorRoutes, type OperatorRoutes } from "./http.js";
+import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import {
   installShutdownController,
   makeDrainableHostFromOptional,
@@ -45,6 +46,8 @@ export type McpServerOptions = {
   browser?: StageBrowserSupport;
   /** Test seam: the one-archive-at-a-time slot. Omit it in production. */
   archiveSlot?: import("./archiveRoutes.js").ArchiveSlot;
+  /** Delivery target for product telemetry. Tests pass a fake. */
+  telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
 };
 
 export async function startMcpServer(
@@ -56,6 +59,21 @@ export async function startMcpServer(
     ...(options as StageflowHostOptions),
     listen: { host, port },
   });
+  try {
+    return await launchMcpServer(boot, options, host, port);
+  } catch (error) {
+    boot.telemetry.dispose();
+    uninstallHostTelemetry(boot.telemetry);
+    throw error;
+  }
+}
+
+async function launchMcpServer(
+  boot: Awaited<ReturnType<typeof bootstrapStageflowHost>>,
+  options: McpServerOptions,
+  host: string,
+  port: number,
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
   const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
@@ -101,9 +119,21 @@ export async function startMcpServer(
   shutdown = installShutdownController({
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
+    afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
   });
+  const closeServer = envelope.server.close.bind(envelope.server);
+  envelope.server.close = ((callback?: (error?: Error) => void) => {
+    closeServer((error) => {
+      if (shutdown?.isDraining()) {
+        callback?.(error);
+        return;
+      }
+      void shutdownHostTelemetry(boot.telemetry).finally(() => callback?.(error));
+    });
+  }) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
+    if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };

@@ -34,6 +34,7 @@ import { createLocalBrowserHost } from "./localBrowserHost.js";
 import { PLATFORM_TOKEN_ENV, PLATFORM_URL_ENV, platformBrowserSupportFromEnv } from "./platformBrowserHost.js";
 import { createLocalProfileStore } from "./localProfileStore.js";
 import { localOwnerScope } from "./ownerScope.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 
 export { BROWSER_ENV_FILENAME };
 
@@ -161,6 +162,7 @@ export async function resolveStageBrowserEnv(
     );
   }
 
+  noteFeatureUsed("browser");
   const dir = stageDir(input.runDir, input.stageId);
   const file = path.join(dir, BROWSER_ENV_FILENAME);
   await mkdir(dir, { recursive: true });

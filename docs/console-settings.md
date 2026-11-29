@@ -46,3 +46,12 @@ The tool servers agents and stages can use. The panel has two parts. Full refere
 ## Notifications
 
 One switch: **Desktop notification when a gate opens** (system notification or off). It covers both pipeline gates ("Stage waiting on you") and agent approvals ("Agent waiting on you"). The browser asks for permission when you turn it on; if it is blocked the section says so. A held stage or pending approval is invisible if the console tab is closed.
+
+## Privacy & telemetry
+
+Anonymous product telemetry, off unless you turn it on. Full reference: [Product telemetry](telemetry.md).
+
+- **Share anonymous usage counts**: the on/off switch. When an environment variable or CI locks the setting, or `STAGEFLOW_TELEMETRY=1` forces it on, the switch is disabled and says why.
+- **What can be sent**: every event and property the Host is allowed to send, read from the Host's registry.
+- **Recent events**: the latest events this Host queued or sent. Empty while telemetry is off.
+- **Install ID**: the random ID your events carry. **Reset** gives you a new one and keeps your on/off choice.
