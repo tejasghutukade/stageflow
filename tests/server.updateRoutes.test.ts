@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, beforeEach } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
@@ -53,6 +53,11 @@ function installFixtureFetch(fixtureUrl: string): typeof fetch {
     throw new Error(`unexpected fetch: ${url}`);
   };
 }
+
+
+// The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.
+beforeEach(() => setTelemetryEnvSnapshotForTests({}));
+afterEach(() => resetTelemetryEnvSnapshotForTests());
 
 describe("update HTTP routes", () => {
   it("GET cached status without inline fetch; POST checks registry; rejects read token", async () => {
@@ -257,7 +262,7 @@ describe("update HTTP routes", () => {
     };
 
     await serviceChecks(() => npmGlobal, "ci");
-    resetTelemetryEnvSnapshotForTests();
+    setTelemetryEnvSnapshotForTests({});
     await serviceChecks(
       () => ({ method: "managed", capability: { kind: "notify", reason: "managed_console" }, packageDir: null, globalPrefix: null }),
       "managed",
@@ -271,7 +276,7 @@ describe("update HTTP routes", () => {
       }),
       "source",
     );
-    resetTelemetryEnvSnapshotForTests();
+    setTelemetryEnvSnapshotForTests({});
   });
 
   it("reuses cache across restart without network", async () => {

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, beforeEach } from "vitest";
+import { resetTelemetryEnvSnapshotForTests, setTelemetryEnvSnapshotForTests } from "../src/telemetry/envSnapshot.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { PACKAGE_VERSION } from "../src/package-meta.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
@@ -50,6 +51,11 @@ async function closeServer(server: { close: (cb: (err?: Error | null) => void) =
     server.close((err) => (err ? reject(err) : resolve()));
   });
 }
+
+
+// The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.
+beforeEach(() => setTelemetryEnvSnapshotForTests({}));
+afterEach(() => resetTelemetryEnvSnapshotForTests());
 
 describe("POST /api/update/apply", () => {
   it("covers auth, version mismatch, capability, preflight, a concurrent apply, and host_updating", async () => {

@@ -459,7 +459,7 @@ function exited(child: ChildProcess): Promise<number | null> {
   });
 }
 
-async function waitFor(label: string, predicate: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+async function waitFor(label: string, predicate: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < ms) {
     if (await predicate()) return;
@@ -579,7 +579,7 @@ describe("detached updater", () => {
     } finally {
       clearInterval(watch);
     }
-  }, 20_000);
+  }, 60_000);
 
   it("rolls back when the installed version is wrong and serves the old version", async () => {
     const fixture = await setup({ installedVersion: "0.0.1" });

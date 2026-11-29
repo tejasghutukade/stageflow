@@ -1,5 +1,6 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, beforeEach } from "vitest";
+import { resetTelemetryEnvSnapshotForTests, setTelemetryEnvSnapshotForTests } from "../src/telemetry/envSnapshot.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { PACKAGE_VERSION } from "../src/package-meta.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
@@ -65,6 +66,11 @@ function probeDescriptor(overrides: Partial<InstallProbeInput>): InstallDescript
 }
 
 const TARGET = "0.71.0";
+
+
+// The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.
+beforeEach(() => setTelemetryEnvSnapshotForTests({}));
+afterEach(() => resetTelemetryEnvSnapshotForTests());
 
 describe("update HTTP pinned commands", () => {
   it.each([

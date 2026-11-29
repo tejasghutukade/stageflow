@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, beforeEach } from "vitest";
+import { resetTelemetryEnvSnapshotForTests, setTelemetryEnvSnapshotForTests } from "../src/telemetry/envSnapshot.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { EvalRunManager } from "../src/evals/manager.js";
@@ -141,6 +142,11 @@ const inlineRun = {
     }],
   },
 };
+
+
+// The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.
+beforeEach(() => setTelemetryEnvSnapshotForTests({}));
+afterEach(() => resetTelemetryEnvSnapshotForTests());
 
 describe("update apply", () => {
   it("refuses a mismatched confirm, a replayed version, a non-auto install, and a preflight blocker", async () => {

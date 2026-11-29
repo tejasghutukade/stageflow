@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach, beforeEach } from "vitest";
+import { resetTelemetryEnvSnapshotForTests, setTelemetryEnvSnapshotForTests } from "../src/telemetry/envSnapshot.js";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { SETTINGS_FILE_NAME } from "../src/runtime/settingsFile.js";
@@ -32,6 +33,11 @@ function fetchVia(fixtureUrl: string): typeof fetch {
     return fetch(url, init);
   };
 }
+
+
+// The update check is off in CI; pin the snapshot so these tests do not depend on the runner's CI variable.
+beforeEach(() => setTelemetryEnvSnapshotForTests({}));
+afterEach(() => resetTelemetryEnvSnapshotForTests());
 
 describe("UpdateService", () => {
   it("still offers an update when GitHub notes fail", async () => {
