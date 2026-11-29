@@ -19,6 +19,7 @@ import {
   type HttpHostRouteContext,
 } from "./createHttpHost.js";
 import { createOperatorRoutes, type OperatorRoutes } from "./http.js";
+import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import {
   installShutdownController,
@@ -140,6 +141,14 @@ async function launchMcpServer(
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
     afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+  });
+  bindUpdateHandoff({
+    updateService: boot.updateService,
+    url: envelope.url,
+    shutdown,
+    server: envelope.server,
+    ...(envelope.store ? { store: envelope.store } : {}),
+    telemetry: boot.telemetry,
   });
   const closeServer = envelope.server.close.bind(envelope.server);
   envelope.server.close = ((callback?: (error?: Error) => void) => {

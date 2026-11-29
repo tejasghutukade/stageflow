@@ -4,6 +4,7 @@ export type UpdateLaunchSpec = {
   argv: string[];
   cwd: string;
   mode: UpdateLaunchMode;
+  hostUrl?: string;
 };
 
 export function captureProcessLaunchSpec(input?: {

@@ -23,6 +23,7 @@ import {
   STAGEFLOW_CLIENT_HEADER,
   telemetryOriginFromClientHeader,
 } from "../telemetry/client.js";
+import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
@@ -4074,6 +4075,14 @@ async function launchUiServer(
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
     afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+  });
+  bindUpdateHandoff({
+    updateService: boot.updateService,
+    url: envelope.url,
+    shutdown,
+    server: envelope.server,
+    ...(envelope.store ? { store: envelope.store } : {}),
+    telemetry: boot.telemetry,
   });
   const closeServer = envelope.server.close.bind(envelope.server);
   envelope.server.close = ((callback?: (error?: Error) => void) => closeServer(error => {

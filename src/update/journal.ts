@@ -20,11 +20,16 @@ export type UpdateApplyStep =
   | "draining"
   | "backing_up"
   | "handing_off"
+  | "installing"
+  | "verifying"
+  | "restarting"
+  | "health_check"
+  | "succeeded"
   | "cancelled"
   | "failed";
 
 export type UpdateJournalOutcome = {
-  status: "cancelled" | "failed";
+  status: "cancelled" | "failed" | "succeeded";
   code: string | null;
   step: string;
 };
@@ -37,6 +42,7 @@ export type UpdateJournal = {
   step: UpdateApplyStep;
   launch: UpdateLaunchSpec;
   backupPath: string | null;
+  globalPrefix: string | null;
   updaterPid: number | null;
   startedAt: string;
   updatedAt: string;
@@ -45,7 +51,15 @@ export type UpdateJournal = {
 
 export type UpdateApplyState = {
   updateId: string;
-  step: "preparing" | "draining" | "backing_up" | "handing_off";
+  step:
+    | "preparing"
+    | "draining"
+    | "backing_up"
+    | "handing_off"
+    | "installing"
+    | "verifying"
+    | "restarting"
+    | "health_check";
   fromVersion: string;
   toVersion: string;
   installMethod: InstallMethod;
@@ -73,7 +87,15 @@ const IN_PROGRESS: ReadonlySet<UpdateApplyStep> = new Set([
   "draining",
   "backing_up",
   "handing_off",
+  "installing",
+  "verifying",
+  "restarting",
+  "health_check",
 ]);
+
+export function isJournalInProgress(journal: UpdateJournal): boolean {
+  return journal.outcome === null && IN_PROGRESS.has(journal.step);
+}
 
 export function newUpdateId(): string {
   return `upd_${randomBytes(8).toString("hex")}`;
@@ -136,8 +158,12 @@ export function writeUpdateJournal(homeDir: string, journal: UpdateJournal): voi
       argv: [...journal.launch.argv],
       cwd: journal.launch.cwd,
       mode: journal.launch.mode,
+      ...(typeof journal.launch.hostUrl === "string" && journal.launch.hostUrl !== ""
+        ? { hostUrl: journal.launch.hostUrl }
+        : {}),
     },
     backupPath: journal.backupPath,
+    globalPrefix: journal.globalPrefix ?? null,
     updaterPid: journal.updaterPid,
     startedAt: journal.startedAt,
     updatedAt: journal.updatedAt,
@@ -231,7 +257,9 @@ export function viewsFromJournal(journal: UpdateJournal | null): {
     apply: null,
     lastOutcome: {
       updateId: journal.updateId,
-      status: journal.outcome?.status ?? (journal.step === "cancelled" ? "cancelled" : "failed"),
+      status: journal.outcome?.status ?? (
+        journal.step === "cancelled" ? "cancelled" : journal.step === "succeeded" ? "succeeded" : "failed"
+      ),
       code: journal.outcome?.code ?? null,
       step: journal.outcome?.step ?? journal.step,
       at: journal.updatedAt,

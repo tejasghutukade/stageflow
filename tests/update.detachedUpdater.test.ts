@@ -1,0 +1,614 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { resolveCliHelp } from "../src/cli.js";
+import { newUpdateId, readUpdateJournal, updateLockExists, writeUpdateJournal, type UpdateJournal } from "../src/update/journal.js";
+import { copyUpdaterScript } from "../src/update/productionExecutor.js";
+import { freePort } from "./helpers/freePort.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+const parentScript = path.join(root, "tests", "helpers", "updateHandoffParent.ts");
+const updaterSource = path.join(root, "src", "update", "detachedUpdater.mjs");
+
+const homes: string[] = [];
+const children: ChildProcess[] = [];
+
+const FAKE_NPM = `
+const fs = require("node:fs");
+const path = require("node:path");
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function entryDir(prefix) {
+  if (process.platform === "win32") return path.join(prefix, "node_modules", "stageflow", "dist");
+  return path.join(prefix, "lib", "node_modules", "stageflow", "dist");
+}
+async function main() {
+  if (process.env.SF_UPDATE_NPM_PID_FILE) fs.writeFileSync(process.env.SF_UPDATE_NPM_PID_FILE, String(process.pid));
+  const args = process.argv.slice(2);
+  if (process.env.SF_UPDATE_NPM_LOG) {
+    fs.writeFileSync(process.env.SF_UPDATE_NPM_LOG, JSON.stringify({
+      args,
+      script: process.argv[1],
+      execPath: process.execPath,
+      doNotTrack: process.env.DO_NOT_TRACK || "",
+      openui: process.env.OPENUI_TELEMETRY_DISABLED || "",
+      notifier: process.env.npm_config_update_notifier || "",
+    }) + "\\n");
+  }
+  const mode = process.env.SF_UPDATE_NPM_MODE || "ok";
+  if (mode === "hold") {
+    if (process.env.SF_UPDATE_NPM_STARTED) fs.writeFileSync(process.env.SF_UPDATE_NPM_STARTED, "1");
+    const release = process.env.SF_UPDATE_NPM_RELEASE;
+    const deadline = Date.now() + 20000;
+    while (!release || !fs.existsSync(release)) {
+      if (Date.now() > deadline) process.exit(1);
+      await sleep(20);
+    }
+  }
+  if (mode === "fail") {
+    process.stderr.write("install failed\\n");
+    process.exit(1);
+  }
+  const prefixFlag = args.indexOf("--prefix");
+  const prefix = prefixFlag >= 0 ? args[prefixFlag + 1] : "";
+  if (process.env.SF_UPDATE_DELETE_DIR) fs.rmSync(process.env.SF_UPDATE_DELETE_DIR, { recursive: true, force: true });
+  if (!prefix) process.exit(1);
+  const dest = entryDir(prefix);
+  fs.mkdirSync(dest, { recursive: true });
+  if (!process.env.SF_UPDATE_HOST_TEMPLATE) process.exit(1);
+  fs.copyFileSync(process.env.SF_UPDATE_HOST_TEMPLATE, path.join(dest, "cli.js"));
+  fs.writeFileSync(path.join(dest, "version.txt"), (process.env.SF_UPDATE_INSTALLED_VERSION || "").trim() + "\\n");
+  process.stdout.write("npm-ok\\n");
+  process.exit(0);
+}
+main();
+`;
+
+const FAKE_HOST = `
+const http = require("node:http");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const args = process.argv.slice(2);
+function opt(name) {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === "EPERM"; }
+}
+const versionFile = path.join(path.dirname(process.argv[1]), "version.txt");
+if (args[0] === "--version") {
+  const delay = Number(process.env.SF_UPDATE_VERSION_DELAY_MS || "0");
+  const show = () => {
+    try {
+      process.stdout.write(fs.readFileSync(versionFile, "utf8").trim() + "\\n");
+      process.exit(0);
+    } catch (err) {
+      process.exit(1);
+    }
+  };
+  if (delay > 0) setTimeout(show, delay);
+  else show();
+} else if (args[0] === "internal" && args[1] === "native-check") {
+  if (process.env.SF_UPDATE_NATIVE_MARK) fs.writeFileSync(process.env.SF_UPDATE_NATIVE_MARK, "1");
+  if (process.env.SF_UPDATE_NATIVE_CHECK === "fail") process.exit(1);
+  process.stdout.write("ok\\n");
+  process.exit(0);
+} else {
+  const port = Number(opt("--port"));
+  const home = opt("--home");
+  if (!home || !Number.isFinite(port) || port <= 0) process.exit(1);
+  fs.writeFileSync(path.join(home, "host.pid"), String(process.pid));
+  if (process.env.SF_UPDATE_SENTINEL) {
+    fs.writeFileSync(path.join(home, "sentinel-received.txt"), process.env.SF_UPDATE_SENTINEL);
+  }
+  const lockPath = path.join(home, "host.lock");
+  if (fs.existsSync(lockPath)) {
+    try {
+      const body = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+      if (typeof body.pid === "number" && body.pid !== process.pid && pidAlive(body.pid)) process.exit(1);
+    } catch (err) {}
+    try { fs.unlinkSync(lockPath); } catch (err) {}
+  }
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, hostname: os.hostname(), startedAt: new Date().toISOString() }));
+  const never = args.includes("--never-ready");
+  const readyAfter = Number(opt("--ready-after-ms") || "0");
+  const started = Date.now();
+  const progressMs = Number(opt("--progress-ms") || "0");
+  const progressFile = process.env.STAGEFLOW_UPDATE_PROGRESS_FILE;
+  let progressTimer;
+  let migration = 0;
+  function writeProgress() {
+    if (!progressFile) return;
+    migration += 1;
+    const tmp = progressFile + "." + process.pid + ".tmp";
+    fs.mkdirSync(path.dirname(progressFile), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ at: new Date().toISOString(), migration }) + "\\n");
+    fs.renameSync(tmp, progressFile);
+  }
+  if (progressMs > 0) writeProgress();
+  const exitWhen = opt("--exit-when-healthy");
+  let sawReady = false;
+  let sawLive = false;
+  const version = fs.readFileSync(versionFile, "utf8").trim();
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    let status = 200;
+    let body;
+    if (pathname === "/livez") {
+      body = { ok: true, status: "live", service: "stageflow", version };
+      sawLive = true;
+    } else if (pathname === "/readyz") {
+      const ready = !never && Date.now() - started >= readyAfter;
+      status = ready ? 200 : 503;
+      body = { ready };
+      if (ready) sawReady = true;
+    } else {
+      status = 404;
+      body = { ready: false };
+    }
+    const payload = JSON.stringify(body);
+    res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload), connection: "close" });
+    res.end(payload, () => {
+      if (exitWhen !== undefined && sawReady && sawLive) shutdown(Number(exitWhen));
+    });
+  });
+  function shutdown(code) {
+    if (progressTimer) clearInterval(progressTimer);
+    try { fs.unlinkSync(lockPath); } catch (err) {}
+    server.close(() => process.exit(code));
+    setTimeout(() => process.exit(code), 200).unref();
+  }
+  process.on("SIGTERM", () => shutdown(0));
+  process.on("SIGINT", () => shutdown(0));
+  server.on("error", () => process.exit(1));
+  server.listen(port, "127.0.0.1", () => {
+    const marker = opt("--marker");
+    if (marker) console.log(marker);
+    if (progressMs > 0 && progressFile) {
+      progressTimer = setInterval(writeProgress, progressMs);
+    }
+    const exitAfter = Number(opt("--exit-after-ms") || "0");
+    if (exitAfter > 0) setTimeout(() => shutdown(Number(opt("--exit-code") || "1")), exitAfter);
+  });
+}
+`;
+
+function killPid(pid: number | undefined): void {
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+  try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+}
+
+function sweep(home: string): void {
+  const pidFile = path.join(home, "host.pid");
+  if (existsSync(pidFile)) killPid(Number(readFileSync(pidFile, "utf8")));
+  const npmPid = path.join(home, "npm.pid");
+  if (existsSync(npmPid)) killPid(Number(readFileSync(npmPid, "utf8")));
+  const lock = path.join(home, "host.lock");
+  if (existsSync(lock)) {
+    try { killPid((JSON.parse(readFileSync(lock, "utf8")) as { pid?: number }).pid); } catch { /* ignore */ }
+  }
+  const updates = path.join(home, "updates");
+  if (!existsSync(updates)) return;
+  for (const name of readdirSync(updates)) {
+    const journalPath = path.join(updates, name, "journal.json");
+    if (!existsSync(journalPath)) continue;
+    try { killPid((JSON.parse(readFileSync(journalPath, "utf8")) as { updaterPid?: number }).updaterPid); } catch { /* ignore */ }
+  }
+}
+
+afterEach(() => {
+  for (const home of homes) sweep(home);
+  homes.length = 0;
+  for (const child of children) {
+    try { child.kill("SIGKILL"); } catch { /* already gone */ }
+  }
+  children.length = 0;
+});
+
+function installedCli(prefix: string): string {
+  if (process.platform === "win32") return path.join(prefix, "node_modules", "stageflow", "dist", "cli.js");
+  return path.join(prefix, "lib", "node_modules", "stageflow", "dist", "cli.js");
+}
+
+function packageDir(prefix: string): string {
+  return path.dirname(path.dirname(installedCli(prefix)));
+}
+
+type FixtureOptions = {
+  mode?: "attached" | "detached";
+  npmMode?: string;
+  installedVersion?: string;
+  toVersion?: string;
+  holdLock?: boolean;
+  readyAfterMs?: number;
+  progressMs?: number;
+  neverReady?: boolean;
+  exitWhenHealthy?: number;
+  exitAfterMs?: number;
+  exitCode?: number;
+  marker?: string;
+  healthBaseMs?: string;
+  healthCapMs?: string;
+  installTimeoutMs?: string;
+  versionDelayMs?: string;
+  deletePackage?: boolean;
+};
+
+type Fixture = {
+  home: string;
+  updateDir: string;
+  updateId: string;
+  prefix: string;
+  port: number;
+  sentinel: string;
+  env: NodeJS.ProcessEnv;
+  releaseFile: string;
+};
+
+async function setup(options: FixtureOptions = {}): Promise<Fixture> {
+  const home = mkdtempSync(path.join(tmpdir(), "sf-update-"));
+  homes.push(home);
+  const updateId = newUpdateId();
+  const updateDir = path.join(home, "updates", updateId);
+  mkdirSync(updateDir, { recursive: true });
+  const prefix = path.join(home, "prefix");
+  const port = await freePort();
+  const sentinel = `sf-sentinel-${randomBytes(8).toString("hex")}`;
+  const toVersion = options.toVersion ?? "9.9.9";
+  const fakeNode = path.join(home, "fake-node", "bin", "node");
+  const npmCli = path.join(home, "fake-node", "lib", "node_modules", "npm", "bin", "npm-cli.js");
+  const decoyDir = path.join(home, "decoy");
+  mkdirSync(path.dirname(fakeNode), { recursive: true });
+  mkdirSync(path.dirname(npmCli), { recursive: true });
+  mkdirSync(decoyDir, { recursive: true });
+  writeFileSync(fakeNode, "");
+  writeFileSync(npmCli, FAKE_NPM);
+  writeFileSync(path.join(decoyDir, "npm"), "#!/bin/sh\nprintf '%s\\n' used >> \"$SF_UPDATE_DECOY_FILE\"\n", { mode: 0o755 });
+  chmodSync(path.join(decoyDir, "npm"), 0o755);
+  const template = path.join(home, "fake-host.cjs");
+  writeFileSync(template, FAKE_HOST);
+  const pkg = packageDir(prefix);
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(path.join(pkg, "poison.mjs"), "throw new Error('imported poison');\n");
+  writeFileSync(path.join(pkg, "detachedUpdater.mjs"), readFileSync(updaterSource));
+  const hostArgs = [process.execPath, installedCli(prefix), "--port", String(port), "--home", home];
+  if (options.marker) hostArgs.push("--marker", options.marker);
+  if (options.readyAfterMs !== undefined) hostArgs.push("--ready-after-ms", String(options.readyAfterMs));
+  if (options.progressMs !== undefined) hostArgs.push("--progress-ms", String(options.progressMs));
+  if (options.neverReady) hostArgs.push("--never-ready");
+  if (options.exitWhenHealthy !== undefined) hostArgs.push("--exit-when-healthy", String(options.exitWhenHealthy));
+  if (options.exitAfterMs !== undefined) hostArgs.push("--exit-after-ms", String(options.exitAfterMs));
+  if (options.exitCode !== undefined) hostArgs.push("--exit-code", String(options.exitCode));
+  const now = new Date().toISOString();
+  const journal: UpdateJournal = {
+    updateId,
+    fromVersion: "0.1.0",
+    toVersion,
+    installMethod: "npm-global",
+    step: "handing_off",
+    launch: {
+      argv: hostArgs,
+      cwd: home,
+      mode: options.mode ?? "detached",
+      hostUrl: `http://127.0.0.1:${port}`,
+    },
+    backupPath: null,
+    globalPrefix: prefix,
+    updaterPid: null,
+    startedAt: now,
+    updatedAt: now,
+    outcome: null,
+  };
+  writeUpdateJournal(home, journal);
+  writeFileSync(path.join(home, "update.lock"), `${JSON.stringify({ updateId, pid: process.pid, startedAt: now })}\n`);
+  if (options.holdLock) {
+    writeFileSync(path.join(home, "host.lock"), JSON.stringify({
+      pid: process.pid,
+      hostname: "test",
+      startedAt: now,
+    }));
+  }
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === "string") env[key] = value;
+  }
+  const releaseFile = path.join(home, "npm-release");
+  Object.assign(env, {
+    SF_UPDATE_NODE_PATH: fakeNode,
+    SF_UPDATE_SENTINEL: sentinel,
+    SF_UPDATE_NPM_MODE: options.npmMode ?? "ok",
+    SF_UPDATE_NPM_LOG: path.join(home, "npm-log.json"),
+    SF_UPDATE_NPM_PID_FILE: path.join(home, "npm.pid"),
+    SF_UPDATE_NPM_STARTED: path.join(home, "npm-started"),
+    SF_UPDATE_NPM_RELEASE: releaseFile,
+    SF_UPDATE_HOST_TEMPLATE: template,
+    SF_UPDATE_INSTALLED_VERSION: options.installedVersion ?? toVersion,
+    SF_UPDATE_NATIVE_MARK: path.join(home, "native-check-ran"),
+    SF_UPDATE_DECOY_FILE: path.join(home, "decoy-used"),
+    SF_UPDATE_HEALTH_BASE_MS: options.healthBaseMs ?? "5000",
+    SF_UPDATE_HEALTH_CAP_MS: options.healthCapMs ?? "20000",
+    SF_UPDATE_POLL_MS: "20",
+    SF_UPDATE_LOCK_WAIT_MS: "8000",
+    SF_UPDATE_INSTALL_TIMEOUT_MS: options.installTimeoutMs ?? "20000",
+    PATH: `${decoyDir}${path.delimiter}${env.PATH ?? ""}`,
+  });
+  if (options.versionDelayMs) env.SF_UPDATE_VERSION_DELAY_MS = options.versionDelayMs;
+  if (options.deletePackage) env.SF_UPDATE_DELETE_DIR = pkg;
+  return { home, updateDir, updateId, prefix, port, sentinel, env, releaseFile };
+}
+
+function spawnUpdater(fixture: Fixture): ChildProcess {
+  const script = copyUpdaterScript(fixture.updateDir);
+  const child = spawn(process.execPath, [script], {
+    cwd: fixture.updateDir,
+    env: fixture.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(child);
+  child.stdout?.resume();
+  child.stderr?.resume();
+  return child;
+}
+
+function exited(child: ChildProcess): Promise<number | null> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve(child.exitCode);
+      return;
+    }
+    child.once("exit", (code) => resolve(code));
+  });
+}
+
+async function waitFor(label: string, predicate: () => boolean, ms = 8000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`${label} timed out`);
+}
+
+function journalOf(fixture: Fixture): UpdateJournal | null {
+  return readUpdateJournal(fixture.home, fixture.updateId);
+}
+
+function stepLines(fixture: Fixture): string[] {
+  const file = path.join(fixture.updateDir, "update.log");
+  if (!existsSync(file)) return [];
+  return [...readFileSync(file, "utf8").matchAll(/^step (\S+)/gm)].map((match) => match[1] ?? "");
+}
+
+function filesContaining(dir: string, needle: string): string[] {
+  if (!existsSync(dir)) return [];
+  const hits: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) hits.push(...filesContaining(full, needle));
+    else if (readFileSync(full).includes(needle)) hits.push(full);
+  }
+  return hits;
+}
+
+describe("detached updater", () => {
+  it("imports nothing but node built-ins", () => {
+    const text = readFileSync(updaterSource, "utf8");
+    expect(text).not.toMatch(/from\s+["'](?!node:)/);
+    expect(text).not.toMatch(/import\s*\(\s*["'](?!node:)/);
+    expect(text).not.toMatch(/\brequire\s*\(/);
+  });
+
+  it("reaches succeeded after the package directory is replaced", async () => {
+    const fixture = await setup({
+      npmMode: "hold",
+      holdLock: true,
+      deletePackage: true,
+      versionDelayMs: "300",
+      readyAfterMs: 1200,
+      progressMs: 80,
+      healthBaseMs: "400",
+      healthCapMs: "20000",
+    });
+    const seen = new Set<string>();
+    const watch = setInterval(() => {
+      const step = journalOf(fixture)?.step;
+      if (step) seen.add(step);
+    }, 15);
+    const child = spawnUpdater(fixture);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(journalOf(fixture)?.step).not.toBe("installing");
+      expect(existsSync(path.join(fixture.home, "npm-started"))).toBe(false);
+      rmSync(path.join(fixture.home, "host.lock"), { force: true });
+      await waitFor("installing", () => journalOf(fixture)?.step === "installing");
+      await waitFor("npm started", () => existsSync(path.join(fixture.home, "npm-started")));
+      writeFileSync(fixture.releaseFile, "1");
+      expect(await exited(child)).toBe(0);
+      const journal = journalOf(fixture);
+      expect(journal?.step).toBe("succeeded");
+      expect(journal?.outcome).toEqual({ status: "succeeded", code: null, step: "succeeded" });
+      expect(updateLockExists(fixture.home)).toBe(false);
+      expect(seen.has("installing")).toBe(true);
+      expect(stepLines(fixture)).toEqual(["installing", "verifying", "restarting", "health_check", "succeeded"]);
+      expect(existsSync(path.join(packageDir(fixture.prefix), "poison.mjs"))).toBe(false);
+      expect(existsSync(installedCli(fixture.prefix))).toBe(true);
+      expect(existsSync(path.join(fixture.home, "decoy-used"))).toBe(false);
+      expect(existsSync(path.join(fixture.home, "native-check-ran"))).toBe(true);
+      expect(readFileSync(path.join(fixture.home, "sentinel-received.txt"), "utf8")).toBe(fixture.sentinel);
+      expect(filesContaining(fixture.updateDir, fixture.sentinel)).toEqual([]);
+      const npmLog = JSON.parse(readFileSync(path.join(fixture.home, "npm-log.json"), "utf8")) as {
+        args: string[];
+        script: string;
+        execPath: string;
+        doNotTrack: string;
+        openui: string;
+        notifier: string;
+      };
+      expect(npmLog.execPath).toBe(process.execPath);
+      expect(npmLog.script).toBe(path.join(fixture.home, "fake-node", "lib", "node_modules", "npm", "bin", "npm-cli.js"));
+      expect(npmLog.args).toEqual([
+        "install",
+        "-g",
+        "--prefix",
+        fixture.prefix,
+        "stageflow@9.9.9",
+        "--no-audit",
+        "--no-fund",
+      ]);
+      expect(npmLog.doNotTrack).toBe("1");
+      expect(npmLog.openui).toBe("1");
+      expect(npmLog.notifier).toBe("false");
+    } finally {
+      clearInterval(watch);
+    }
+  }, 20_000);
+
+  it("fails verification when the installed version is wrong", async () => {
+    const fixture = await setup({ installedVersion: "0.0.1" });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(1);
+    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_verify_failed", step: "verifying" });
+    expect(stepLines(fixture)).not.toContain("restarting");
+    expect(updateLockExists(fixture.home)).toBe(false);
+  });
+
+  it("fails the install when npm exits non-zero", async () => {
+    const fixture = await setup({ npmMode: "fail" });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(1);
+    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_install_failed", step: "installing" });
+    expect(stepLines(fixture)).not.toContain("verifying");
+  });
+
+  it("fails the install on timeout without leaving npm running", async () => {
+    const fixture = await setup({ npmMode: "hold", installTimeoutMs: "400" });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(1);
+    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_install_failed" });
+    expect(stepLines(fixture)).not.toContain("verifying");
+    const npmPid = Number(readFileSync(path.join(fixture.home, "npm.pid"), "utf8"));
+    let alive = true;
+    try { process.kill(npmPid, 0); } catch { alive = false; }
+    expect(alive).toBe(false);
+  });
+
+  it("extends the health check while progress is reported and times out without it", async () => {
+    const extended = await setup({
+      neverReady: true,
+      progressMs: 100,
+      healthBaseMs: "1500",
+      healthCapMs: "5000",
+    });
+    const extendedChild = spawnUpdater(extended);
+    await waitFor("extended health", () => journalOf(extended)?.step === "health_check");
+    const extendedAt = Date.now();
+    expect(await exited(extendedChild)).toBe(1);
+    expect(Date.now() - extendedAt).toBeGreaterThan(3000);
+    expect(journalOf(extended)?.outcome).toMatchObject({ status: "failed", code: "update_health_timeout", step: "health_check" });
+
+    const stuck = await setup({
+      neverReady: true,
+      healthBaseMs: "300",
+      healthCapMs: "400",
+    });
+    const stuckChild = spawnUpdater(stuck);
+    expect(await exited(stuckChild)).toBe(1);
+    expect(journalOf(stuck)?.outcome).toMatchObject({ status: "failed", code: "update_health_timeout", step: "health_check" });
+    expect(updateLockExists(stuck.home)).toBe(false);
+  }, 30_000);
+
+  it("fails immediately when the new host exits during the health check", async () => {
+    const fixture = await setup({ neverReady: true, exitAfterMs: 200, exitCode: 3, healthBaseMs: "5000" });
+    const child = spawnUpdater(fixture);
+    expect(await exited(child)).toBe(1);
+    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_start_failed", step: "health_check" });
+  });
+
+  it("defers SIGINT until the install finishes, then stops without restarting", async () => {
+    const fixture = await setup({ npmMode: "hold" });
+    const child = spawnUpdater(fixture);
+    await waitFor("npm started", () => existsSync(path.join(fixture.home, "npm-started")));
+    child.kill("SIGINT");
+    writeFileSync(fixture.releaseFile, "1");
+    expect(await exited(child)).toBe(130);
+    expect(journalOf(fixture)?.outcome).toMatchObject({ status: "failed", code: "update_interrupted", step: "installing" });
+    expect(readFileSync(path.join(fixture.updateDir, "update.log"), "utf8")).toContain("stopping without restart");
+    expect(stepLines(fixture)).not.toContain("restarting");
+    expect(existsSync(path.join(fixture.home, "sentinel-received.txt"))).toBe(false);
+    expect(updateLockExists(fixture.home)).toBe(false);
+  });
+
+  it("keeps stdio in attached mode and propagates the updater exit code", async () => {
+    const fixture = await setup({
+      mode: "attached",
+      marker: "attached-stdio-marker",
+      exitWhenHealthy: 7,
+      healthBaseMs: "20000",
+      healthCapMs: "30000",
+    });
+    const child = spawn(process.execPath, [tsxCli, parentScript, fixture.updateDir], {
+      cwd: root,
+      env: fixture.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    let output = "";
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { output += chunk; });
+    child.stderr?.on("data", (chunk: string) => { output += chunk; });
+    expect(await exited(child)).toBe(7);
+    expect(output).toContain("attached-stdio-marker");
+    expect(existsSync(path.join(fixture.updateDir, "host-stopped"))).toBe(true);
+    expect(journalOf(fixture)?.step).toBe("succeeded");
+  }, 60_000);
+
+  it("detaches the updater, writes the update log, and lets the host exit 0", async () => {
+    const fixture = await setup({ mode: "detached" });
+    const child = spawn(process.execPath, [tsxCli, parentScript, fixture.updateDir], {
+      cwd: root,
+      env: fixture.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    expect(await exited(child)).toBe(0);
+    expect(existsSync(path.join(fixture.updateDir, "host-stopped"))).toBe(true);
+    await waitFor("succeeded", () => journalOf(fixture)?.step === "succeeded");
+    expect(readFileSync(path.join(fixture.updateDir, "update.log"), "utf8")).toContain("step succeeded");
+  }, 20_000);
+
+  it("loads native modules without opening the store", async () => {
+    const help = resolveCliHelp(["node", "sf", "--help"]);
+    expect(help?.text ?? "").not.toContain("native-check");
+    const home = mkdtempSync(path.join(tmpdir(), "sf-native-"));
+    homes.push(home);
+    const child = spawn(process.execPath, [tsxCli, path.join(root, "src", "cli.ts"), "internal", "native-check"], {
+      cwd: root,
+      env: { ...process.env, STAGEFLOW_HOME: home },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    children.push(child);
+    let output = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { output += chunk; });
+    expect(await exited(child)).toBe(0);
+    expect(output.trim()).toBe("ok");
+    expect(existsSync(path.join(home, "state.db"))).toBe(false);
+  }, 60_000);
+});

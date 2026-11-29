@@ -25,7 +25,8 @@ import { runUpdatePreflight, type UpdatePreflightReaders, type UpdatePreflightSi
 import type { UpdatePreflightOutcome } from "./preflightTypes.js";
 import { UpdateApplyController, type UpdateApplyResult, type UpdateCancelResult, type UpdateDrain } from "./apply.js";
 import { updateDrainDeadlineMs } from "./constants.js";
-import { PendingUpdateExecutor, type UpdateExecutor } from "./executor.js";
+import { type UpdateExecutor } from "./executor.js";
+import { ProductionUpdateExecutor } from "./productionExecutor.js";
 import { captureProcessLaunchSpec, type UpdateLaunchSpec } from "./launchSpec.js";
 import type { RunStore } from "../runstore/port.js";
 
@@ -70,6 +71,8 @@ export class UpdateService {
   private preflightReaders: UpdatePreflightReaders | undefined;
   private workshopTurnsInFlight: (() => number) | undefined;
   private readonly applyController: UpdateApplyController;
+  private readonly executor: UpdateExecutor;
+  private hostUrl: string | null = null;
 
   constructor(deps: UpdateServiceDeps) {
     this.homeDir = deps.homeDir;
@@ -84,13 +87,22 @@ export class UpdateService {
     this.cachePath = updateCachePath(this.homeDir, deps.cacheFileName ?? UPDATE_CACHE_FILE);
     this.skipPath = updateSkipPath(this.homeDir, UPDATE_SKIP_FILE);
     this.skipSchedule = deps.skipSchedule === true;
+    this.executor = deps.executor ?? new ProductionUpdateExecutor();
     this.applyController = new UpdateApplyController({
       homeDir: this.homeDir,
       currentVersion: this.currentVersion,
       launch: deps.launch ?? captureProcessLaunchSpec(),
-      executor: deps.executor ?? new PendingUpdateExecutor(),
+      executor: this.executor,
       drainDeadlineMs: deps.drainDeadlineMs ?? updateDrainDeadlineMs(this.env),
       now: this.now,
+      hostUrl: () => this.hostUrl,
+      globalPrefix: () => {
+        try {
+          return this.probe().globalPrefix;
+        } catch {
+          return null;
+        }
+      },
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
     });
@@ -120,6 +132,16 @@ export class UpdateService {
 
   configureApply(options: { drain: UpdateDrain; store: RunStore }): void {
     this.applyController.configure(options);
+  }
+
+  setHostUrl(url: string): void {
+    this.hostUrl = url;
+  }
+
+  bindHostStop(stop: () => Promise<void>): void {
+    if (this.executor instanceof ProductionUpdateExecutor) {
+      this.executor.bindStop(stop);
+    }
   }
 
   isUpdateInProgress(): boolean {

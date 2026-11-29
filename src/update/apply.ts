@@ -9,6 +9,7 @@ import type { UpdateExecutor } from "./executor.js";
 import {
   newUpdateId,
   pruneUpdateDirectories,
+  isJournalInProgress,
   readLatestUpdateJournal,
   releaseUpdateLock,
   tryAcquireUpdateLock,
@@ -58,6 +59,8 @@ export class UpdateApplyController {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly pollMs: number;
+  private readonly hostUrl: () => string | null;
+  private readonly globalPrefix: () => string | null;
 
   private drain: UpdateDrain | undefined;
   private store: RunStore | undefined;
@@ -75,6 +78,8 @@ export class UpdateApplyController {
     now: () => number;
     sleep?: (ms: number) => Promise<void>;
     pollMs?: number;
+    hostUrl?: () => string | null;
+    globalPrefix?: () => string | null;
   }) {
     this.homeDir = deps.homeDir;
     this.currentVersion = deps.currentVersion;
@@ -88,6 +93,8 @@ export class UpdateApplyController {
     this.now = deps.now;
     this.sleep = deps.sleep ?? sleepDefault;
     this.pollMs = deps.pollMs ?? UPDATE_DRAIN_POLL_MS;
+    this.hostUrl = deps.hostUrl ?? (() => null);
+    this.globalPrefix = deps.globalPrefix ?? (() => null);
   }
 
   configure(options: { drain: UpdateDrain; store: RunStore }): void {
@@ -98,12 +105,7 @@ export class UpdateApplyController {
   isInProgress(): boolean {
     if (updateLockExists(this.homeDir)) return true;
     const journal = this.journal ?? readLatestUpdateJournal(this.homeDir);
-    return journal !== null && journal.outcome === null && (
-      journal.step === "preparing" ||
-      journal.step === "draining" ||
-      journal.step === "backing_up" ||
-      journal.step === "handing_off"
-    );
+    return journal !== null && isJournalInProgress(journal);
   }
 
   views(): { apply: UpdateApplyState | null; lastOutcome: UpdateLastOutcome | null } {
@@ -169,6 +171,7 @@ export class UpdateApplyController {
       step: "preparing",
       launch: this.launch,
       backupPath: null,
+      globalPrefix: this.globalPrefix(),
       updaterPid: null,
       startedAt,
       updatedAt: startedAt,
@@ -220,10 +223,18 @@ export class UpdateApplyController {
         now: () => new Date(this.now()),
       });
       const latest = this.journal ?? journal;
+      const hostUrl = this.hostUrl();
       this.journal = this.transition({
         ...latest,
         step: "handing_off",
         backupPath: backup.path,
+        globalPrefix: this.globalPrefix(),
+        launch: {
+          argv: [...latest.launch.argv],
+          cwd: latest.launch.cwd,
+          mode: latest.launch.mode,
+          ...(hostUrl ? { hostUrl } : {}),
+        },
       });
       await this.executor.handOff({
         updateId: journal.updateId,
@@ -296,7 +307,9 @@ export class UpdateApplyController {
         argv: [...journal.launch.argv],
         cwd: journal.launch.cwd,
         mode: journal.launch.mode,
+        ...(journal.launch.hostUrl ? { hostUrl: journal.launch.hostUrl } : {}),
       },
+      globalPrefix: journal.globalPrefix ?? null,
       updatedAt: new Date(this.now()).toISOString(),
     };
     writeUpdateJournal(this.homeDir, next);

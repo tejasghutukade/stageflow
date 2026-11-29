@@ -467,6 +467,20 @@ export function parseRunStageArgs(argv: string[]): {
   };
 }
 
+async function nativeModuleCheck(): Promise<number> {
+  try {
+    const mod = await import("better-sqlite3");
+    const db = new mod.default(":memory:");
+    db.prepare("select 1 as ok").get();
+    db.close();
+    console.log("ok");
+    process.exit(0);
+  } catch {
+    console.error("native-check failed");
+    process.exit(1);
+  }
+}
+
 async function handleInternalRunStage(argv: string[]): Promise<number> {
   if (process.env[SF_STAGE_WORKER] !== "1") {
     process.env[SF_STAGE_WORKER] = "1";
@@ -571,6 +585,14 @@ export async function main(argv: string[]): Promise<number> {
         console.log(PACKAGE_VERSION);
       }
       return 0;
+    }
+
+    if (argv[2] === "internal" && argv[3] === "native-check") {
+      if (argv.length !== 4) {
+        console.error("Unknown arguments");
+        return 1;
+      }
+      return nativeModuleCheck();
     }
 
     const ctx = await resolveStageflowContext(process.cwd());
