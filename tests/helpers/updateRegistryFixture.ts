@@ -1,4 +1,14 @@
+import semver from "semver";
 import type { HttpFixture } from "../fixtures/httpFixture.js";
+import { PACKAGE_VERSION } from "../../src/package-meta.js";
+
+/** Mock registry latest one minor above the built package (always newer than current). */
+export const MOCK_UPDATE_LATEST =
+  semver.inc(PACKAGE_VERSION, "minor") ?? `${PACKAGE_VERSION}-next`;
+
+/** A later release used when tests simulate a second registry fetch. */
+export const MOCK_UPDATE_LATER =
+  semver.inc(MOCK_UPDATE_LATEST, "minor") ?? `${MOCK_UPDATE_LATEST}-next`;
 
 export function npmPackumentBody(input: {
   latest: string;

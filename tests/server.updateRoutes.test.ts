@@ -10,6 +10,8 @@ import { startMcpServer } from "../src/server/mcpHost.js";
 import type { InstallDescriptor } from "../src/update/types.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
 import {
+  MOCK_UPDATE_LATER,
+  MOCK_UPDATE_LATEST,
   npmPackumentBody,
   queueGitHubReleases,
   queueRegistryResponse,
@@ -290,8 +292,8 @@ describe("update HTTP routes", () => {
         queueRegistryResponse(
           fixture,
           npmPackumentBody({
-            latest: "0.71.0",
-            versions: { "0.71.0": {}, [PACKAGE_VERSION]: {} },
+            latest: MOCK_UPDATE_LATEST,
+            versions: { [MOCK_UPDATE_LATEST]: {}, [PACKAGE_VERSION]: {} },
           }),
         );
         queueGitHubReleases(fixture, []);
@@ -320,7 +322,7 @@ describe("update HTTP routes", () => {
             headers: { Authorization: `Bearer ${DRIVE}` },
           });
           const firstBody = (await checkRes.json()) as { latest: string | null };
-          expect(firstBody.latest).toBe("0.71.0");
+          expect(firstBody.latest).toBe(MOCK_UPDATE_LATEST);
         } finally {
           await closeServer(first.server);
         }
@@ -333,7 +335,7 @@ describe("update HTTP routes", () => {
             headers: { Authorization: `Bearer ${DRIVE}` },
           });
           const body = (await getRes.json()) as { latest: string | null };
-          expect(body.latest).toBe("0.71.0");
+          expect(body.latest).toBe(MOCK_UPDATE_LATEST);
           expect(fixture.requests.length).toBe(requestsAfterFirst);
         } finally {
           await closeServer(second.server);
@@ -343,8 +345,8 @@ describe("update HTTP routes", () => {
         queueRegistryResponse(
           fixture,
           npmPackumentBody({
-            latest: "0.72.0",
-            versions: { "0.72.0": {}, [PACKAGE_VERSION]: {} },
+            latest: MOCK_UPDATE_LATER,
+            versions: { [MOCK_UPDATE_LATER]: {}, [PACKAGE_VERSION]: {} },
           }),
         );
         queueGitHubReleases(fixture, []);
@@ -355,7 +357,7 @@ describe("update HTTP routes", () => {
             headers: { Authorization: `Bearer ${DRIVE}` },
           });
           const body = (await checkRes.json()) as { latest: string };
-          expect(body.latest).toBe("0.72.0");
+          expect(body.latest).toBe(MOCK_UPDATE_LATER);
         } finally {
           await closeServer(third.server);
         }
@@ -376,8 +378,8 @@ describe("update HTTP routes", () => {
         queueRegistryResponse(
           fixture,
           npmPackumentBody({
-            latest: "0.71.0",
-            versions: { "0.71.0": {}, [PACKAGE_VERSION]: {} },
+            latest: MOCK_UPDATE_LATEST,
+            versions: { [MOCK_UPDATE_LATEST]: {}, [PACKAGE_VERSION]: {} },
           }),
         );
         queueGitHubReleases(fixture, []);
@@ -426,7 +428,7 @@ describe("update HTTP routes", () => {
           });
           const body = (await res.json()) as { skipped: boolean; latest: string };
           expect(body.skipped).toBe(true);
-          expect(body.latest).toBe("0.71.0");
+          expect(body.latest).toBe(MOCK_UPDATE_LATEST);
 
           const unskipRes = await fetch(`${second.url}/api/update/skip`, {
             method: "DELETE",
@@ -441,8 +443,12 @@ describe("update HTTP routes", () => {
         queueRegistryResponse(
           fixture,
           npmPackumentBody({
-            latest: "0.72.0",
-            versions: { "0.72.0": {}, "0.71.0": {}, [PACKAGE_VERSION]: {} },
+            latest: MOCK_UPDATE_LATER,
+            versions: {
+              [MOCK_UPDATE_LATER]: {},
+              [MOCK_UPDATE_LATEST]: {},
+              [PACKAGE_VERSION]: {},
+            },
           }),
         );
         queueGitHubReleases(fixture, []);
@@ -453,7 +459,7 @@ describe("update HTTP routes", () => {
             headers: { Authorization: `Bearer ${DRIVE}` },
           });
           const body = (await checkRes.json()) as { skipped: boolean; latest: string };
-          expect(body.latest).toBe("0.72.0");
+          expect(body.latest).toBe(MOCK_UPDATE_LATER);
           expect(body.skipped).toBe(false);
         } finally {
           await closeServer(fourth.server);
