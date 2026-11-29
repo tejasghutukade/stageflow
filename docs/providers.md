@@ -72,7 +72,7 @@ sf providers logout <providerId>
 
 ### `list`
 
-Tab-separated: `id`, display name, supported auth types (`api_key`, `oauth`).
+Tab-separated: `id`, display name, supported auth types (`api_key`, `oauth`). **TypeSafe** (`typesafe`) is always listed with API-key login even when disconnected. Pi registers it as env-only for classifier models; Stageflow adds the console and `sf providers login typesafe` path that stores the key eval failure sorting uses.
 
 ### `status`
 
@@ -142,7 +142,9 @@ One catalog supplies every model list and the default model: the stage, pipeline
 On a Host that accepts a public hostname (`STAGEFLOW_ALLOWED_HOSTS`) or listens outside loopback (`STAGEFLOW_BIND`), Codex sign-in uses device code and skips the browser-or-device choice. If device code is not enabled, sign-in continues in the browser, and the paste field explains that a localhost error page is expected. A hosted sign-in for a provider that also accepts an API key says one can be added in Settings, Providers.
 - **Disconnect** asks first ("Disconnect <provider>? Agents and evals that use it will stop working.") and removes the stored credential only after you confirm.
 
-A provider whose key comes from `STAGEFLOW_PROVIDER_<ID>_API_KEY` is configured again at the next Host boot (see above). The TypeSafe row holds the key that [failure sorting](evals.md#sort-failures) uses.
+A provider whose key comes from `STAGEFLOW_PROVIDER_<ID>_API_KEY` is configured again at the next Host boot (see above).
+
+**TypeSafe** appears in the provider list even when disconnected (Connect or API key). Stored keys use the `typesafe` entry in the operator `auth.json` and feed [failure sorting](evals.md#sort-failures). `STAGEFLOW_PROVIDER_TYPESAFE_API_KEY` at Host boot writes the same entry. `TYPESAFE_API_KEY` and `JEV_API_KEY` still work as env fallbacks and do not show as a connected provider until you store a key or set a boot env var.
 
 **Connect** (`#/connect`) — guided provider setup from the rail footer link when disconnected.
 

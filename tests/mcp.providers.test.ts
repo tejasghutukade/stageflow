@@ -208,6 +208,7 @@ describe("MCP list_providers", () => {
       expect(expected.providers.map((p) => p.id)).toEqual([
         "key-provider",
         "oauth-provider",
+        "typesafe",
       ]);
       expect(expected.providers[0]).toMatchObject({
         id: "key-provider",

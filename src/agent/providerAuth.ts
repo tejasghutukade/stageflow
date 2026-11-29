@@ -25,6 +25,14 @@ import {
 } from "../runtime/settingsFile.js";
 import type { CredentialSource } from "../runtime/settingsFile.js";
 import { resolveProjectContext } from "../project/resolveProjectContext.js";
+import { TYPESAFE_PROVIDER_ID } from "../evals/triage/constants.js";
+import {
+  clearTypesafeApiKey,
+  isTypesafeProviderId,
+  storeTypesafeApiKeyAtPath,
+  typesafeAuthStatus,
+  withTypesafeProvider,
+} from "./typesafeProvider.js";
 import { emitProviderConnected } from "../telemetry/productEvents.js";
 
 export type ProviderSummary = {
@@ -271,7 +279,14 @@ function safeStatus(
 export async function statusForProvider(
   runtime: ProviderAuthRuntime,
   providerId: string,
+  cwd?: string,
 ): Promise<ProviderAuthStatus> {
+  if (isTypesafeProviderId(providerId)) {
+    if (cwd === undefined) {
+      throw new ProviderAuthError("Provider not found", 404);
+    }
+    return typesafeAuthStatus(cwd);
+  }
   const status = runtime.getProviderAuthStatus(providerId);
   const creds = await runtime.listCredentials();
   const stored = creds.find((c) => c.providerId === providerId);
@@ -309,10 +324,9 @@ export async function listProviders(
   return {
     authShell: "pi",
     via: "pi",
-    providers: runtime
-      .getProviders()
-      .filter(isLoginCapable)
-      .map(mapProvider),
+    providers: withTypesafeProvider(
+      runtime.getProviders().filter(isLoginCapable).map(mapProvider),
+    ),
   };
 }
 
@@ -323,15 +337,22 @@ export async function getAuthStatus(
 ): Promise<ProviderAuthStatus | ProviderAuthStatus[]> {
   const runtime = await openReadRuntime(cwd, ctx);
   if (providerId !== undefined) {
+    if (isTypesafeProviderId(providerId)) {
+      return typesafeAuthStatus(cwd);
+    }
     if (!runtime.getProvider(providerId)) {
       throw new ProviderAuthError("Provider not found", 404);
     }
-    return statusForProvider(runtime, providerId);
+    return statusForProvider(runtime, providerId, cwd);
   }
   const providers = runtime.getProviders();
   const out: ProviderAuthStatus[] = [];
   for (const provider of providers) {
-    out.push(await statusForProvider(runtime, provider.id));
+    out.push(
+      isTypesafeProviderId(provider.id)
+        ? typesafeAuthStatus(cwd)
+        : await statusForProvider(runtime, provider.id, cwd),
+    );
   }
   return out;
 }
@@ -369,9 +390,32 @@ async function loginApiKeyOnRuntime(
   providerId: string,
   apiKey: string,
   telemetry = true,
+  options?: { cwd?: string; authPath?: string },
 ): Promise<ProviderAuthStatus> {
   if (typeof apiKey !== "string" || apiKey.trim().length === 0) {
     throw new ProviderAuthError("apiKey is required", 400);
+  }
+  if (isTypesafeProviderId(providerId)) {
+    const authPath =
+      options?.authPath ??
+      (options?.cwd !== undefined
+        ? resolveCredentialBinding(options.cwd).authPath
+        : undefined);
+    if (authPath === undefined) {
+      throw new ProviderAuthError("Provider login failed", 500);
+    }
+    await ensurePiAuthFile(authPath);
+    storeTypesafeApiKeyAtPath(authPath, apiKey);
+    if (telemetry) emitProviderConnected(providerId);
+    if (options?.cwd !== undefined) {
+      return typesafeAuthStatus(options.cwd);
+    }
+    return {
+      providerId: TYPESAFE_PROVIDER_ID,
+      configured: true,
+      authKind: "api_key",
+      source: "stored",
+    };
   }
   const provider = runtime.getProvider(providerId);
   if (!provider) {
@@ -388,7 +432,7 @@ async function loginApiKeyOnRuntime(
   } catch (err) {
     mapLoginError(err, providerId);
   }
-  const status = await statusForProvider(runtime, providerId);
+  const status = await statusForProvider(runtime, providerId, options?.cwd);
   if (telemetry) emitProviderConnected(providerId);
   return status;
 }
@@ -410,6 +454,7 @@ export async function loginWithApiKey(
       providerId,
       apiKey,
       options?.telemetry !== false,
+      { cwd },
     );
   });
 }
@@ -429,7 +474,9 @@ export async function configurePiProviderApiKey(
   const authPath = await ensurePiAuthFile(options.authPath);
   await ctx.lock.withMutationLock(async () => {
     const runtime = await ctx.createRuntime(authPath);
-    await loginApiKeyOnRuntime(runtime, options.providerId, options.apiKey);
+    await loginApiKeyOnRuntime(runtime, options.providerId, options.apiKey, true, {
+      authPath,
+    });
   });
 }
 
@@ -501,6 +548,10 @@ export async function logoutProvider(
   ctx: ProviderAuthContext = defaultContext,
 ): Promise<ProviderAuthStatus> {
   return ctx.lock.withMutationLock(async () => {
+    if (isTypesafeProviderId(providerId)) {
+      clearTypesafeApiKey(cwd);
+      return typesafeAuthStatus(cwd);
+    }
     const runtime = await openRuntime(cwd, ctx);
     if (!runtime.getProvider(providerId)) {
       throw new ProviderAuthError("Provider not found", 404);
