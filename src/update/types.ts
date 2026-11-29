@@ -33,6 +33,7 @@ export type UpdateBlockReason = (typeof UPDATE_BLOCK_REASONS)[number];
 export type UpdateCommand = {
   id: string;
   text: string;
+  copyable?: boolean;
 };
 
 export type UpdateCapability =

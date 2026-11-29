@@ -5,8 +5,11 @@ import {
   FIXTURE_AVAILABLE,
   FIXTURE_CHECK_ERROR,
   FIXTURE_CHECKS_DISABLED,
+  FIXTURE_DOCKER_COMMANDS,
   FIXTURE_HIDDEN_UP_TO_DATE,
   FIXTURE_NODE_UNSUPPORTED,
+  FIXTURE_NPX_COMMANDS,
+  FIXTURE_PREFIX_COMMANDS,
   FIXTURE_SANITIZED_NOTES,
   FIXTURE_SKIPPED,
 } from "./updateFixtures";
@@ -108,6 +111,34 @@ describe("update UI render", () => {
     expect(html).toContain("alert(1) Fixed bold");
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<b>");
+  });
+
+  it("renders command-only states with copy buttons for each install method", () => {
+    for (const status of [FIXTURE_DOCKER_COMMANDS, FIXTURE_PREFIX_COMMANDS, FIXTURE_NPX_COMMANDS]) {
+      const html = renderToStaticMarkup(
+        createElement(UpdatePanelBody, {
+          status,
+          checkBusy: false,
+          checkNotice: "",
+          onCheckNow: noop,
+          onSkipToggle: noop,
+          skipBusy: false,
+          onBackupNow: status.installMethod === "docker" ? noop : undefined,
+        }),
+      );
+      expect(html).toContain("update-command-list");
+      expect(html).toContain("update-command-copy");
+      if (status.installMethod === "docker") {
+        expect(html).toContain("Back up now");
+        expect(html).toContain("re-pulling");
+      }
+      if (status.capability.kind === "command") {
+        const normalized = html.replace(/&amp;/g, "&");
+        for (const command of status.capability.commands) {
+          expect(normalized).toContain(command.text);
+        }
+      }
+    }
   });
 
   it("shows rate-limit copy without breaking layout", () => {

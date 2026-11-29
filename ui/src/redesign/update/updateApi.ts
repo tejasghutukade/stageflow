@@ -80,3 +80,15 @@ export async function unskipUpdateVersion(): Promise<UpdateStatus> {
   if (!response.ok) throw await readError(response);
   return (await response.json()) as UpdateStatus;
 }
+
+export type BackupCreateResult = {
+  path: string;
+  bytes: number;
+};
+
+export async function createHostBackup(): Promise<BackupCreateResult> {
+  const response = await call("/api/backup", { method: "POST", body: "{}" });
+  if (response.status === 401) notifyControlTokenRequired();
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as BackupCreateResult;
+}

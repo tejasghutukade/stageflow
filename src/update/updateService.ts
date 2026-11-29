@@ -19,7 +19,8 @@ import {
 import { resolveUpdateCheckPolicy } from "./checkPolicy.js";
 import { checkReleasesFromRegistry } from "./releaseSource.js";
 import type { UpdateStatus } from "./statusTypes.js";
-import type { InstallDescriptor } from "./types.js";
+import type { InstallDescriptor, UpdateCapability } from "./types.js";
+import { pinUpdateCapability } from "./pinCommands.js";
 import { probeInstallEnvironmentFromProcess } from "./liveInstallProbe.js";
 import { runUpdatePreflight, type UpdatePreflightReaders, type UpdatePreflightSignals } from "./preflight.js";
 import type { UpdatePreflightOutcome } from "./preflightTypes.js";
@@ -167,13 +168,17 @@ export class UpdateService {
   getStatus(): UpdateStatus {
     const base = this.baseStatus(this.cached?.checkedAt ?? null);
     if (!base.checksEnabled || this.cached === null) return this.withSkipped(base);
-    return this.withSkipped({
+    const merged = {
       ...this.cached,
       installMethod: base.installMethod,
       capability: base.capability,
       checksEnabled: true,
       checksDisabledReason: null,
       ...this.applyController.views(),
+    };
+    return this.withSkipped({
+      ...merged,
+      capability: this.materializeCapability(merged.capability, merged),
     });
   }
 
@@ -203,6 +208,21 @@ export class UpdateService {
     const checked = await this.runCheck();
     this.persist(checked);
     return { status: this.withSkipped(checked) };
+  }
+
+  private materializeCapability(
+    capability: UpdateCapability,
+    status: Pick<UpdateStatus, "latest" | "current" | "kind" | "installMethod" | "available">,
+  ): UpdateCapability {
+    if (!status.available || status.latest === null || capability.kind !== "command") {
+      return capability;
+    }
+    return pinUpdateCapability(capability, {
+      targetVersion: status.latest,
+      currentVersion: status.current,
+      kind: status.kind,
+      installMethod: status.installMethod,
+    });
   }
 
   private withSkipped(status: UpdateStatus): UpdateStatus {
@@ -294,7 +314,11 @@ export class UpdateService {
 
     const result = await checkReleasesFromRegistry(
       { fetch: this.fetchFn, env: this.env },
-      { currentVersion: this.currentVersion, runningNode: this.runningNode },
+      {
+        currentVersion: this.currentVersion,
+        runningNode: this.runningNode,
+        installMethod: descriptor.method,
+      },
     );
 
     if (!result.ok) {
@@ -304,7 +328,7 @@ export class UpdateService {
       };
     }
 
-    return {
+    const status: UpdateStatus = {
       ...base,
       latest: result.latest,
       available: result.available,
@@ -315,6 +339,10 @@ export class UpdateService {
         result.available && !result.nodeOk ? "node_engine_unsupported" : null,
       releases: result.releases,
       lastCheckError: null,
+    };
+    return {
+      ...status,
+      capability: this.materializeCapability(status.capability, status),
     };
   }
 

@@ -7,7 +7,7 @@ export type UpdateReleaseNote = {
 
 export type UpdateCapability =
   | { kind: "auto" }
-  | { kind: "command"; reason: string; commands: Array<{ id: string; text: string }> }
+  | { kind: "command"; reason: string; commands: Array<{ id: string; text: string; copyable?: boolean }> }
   | { kind: "notify"; reason: string };
 
 export type UpdateStatus = {

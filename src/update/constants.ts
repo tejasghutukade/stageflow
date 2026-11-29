@@ -5,6 +5,8 @@ export const UPDATE_CACHE_FILE = "update-cache.json";
 export const UPDATE_SKIP_FILE = "update-skip.json";
 
 export const GITHUB_REPO = "tejasghutukade/stageflow";
+export const DOCKER_IMAGE = "ghcr.io/tejasghutukade/stageflow";
+export const DOCKER_IMAGE_REPO = "tejasghutukade/stageflow";
 
 export const UPDATE_FETCH_TIMEOUT_MS = 5_000;
 export const UPDATE_FIRST_CHECK_DELAY_MS = 60_000;

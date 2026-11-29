@@ -351,11 +351,36 @@ Supported writable set: `$STAGEFLOW_HOME` and a writable `TMPDIR` (also used as 
 
 Stdout is lifecycle-oriented. Per-line bytes are capped (`STAGEFLOW_LOG_MAX_LINE_BYTES`, default `8192`) with truncation markers. Transcripts stay in the run store under retention. Prefer a Docker `logging.driver: local` with size rotation in compose.
 
-## Upgrade / rollback
+## Updating and rolling back
 
-- Patch releases: interchangeable store-wise when schema is unchanged.
-- Minor: upgrade-only for schema advances (Slot 1 downgrade guard).
-- Cross-minor rollback: restore from a backup taken before the upgrade.
+When the console detects a newer release on a Docker install, **Settings → Update** (rail footer **Update available**) shows the exact commands to run on the host. Stageflow inside the container cannot replace its own image. It never runs `docker` or `sudo` for you.
+
+**Update (after taking a backup):**
+
+```bash
+docker pull ghcr.io/tejasghutukade/stageflow:<version>
+docker compose pull && docker compose up -d
+```
+
+If you use `docker run` instead of Compose, restart with the same ports, volumes, and environment, pointing at `ghcr.io/tejasghutukade/stageflow:<version>` (for example `sf ui` as the command). The console copies a full `docker run` example with the pinned tag.
+
+**Minor tags (`x.y`).** Releases are tagged `x.y.z` and `x.y` (same digest). The update panel explains whether re-pulling your current minor tag is enough for a patch, or whether a minor release needs a new tag (for example moving from `:0.70` to `:0.71`).
+
+**Back up before a minor update.** Use **Back up now** in the update panel (`POST /api/backup`, drive scope) or `sf backup` / `docker exec <container> sf backup` while the Host is up. Minor releases migrate the run store forward; rollback needs that archive.
+
+**Rollback:**
+
+```bash
+docker pull ghcr.io/tejasghutukade/stageflow:<previous>
+docker compose pull && docker compose up -d
+sf restore <backup>
+```
+
+Run restore with the Host down, or let the restore API drain the Host first (`POST /api/restore`). Replace `<previous>` with the version you ran before the upgrade and `<backup>` with the path from **Back up now** or `sf backup --json`.
+
+A Docker update is offered only after the target image tag is published to `ghcr.io` (npm may publish first). Until the tag exists, the console reports no update.
+
+Patch releases: interchangeable store-wise when schema is unchanged. Minor: upgrade-only for schema advances (Slot 1 downgrade guard).
 
 ## Provenance
 

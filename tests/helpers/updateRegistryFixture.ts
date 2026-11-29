@@ -24,3 +24,33 @@ export function queueGitHubReleases(
 ): void {
   fixture.queue.push({ status: 200, body: JSON.stringify(releases) });
 }
+
+export function queueGhcrToken(fixture: HttpFixture, token = "fixture-ghcr-token"): void {
+  fixture.queue.push({ status: 200, body: JSON.stringify({ token }) });
+}
+
+export function queueGhcrManifest(fixture: HttpFixture, status = 200): void {
+  fixture.queue.push({ status, body: status === 200 ? "{}" : "not found" });
+}
+
+export function queueDockerTagCheck(fixture: HttpFixture, published: boolean): void {
+  queueGhcrToken(fixture);
+  queueGhcrManifest(fixture, published ? 200 : 404);
+}
+
+export function queueReleaseCheckFixture(
+  fixture: HttpFixture,
+  input: {
+    packument: string;
+    releases?: Parameters<typeof queueGitHubReleases>[1];
+    dockerTagPublished?: boolean;
+  },
+): void {
+  queueRegistryResponse(fixture, input.packument);
+  if (input.dockerTagPublished !== undefined) {
+    queueDockerTagCheck(fixture, input.dockerTagPublished);
+  }
+  if (input.releases !== undefined) {
+    queueGitHubReleases(fixture, input.releases);
+  }
+}
