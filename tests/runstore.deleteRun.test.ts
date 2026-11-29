@@ -25,6 +25,7 @@ import { deleteRunEverywhere } from "../src/runtime/runDeletion.js";
 import { worktreePathForRun } from "../src/runtime/repositoryMaterialize.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const gitAvailable = (() => {
   try {
@@ -142,6 +143,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const db = connection;
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       submission: {
@@ -286,6 +288,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const a2aStore = new A2aStore(root, connection);
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -343,6 +346,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     });
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

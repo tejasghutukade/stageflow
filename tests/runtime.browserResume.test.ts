@@ -13,6 +13,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const FIXTURE = path.resolve("tests/fixtures/pipelines/browser-human-login.pipeline.yaml");
 const savedEnv: Record<string, string | undefined> = {};
@@ -110,6 +111,7 @@ describe("human login stage resume (process mode)", () => {
       stageProcessLauncher: new StageProcessLauncher({ forkFn, cliEntry: "unused" }),
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: path.resolve("tests/fixtures/tasks/sample.task.yaml"),
       pipeline: FIXTURE,
     });

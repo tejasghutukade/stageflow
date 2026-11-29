@@ -6,6 +6,7 @@ import { loadControlTokens } from "../src/server/controlToken.js";
 import { startMcpServer } from "../src/server/mcpHost.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
 import { linearCompatDagSnapshot } from "../src/runstore/pipelineDagSnapshot.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const READ = "r".repeat(32);
 const DRIVE = "d".repeat(32);
@@ -24,6 +25,7 @@ describe("GET /api/runs/:id/export", () => {
       const home = globalStageflowHome();
       const store = createRunStore({ rootDir: home, openerMode: "migrate" });
       const created = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
         pipelineDag: linearCompatDagSnapshot(["a"]),

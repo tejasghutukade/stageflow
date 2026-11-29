@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -441,7 +442,7 @@ describe("CLI stub", { timeout: 15_000 }, () => {
             stderr.push(line);
           },
         },
-        startRun: (input) => manager.startRun(input),
+        startRun: (input) => manager.startRun({ ...input, owner: LOCAL_OWNER }),
         env: {},
       },
     );

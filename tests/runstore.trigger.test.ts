@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("triggers registry", () => {
   it("upsertTrigger creates a trigger and getTrigger round-trips it", async () => {
@@ -84,6 +85,7 @@ describe("triggers registry", () => {
       enabled: true,
     });
     const { runId } = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -107,11 +109,13 @@ describe("triggers registry", () => {
       enabled: true,
     });
     const { runId: older } = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
     await store.recordTriggerFired("manual-hello-world", older);
     const { runId: newer } = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t2\ngoal: g\n",
     });

@@ -17,6 +17,7 @@ import {
 } from "../src/server/bootstrap.js";
 import { startUiServer } from "../src/server/http.js";
 import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = FIXTURES_ROOT;
 const temps: string[] = [];
@@ -130,6 +131,7 @@ describe("sf runs gc", () => {
     const { store, connection, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -198,6 +200,7 @@ describe("sf runs gc", () => {
     const { store, connection, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });

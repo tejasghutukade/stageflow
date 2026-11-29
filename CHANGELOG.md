@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.2] - 2026-11-29
+
+### Added
+- Internal: runs record the owner that started them; a local install always uses the single local owner.
+
 ## [0.71.1] - 2026-11-29
 
 ### Added

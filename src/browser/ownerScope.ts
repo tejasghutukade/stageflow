@@ -1,4 +1,4 @@
-import { LOCAL_BROWSER_SCOPE } from "./profileStore.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 
 export type RunOwnerRef = { runId: string };
 
@@ -6,7 +6,7 @@ export type RunOwnerRef = { runId: string };
 export type OwnerScopeResolver = (run?: RunOwnerRef) => string;
 
 /** The only resolver today: every run belongs to the single local owner. */
-export const localOwnerScope: OwnerScopeResolver = () => LOCAL_BROWSER_SCOPE;
+export const localOwnerScope: OwnerScopeResolver = () => LOCAL_OWNER.id;
 
 export function runOwnerScope(
   support: { ownerScope?: OwnerScopeResolver },

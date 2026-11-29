@@ -24,6 +24,7 @@ import {
 } from "./helpers/fixturePaths.js";
 import { waitFor as poll } from "./helpers/waitFor.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -43,6 +44,7 @@ const answer = {
 async function seedTimedOutClarifyRun(root: string) {
   const store = createRunStore({ rootDir: root });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     ...catalogLocators("single"),
     projectRoot: fixtures,
     taskYaml: "id: sample\ngoal: timeout-resume-process\n",
@@ -97,6 +99,7 @@ describe("resume attempt prep (U12)", () => {
 
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "two-secrets",
       pipelinePath: pipelineFile,
       projectRoot: root,
@@ -292,6 +295,7 @@ describe("resume attempt prep (U12)", () => {
     });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -352,6 +356,7 @@ describe("resume attempt prep (U12)", () => {
       async () => {
         const store = createRunStore({ rootDir: root });
         const run = await store.createRun({
+          owner: LOCAL_OWNER,
           pipelineId: "secret-gate",
           pipelinePath: pipelineFile,
           projectRoot: root,

@@ -21,6 +21,7 @@ import { bootstrapStageflowHost } from "../src/server/bootstrap.js";
 import {
   resetGlobalStageflowHomeForTests,
 } from "../src/project/globalHome.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const temps: string[] = [];
 const savedEnv: Record<string, string | undefined> = {};
@@ -291,6 +292,7 @@ describe("listRuns never walks disk per row (KTD16)", () => {
     const root = await tempDir("sf-disk-list-");
     const store = createRunStore({ rootDir: root, openerMode: "migrate" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });

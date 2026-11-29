@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -131,6 +132,7 @@ function listFiles(dir: string): string[] {
 }
 
 const inlineRun = {
+  owner: LOCAL_OWNER,
   task: { id: "t", goal: "g" },
   pipeline: {
     id: "p",
@@ -385,7 +387,7 @@ describe("update apply", () => {
         const refused = await manager.startRun(inlineRun);
         expect(refused.ok).toBe(false);
         if (!refused.ok) expect(refused.code).toBe("host_updating");
-        const fired = await fireTrigger("anything", store, manager);
+        const fired = await fireTrigger("anything", store, manager, { owner: LOCAL_OWNER });
         expect(fired.ok).toBe(false);
         if (!fired.ok) expect(fired.code).toBe("host_updating");
         await expect(new AgentChatController({} as never).send({} as never)).rejects.toMatchObject({

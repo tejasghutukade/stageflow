@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const renameSyncControl = vi.hoisted(() => ({ fail: false, lostRace: false }));
 
@@ -120,6 +121,7 @@ describe("store root and one-shot migrate", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-store-neither-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -263,6 +265,7 @@ describe("global store flatten", () => {
     const nestedStore = new SqliteRunStore(nested);
     await nestedStore.ready();
     await nestedStore.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -322,6 +325,7 @@ describe("global store flatten", () => {
       const flatStore = new SqliteRunStore(home);
       await flatStore.ready();
       await flatStore.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "flat",
         taskYaml: "id: flat\ngoal: g\n",
         taskId: "flat",
@@ -331,6 +335,7 @@ describe("global store flatten", () => {
       const nestedStore = new SqliteRunStore(nested);
       await nestedStore.ready();
       await nestedStore.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "nested",
         taskYaml: "id: nested\ngoal: g\n",
         taskId: "nested",

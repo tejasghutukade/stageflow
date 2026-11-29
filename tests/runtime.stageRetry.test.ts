@@ -48,6 +48,7 @@ import {
 } from "../src/tools/askOperator.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import type { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -132,6 +133,7 @@ async function seedLinearReconcilableRun(
     "utf8",
   );
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     ...catalogLocators("linear-explicit"),
     taskYaml,
     taskId: "sample",
@@ -200,6 +202,7 @@ async function seedParallelReconcilableRun(
     "utf8",
   );
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     ...catalogLocators("parallel-retry-fanout"),
     taskYaml,
     taskId: "sample",
@@ -463,6 +466,7 @@ describe("RunRetryCoordinator.retryStage", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("linear-explicit"),
       taskYaml,
       taskId: "sample",
@@ -518,6 +522,7 @@ describe("runtime stage retry", () => {
 
     const startManager = new RunManager({ agent, store, cwd: fixtures });
     const started = await startManager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -579,6 +584,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -633,6 +639,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -679,6 +686,7 @@ describe("runtime stage retry", () => {
     const manager = new RunManager({ agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -721,6 +729,7 @@ describe("runtime stage retry", () => {
     const manager = new RunManager({ agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -783,6 +792,7 @@ describe("runtime stage retry", () => {
     const manager = new RunManager({ agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -840,6 +850,7 @@ describe("runtime stage retry", () => {
 
       const manager = new RunManager({ agent, store, cwd: fixtures });
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: pipelinePath("parallel-retry-fanout"),
       });
@@ -906,6 +917,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -973,6 +985,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -1041,6 +1054,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1112,6 +1126,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -1169,6 +1184,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1242,6 +1258,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1300,6 +1317,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1387,6 +1405,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1467,6 +1486,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1566,6 +1586,7 @@ describe("runtime stage retry", () => {
     });
 
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: SAMPLE_TASK,
@@ -1623,6 +1644,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -1717,6 +1739,7 @@ describe("runtime stage retry", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("parallel-retry-fanout"),
       taskYaml,
       taskId: "sample",
@@ -1816,6 +1839,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("linear-explicit"),
     });
@@ -1923,6 +1947,7 @@ describe("runtime stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("parallel-retry-fanout"),
     });
@@ -1977,6 +2002,7 @@ describe("runtime stage retry", () => {
       "utf8",
     );
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("single"),
       taskYaml,
       taskId: "sample",

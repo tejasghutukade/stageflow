@@ -13,6 +13,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 let root: string;
 let socketRoot: string;
@@ -97,6 +98,7 @@ function setup(options: { summaries: string[]; switched: boolean | undefined }) 
   };
   const startRun = (stages: unknown[]) =>
     startPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       taskYaml: "id: t\ngoal: g\n",

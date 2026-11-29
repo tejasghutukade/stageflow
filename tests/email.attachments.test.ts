@@ -20,6 +20,7 @@ import { openStageAttempt } from "../src/runtime/stageAttemptBootstrap.js";
 import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent/port.js";
 import { createDownloadEmailAttachmentTool } from "../src/tools/readEmail.js";
 import { mailServer } from "./fixtures/mailServers.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const roots: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
@@ -245,7 +246,7 @@ describe("attachment worker IPC", () => {
       await writeFile(path.join(root, "stages", "notify.yaml"), `id: notify\nmodel: model\nsystem_prompt: notify\nemail:\n  - accountId: ${account.accountId}\n    operations: [send, downloadAttachment]\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
       const loaded = await loadPipeline("pipelines/notify.pipeline.yaml", { cwd: root });
       const store = createRunStore({ rootDir: root });
-      const run = await store.createRun({ pipelineId: "notify", taskYaml: "id: report\ngoal: Share report\n" });
+      const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "notify", taskYaml: "id: report\ngoal: Share report\n" });
       const artifact = "stages/notify/attempts/1/artifacts/report.bin";
       await mkdir(path.dirname(path.join(run.workspaceDir, artifact)), { recursive: true });
       await writeFile(path.join(run.workspaceDir, artifact), bytes);

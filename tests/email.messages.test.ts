@@ -14,6 +14,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent/port.js";
 import { mailServer } from "./fixtures/mailServers.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -227,7 +228,7 @@ it("reads through in-process stage execution and rejects bad account declaration
   await writeFile(path.join(root, "stages", "read.yaml"), `id: read\nmodel: test\nsystem_prompt: Read\nemail:\n  - accountId: ${account.accountId}\n    operations: [search, getMessage]\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
   const loaded = await loadPipeline("pipelines/read.pipeline.yaml", { cwd: root });
   const store = createRunStore({ rootDir: root });
-  const run = await store.createRun({ pipelineId: "read", taskYaml: "id: read\ngoal: Read\n" });
+  const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "read", taskYaml: "id: read\ngoal: Read\n" });
   let openedCount = 0;
   const agent = { openStage(input: StageRunInput) {
     openedCount++;

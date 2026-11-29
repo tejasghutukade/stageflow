@@ -25,6 +25,7 @@ import type { ResolvedPipelineDag, ResolvedPipelineStageNode } from "../src/type
 import { okEnvelope } from "./helpers/envelopes.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -153,6 +154,7 @@ async function prepareInprocessPipeline(
   const task = loadTaskFromYaml(taskYaml, taskPath);
   const loaded = await loadPipeline(pipelinePath(pipelineId), { cwd: fixtures });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml,
     taskId: task.id,
@@ -432,6 +434,7 @@ describe("generic fan-in scheduler", () => {
       maxActiveStagesPerRun: 4,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("diamond-fan-in"),
     });

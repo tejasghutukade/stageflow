@@ -20,6 +20,7 @@ import {
   CHECKPOINT_RESERVE_MS,
 } from "../src/server/shutdown.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const mockWorker = fileURLToPath(
   new URL("./fixtures/mockStageWorker.mjs", import.meta.url),
@@ -82,6 +83,7 @@ describe("ShutdownController", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-idle-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -135,6 +137,7 @@ describe("ShutdownController", () => {
     });
     manager.stopAcceptingWork();
     const start = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: { id: "t", goal: "g" },
       pipeline: { id: "p", stages: [{ id: "s", prompt: "hi" }] },
     });
@@ -143,7 +146,7 @@ describe("ShutdownController", () => {
       expect(start.status).toBe(503);
       expect(start.code).toBe("shutting_down");
     }
-    const rerun = await manager.rerun("missing");
+    const rerun = await manager.rerun("missing", { owner: LOCAL_OWNER });
     expect(rerun.ok).toBe(false);
     if (!rerun.ok) {
       expect(rerun.status).toBe(503);
@@ -321,6 +324,7 @@ describe.skipIf(process.platform === "win32")(
       const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-force-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
@@ -393,6 +397,7 @@ describe.skipIf(process.platform === "win32")(
       const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-coop-"));
       const store = createRunStore({ rootDir: root, kind: "sqlite" });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",

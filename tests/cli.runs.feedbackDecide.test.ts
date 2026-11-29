@@ -11,6 +11,7 @@ import { RunManager } from "../src/runtime/runManager.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { alreadyUp, startTestService } from "./helpers/testInProcessService.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -125,6 +126,7 @@ describe("runRunsCommand feedback-decide", () => {
       cwd: fixtures,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("feedback-loop-wait-human"),
     });
@@ -198,6 +200,7 @@ describe("runRunsCommand feedback-decide", () => {
       cwd: fixtures,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("feedback-loop-wait-human"),
     });
@@ -272,6 +275,7 @@ describe("runRunsCommand feedback-decide", () => {
       cwd: fixtures,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("feedback-loop-wait-human"),
     });

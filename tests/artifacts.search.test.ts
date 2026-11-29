@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -35,6 +36,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import Database from "better-sqlite3";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 const previousHome = process.env.STAGEFLOW_HOME;
@@ -136,7 +138,7 @@ function put(
 describe("artifact search", () => {
   it("applies migration 027 on a fresh store and backfills an existing store", async () => {
     const fresh = await openStore();
-    expect(fresh.db.pragma("user_version", { simple: true })).toBe(32);
+    expect(fresh.db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(fresh.db.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifact_fts'`).get()).toBeTruthy();
     expect(
       (fresh.db.prepare(`SELECT value FROM artifact_search_meta WHERE key = 'fts'`).get() as { value: string }).value,
@@ -164,7 +166,7 @@ describe("artifact search", () => {
     const migrated = createRunStore({ rootDir: home });
     cleanups.push(() => migrated.close());
     const migratedDb = sqliteConnectionFromStore(migrated)!;
-    expect(migratedDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(migratedDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(titles(migratedDb, "backfill")).toEqual(["backfilltitle"]);
   });
 
@@ -176,7 +178,7 @@ describe("artifact search", () => {
     const store = createRunStore({ rootDir: home });
     cleanups.push(() => store.close());
     const db = sqliteConnectionFromStore(store)!;
-    expect(db.pragma("user_version", { simple: true })).toBe(32);
+    expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(db.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifact_fts'`).get()).toBeUndefined();
     expect(
       (db.prepare(`SELECT value FROM artifact_search_meta WHERE key = 'fts'`).get() as { value: string }).value,
@@ -190,6 +192,7 @@ describe("artifact search", () => {
     const { store, db, project } = await openStore();
     const stageId = "summarize";
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
@@ -308,6 +311,7 @@ describe("artifact search", () => {
 
     const stageId = "summarize";
     const created = await opened.store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: opened.project,

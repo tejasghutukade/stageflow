@@ -10,6 +10,7 @@ import { checkTaskEntryInput } from "../src/runtime/taskInput.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import { PipelineValidationError } from "../src/runtime/pipelineValidationError.js";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 async function writeRoot(files: Record<string, string>): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "sf-checkout-context-"));
@@ -202,6 +203,7 @@ describe("checkout_context catalog", () => {
     let caught: PipelineValidationError | undefined;
     try {
       await startPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskYaml: "id: t\ngoal: g\n",

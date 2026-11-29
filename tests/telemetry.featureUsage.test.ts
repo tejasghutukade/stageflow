@@ -30,6 +30,7 @@ import { createFakeTelemetrySink, type FakeTelemetrySink } from "../src/telemetr
 import { noteFeatureUsed, resetFeatureUsageForTests } from "../src/telemetry/featureUsage.js";
 import { TELEMETRY_FEATURES } from "../src/telemetry/registry.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const SECRET = "feature-usage-secret-value";
 
@@ -180,7 +181,7 @@ describe("feature usage call sites", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-feature-hitl-"));
     dirs.push(root);
     const store = createRunStore({ rootDir: root });
-    const run = await store.createRun({ pipelineId: "single", taskYaml: "id: t\ngoal: g\n" });
+    const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "single", taskYaml: "id: t\ngoal: g\n" });
     const hitl = new StageHitlController({ store });
     const handle = {
       stageId: "clarify",

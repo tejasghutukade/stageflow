@@ -23,6 +23,7 @@ import { withEnv } from "./helpers/withEnv.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { netPipeline } from "./helpers/fixturePaths.js";
 import { seedDiamondRun } from "./helpers/seedDiamondRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -158,6 +159,7 @@ async function withMcp<S = undefined, R = void>(
 
 async function seedArtifacts(store: RunStore, files: Record<string, string | Buffer>) {
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "docs-only",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",
@@ -1015,6 +1017,7 @@ describe("MCP Tier 1 operator parity", () => {
   it("abandon_stage abandons a started stage, rejects a waiting one (409), and 404s for an unknown run", async () => {
     await withMcp(scriptedFakeAgent([]), async ({ base, store }) => {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -1033,6 +1036,7 @@ describe("MCP Tier 1 operator parity", () => {
       });
 
       const waitingPlant = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -1351,6 +1355,7 @@ describe("MCP Tier 1 operator parity", () => {
       {
         seed: async (store) => {
           const a = await store.createRun({
+            owner: LOCAL_OWNER,
             pipelineId: "docs-only",
             taskYaml: "id: t\ngoal: g\n",
             pipelinePath: path.join(catalogRoot, "pipelines", "docs-only.pipeline.yaml"),
@@ -1358,6 +1363,7 @@ describe("MCP Tier 1 operator parity", () => {
           await store.updateRunStatus(a.runId, "succeeded");
           await new Promise((r) => setTimeout(r, 5));
           const b = await store.createRun({
+            owner: LOCAL_OWNER,
             pipelineId: "single",
             taskYaml: "id: t\ngoal: g\n",
             pipelinePath: path.join(catalogRoot, "pipelines", "single.pipeline.yaml"),
@@ -1574,6 +1580,7 @@ describe("MCP lean run projection fields", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-lean-cost-"));
     const store = createRunStore({ rootDir: root });
     const withCost = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "clone-chain",
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: cloneInstanceDag(),
@@ -1582,6 +1589,7 @@ describe("MCP lean run projection fields", () => {
       cost_usd: 0.0123,
     });
     const unused = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

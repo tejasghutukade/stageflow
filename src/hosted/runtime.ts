@@ -7,6 +7,7 @@ import { loadPipelineValidated } from "../config/validateCatalog.js";
 import { loadTaskFromYaml } from "../config/loadTask.js";
 import { redactString } from "../logging/redact.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import {
   PipelinePreflightError,
@@ -191,6 +192,7 @@ export function createHostedRuntime(dependencies: {
           schedulingHalt: halt,
           operatorCatalog,
           ...(skills !== undefined ? { skills } : {}),
+          owner: LOCAL_OWNER,
         });
         runId = started.runId;
         workspaceDir = started.runDir;

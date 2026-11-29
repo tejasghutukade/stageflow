@@ -5,6 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { loadPipelineOutcome } from "../config/loadPipeline.js";
 import { storeRootFor } from "../runstore/paths.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -483,7 +484,7 @@ export class EmailTriggers {
     }
     let result;
     try {
-      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey });
+      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner: LOCAL_OWNER });
     } catch (error) {
       this.saveOutcome(dispatch, error instanceof PipelineValidationError ? "failed" : "pending",
         error instanceof PipelineValidationError ? "EMAIL_TRIGGER_TARGET_INVALID" : "EMAIL_STORAGE_FAILED"); return;

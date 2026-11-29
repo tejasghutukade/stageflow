@@ -20,6 +20,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../src/runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -103,6 +104,7 @@ async function prepareFeedbackLoopRun() {
     cwd: fixtures,
   });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml,
     taskId: task.id,
@@ -207,6 +209,7 @@ describe("feedback-aware stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("feedback-loop"),
     });
@@ -305,6 +308,7 @@ describe("feedback-aware stage retry", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: pipelinePath("feedback-loop"),
     });

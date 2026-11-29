@@ -10,6 +10,7 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const ABANDON_REASON = "process_interrupted: operator abandoned stage";
 
@@ -104,7 +105,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
       executionMode: "process",
       stageProcessLauncher: launcher,
     });
-    const started = await manager.startRun({ task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
+    const started = await manager.startRun({ owner: LOCAL_OWNER,  task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
     if (!started.ok) throw new Error(JSON.stringify(started));
     const runId = started.runId;
     await waitFor(async () =>
@@ -156,7 +157,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
       executionMode: "process",
       stageProcessLauncher: launcher,
     });
-    const started = await manager.startRun({ task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
+    const started = await manager.startRun({ owner: LOCAL_OWNER,  task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
     if (!started.ok) throw new Error(JSON.stringify(started));
     const runId = started.runId;
     await waitFor(async () =>

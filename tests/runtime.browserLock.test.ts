@@ -17,6 +17,7 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type Behavior = "succeed" | "fail" | "wait" | "hang";
 type Span = { runId: string; stageId: string; start: number; end?: number };
@@ -138,6 +139,7 @@ function setup(locks: ProfileLock, behaviors: Record<string, Behavior> = {}) {
   };
   const startRun = (stages: unknown[], extra: { maxActiveStagesPerRun?: number } = {}) =>
     startPipeline({
+      owner: LOCAL_OWNER,
       ...extra,
       agent: scriptedFakeAgent([]),
       store,
@@ -342,9 +344,9 @@ describe("stale locks at Host start", () => {
   it("sweepBrowserSessions reclaims locks of dead runs and keeps live ones", async () => {
     const locks = createLocalProfileLock();
     const { store, browser } = setup(locks);
-    const live = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(live.runId, "running");
-    const done = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(done.runId, "failed");
     await locks.acquire({ scope: "local", name: "live" }, { runId: live.runId, stageId: "s" });
     await locks.acquire({ scope: "local", name: "done" }, { runId: done.runId, stageId: "s" });
@@ -372,6 +374,7 @@ describe("in-process browser stages", () => {
     const fake = scriptedFakeAgent([{ type: "emit", envelope: { status: "success", summary: "ok", artifacts: [], payload: {} } }]);
     const agent = { ...fake, openStage: (input: Parameters<typeof fake.openStage>[0]) => { seen.set(input.stage.id, input.browserEnv); return fake.openStage(input); } };
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskYaml: "id: t\ngoal: g\n",

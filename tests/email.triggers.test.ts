@@ -16,6 +16,7 @@ import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { startUiServer } from "../src/server/http.js";
 import { mailServer } from "./fixtures/mailServers.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.useRealTimers(); });
@@ -338,7 +339,7 @@ describe("durable email triggers", () => {
   for (const code of ["busy_capacity", "busy_checkout"] as const) it(`retains ${code} as pending and accepts unrelated events`, async () => {
     const s = await setup(code === "busy_capacity" ? 1 : 8); s.hold();
     const checkout = code === "busy_checkout" ? s.cwd : undefined;
-    const started = await s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: { id: "block", goal: "hold", checkout } }); expect(started.ok).toBe(true);
+    const started = await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: { id: "block", goal: "hold", checkout } }); expect(started.ok).toBe(true);
     await s.triggers.create({ ...s.rule, task: { ...s.rule.task, checkout } }); await s.triggers.accept(s.event());
     await s.triggers.recover();
     expect(s.triggers.history()[0]).toMatchObject({ status: "pending", code });
@@ -380,12 +381,12 @@ describe("bounded trigger recovery", () => {
   it("automatically retries a busy host once after capacity is released", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const s = await setup(1); s.hold();
-    await s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: { id: "occupied", goal: "hold" } });
+    await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: { id: "occupied", goal: "hold" } });
     await s.triggers.create(s.rule); await s.triggers.accept(s.event()); await s.triggers.recover();
     expect(s.triggers.history()[0]).toMatchObject({ status: "pending", attempts: 1, retryAt: "2026-01-01T00:00:01.000Z" });
     s.release(); await s.complete();
     // A second busy receipt remains durable until a timer retries it.
-    s.hold(); await s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: { id: "occupied-again", goal: "hold" } });
+    s.hold(); await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: { id: "occupied-again", goal: "hold" } });
     await s.triggers.accept(s.event("timer")); s.clock("2026-01-01T00:02:00Z"); await s.triggers.recover();
     expect(s.triggers.history()[1].status).toBe("pending");
     s.release(); await expect.poll(() => s.manager.getActiveCount()).toBe(0);
@@ -583,7 +584,7 @@ describe("trigger retry limits and shutdown", () => {
   it("automatically retries a released checkout lease without duplicate runs", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const s = await setup(); s.hold();
-    await s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: { id: "checkout-holder", goal: "hold", checkout: s.cwd } });
+    await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: { id: "checkout-holder", goal: "hold", checkout: s.cwd } });
     await s.triggers.create({ ...s.rule, task: { ...s.rule.task, checkout: s.cwd } });
     await s.triggers.accept(s.event()); await s.triggers.recover();
     expect(s.triggers.history()[0]).toMatchObject({ status: "pending", code: "busy_checkout" });
@@ -638,7 +639,7 @@ describe("run dispatch uniqueness", () => {
   it("keeps ordinary workspace creation failures out of run state", async () => {
     const s = await setup();
     await writeFile(path.join(s.cwd, ".stageflow", "runs"), "injected workspace fault");
-    await expect(s.store.createRun({ pipelineId: "focused", taskYaml: "id: x\ngoal: x" })).rejects.toThrow();
+    await expect(s.store.createRun({ owner: LOCAL_OWNER,  pipelineId: "focused", taskYaml: "id: x\ngoal: x" })).rejects.toThrow();
     expect(await s.store.listRuns()).toEqual([]);
   });
 
@@ -657,22 +658,22 @@ describe("run dispatch uniqueness", () => {
 
   it("executes a concurrent duplicate start only once and releases its extra reservation", async () => {
     const s = await setup(); s.hold();
-    const results = await Promise.all([s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: s.rule.task, dispatchKey: "race" }), s.manager.startRun({ pipeline: "pipelines/focused.pipeline.yaml", task: s.rule.task, dispatchKey: "race" })]);
+    const results = await Promise.all([s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: s.rule.task, dispatchKey: "race" }), s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "pipelines/focused.pipeline.yaml", task: s.rule.task, dispatchKey: "race" })]);
     expect(results.every(result => result.ok)).toBe(true);
     expect(new Set(results.map(result => result.ok && result.runId)).size).toBe(1); expect(s.manager.getActiveCount()).toBe(1);
     s.release(); await s.complete(); expect(s.executions()).toBe(1); expect(s.manager.getActiveCount()).toBe(0);
   });
   it("uses a unique database claim under concurrent creation and different store connections", async () => {
     const s = await setup(); const other = new SqliteRunStore(path.join(s.cwd, ".stageflow"));
-    const input = { pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "same-key" };
+    const input = { owner: LOCAL_OWNER, pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "same-key" };
     const results = await Promise.all([s.store.createRun(input), other.createRun(input), s.store.createRun(input)]);
     expect(new Set(results.map(result => result.runId)).size).toBe(1); expect(results.filter(result => result.created)).toHaveLength(1);
     expect(await s.store.listRuns()).toHaveLength(1);
   });
   it("claims queued dispatches once before execution and reuses their run", async () => {
     const s = await setup(1, undefined, 8); s.hold();
-    await s.manager.startRun({ pipeline: s.rule.pipeline, task: s.rule.task });
-    const input = { pipeline: s.rule.pipeline, task: s.rule.task, dispatchKey: "queued-email" };
+    await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: s.rule.pipeline, task: s.rule.task });
+    const input = { owner: LOCAL_OWNER, pipeline: s.rule.pipeline, task: s.rule.task, dispatchKey: "queued-email" };
     const first = await s.manager.startRun(input);
     const second = await s.manager.startRun(input);
     expect(first).toMatchObject({ ok: true, queued: true });
@@ -686,14 +687,14 @@ describe("run dispatch uniqueness", () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "sf-old-dispatch-")); cleanup.push(() => rm(cwd, { recursive: true, force: true }));
     const db = new Database(path.join(cwd, "state.db"));
     db.exec("CREATE TABLE runs (run_id TEXT PRIMARY KEY, pipeline_id TEXT NOT NULL, task_id TEXT, task_yaml TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"); db.close();
-    const store = new SqliteRunStore(cwd); const run = await store.createRun({ pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "migration-key" });
+    const store = new SqliteRunStore(cwd); const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "migration-key" });
     expect((await store.findRunByDispatchKey("migration-key"))?.runId).toBe(run.runId);
   });
 
   it("recovers a failed run even when capacity and target validation would prevent a new run", async () => {
-    const s = await setup(); const existing = await s.store.createRun({ pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "existing" });
+    const s = await setup(); const existing = await s.store.createRun({ owner: LOCAL_OWNER,  pipelineId: "focused", taskYaml: "id: x\ngoal: x", dispatchKey: "existing" });
     await s.store.updateRunStatus(existing.runId, "failed");
-    const result = await s.manager.startRun({ pipeline: "missing", taskYaml: "invalid", dispatchKey: "existing" });
+    const result = await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "missing", taskYaml: "invalid", dispatchKey: "existing" });
     expect(result.ok).toBe(true); if (!result.ok) return;
     expect(result.runId).toBe(existing.runId); expect((await result.done).ok).toBe(false); expect(s.executions()).toBe(0);
   });

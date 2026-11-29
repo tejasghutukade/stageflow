@@ -28,6 +28,7 @@ import {
   scheduleExitWithDrain,
   STAGE_WORKER_EXIT,
 } from "../src/runtime/stageWorkerProtocol.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 async function writeSkill(dir: string, name: string, body: string): Promise<string> {
   const skillDir = path.join(dir, name);
@@ -248,6 +249,7 @@ describe("stage worker feedback session modes", () => {
       ]);
       const store = createRunStore({ rootDir: globalStageflowHome() });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "solo",
         pipelinePath: pipelineFile,
         taskYaml: "id: t\ngoal: g\n",
@@ -359,6 +361,7 @@ describe("stage worker reload — inline pipeline run", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-worker-inline-"));
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "standalone-check",
       // No pipelinePath — this is what an inline pipeline run looks like.
       inlinePipeline: {
@@ -402,6 +405,7 @@ describe("stage worker reload — inline pipeline run", () => {
     try {
       const store = createRunStore({ rootDir: globalStageflowHome() });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "standalone-check",
         inlinePipeline: {
           id: "standalone-check",
@@ -491,6 +495,7 @@ describe("stage worker reload — inline pipeline run", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-worker-inline-broken-"));
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "broken",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -514,6 +519,7 @@ describe("runStage workerMode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-worker-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -553,6 +559,7 @@ describe("runStage workerMode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-worker-resume-wait-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -638,6 +645,7 @@ describe("operator catalog roots", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-op-run-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -683,6 +691,7 @@ describe("operator catalog roots", () => {
       const pipelineFile = await writeNamedSkillPipeline(root, skillName);
       const store = createRunStore({ rootDir: root });
       const run = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "named-skill",
         pipelinePath: pipelineFile,
         taskYaml: "id: t\ngoal: g\n",
@@ -746,6 +755,7 @@ describe("operator catalog roots", () => {
     const pipelineFile = await writeNamedSkillPipeline(root, "missing-skill");
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "named-skill",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -799,6 +809,7 @@ describe("stage worker prior StageEnvelope", () => {
     ]);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "needs-parent",
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -859,6 +870,7 @@ describe("clone instance definition lookup", () => {
     });
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -884,6 +896,7 @@ describe("clone instance definition lookup", () => {
     const loaded = await loadPipeline(pipelineFile);
     const store = createRunStore({ rootDir: globalStageflowHome() });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -915,6 +928,7 @@ describe("clone instance definition lookup", () => {
     });
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       pipelinePath: pipelineFile,
       taskYaml: "id: t\ngoal: g\n",
@@ -974,6 +988,7 @@ describe("clone instance definition lookup", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-runstage-inst-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

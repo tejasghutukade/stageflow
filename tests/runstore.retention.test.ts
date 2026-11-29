@@ -28,6 +28,7 @@ import {
 } from "../src/runstore/retention.js";
 import { runRetentionSweep } from "../src/runtime/runRetentionSweep.js";
 import { worktreePathForRun } from "../src/runtime/repositoryMaterialize.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const gitAvailable = (() => {
   try {
@@ -325,6 +326,7 @@ describe("runRetentionSweep (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -423,6 +425,7 @@ describe("runRetentionSweep (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -454,6 +457,7 @@ describe("runRetentionSweep (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -486,6 +490,7 @@ describe("runRetentionSweep (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -526,6 +531,7 @@ describe("runRetentionSweep (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -537,6 +543,7 @@ describe("runRetentionSweep (U6)", () => {
     );
     const tree = await seedAttemptTree(store.getWorkspaceDir(run.runId));
     const failedRun = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: bad\ngoal: g\n",
     });
@@ -571,6 +578,7 @@ describe("runRetentionSweep (U6)", () => {
     };
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -598,6 +606,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
     const bareTtlMs = 7 * DAY_MS;
 
     const live = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: live\ngoal: g\n",
     });
@@ -645,6 +654,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -689,6 +699,7 @@ describe("runRetentionSweep guards (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const slimTarget = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -701,6 +712,7 @@ describe("runRetentionSweep guards (U6)", () => {
     await seedAttemptTree(store.getWorkspaceDir(slimTarget.runId));
 
     const purgeTarget = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t2\ngoal: g\n",
     });
@@ -727,6 +739,7 @@ describe("runRetentionSweep guards (U6)", () => {
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

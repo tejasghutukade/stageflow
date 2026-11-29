@@ -9,12 +9,14 @@ import {
   readRunArtifact,
   readRunArtifactBytes,
 } from "../src/runread/readArtifact.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("readRunArtifact deny-list", () => {
   it("denies .pi-agent/auth.json under attempts", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-deny-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -44,6 +46,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-deny-auth-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -63,6 +66,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-ok-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -89,6 +93,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-png-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -117,6 +122,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-deny-png-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -144,6 +150,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-invalid-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
@@ -166,6 +173,7 @@ describe("readRunArtifact deny-list", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-art-symlink-"));
     const store = createRunStore({ rootDir: root });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",

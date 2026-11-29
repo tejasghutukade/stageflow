@@ -26,6 +26,7 @@ import { okEnvelope } from "./helpers/envelopes.js";
 import { SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { waitFor } from "./helpers/waitFor.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -130,6 +131,7 @@ describe("timeout resume", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -223,6 +225,7 @@ describe("timeout resume", () => {
       const agent = countingAgent(behaviors);
       const manager = new RunManager({ agent, store, cwd: fixtures });
       const started = await manager.startRun({
+        owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
         pipeline: SINGLE_PIPELINE,
       });
@@ -278,6 +281,7 @@ describe("timeout resume", () => {
     ]);
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: SINGLE_PIPELINE,
     });
@@ -342,6 +346,7 @@ describe("boot auto-resume cap", () => {
         ]);
         const manager = new RunManager({ agent, store, cwd: fixtures });
         const started = await manager.startRun({
+          owner: LOCAL_OWNER,
           task: SAMPLE_TASK,
           pipeline: SINGLE_PIPELINE,
         });
@@ -426,6 +431,7 @@ describe("boot auto-resume cap", () => {
         const agent = countingAgent([{ type: "never_emit" }]);
         const manager = new RunManager({ agent, store, cwd: fixtures });
         const started = await manager.startRun({
+          owner: LOCAL_OWNER,
           task: SAMPLE_TASK,
           pipeline: SINGLE_PIPELINE,
         });
@@ -476,6 +482,7 @@ describe("boot auto-resume cap", () => {
         ]);
         const manager = new RunManager({ agent, store, cwd: fixtures });
         const started = await manager.startRun({
+          owner: LOCAL_OWNER,
           task: SAMPLE_TASK,
           pipeline: SINGLE_PIPELINE,
         });

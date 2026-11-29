@@ -14,6 +14,7 @@ import { waitKey } from "../src/runtime/stageHitl.js";
 import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, catalogLocators, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -137,6 +138,7 @@ async function startMultiWaitRun(
 ) {
   const manager = new RunManager({ agent, store, cwd: fixtures });
   const started = await manager.startRun({
+    owner: LOCAL_OWNER,
     pipeline: pipelinePath("parallel-hitl-multi-wait"),
     task: SAMPLE_TASK,
   });
@@ -269,6 +271,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     const store = createRunStore({ rootDir: root });
     const taskYaml = "id: sample\ngoal: multi-wait\n";
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("parallel-hitl-multi-wait"),
       taskYaml,
       taskId: "sample",

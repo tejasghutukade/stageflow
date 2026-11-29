@@ -1,5 +1,6 @@
 import { catalogContextFromStageflow } from "../config/resolveCatalogContext.js";
 import { getCatalogScanPaths } from "../config/browseCatalog.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
 import { hostWorkRefusal } from "./hostWorkGate.js";
@@ -25,7 +26,7 @@ export async function fireTrigger(
   triggerId: string,
   store: RunStore,
   runManager: RunManager,
-  options: { cwd?: string; project_root?: string; task?: TaskFile } = {},
+  options: { cwd?: string; project_root?: string; task?: TaskFile; owner: OwnerScope },
 ): Promise<StartRunResult> {
   const blocked = hostWorkRefusal();
   if (blocked) return blocked;
@@ -111,6 +112,7 @@ export async function fireTrigger(
     pipeline: pipelinePath,
     task: taskInput,
     projectRoot: match.rootPath,
+    owner: options.owner,
   });
 
   if (started.ok) {

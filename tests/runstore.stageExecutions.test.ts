@@ -16,6 +16,7 @@ import {
   attemptWorkspaceDir,
 } from "../src/runstore/workspaceLayout.js";
 import { plantDiskEraRun } from "./helpers/plantDiskEraRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const kinds = ["sqlite"] as const;
 
@@ -52,6 +53,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-seq-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -78,6 +80,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-ae1-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -96,6 +99,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-ae2-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -114,6 +118,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-count-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -130,6 +135,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-miss-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -143,6 +149,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-env-att-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -165,6 +172,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-env-miss-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -180,6 +188,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-env-null-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -207,6 +216,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-events-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -226,6 +236,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-verification-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\\ngoal: g\\n",
     });
@@ -294,6 +305,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-verification-missing-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\\ngoal: g\\n",
     });
@@ -311,6 +323,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-ws-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -342,6 +355,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const store = createRunStore({ rootDir: root, kind });
     const frozen = linearCompatDagSnapshot(["detect", "author-diagrams", "collect"]);
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: frozen,
@@ -356,6 +370,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-ae4-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -373,6 +388,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-legacy-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
@@ -399,6 +415,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-cost-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -436,6 +453,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-cost-sum-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -466,6 +484,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-usage-sum-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -517,6 +536,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-exec-cost-none-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -535,6 +555,7 @@ describe("stage executions (sqlite import)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-exec-write-req-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -552,6 +573,7 @@ describe("stage executions (sqlite import)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-exec-write-sqlite-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -576,6 +598,7 @@ describe("stage executions (sqlite import)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-exec-stale-env-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -662,6 +685,7 @@ CREATE TABLE stage_executions (
     expect(cols.some((c) => c.name === "usage_json")).toBe(true);
 
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

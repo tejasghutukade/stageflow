@@ -1,7 +1,9 @@
 // TODO(multi-tenant): this fixed scope is the single local owner. Only ownerScope.ts (`localOwnerScope`) and
 // tests read it; everything else takes a scope as input. A hosted service supplies an OwnerScopeResolver
 // from the authenticated user, never from YAML. See docs/browser-internals.md, "Multi-tenant to-do list".
-export const LOCAL_BROWSER_SCOPE = "local";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+
+export const LOCAL_BROWSER_SCOPE = LOCAL_OWNER.id;
 
 export interface ProfileKey {
   scope: string;

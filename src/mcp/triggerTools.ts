@@ -12,6 +12,7 @@ import { loadCatalogTriggers, type TriggerListItem } from "../config/triggerCata
 import { writeAudit } from "../logging/audit.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { mapStartFailure } from "../server/operatorResults.js";
 import {
@@ -131,6 +132,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         cwd,
         task,
         ...(project_root ? { project_root } : {}),
+        owner: LOCAL_OWNER,
       });
       if (!result.ok) {
         writeAudit(auditLog, {

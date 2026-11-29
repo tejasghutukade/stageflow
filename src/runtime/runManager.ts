@@ -83,6 +83,7 @@ import {
 } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
   defaultStageBrowserSupport,
@@ -1897,6 +1898,7 @@ export class RunManager {
       callerId?: string | null;
       origin?: RunOrigin;
       skills?: SkillsPayload;
+      owner: OwnerScope;
     },
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
@@ -1976,13 +1978,14 @@ export class RunManager {
         skills: input.skills,
         dispatchKey: input.dispatchKey,
         origin: input.origin,
+        owner: input.owner,
       },
     );
   }
 
   async rerun(
     runId: string,
-    options?: { pinned?: boolean; callerId?: string | null; origin?: RunOrigin },
+    options: { owner: OwnerScope; pinned?: boolean; callerId?: string | null; origin?: RunOrigin },
   ): Promise<StartRunResult> {
     const blocked = this.refuseNewWork();
     if (blocked) return blocked;
@@ -2074,8 +2077,9 @@ export class RunManager {
       undefined,
       {
         pinned,
-        callerId: options?.callerId,
-        origin: options?.origin,
+        callerId: options.callerId,
+        origin: options.origin,
+        owner: options.owner,
       },
     );
   }
@@ -3183,17 +3187,20 @@ export class RunManager {
     pipeline: string | InlinePipelineDefinition,
     taskLabel: string,
     cwd: string,
-    checkoutOverride?: string,
-    skipGates?: boolean,
-    ciIdentity?: {
-      gitSha?: string;
-      ciPrUrl?: string;
-      ciJobUrl?: string;
-    },
-    projectRoot?: string,
-    taskPath?: string,
-    submission?: RunSubmission,
-    options?: {
+    checkoutOverride: string | undefined,
+    skipGates: boolean | undefined,
+    ciIdentity:
+      | {
+          gitSha?: string;
+          ciPrUrl?: string;
+          ciJobUrl?: string;
+        }
+      | undefined,
+    projectRoot: string | undefined,
+    taskPath: string | undefined,
+    submission: RunSubmission | undefined,
+    options: {
+      owner: OwnerScope;
       pinned?: { ref: string; resolvedSha: string };
       callerId?: string | null;
       skills?: SkillsPayload;
@@ -3201,11 +3208,12 @@ export class RunManager {
       origin?: RunOrigin;
     },
   ): Promise<StartRunResult> {
-    const pinned = options?.pinned;
-    const callerId = options?.callerId;
-    const skills = options?.skills;
-    const dispatchKey = options?.dispatchKey;
-    const origin = options?.origin;
+    const pinned = options.pinned;
+    const callerId = options.callerId;
+    const skills = options.skills;
+    const dispatchKey = options.dispatchKey;
+    const origin = options.origin;
+    const owner = options.owner;
     const persistence = pipelinePersistenceForStart(pipeline);
     if (!persistence.ok) {
       return {
@@ -3434,6 +3442,7 @@ export class RunManager {
         ...(origin !== undefined ? { origin } : {}),
         runManifest,
         skipGates,
+        owner,
       });
       if (created.created === false) {
         const existing = await this.options.store.readRunMeta(created.runId);
@@ -3524,6 +3533,7 @@ export class RunManager {
         callerId,
         ...(origin !== undefined ? { origin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
+        owner,
       });
       if (started.created === false) this.clearReservation(admitted.provisionalId);
       else this.track(admitted.provisionalId, started.runId, started.done);
@@ -4111,6 +4121,7 @@ export class RunManager {
         skipGates,
         schedulingHalt,
         ...(skills !== undefined ? { skills } : {}),
+        owner: ownerScope(metaAfterMaterialize.ownerScope),
       });
       this.pendingQueuedStarts.delete(runId);
       this.track(reserved.provisionalId, started.runId, started.done);

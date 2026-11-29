@@ -15,6 +15,7 @@ import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent
 import { createSendEmailTool } from "../src/tools/sendEmail.js";
 import { loadStage } from "../src/config/loadStage.js";
 import { mailServer } from "./fixtures/mailServers.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const roots: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
@@ -117,7 +118,7 @@ describe("SMTP outcomes and stage configuration", () => {
     await writeFile(path.join(root, "stages", "notify.yaml"), `id: notify\nmodel: model\nsystem_prompt: notify\nemail:\n  - accountId: ${account.accountId}\n    operations: [send]\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
     const loaded = await loadPipeline("pipelines/notify.pipeline.yaml", { cwd: root });
     const store = createRunStore({ rootDir: root });
-    const run = await store.createRun({ pipelineId: "notify", taskYaml: "id: notification\ngoal: Notify\n" });
+    const run = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "notify", taskYaml: "id: notification\ngoal: Notify\n" });
     let observed: StageRunInput | undefined;
     const agent = { openStage(value: StageRunInput) { observed = value; return createCompletedOnlyStageHandle({ stageId: "notify", run: async () => {
       await value.email!.send(input); return { ok: true, envelope: { status: "success", summary: "sent", artifacts: [] } };

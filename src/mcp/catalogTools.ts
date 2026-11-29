@@ -30,6 +30,7 @@ import {
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
 import { isTerminalProjection, isWaitingProjection, waitRun } from "../runread/waitRun.js";
 import { mapStartFailure, mapStoreLookupError } from "../server/operatorResults.js";
+import { getRequestOwner } from "../owner/context.js";
 import {
   callerIdFromRequestAuth,
   getRequestAuth,
@@ -268,6 +269,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
           ...(flat.pinned !== undefined ? { pinned: flat.pinned } : {}),
           callerId,
           origin: "mcp",
+          owner: getRequestOwner(),
         });
         if (!result.ok) {
           writeAudit(auditLog, {
@@ -364,6 +366,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
             task: taskInput,
             ...(stageProjectRoot !== undefined ? { projectRoot: stageProjectRoot } : {}),
             origin: "mcp",
+            owner: getRequestOwner(),
           });
         } catch (err) {
           if (err instanceof PipelineValidationError) {
@@ -505,6 +508,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
           ...(skills !== undefined ? { skills } : {}),
           callerId,
           origin: "mcp",
+          owner: getRequestOwner(),
         });
       } catch (err) {
         if (err instanceof PipelineValidationError) {

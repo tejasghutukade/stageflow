@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -21,6 +22,7 @@ import { deleteRunEverywhere } from "../src/runtime/runDeletion.js";
 import { runRetentionSweep } from "../src/runtime/runRetentionSweep.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const temps: string[] = [];
 const savedEnv: Record<string, string | undefined> = {};
@@ -96,6 +98,7 @@ async function indexFiles(
   projectRoot: string,
 ): Promise<string> {
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "sales",
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,
@@ -579,7 +582,7 @@ describe("indexed artifacts follow run retention", () => {
     const freshRoot = await temp("sf-art-m24-fresh-");
     const fresh = createRunStore({ rootDir: freshRoot, kind: "sqlite" });
     const freshDb = sqliteConnectionFromStore(fresh)!;
-    expect(freshDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(freshDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const freshCols = freshDb.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>;
     expect(freshCols.map((col) => col.name)).toEqual(expect.arrayContaining(["status", "expired_at", "expired_reason"]));
     expect(
@@ -606,7 +609,7 @@ describe("indexed artifacts follow run retention", () => {
 
     const migrated = createRunStore({ rootDir: existingRoot, kind: "sqlite" });
     const migratedDb = sqliteConnectionFromStore(migrated)!;
-    expect(migratedDb.pragma("user_version", { simple: true })).toBe(32);
+    expect(migratedDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const row = migratedDb
       .prepare(`SELECT status, expired_at, expired_reason, source_run_id FROM artifacts`)
       .get() as { status: string; expired_at: string | null; expired_reason: string | null; source_run_id: string };

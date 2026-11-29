@@ -14,6 +14,7 @@ import {
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -84,6 +85,7 @@ describe("fork skip store persistence", () => {
       clarify.fork = { select: "subset", allow_none: true };
     }
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,

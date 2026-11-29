@@ -12,6 +12,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 /** Every RunStore method name — compile-fail if port adds a method we omit. */
 const RUN_STORE_METHODS = [
@@ -88,6 +89,7 @@ describe("RunChangeBus", () => {
       bus,
     );
     const { runId } = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -108,6 +110,7 @@ describe("RunChangeBus", () => {
       bus,
     );
     const { runId } = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -158,6 +161,7 @@ describe("RunChangeBus", () => {
     expect(rewrapped).toBe(wrapped);
 
     const { runId } = await rewrapped.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });

@@ -10,6 +10,7 @@ import {
 import { createRunStore } from "../src/runstore/createStore.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("export --all", () => {
   it("emits header + projectRun lines including non-terminal with pipeline_source", async () => {
@@ -17,6 +18,7 @@ describe("export --all", () => {
       const home = globalStageflowHome();
       const store = createRunStore({ rootDir: home, openerMode: "migrate" });
       const running = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -42,8 +44,8 @@ describe("export --all", () => {
   it("includes eval stage runs and keeps the header filter unchanged", async () => {
     await withIsolatedHome(async () => {
       const store = createRunStore({ rootDir: globalStageflowHome(), openerMode: "migrate" });
-      const plain = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-      const evalRun = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n", origin: "eval" });
+      const plain = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+      const evalRun = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n", origin: "eval" });
       const lines: string[] = [];
       for await (const line of iterateExportNdjson({ store, filter: { pipeline: "p" } })) {
         lines.push(line.trimEnd());
@@ -73,6 +75,7 @@ describe("projectRunForExport", () => {
     };
     const body = JSON.stringify(pipeline);
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "inline-export",
       taskYaml: "id: t\ngoal: g\n",
       pipelineSource: "inline",
@@ -91,6 +94,7 @@ describe("projectRunForExport", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-export-legacy-"));
     const store = createRunStore({ rootDir: root, openerMode: "migrate" });
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });

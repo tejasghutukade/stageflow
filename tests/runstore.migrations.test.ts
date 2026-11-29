@@ -31,6 +31,7 @@ import {
   LEGACY_RUNS_DDL,
   seedLegacyDb,
 } from "./helpers/legacyRunstoreSchema.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type TableInfoRow = {
   name: string;
@@ -191,6 +192,7 @@ describe("sqlite store migrations", () => {
       "git_author_name",
       "git_author_email",
       "config_origins_json",
+      "owner_scope",
       ...LIFECYCLE_COLUMNS,
       ...PIPELINE_BODY_COLUMNS,
     ]) {
@@ -355,6 +357,7 @@ INSERT INTO verification_check_results
     const checkout = await mkdtemp(path.join(tmpdir(), "sf-checkout-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
       checkoutRoot: checkout,
@@ -495,6 +498,7 @@ CREATE TABLE runs (
     new A2aStore(root, connection);
     expect(connection.pragma("foreign_keys", { simple: true })).toBe(1);
     await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

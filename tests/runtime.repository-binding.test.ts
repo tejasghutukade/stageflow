@@ -19,6 +19,7 @@ import {
 import { createRunStore } from "../src/runstore/createStore.js";
 import { gatedAgent, recordingAgent } from "./helpers/admissionAgents.js";
 import { pipelinePath } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -134,6 +135,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "repo-task",
@@ -180,6 +182,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "r1",
@@ -189,6 +192,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       },
     });
     const second = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "r2",
@@ -221,6 +225,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "missing-ref",
@@ -268,6 +273,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "rollback",
@@ -297,6 +303,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     mkdirSync(leasedPath, { recursive: true });
 
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       pipelinePath: pipelinePath("docs-only"),
       projectRoot: fixtures,
@@ -328,6 +335,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     // Under pre-U5 rules, attach would lease checkout_root and this path start would
     // return busy_checkout. Derived repository kind must not lease.
     const pathPeer = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "path-peer", goal: "peer path", checkout: leasedPath },
     });
@@ -353,6 +361,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const first = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: {
         id: "rerun-tip",
@@ -374,7 +383,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     const tipSha = git(source, ["rev-parse", "HEAD"]);
     expect(tipSha).not.toBe(firstSha);
 
-    const tipRerun = await manager.rerun(first.runId);
+    const tipRerun = await manager.rerun(first.runId, { owner: LOCAL_OWNER });
     expect(tipRerun.ok).toBe(true);
     if (!tipRerun.ok) return;
     const tipMeta = await store.readRunMeta(tipRerun.runId);
@@ -383,7 +392,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     await tipRerun.done;
     await waitUntilIdle(manager);
 
-    const pinnedOk = await manager.rerun(first.runId, { pinned: true });
+    const pinnedOk = await manager.rerun(first.runId, { owner: LOCAL_OWNER, pinned: true });
     expect(pinnedOk.ok).toBe(true);
     if (!pinnedOk.ok) return;
     const pinnedMeta = await store.readRunMeta(pinnedOk.runId);
@@ -393,6 +402,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     await waitUntilIdle(manager);
 
     const ghost = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       pipelinePath: pipelinePath("docs-only"),
       projectRoot: fixtures,
@@ -405,7 +415,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       checkoutRoot: worktreePathForRun("ghost"),
     });
 
-    const pinnedMiss = await manager.rerun(ghost.runId, { pinned: true });
+    const pinnedMiss = await manager.rerun(ghost.runId, { owner: LOCAL_OWNER, pinned: true });
     expect(pinnedMiss.ok).toBe(false);
     if (!pinnedMiss.ok) {
       expect(pinnedMiss.code).toBe("pinned_sha_unavailable");
@@ -431,6 +441,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("docs-only"),
       task: { id: "path-git", goal: "path", checkout },
     });

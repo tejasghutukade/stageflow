@@ -10,6 +10,7 @@ import type { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.j
 import type { PipelineRunResult } from "../src/runtime/pipelineRunner.js";
 import type { StartRunResult } from "../src/runtime/runManager.js";
 import { SINGLE_PIPELINE, SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -65,6 +66,7 @@ describe("cli run waiting outcome", () => {
       stageProcessLauncher: { launch } as unknown as StageProcessLauncher,
     });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
       pipeline: singlePipeline,
     });

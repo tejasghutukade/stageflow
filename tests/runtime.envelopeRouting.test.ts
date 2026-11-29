@@ -32,6 +32,7 @@ import {
   DEFAULT_MAX_ACTIVE_STAGES_PER_RUN,
   readMaxActiveStagesPerRun,
 } from "../src/runtime/stageConcurrency.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -183,6 +184,7 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-env-route-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("linear-explicit"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -214,6 +216,7 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
     const root = await mkdtemp(path.join(tmpdir(), `sf-env-prior-${kind}-`));
     const store = createRunStore({ rootDir: root, kind });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("linear-explicit"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -310,6 +313,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-env-diamond-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("diamond-fan-in"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -349,6 +353,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-env-diamond-rev-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("diamond-fan-in-reversed"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -413,6 +418,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-env-omit-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("diamond-fan-in"),
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -474,6 +480,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       projectRoot: root,
     });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: loaded.pipeline.id,
       taskYaml,
       taskId: task.id,

@@ -10,6 +10,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { startUiServer } from "../src/server/http.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = FIXTURES_ROOT;
 const temps: string[] = [];
@@ -92,6 +93,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -129,6 +131,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
       expect(again.payload).toEqual({ ok: true, runId: planted.runId });
 
       const succeeded = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -151,6 +154,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -185,6 +189,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -274,6 +279,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -303,6 +309,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const terminal = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -318,6 +325,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
       await expect(store.readRun(terminal.runId)).rejects.toThrow(/Run not found/);
 
       const active = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -356,6 +364,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
     const { store, server, base } = await withServer(root);
     try {
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
@@ -396,6 +405,7 @@ describe("MCP/REST/CLI gc_runs lifecycle", () => {
       const connection = (store as { connection: import("better-sqlite3").Database })
         .connection;
       const planted = await store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });

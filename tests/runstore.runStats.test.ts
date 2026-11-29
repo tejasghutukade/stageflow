@@ -6,6 +6,7 @@ import { recordMcpTools } from "../src/toolkit/record.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { RunStatus, RunStore } from "../src/runstore/port.js";
 import { RUN_STATS_DAY_CAP, RUN_STATS_WEEK_CAP, collectRunStats } from "../src/runstore/runStats.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -31,6 +32,7 @@ async function seed(
   if (!db) throw new Error("no sqlite connection");
   for (const row of rows) {
     const created = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: row.pipeline,
       taskYaml: "id: t\ngoal: g\n",
       status: row.status,

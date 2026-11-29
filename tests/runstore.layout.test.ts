@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { attemptAgentDir } from "../src/runstore/workspaceLayout.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("runstore layout", () => {
   it("creating a run yields workspace and persisted meta/task", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-run-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t1\ngoal: demo\n",
     });
@@ -25,6 +27,7 @@ describe("runstore layout", () => {
     const checkout = await mkdtemp(path.join(tmpdir(), "sf-checkout-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t1\ngoal: demo\n",
       checkoutRoot: checkout,
@@ -38,6 +41,7 @@ describe("runstore layout", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-run-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t1\ngoal: demo\n",
     });

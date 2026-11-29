@@ -7,12 +7,14 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { createVerifiedStageExecution } from "../src/runtime/verifiedStageExecution.js";
 import { COMPLETION_VERIFICATION_FAILURE_PREFIX } from "../src/types/completion.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 describe("verified stage execution", () => {
   it("accepts a candidate only after persisting its completion evidence", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-verified-execution-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -73,6 +75,7 @@ describe("verified stage execution", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-verified-execution-failed-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -152,6 +155,7 @@ describe("verified stage execution", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-verify-after-cmd-run-"));
     const store = createRunStore({ rootDir: storeRoot });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -218,6 +222,7 @@ describe("verified stage execution", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-verify-artifact-run-"));
     const store = createRunStore({ rootDir: storeRoot });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
     });

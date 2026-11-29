@@ -34,6 +34,7 @@ import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { startTestService } from "./helpers/testInProcessService.js";
 import { waitFor } from "./helpers/waitFor.js";
 import { netPipeline, netTask } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const MODEL = "anthropic/claude-sonnet-4-5";
 const STAGE_IO = {
@@ -657,7 +658,7 @@ describe("MCP consolidation agent-level scenarios", () => {
 
   it("dry-runs GC then executes it via delete_runs", async () => {
     await withRunHost(scriptedFakeAgent([]), async ({ base, store, root }) => {
-      const planted = await store.createRun({ pipelineId: "docs-only", taskYaml: "id: t\ngoal: g\n" });
+      const planted = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "docs-only", taskYaml: "id: t\ngoal: g\n" });
       await store.updateRunStatus(planted.runId, "succeeded");
       const connection = (store as { connection: import("better-sqlite3").Database }).connection;
       connection

@@ -12,6 +12,7 @@ import { startUiServer } from "../src/server/http.js";
 import { closeServer } from "./helpers/closeServer.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { waitFor } from "./helpers/waitFor.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 async function writeManualRecoveryCatalog(root: string): Promise<string> {
   await writeFile(
@@ -100,6 +101,7 @@ function failFirstAttempt(
   pipeline: string,
 ) {
   return runPipeline({
+    owner: LOCAL_OWNER,
     agent: scriptedFakeAgent([
       { type: "emit", envelope: { status: "success", summary: "candidate", artifacts: [] } },
     ]),

@@ -10,6 +10,7 @@ import { loadRunContext } from "../src/runtime/resumeReconstruct.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import { SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const owned = path.join(fixtures, "pipeline-owned", "inline-leaf");
@@ -39,6 +40,7 @@ describe("run locator persistence", () => {
     ]);
 
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: taskFile,
@@ -59,6 +61,7 @@ describe("run locator persistence", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-run-loc-ctx-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "inline-leaf",
       taskYaml: "id: sample\ngoal: test\n",
       pipelinePath: pipelineFile,
@@ -82,6 +85,7 @@ describe("run locator persistence", () => {
     ]);
 
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: taskFile,
@@ -93,7 +97,7 @@ describe("run locator persistence", () => {
 
     const wrongCwd = await mkdtemp(path.join(tmpdir(), "sf-run-loc-wrong-"));
     const manager = new RunManager({ agent, cwd: wrongCwd, store, projectRoot: wrongCwd });
-    const result = await manager.rerun(started.runId);
+    const result = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
 
     while (manager.getActiveCount() > 0) {
@@ -106,6 +110,7 @@ describe("run locator persistence", () => {
     const store = createRunStore({ rootDir: root });
     const missingPath = path.join(root, "gone.pipeline.yaml");
     const source = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "inline-leaf",
       taskYaml: "id: sample\ngoal: test\n",
       pipelinePath: missingPath,

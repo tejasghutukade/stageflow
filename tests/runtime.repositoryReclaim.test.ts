@@ -25,6 +25,7 @@ import {
 } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import type { RunMeta } from "../src/runstore/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const gitAvailable = (() => {
   try {
@@ -127,6 +128,7 @@ async function createBoundStoreRun(options?: {
   const { meta, cachePath, checkoutRoot, runBranch } =
     await materializeRepoRun(options);
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     runId: meta.run_id,
     pipelineId: "docs-only",
     taskYaml: "id: t\ngoal: g\n",

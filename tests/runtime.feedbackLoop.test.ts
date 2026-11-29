@@ -12,6 +12,7 @@ import { buildPipelineDagSnapshotFromLoaded } from "../src/runstore/pipelineDagS
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
 import { okEnvelope } from "./helpers/envelopes.js";
 import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -39,6 +40,7 @@ async function prepareFeedbackLoopRun(pipelineId = "feedback-loop") {
     cwd: fixtures,
   });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml,
     taskId: task.id,

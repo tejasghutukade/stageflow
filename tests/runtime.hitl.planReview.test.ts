@@ -22,6 +22,7 @@
  *    the model offers them — not required for done-bar (R10).
  */
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { FIXTURES_ROOT, pipelinePath, catalogLocators, taskPath, SAMPLE_TASK, SINGLE_PIPELINE, DOCS_ONLY_PIPELINE, LINEAR_EXPLICIT_PIPELINE, BROKEN_PIPELINE, CYCLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { mkdtemp, readFile } from "node:fs/promises";
@@ -116,6 +117,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("plan-review-proving"),
       task: taskPath("prove-plan-review"),
     });
@@ -188,6 +190,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
     const started = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath("plan-review-proving"),
       task: taskPath("prove-plan-review"),
     });
@@ -234,6 +237,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
     const store = createRunStore({ rootDir: root });
     const taskYaml = await readFile(taskPath("prove-plan-review"), "utf8");
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       ...catalogLocators("plan-review-proving"),
       taskYaml,
       taskId: "prove-plan-review",
@@ -309,6 +313,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
         ]);
         const manager = new RunManager({ agent, store, cwd: fixtures });
         const started = await manager.startRun({
+          owner: LOCAL_OWNER,
           pipeline: pipelinePath("single"),
           task: SAMPLE_TASK,
         });

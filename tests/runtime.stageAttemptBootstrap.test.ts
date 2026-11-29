@@ -24,6 +24,7 @@ import type { ResolvedPipelineDag } from "../src/types/pipeline.js";
 import type { StageConfig } from "../src/types/stage.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import type { TaskFile } from "../src/types/task.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -135,6 +136,7 @@ async function bootHarness(
   const root = await mkdtemp(path.join(tmpdir(), prefix));
   const store = createRunStore({ rootDir: root });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "docs-only",
     taskYaml: "id: t\ngoal: g\n",
     ...runArgs,
@@ -939,6 +941,7 @@ describe("openStageAttempt — stream-log wiring", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-boot-stream-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -973,6 +976,7 @@ describe("openStageAttempt — stream-log wiring", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-boot-stream-flush-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });

@@ -21,6 +21,7 @@ import {
   CURRENT_SCHEMA_VERSION,
 } from "../src/runstore/sqlite/migrations/index.js";
 import { StoreSchemaError } from "../src/runstore/sqlite/storeSchemaError.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function listUserTables(db: Database.Database): string[] {
   return (
@@ -169,6 +170,7 @@ INSERT INTO schema_migrations (version, name, applied_at, min_stageflow_version)
       if (!opened.ok) return;
 
       const run = await opened.store.createRun({
+        owner: LOCAL_OWNER,
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
       });

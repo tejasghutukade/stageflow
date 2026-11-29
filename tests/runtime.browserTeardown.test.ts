@@ -18,6 +18,7 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
 import type { InlinePipelineDefinition } from "../src/types/pipeline.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 type Call = { args: string[]; env: Record<string, string> };
 type Behavior = "succeed" | "fail" | "wait" | "hang";
@@ -154,6 +155,7 @@ async function start(
   const launcher = launcherFor(store, behaviors, children);
   const browser = support(calls, extra);
   const started = await startPipeline({
+    owner: LOCAL_OWNER,
     agent: scriptedFakeAgent([]),
     store,
     taskYaml: "id: t\ngoal: g\n",
@@ -322,6 +324,7 @@ describe("browser teardown", () => {
     };
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const started = await startPipeline({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       taskYaml: "id: t\ngoal: g\n",
@@ -486,9 +489,9 @@ describe("orphan sweep at Host start", () => {
   it("closes sessions of dead runs, leaves live and waiting ones, cleans files", async () => {
     const calls: Call[] = [];
     const store = createRunStore({ rootDir: path.join(root, "store") });
-    const live = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(live.runId, "running");
-    const done = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(done.runId, "succeeded");
 
     const liveEnv = await plantSession(live.runId, "live");
@@ -513,9 +516,9 @@ describe("orphan sweep at Host start", () => {
   it("closes anchors and stage sessions of dead runs (stage first) and leaves live runs' anchors", async () => {
     const calls: Call[] = [];
     const store = createRunStore({ rootDir: path.join(root, "store") });
-    const live = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(live.runId, "running");
-    const done = await store.createRun({ pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
+    const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
     await store.updateRunStatus(done.runId, "failed");
 
     const liveAnchor = await plantSession(live.runId, "live-anchor", { anchor: true, profile: "acct" });

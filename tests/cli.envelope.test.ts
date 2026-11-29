@@ -12,6 +12,7 @@ import { linearCompatDagSnapshot } from "../src/runstore/pipelineDagSnapshot.js"
 import { createRunStore } from "../src/runstore/createStore.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -33,6 +34,7 @@ async function seedRun(
   const store = createRunStore({ rootDir: globalStageflowHome() });
   const stageIds = options.stageIds ?? ["detect-changes", "author-diagrams"];
   const created = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: "archify-on-pr",
     taskYaml: "id: a\ngoal: g\n",
     taskId: "a",

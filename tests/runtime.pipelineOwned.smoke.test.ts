@@ -17,6 +17,7 @@ import { RunManager } from "../src/runtime/runManager.js";
 import { checkTaskEntryInput } from "../src/runtime/taskInput.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const owned = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -151,6 +152,7 @@ describe("U6 task input pairing", () => {
     const store = createRunStore({ rootDir: cwd });
     await expect(
       startPipeline({
+        owner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         taskPath: SAMPLE_TASK,
@@ -214,6 +216,7 @@ describe("U6 task input pairing", () => {
     const store = createRunStore({ rootDir: cwd });
     await expect(
       startPipeline({
+        owner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         taskYaml: ["id: t", "goal: g", "input:", "  title: Calendar", ""].join(
@@ -230,6 +233,7 @@ describe("U6 task input pairing", () => {
     const store = createRunStore({ rootDir: cwd });
     await expect(
       startPipeline({
+        owner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         taskYaml: ["id: t", "goal: g", "input:", "  other: x", ""].join("\n"),
@@ -258,6 +262,7 @@ describe("U6 task input pairing", () => {
       store,
     });
     const result = await manager.startRun({
+      owner: LOCAL_OWNER,
       pipeline: pipelinePath,
       task: {
         id: "inline",

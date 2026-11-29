@@ -9,6 +9,7 @@ import { runPipeline } from "../src/runtime/pipelineRunner.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { runStage } from "../src/runtime/stageRunner.js";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const permsEnforced = process.platform !== "win32" && process.getuid?.() !== 0;
 
@@ -19,6 +20,7 @@ describe("stage and pipeline runners", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-pipe-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -57,6 +59,7 @@ describe("stage and pipeline runners", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-completion-stage-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -114,6 +117,7 @@ describe("stage and pipeline runners", () => {
     ]);
 
     const rejectedRun = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -148,6 +152,7 @@ describe("stage and pipeline runners", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-pipe-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -171,6 +176,7 @@ describe("stage and pipeline runners", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-pipe-"));
     const store = createRunStore({ rootDir: root });
     const run = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
@@ -213,6 +219,7 @@ describe("stage and pipeline runners", () => {
     };
 
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent: wrapped,
       store,
       taskPath: SAMPLE_TASK,
@@ -242,6 +249,7 @@ describe("stage and pipeline runners", () => {
       `id: bound\ngoal: g\ncheckout: ${checkout}\n`,
     );
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath,
@@ -270,6 +278,7 @@ describe("stage and pipeline runners", () => {
       `id: bound\ngoal: g\ncheckout: ${fromTask}\n`,
     );
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath,
@@ -300,6 +309,7 @@ describe("stage and pipeline runners", () => {
     const before = await store.listRuns();
     await expect(
       runPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskPath,
@@ -330,6 +340,7 @@ describe("stage and pipeline runners", () => {
     const before = await store.listRuns();
     await expect(
       runPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskPath,
@@ -361,6 +372,7 @@ describe("stage and pipeline runners", () => {
       const before = await store.listRuns();
       await expect(
         runPipeline({
+          owner: LOCAL_OWNER,
           agent,
           store,
           taskPath,
@@ -395,6 +407,7 @@ describe("stage and pipeline runners", () => {
       const before = await store.listRuns();
       await expect(
         runPipeline({
+          owner: LOCAL_OWNER,
           agent,
           store,
           taskPath,
@@ -421,6 +434,7 @@ describe("stage and pipeline runners", () => {
     const before = await store.listRuns();
     await expect(
       runPipeline({
+        owner: LOCAL_OWNER,
         agent,
         store,
         taskPath: SAMPLE_TASK,
@@ -443,6 +457,7 @@ describe("stage and pipeline runners", () => {
       },
     ]);
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: SAMPLE_TASK,
@@ -470,6 +485,7 @@ describe("stage and pipeline runners", () => {
       `id: bound\ngoal: g\ncheckout: ${checkout}\n`,
     );
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath,
@@ -495,6 +511,7 @@ describe("stage and pipeline runners", () => {
       },
     ]);
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath: SAMPLE_TASK,
@@ -545,6 +562,7 @@ describe("stage and pipeline runners", () => {
       `id: bound\ngoal: g\ncheckout: ${checkout}\n`,
     );
     const result = await runPipeline({
+      owner: LOCAL_OWNER,
       agent,
       store,
       taskPath,
@@ -577,6 +595,7 @@ describe("stage and pipeline runners", () => {
     ]);
     const taskYaml = `id: bound\ngoal: g\ncheckout: ${checkout}\n`;
     const source = await store.createRun({
+      owner: LOCAL_OWNER,
       pipelineId: "single",
       pipelinePath: SINGLE_PIPELINE,
       taskYaml,
@@ -585,7 +604,7 @@ describe("stage and pipeline runners", () => {
     });
 
     const manager = new RunManager({ agent, store, cwd: fixtures });
-    const result = await manager.rerun(source.runId);
+    const result = await manager.rerun(source.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.runId).not.toBe(source.runId);

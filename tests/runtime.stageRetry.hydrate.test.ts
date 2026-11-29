@@ -19,6 +19,7 @@ import {
   hydrateScheduleForRetryRoots,
 } from "../src/runtime/pipelineScheduler.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -57,6 +58,7 @@ async function createPipelineRun(
 ) {
   const loaded = await loadPipeline(pipelinePath(pipelineName), { cwd: fixtures });
   const run = await store.createRun({
+    owner: LOCAL_OWNER,
     pipelineId: loaded.pipeline.id,
     taskYaml: "id: t\ngoal: g\n",
     pipelineDag: {
