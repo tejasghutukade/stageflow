@@ -48,6 +48,11 @@ export type McpServerOptions = {
   archiveSlot?: import("./archiveRoutes.js").ArchiveSlot;
   /** Delivery target for product telemetry. Tests pass a fake. */
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
+  updateFetch?: typeof fetch;
+  updateNow?: () => number;
+  updateProbe?: () => import("../update/types.js").InstallDescriptor;
+  updateService?: import("../update/updateService.js").UpdateService;
+  updateSkipSchedule?: boolean;
 };
 
 export async function startMcpServer(
@@ -58,10 +63,16 @@ export async function startMcpServer(
   const boot = await bootstrapStageflowHost({
     ...(options as StageflowHostOptions),
     listen: { host, port },
+    ...(options.updateFetch ? { updateFetch: options.updateFetch } : {}),
+    ...(options.updateNow ? { updateNow: options.updateNow } : {}),
+    ...(options.updateProbe ? { updateProbe: options.updateProbe } : {}),
+    ...(options.updateService ? { updateService: options.updateService } : {}),
+    ...(options.updateSkipSchedule ? { updateSkipSchedule: true } : {}),
   });
   try {
     return await launchMcpServer(boot, options, host, port);
   } catch (error) {
+    boot.updateService?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);
     throw error;
@@ -134,6 +145,7 @@ async function launchMcpServer(
   envelope.server.on("close", () => {
     shutdown?.uninstall();
     if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
+    boot.updateService?.dispose();
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };

@@ -113,6 +113,8 @@ import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
 import { hostStartedProperties } from "../telemetry/hostFacts.js";
 import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
 import type { TelemetrySink } from "../telemetry/sink.js";
+import { UpdateService, type UpdateServiceDeps } from "../update/updateService.js";
+import type { InstallDescriptor } from "../update/types.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -145,6 +147,13 @@ export type StageflowHostOptions = {
   listen?: { host: string; port: number };
   /** Delivery target for product telemetry. Tests pass a fake. Defaults to the PostHog sink. */
   telemetrySink?: TelemetrySink;
+  /** Test seam for update registry and GitHub fetches. */
+  updateFetch?: typeof fetch;
+  updateNow?: () => number;
+  updateProbe?: () => InstallDescriptor;
+  /** When set, bootstrap uses this instead of constructing UpdateService. */
+  updateService?: UpdateService;
+  updateSkipSchedule?: boolean;
 };
 
 export type StageflowHostBootstrap = {
@@ -212,6 +221,8 @@ export type StageflowHostBootstrap = {
   serveBlocked?: { code: string; reason: string };
   /** Product telemetry for this Host. Later emitters call `getHostTelemetry()`. */
   telemetry: TelemetryEmitter;
+  /** Background update checks and cached status. */
+  updateService?: UpdateService;
 };
 
 
@@ -410,6 +421,17 @@ export async function bootstrapStageflowHost(
   });
   installHostTelemetry(telemetry);
 
+  const updateServiceDeps: UpdateServiceDeps = {
+    homeDir: ctx.globalHome,
+    env,
+    ...(options.updateFetch ? { fetch: options.updateFetch } : {}),
+    ...(options.updateNow ? { now: options.updateNow } : {}),
+    ...(options.updateProbe ? { probe: options.updateProbe } : {}),
+    ...(options.updateSkipSchedule ? { skipSchedule: true } : {}),
+  };
+  const updateService =
+    options.updateService ?? new UpdateService(updateServiceDeps);
+
   if (serveBlocked !== undefined) {
     telemetry.emit("host_started", hostStartedProperties());
     const runChangeBus = options.runChangeBus ?? createRunChangeBus();
@@ -435,6 +457,7 @@ export async function bootstrapStageflowHost(
       storeFilesystem,
       serveBlocked,
       telemetry,
+      updateService,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -845,10 +868,12 @@ export async function bootstrapStageflowHost(
     operatorHostSlot,
     ...(boundPort !== undefined ? { boundPort } : {}),
     telemetry,
+    updateService,
   };
   telemetry.emit("host_started", hostStartedProperties());
   return started;
   } catch (err) {
+    updateService.dispose();
     telemetry.dispose();
     uninstallHostTelemetry(telemetry);
     stopArtifactSearchRepair();

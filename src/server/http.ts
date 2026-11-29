@@ -227,6 +227,7 @@ import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
 import { handleTelemetryRoutes } from "./telemetryRoutes.js";
+import { handleUpdateRoutes } from "./updateRoutes.js";
 import { handleBrowserProfileRoutes } from "./browserProfileRoutes.js";
 import { handleEvalInternalRoutes, isEvalInternalPath, type EvalServices } from "./evalInternalRoutes.js";
 import { handleMemoryRoutes } from "./memoryRoutes.js";
@@ -765,6 +766,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
         if (pathname === "/api/telemetry" || pathname === "/api/telemetry/reset-id") {
           if (await handleTelemetryRoutes(req, method, pathname, res, json)) return true;
+        }
+        if (pathname === "/api/update" || pathname.startsWith("/api/update/")) {
+          if (!assertAllowedHttpAccess({ entries: [] }, req, res)) return true;
+          if (await handleUpdateRoutes(req, method, pathname, res, json, boot.updateService)) return true;
         }
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;

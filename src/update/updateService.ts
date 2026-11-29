@@ -1,0 +1,220 @@
+import path from "node:path";
+import { PACKAGE_VERSION } from "../package-meta.js";
+import { SETTINGS_FILE_NAME } from "../runtime/settingsFile.js";
+import {
+  UPDATE_CACHE_FILE,
+  UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_CHECK_JITTER_MS,
+  UPDATE_FIRST_CHECK_DELAY_MS,
+  UPDATE_MANUAL_CHECK_COOLDOWN_MS,
+} from "./constants.js";
+import { readUpdateCache, writeUpdateCache, updateCachePath } from "./cache.js";
+import { resolveUpdateCheckPolicy } from "./checkPolicy.js";
+import { checkReleasesFromRegistry } from "./releaseSource.js";
+import type { UpdateStatus } from "./statusTypes.js";
+import type { InstallDescriptor } from "./types.js";
+import { probeInstallEnvironmentFromProcess } from "./liveInstallProbe.js";
+
+export type UpdateServiceDeps = {
+  homeDir: string;
+  currentVersion?: string;
+  runningNode?: string;
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  now?: () => number;
+  random?: () => number;
+  probe?: () => InstallDescriptor;
+  telemetryCi?: string;
+  cacheFileName?: string;
+  skipSchedule?: boolean;
+};
+
+export class UpdateService {
+  private readonly homeDir: string;
+  private readonly currentVersion: string;
+  private readonly runningNode: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
+  private readonly random: () => number;
+  private readonly probe: () => InstallDescriptor;
+  private readonly telemetryCi?: string;
+  private readonly cachePath: string;
+  private readonly skipSchedule: boolean;
+
+  private cached: UpdateStatus | null = null;
+  private lastManualCheckMs = 0;
+  private scheduleTimer: NodeJS.Timeout | undefined;
+  private disposed = false;
+
+  constructor(deps: UpdateServiceDeps) {
+    this.homeDir = deps.homeDir;
+    this.currentVersion = deps.currentVersion ?? PACKAGE_VERSION;
+    this.runningNode = deps.runningNode ?? process.versions.node;
+    this.env = deps.env ?? process.env;
+    this.fetchFn = deps.fetch ?? fetch;
+    this.now = deps.now ?? (() => Date.now());
+    this.random = deps.random ?? Math.random;
+    this.probe = deps.probe ?? (() => probeInstallEnvironmentFromProcess({ env: this.env }));
+    this.telemetryCi = deps.telemetryCi;
+    this.cachePath = updateCachePath(this.homeDir, deps.cacheFileName ?? UPDATE_CACHE_FILE);
+    this.skipSchedule = deps.skipSchedule === true;
+    this.restoreCache();
+    if (!this.skipSchedule) this.scheduleNext(UPDATE_FIRST_CHECK_DELAY_MS);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.scheduleTimer !== undefined) {
+      clearTimeout(this.scheduleTimer);
+      this.scheduleTimer = undefined;
+    }
+  }
+
+  getStatus(): UpdateStatus {
+    const base = this.baseStatus(this.cached?.checkedAt ?? null);
+    if (!base.checksEnabled || this.cached === null) return base;
+    return {
+      ...this.cached,
+      installMethod: base.installMethod,
+      capability: base.capability,
+      checksEnabled: true,
+      checksDisabledReason: null,
+    };
+  }
+
+  async checkNow(options?: { force?: boolean }): Promise<{ status: UpdateStatus; rateLimited?: boolean }> {
+    const base = this.baseStatus(this.cached?.checkedAt ?? null);
+    if (!base.checksEnabled) {
+      this.cached = base;
+      return { status: base };
+    }
+    const now = this.now();
+    if (!options?.force && now - this.lastManualCheckMs < UPDATE_MANUAL_CHECK_COOLDOWN_MS) {
+      return { status: this.getStatus(), rateLimited: true };
+    }
+    this.lastManualCheckMs = now;
+    const checked = await this.runCheck();
+    this.persist(checked);
+    return { status: checked };
+  }
+
+  private restoreCache(): void {
+    const fromDisk = readUpdateCache(this.cachePath, this.now());
+    if (fromDisk && fromDisk.current === this.currentVersion) this.cached = fromDisk;
+  }
+
+  private scheduleNext(delayMs: number): void {
+    if (this.disposed || this.skipSchedule) return;
+    if (this.scheduleTimer !== undefined) clearTimeout(this.scheduleTimer);
+    this.scheduleTimer = setTimeout(() => {
+      void this.backgroundCheck();
+    }, delayMs);
+    this.scheduleTimer.unref?.();
+  }
+
+  private async backgroundCheck(): Promise<void> {
+    if (this.disposed) return;
+    const policy = this.policy();
+    if (!policy.checksEnabled) {
+      const status = this.baseStatus(null);
+      this.cached = status;
+      this.scheduleNext(this.intervalWithJitter());
+      return;
+    }
+    const fromDisk = readUpdateCache(this.cachePath, this.now());
+    if (fromDisk && fromDisk.current === this.currentVersion) {
+      this.cached = fromDisk;
+      this.scheduleNext(this.intervalWithJitter());
+      return;
+    }
+    const checked = await this.runCheck();
+    this.persist(checked);
+    this.scheduleNext(this.intervalWithJitter());
+  }
+
+  private intervalWithJitter(): number {
+    return UPDATE_CHECK_INTERVAL_MS + Math.floor(this.random() * UPDATE_CHECK_JITTER_MS);
+  }
+
+  private policy() {
+    const settingsFilePath = path.join(this.homeDir, SETTINGS_FILE_NAME);
+    return resolveUpdateCheckPolicy({
+      env: this.env,
+      descriptor: this.probe(),
+      settingsFilePath,
+      telemetryCi: this.telemetryCi,
+    });
+  }
+
+  private baseStatus(checkedAt: string | null): UpdateStatus {
+    const descriptor = this.probe();
+    const policy = this.policy();
+    return {
+      current: this.currentVersion,
+      latest: null,
+      available: false,
+      kind: null,
+      skipped: false,
+      installMethod: descriptor.method,
+      capability: descriptor.capability,
+      nodeOk: true,
+      enginesNode: null,
+      nodeUnsupportedReason: null,
+      releases: [],
+      checkedAt,
+      lastCheckError: null,
+      checksEnabled: policy.checksEnabled,
+      checksDisabledReason: policy.checksDisabledReason,
+    };
+  }
+
+  private async runCheck(): Promise<UpdateStatus> {
+    const descriptor = this.probe();
+    const policy = this.policy();
+    const checkedAt = new Date(this.now()).toISOString();
+    const base = this.baseStatus(checkedAt);
+
+    if (!policy.checksEnabled) {
+      return { ...base, checkedAt };
+    }
+
+    const result = await checkReleasesFromRegistry(
+      { fetch: this.fetchFn, env: this.env },
+      { currentVersion: this.currentVersion, runningNode: this.runningNode },
+    );
+
+    if (!result.ok) {
+      return {
+        ...base,
+        lastCheckError: result.code,
+      };
+    }
+
+    return {
+      ...base,
+      latest: result.latest,
+      available: result.available,
+      kind: result.kind,
+      nodeOk: result.nodeOk,
+      enginesNode: result.enginesNode,
+      nodeUnsupportedReason:
+        result.available && !result.nodeOk ? "node_engine_unsupported" : null,
+      releases: result.releases,
+      lastCheckError: null,
+    };
+  }
+
+  private persist(status: UpdateStatus): void {
+    this.cached = status;
+    const expiresAt = new Date(this.now() + UPDATE_CHECK_INTERVAL_MS).toISOString();
+    writeUpdateCache(this.cachePath, status, expiresAt);
+  }
+}
+
+export function updateCheckExitCode(status: UpdateStatus): number {
+  if (!status.checksEnabled) return 11;
+  if (status.lastCheckError !== null) return 1;
+  if (status.available) return 10;
+  return 0;
+}

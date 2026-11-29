@@ -414,6 +414,17 @@ Adjust task, pipeline, and secrets for your project. Dogfood release automation 
 | `STAGEFLOW_OPERATOR_CWD` | Operator checkout root for skill resolution (see [Skills in CI](#skills-in-ci)) |
 | `STAGEFLOW_OPERATOR_AGENT_DIR` | Pi agent directory for user/runner skills |
 
+## `sf update --check`
+
+| Code | When |
+|------|------|
+| `0` | Up to date |
+| `1` | Check error (`lastCheckError` set) |
+| `10` | Newer stable version available |
+| `11` | Checks disabled (env, setting, CI, managed console, or source checkout) |
+
+With `--json`, stdout is one `UpdateStatus` object (same fields as `GET /api/update`).
+
 ## Host lifecycle (sf ui / sf mcp)
 
 `sf run`'s exit codes `0` / `1` / `2` above are unchanged. The long-lived Host (`sf ui` / `sf mcp`) uses a separate exit table.

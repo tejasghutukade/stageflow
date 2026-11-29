@@ -1095,6 +1095,16 @@ sf telemetry off [--json]
 
 `status` prints enabled state, stored preference, lock reason (with the env variable that caused it: `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY=0`, or `CI=true`) and Install ID. `on` and `off` persist the choice unless locked. Locked `on` / `off` exit `1` with `Telemetry consent is locked (<cause>)`. `--json` on `status`, `on`, and `off` prints one JSON object of the consent state.
 
+## `sf update`
+
+Check for newer stable Stageflow releases. When a Host is running for this data directory, the command uses `POST /api/update/check`. Otherwise it checks the registry directly.
+
+```bash
+sf update --check [--json]
+```
+
+Exit `0` when up to date, `10` when an update is available, `11` when checks are disabled, `1` on a check error. With `--json`, prints one JSON object matching the Host `GET /api/update` shape (`current`, `latest`, `available`, `kind`, `installMethod`, `capability`, `nodeOk`, `enginesNode`, `releases`, `checkedAt`, `lastCheckError`, `checksEnabled`, `checksDisabledReason`).
+
 ## `sf doctor`
 
 ```bash

@@ -656,7 +656,8 @@ export function requiredScopeFor(
   if (isEvalInternalPath(pathname)) return null;
   if (
     pathname === "/api/backup" || pathname.startsWith("/api/backup/") ||
-    pathname === "/api/archive" || pathname.startsWith("/api/archive/")
+    pathname === "/api/archive" || pathname.startsWith("/api/archive/") ||
+    pathname === "/api/update" || pathname.startsWith("/api/update/")
   ) {
     return "drive";
   }

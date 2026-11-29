@@ -37,6 +37,8 @@ Every variable the Host and CLI read, in one place. Details live in the page eac
 | `STAGEFLOW_IMAGE_DIGEST` | Image digest recorded in run manifests |
 | `STAGEFLOW_IN_DOCKER` | `1` marks a container for browser human-login hints |
 | `STAGEFLOW_INSTALL_METHOD` | Overrides automatic install detection for updates (`npm-global`, `docker`, `source`, `npx`, `project-local`, `pnpm-global`, `yarn-global`, `bun-global`, `version-manager-shim`, `managed`, `unknown`). Invalid values are ignored; the Docker image sets `docker`. See the update notifier spec in the repo |
+| `STAGEFLOW_UPDATE_CHECK` | `0` turns off background and manual update checks for this Host |
+| `STAGEFLOW_NPM_REGISTRY` | npm registry base URL used for release lookups (before `npm_config_registry` / `NPM_CONFIG_REGISTRY`, then the public registry) |
 | `STAGEFLOW_LOG_FORMAT`, `STAGEFLOW_LOG_LEVEL`, `STAGEFLOW_LOG_MAX_LINE_BYTES` | Host logging. See [CLI reference](cli-reference.md#environment-variables-selected) |
 
 ## Runs, stages and storage

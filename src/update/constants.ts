@@ -1,0 +1,33 @@
+export const UPDATE_CHECK_ENV = "STAGEFLOW_UPDATE_CHECK";
+export const UPDATE_NPM_REGISTRY_ENV = "STAGEFLOW_NPM_REGISTRY";
+
+export const UPDATE_CACHE_FILE = "update-cache.json";
+
+export const GITHUB_REPO = "tejasghutukade/stageflow";
+
+export const UPDATE_FETCH_TIMEOUT_MS = 5_000;
+export const UPDATE_FIRST_CHECK_DELAY_MS = 60_000;
+export const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+export const UPDATE_CHECK_JITTER_MS = 30 * 60 * 1000;
+export const UPDATE_MANUAL_CHECK_COOLDOWN_MS = 60_000;
+
+export const UPDATE_FETCH_USER_AGENT = "StageflowUpdateCheck/1";
+
+export const UPDATE_CHECK_ERROR_CODES = [
+  "update_check_failed",
+  "update_registry_timeout",
+  "update_registry_error",
+  "update_check_rate_limited",
+] as const;
+
+export type UpdateCheckErrorCode = (typeof UPDATE_CHECK_ERROR_CODES)[number];
+
+export const CHECKS_DISABLED_REASONS = [
+  "env",
+  "setting",
+  "ci",
+  "managed",
+  "source",
+] as const;
+
+export type ChecksDisabledReason = (typeof CHECKS_DISABLED_REASONS)[number];

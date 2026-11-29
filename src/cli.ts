@@ -52,6 +52,7 @@ import { DOCTOR_USAGE, runDoctorCommand } from "./cli/doctorCommand.js";
 import { READY_USAGE, runReadyCommand } from "./cli/readyCommand.js";
 import { HOST_USAGE, runHostCommand } from "./cli/hostCommand.js";
 import { TELEMETRY_USAGE, runTelemetryCommand } from "./cli/telemetryCommand.js";
+import { UPDATE_USAGE, runUpdateCommand } from "./cli/updateCommand.js";
 import { STARTERS_USAGE, runStartersCommand } from "./cli/startersCommand.js";
 import { pinStageflowHome } from "./project/globalHome.js";
 import { resolveStageflowContext } from "./project/resolveStageflowContext.js";
@@ -126,6 +127,7 @@ const COMMAND_USAGE: Record<string, string> = {
   skills: SKILLS_USAGE,
   browser: BROWSER_USAGE,
   telemetry: TELEMETRY_USAGE,
+  update: UPDATE_USAGE,
   ui: UI_USAGE,
   mcp: MCP_USAGE,
 };
@@ -137,6 +139,7 @@ const USAGE = `Usage:
   sf validate [--pipeline <path>] [--task <path>] [--strict] [--json]
   sf ready [--json] [--pipeline <path>]
   sf telemetry status|on|off [--json]
+  sf update --check [--json]
   sf doctor [--json] [--pipeline <path>] [--strict]
   sf host status [--json]
   sf starters list|install [--json]
@@ -267,6 +270,7 @@ function parseArgs(argv: string[]): {
     command === "doctor" ||
     command === "ready" ||
     command === "telemetry" ||
+    command === "update" ||
     command === "host" ||
     command === "starters" ||
     command === "graph" ||
@@ -598,6 +602,10 @@ export async function main(argv: string[]): Promise<number> {
 
     if (parsed.command === "telemetry") {
       return runTelemetryCommand(argv.slice(3));
+    }
+
+    if (parsed.command === "update") {
+      return runUpdateCommand(argv.slice(3));
     }
 
     if (parsed.command === "host") {
