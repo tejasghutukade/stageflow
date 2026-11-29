@@ -21,6 +21,7 @@ import {
   type UpdateJournal,
   type UpdateLastOutcome,
 } from "./journal.js";
+import { isInProgressUpdateJournal } from "./journalTerminal.js";
 import type { UpdateLaunchSpec } from "./launchSpec.js";
 import type { UpdatePreflightOutcome } from "./preflightTypes.js";
 import type { UpdateStatus } from "./statusTypes.js";
@@ -105,7 +106,7 @@ export class UpdateApplyController {
   isInProgress(): boolean {
     if (updateLockExists(this.homeDir)) return true;
     const journal = this.journal ?? readLatestUpdateJournal(this.homeDir);
-    return journal !== null && isJournalInProgress(journal);
+    return journal !== null && isInProgressUpdateJournal(journal);
   }
 
   views(): { apply: UpdateApplyState | null; lastOutcome: UpdateLastOutcome | null } {

@@ -4,6 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDoctorChecks } from "../src/cli/doctorCommand.js";
+import { writeUpdateCache, updateCachePath } from "../src/update/cache.js";
+import { UPDATE_CACHE_FILE } from "../src/update/constants.js";
+import { writeUpdateJournal, type UpdateJournal } from "../src/update/journal.js";
+import type { InstallDescriptor } from "../src/update/types.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
 import { TOOLCHAIN_MANIFEST_ENV } from "../src/preflight/toolchain.js";
@@ -186,6 +190,72 @@ describe("runDoctorChecks", () => {
       expect(
         result.checks.some((c) => c.code === "tool_version_mismatch"),
       ).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports cached update availability and interrupted journal without network", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-update-"));
+    temps.push(home);
+    const npmGlobal: InstallDescriptor = {
+      method: "npm-global",
+      capability: { kind: "auto" },
+      packageDir: "/pkg",
+      globalPrefix: "/usr/local",
+    };
+    const journal: UpdateJournal = {
+      updateId: "upd_doc",
+      fromVersion: "1.0.0",
+      toVersion: "2.0.0",
+      installMethod: "npm-global",
+      step: "interrupted",
+      launch: { argv: ["sf", "ui"], cwd: home, mode: "detached" },
+      backupPath: path.join(home, "updates/upd_doc/backup.tar.gz"),
+      updaterPid: null,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      outcome: { status: "interrupted", code: "update_interrupted", step: "installing" },
+    };
+    writeUpdateJournal(home, journal);
+    writeUpdateCache(
+      updateCachePath(home, UPDATE_CACHE_FILE),
+      {
+        current: "1.0.0",
+        latest: "2.0.0",
+        available: true,
+        kind: "minor",
+        skipped: false,
+        installMethod: "npm-global",
+        capability: { kind: "auto" },
+        nodeOk: true,
+        enginesNode: ">=20",
+        nodeUnsupportedReason: null,
+        releases: [],
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        lastCheckError: null,
+        checksEnabled: true,
+        checksDisabledReason: null,
+        apply: null,
+        lastOutcome: null,
+      },
+      "2099-01-01T00:00:00.000Z",
+    );
+    const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+    try {
+      const result = await runDoctorChecks({
+        cwd: home,
+        homeDir: home,
+        store,
+        env: {},
+        installProbe: () => npmGlobal,
+      });
+      expect(result.update?.installMethod).toBe("npm-global");
+      expect(result.update?.available).toBe(true);
+      expect(result.update?.interrupted?.step).toBe("installing");
+      expect(result.checks.some((c) => c.id === "update_install")).toBe(true);
+      expect(result.checks.some((c) => c.id === "update_available" && c.status === "warn")).toBe(true);
+      expect(result.checks.some((c) => c.id === "update_interrupted" && c.code === "update_interrupted")).toBe(true);
     } finally {
       await store.close();
     }
