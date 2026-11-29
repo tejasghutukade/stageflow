@@ -1,6 +1,7 @@
 import {
   LuBell,
   LuBraces,
+  LuDownload,
   LuGauge,
   LuPlug,
   LuServer,
@@ -16,6 +17,7 @@ export type SettingsSection =
   | "mcp"
   | "project-mcp"
   | "notifications"
+  | "updates"
   | "privacy";
 
 export const SETTINGS_SECTIONS: {
@@ -29,6 +31,7 @@ export const SETTINGS_SECTIONS: {
   { id: "mcp", label: "MCP server", icon: LuServer },
   { id: "project-mcp", label: "Project MCP", icon: LuBraces },
   { id: "notifications", label: "Notifications", icon: LuBell },
+  { id: "updates", label: "Updates", icon: LuDownload },
   { id: "privacy", label: "Privacy & telemetry", icon: LuShield },
 ];
 
@@ -110,6 +113,7 @@ export function parseSettingsSection(hash = window.location.hash): SettingsSecti
     raw === "mcp" ||
     raw === "project-mcp" ||
     raw === "notifications" ||
+    raw === "updates" ||
     raw === "privacy"
   ) {
     return raw;

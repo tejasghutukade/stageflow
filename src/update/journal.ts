@@ -85,6 +85,7 @@ export type UpdateApplyState = {
   backupPath: string | null;
   startedAt: string;
   updatedAt: string;
+  waitingOn?: { activeStages: number };
 };
 
 export type UpdateLastOutcome = {

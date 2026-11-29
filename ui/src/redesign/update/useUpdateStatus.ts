@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { controlTokenReady, wasControlTokenRequired } from "../../api/controlToken";
 import { getUpdateStatus } from "./updateApi";
+import { updateApplyInProgress } from "./updatePanelModel";
 import type { UpdateStatus } from "./updateTypes";
 
-const POLL_MS = 10 * 60 * 1000;
+const POLL_IDLE_MS = 10 * 60 * 1000;
+const POLL_APPLY_MS = 2_000;
 
 export type UpdateStatusState = {
   status: UpdateStatus | null;
@@ -35,18 +37,20 @@ export function useUpdateStatus(): UpdateStatusState {
 
   useEffect(() => {
     void reload();
-    const interval = window.setInterval(() => {
-      void reload();
-    }, POLL_MS);
     const onFocus = () => {
       void reload();
     };
     window.addEventListener("focus", onFocus);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
-    };
+    return () => window.removeEventListener("focus", onFocus);
   }, [reload]);
+
+  useEffect(() => {
+    const ms = updateApplyInProgress(status) ? POLL_APPLY_MS : POLL_IDLE_MS;
+    const interval = window.setInterval(() => {
+      void reload();
+    }, ms);
+    return () => clearInterval(interval);
+  }, [reload, status?.apply?.step, status?.apply?.updateId, status?.lastOutcome?.at]);
 
   return { status, loading, error, reload, setStatus };
 }

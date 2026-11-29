@@ -7,9 +7,11 @@ import type { UpdateStatus } from "./updateTypes";
 export function UpdateRailItem({
   status,
   onStatus,
+  onReload,
 }: {
   status: UpdateStatus | null;
   onStatus: (next: UpdateStatus) => void;
+  onReload: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   if (!status || !showUpdateRailItem(status)) return null;
@@ -38,6 +40,7 @@ export function UpdateRailItem({
             onStatus(next);
             if (!showUpdateRailItem(next)) setOpen(false);
           }}
+          onReload={onReload}
         />
       ) : null}
     </>

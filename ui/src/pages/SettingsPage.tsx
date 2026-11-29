@@ -8,6 +8,7 @@ import {
   type SettingsSection,
 } from "../redesign/settings/SettingsNav";
 import { SettingsPrivacyTelemetryPanel } from "../redesign/settings/SettingsPrivacyTelemetryPanel";
+import { SettingsUpdatesPanel } from "../redesign/settings/SettingsUpdatesPanel";
 import { SettingsProvidersPanel } from "../redesign/settings/SettingsProvidersPanel";
 import { SettingsProjectMcpPanel } from "../redesign/settings/SettingsProjectMcpPanel";
 import {
@@ -273,6 +274,9 @@ export function SettingsPage({
           permission={permission}
           onNotifySelect={(v) => void onNotifySelect(v)}
         />
+      </section>
+      <section id={settingsSectionDomId("updates")} className="scroll-mt-1">
+        <SettingsUpdatesPanel />
       </section>
       <section id={settingsSectionDomId("privacy")} className="scroll-mt-1">
         <SettingsPrivacyTelemetryPanel />

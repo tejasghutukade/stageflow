@@ -47,6 +47,11 @@ describe("UpdatePanel backup", () => {
         backupBusy: false,
         backupNotice: notice,
         onBackupNow: () => {},
+        applyBusy: false,
+        applyError: null,
+        onStartUpdate: () => {},
+        onCancelApply: () => {},
+        cancelBusy: false,
       }),
     );
     expect(html).toContain("Backup written to");

@@ -459,4 +459,62 @@ describe("update HTTP routes", () => {
       }
     });
   });
+
+  it("PUT /api/update/settings toggles updateCheckEnabled", async () => {
+    await withIsolatedHome(async () => {
+      const fixture = await httpFixture();
+      try {
+        const home = globalStageflowHome();
+        const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+        process.env.STAGEFLOW_NPM_REGISTRY = fixture.url;
+        queueRegistryResponse(
+          fixture,
+          npmPackumentBody({ latest: "9.9.9", versions: { "9.9.9": {}, [PACKAGE_VERSION]: {} } }),
+        );
+        queueGitHubReleases(fixture, []);
+        const started = await startMcpServer({
+          agent: scriptedFakeAgent([]),
+          cwd: home,
+          rootDir: home,
+          store,
+          port: 0,
+          mcpStateless: true,
+          controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_READ_TOKEN: READ }),
+          updateFetch: installFixtureFetch(fixture.url),
+          updateProbe: () => npmGlobal,
+          updateSkipSchedule: true,
+        });
+        const headers = { Authorization: `Bearer ${DRIVE}`, "content-type": "application/json" };
+        try {
+          const offRes = await fetch(`${started.url}/api/update/settings`, {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ checksEnabled: false }),
+          });
+          expect(offRes.status).toBe(200);
+          expect(((await offRes.json()) as { checksEnabled: boolean }).checksEnabled).toBe(false);
+
+          const onRes = await fetch(`${started.url}/api/update/settings`, {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ checksEnabled: true }),
+          });
+          expect(onRes.status).toBe(200);
+          expect(((await onRes.json()) as { checksEnabled: boolean }).checksEnabled).toBe(true);
+
+          const bad = await fetch(`${started.url}/api/update/settings`, {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ checksEnabled: "no" }),
+          });
+          expect(bad.status).toBe(400);
+        } finally {
+          await closeServer(started.server);
+        }
+      } finally {
+        delete process.env.STAGEFLOW_NPM_REGISTRY;
+        await fixture.close();
+      }
+    });
+  });
 });
