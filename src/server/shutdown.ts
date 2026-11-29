@@ -69,6 +69,11 @@ export type ShutdownControllerOptions = {
   logger?: Logger;
   /** When false, callers drive drain via `beginDrain()` (tests). Default true. */
   installSignals?: boolean;
+  /**
+   * Runs after active stages have drained and the exit code is fixed.
+   * Must finish on its own; a throw does not change the exit code.
+   */
+  afterStageDrain?: () => Promise<void>;
 };
 
 export function parseShutdownGraceMs(
@@ -95,6 +100,8 @@ export class ShutdownController {
   private readonly graceMs: number;
   private readonly log: Logger;
   private readonly installSignals: boolean;
+  private readonly afterStageDrain: (() => Promise<void>) | undefined;
+  private draining = false;
   private drainPromise: Promise<HostDrainResult> | undefined;
   private escalated = false;
   private readonly escalateWaiters = new Set<() => void>();
@@ -111,6 +118,12 @@ export class ShutdownController {
     this.log =
       options.logger ?? rootLogger.child({ component: "shutdown" });
     this.installSignals = options.installSignals !== false;
+    this.afterStageDrain = options.afterStageDrain;
+  }
+
+  /** True from the start of drain until after `afterStageDrain` settles. */
+  isDraining(): boolean {
+    return this.draining;
   }
 
   install(): void {
@@ -203,6 +216,15 @@ export class ShutdownController {
   }
 
   private async runDrain(): Promise<HostDrainResult> {
+    this.draining = true;
+    try {
+      return await this.completeDrain();
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async completeDrain(): Promise<HostDrainResult> {
     const startedAt = Date.now();
     const hardDeadline = startedAt + this.graceMs;
     const workerDeadline = startedAt + workerBudgetMs(this.graceMs);
@@ -275,6 +297,14 @@ export class ShutdownController {
       escalated: this.escalated,
       elapsed_ms: Date.now() - startedAt,
     });
+
+    if (this.afterStageDrain !== undefined) {
+      try {
+        await this.afterStageDrain();
+      } catch {
+        // Telemetry must not change the exit code or the drain result.
+      }
+    }
 
     return {
       exitCode,

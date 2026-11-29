@@ -15,6 +15,10 @@ import {
   type ServiceProbeResult,
 } from "../src/server/ensureGlobalService.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
+import {
+  resetTelemetryEnvSnapshotForTests,
+  setTelemetryEnvSnapshotForTests,
+} from "../src/telemetry/envSnapshot.js";
 import { DEFAULT_PORT } from "../src/server/createHttpHost.js";
 import { withIsolatedHome } from "./helpers/projectContext.js";
 
@@ -276,6 +280,71 @@ describe("ensureGlobalService", () => {
       expect(result).toEqual({ ok: true, alreadyRunning: false });
       expect(childEnv?.[SF_SERVICE_CHILD]).toBe("1");
     });
+  });
+
+  it("does not pass the startup DO_NOT_TRACK overwrite when the operator left it unset", async () => {
+    const previous = process.env.DO_NOT_TRACK;
+    process.env.DO_NOT_TRACK = "1";
+    setTelemetryEnvSnapshotForTests({});
+    try {
+      await withIsolatedHome(async () => {
+        const probeResults: ServiceProbeResult[] = ["unreachable", "up"];
+        let probeIndex = 0;
+        let childEnv: NodeJS.ProcessEnv | undefined;
+        const result = await ensureGlobalService({
+          cliEntry,
+          probeHost: async () =>
+            probeResults[Math.min(probeIndex++, probeResults.length - 1)]!,
+          spawnFn: ((_command, _args, options) => {
+            childEnv = options?.env;
+            return { unref: () => undefined } as unknown as ReturnType<typeof spawn>;
+          }) as unknown as typeof spawn,
+          pollIntervalMs: 1,
+          timeoutMs: 1000,
+          env: { STAGEFLOW_BIND: "127.0.0.1" },
+        });
+        expect(result).toEqual({ ok: true, alreadyRunning: false });
+        expect(childEnv).toBeDefined();
+        expect(Object.prototype.hasOwnProperty.call(childEnv, "DO_NOT_TRACK")).toBe(false);
+        expect(childEnv?.[SF_SERVICE_CHILD]).toBe("1");
+        expect(childEnv?.OPENUI_TELEMETRY_DISABLED).toBe("1");
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DO_NOT_TRACK;
+      else process.env.DO_NOT_TRACK = previous;
+      resetTelemetryEnvSnapshotForTests();
+    }
+  });
+
+  it("keeps DO_NOT_TRACK when the operator set it in the startup snapshot", async () => {
+    const previous = process.env.DO_NOT_TRACK;
+    process.env.DO_NOT_TRACK = "1";
+    setTelemetryEnvSnapshotForTests({ doNotTrack: "1" });
+    try {
+      await withIsolatedHome(async () => {
+        const probeResults: ServiceProbeResult[] = ["unreachable", "up"];
+        let probeIndex = 0;
+        let childEnv: NodeJS.ProcessEnv | undefined;
+        const result = await ensureGlobalService({
+          cliEntry,
+          probeHost: async () =>
+            probeResults[Math.min(probeIndex++, probeResults.length - 1)]!,
+          spawnFn: ((_command, _args, options) => {
+            childEnv = options?.env;
+            return { unref: () => undefined } as unknown as ReturnType<typeof spawn>;
+          }) as unknown as typeof spawn,
+          pollIntervalMs: 1,
+          timeoutMs: 1000,
+          env: { STAGEFLOW_BIND: "127.0.0.1" },
+        });
+        expect(result).toEqual({ ok: true, alreadyRunning: false });
+        expect(childEnv?.DO_NOT_TRACK).toBe("1");
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DO_NOT_TRACK;
+      else process.env.DO_NOT_TRACK = previous;
+      resetTelemetryEnvSnapshotForTests();
+    }
   });
 
   it("waits for a starting Host instead of spawning another", async () => {

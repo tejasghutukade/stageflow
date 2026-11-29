@@ -6,6 +6,8 @@ import { loadEvalOutcome } from "../config/loadEval.js";
 import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
 import type { RunStore } from "../runstore/port.js";
+import { getHostTelemetry } from "../telemetry/emitter.js";
+import { isCoarseErrorCode, type TelemetryEvalStatus, type TelemetryEventProperties } from "../telemetry/registry.js";
 import {
   EVAL_RUN_ID_PREFIX,
   type EvalBudgetWarning,
@@ -216,6 +218,24 @@ function safeMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const first = raw.split("\n")[0]?.trim() ?? "";
   return first === "" ? "Eval engine failed" : first.slice(0, 300);
+}
+
+function coarseErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  const code = (error as { code: unknown }).code;
+  return typeof code === "string" && isCoarseErrorCode(code) ? code : undefined;
+}
+
+function emitEvalRunFinished(status: TelemetryEvalStatus, errorCode?: string): void {
+  try {
+    const properties: TelemetryEventProperties["eval_run_finished"] = { status };
+    if (status === "failed" && errorCode !== undefined && isCoarseErrorCode(errorCode)) {
+      properties.error_code = errorCode;
+    }
+    getHostTelemetry().emit("eval_run_finished", properties);
+  } catch {
+    /* a telemetry failure never changes the run */
+  }
 }
 
 const RESULT_STATUS_BY_CODE: Record<RunCaseFailureCode, EvalResultStatus> = {
@@ -513,7 +533,7 @@ export class EvalRunManager {
     } catch (err) {
       this.deps.logger?.error("eval.finish_failed", safeMessage(err));
       await live.writes.catch(() => undefined);
-      return await this.finishFailed(live, safeMessage(err));
+      return await this.finishFailed(live, safeMessage(err), err);
     } finally {
       live.phases.clear();
       await this.cleanupWorkDir(evalRunId);
@@ -733,10 +753,25 @@ export class EvalRunManager {
       summary: this.summaryOf(stats),
       finishedAt: this.now().toISOString(),
     });
-    return (await this.store.getEvalRun(evalRunId))!;
+    const row = await this.store.getEvalRun(evalRunId);
+    if (row) emitEvalRunFinished(status, this.evalFailureCode(status, live, crashed, crash));
+    return row!;
   }
 
-  private async finishFailed(live: Live, reason: string): Promise<EvalRunRow> {
+  private evalFailureCode(
+    status: "completed" | "failed" | "cancelled" | "budget_stopped",
+    live: Live,
+    crashed: boolean,
+    crash: unknown,
+  ): string | undefined {
+    if (status !== "failed") return undefined;
+    if (live.persistError !== undefined) return undefined;
+    if (live.providerStop !== undefined && !live.cancelRequested) return undefined;
+    if (crashed) return coarseErrorCode(crash) ?? "EVAL_ENGINE_ERROR";
+    return undefined;
+  }
+
+  private async finishFailed(live: Live, reason: string, error?: unknown): Promise<EvalRunRow> {
     const results = await this.store.listEvalResults(live.evalRunId);
     await this.store.finishEvalRun(live.evalRunId, {
       status: "failed",
@@ -745,7 +780,9 @@ export class EvalRunManager {
       summary: this.summaryOf(this.statsFor(live.plan, results)),
       finishedAt: this.now().toISOString(),
     });
-    return (await this.store.getEvalRun(live.evalRunId))!;
+    const row = await this.store.getEvalRun(live.evalRunId);
+    if (row) emitEvalRunFinished("failed", coarseErrorCode(error));
+    return row!;
   }
 
   private async cleanupWorkDir(evalRunId: string): Promise<void> {
@@ -885,6 +922,7 @@ export class EvalRunManager {
             summary,
             finishedAt: this.now().toISOString(),
           });
+          emitEvalRunFinished("failed");
           recovered.push(run.evalRunId);
         }
         cursor = page.nextCursor ?? undefined;

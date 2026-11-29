@@ -26,6 +26,7 @@ import {
 import { liveDbManifest, liveIdentityHash, type LiveManifest } from "./manifest.js";
 import { artifactOwnerKey, type ArtifactOwner } from "./record.js";
 import { canonicalProjectWireId } from "./projectScope.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 import {
   artifactSearchOwnerText,
   extractSearchBody,
@@ -650,6 +651,7 @@ export async function publishArtifact(
         recordAttemptPublish(db, input, storageKey, current.current_version, true, now);
         syncPublishedSearch(db, storageKey, fields, input, project.id, searchBody);
       })();
+      noteFeatureUsed("artifact");
       return {
         key: publicKey,
         version: current.current_version,
@@ -669,6 +671,7 @@ export async function publishArtifact(
         `artifact publish: prune failed for ${publicKey}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    noteFeatureUsed("artifact");
     return {
       key: publicKey,
       version,

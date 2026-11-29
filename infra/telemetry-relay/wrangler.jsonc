@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "stageflow-telemetry-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "telemetry.stage-flow.dev", "custom_domain": true },
+    { "pattern": "telemetry.stage-flow.dev/*", "zone_name": "stage-flow.dev" }
+  ],
+  "observability": { "enabled": false },
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "4207", "simple": { "limit": 30, "period": 60 } }
+  ]
+}

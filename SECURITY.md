@@ -28,7 +28,7 @@ Stageflow is a local CLI and operator console:
 - **In scope:** the `sf` / `stageflow` CLI, bundled operator UI, MCP endpoint served by `sf ui`, and SQLite state under `~/.stageflow/`
 - **Out of scope:** third-party model providers (Anthropic, OpenAI, etc.), Pi runtime behavior, and project YAML you author locally
 
-Stageflow does not collect telemetry or phone home. Credentials are stored locally at `~/.stageflow/agent/auth.json`.
+Stageflow sends no data to its maintainers unless you opt in to [product telemetry](docs/telemetry.md): anonymous usage counts, off by default, sent only by the Host, never containing prompts, code, paths, names or secrets, and lockable off with `DO_NOT_TRACK=1` or `STAGEFLOW_TELEMETRY=0`. Credentials are stored locally at `~/.stageflow/agent/auth.json`.
 
 A stage does not receive the control token. Its cache, temporary and working directories are inside the data directory (`~/.stageflow` by default, `/data` in Docker), and an unsandboxed stage runs as your user, so it can find and read the token file. Use the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`) when a stage runs untrusted code.
 

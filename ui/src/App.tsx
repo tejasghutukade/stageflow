@@ -63,6 +63,7 @@ import { AppShell as RedesignAppShell } from "./redesign/shell/AppShell";
 import { AppRail as RedesignAppRail } from "./redesign/shell/AppRail";
 import { ConsoleOverlays } from "./redesign/ConsoleOverlays";
 import { ControlTokenGate } from "./redesign/ControlTokenGate";
+import { TelemetryConsentPrompt } from "./redesign/telemetry/TelemetryConsentPrompt";
 import { workspaceLabelFromSnapshot } from "./redesign/inbox/inboxViews";
 import {
   readNotifyPreference,
@@ -429,6 +430,7 @@ export function App() {
   return (
     <RunCatalogProvider catalog={catalog}>
       <ControlTokenGate />
+      <TelemetryConsentPrompt />
       <ConsoleRoot />
     </RunCatalogProvider>
   );

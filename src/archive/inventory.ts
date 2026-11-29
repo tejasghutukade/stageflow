@@ -59,6 +59,7 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "host.lock", kind: "never", reason: "belongs to the running Host" },
   { path: "host-id", kind: "never", reason: "identifies this directory; read for the manifest only" },
   { path: "service.log", kind: "never", reason: "log" },
+  { path: "telemetry.json", kind: "never", reason: "telemetry consent and Install ID belong to this machine; a restored Host asks again" },
 ];
 
 /** Never copied from inside a run's workspace: the stage agent's own directory and any credentials file. */

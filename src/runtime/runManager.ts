@@ -1930,17 +1930,18 @@ export class RunManager {
       derivedProjectRoot,
       resolved.kind === "path" ? resolved.taskPath : undefined,
       submission,
-      undefined,
-      input.callerId,
-      input.skills,
-      input.dispatchKey,
-      input.origin,
+      {
+        callerId: input.callerId,
+        skills: input.skills,
+        dispatchKey: input.dispatchKey,
+        origin: input.origin,
+      },
     );
   }
 
   async rerun(
     runId: string,
-    options?: { pinned?: boolean; callerId?: string | null },
+    options?: { pinned?: boolean; callerId?: string | null; origin?: RunOrigin },
   ): Promise<StartRunResult> {
     if (!this.acceptingWork) {
       return {
@@ -2036,8 +2037,11 @@ export class RunManager {
       rerunProjectRoot,
       undefined,
       undefined,
-      pinned,
-      options?.callerId,
+      {
+        pinned,
+        callerId: options?.callerId,
+        origin: options?.origin,
+      },
     );
   }
 
@@ -3166,12 +3170,19 @@ export class RunManager {
     projectRoot?: string,
     taskPath?: string,
     submission?: RunSubmission,
-    pinned?: { ref: string; resolvedSha: string },
-    callerId?: string | null,
-    skills?: SkillsPayload,
-    dispatchKey?: string,
-    origin?: RunOrigin,
+    options?: {
+      pinned?: { ref: string; resolvedSha: string };
+      callerId?: string | null;
+      skills?: SkillsPayload;
+      dispatchKey?: string;
+      origin?: RunOrigin;
+    },
   ): Promise<StartRunResult> {
+    const pinned = options?.pinned;
+    const callerId = options?.callerId;
+    const skills = options?.skills;
+    const dispatchKey = options?.dispatchKey;
+    const origin = options?.origin;
     const persistence = pipelinePersistenceForStart(pipeline);
     if (!persistence.ok) {
       return {

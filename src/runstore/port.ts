@@ -88,7 +88,15 @@ export type PipelineTrackProjection = {
   edges: PipelineTrackEdge[];
 };
 
-export type RunOrigin = "eval";
+export type RunOrigin = "eval" | "ui" | "cli" | "mcp";
+
+export type RunTerminalEvent = {
+  runId: string;
+  status: "succeeded" | "failed" | "cancelled";
+  finishedAt: string;
+};
+
+export type RunTerminalHook = (event: RunTerminalEvent) => void;
 
 export type RunMeta = {
   run_id: string;
@@ -120,7 +128,7 @@ export type RunMeta = {
   pipeline_source?: "inline" | "path";
   caller_id?: string;
   /** `eval` for stage runs started by an eval run; absent for normal runs. */
-  origin?: RunOrigin;
+  origin?: Extract<RunOrigin, "eval">;
   run_manifest?: unknown;
   skip_gates?: boolean;
   /**
@@ -521,6 +529,12 @@ export type CreateRunInput = {
    */
   inlinePipeline?: InlinePipelineDefinition;
   callerId?: string;
+  /**
+   * Stored in `runs.origin`. `eval` is returned on run meta and excluded from
+   * normal lists. `ui`, `cli`, and `mcp` are kept for product telemetry and
+   * omitted from run meta. Eval, triggers, schedules, and A2A omit it, so
+   * those runs emit no `run_finished`.
+   */
   origin?: RunOrigin;
   runManifest?: unknown;
   skipGates?: boolean;
@@ -534,7 +548,7 @@ export type ListRunsFilter = {
   pipeline?: string;
   caller_id?: string;
   /** Default (undefined) hides eval stage runs; `"any"` includes them; `"eval"` returns only them. */
-  origin?: RunOrigin | "any";
+  origin?: Extract<RunOrigin, "eval"> | "any";
 };
 
 /** Light rows for run_stats. Inclusive window on created_at. Eval-origin runs are omitted. */
@@ -635,6 +649,8 @@ export interface RunStore {
   /** Hard-delete every run-scoped row. Throws `Run not found: …` when missing. */
   deleteRun(runId: string): Promise<void>;
   readRunMeta(runId: string): Promise<RunMeta>;
+  /** Stored `runs.origin`, including `ui` / `cli` / `mcp` omitted from run meta. */
+  readRunOrigin(runId: string): Promise<string | null>;
   readTaskYaml(runId: string): Promise<string>;
   readPipelineBody(runId: string): Promise<string | null>;
   /**

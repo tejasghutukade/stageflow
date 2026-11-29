@@ -88,6 +88,35 @@ describe("loadHostConfig", () => {
     );
   });
 
+  it("accepts STAGEFLOW_TELEMETRY as a known env key", () => {
+    const home = tempHome();
+    expect(() =>
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_TELEMETRY: "1" },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_TELEMETRY: "0" },
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts telemetry PostHog override env keys", () => {
+    const home = tempHome();
+    expect(() =>
+      loadHostConfig({
+        homeDir: home,
+        env: {
+          STAGEFLOW_TELEMETRY_ENDPOINT: "http://127.0.0.1:9/batch/",
+          STAGEFLOW_TELEMETRY_KEY: "phc_test",
+        },
+      }),
+    ).not.toThrow();
+  });
+
   it("accepts STAGEFLOW_SECRET_REGISTRY as a known env key", () => {
     const home = tempHome();
     expect(() =>

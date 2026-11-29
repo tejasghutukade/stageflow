@@ -267,6 +267,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
         const result = await manager.rerun(flat.from_run, {
           ...(flat.pinned !== undefined ? { pinned: flat.pinned } : {}),
           callerId,
+          origin: "mcp",
         });
         if (!result.ok) {
           writeAudit(auditLog, {
@@ -362,6 +363,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
             pipeline: pipelineDef,
             task: taskInput,
             ...(stageProjectRoot !== undefined ? { projectRoot: stageProjectRoot } : {}),
+            origin: "mcp",
           });
         } catch (err) {
           if (err instanceof PipelineValidationError) {
@@ -502,6 +504,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
           ...(ci_job_url !== undefined ? { ciJobUrl: ci_job_url } : {}),
           ...(skills !== undefined ? { skills } : {}),
           callerId,
+          origin: "mcp",
         });
       } catch (err) {
         if (err instanceof PipelineValidationError) {

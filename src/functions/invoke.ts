@@ -30,6 +30,7 @@ import { agentProjectKey, FunctionStore } from "./store.js";
 import { FunctionService } from "./service.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
 import type { FunctionInvokeResult, JsonObject, JsonValue } from "./protocol.js";
+import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 
 export type FunctionTestMocks = {
   files?: Array<{ root: "artifacts" | "workspace"; path: string; text: string }>;
@@ -275,6 +276,7 @@ export class FunctionInvoker {
     sessionId?: string | null;
     invocationId?: string;
   }): Promise<FunctionRunView> {
+    noteFeatureUsed("function");
     const started = Date.now();
     const result = await this.broker.invoke({
       invocationId: input.invocationId ?? randomUUID(),

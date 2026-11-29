@@ -7,7 +7,7 @@ export default defineConfig({
     // A tsx CLI spawn exceeds the 5s default while a shard's workers are busy.
     testTimeout: 30_000,
     globalSetup: ["tests/globalSetup.socketLeakGuard.ts"],
-    setupFiles: ["tests/setup/credentialHomePin.ts"],
+    setupFiles: ["tests/setup/credentialHomePin.ts", "tests/setup/telemetryNetworkGuard.ts"],
     env: {
       STAGEFLOW_MIN_FREE_DISK_BYTES: "0",
       STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS: "0",

@@ -9,6 +9,7 @@ import {
   type ProviderAuthContext,
   type ProviderAuthStatus,
 } from "./providerAuth.js";
+import { emitProviderConnected } from "../telemetry/productEvents.js";
 
 export type LoginSessionStatus =
   | "running"
@@ -312,12 +313,14 @@ export async function startOAuthLoginSession(
       if (session.status !== "running") return;
       session.status = "completed";
       session.provider = await statusForProvider(runtime, providerId);
+      emitProviderConnected(providerId);
     } catch (err) {
       if (session.status === "cancelled") {
         return;
       }
       if (err instanceof CredentialSynchronizationError) {
         session.status = "completed";
+        emitProviderConnected(providerId);
         session.warning = {
           message:
             "Connected, but model catalog sync failed. Credentials were saved — you can retry later without disconnecting.",
