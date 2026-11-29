@@ -71,6 +71,7 @@ RUN chmod 755 /usr/local/bin/docker /usr/local/bin/stageflow-entry.sh
 ENV STAGEFLOW_HOME=/data \
   STAGEFLOW_CREDENTIAL_HOME=/data \
   STAGEFLOW_BIND=0.0.0.0 \
+  STAGEFLOW_INSTALL_METHOD=docker \
   STAGEFLOW_NO_AUTOSTART=1 \
   STAGEFLOW_NO_OPEN=1 \
   TMPDIR=/tmp/stageflow \

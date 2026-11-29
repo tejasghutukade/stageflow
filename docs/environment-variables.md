@@ -36,6 +36,7 @@ Every variable the Host and CLI read, in one place. Details live in the page eac
 | `STAGEFLOW_BUILD_SHA` | Commit surfaced on health and `--version --json` |
 | `STAGEFLOW_IMAGE_DIGEST` | Image digest recorded in run manifests |
 | `STAGEFLOW_IN_DOCKER` | `1` marks a container for browser human-login hints |
+| `STAGEFLOW_INSTALL_METHOD` | Overrides automatic install detection for updates (`npm-global`, `docker`, `source`, `npx`, `project-local`, `pnpm-global`, `yarn-global`, `bun-global`, `version-manager-shim`, `managed`, `unknown`). Invalid values are ignored; the Docker image sets `docker`. See the update notifier spec in the repo |
 | `STAGEFLOW_LOG_FORMAT`, `STAGEFLOW_LOG_LEVEL`, `STAGEFLOW_LOG_MAX_LINE_BYTES` | Host logging. See [CLI reference](cli-reference.md#environment-variables-selected) |
 
 ## Runs, stages and storage
