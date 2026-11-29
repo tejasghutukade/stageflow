@@ -113,6 +113,14 @@ import { readTelemetryEnvSnapshot } from "../telemetry/envSnapshot.js";
 import { hostStartedProperties } from "../telemetry/hostFacts.js";
 import { createPostHogTelemetrySink } from "../telemetry/posthogSink.js";
 import type { TelemetrySink } from "../telemetry/sink.js";
+import { UpdateService, type UpdateServiceDeps } from "../update/updateService.js";
+import { drainFromRunManager, type UpdateDrain } from "../update/runManagerDrain.js";
+import {
+  createLivePreflightReaders,
+  createLivePreflightSignals,
+} from "../update/livePreflight.js";
+import { probeInstallEnvironmentFromProcess } from "../update/liveInstallProbe.js";
+import type { InstallDescriptor } from "../update/types.js";
 
 process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
@@ -145,6 +153,18 @@ export type StageflowHostOptions = {
   listen?: { host: string; port: number };
   /** Delivery target for product telemetry. Tests pass a fake. Defaults to the PostHog sink. */
   telemetrySink?: TelemetrySink;
+  /** Test seam for update registry and GitHub fetches. */
+  updateFetch?: typeof fetch;
+  updateNow?: () => number;
+  updateProbe?: () => InstallDescriptor;
+  /** When set, bootstrap uses this instead of constructing UpdateService. */
+  updateService?: UpdateService;
+  updateSkipSchedule?: boolean;
+  updateLaunch?: import("../update/launchSpec.js").UpdateLaunchSpec;
+  updateExecutor?: import("../update/executor.js").UpdateExecutor;
+  updateDrain?: UpdateDrain;
+  updateDrainDeadlineMs?: number;
+  stageProcessLauncher?: import("../runtime/stageProcessLauncher.js").StageProcessLauncher;
 };
 
 export type StageflowHostBootstrap = {
@@ -212,6 +232,8 @@ export type StageflowHostBootstrap = {
   serveBlocked?: { code: string; reason: string };
   /** Product telemetry for this Host. Later emitters call `getHostTelemetry()`. */
   telemetry: TelemetryEmitter;
+  /** Background update checks and cached status. */
+  updateService?: UpdateService;
 };
 
 
@@ -410,6 +432,20 @@ export async function bootstrapStageflowHost(
   });
   installHostTelemetry(telemetry);
 
+  const updateServiceDeps: UpdateServiceDeps = {
+    homeDir: ctx.globalHome,
+    env,
+    ...(options.updateFetch ? { fetch: options.updateFetch } : {}),
+    ...(options.updateNow ? { now: options.updateNow } : {}),
+    ...(options.updateProbe ? { probe: options.updateProbe } : {}),
+    ...(options.updateSkipSchedule ? { skipSchedule: true } : {}),
+    ...(options.updateLaunch ? { launch: options.updateLaunch } : {}),
+    ...(options.updateExecutor ? { executor: options.updateExecutor } : {}),
+    ...(options.updateDrainDeadlineMs !== undefined ? { drainDeadlineMs: options.updateDrainDeadlineMs } : {}),
+  };
+  const updateService =
+    options.updateService ?? new UpdateService(updateServiceDeps);
+
   if (serveBlocked !== undefined) {
     telemetry.emit("host_started", hostStartedProperties());
     const runChangeBus = options.runChangeBus ?? createRunChangeBus();
@@ -435,6 +471,7 @@ export async function bootstrapStageflowHost(
       storeFilesystem,
       serveBlocked,
       telemetry,
+      updateService,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -539,6 +576,12 @@ export async function bootstrapStageflowHost(
     projectRoot: rootDir,
     isGitProject,
     store,
+    ...(options.stageProcessLauncher
+      ? {
+          stageProcessLauncher: options.stageProcessLauncher,
+          executionMode: "process" as const,
+        }
+      : {}),
     maxConcurrent:
       options.maxConcurrent ??
       (hostConfig?.maxConcurrentRunsExplicit
@@ -757,6 +800,25 @@ export async function bootstrapStageflowHost(
     void channels.stop();
   };
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
+  const preflightHost = {
+    homeDir: ctx.globalHome,
+    cwd,
+    store,
+    manager,
+    evalRunManager,
+    agentHost: () => agentHost,
+    probe:
+      options.updateProbe ?? (() => probeInstallEnvironmentFromProcess({ env })),
+    updateInProgress: () => updateService.isUpdateInProgress(),
+  };
+  updateService.configureApply({
+    drain: options.updateDrain ?? drainFromRunManager(manager),
+    store,
+  });
+  updateService.configurePreflight({
+    signals: createLivePreflightSignals(preflightHost),
+    readers: createLivePreflightReaders(preflightHost),
+  });
   const mcpStateless = resolveMcpStateless({
     mcpStateless: options.mcpStateless,
   });
@@ -845,10 +907,12 @@ export async function bootstrapStageflowHost(
     operatorHostSlot,
     ...(boundPort !== undefined ? { boundPort } : {}),
     telemetry,
+    updateService,
   };
   telemetry.emit("host_started", hostStartedProperties());
   return started;
   } catch (err) {
+    updateService.dispose();
     telemetry.dispose();
     uninstallHostTelemetry(telemetry);
     stopArtifactSearchRepair();

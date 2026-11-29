@@ -52,6 +52,7 @@ import { DOCTOR_USAGE, runDoctorCommand } from "./cli/doctorCommand.js";
 import { READY_USAGE, runReadyCommand } from "./cli/readyCommand.js";
 import { HOST_USAGE, runHostCommand } from "./cli/hostCommand.js";
 import { TELEMETRY_USAGE, runTelemetryCommand } from "./cli/telemetryCommand.js";
+import { UPDATE_USAGE, runUpdateCommand } from "./cli/updateCommand.js";
 import { STARTERS_USAGE, runStartersCommand } from "./cli/startersCommand.js";
 import { pinStageflowHome } from "./project/globalHome.js";
 import { resolveStageflowContext } from "./project/resolveStageflowContext.js";
@@ -126,6 +127,7 @@ const COMMAND_USAGE: Record<string, string> = {
   skills: SKILLS_USAGE,
   browser: BROWSER_USAGE,
   telemetry: TELEMETRY_USAGE,
+  update: UPDATE_USAGE,
   ui: UI_USAGE,
   mcp: MCP_USAGE,
 };
@@ -137,6 +139,9 @@ const USAGE = `Usage:
   sf validate [--pipeline <path>] [--task <path>] [--strict] [--json]
   sf ready [--json] [--pipeline <path>]
   sf telemetry status|on|off [--json]
+  sf update --check [--json]
+  sf update [--yes] [--json]
+  sf update --rollback [--yes] [--json]
   sf doctor [--json] [--pipeline <path>] [--strict]
   sf host status [--json]
   sf starters list|install [--json]
@@ -267,6 +272,7 @@ function parseArgs(argv: string[]): {
     command === "doctor" ||
     command === "ready" ||
     command === "telemetry" ||
+    command === "update" ||
     command === "host" ||
     command === "starters" ||
     command === "graph" ||
@@ -463,6 +469,20 @@ export function parseRunStageArgs(argv: string[]): {
   };
 }
 
+async function nativeModuleCheck(): Promise<number> {
+  try {
+    const mod = await import("better-sqlite3");
+    const db = new mod.default(":memory:");
+    db.prepare("select 1 as ok").get();
+    db.close();
+    console.log("ok");
+    process.exit(0);
+  } catch {
+    console.error("native-check failed");
+    process.exit(1);
+  }
+}
+
 async function handleInternalRunStage(argv: string[]): Promise<number> {
   if (process.env[SF_STAGE_WORKER] !== "1") {
     process.env[SF_STAGE_WORKER] = "1";
@@ -569,6 +589,14 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
 
+    if (argv[2] === "internal" && argv[3] === "native-check") {
+      if (argv.length !== 4) {
+        console.error("Unknown arguments");
+        return 1;
+      }
+      return nativeModuleCheck();
+    }
+
     const ctx = await resolveStageflowContext(process.cwd());
 
     await warnIfHostUsesOtherHome(parsed.command);
@@ -598,6 +626,10 @@ export async function main(argv: string[]): Promise<number> {
 
     if (parsed.command === "telemetry") {
       return runTelemetryCommand(argv.slice(3));
+    }
+
+    if (parsed.command === "update") {
+      return runUpdateCommand(argv.slice(3));
     }
 
     if (parsed.command === "host") {

@@ -1095,6 +1095,49 @@ sf telemetry off [--json]
 
 `status` prints enabled state, stored preference, lock reason (with the env variable that caused it: `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY=0`, or `CI=true`) and Install ID. `on` and `off` persist the choice unless locked. Locked `on` / `off` exit `1` with `Telemetry consent is locked (<cause>)`. `--json` on `status`, `on`, and `off` prints one JSON object of the consent state.
 
+## `sf update`
+
+Check for a newer stable release, apply it, or roll the last update back. End-to-end behaviour, install methods, and privacy: [Updates](updates.md).
+
+```bash
+sf update --check [--json]
+sf update [--yes] [--json]
+sf update --rollback [--yes] [--json]
+```
+
+`--check` prints the current version, the latest stable version, and the install method. When a Host is running for this data directory, it uses `POST /api/update/check`. Otherwise it checks the registry directly. Exit `0` when up to date, `10` when an update is available, `11` when checks are disabled, `1` on a check error. With `--json`, prints one JSON object matching the Host `GET /api/update` shape (`current`, `latest`, `available`, `kind`, `installMethod`, `capability`, `nodeOk`, `enginesNode`, `releases`, `checkedAt`, `lastCheckError`, `checksEnabled`, `checksDisabledReason`).
+
+Without `--check`, `sf update` applies the latest stable version:
+
+- **Host running** for this data directory: `GET /api/update/preflight`, then `POST /api/update/apply` with `{ "version", "confirm" }` both set to that version. The command prints blockers and warnings, then follows `GET /api/update` until the outcome is terminal. While the Host restarts and that route is briefly unreachable, it polls `GET /livez` and continues.
+- **Host down, install can update itself** (`capability.kind` is `auto`): takes the same database backup the Host uses (`includeMigratedDatabases`, no credentials, no artifact bytes), then runs the standalone updater in-process with `restart: false`. Install and verify still roll back (reinstall the previous version, then `sf restore`) on failure. The Host is not restarted. The output tells you to start it with `sf ui` or `sf mcp`.
+- **Any other install:** prints the pinned command text from the status and exits `12`. Nothing is installed and no backup is written.
+
+`--yes` skips the confirmation prompt. If stdin is not a terminal and `--yes` is absent, the command refuses with a clear message and a non-zero exit. It does not wait for input.
+
+`--rollback` restores the newest update journal that has a backup and a terminal outcome of `succeeded`, `rolled_back`, or `failed_manual`. It reinstalls that journal's `fromVersion` and restores its backup through the same updater (`action: "rollback"`, `restart: false`). It warns that runs and changes since that update will be lost. If a Host is running for this data directory, it refuses and tells you to stop the Host. It does not stop the Host. With no update backup, it refuses and changes nothing.
+
+`--json` on apply or rollback prints one object on stdout. Progress lines go to stderr. Fields:
+
+| Field | When |
+|-------|------|
+| `ok` | `true` when the apply succeeded or the rollback finished |
+| `exitCode` | The process exit code |
+| `outcome` | `succeeded`, `rolled_back`, `failed_manual`, `cancelled`, `failed`, `interrupted`, or `up_to_date` |
+| `code` | Failure or refusal code, or `null` |
+| `step` | Journal step for a finished updater run |
+| `updateId` | Update directory id |
+| `fromVersion`, `toVersion` | Versions recorded for the apply or rollback |
+| `backupPath` | Backup archive, when one was taken or restored |
+| `installMethod` | Detected install method |
+| `hostStart` | `sf ui` after a Host-down install that did not restart the Host |
+| `commands` | Pinned command list when the exit is `12` (`id`, `text`) |
+| `reason` | Why the install is not automatic, when the exit is `12` |
+| `blockers`, `warnings` | Preflight items when apply is refused before it starts |
+| `message` | Refusal text (`confirmation_required`, `host_running`, `update_no_backup`) |
+
+Exit codes for apply and rollback are in [CI / exit codes](ci.md#sf-update-apply-and-rollback).
+
 ## `sf doctor`
 
 ```bash
@@ -1102,6 +1145,8 @@ sf doctor [--json] [--pipeline <path>] [--strict]
 ```
 
 Operator preflight: shared `/readyz` checks (store, home, migrations, git), plus bash, Node, credentials presence/source, TLS CA path existence, free disk, and `.mcp.json` commands on PATH. The published artifact store check reports every drift class it finds (hash mismatch, missing content, orphan directory, stale staging), each with a count and up to five example paths, and prints the store size in B, KiB, MiB, or GiB. A separate line, `search index: N artifacts pending`, is the number of artifacts whose body text is not indexed yet. With `--pipeline`, also diffs that pipeline's `requires:` / `secrets:` / stage MCP against the toolchain manifest and curated stage env (same check as MCP `validate` with `preflight: true` / `start_run`). With `--pipeline`, stages that declare [`channels:`](channels.md) also get a live check of each connection (it never sends a message); a failure is `channel_check_failed` with the connection and reason. `--strict` treats `unknown_version` as failure. Exits non-zero when any check is `fail`.
+
+The update section reads the cached release-check file and the latest update journal on disk (no network): `update_install` (detected install method and one-click vs manual capability), `update_available` (whether a newer stable version was cached), and `update_interrupted` (when a prior update stopped mid-way, with the step reached, versions, backup path, and recovery instructions). With `--json`, the same data is in the top-level `update` object alongside `checks`.
 
 **Never use `sf doctor` as a container `HEALTHCHECK`.** Use `GET /livez` for liveness; doctor is a human/CI preflight tool.
 

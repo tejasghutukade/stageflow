@@ -23,6 +23,7 @@ import {
   STAGEFLOW_CLIENT_HEADER,
   telemetryOriginFromClientHeader,
 } from "../telemetry/client.js";
+import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
@@ -227,6 +228,9 @@ import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
 import { handleTelemetryRoutes } from "./telemetryRoutes.js";
+import { handleUpdateRoutes } from "./updateRoutes.js";
+import { hostWorkRefusal } from "../runtime/hostWorkGate.js";
+
 import { handleBrowserProfileRoutes } from "./browserProfileRoutes.js";
 import { handleEvalInternalRoutes, isEvalInternalPath, type EvalServices } from "./evalInternalRoutes.js";
 import { handleMemoryRoutes } from "./memoryRoutes.js";
@@ -509,6 +513,7 @@ export type OperatorRouteDeps = {
   memories?: MemoryHost;
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
   sandboxAdvertised?: { origins: string[]; cardsReachable: boolean };
+  updateService?: import("../update/updateService.js").UpdateService;
 };
 
 /**
@@ -594,6 +599,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
   if (deps.operatorHostSlot) deps.operatorHostSlot.current = operatorHost;
   const workshopChatRegistry =
     deps.workshopChatRegistry ?? new WorkshopChatSessionRegistry(operatorHost);
+  deps.updateService?.setWorkshopTurnsInFlight(() => workshopChatRegistry.turnsInFlightCount());
   const hostActivity = async (): Promise<HostActivity> => ({
     evals: deps.evalRunManager?.isBusy() ? 1 : 0,
     agent_turns: agentHost?.chat.activeTurnCount() ?? 0,
@@ -634,6 +640,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             req,
             res,
             scope,
+            pathname === "/api/update" || pathname.startsWith("/api/update/")
+              ? { body: { code: "update_not_allowed", error: "Forbidden" } }
+              : undefined,
           );
           if (!authResult.ok) return true;
           return runWithRequestAuth(
@@ -650,6 +659,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (await liveView.handle(req, res)) return true;
         if (isEvalInternalPath(pathname) && (await handleEvalInternalRoutes(req, method, pathname, evalServices, res, json))) return true;
 
+        if (method === "POST" && isAuthoringTurnPath(pathname)) {
+          const refused = hostWorkRefusal();
+          if (refused) {
+            json(res, refused.status, { code: refused.code, error: refused.reason });
+            return true;
+          }
+        }
         if (
           pathname === "/api/agent-author/chat" ||
           pathname === "/api/agent-author/undo" ||
@@ -765,6 +781,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
         if (pathname === "/api/telemetry" || pathname === "/api/telemetry/reset-id") {
           if (await handleTelemetryRoutes(req, method, pathname, res, json)) return true;
+        }
+        if (pathname === "/api/update" || pathname.startsWith("/api/update/")) {
+          if (!assertAllowedHttpAccess({ entries: [] }, req, res)) return true;
+          if (await handleUpdateRoutes(req, method, pathname, res, json, boot.updateService, url)) return true;
         }
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
@@ -4030,6 +4050,7 @@ async function launchUiServer(
             : {}),
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
+          ...(boot.updateService ? { updateService: boot.updateService } : {}),
         });
   const envelope = await createHttpHost({
     boot,
@@ -4063,6 +4084,14 @@ async function launchUiServer(
     server: envelope.server,
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
     afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+  });
+  bindUpdateHandoff({
+    updateService: boot.updateService,
+    url: envelope.url,
+    shutdown,
+    server: envelope.server,
+    ...(envelope.store ? { store: envelope.store } : {}),
+    telemetry: boot.telemetry,
   });
   const closeServer = envelope.server.close.bind(envelope.server);
   envelope.server.close = ((callback?: (error?: Error) => void) => closeServer(error => {
@@ -4101,3 +4130,11 @@ export async function startUiServer(
 }
 
 export { DEFAULT_PORT };
+
+function isAuthoringTurnPath(pathname: string): boolean {
+  return (
+    pathname === "/api/agent-author/chat" ||
+    pathname === "/api/workshop/chat" ||
+    /^\/api\/guide\/threads\/[^/]+\/messages$/.test(pathname)
+  );
+}

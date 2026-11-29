@@ -1,3 +1,4 @@
+import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
 import { AgentError } from "./errors.js";
 import { EVAL_SESSION_SOURCE, isEvalSession } from "./evalSession.js";
 import type { AgentService, AgentSessionDetail } from "./service.js";
@@ -35,6 +36,7 @@ export class AgentChatController {
   }
 
   async send(input: SendTurnInput): Promise<AgentSessionDetail> {
+    assertHostAcceptingWork();
     if (input.sessionId && input.source !== EVAL_SESSION_SOURCE) {
       const { session } = await this.options.service.getSession(input.projectRoot, input.sessionId);
       if (isEvalSession(session)) throw new AgentError("agent.session_eval_readonly", "Eval sessions are read only");

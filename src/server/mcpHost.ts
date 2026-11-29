@@ -19,6 +19,7 @@ import {
   type HttpHostRouteContext,
 } from "./createHttpHost.js";
 import { createOperatorRoutes, type OperatorRoutes } from "./http.js";
+import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
 import {
   installShutdownController,
@@ -48,6 +49,15 @@ export type McpServerOptions = {
   archiveSlot?: import("./archiveRoutes.js").ArchiveSlot;
   /** Delivery target for product telemetry. Tests pass a fake. */
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
+  updateFetch?: typeof fetch;
+  updateNow?: () => number;
+  updateProbe?: () => import("../update/types.js").InstallDescriptor;
+  updateService?: import("../update/updateService.js").UpdateService;
+  updateSkipSchedule?: boolean;
+  updateLaunch?: import("../update/launchSpec.js").UpdateLaunchSpec;
+  updateExecutor?: import("../update/executor.js").UpdateExecutor;
+  updateDrain?: import("../update/runManagerDrain.js").UpdateDrain;
+  updateDrainDeadlineMs?: number;
 };
 
 export async function startMcpServer(
@@ -58,10 +68,20 @@ export async function startMcpServer(
   const boot = await bootstrapStageflowHost({
     ...(options as StageflowHostOptions),
     listen: { host, port },
+    ...(options.updateFetch ? { updateFetch: options.updateFetch } : {}),
+    ...(options.updateNow ? { updateNow: options.updateNow } : {}),
+    ...(options.updateProbe ? { updateProbe: options.updateProbe } : {}),
+    ...(options.updateService ? { updateService: options.updateService } : {}),
+    ...(options.updateSkipSchedule ? { updateSkipSchedule: true } : {}),
+    ...(options.updateLaunch ? { updateLaunch: options.updateLaunch } : {}),
+    ...(options.updateExecutor ? { updateExecutor: options.updateExecutor } : {}),
+    ...(options.updateDrain ? { updateDrain: options.updateDrain } : {}),
+    ...(options.updateDrainDeadlineMs !== undefined ? { updateDrainDeadlineMs: options.updateDrainDeadlineMs } : {}),
   });
   try {
     return await launchMcpServer(boot, options, host, port);
   } catch (error) {
+    boot.updateService?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);
     throw error;
@@ -103,6 +123,7 @@ async function launchMcpServer(
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
           ...(boot.channels ? { channels: boot.channels } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
+          ...(boot.updateService ? { updateService: boot.updateService } : {}),
         });
   const envelope = await createHttpHost({
     boot,
@@ -121,6 +142,14 @@ async function launchMcpServer(
     host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
     afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
   });
+  bindUpdateHandoff({
+    updateService: boot.updateService,
+    url: envelope.url,
+    shutdown,
+    server: envelope.server,
+    ...(envelope.store ? { store: envelope.store } : {}),
+    telemetry: boot.telemetry,
+  });
   const closeServer = envelope.server.close.bind(envelope.server);
   envelope.server.close = ((callback?: (error?: Error) => void) => {
     closeServer((error) => {
@@ -134,6 +163,7 @@ async function launchMcpServer(
   envelope.server.on("close", () => {
     shutdown?.uninstall();
     if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
+    boot.updateService?.dispose();
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown };

@@ -237,6 +237,8 @@ Runtime state (SQLite `state.db` and per-run workspaces) is **global** — `~/.s
 
 Stageflow sends nothing to its maintainers unless you opt in. If you do, the Host sends anonymous usage counts (versions, run outcomes, which features are used), never your prompts, code, YAML, paths, names or secrets. Turn it off or keep it off with **No thanks** in the console prompt, Settings -> Privacy & telemetry, `sf telemetry off`, or `DO_NOT_TRACK=1` (which locks it off). Details and the full event list: [docs/telemetry.md](docs/telemetry.md).
 
+Separately, the Host may **look up new releases** (npm registry, optional `ghcr.io` for Docker, GitHub for release notes) using a fixed User-Agent and no identifying data — not product telemetry. Turn that off in Settings -> Updates, with `STAGEFLOW_UPDATE_CHECK=0`, or it stays off in CI, managed consoles, and source checkouts. [docs/updates.md](docs/updates.md#network-and-privacy).
+
 ## MCP
 
 Host MCP via `sf ui` or `sf mcp` at `http://127.0.0.1:3847/mcp` (URL printed on boot). A bare `/mcp` URL loads the 18 core tools; add `?toolsets=all` (or named sets) for the full 63 — see [Toolsets](docs/mcp.md#toolsets). Sessions are the default. Point a Cursor (or other) MCP client at that URL. Do not run both hosts against the same store.

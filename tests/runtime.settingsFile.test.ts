@@ -119,3 +119,20 @@ describe("settingsFile credentialSource", () => {
     });
   });
 });
+
+describe("settingsFile keeps the update check setting", () => {
+  it("does not turn update checks back on when another setting is saved", async () => {
+    await withIsolatedHome(async (home) => {
+      const outside = path.join(home, "workspace");
+      await mkdir(outside, { recursive: true });
+      const ctx = resolveProjectContext(outside);
+      const { globalSettingsFilePath } = await import("../src/runtime/settingsFile.js");
+      const { writeUpdateCheckEnabled, readUpdateCheckEnabledFromFile } = await import("../src/update/updateSettings.js");
+      writeUpdateCheckEnabled(globalSettingsFilePath(), false);
+      writeFactorySettingsForContext(ctx, { maxConcurrent: 3 });
+      expect(readUpdateCheckEnabledFromFile(globalSettingsFilePath())).toBe(false);
+      const raw = JSON.parse(await readFile(globalSettingsFilePath(), "utf8")) as Record<string, unknown>;
+      expect(raw.maxConcurrent).toBe(3);
+    });
+  });
+});

@@ -10,6 +10,7 @@ import {
 } from "../config/catalogRelativePath.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { EvalsWriteError, FileChangedError, contentHash } from "../config/atomicWrite.js";
+import { HostNotAcceptingError } from "../runtime/hostWorkGate.js";
 import { casesFromRuns, listDatasetCandidates } from "../config/datasetCandidates.js";
 import {
   casesFromSessions,
@@ -1608,7 +1609,9 @@ async function handleCandidates(c: Ctx): Promise<void> {
 }
 
 function mapError(c: Ctx, err: unknown): void {
-  if (err instanceof EvalApiError) {
+  if (err instanceof HostNotAcceptingError) {
+    sendError(c, err.status, err.code, err.message);
+  } else if (err instanceof EvalApiError) {
     sendError(c, err.status, err.code, err.message, err.extra);
   } else if (err instanceof CatalogPathError) {
     c.json(c.res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));

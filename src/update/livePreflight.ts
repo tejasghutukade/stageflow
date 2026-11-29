@@ -1,0 +1,85 @@
+import { statfs } from "node:fs";
+import { promisify } from "node:util";
+import { agentAuthorTurnsInFlight } from "../agents/authorChat.js";
+import type { AgentHostContext } from "../agents/hostContext.js";
+import { guideTurnsInFlight } from "../guide/chat.js";
+import { projectWaitingGates } from "../runread/waitingGates.js";
+import type { RunStore } from "../runstore/port.js";
+import type { RunManager } from "../runtime/runManager.js";
+import type { EvalRunManager } from "../evals/manager.js";
+import { migratedDatabaseBytes } from "./migratedDatabaseBytes.js";
+import { countScheduledTriggersDueWithin } from "./preflightTriggers.js";
+import type { UpdatePreflightReaders, UpdatePreflightSignals } from "./preflight.js";
+import { installPathsFor, readPosixProcessList } from "./processList.js";
+import type { InstallDescriptor } from "./types.js";
+import { UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS } from "./constants.js";
+
+const statfsAsync = promisify(statfs);
+
+async function readFreeBytes(homeDir: string): Promise<number> {
+  try {
+    const stats = await statfsAsync(homeDir);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return 0;
+  }
+}
+
+export type LivePreflightHost = {
+  homeDir: string;
+  cwd: string;
+  store: RunStore;
+  manager: RunManager;
+  evalRunManager?: EvalRunManager;
+  agentHost?: () => AgentHostContext | undefined;
+  probe: () => InstallDescriptor;
+  updateInProgress?: () => boolean;
+  now?: () => Date;
+};
+
+export function createLivePreflightReaders(host: LivePreflightHost): UpdatePreflightReaders {
+  const descriptor = host.probe();
+  return {
+    readFreeBytes: (homeDir) => readFreeBytes(homeDir),
+    readDatabaseBytes: (homeDir) => migratedDatabaseBytes(homeDir),
+    readProcessList: () => readPosixProcessList(),
+    hostPid: process.pid,
+    installPaths: installPathsFor(descriptor),
+  };
+}
+
+export function createLivePreflightSignals(host: LivePreflightHost): UpdatePreflightSignals {
+  const now = host.now ?? (() => new Date());
+  return {
+    activeStageCount: () => host.manager.getHealth().activeStageProcesses,
+    activeStages: () => host.manager.getActiveStageProcessList(),
+    evalRunsBusy: () => host.evalRunManager?.isBusy() ?? false,
+    agentTurnsInFlight: () => host.agentHost?.()?.chat.activeTurnCount() ?? 0,
+    authorTurnsInFlight: () => agentAuthorTurnsInFlight() + guideTurnsInFlight(),
+    updateInProgress: () => host.updateInProgress?.() ?? false,
+    hitlGatesWaitingCount: async () => {
+      const gates = await projectWaitingGates(host.store);
+      return gates.length;
+    },
+    triggersDueSoonCount: async () =>
+      countScheduledTriggersDueWithin(
+        host.store,
+        host.cwd,
+        now(),
+        UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS,
+      ),
+    inboundChannelsOrPublicChat: async () => {
+      const service = host.agentHost?.()?.service;
+      if (!service) return false;
+      try {
+        const agents = await service.list(host.cwd);
+        return agents.some(
+          (agent) =>
+            agent.enabled && (agent.webChatUrl !== null || agent.channelConnection !== null),
+        );
+      } catch {
+        return false;
+      }
+    },
+  };
+}

@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { StoreSchemaError } from "../storeSchemaError.js";
 import { MIGRATION_001 } from "./001-baseline.js";
 import { MIGRATION_002 } from "./002-repository-binding.js";
@@ -135,6 +137,19 @@ export function assertSchemaVersion(
   }
 }
 
+function noteUpdateMigrationProgress(migration: number, done = false): void {
+  const file = process.env.STAGEFLOW_UPDATE_PROGRESS_FILE;
+  if (file === undefined || file.trim() === "") return;
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ at: new Date().toISOString(), migration, done })}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch {
+    // progress only extends the updater's health deadline
+  }
+}
+
 export function applyPendingMigrations(
   db: Database.Database,
   options?: { migrations?: SqliteMigration[] },
@@ -145,6 +160,7 @@ export function applyPendingMigrations(
   if (version > maxKnown) {
     throwStoreSchemaTooNew(db, version, maxKnown);
   }
+  const startVersion = version;
   for (const migration of migrations) {
     if (migration.version <= version) continue;
     if (migration.version !== version + 1) {
@@ -152,6 +168,7 @@ export function applyPendingMigrations(
         `Missing migration between schema version ${version} and ${migration.version}`,
       );
     }
+    noteUpdateMigrationProgress(migration.version);
     db.transaction(() => {
       migration.up(db);
       const appliedAt = new Date().toISOString();
@@ -168,4 +185,5 @@ export function applyPendingMigrations(
     })();
     version = migration.version;
   }
+  if (version !== startVersion) noteUpdateMigrationProgress(version, true);
 }

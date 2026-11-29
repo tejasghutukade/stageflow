@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
 import { PACKAGE_VERSION } from "../package-meta.js";
+import { createInstallProbeInputFromProcess } from "../update/liveInstallProbe.js";
+import { detectInstallType, probeInstallEnvironment } from "../update/installProbe.js";
+import type { InstallProbeInput } from "../update/types.js";
 import type { TelemetryEnvSnapshot } from "./envSnapshot.js";
 import { readTelemetryEnvSnapshot } from "./envSnapshot.js";
 import type {
   TelemetryEventProperties,
-  TelemetryInstallType,
   TelemetryOperatingSystem,
 } from "./registry.js";
 
@@ -32,15 +33,6 @@ export function nodeMajorVersion(nodeVersion: string): number {
   return Number.isInteger(major) && major >= 0 ? major : 0;
 }
 
-export function detectInstallType(input: {
-  snapshot: TelemetryEnvSnapshot;
-  docker: boolean;
-}): TelemetryInstallType {
-  if (input.snapshot.ci?.trim().toLowerCase() === "true") return "ci";
-  if (input.docker) return "docker";
-  return "npm";
-}
-
 export function hostStartedProperties(input?: {
   version?: string;
   platform?: NodeJS.Platform;
@@ -48,16 +40,29 @@ export function hostStartedProperties(input?: {
   snapshot?: TelemetryEnvSnapshot;
   docker?: boolean;
   env?: NodeJS.ProcessEnv;
+  installProbe?: InstallProbeInput;
 }): TelemetryEventProperties["host_started"] {
   const env = input?.env ?? process.env;
-  const docker = input?.docker ?? (existsSync("/.dockerenv") || env.STAGEFLOW_IN_DOCKER === "1");
+  const snapshot = input?.snapshot ?? readTelemetryEnvSnapshot();
+  const probeEnv = { ...env };
+  if (input?.docker === false) {
+    delete probeEnv.STAGEFLOW_IN_DOCKER;
+  } else if (input?.docker === true) {
+    probeEnv.STAGEFLOW_IN_DOCKER = "1";
+  }
+  const descriptor = probeInstallEnvironment(
+    input?.installProbe ??
+      createInstallProbeInputFromProcess({
+        env: probeEnv,
+        platform: input?.platform,
+        dockerenvExists:
+          input?.docker === undefined ? undefined : input.docker ? true : false,
+      }),
+  );
   return {
     ...stageflowVersionParts(input?.version ?? PACKAGE_VERSION),
     os: telemetryOperatingSystem(input?.platform ?? process.platform),
-    install_type: detectInstallType({
-      snapshot: input?.snapshot ?? readTelemetryEnvSnapshot(),
-      docker,
-    }),
+    install_type: detectInstallType({ snapshot, descriptor }),
     node_major: nodeMajorVersion(input?.nodeVersion ?? process.versions.node),
   };
 }

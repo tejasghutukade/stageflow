@@ -50,7 +50,7 @@
     "ui"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/vendor-artifact-libs.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/vendor-artifact-libs.mjs && node scripts/copy-detached-updater.mjs",
     "test": "vitest run",
     "test:pack": "vitest run --config vitest.pack.config.ts",
     "test:watch": "vitest",

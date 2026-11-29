@@ -2,6 +2,7 @@ import { catalogContextFromStageflow } from "../config/resolveCatalogContext.js"
 import { getCatalogScanPaths } from "../config/browseCatalog.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
+import { hostWorkRefusal } from "./hostWorkGate.js";
 import type { RunManager, StartRunResult } from "./runManager.js";
 import type { TaskFile } from "../types/task.js";
 import { findCatalogPathById } from "./triggerCatalog.js";
@@ -26,6 +27,8 @@ export async function fireTrigger(
   runManager: RunManager,
   options: { cwd?: string; project_root?: string; task?: TaskFile } = {},
 ): Promise<StartRunResult> {
+  const blocked = hostWorkRefusal();
+  if (blocked) return blocked;
   const bootCwd = options.cwd ?? process.cwd();
   const located = await findCatalogTrigger({
     store,
