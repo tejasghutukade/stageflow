@@ -1,4 +1,5 @@
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import path from "node:path";
+import { globalStageflowHome } from "../project/globalHome.js";
 import type { OperatorCatalog } from "../runtime/stageAttemptBootstrap.js";
 
 export type OperatorCatalogFlags = {
@@ -25,7 +26,7 @@ export function resolveOperatorCatalog(input: {
   const agentDir =
     nonempty(input.flags.operatorAgentDir) ??
     nonempty(input.env.STAGEFLOW_OPERATOR_AGENT_DIR) ??
-    getAgentDir();
+    path.join(globalStageflowHome(), "agent");
 
   return { cwd, agentDir };
 }

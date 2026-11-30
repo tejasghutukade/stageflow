@@ -16,7 +16,11 @@ import { warmIsolatedMcpMetadata } from "../../agent/piIsolatedMcpProbe.js";
 import { createPiAgentSession, createSealedResourceLoader } from "../../agent/piSessionFactory.js";
 import { createPiSettingsManager } from "../../agent/piSettings.js";
 import { createSessionContextWiring } from "../../compaction/sessionWiring.js";
-import { bindCursorApiKey, isCursorModelRef } from "../../agent/cursorProvider.js";
+import {
+  cursorCredentialMissingReason,
+  isCursorModelRef,
+  readCursorApiKey,
+} from "../../agent/cursorProvider.js";
 import { findProviderSupport } from "../../agent/providerSupport.js";
 import { agentHoldsSaveCard, grantedBuiltinTools, type AgentDefinition } from "../../config/loadAgent.js";
 import { stripIdentityToolsFromDefinition } from "../consumerSafety.js";
@@ -170,7 +174,6 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   if (!provider && !isUsableAuthFile(authPath)) {
     throw new AgentError("agent.backend_unavailable", "Provider auth is not configured. Add credentials in Providers, then retry.");
   }
-  const restoreKey = bindCursorApiKey(modelId);
   const extensionPaths: string[] = [];
   let restoreProvider: (() => void) | undefined;
   if (provider) {
@@ -180,7 +183,6 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     restoreProvider = prepared.restore;
   }
   const cleanup = () => {
-    restoreKey?.();
     restoreProvider?.();
   };
 
@@ -189,6 +191,11 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   try {
     await mkdir(options.agentDir, { recursive: true });
     const modelRuntime = await ModelRuntime.create({ authPath, modelsPath: path.join(path.dirname(authPath), "models.json") });
+    if (isCursorModelRef(modelId)) {
+      const key = readCursorApiKey();
+      if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
+      await modelRuntime.setRuntimeApiKey("cursor", key);
+    }
     const settingsManager = createPiSettingsManager();
 
     const mcpServers = Object.keys(definition.tools.mcp);

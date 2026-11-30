@@ -427,7 +427,7 @@ describe("providerAuth", () => {
     });
   });
 
-  it("keeps PI_CODING_AGENT_DIR on the process agent directory when the credential root differs", async () => {
+  it("puts agentDir on the bootstrap from the data home when the credential root differs", async () => {
     await withDistinctRoots(async ({ data, creds }) => {
       expect(sfOwnedAuthPath()).toBe(path.join(creds, "agent", "auth.json"));
       const { root, cleanup } = await initTempGitRepo();
@@ -443,9 +443,7 @@ describe("providerAuth", () => {
         boot.stopScheduleSource();
         boot.stopGithubPollSource();
         boot.stopEmailSource();
-        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBe(
-          path.join(data, "agent"),
-        );
+        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBeUndefined();
         expect(boot.agentDir).toBe(path.join(data, "agent"));
       } finally {
         await cleanup();

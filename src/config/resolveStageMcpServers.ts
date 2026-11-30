@@ -8,6 +8,7 @@ import {
   readMcpSecrets,
 } from "./mcpHostCatalog.js";
 import type { FrozenHostLoginServer } from "./hostLoginMcp.js";
+import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
@@ -245,7 +246,7 @@ function coarseMcpTransport(
 
 function cachedToolNames(name: string): string[] {
   try {
-    return listCachedMcpTools(name)?.tools.map((tool) => tool.name) ?? [];
+    return listCachedMcpTools(name, resolveHostAgentDir())?.tools.map((tool) => tool.name) ?? [];
   } catch {
     return [];
   }

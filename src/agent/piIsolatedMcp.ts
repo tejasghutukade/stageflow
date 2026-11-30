@@ -5,7 +5,7 @@ import {
   type InlineExtension,
   createEventBus,
 } from "@earendil-works/pi-coding-agent";
-import { prepareMcpOAuth } from "../config/mcpOAuth.js";
+import { useHostMcpGrantEnv } from "../config/mcpOAuth.js";
 import {
   StageMcpError,
   type ResolvedMcpServers,
@@ -364,7 +364,7 @@ export async function attachIsolatedMcp(
   let oauth = false;
   if (Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
     try {
-      prepareMcpOAuth();
+      useHostMcpGrantEnv();
       oauth = true;
     } catch {
       // Sign-in is optional; a store that cannot be prepared must not stop servers that need none.

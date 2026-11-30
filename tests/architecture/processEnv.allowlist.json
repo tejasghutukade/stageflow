@@ -1,0 +1,33 @@
+{
+  "src/agent/cursorProvider.ts": {
+    "CURSOR_SETTING_SOURCES_ENV": "host-constant"
+  },
+  "src/cli.ts": {
+    "SF_STAGE_WORKER": "worker-only",
+    "SF_WORKER_STAGEFLOW_HOME": "worker-only",
+    "STAGEFLOW_CONTROL_TOKEN": "host-constant",
+    "STAGEFLOW_HOME": "worker-only"
+  },
+  "src/config/mcpOAuth.ts": {
+    "MCP_AUTH_CACHE_DISABLE_ENV": "host-constant",
+    "OAUTH_FILE_KEY_ENV": "library-env",
+    "PI_CODING_AGENT_DIR": "library-env"
+  },
+  "src/net/proxy.ts": {
+    "NO_PROXY": "host-constant"
+  },
+  "src/project/globalHome.ts": {
+    "STAGEFLOW_HOME": "host-constant"
+  },
+  "src/runstore/assertTmpdir.ts": {
+    "SQLITE_TMPDIR": "host-constant",
+    "TMPDIR": "host-constant"
+  },
+  "src/runtime/stageRoots.ts": {
+    "PI_CODING_AGENT_DIR_ENV": "worker-only",
+    "STAGEFLOW_RUN_WORKSPACE": "test-only"
+  },
+  "src/server/bootstrap.ts": {
+    "PI_MCP_ADAPTER_DISABLE_AUTH_CACHE": "host-constant"
+  }
+}

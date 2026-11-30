@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export type McpToolInfo = {
   /** The name to put in an agent's `tools.mcp.<server>` list. */
@@ -28,7 +27,7 @@ export function grantNameForMcpTool(server: string, tool: string): string {
  */
 export function listCachedMcpTools(
   server: string,
-  agentDir: string = getAgentDir(),
+  agentDir: string,
 ): McpToolList | undefined {
   const file = path.join(agentDir, "mcp-cache.json");
   if (!existsSync(file)) return undefined;

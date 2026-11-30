@@ -329,6 +329,76 @@ describe("StageProcessLauncher", () => {
     expect(envs[1]?.CURSOR_API_KEY).toBeUndefined();
   });
 
+  it("injects CURSOR_API_KEY from the credential root when the Host process env has none", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { resetGlobalStageflowHomeForTests } = await import(
+      "../src/project/globalHome.js"
+    );
+    const rootDir = await mkdtemp(path.join(tmpdir(), "sf-stage-cursor-cred-"));
+    const data = await mkdtemp(path.join(tmpdir(), "sf-stage-cursor-data-"));
+    const creds = await mkdtemp(path.join(tmpdir(), "sf-stage-cursor-creds-"));
+    const envs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const previous = {
+      key: process.env.CURSOR_API_KEY,
+      keyFile: process.env.CURSOR_API_KEY_FILE,
+      home: process.env.STAGEFLOW_HOME,
+      credHome: process.env.STAGEFLOW_CREDENTIAL_HOME,
+      allow: process.env.STAGEFLOW_STAGE_ENV_ALLOW,
+      passthrough: process.env.STAGEFLOW_STAGE_ENV_PASSTHROUGH,
+    };
+    process.env.STAGEFLOW_HOME = data;
+    process.env.STAGEFLOW_CREDENTIAL_HOME = creds;
+    resetGlobalStageflowHomeForTests();
+    delete process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEY_FILE;
+    delete process.env.STAGEFLOW_STAGE_ENV_ALLOW;
+    delete process.env.STAGEFLOW_STAGE_ENV_PASSTHROUGH;
+    const credentialKey = path.join(creds, "agent", "cursor-api-key");
+    await mkdir(path.dirname(credentialKey), { recursive: true });
+    await writeFile(credentialKey, "cursor-key-from-credential-root\n");
+
+    const launcher = new StageProcessLauncher({
+      cliEntry: mockWorker,
+      forkFn: ((...args: Parameters<typeof childProcess.fork>) => {
+        envs.push(args[2]?.env);
+        const child = new EventEmitter() as ChildProcess;
+        child.stdout = null;
+        child.stderr = null;
+        child.pid = 42;
+        queueMicrotask(() => child.emit("exit", 0, null));
+        return child;
+      }) as typeof childProcess.fork,
+    });
+
+    try {
+      await launcher.launch({
+        runId: "r-cursor-cred",
+        stageId: "draft",
+        rootDir,
+        model: "cursor/composer-2-5",
+      });
+      expect(process.env.CURSOR_API_KEY).toBeUndefined();
+      expect(envs[0]?.CURSOR_API_KEY).toBe("cursor-key-from-credential-root");
+    } finally {
+      if (previous.key === undefined) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = previous.key;
+      if (previous.keyFile === undefined) delete process.env.CURSOR_API_KEY_FILE;
+      else process.env.CURSOR_API_KEY_FILE = previous.keyFile;
+      if (previous.home === undefined) delete process.env.STAGEFLOW_HOME;
+      else process.env.STAGEFLOW_HOME = previous.home;
+      if (previous.credHome === undefined) delete process.env.STAGEFLOW_CREDENTIAL_HOME;
+      else process.env.STAGEFLOW_CREDENTIAL_HOME = previous.credHome;
+      if (previous.allow === undefined) delete process.env.STAGEFLOW_STAGE_ENV_ALLOW;
+      else process.env.STAGEFLOW_STAGE_ENV_ALLOW = previous.allow;
+      if (previous.passthrough === undefined) {
+        delete process.env.STAGEFLOW_STAGE_ENV_PASSTHROUGH;
+      } else {
+        process.env.STAGEFLOW_STAGE_ENV_PASSTHROUGH = previous.passthrough;
+      }
+      resetGlobalStageflowHomeForTests();
+    }
+  });
+
   it("resolves after-phase completion grants on the host", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "sf-stage-fn-after-"));
     const sent: unknown[] = [];

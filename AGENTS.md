@@ -103,6 +103,7 @@ Feature code reaches the database, child processes and the filesystem only throu
 - A new adapter (the one place that talks to the database, a process or the disk for an interface) may be added to the allowlist; say why in the PR.
 - When your change removes the last such import from a file, remove that file from the allowlist. The test fails until you do.
 - A new interface method ships with its conformance test in the same PR.
+- Do not write to `process.env` in Host code. Pass the value as an argument or in a child process's `env`. `tests/architecture.processEnv.test.ts` allows only Host-wide constants, stage worker flags and values a library reads only from the environment.
 
 ### Reusable JavaScript functions
 
