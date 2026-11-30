@@ -105,17 +105,21 @@ export function currentExplicitAuthPath(): string | undefined {
   return explicitAuthPath.getStore();
 }
 
+/** The auth.json the local owner's model access reads, honoring a scoped explicit path. */
+export function currentAuthPath(): string {
+  return currentExplicitAuthPath() ?? sfOwnedAuthPath();
+}
+
 export function resolveCredentialBinding(
   ctx: ProjectContext | string,
   _options: ResolveCredentialBindingOptions = {},
 ): CredentialBinding {
-  const explicit = currentExplicitAuthPath();
   const projectCtx =
     typeof ctx === "string" ? resolveProjectContext(ctx) : ctx;
   const persisted = readCredentialSourceFromContext(projectCtx);
   return {
     source: "sf_owned",
-    authPath: explicit ?? sfOwnedAuthPath(),
+    authPath: currentAuthPath(),
     provisional: persisted === undefined,
   };
 }

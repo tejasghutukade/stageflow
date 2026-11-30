@@ -32,7 +32,8 @@ import type { MemoryHost } from "../memory/host.js";
 import { handleTriggerRoutes } from "./triggerRoutes.js";
 import { guideWriteRoot } from "../guide/writeRoot.js";
 import { handleEvalRoutes } from "./evalRoutes.js";
-import { defaultLoadJudgePrices } from "../evals/engine/promptfoo/judgeServices.js";
+import type { ModelAccess } from "../models/modelAccess.js";
+import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
 import { engineStatus as promptfooEngineStatus } from "../evals/engine/promptfoo/status.js";
 import {
   readCatalogFileForHttp,
@@ -531,6 +532,8 @@ export type OperatorRouteDeps = {
   updateService?: import("../update/updateService.js").UpdateService;
   /** Host-owned model catalog. */
   modelCatalog: ModelCatalog;
+  /** Host-owned model access for the operator agent. */
+  modelAccess: ModelAccess;
 };
 
 /**
@@ -595,6 +598,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       projectRoot: cwd,
       ...(workshopPin ? { workshopPin } : {}),
       guideHtmlCardsAvailable: () => deps.sandboxAdvertised?.cardsReachable === true,
+      modelAccess: deps.modelAccess,
       guideDeps: {
         manager,
         store,
@@ -3720,7 +3724,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             auditLog,
             engineStatus: () => promptfooEngineStatus({ home: globalStageflowHome() }),
             agents: () => agentHost?.service,
-            loadPrices: defaultLoadJudgePrices,
+            loadPrices: createJudgePriceLoader(boot.modelAccess),
             triage: { judgeBackend: () => agentHost?.backend },
             isKnownModel: (id) => boot.modelCatalog.isKnown(id),
             modelCatalog: boot.modelCatalog,
@@ -4106,6 +4110,7 @@ async function launchUiServer(
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          modelAccess: boot.modelAccess,
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,
           guideChat: boot.guideChat,

@@ -7,6 +7,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAgentAdapter } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
+import { ownerScope } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import {
   STAGEFLOW_AGENT_AUTH_PATH_ENV,
@@ -201,6 +202,29 @@ describe("stage worker opens the host-stamped auth file", () => {
         spy.mockRestore();
       }
       expect(existsSync(path.join(attempt, "agent", "auth.json"))).toBe(false);
+    });
+  });
+
+  it("opens the stage's model runtime through model access with the run's owner and the attempt binding", async () => {
+    await withSplitCredentialRoot(async ({ data, attempt, hostAuth }) => {
+      await mkdir(path.dirname(hostAuth), { recursive: true });
+      await writeFile(hostAuth, JSON.stringify({ anthropic: { type: "api_key", key: "k" } }));
+      enterWorker(attempt, hostAuth);
+      const roots = workerRoots(data);
+      const openModelRuntime = vi.fn(async () => {
+        throw new Error("fake-model-access");
+      });
+      const owner = ownerScope("tenant-a");
+      const result = await new PiAgentAdapter({ openModelRuntime }).runStage({
+        ...stageInput(roots),
+        owner,
+      });
+      expect(result).toMatchObject({ ok: false, reason: "fake-model-access" });
+      expect(openModelRuntime).toHaveBeenCalledWith({
+        owner,
+        purpose: "stage",
+        binding: { authPath: hostAuth },
+      });
     });
   });
 

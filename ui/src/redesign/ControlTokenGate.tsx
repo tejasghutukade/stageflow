@@ -46,10 +46,11 @@ export function ControlTokenGate() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Every 401 from any request lands here, and several arrive after the gate is already open. Opening is
+  // idempotent: it never touches the draft or the message on screen. Only the first 401 sees the stored
+  // token (it clears it), so a later one must not turn the "saved token rejected" notice off.
   const openGate = (hadStoredToken: boolean) => {
-    setToken("");
-    setError("");
-    setStoredRejected(hadStoredToken);
+    setStoredRejected((current) => current || hadStoredToken);
     setOpen(true);
   };
 

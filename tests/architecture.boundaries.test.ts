@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { callsModelRuntimeCreate, findModelRuntimeCreateFiles } from "./helpers/modelRuntimeScan.js";
 import {
   findRestrictedImports,
   type BoundaryRule,
@@ -12,7 +13,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const allowlistPath = path.join(repoRoot, "tests/architecture/boundaries.allowlist.json");
 const allowlistFile = "tests/architecture/boundaries.allowlist.json";
 
-const RULES = ["sqlite", "child_process", "fs"] as const satisfies readonly BoundaryRule[];
+const RULES = ["sqlite", "child_process", "fs", "model_runtime"] as const satisfies readonly BoundaryRule[];
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".mjs", ".js"]);
 
@@ -23,6 +24,7 @@ function repoRelative(abs: string): string {
 }
 
 function permanentlyAllowed(rule: BoundaryRule, file: string): boolean {
+  if (rule === "model_runtime") return file === "src/models/localModelAccess.ts";
   return rule === "sqlite" && file.startsWith("src/runstore/sqlite/");
 }
 
@@ -48,6 +50,13 @@ function scanSrc(): Map<string, RestrictedImport[]> {
     const rel = repoRelative(abs);
     const hits = findRestrictedImports(readFileSync(abs, "utf8"), rel);
     if (hits.length > 0) importsByFile.set(rel, hits);
+  }
+  for (const abs of findModelRuntimeCreateFiles(walkSrc(path.join(repoRoot, "src")))) {
+    const rel = repoRelative(abs);
+    importsByFile.set(rel, [
+      ...(importsByFile.get(rel) ?? []),
+      { rule: "model_runtime", specifier: "ModelRuntime.create" },
+    ]);
   }
   return importsByFile;
 }
@@ -102,7 +111,11 @@ function violationLines(
       const listed = allowlist[hit.rule];
       if (Array.isArray(listed) && listed.includes(file)) continue;
       unexpected.push(
-        `${file} imports "${hit.specifier}" (rule ${hit.rule}). Use an interface, or if this file is an adapter, add "${file}" to ${allowlistFile} under "${hit.rule}" and explain why in the PR.`,
+        `${file} imports "${hit.specifier}" (rule ${hit.rule}). ${
+          hit.rule === "model_runtime"
+            ? "Open Pi's model runtime through ModelAccess.openModelRuntime."
+            : `Use an interface, or if this file is an adapter, add "${file}" to ${allowlistFile} under "${hit.rule}" and explain why in the PR.`
+        }`,
       );
     }
   }
@@ -176,6 +189,23 @@ describe("findRestrictedImports", () => {
   });
 });
 
+describe("callsModelRuntimeCreate", () => {
+  it("detects the call expression", () => {
+    expect(callsModelRuntimeCreate(`const r = await ModelRuntime.create({ authPath });\n`, "a.ts")).toBe(true);
+  });
+
+  it("ignores comments, strings, types and other receivers", () => {
+    const source = [
+      `// ModelRuntime.create({})`,
+      `const text = "ModelRuntime.create(x)";`,
+      `type Made = Awaited<ReturnType<typeof ModelRuntime.create>>;`,
+      `Other.create({});`,
+      "",
+    ].join("\n");
+    expect(callsModelRuntimeCreate(source, "b.ts")).toBe(false);
+  });
+});
+
 describe("architecture boundaries", () => {
   it("matches the committed allowlist", () => {
     const problems = violationLines(scanSrc(), readAllowlist(), (file) => {
@@ -200,6 +230,7 @@ describe("architecture boundaries", () => {
       sqlite: ["src/missing.ts", "src/listed-sqlite.ts"],
       child_process: ["src/dup.ts", "src/dup.ts"],
       fs: ["src/keep.ts", "src/old.ts"],
+      model_runtime: [],
     };
     const exists = (file: string) => file !== "src/missing.ts";
     expect(violationLines(importsByFile, allowlist, exists)).toEqual([

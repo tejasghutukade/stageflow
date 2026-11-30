@@ -5,7 +5,7 @@
  * AgentSessionRuntime / interactive / RPC). The session is sealed from host
  * and global Pi resources. The stage assignment is the system prompt. Opt-in
  * checkout AGENTS.md is extra text; the sealed loader stays off. Operator credentials come from
- * `ModelRuntime.create({ authPath })` using the factory-resolved binding
+ * `openModelRuntime` with the factory-resolved binding
  * (`~/.stageflow/agent/auth.json`).
  *
  * Extension-backed providers (e.g. Cursor via pi-cursor-sdk) plug in through
@@ -40,11 +40,15 @@ import {
   type InlineExtension,
   DefaultResourceLoader,
   defineTool,
-  ModelRuntime,
+  getAgentDir,
+  type ModelRuntime,
   resolveCliModel,
   SessionManager,
   type SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { createLocalModelAccess } from "../models/localModelAccess.js";
+import type { ModelAccess } from "../models/modelAccess.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   hostLoginAttemptKey,
   omitFrozenHostLogin,
@@ -1268,7 +1272,7 @@ export type ReconstructedStageSession = {
 
 type StageSessionWiring = {
   sessionManager: SessionManager;
-  modelRuntime: Awaited<ReturnType<typeof ModelRuntime.create>>;
+  modelRuntime: ModelRuntime;
   settingsManager: SettingsManager;
   loader: DefaultResourceLoader;
   tools: string[];
@@ -1287,6 +1291,7 @@ type StageSessionWiring = {
 async function prepareStageSessionWiring(
   input: StageRunInput,
   sessionManager: SessionManager,
+  modelAccess: ModelAccess,
   existingAskWaitChannel?: AskOperatorWaitChannel,
 ): Promise<StageSessionWiring | StageRunResult> {
   const { roots } = input;
@@ -1421,19 +1426,12 @@ async function prepareStageSessionWiring(
 
   let attached: Awaited<ReturnType<typeof attachIsolatedMcp>> | undefined;
   try {
-    const modelRuntime = await ModelRuntime.create(
-      roots.authPath
-        ? {
-            authPath: roots.authPath,
-            // ModelRuntime otherwise resolves models.json from getAgentDir(),
-            // which bindPiAgentDirEnv seals to an empty per-attempt sandbox
-            // dir. Point it at the same durable agent dir as authPath so
-            // custom providers (e.g. a self-hosted OpenAI-compatible
-            // gateway) defined there stay usable in sealed stage sessions.
-            modelsPath: path.join(path.dirname(roots.authPath), "models.json"),
-          }
-        : undefined,
-    );
+    const modelRuntime = await modelAccess.openModelRuntime({
+      owner: input.owner ?? LOCAL_OWNER,
+      purpose: "stage",
+      ...(roots.authPath ? { binding: { authPath: roots.authPath } } : {}),
+    });
+    if (modelRuntime === undefined) return { ok: false, reason: "Model access is unavailable." };
     const settingsManager = createPiSettingsManager();
     const hostLogin = readFrozenHostLoginServers(
       hostLoginAttemptKey({
@@ -1792,6 +1790,7 @@ function isStageRunResult(
 export async function reconstructStageSessionForAnswer(
   input: StageRunInput,
   answer: OpaqueAnswer,
+  modelAccess: ModelAccess = createStageModelAccess(),
 ): Promise<ReconstructedStageSession> {
   const sessionManager = await openStageSessionManager(
     input.roots,
@@ -1809,7 +1808,7 @@ export async function reconstructStageSessionForAnswer(
     );
   }
 
-  const wiring = await prepareStageSessionWiring(input, sessionManager);
+  const wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess);
   if (isStageRunResult(wiring)) {
     throw new StageSessionReconstructError(
       wiring.ok === false ? wiring.reason : "stage session reconstruct failed",
@@ -1959,7 +1958,17 @@ function syncAgentMessagesFromSession(
   session.agent.state.messages = sessionManager.buildSessionContext().messages;
 }
 
+/**
+ * The stage worker's own model access. A stage's `roots.authPath` is its per-attempt binding; with none, Pi's
+ * own default location applies, as it did before model access existed.
+ */
+export function createStageModelAccess(): ModelAccess {
+  return createLocalModelAccess({ resolveAuthPath: () => path.join(getAgentDir(), "auth.json") });
+}
+
 export class PiAgentAdapter implements StagePort {
+  constructor(private readonly modelAccess: ModelAccess = createStageModelAccess()) {}
+
   openStage(input: StageRunInput): StageHandle {
     const timeoutMs = input.timeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS;
     const independence = stageIndependencePolicy(input.stage.independence);
@@ -2087,6 +2096,7 @@ export class PiAgentAdapter implements StagePort {
       const prepared = await prepareStageSessionWiring(
         input,
         sessionManager,
+        this.modelAccess,
         askWaitChannel,
       );
       if (isStageRunResult(prepared)) {

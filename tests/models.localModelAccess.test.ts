@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createLocalModelAccess } from "../src/models/localModelAccess.js";
+import { ModelAccessError } from "../src/models/modelAccess.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+
+type Call = { authPath: string; modelsPath: string; refreshOnCreate?: boolean };
+
+describe("createLocalModelAccess", () => {
+  let dir: string;
+  let calls: Call[];
+  const runtime = { tag: "runtime" } as unknown as ModelRuntime;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "sf-model-access-"));
+    calls = [];
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const make = (resolved = path.join(dir, "agent", "auth.json")) =>
+    createLocalModelAccess({
+      resolveAuthPath: () => resolved,
+      create: async (options) => {
+        calls.push(options);
+        return runtime;
+      },
+    });
+
+  it("rejects an owner other than the local owner", async () => {
+    const access = make();
+    await expect(
+      access.openModelRuntime({ owner: ownerScope("other"), purpose: "agent" }),
+    ).rejects.toMatchObject({ code: "MODEL_ACCESS_OWNER_UNSUPPORTED" });
+    await expect(
+      access.openModelRuntime({ owner: ownerScope("other"), purpose: "agent" }),
+    ).rejects.toBeInstanceOf(ModelAccessError);
+    expect(calls).toEqual([]);
+  });
+
+  it("puts models.json beside the resolved auth.json", async () => {
+    const authPath = path.join(dir, "agent", "auth.json");
+    expect(await make(authPath).openModelRuntime({ owner: LOCAL_OWNER, purpose: "operator" })).toBe(runtime);
+    expect(calls).toEqual([{ authPath, modelsPath: path.join(dir, "agent", "models.json") }]);
+  });
+
+  it("prefers the binding over the resolver and keeps models.json beside it", async () => {
+    const bound = path.join(dir, "stage-agent", "auth.json");
+    await make().openModelRuntime({ owner: LOCAL_OWNER, purpose: "stage", binding: { authPath: bound } });
+    expect(calls).toEqual([{ authPath: bound, modelsPath: path.join(dir, "stage-agent", "models.json") }]);
+  });
+
+  it("passes refreshOnCreate through only when set", async () => {
+    const access = make();
+    await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "catalog", refreshOnCreate: false });
+    await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "stage" });
+    expect(calls[0]?.refreshOnCreate).toBe(false);
+    expect(calls[1]).not.toHaveProperty("refreshOnCreate");
+  });
+
+  it("returns undefined and creates nothing when ifExists is set and auth.json is missing", async () => {
+    const authPath = path.join(dir, "agent", "auth.json");
+    const access = make(authPath);
+    expect(await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "catalog", ifExists: true })).toBeUndefined();
+    expect(calls).toEqual([]);
+    expect(existsSync(path.dirname(authPath))).toBe(false);
+  });
+
+  it("opens the runtime when ifExists is set and auth.json exists", async () => {
+    const authPath = path.join(dir, "auth.json");
+    writeFileSync(authPath, "{}\n");
+    expect(await make(authPath).openModelRuntime({ owner: LOCAL_OWNER, purpose: "catalog", ifExists: true })).toBe(runtime);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("opens a new runtime on every call", async () => {
+    const access = make();
+    await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "agent" });
+    await access.openModelRuntime({ owner: LOCAL_OWNER, purpose: "agent" });
+    expect(calls).toHaveLength(2);
+  });
+});

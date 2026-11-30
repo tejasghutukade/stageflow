@@ -25,6 +25,7 @@ import { agentSessionCards } from "./sessionCards.js";
 import { AgentService, type AgentEnvironment } from "./service.js";
 import type { ConversationBackend } from "./sessions.js";
 import { ModelCatalog } from "../models/catalog.js";
+import type { ModelAccess } from "../models/modelAccess.js";
 import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
 import { defaultAgentProjectRoot } from "./projectRoot.js";
@@ -112,6 +113,8 @@ export function createAgentHostContext(options: {
   otlpSink?: OtlpSink | undefined;
   /** Host-owned model catalog; agents and the editor share it. */
   modelCatalog?: ModelCatalog;
+  /** Host-owned model access for agent turns and judge calls. */
+  modelAccess?: ModelAccess;
   /** Host-owned artifact refresh, query budgets, catalog, and program validation. */
   artifacts?: ArtifactHostServices;
   /** Host-owned session artifact rate limit. */
@@ -168,6 +171,7 @@ export function createAgentHostContext(options: {
       cwd: options.cwd,
       agentDir: options.agentDir,
       ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
+      ...(options.modelAccess ? { modelAccess: options.modelAccess } : {}),
       htmlCardsAvailable: () => options.sandboxAdvertised?.cardsReachable === true,
       sessionArtifacts,
       programs: artifacts.programs,

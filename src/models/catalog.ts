@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { getCursorHostStatus } from "../agent/cursorProvider.js";
 import { globalModelFromManifest } from "../config/resolveModel.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { resolveCredentialBinding } from "../runtime/credentialBinding.js";
+import { createHostModelAccess } from "./localModelAccess.js";
+import type { ModelAccess } from "./modelAccess.js";
 import { readFactorySettings } from "../runtime/settingsFile.js";
 
 /** Last resort when nothing is connected and nothing is configured. Pi resolves unknown OpenRouter ids. */
@@ -65,6 +67,8 @@ export type CursorModelSource = () => { connected: boolean; modelIds: string[] }
 export type ModelCatalogOptions = {
   cwd: string;
   createRuntime?: (authPath: string) => Promise<CatalogRuntime>;
+  /** Opens Pi's runtime when `createRuntime` is not given. Defaults to the local implementation. */
+  modelAccess?: ModelAccess;
   cursor?: CursorModelSource;
   now?: () => number;
   /** How long a built snapshot is reused before connections are re-read. */
@@ -83,16 +87,18 @@ const NOTHING_CONNECTED: CatalogRuntime = {
   refresh: async () => undefined,
 };
 
-// ModelRuntime.create writes auth.json when it is missing; listing models must not, so no file means nothing connected.
-const defaultCreateRuntime = async (authPath: string): Promise<CatalogRuntime> =>
-  !existsSync(authPath)
-    ? NOTHING_CONNECTED
-    : (ModelRuntime.create({
-    authPath,
-    // Same layout as the provider routes: models.json and models-store.json sit beside auth.json.
-    modelsPath: path.join(path.dirname(authPath), "models.json"),
-    refreshOnCreate: false,
-  }) as unknown as Promise<CatalogRuntime>);
+// Listing models must not create auth.json, so no file means nothing connected.
+export function createCatalogRuntime(access: ModelAccess): (authPath: string) => Promise<CatalogRuntime> {
+  return async () => {
+    const runtime = await access.openModelRuntime({
+      owner: LOCAL_OWNER,
+      purpose: "catalog",
+      refreshOnCreate: false,
+      ifExists: true,
+    });
+    return runtime === undefined ? NOTHING_CONNECTED : (runtime as unknown as CatalogRuntime);
+  };
+}
 
 /** Cursor models come from the extension's cached list; they only count once Cursor is connected. */
 function defaultCursorSource(authPath: string): CursorModelSource {
@@ -130,12 +136,14 @@ function isFree(model: { id: string; cost?: { input?: number; output?: number } 
  */
 export class ModelCatalog {
   private readonly options: ModelCatalogOptions;
+  private readonly modelAccess: ModelAccess;
   private cached: { snapshot: ModelCatalogSnapshot; builtAt: number } | undefined;
   private inflight: Promise<ModelCatalogSnapshot> | undefined;
   private lastDefault: string | undefined;
 
   constructor(options: ModelCatalogOptions) {
     this.options = options;
+    this.modelAccess = options.modelAccess ?? createHostModelAccess();
   }
 
   private now(): number {
@@ -210,7 +218,7 @@ export class ModelCatalog {
 
   private async build(force: boolean): Promise<ModelCatalogSnapshot> {
     const authPath = resolveCredentialBinding(this.options.cwd).authPath;
-    const runtime = await (this.options.createRuntime ?? defaultCreateRuntime)(authPath);
+    const runtime = await (this.options.createRuntime ?? createCatalogRuntime(this.modelAccess))(authPath);
     const credentials = new Set((await runtime.listCredentials().catch(() => [])).map((entry) => entry.providerId));
     const connected = runtime
       .getProviders()

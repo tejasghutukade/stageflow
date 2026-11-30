@@ -53,6 +53,7 @@ vi.mock("../src/agent/piSessionFactory.js", async (importOriginal) => {
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { createPiAgentRuntime } from "../src/agents/runtime/piRuntime.js";
 import type { TurnHooks } from "../src/agents/runtime/types.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 
 const CREDENTIAL_HOME_ENV = "STAGEFLOW_CREDENTIAL_HOME";
@@ -157,6 +158,52 @@ describe("cursor runtime API key (no process.env write)", () => {
         "STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS",
         prev.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS,
       );
+      resetGlobalStageflowHomeForTests();
+    }
+  });
+
+  it("opens agent turns and judge calls through model access for the local owner", async () => {
+    const data = await mkdtemp(path.join(tmpdir(), "sf-agent-access-data-"));
+    const creds = await mkdtemp(path.join(tmpdir(), "sf-agent-access-cred-"));
+    const project = await mkdtemp(path.join(tmpdir(), "sf-agent-access-proj-"));
+    const extensionPath = path.join(data, "fake-cursor-extension.js");
+    const credentialKey = path.join(creds, "agent", "cursor-api-key");
+    const prev = {
+      STAGEFLOW_HOME: process.env.STAGEFLOW_HOME,
+      credentialHome: process.env[CREDENTIAL_HOME_ENV],
+      STAGEFLOW_CURSOR_EXTENSION: process.env.STAGEFLOW_CURSOR_EXTENSION,
+      STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS: process.env.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS,
+    };
+    process.env.STAGEFLOW_HOME = data;
+    process.env[CREDENTIAL_HOME_ENV] = creds;
+    process.env.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS = "1";
+    resetGlobalStageflowHomeForTests();
+    await mkdir(path.dirname(credentialKey), { recursive: true });
+    await writeFile(credentialKey, "cursor-key\n");
+    await writeFile(extensionPath, "export default {};\n");
+    process.env.STAGEFLOW_CURSOR_EXTENSION = extensionPath;
+    try {
+      const openModelRuntime = vi.fn(async () => ({ setRuntimeApiKey: mocks.setRuntimeApiKey }) as never);
+      const runtime = createPiAgentRuntime({ cwd: project, agentDir: path.join(data, "agent"), modelAccess: { openModelRuntime } });
+      const def = definition({ model: { id: "cursor/auto" } });
+      await runtime.complete({
+        sessionId: "access-session",
+        projectRoot: project,
+        definition: def,
+        messages: [{ role: "user", text: "hi" }],
+        signal: new AbortController().signal,
+        onDelta: () => undefined,
+        hooks: hooks(),
+      });
+      expect(openModelRuntime).toHaveBeenLastCalledWith({ owner: LOCAL_OWNER, purpose: "agent" });
+      await runtime.judge!({ projectRoot: project, definition: def, prompt: "rate", signal: new AbortController().signal });
+      expect(openModelRuntime).toHaveBeenLastCalledWith({ owner: LOCAL_OWNER, purpose: "agent-judge" });
+      await runtime.release?.("access-session");
+    } finally {
+      restoreEnv("STAGEFLOW_HOME", prev.STAGEFLOW_HOME);
+      restoreEnv(CREDENTIAL_HOME_ENV, prev.credentialHome);
+      restoreEnv("STAGEFLOW_CURSOR_EXTENSION", prev.STAGEFLOW_CURSOR_EXTENSION);
+      restoreEnv("STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS", prev.STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS);
       resetGlobalStageflowHomeForTests();
     }
   });

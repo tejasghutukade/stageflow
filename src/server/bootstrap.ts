@@ -6,7 +6,11 @@ import { A2aManagement } from "../a2a/management.js";
 import { ChannelSecretStore } from "../channels/secretStore.js";
 import { A2aStore } from "../a2a/store.js";
 import type { StagePort } from "../agent/port.js";
-import type { ProviderAuthContext } from "../agent/providerAuth.js";
+import {
+  createProviderAuthRuntime,
+  defaultContext as defaultProviderAuthContext,
+  type ProviderAuthContext,
+} from "../agent/providerAuth.js";
 import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
@@ -96,6 +100,8 @@ import {
 import { assertTmpdirUsable } from "../runstore/assertTmpdir.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { ModelCatalog } from "../models/catalog.js";
+import { createHostModelAccess } from "../models/localModelAccess.js";
+import type { ModelAccess } from "../models/modelAccess.js";
 import { createAgentAuthorChat, type AgentAuthorChat } from "../agents/authorChat.js";
 import { createGuideChat, type GuideChat } from "../guide/chat.js";
 import { createWorkshopPinCoordinator, type WorkshopPinCoordinator } from "../workshop/workshopPin.js";
@@ -107,7 +113,7 @@ import { createEvalCaseRunner } from "../evals/runner/caseRunner.js";
 import { createInternalAgentCaseRunner } from "../evals/runner/internalAgentCaseRunner.js";
 import { describeInternalAgents, internalAgentsVisible } from "../operatorAgent/internalAgents.js";
 import type { OperatorAgentHost } from "../operatorAgent/types.js";
-import { defaultLoadJudgePrices } from "../evals/engine/promptfoo/judgeServices.js";
+import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
@@ -144,6 +150,8 @@ export type StageflowHostOptions = {
   storeKind?: RunStoreKind;
   maxConcurrent?: number;
   providerAuthContext?: ProviderAuthContext;
+  /** Test seam: inject fake model access. Production builds the local implementation. */
+  modelAccess?: ModelAccess;
   mcpStateless?: boolean;
   runChangeBus?: RunChangeBus;
   env?: NodeJS.ProcessEnv;
@@ -256,6 +264,8 @@ export type StageflowHostBootstrap = {
   ownerResolver: OwnerResolver;
   /** Console OAuth login sessions for provider routes. */
   oauthSessions: OAuthLoginSessionManager;
+  /** The one way this Host opens a Pi model runtime. */
+  modelAccess: ModelAccess;
   /** Connected-provider model list and default for this Host. */
   modelCatalog: ModelCatalog;
   agentAuthorChat: AgentAuthorChat;
@@ -352,13 +362,17 @@ export async function bootstrapStageflowHost(
   for (const warning of hostConfig?.warnings ?? []) {
     console.warn(`stageflow: ${warning}`);
   }
+  const modelAccess = options.modelAccess ?? createHostModelAccess();
+  const providerAuthContext: ProviderAuthContext | undefined =
+    options.providerAuthContext ??
+    { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess) };
   const providerBoot = options.skipHostConfig
     ? undefined
     : await bootProviderConfig({
         cwd: invocationCwd,
         env,
         requireProviders: hostConfig?.requireProviders,
-        authContext: options.providerAuthContext,
+        authContext: providerAuthContext,
       });
   const agentDir = options.agentDir ?? path.join(ctx.globalHome, "agent");
   const rootDir = options.rootDir ?? ctx.projectRoot;
@@ -372,7 +386,7 @@ export async function bootstrapStageflowHost(
   const starters = createStarterInstalls();
   const cardRate = createCardRateLimiter();
   const stageBrowser = options.browser ?? consoleStageBrowserSupport();
-  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd });
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd, modelAccess });
   const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
   const guideChat = options.guideChat ?? createGuideChat();
   const workshopPin = options.workshopPin ?? createWorkshopPinCoordinator();
@@ -500,7 +514,7 @@ export async function bootstrapStageflowHost(
       isGitProject,
       runChangeBus,
       mcpStateless,
-      providerAuthContext: options.providerAuthContext,
+      providerAuthContext,
       mcpHandler: {
         handle: async () => {},
         close: async () => {},
@@ -515,6 +529,7 @@ export async function bootstrapStageflowHost(
       updateService,
       ownerResolver: localOwnerResolver,
       oauthSessions,
+      modelAccess,
       modelCatalog,
       agentAuthorChat,
       guideChat,
@@ -691,7 +706,7 @@ export async function bootstrapStageflowHost(
   const operatorHostSlot: { current?: OperatorAgentHost } = {};
   const evalAgentRunner = createAgentCaseRunner({
     host: () => agentHost,
-    loadPrices: defaultLoadJudgePrices,
+    loadPrices: createJudgePriceLoader(modelAccess),
   });
   const evalInternalRunner = createInternalAgentCaseRunner({ host: () => operatorHostSlot.current });
   const evalRunner = createEvalCaseRunner({ stage: evalStageRunner, agent: evalAgentRunner, internalAgent: evalInternalRunner });
@@ -713,6 +728,7 @@ export async function bootstrapStageflowHost(
               tokens: evalTokens,
               callbackUrl: () => `${evalCallbackBase}/api/evals/internal/run-case`,
               home: ctx.globalHome,
+              loadJudgePrices: createJudgePriceLoader(modelAccess),
               ...(engineOptions as Record<string, unknown> | undefined),
             }
           : engineOptions,
@@ -850,6 +866,7 @@ export async function bootstrapStageflowHost(
           connection: sqliteConnection,
           channels,
           modelCatalog,
+          modelAccess,
           artifacts,
           sessionArtifacts,
           cardRate,
@@ -863,7 +880,7 @@ export async function bootstrapStageflowHost(
             channels,
             memories: memoryHostFor(),
             evalRunManager,
-            ...(options.providerAuthContext ? { providerAuthContext: options.providerAuthContext } : {}),
+            ...(providerAuthContext ? { providerAuthContext } : {}),
             ...(providerBoot !== undefined ? { providerBoot } : {}),
             ...(functionService ? { functionService } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
@@ -910,7 +927,7 @@ export async function bootstrapStageflowHost(
       cwd,
       agentDir,
       runChangeBus,
-      providerAuthContext: options.providerAuthContext,
+      providerAuthContext,
       projectRoot: rootDir,
       evalRunManager,
       channels,
@@ -964,7 +981,7 @@ export async function bootstrapStageflowHost(
     setEvalCallbackBase,
     runChangeBus,
     mcpStateless,
-    providerAuthContext: options.providerAuthContext,
+    providerAuthContext,
     mcpHandler,
     ...(hostConfig !== undefined ? { hostConfig } : {}),
     ...(providerBoot !== undefined ? { providerBoot } : {}),
@@ -996,6 +1013,7 @@ export async function bootstrapStageflowHost(
     updateService,
     ownerResolver: localOwnerResolver,
     oauthSessions,
+    modelAccess,
     modelCatalog,
     agentAuthorChat,
     guideChat,

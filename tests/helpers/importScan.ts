@@ -1,7 +1,7 @@
 import { createScanner } from "typescript/unstable/ast/scanner";
 import { LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
 
-export type BoundaryRule = "sqlite" | "child_process" | "fs";
+export type BoundaryRule = "sqlite" | "child_process" | "fs" | "model_runtime";
 
 export type RestrictedImport = {
   rule: BoundaryRule;
