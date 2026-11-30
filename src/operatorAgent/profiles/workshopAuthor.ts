@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import { parse as parseYaml } from "yaml";
 import { LAST_RESORT_MODEL } from "../../models/catalog.js";
@@ -61,11 +62,8 @@ const REQUIRED_IO = {
   },
 };
 
-let proposalSeq = 0;
-
 function nextProposalId(): string {
-  proposalSeq += 1;
-  return `proposal-${proposalSeq}`;
+  return `proposal-${randomUUID()}`;
 }
 
 function slugifyStageId(text: string): string {

@@ -576,6 +576,8 @@ export type ListRunStatsFilter = {
  * run id is all you have (catalog / rehydrate).
  */
 export interface RunStore {
+  /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
+  setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */
   close(): Promise<void>;
   /**

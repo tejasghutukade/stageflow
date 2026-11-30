@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { Type } from "typebox";
 import { LAST_RESORT_MODEL } from "../../models/catalog.js";
@@ -82,11 +83,8 @@ const REQUIRED_IO = {
   },
 };
 
-let mutationSeq = 0;
-
 function nextMutationId(): string {
-  mutationSeq += 1;
-  return `mutation-${mutationSeq}`;
+  return `mutation-${randomUUID()}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

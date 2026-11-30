@@ -106,15 +106,6 @@
   "src/net/proxy.ts": {
     "installed": "host-constant"
   },
-  "src/operatorAgent/profiles/agentAuthor.ts": {
-    "proposalSeq": "host-constant"
-  },
-  "src/operatorAgent/profiles/workshopAuthor.ts": {
-    "proposalSeq": "host-constant"
-  },
-  "src/operatorAgent/profiles/workshopAuthorTools.ts": {
-    "mutationSeq": "host-constant"
-  },
   "src/project/findManifestRoot.ts": {
     "cache": "path-lock"
   },

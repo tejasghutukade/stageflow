@@ -617,7 +617,7 @@ export async function bootstrapStageflowHost(
   }
   await ensureProjectRootsFromEnv(env, store);
   const workspaceCatalog = workspaceCatalogState.ensure(ctx.globalHome);
-  (rawStore as { setArtifactRefresh?: (refresh: ArtifactHostServices["refresh"]) => void }).setArtifactRefresh?.(artifacts.refresh);
+  rawStore.setArtifactRefresh?.(artifacts.refresh);
   if (!workspaceCatalog.ok) {
     bootLog.warn(
       "workspace.provision_failed",

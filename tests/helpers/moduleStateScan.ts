@@ -44,6 +44,18 @@ function isMutableConstInitializer(expr: Expression | undefined): boolean {
   return false;
 }
 
+function boundNames(name: Node, out: string[]): void {
+  if (is.isIdentifier(name)) {
+    out.push(name.text);
+    return;
+  }
+  if (is.isObjectBindingPattern(name) || is.isArrayBindingPattern(name)) {
+    for (const element of name.elements) {
+      if (is.isBindingElement(element)) boundNames(element.name, out);
+    }
+  }
+}
+
 function collectFromVariableStatement(
   sourceFile: SourceFile,
   statement: VariableStatement,
@@ -55,7 +67,13 @@ function collectFromVariableStatement(
   const isLetOrVar = !isConst;
 
   for (const decl of list.declarations) {
-    if (!is.isIdentifier(decl.name)) continue;
+    if (!is.isIdentifier(decl.name)) {
+      if (!isLetOrVar) continue;
+      const names: string[] = [];
+      boundNames(decl.name, names);
+      for (const name of names) hits.push({ name, line: lineOf(sourceFile, decl) });
+      continue;
+    }
     const name = decl.name.text;
     if (isLetOrVar) {
       hits.push({ name, line: lineOf(sourceFile, decl) });
@@ -83,7 +101,7 @@ function collectModuleState(sourceFile: SourceFile): ModuleStateHit[] {
  * (`typescript/unstable/sync` SourceFile + top-level VariableStatement).
  * TypeScript 7 no longer exports classic `createSourceFile`; this is the supported parse path.
  *
- * Counts: every top-level `let`/`var`; every top-level `const` whose initializer is
+ * Counts: every top-level `let`/`var` (each name bound by a destructuring pattern too); every top-level `const` whose initializer is
  * `new Map|Set|WeakMap|WeakSet`, `[]`, or `{}`, unless the name is UPPER_SNAKE_CASE.
  */
 export function findModuleState(sourceText: string, fileName: string): ModuleStateHit[] {

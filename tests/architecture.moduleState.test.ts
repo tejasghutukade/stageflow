@@ -149,6 +149,20 @@ describe("findModuleState", () => {
     expect(findModuleState(source, "sample.ts").map((h) => h.name)).toEqual([name]);
   });
 
+  it.each([
+    [`let { cache } = make();\n`, ["cache"]],
+    [`let { a, b: renamed } = make();\n`, ["a", "renamed"]],
+    [`var [first, second] = make();\n`, ["first", "second"]],
+    [`let { outer: { inner }, ...rest } = make();\n`, ["inner", "rest"]],
+  ] as const)("detects destructured names in %s", (source, names) => {
+    expect(findModuleState(source, "sample.ts").map((h) => h.name)).toEqual(names);
+  });
+
+  it("does not flag a destructured const or a destructuring inside a function", () => {
+    const source = [`const { a } = make();`, `function f() { let { b } = make(); }`, ""].join("\n");
+    expect(findModuleState(source, "sample.ts")).toEqual([]);
+  });
+
   it("does not flag UPPER_SNAKE_CASE const collections", () => {
     const source = [
       `const READ_ONLY_BUILTINS = new Set(["a"]);`,
