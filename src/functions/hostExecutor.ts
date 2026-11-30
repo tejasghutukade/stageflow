@@ -47,3 +47,14 @@ export function createHostFunctionRuntime(forkFn?: typeof childProcess.fork): Ho
     },
   };
 }
+
+const runtimesByConnection = new WeakMap<object, HostFunctionRuntime>();
+
+/** Makes `runtime` the executor every invoker built on `connection` shares, so the Host has one concurrency cap. */
+export function bindHostFunctionRuntime(connection: object, runtime: HostFunctionRuntime): void {
+  runtimesByConnection.set(connection, runtime);
+}
+
+export function hostFunctionRuntimeFor(connection: object): HostFunctionRuntime | undefined {
+  return runtimesByConnection.get(connection);
+}

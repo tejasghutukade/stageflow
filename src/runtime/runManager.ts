@@ -103,6 +103,7 @@ import { definitionIdForInstance } from "../runstore/stageInstanceId.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
+import type { EmailHost } from "../email/host.js";
 import {
   prepareResumeAttemptHome,
   secretUnavailableMessage,
@@ -633,6 +634,7 @@ export class RunManager {
       browser?: StageBrowserSupport;
       artifacts?: ArtifactHostServices;
       channelHost?: () => ChannelHost | undefined;
+      emailHost?: EmailHost;
       a2aStore?: A2aStore;
       knownWritableProjectRoots?: () =>
         | Iterable<string>
@@ -1410,18 +1412,16 @@ export class RunManager {
     };
   }
 
-  private hostStageFields(): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost } {
+  private hostStageFields(): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost; email?: EmailHost } {
     const channelHost = this.options.channelHost?.();
     return {
+      ...(this.options.emailHost ? { email: this.options.emailHost } : {}),
       ...(this.options.artifacts ? { artifacts: this.options.artifacts } : {}),
       ...(channelHost ? { channelHost } : {}),
     };
   }
 
-  private browserOption(): { browser?: StageBrowserSupport } {
-    if (this.options.browser === undefined && this.beforeBrowserTeardownListeners.size === 0) {
-      return {};
-    }
+  private browserOption(): { browser: StageBrowserSupport } {
     return { browser: this.browserSupport() };
   }
 

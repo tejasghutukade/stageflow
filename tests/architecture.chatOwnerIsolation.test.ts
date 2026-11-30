@@ -1,7 +1,11 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentAuthorChat } from "../src/agents/authorChat.js";
 import { createUiEventHandler } from "../src/agents/uiEvents.js";
 import { createGuideChat } from "../src/guide/chat.js";
+import { createGuideThread } from "../src/guide/threadStore.js";
 import { WorkshopPinCoordinator } from "../src/workshop/workshopPin.js";
 import { WorkshopChatSessionRegistry } from "../src/workshop/chatTurn.js";
 import { createWorkshopOperatorHost } from "../src/operatorAgent/index.js";
@@ -74,14 +78,30 @@ describe("chat owner state isolation", () => {
     expect(sendB).toHaveBeenCalledTimes(1);
   });
 
-  it("guide chat instances do not share running thread state", () => {
+  it("guide chat instances do not share running thread state", async () => {
+    const storeRoot = mkdtempSync(path.join(tmpdir(), "sf-guide-chat-"));
+    const thread = createGuideThread(storeRoot);
+    let release: () => void = () => undefined;
+    const session = {
+      getContext: () => ({}),
+      setContext: () => undefined,
+      abort: async () => release(),
+      send: () => new Promise<never[]>((resolve) => { release = () => resolve([]); }),
+    };
+    const host = { getProfile: () => ({}), openSession: () => session } as never;
     const a = createGuideChat();
     const b = createGuideChat();
-    const threadId = "thread-1";
-    expect(a.isThreadRunning(threadId)).toBe(false);
-    expect(b.isThreadRunning(threadId)).toBe(false);
-    a.abortTurn(threadId);
-    expect(b.abortTurn(threadId)).toBe(false);
+    const turn = a.streamTurn({ host, threadId: thread.id, text: "hello", storeRoot });
+    const first = turn.next();
+    await vi.waitFor(() => expect(a.isThreadRunning(thread.id)).toBe(true));
+    expect(a.turnsInFlight()).toBe(1);
+    expect(b.isThreadRunning(thread.id)).toBe(false);
+    expect(b.turnsInFlight()).toBe(0);
+    expect(b.abortTurn(thread.id)).toBe(false);
+    expect(a.isThreadRunning(thread.id)).toBe(true);
+    expect(a.abortTurn(thread.id)).toBe(true);
+    await first;
+    await turn.return(undefined);
   });
 
   it("workshop pin coordinators do not share live session map", () => {

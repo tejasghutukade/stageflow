@@ -93,22 +93,37 @@ describe("owner state isolation", () => {
     expect(calls).toBe(2);
   });
 
-  it("does not share channel registries or function executors", async () => {
+  it("keeps channel sends and stop state on the host that recorded them", async () => {
     const root = await tempDir("sf-ch-");
     await writeFile(path.join(root, "connections.yaml"), "version: 1\n");
     const left = createChannelHost(root);
     const right = createChannelHost(root);
-    expect(left).not.toBe(right);
     expect(left.registry).not.toBe(right.registry);
-    const functionsLeft = createHostFunctionRuntime();
-    const functionsRight = createHostFunctionRuntime();
-    expect(functionsLeft.executor).not.toBe(functionsRight.executor);
-    functionsLeft.bind("call-a", {
+    const identity = { connectionId: "c", operationKey: "op-1", hash: "h" };
+    await left.sends.send(identity, async () => ({ id: "m1" }) as never);
+    expect(left.sends.list()).toHaveLength(1);
+    expect(right.sends.list()).toHaveLength(0);
+    await left.stop();
+    await expect(left.sends.send({ ...identity, operationKey: "op-2" }, async () => ({ id: "m2" }) as never)).rejects.toThrow();
+    await expect(right.sends.send({ ...identity, operationKey: "op-2" }, async () => ({ id: "m2" }) as never)).resolves.toBeDefined();
+    expect(right.sends.list()).toHaveLength(1);
+  });
+
+  it("keeps function call owners on the runtime that bound them", () => {
+    const left = createHostFunctionRuntime();
+    const right = createHostFunctionRuntime();
+    expect(left.executor).not.toBe(right.executor);
+    left.bind("call-a", {
       answer: async () => ({ type: "capability_result", requestId: "r", ok: true }),
-      sideEffect: () => false,
+      sideEffect: () => true,
     });
-    functionsRight.unbind("call-a");
-    functionsLeft.unbind("call-a");
+    const request = { requestId: "r" } as never;
+    const sideEffect = (runtime: typeof left) =>
+      (runtime.executor as unknown as { sideEffect(id: string, request: never): boolean }).sideEffect("call-a", request);
+    expect(sideEffect(left)).toBe(true);
+    expect(sideEffect(right)).toBe(false);
+    left.unbind("call-a");
+    expect(sideEffect(left)).toBe(false);
   });
 
   it("does not share browser profile meta or locks across supports", async () => {

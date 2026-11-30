@@ -87,6 +87,9 @@
   "src/evals/engine/index.ts": {
     "factories": "static-registry"
   },
+  "src/functions/hostExecutor.ts": {
+    "runtimesByConnection": "path-lock"
+  },
   "src/git/cache.ts": {
     "mutexTails": "path-lock",
     "remoteUrlOverride": "test-only"

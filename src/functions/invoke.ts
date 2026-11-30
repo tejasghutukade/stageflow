@@ -24,7 +24,7 @@ import type { FunctionDial, FunctionLookup } from "./http.js";
 import type { FunctionFileGrant } from "./files.js";
 import type { FunctionEnvBinding } from "./broker.js";
 import { globalStageflowHome } from "../project/globalHome.js";
-import { createHostFunctionRuntime, type HostFunctionRuntime } from "./hostExecutor.js";
+import { createHostFunctionRuntime, hostFunctionRuntimeFor, type HostFunctionRuntime } from "./hostExecutor.js";
 import { agentProjectKey, FunctionStore } from "./store.js";
 import { FunctionService } from "./service.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
@@ -87,7 +87,7 @@ export type FunctionInvokerOptions = {
   lookup?: FunctionLookup;
   dial?: FunctionDial;
   forkFn?: FunctionBrokerOptions["forkFn"];
-  /** Shared executor for this Host. Created for this invoker when omitted and no `forkFn` is set. */
+  /** Shared executor for this Host. Defaults to the one bound to `db`, else a new one, unless `forkFn` is set. */
   hostRuntime?: HostFunctionRuntime;
 };
 
@@ -111,7 +111,7 @@ export class FunctionInvoker {
     this.env = options.env ?? process.env;
     this.lookup = options.lookup;
     this.dial = options.dial;
-    const hostRuntime = options.forkFn ? undefined : (options.hostRuntime ?? createHostFunctionRuntime());
+    const hostRuntime = options.forkFn ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.db) ?? createHostFunctionRuntime());
     this.broker = new FunctionBroker({
       env: this.env,
       ...(options.stageflowHome ? { stageflowHome: options.stageflowHome } : {}),

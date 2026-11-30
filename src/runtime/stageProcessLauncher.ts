@@ -371,6 +371,20 @@ export class StageProcessLauncher {
     return host;
   }
 
+  /** Re-reads connections.yaml in every private host this launcher created. */
+  reloadChannelHosts(): void {
+    for (const host of this.channelHosts.values()) {
+      try { host.reload(); } catch { /* a file that no longer loads keeps the old registry */ }
+    }
+  }
+
+  /** Stops every private host this launcher created. */
+  async stopChannelHosts(): Promise<void> {
+    const hosts = [...this.channelHosts.values()];
+    this.channelHosts.clear();
+    await Promise.all(hosts.map(host => host.stop().catch(() => undefined)));
+  }
+
   private artifactHostServices(): ArtifactHostServices {
     this.artifactServices ??= createArtifactHostServices();
     return this.artifactServices;

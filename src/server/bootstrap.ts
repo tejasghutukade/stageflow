@@ -9,7 +9,7 @@ import type { StagePort } from "../agent/port.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
 import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
-import { createHostFunctionRuntime } from "../functions/hostExecutor.js";
+import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
@@ -625,11 +625,18 @@ export async function bootstrapStageflowHost(
     );
   }
   const channelSecrets = new ChannelSecretStore(secretSource);
-  const channels = startChannelService(cwd, { secrets: channelSecrets });
+  const launcherSlot: { current?: StageProcessLauncher } = {};
+  const channels = startChannelService(cwd, {
+    secrets: channelSecrets,
+    onReload: () => launcherSlot.current?.reloadChannelHosts(),
+    onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
+  });
   const functionStore = sqliteConnection !== undefined ? new FunctionStore(sqliteConnection) : undefined;
   const functionService = functionStore ? new FunctionService({ store: functionStore }) : undefined;
+  const functionRuntime = createHostFunctionRuntime();
+  if (sqliteConnection !== undefined) bindHostFunctionRuntime(sqliteConnection, functionRuntime);
   const functionInvoker = sqliteConnection !== undefined
-    ? createFunctionInvoker({ db: sqliteConnection, hostRuntime: createHostFunctionRuntime() })
+    ? createFunctionInvoker({ db: sqliteConnection, hostRuntime: functionRuntime })
     : undefined;
   const manager = new RunManager({
     agent: options.agent,
@@ -643,12 +650,12 @@ export async function bootstrapStageflowHost(
           executionMode: "process" as const,
         }
       : {
-          stageProcessLauncher: new StageProcessLauncher({
+          stageProcessLauncher: (launcherSlot.current = new StageProcessLauncher({
             emailHost,
             artifacts,
             ...(functionInvoker ? { functionInvoker } : {}),
             channelHost: () => channels.host(),
-          }),
+          })),
         }),
     maxConcurrent:
       options.maxConcurrent ??
@@ -667,6 +674,7 @@ export async function bootstrapStageflowHost(
     a2aStore,
     browser: stageBrowser,
     artifacts,
+    emailHost,
     channelHost: () => channels.host(),
   });
   manager.onShutdown(() => {

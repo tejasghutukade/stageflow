@@ -512,6 +512,12 @@ export type OperatorRouteDeps = {
   evalRunManager?: EvalRunManager;
   /** Wired by the eval manager; until then the internal eval callback answers 404. */
   evalServices?: EvalServices;
+  /** Host artifact services; the Guide shares their program-validation gate. */
+  artifacts?: import("../artifacts/bindingQuery.js").ArtifactHostServices;
+  /** Host card limiter; the Guide shares it with agents. */
+  cardRate?: import("../genui/budget.js").CardRateLimiter;
+  /** Host workspace provision memory; a Guide write records its result here. */
+  workspaceCatalogState?: import("../project/workspaceCatalog.js").WorkspaceCatalogState;
   /** Host connections. Guide and MCP use the same service the console does. */
   channels?: ChannelService;
   /** Shared secret source from Host bootstrap. */
@@ -594,7 +600,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         store,
         cwd,
         agentDir,
-        projectRoot: guideWriteRoot(rootDir),
+        projectRoot: guideWriteRoot(rootDir, deps.workspaceCatalogState),
+        ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
+        ...(deps.cardRate ? { cardRate: deps.cardRate } : {}),
         modelCatalog: deps.modelCatalog,
         ...(providerAuthContext ? { providerAuthContext } : {}),
         ...(deps.evalRunManager ? { evalRunManager: deps.evalRunManager } : {}),
@@ -4081,6 +4089,9 @@ async function launchUiServer(
           ...(boot.agentHost ? { agentHost: boot.agentHost } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
+          artifacts: boot.artifacts,
+          cardRate: boot.cardRate,
+          workspaceCatalogState: boot.workspaceCatalogState,
           ...(boot.operatorHostSlot ? { operatorHostSlot: boot.operatorHostSlot } : {}),
           ...(boot.evalRunManager ? { evalRunManager: boot.evalRunManager } : {}),
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),

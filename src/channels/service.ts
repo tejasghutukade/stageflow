@@ -82,7 +82,7 @@ const invalid = (field?: string): ChannelError => new ChannelError("CHANNEL_INVA
  */
 export function startChannelService(
   cwd: string,
-  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { secrets?: ChannelSecretStore } = {},
+  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { secrets?: ChannelSecretStore; onReload?: () => void; onStop?: () => Promise<void> } = {},
 ): ChannelService {
   const file = (): string => connectionsFilePath(cwd);
   const store = options.secrets ?? defaultSecretStore();
@@ -128,6 +128,7 @@ export function startChannelService(
     } else {
       load();
     }
+    try { options.onReload?.(); } catch { /* private hosts keep their previous registry */ }
   };
 
   load();
@@ -324,6 +325,7 @@ export function startChannelService(
       return serialized(async () => {
         await monitor?.stop();
         if (host) await host.stop();
+        await options.onStop?.();
       });
     },
 
