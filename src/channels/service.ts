@@ -8,7 +8,7 @@ import { channelProviders } from "./providers.js";
 import { ChannelHealthMonitor, type ChannelHealthOptions } from "./health.js";
 import { channelHostFor, releaseChannelHost, reloadChannelHosts, type ChannelHost } from "./host.js";
 import { ChannelRegistry, connectionsFilePath, defaultSecretStore, sealed } from "./registry.js";
-import { STORE_NAME_PATTERN } from "./secretStore.js";
+import { STORE_NAME_PATTERN, type ChannelSecretStore } from "./secretStore.js";
 import { stageChannelLimit } from "./stageChannels.js";
 import type { ConnectionHealth, ConnectionSummary, ProviderMeta, ResolvedConnection, SecretRef } from "./types.js";
 
@@ -80,10 +80,10 @@ const invalid = (field?: string): ChannelError => new ChannelError("CHANNEL_INVA
  */
 export function startChannelService(
   cwd: string,
-  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> = {},
+  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { secrets?: ChannelSecretStore } = {},
 ): ChannelService {
   const file = (): string => connectionsFilePath(cwd);
-  const store = defaultSecretStore();
+  const store = options.secrets ?? defaultSecretStore();
   let host: ChannelHost | undefined;
   let monitor: ChannelHealthMonitor | undefined;
   let error: ChannelErrorCode | undefined;
@@ -103,7 +103,7 @@ export function startChannelService(
   const load = (): void => {
     error = undefined;
     try {
-      host = channelHostFor(cwd);
+      host = channelHostFor(cwd, { secretStore: store });
     } catch (caught) {
       host = undefined;
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";

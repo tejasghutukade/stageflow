@@ -19,6 +19,15 @@ class FakeStore implements SecretWriter {
     this.values.set(name, value);
   }
   delete(name: string) { this.values.delete(name); }
+  setMany(changes: Array<{ name: string; value: string | null }>) {
+    if (changes.some(change => change.name === this.failSetOn)) throw new ChannelError("CHANNEL_STORAGE_FAILED");
+    this.setCalls += 1;
+    if (this.setCalls === this.failOnSetNumber) throw new ChannelError("CHANNEL_STORAGE_FAILED");
+    for (const { name, value } of changes) {
+      if (value === null) this.values.delete(name);
+      else this.values.set(name, value);
+    }
+  }
   deleteWithPrefix(prefix: string) {
     if (this.failDeletePrefix) throw new ChannelError("CHANNEL_STORAGE_FAILED");
     for (const key of [...this.values.keys()]) if (key.startsWith(prefix)) this.values.delete(key);

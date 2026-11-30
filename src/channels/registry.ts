@@ -7,6 +7,7 @@ import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import type {
   AnyChannelProvider, ConnectionEntry, ConnectionSummary, CredentialEntry,
   ResolvedConnection, ResolvedCredential,
@@ -33,7 +34,12 @@ export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = proces
 }
 
 export function defaultSecretStore(): ChannelSecretStore {
-  return new ChannelSecretStore(path.join(globalCredentialRoot(), "channel-secrets.json"));
+  return new ChannelSecretStore(
+    createFileSecretSource({
+      credentialRoot: globalCredentialRoot(),
+      home: globalStageflowHome(),
+    }),
+  );
 }
 
 export type ChannelRegistryOptions = {
@@ -63,7 +69,7 @@ export class ChannelRegistry {
     this.scope = options.scope ?? path.resolve(options.cwd);
     this.env = options.env ?? process.env;
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
-    this.secretStore = options.secretStore ?? { get: name => defaultSecretStore().get(name) };
+    this.secretStore = options.secretStore ?? defaultSecretStore();
     const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, this.env));
     for (const credential of file.credentials) this.addCredential(credential);
     for (const entry of file.connections) this.addConnection(entry);

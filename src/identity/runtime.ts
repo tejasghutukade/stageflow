@@ -4,6 +4,9 @@ import path from "node:path";
 import { SignJWT, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from "jose";
 import { z } from "zod";
 import { ChannelSecretStore } from "../channels/secretStore.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { createFileSecretSource } from "../secrets/fileSecretSource.js";
+import type { SecretSource } from "../secrets/secretSource.js";
 import { ConsumerAuthorization } from "./authorization.js";
 import { createCerbosAuthorizationEngine } from "./cerbos.js";
 import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerApi.js";
@@ -60,8 +63,10 @@ export type OrdersTestResult =
 export type ConsumerIdentityRuntimeOptions = {
   /** `$STAGEFLOW_HOME`. Settings and the identity database live under `identity/`. */
   homeDir: string;
-  /** Owner-only file for the order API credential and the signing key. */
-  secretsFile: string;
+  /** Where the order API credential and the signing key live (`identity` namespace). Wins over `secretsFile`. */
+  secretSource?: SecretSource;
+  /** Owner-only file for the same secrets when no `secretSource` is given; its folder becomes the credential root. */
+  secretsFile?: string;
   workspaceId?: string;
   allowLoopback?: boolean;
   fetch?: typeof fetch;
@@ -103,7 +108,13 @@ export class ConsumerIdentityRuntime {
     this.workspaceId = options.workspaceId?.trim() || "local";
     this.dir = path.join(options.homeDir, "identity");
     this.settingsFile = path.join(this.dir, "settings.json");
-    this.secrets = new ChannelSecretStore(options.secretsFile);
+    if (!options.secretSource && !options.secretsFile) throw new Error("ConsumerIdentityRuntime needs a secretSource or a secretsFile");
+    this.secrets = new ChannelSecretStore(
+      options.secretSource ??
+        createFileSecretSource({ credentialRoot: path.dirname(options.secretsFile!), home: options.homeDir }),
+      LOCAL_OWNER,
+      "identity",
+    );
     this.allowLoopback = options.allowLoopback === true;
     this.fetcher = options.fetch;
   }

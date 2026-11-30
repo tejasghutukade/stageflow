@@ -4,7 +4,7 @@ import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createA2aHost, type A2aHost } from "../a2a/server.js";
 import { A2aManagement } from "../a2a/management.js";
-import { defaultSecretStore } from "../channels/registry.js";
+import { ChannelSecretStore } from "../channels/secretStore.js";
 import { A2aStore } from "../a2a/store.js";
 import type { StagePort } from "../agent/port.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
@@ -19,6 +19,7 @@ import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
 import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { ConsumerIdentityRuntime } from "../identity/runtime.js";
+import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import {
   ensureWorkspaceCatalog,
   type WorkspaceProvisionResult,
@@ -204,6 +205,10 @@ export type StageflowHostBootstrap = {
   stopEmailSource: () => void;
   /** Connections page read model and background health checks. */
   channels?: ChannelService;
+  /** Host secret source; HTTP/MCP routes reuse it instead of opening their own. */
+  secretSource?: import("../secrets/secretSource.js").SecretSource;
+  /** Channel-namespace sync view of `secretSource` for trigger routes. */
+  secrets?: import("../channels/secretStore.js").ChannelSecretStore;
   /** Saved browser logins: the console list and the Delete and Switch back actions. */
   browserProfiles?: ProfileCatalog;
   /** Named markdown pages under `$STAGEFLOW_HOME/memories`. */
@@ -303,7 +308,11 @@ export async function bootstrapStageflowHost(
   const cwd = ctx.invocationCwd;
   void globalStageflowHome();
   ensureGlobalHome();
-  const cursorKey = readCursorApiKey(env);
+  const secretSource = createFileSecretSource({
+    credentialRoot: globalCredentialRoot(),
+    home: ctx.globalHome,
+  });
+  const cursorKey = readCursorApiKey(env, secretSource);
   if (
     cursorKey !== undefined &&
     (env.CURSOR_API_KEY === undefined || env.CURSOR_API_KEY.trim() === "")
@@ -717,7 +726,7 @@ export async function bootstrapStageflowHost(
     void scheduleSource.stop();
   };
 
-  const triggerSecrets = defaultSecretStore();
+  const triggerSecrets = new ChannelSecretStore(secretSource);
   const githubPollSource = new GithubPollSource({
     store,
     cwd,
@@ -747,7 +756,8 @@ export async function bootstrapStageflowHost(
     await Promise.all([stopAccountEmail(), emailSource.stop(), scheduleSource.stop(), githubPollSource.stop()]);
     throw error;
   }
-  const channels = startChannelService(cwd);
+  const channelSecrets = new ChannelSecretStore(secretSource);
+  const channels = startChannelService(cwd, { secrets: channelSecrets });
 
   // Resolve the connected-provider list and the default model once at boot so sync callers see the catalog's answer.
   void getModelCatalog(cwd)
@@ -762,7 +772,7 @@ export async function bootstrapStageflowHost(
     ? undefined
     : new ConsumerIdentityRuntime({
         homeDir: ctx.globalHome,
-        secretsFile: path.join(globalCredentialRoot(), "identity-secrets.json"),
+        secretSource,
         ...((options.env ?? process.env).STAGEFLOW_WORKSPACE_ID ? { workspaceId: (options.env ?? process.env).STAGEFLOW_WORKSPACE_ID! } : {}),
         allowLoopback: (options.env ?? process.env).STAGEFLOW_IDENTITY_ALLOW_LOOPBACK === "1",
       });
@@ -853,7 +863,7 @@ export async function bootstrapStageflowHost(
     },
     { mcpStateless },
   );
-  const a2aSecrets = defaultSecretStore();
+  const a2aSecrets = new ChannelSecretStore(secretSource);
   const a2a = await createA2aHost(
     {
       manager,
@@ -897,6 +907,8 @@ export async function bootstrapStageflowHost(
     stopEmailSource,
     email: { ...emailHost, triggers: emailTriggers, stop: stopAccountEmail },
     channels,
+    secretSource,
+    secrets: channelSecrets,
     browserProfiles: createHostProfileCatalog({
       support: options.browser ?? consoleStageBrowserSupport(),
       isRunLive: createRunLiveness(store),

@@ -5,6 +5,8 @@ export interface SecretWriter {
   get(name: string): string | undefined;
   set(name: string, value: string): void;
   delete(name: string): void;
+  /** All or none: either every change is stored or the store is left as it was. */
+  setMany(changes: Array<{ name: string; value: string | null }>): void;
   deleteWithPrefix(prefix: string): void;
 }
 
@@ -36,25 +38,21 @@ export class ConnectionEdits {
     const { store } = this.options;
     const file = this.options.file();
     const text = readConnectionsText(file);
-    const previous = new Map<string, string | undefined>();
+    const previous: Array<{ name: string; value: string | null }> = [];
     let drop: readonly string[] = [];
     try {
-      for (const [name, value] of Object.entries(edit.secrets ?? {})) {
-        previous.set(name, store.get(name));
-        store.set(name, value);
-      }
+      const entries = Object.entries(edit.secrets ?? {});
+      for (const [name] of entries) previous.push({ name, value: store.get(name) ?? null });
+      if (entries.length > 0) store.setMany(entries.map(([name, value]) => ({ name, value })));
       const next = edit.rewrite(text);
       this.options.validate(next.text);
       writeConnectionsText(file, next.text);
       drop = next.dropSecretPrefixes ?? [];
     } catch (error) {
-      for (const [name, value] of previous) {
-        try {
-          if (value === undefined) store.delete(name);
-          else store.set(name, value);
-        } catch {
-          /* restoring is best effort; the original error is the one to report */
-        }
+      try {
+        if (previous.length > 0) store.setMany(previous);
+      } catch {
+        /* restoring is best effort; the original error is the one to report */
       }
       throw error;
     }

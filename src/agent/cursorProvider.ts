@@ -9,10 +9,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   globalCredentialRoot,
   globalStageflowHome,
 } from "../project/globalHome.js";
+import { bindSyncSecrets, createFileSecretSource } from "../secrets/fileSecretSource.js";
+import type { SecretSource } from "../secrets/secretSource.js";
 import {
   registerProviderSupport,
   type ProviderPrepareResult,
@@ -175,8 +178,6 @@ export const cursorProviderSupport: StageProviderSupport = {
   },
 };
 
-const CURSOR_API_KEY_FILE_NAME = "cursor-api-key";
-
 export function cursorCredentialMissingReason(): string {
   return "Cursor API key is missing from the credential root. Configure credentials via `sf providers` / the operator console Providers page, then retry.";
 }
@@ -197,6 +198,7 @@ export function bindCursorApiKey(modelId: string): (() => void) | undefined {
 
 export function readCursorApiKey(
   env: NodeJS.ProcessEnv = process.env,
+  source?: SecretSource,
 ): string | undefined {
   let fromEnv: string | undefined;
   try {
@@ -207,17 +209,12 @@ export function readCursorApiKey(
   if (fromEnv !== undefined && fromEnv.trim() !== "") {
     return fromEnv.trim();
   }
-  const filePath = path.join(
-    globalCredentialRoot(),
-    "agent",
-    CURSOR_API_KEY_FILE_NAME,
-  );
-  if (!existsSync(filePath)) {
-    return undefined;
-  }
   try {
-    const raw = readFileSync(filePath, "utf8").replace(/\r?\n$/, "").trim();
-    return raw.length > 0 ? raw : undefined;
+    const secrets = source ?? createFileSecretSource({
+      credentialRoot: globalCredentialRoot(),
+      home: globalStageflowHome(),
+    });
+    return bindSyncSecrets(secrets, LOCAL_OWNER, "cursor").get("api-key");
   } catch {
     return undefined;
   }

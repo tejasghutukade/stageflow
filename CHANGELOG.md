@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.3] - 2026-11-29
+
+### Added
+- Internal: Stageflow's own secret files are read and written through one secret source; files and formats are unchanged.
+
 ## [0.71.2] - 2026-11-29
 
 ### Added

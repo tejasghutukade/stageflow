@@ -6,7 +6,6 @@ import path from "node:path";
 import {
   hostMcpCatalogPath,
   listMcpSecretNames,
-  mcpSecretsPath,
   parsePastedMcpJson,
   readMcpSecrets,
   removeHostMcpServer,
@@ -20,6 +19,8 @@ import {
   resolveStageMcpServers,
 } from "../src/config/resolveStageMcpServers.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
+
+const mcpSecretsPath = (home: string): string => path.join(home, "secrets", "mcp-secrets.json");
 
 let home: string;
 let root: string;
