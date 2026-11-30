@@ -10,6 +10,7 @@ import { loadControlTokens, requiredScopeFor } from "../src/server/controlToken.
 import { json } from "../src/server/createHttpHost.js";
 import { EVAL_INTERNAL_RUN_CASE_PATH, type EvalInternalServices } from "../src/server/evalInternalRoutes.js";
 import { createOperatorRoutes } from "../src/server/http.js";
+import { operatorRouteChatDeps } from "./helpers/operatorRouteChatDeps.js";
 import type { RunManager } from "../src/runtime/runManager.js";
 import type { RunStore } from "../src/runstore/port.js";
 import { localOwnerResolver } from "../src/owner/resolve.js";
@@ -38,6 +39,7 @@ async function start(evalServices: Parameters<typeof createOperatorRoutes>[0]["e
     providerAuthContext: undefined,
     allowedHosts: resolveAllowedHosts({}),
     controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE }),
+    ...operatorRouteChatDeps(),
     ...(evalServices !== undefined ? { evalServices } : {}),
   });
   const server: Server = createServer(async (req, res) => {

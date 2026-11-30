@@ -126,6 +126,10 @@ async function launchMcpServer(
           ...(boot.secrets ? { secrets: boot.secrets } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          modelCatalog: boot.modelCatalog,
+          agentAuthorChat: boot.agentAuthorChat,
+          guideChat: boot.guideChat,
+          workshopPin: boot.workshopPin,
         });
   const envelope = await createHttpHost({
     boot,

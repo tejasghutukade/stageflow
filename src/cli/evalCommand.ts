@@ -6,6 +6,7 @@ import {
   type ValidationResult,
 } from "../config/validateCatalog.js";
 import { loadEvalCatalog } from "../config/evalCatalog.js";
+import { ModelCatalog } from "../models/catalog.js";
 import { evalStem, findEvalFile, manifestForWrite } from "../config/evalWriteRoots.js";
 import { loadEvalOutcome } from "../config/loadEval.js";
 import { EngineError } from "../evals/engine/promptfoo/errors.js";
@@ -470,7 +471,9 @@ export async function runEvalCommand(
     let findings: ValidationFinding[];
     try {
       const manifest = await manifestForWrite(projectRoot);
-      const entries = await loadEvalCatalog(manifest);
+      const entries = await loadEvalCatalog(manifest, {
+        catalog: new ModelCatalog({ cwd: projectRoot }),
+      });
       if (positionals.length === 1) {
         const target = await resolveEvalFile(positionals[0], true);
         if (typeof target === "string") {

@@ -1,7 +1,6 @@
 import type { DraftPackage } from "../config/draftPackage.js";
 import {
   createWorkshopDraftContext,
-  createWorkshopOperatorHost,
   isWorkshopDraftContext,
   readDraftFromContext,
   withDraft,
@@ -32,10 +31,8 @@ import {
 } from "./sessionStore.js";
 import {
   bindPinnedBuildContext,
-  enqueueSessionWrite,
-  registerLiveWorkshopSession,
-  resetWorkshopPinStateForTests,
-  unregisterLiveWorkshopSession,
+  createWorkshopPinCoordinator,
+  type WorkshopPinCoordinator,
   type WorkshopPointerChange,
 } from "./workshopPin.js";
 
@@ -116,13 +113,10 @@ export type WorkshopChatTurnInput = {
   model?: string | null;
   /** Settings default from factory settings /api/settings. */
   settingsDefault?: string | null;
-  /**
-   * Injected host (tests / fake). When omitted, uses the registry's host
-   * (or a process-default Workshop fake Author host).
-   */
-  host?: OperatorAgentHost;
-  /** Live host-session map; defaults to the process registry. */
-  registry?: WorkshopChatSessionRegistry;
+  /** Operator host for this turn; must match `registry.host`. */
+  host: OperatorAgentHost;
+  /** Live host-session map for this Host or test case. */
+  registry: WorkshopChatSessionRegistry;
   /** Session store root; defaults to `$STAGEFLOW_HOME`. */
   storeRoot?: string;
   /**
@@ -189,7 +183,10 @@ export class WorkshopChatSessionRegistry {
   private readonly pins = new Map<string, string | null>();
   private readonly liveTurns = new Map<string, LiveTurnBinding>();
 
-  constructor(readonly host: OperatorAgentHost) {}
+  constructor(
+    readonly host: OperatorAgentHost,
+    readonly pin: WorkshopPinCoordinator = createWorkshopPinCoordinator(),
+  ) {}
 
   runExclusive<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.turnChains.get(sessionId) ?? Promise.resolve();
@@ -211,7 +208,7 @@ export class WorkshopChatSessionRegistry {
   ): void {
     this.liveTurns.set(sessionId, binding);
     this.pins.set(sessionId, pinnedBuildId);
-    registerLiveWorkshopSession(sessionId, {
+    this.pin.registerLiveWorkshopSession(sessionId, {
       storeRoot: binding.storeRoot,
       registry: this,
     });
@@ -231,7 +228,7 @@ export class WorkshopChatSessionRegistry {
 
   clearLive(sessionId: string): void {
     this.liveTurns.delete(sessionId);
-    unregisterLiveWorkshopSession(sessionId);
+    this.pin.unregisterLiveWorkshopSession(sessionId);
   }
 
   has(sessionId: string): boolean {
@@ -315,33 +312,11 @@ export class WorkshopChatSessionRegistry {
   }
 }
 
-let defaultHost: OperatorAgentHost | undefined;
-let defaultRegistry: WorkshopChatSessionRegistry | undefined;
-
-function getDefaultRegistry(host?: OperatorAgentHost): WorkshopChatSessionRegistry {
-  if (host) {
-    if (!defaultRegistry || defaultRegistry.host !== host) {
-      defaultRegistry?.clear();
-      defaultRegistry = new WorkshopChatSessionRegistry(host);
-    }
-    return defaultRegistry;
-  }
-  if (!defaultHost) {
-    defaultHost = createWorkshopOperatorHost();
-  }
-  if (!defaultRegistry || defaultRegistry.host !== defaultHost) {
-    defaultRegistry?.clear();
-    defaultRegistry = new WorkshopChatSessionRegistry(defaultHost);
-  }
-  return defaultRegistry;
-}
-
-/** Test helper — drop process-default live sessions between cases. */
-export function resetWorkshopChatSessionsForTests(): void {
-  defaultRegistry?.clear();
-  defaultRegistry = undefined;
-  defaultHost = undefined;
-  resetWorkshopPinStateForTests();
+export function createWorkshopChatSessionRegistry(
+  host: OperatorAgentHost,
+  pin?: WorkshopPinCoordinator,
+): WorkshopChatSessionRegistry {
+  return new WorkshopChatSessionRegistry(host, pin);
 }
 
 function isDraftPackage(value: unknown): value is DraftPackage {
@@ -460,9 +435,8 @@ export async function runWorkshopChatTurn(
     input.context?.docs === true ? await readWorkshopDocsReference() : null,
   );
 
-  const registry =
-    input.registry ?? getDefaultRegistry(input.host);
-  if (input.host && registry.host !== input.host) {
+  const registry = input.registry;
+  if (registry.host !== input.host) {
     throw new Error("host does not match workshop chat session registry");
   }
 
@@ -552,7 +526,7 @@ export async function runWorkshopChatTurn(
       toWorkshopChatWireEvent(event, draft),
     );
 
-    await enqueueSessionWrite(sessionId, () => {
+    await registry.pin.enqueueSessionWrite(sessionId, () => {
       appendWorkshopSessionMessages(
         storeRoot,
         sessionId,
@@ -651,8 +625,8 @@ export type WorkshopSessionUndoInput = {
   sessionId: string;
   draft: DraftPackage;
   mutationId?: string;
-  host?: OperatorAgentHost;
-  registry?: WorkshopChatSessionRegistry;
+  host: OperatorAgentHost;
+  registry: WorkshopChatSessionRegistry;
   storeRoot?: string;
 };
 
@@ -676,8 +650,8 @@ export type WorkshopSessionAcceptInput = {
   sessionId: string;
   draft: DraftPackage;
   mutationId?: string;
-  host?: OperatorAgentHost;
-  registry?: WorkshopChatSessionRegistry;
+  host: OperatorAgentHost;
+  registry: WorkshopChatSessionRegistry;
   storeRoot?: string;
 };
 
@@ -736,8 +710,8 @@ export async function undoWorkshopSessionMutation(
   const storeRoot = input.storeRoot ?? resolveWorkshopSessionStoreRoot();
   getWorkshopSession(storeRoot, sessionId);
 
-  const registry = input.registry ?? getDefaultRegistry(input.host);
-  if (input.host && registry.host !== input.host) {
+  const registry = input.registry;
+  if (registry.host !== input.host) {
     throw new Error("host does not match workshop chat session registry");
   }
 
@@ -787,8 +761,8 @@ export async function acceptWorkshopSessionMutation(
   const storeRoot = input.storeRoot ?? resolveWorkshopSessionStoreRoot();
   getWorkshopSession(storeRoot, sessionId);
 
-  const registry = input.registry ?? getDefaultRegistry(input.host);
-  if (input.host && registry.host !== input.host) {
+  const registry = input.registry;
+  if (registry.host !== input.host) {
     throw new Error("host does not match workshop chat session registry");
   }
 

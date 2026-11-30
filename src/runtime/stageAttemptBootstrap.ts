@@ -8,7 +8,7 @@ import {
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { emailHostFor, stageEmail, workerStageEmail, validateStageEmailAccounts } from "../email/host.js";
+import { createEmailHost, stageEmail, workerStageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
 import { channelHostFor, stageChannels, validateStageChannelConnections, workerStageChannels } from "../channels/host.js";
 import { bindStageMemory } from "../memory/access.js";
@@ -147,6 +147,8 @@ export type StageAttemptOpenInput = {
   stageEnv?: Record<string, string>;
   trustWorkspaceConfig?: string[];
   bindingKind?: DerivedBindingKind;
+  /** Host-owned email bag; CLI in-process path falls back to createEmailHost. */
+  email?: EmailHost;
 };
 
 export type StageAttemptOpenResult =
@@ -814,8 +816,12 @@ export async function openStageAttempt(
     input.trustWorkspaceConfig,
   );
 
-  if (process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length) {
-    try { validateStageEmailAccounts(emailHostFor(input.factoryCwd ?? process.cwd()).accounts, input.stage); }
+  const hostEmail =
+    process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length
+      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd()))
+      : undefined;
+  if (hostEmail) {
+    try { validateStageEmailAccounts(hostEmail.accounts, input.stage); }
     catch (error) {
       if (error instanceof EmailError) return { ok: false, reason: error.code };
       throw error;
@@ -850,7 +856,7 @@ export async function openStageAttempt(
         : {}),
       resumeToken,
       email: input.stage.email?.length ? (process.env.SF_STAGE_WORKER === "1" ? workerStageEmail()
-        : stageEmail(emailHostFor(input.factoryCwd ?? process.cwd()).mailbox, input.stage, input.runId, { workspaceDir: input.workspaceDir, attempt })) : undefined,
+        : stageEmail(hostEmail!.mailbox, input.stage, input.runId, { workspaceDir: input.workspaceDir, attempt })) : undefined,
       ...(input.stage.channels?.length ? {
         channels: process.env.SF_STAGE_WORKER === "1" ? workerStageChannels()
           : stageChannels(channelHostFor(input.factoryCwd ?? process.cwd()), input.stage, input.runId),

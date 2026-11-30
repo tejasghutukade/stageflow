@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
-import { ModelCatalog, resetModelCatalogsForTests, setModelCatalogForTests, type CatalogRuntime } from "../src/models/catalog.js";
+import { ModelCatalog, type CatalogRuntime } from "../src/models/catalog.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { startUiServer } from "../src/server/http.js";
@@ -15,7 +15,6 @@ const servers: Array<{ close: (cb?: () => void) => void }> = [];
 const dirs: string[] = [];
 
 afterEach(async () => {
-  resetModelCatalogsForTests();
   await Promise.all(servers.splice(0).map((server) => closeServer(server)));
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -43,10 +42,11 @@ async function startHost() {
   await mkdir(path.join(project, "agents"));
   bindStageflowHomeForTests(home);
   const forced: boolean[] = [];
-  setModelCatalogForTests(
-    project,
-    new ModelCatalog({ cwd: project, createRuntime: async () => runtime(forced), cursor: () => ({ connected: false, modelIds: [] }) }),
-  );
+  const modelCatalog = new ModelCatalog({
+    cwd: project,
+    createRuntime: async () => runtime(forced),
+    cursor: () => ({ connected: false, modelIds: [] }),
+  });
   const started = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd: project,
@@ -55,6 +55,7 @@ async function startHost() {
     port: 0,
     uiDistDir: path.join(home, "missing-ui"),
     controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE }),
+    modelCatalog,
   });
   servers.push(started.server);
   const address = started.server.address();

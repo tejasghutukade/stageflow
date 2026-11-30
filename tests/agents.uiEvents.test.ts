@@ -3,13 +3,12 @@ import { validateLiveManifest } from "../src/artifacts/manifest.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { AgentError } from "../src/agents/errors.js";
 import { formUiEventKey } from "../src/artifacts/uiPartForm.js";
-import { createUiEventHandler, resetUiEventsForTests, type ChatArtifact } from "../src/agents/uiEvents.js";
+import { createUiEventHandler, type ChatArtifact } from "../src/agents/uiEvents.js";
 import type { BindingQueryResult } from "../src/artifacts/bindingQuery.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
 afterEach(async () => {
-  resetUiEventsForTests();
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.cleanup()));
 });
 

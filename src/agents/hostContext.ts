@@ -23,7 +23,7 @@ import { createPiAgentRuntime } from "./runtime/piRuntime.js";
 import { agentSessionCards } from "./sessionCards.js";
 import { AgentService, type AgentEnvironment } from "./service.js";
 import type { ConversationBackend } from "./sessions.js";
-import { getModelCatalog } from "../models/catalog.js";
+import { ModelCatalog } from "../models/catalog.js";
 import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
 import { defaultAgentProjectRoot } from "./projectRoot.js";
@@ -57,7 +57,9 @@ export function createAgentEnvironment(options: {
   agentDir: string;
   cwd: string;
   channels?: Pick<ChannelService, "list">;
+  modelCatalog?: Pick<ModelCatalog, "snapshot" | "defaultModel">;
 }): AgentEnvironment {
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd });
   return {
     async mcpServerNames(projectRoot) {
       const catalog = await listProjectMcpCatalog(projectRoot);
@@ -68,7 +70,7 @@ export function createAgentEnvironment(options: {
       return catalog.skills.map((skill) => skill.name);
     },
     async modelInfo(id) {
-      const snapshot = await getModelCatalog(options.cwd).snapshot().catch(() => undefined);
+      const snapshot = await modelCatalog.snapshot().catch(() => undefined);
       if (!snapshot || snapshot.providers.length === 0) return undefined;
       const model = snapshot.providers.flatMap((provider) => provider.models).find((entry) => entry.id === id);
       return { known: model !== undefined, nativeTools: model?.nativeTools ?? false };
@@ -104,6 +106,8 @@ export function createAgentHostContext(options: {
   backend?: ConversationBackend;
   environment?: AgentEnvironment;
   otlpSink?: OtlpSink | undefined;
+  /** Host-owned model catalog; agents and the editor share it. */
+  modelCatalog?: ModelCatalog;
   /** Host services the Stageflow tools need; agent services are added here. Without it agents get no Stageflow tools. */
   /** Hold streams open to AgentMail and iMessage for agents linked to them. Only a running Host does this. */
   listenOnChannels?: boolean;
@@ -134,6 +138,7 @@ export function createAgentHostContext(options: {
         agentDir: options.agentDir,
         cwd: options.cwd,
         ...(options.channels ? { channels: options.channels } : {}),
+        ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       }),
     getConsumerPublication: () => {
       const auth = consumerAuthorization();
@@ -148,6 +153,7 @@ export function createAgentHostContext(options: {
     createPiAgentRuntime({
       cwd: options.cwd,
       agentDir: options.agentDir,
+      ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       htmlCardsAvailable: () => options.sandboxAdvertised?.cardsReachable === true,
       ...(options.toolkitDeps
         ? {

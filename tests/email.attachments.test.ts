@@ -11,7 +11,7 @@ import { saveSelectedAttachment } from "../src/email/attachments.js";
 import { replyMessage, validateReply } from "../src/email/replies.js";
 import { InMemoryEmailAdapter, LocalEmailAdapter } from "../src/email/adapter.js";
 import { messageRef, type MailRecord } from "../src/email/messages.js";
-import { stageEmail, releaseEmailHost } from "../src/email/host.js";
+import { stageEmail, createEmailHost } from "../src/email/host.js";
 import { EmailSubmissions, validateSend } from "../src/email/submissions.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
@@ -238,7 +238,8 @@ describe("attachment worker IPC", () => {
     const { root, account, stage, input, ref, smtp } = await setup("local");
     const previous = process.env.MAIL_SECRET;
     process.env.MAIL_SECRET = "fixture-secret";
-    cleanups.push(() => releaseEmailHost(root));
+    const email = createEmailHost(root);
+    cleanups.push(() => email.stop());
     try {
       await mkdir(path.join(root, "pipelines"));
       await mkdir(path.join(root, "stages"));
@@ -260,7 +261,7 @@ describe("attachment worker IPC", () => {
         } });
       } };
       const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
-        task: { id: "report", goal: "Share report" }, workspaceDir: run.workspaceDir, factoryCwd: root });
+        task: { id: "report", goal: "Share report" }, workspaceDir: run.workspaceDir, factoryCwd: root, email });
       expect(opened.ok).toBe(true);
       if (opened.ok) {
         try { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); }
@@ -276,9 +277,10 @@ describe("attachment worker IPC", () => {
   it("uses host workspace and attempt, rejects forged authority, and downloads selected bytes", async () => {
     const { root, account, context, stage, input, ref, smtp } = await setup("local");
     const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
-    cleanups.push(() => releaseEmailHost(root));
+    const email = createEmailHost(root);
+    cleanups.push(() => email.stop());
     try {
-      const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailAttachmentWorker.mjs", import.meta.url)), env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_TEST_REF: JSON.stringify(ref) } });
+      const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailAttachmentWorker.mjs", import.meta.url)), env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_TEST_REF: JSON.stringify(ref) } });
       expect(await launcher.launch({ rootDir: root, workspaceDir: context.workspaceDir, attempt: 2, stageId: stage.id, runId: "trusted-run", stage })).toEqual({ type: "succeeded" });
       expect(smtp.messages).toHaveLength(1);
       const artifacts = await readdir(path.join(context.workspaceDir, "stages", "notify", "attempts", "2", "artifacts"));

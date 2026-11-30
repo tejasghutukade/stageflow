@@ -1,3 +1,4 @@
+import { ModelCatalog } from "../models/catalog.js";
 import { ensureWorkspaceCatalog } from "../project/workspaceCatalog.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -12,9 +13,11 @@ export async function provisionStartersFromCli(cwd: string): Promise<ProvisionSt
   const home = globalStageflowHome();
   ensureWorkspaceCatalog(home);
   const workspacePath = ensureWorkspaceCatalog(home).path;
+  const catalog = new ModelCatalog({ cwd });
   const result = await installStartersWhenConnected({
     cwd,
     workspacePath,
+    catalog,
     refresh: true,
   });
   return { ...result, workspacePath };

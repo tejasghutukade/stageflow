@@ -21,11 +21,19 @@ import { listPipelinesMultiProject } from "../src/config/multiProjectCatalog.js"
 import { resolveStageflowContext } from "../src/project/resolveStageflowContext.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import {
-  resetWorkshopChatSessionsForTests,
   runWorkshopChatTurn,
   WorkshopChatSessionRegistry,
   type WorkshopChatTurnResult,
 } from "../src/workshop/chatTurn.js";
+import type { FakeOperatorTurn } from "../src/operatorAgent/fakeHost.js";
+import { WorkshopPinCoordinator } from "../src/workshop/workshopPin.js";
+
+function openWorkshopRegistry(script: FakeOperatorTurn[]) {
+  const pin = new WorkshopPinCoordinator();
+  const host = createWorkshopOperatorHost({ script, workshopPin: pin });
+  const registry = new WorkshopChatSessionRegistry(host, pin);
+  return { host, registry, pin };
+}
 import {
   createWorkshopBuild,
   getWorkshopBuild,
@@ -739,10 +747,6 @@ function toolEvent(result: WorkshopChatTurnResult) {
 }
 
 describe("Workshop Author build tools", () => {
-  afterEach(() => {
-    resetWorkshopChatSessionsForTests();
-  });
-
   it("list_builds on an unlinked chat returns the same rows the list route would, and an edit still fails", async () => {
     await withIsolatedHome(async () => {
       const fixture = await writeDiskPipeline();
@@ -799,11 +803,10 @@ describe("Workshop Author build tools", () => {
         ).toBe(true);
 
         const before = listWorkshopBuilds(storeRoot);
-        const host = createWorkshopOperatorHost([
+        const { host, registry } = openWorkshopRegistry([
           { type: "call_tool", name: "list_builds", args: {} },
           { type: "call_tool", name: "edit_pipeline", args: { id: "sneaky" } },
         ]);
-        const registry = new WorkshopChatSessionRegistry(host);
         const listedTurn = await runWorkshopChatTurn({
           sessionId: "sess-list",
           draft: emptyDraftPackage("posted"),
@@ -851,7 +854,7 @@ describe("Workshop Author build tools", () => {
       try {
         const storeRoot = resolveWorkshopSessionStoreRoot();
         createWorkshopSession(storeRoot, { id: "sess-focus-disk" });
-        const host = createWorkshopOperatorHost([
+        const { host, registry } = openWorkshopRegistry([
           {
             type: "call_tool",
             name: "focus_build",
@@ -869,7 +872,6 @@ describe("Workshop Author build tools", () => {
             },
           },
         ]);
-        const registry = new WorkshopChatSessionRegistry(host);
         const first = await runWorkshopChatTurn({
           sessionId: "sess-focus-disk",
           draft: emptyDraftPackage("posted"),
@@ -927,7 +929,7 @@ describe("Workshop Author build tools", () => {
           "sess-focus-miss",
           "build-keep",
         );
-        const host = createWorkshopOperatorHost([
+        const { host, registry } = openWorkshopRegistry([
           {
             type: "call_tool",
             name: "focus_build",
@@ -937,7 +939,6 @@ describe("Workshop Author build tools", () => {
             },
           },
         ]);
-        const registry = new WorkshopChatSessionRegistry(host);
         const result = await runWorkshopChatTurn({
           sessionId: "sess-focus-miss",
           draft: emptyDraftPackage("posted"),
@@ -976,10 +977,9 @@ describe("Workshop Author build tools", () => {
         "sess-create-open",
         "build-open",
       );
-      const host = createWorkshopOperatorHost([
+      const { host, registry } = openWorkshopRegistry([
         { type: "call_tool", name: "create_build", args: {} },
       ]);
-      const registry = new WorkshopChatSessionRegistry(host);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-create-open",
         draft: emptyDraftPackage("posted"),

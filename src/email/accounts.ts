@@ -7,7 +7,18 @@ import { storeRootFor } from "../runstore/paths.js";
 import { EmailError, type EmailAccountStatus } from "./port.js";
 import { attachmentLimitsSchema } from "./attachments.js";
 
-const localSecrets = new Map<string, string>();
+export type EmailSecretBag = {
+  get(ref: string): string | undefined;
+  set(ref: string, value: string): void;
+};
+
+function createMemorySecretBag(): EmailSecretBag {
+  const bag = new Map<string, string>();
+  return {
+    get(ref) { return bag.get(ref); },
+    set(ref, value) { bag.set(ref, value); },
+  };
+}
 
 const authSchema = z.object({
   type: z.enum(["password", "oauth2"]),
@@ -61,7 +72,7 @@ function parseAccount(input: unknown): z.output<typeof accountSchema> {
   return parsed.data;
 }
 
-function startupAccounts(file: string, scope: string): EmailAccount[] {
+function startupAccounts(file: string, scope: string, secrets: EmailSecretBag): EmailAccount[] {
   let descriptor: number;
   try { descriptor = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); }
   catch (error) {
@@ -109,7 +120,7 @@ function startupAccounts(file: string, scope: string): EmailAccount[] {
       }
       return { ...parseAccount(normalized), accountId, scope };
     });
-    for (const [reference, secret] of pendingSecrets) localSecrets.set(reference, secret);
+    for (const [reference, secret] of pendingSecrets) secrets.set(reference, secret);
     return configured;
   } catch (error) {
     if (error instanceof EmailError) throw error;
@@ -120,12 +131,14 @@ function startupAccounts(file: string, scope: string): EmailAccount[] {
 /** Host-owned configuration. Reads return copies; mutations replace the file atomically. */
 export class EmailAccounts {
   readonly scope: string;
+  readonly secrets: EmailSecretBag;
   private readonly file: string;
   private state: AccountState;
   private readonly listeners = new Set<(accountId: string) => void>();
 
-  constructor(cwd: string) {
+  constructor(cwd: string, secrets: EmailSecretBag = createMemorySecretBag()) {
     this.scope = path.resolve(cwd);
+    this.secrets = secrets;
     this.file = path.join(storeRootFor(cwd), "email-accounts.json");
     this.state = { version: 1, scope: this.scope, accounts: [], health: {} };
     if (existsSync(this.file)) {
@@ -146,7 +159,7 @@ export class EmailAccounts {
         throw new EmailError("EMAIL_INVALID_INPUT");
       }
     }
-    this.syncStartupAccounts(startupAccounts(path.join(this.scope, "email.yaml"), this.scope));
+    this.syncStartupAccounts(startupAccounts(path.join(this.scope, "email.yaml"), this.scope, this.secrets));
   }
 
   list(): EmailAccount[] {
@@ -241,11 +254,15 @@ export class EmailAccounts {
   }
 }
 
-export function resolveEmailSecret(connection: EmailConnection, env: NodeJS.ProcessEnv = process.env): string {
+export function resolveEmailSecret(
+  connection: EmailConnection,
+  secrets: EmailSecretBag,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   if (connection.auth.type === "oauth2" && connection.auth.expiresAt &&
     Date.parse(connection.auth.expiresAt) <= Date.now()) throw new EmailError("EMAIL_TOKEN_EXPIRED");
   const secret = connection.auth.secretRef.startsWith("local:")
-    ? localSecrets.get(connection.auth.secretRef)
+    ? secrets.get(connection.auth.secretRef)
     : env[connection.auth.secretRef.slice(4)];
   if (!secret) throw new EmailError("EMAIL_AUTH_FAILED");
   return secret;

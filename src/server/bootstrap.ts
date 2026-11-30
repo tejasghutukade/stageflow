@@ -58,7 +58,9 @@ import {
   githubPollIntervalMsFromEnv,
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
-import { emailHostFor, releaseEmailHost } from "../email/host.js";
+import { createOAuthLoginSessionManager, type OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
+import { createEmailHost, type EmailHost } from "../email/host.js";
+import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
@@ -89,7 +91,10 @@ import {
 } from "../runstore/restore.js";
 import { assertTmpdirUsable } from "../runstore/assertTmpdir.js";
 import { logger as rootLogger } from "../logging/logger.js";
-import { getModelCatalog } from "../models/catalog.js";
+import { ModelCatalog } from "../models/catalog.js";
+import { createAgentAuthorChat, type AgentAuthorChat } from "../agents/authorChat.js";
+import { createGuideChat, type GuideChat } from "../guide/chat.js";
+import { createWorkshopPinCoordinator, type WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 import { installStartersWhenConnected } from "../project/starters.js";
 import { createAgentCaseRunner } from "../evals/runner/agentCaseRunner.js";
 import { createEvalCaseRunner } from "../evals/runner/caseRunner.js";
@@ -163,6 +168,11 @@ export type StageflowHostOptions = {
   updateDrain?: UpdateDrain;
   updateDrainDeadlineMs?: number;
   stageProcessLauncher?: import("../runtime/stageProcessLauncher.js").StageProcessLauncher;
+  /** Test seam: inject a fake catalog. Production builds one for `cwd`. */
+  modelCatalog?: ModelCatalog;
+  agentAuthorChat?: AgentAuthorChat;
+  guideChat?: GuideChat;
+  workshopPin?: WorkshopPinCoordinator;
 };
 
 export type StageflowHostBootstrap = {
@@ -220,7 +230,7 @@ export type StageflowHostBootstrap = {
   operatorHostSlot?: { current?: OperatorAgentHost };
   /** Listen socket claimed before run-data mutation. The HTTP host adopts it. */
   boundPort?: BoundHostPort;
-  email?: ReturnType<typeof emailHostFor> & { triggers: EmailTriggers; stop: () => Promise<void> };
+  email?: EmailHost & { triggers: EmailTriggers; stop: () => Promise<void> };
   /** Filesystem classification for `$STAGEFLOW_HOME` (Slot 8). */
   storeFilesystem?: StoreFilesystemClassification;
   sandboxOrigin?: string | null;
@@ -238,6 +248,13 @@ export type StageflowHostBootstrap = {
   updateService?: UpdateService;
   /** Resolves the request owner for REST/MCP. */
   ownerResolver: OwnerResolver;
+  /** Console OAuth login sessions for provider routes. */
+  oauthSessions: OAuthLoginSessionManager;
+  /** Connected-provider model list and default for this Host. */
+  modelCatalog: ModelCatalog;
+  agentAuthorChat: AgentAuthorChat;
+  guideChat: GuideChat;
+  workshopPin: WorkshopPinCoordinator;
 };
 
 
@@ -334,7 +351,12 @@ export async function bootstrapStageflowHost(
   const agentDir = options.agentDir ?? path.join(ctx.globalHome, "agent");
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
-  const emailHost = emailHostFor(rootDir);
+  const oauthSessions = createOAuthLoginSessionManager();
+  const emailHost = createEmailHost(rootDir);
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd });
+  const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
+  const guideChat = options.guideChat ?? createGuideChat();
+  const workshopPin = options.workshopPin ?? createWorkshopPinCoordinator();
   const isGitProject =
     options.rootDir !== undefined
       ? findProjectRoot(rootDir) !== null
@@ -473,6 +495,11 @@ export async function bootstrapStageflowHost(
       telemetry,
       updateService,
       ownerResolver: localOwnerResolver,
+      oauthSessions,
+      modelCatalog,
+      agentAuthorChat,
+      guideChat,
+      workshopPin,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -582,7 +609,9 @@ export async function bootstrapStageflowHost(
           stageProcessLauncher: options.stageProcessLauncher,
           executionMode: "process" as const,
         }
-      : {}),
+      : {
+          stageProcessLauncher: new StageProcessLauncher({ emailHost }),
+        }),
     maxConcurrent:
       options.maxConcurrent ??
       (hostConfig?.maxConcurrentRunsExplicit
@@ -735,7 +764,7 @@ export async function bootstrapStageflowHost(
   await emailSource.start(onTriggerFire);
   const emailTriggers = new EmailTriggers({ cwd: rootDir, accounts: emailHost.accounts, mailbox: emailHost.mailbox, manager, store, queue: options.emailTriggerQueue });
   let stoppingEmail: Promise<void> | undefined;
-  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), releaseEmailHost(rootDir)]).then(() => undefined);
+  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
   void emailTriggers.recover().catch(() => undefined);
   try {
     await emailHost.mailbox.start(event => emailTriggers.accept(event));
@@ -747,11 +776,11 @@ export async function bootstrapStageflowHost(
   const channels = startChannelService(cwd, { secrets: channelSecrets });
 
   // Resolve the connected-provider list and the default model once at boot so sync callers see the catalog's answer.
-  void getModelCatalog(cwd)
+  void modelCatalog
     .defaultModel()
     .catch((error) => bootLog.warn("models.catalog_warm_failed", String(error)));
   if (workspaceCatalog.ok) {
-    void installStartersWhenConnected({ cwd, workspacePath: workspaceCatalog.path }).catch((error) =>
+    void installStartersWhenConnected({ cwd, workspacePath: workspaceCatalog.path, catalog: modelCatalog }).catch((error) =>
       bootLog.warn("workspace.starters_failed", String(error)),
     );
   }
@@ -779,6 +808,7 @@ export async function bootstrapStageflowHost(
           agentDir,
           connection: sqliteConnection,
           channels,
+          modelCatalog,
           ...(options.agentConversationBackend ? { backend: options.agentConversationBackend } : {}),
           listenOnChannels: process.env.STAGEFLOW_AGENT_CHANNEL_LISTENERS !== "0",
           toolkitDeps: {
@@ -810,6 +840,8 @@ export async function bootstrapStageflowHost(
     manager,
     evalRunManager,
     agentHost: () => agentHost,
+    agentAuthorChat,
+    guideChat,
     probe:
       options.updateProbe ?? (() => probeInstallEnvironmentFromProcess({ env })),
     updateInProgress: () => updateService.isUpdateInProgress(),
@@ -837,6 +869,7 @@ export async function bootstrapStageflowHost(
       evalRunManager,
       channels,
       memories: memoryHostFor(),
+      modelCatalog,
       ...(agentHost
         ? {
             agentService: agentHost.service,
@@ -914,6 +947,11 @@ export async function bootstrapStageflowHost(
     telemetry,
     updateService,
     ownerResolver: localOwnerResolver,
+    oauthSessions,
+    modelCatalog,
+    agentAuthorChat,
+    guideChat,
+    workshopPin,
   };
   telemetry.emit("host_started", hostStartedProperties());
   return started;

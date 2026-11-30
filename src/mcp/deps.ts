@@ -15,6 +15,7 @@ import type { IssueFetch } from "../config/importTask.js";
 import type { MemoryHost } from "../memory/host.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { ToolsetId } from "../toolkit/meta.js";
+import type { ModelCatalog } from "../models/catalog.js";
 
 export type McpToolsetSession = {
   loadedToolsetIds: readonly ToolsetId[];
@@ -42,6 +43,8 @@ export type McpToolDeps = {
   channels?: ChannelService;
   /** Host memories under $STAGEFLOW_HOME. Absent when memory is not configured. */
   memories?: MemoryHost;
+  /** Host-owned model catalog. */
+  modelCatalog?: ModelCatalog;
   /** GitHub issue fetch for `import_task`. Tests inject this. Production uses the default client. */
   issueFetch?: IssueFetch;
   /** Connect-time toolset selection and reconnect base URL for `get_started`. */

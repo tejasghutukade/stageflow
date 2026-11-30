@@ -275,7 +275,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
   }
   protected async openReceiver(account: EmailAccount, folder: string, signal: () => void): Promise<ReceiveMailbox> {
     const config = account.imap;
-    const secret = resolveEmailSecret(config, this.env);
+    const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     const client = new ImapFlow({ host: config.host, port: config.port, secure: config.tls === "implicit", doSTARTTLS: config.tls === "starttls", logger: false,
       auth: { user: config.username, ...(config.auth.type === "oauth2" ? { accessToken: secret } : { pass: secret }) },
       connectionTimeout: account.connectionTimeoutMs, greetingTimeout: account.connectionTimeoutMs, socketTimeout: 0,
@@ -285,7 +285,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     client.on("exists", signal);
     try {
       const command = async <T>(work: () => Promise<T>): Promise<T> => {
-        resolveEmailSecret(config, this.env);
+        resolveEmailSecret(config, this.accounts.secrets, this.env);
         try { return await this.receiveWork(account, () => client.close(), work); }
         catch (error) { throw normalizedConnectionError(error); }
       };
@@ -316,7 +316,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
 
   private async readMailbox<T>(account: EmailAccount, mailbox: string, read: (client: ImapFlow, generation: string, count: number) => Promise<T>): Promise<T> {
     const config = account.imap;
-    const secret = resolveEmailSecret(config, this.env);
+    const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     const client = new ImapFlow({ host: config.host, port: config.port, secure: config.tls === "implicit", doSTARTTLS: config.tls === "starttls", logger: false,
       auth: { user: config.username, ...(config.auth.type === "oauth2" ? { accessToken: secret } : { pass: secret }) },
       connectionTimeout: account.connectionTimeoutMs, greetingTimeout: account.connectionTimeoutMs, socketTimeout: account.connectionTimeoutMs,
@@ -426,7 +426,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
 
   protected async appendSent(account: EmailAccount, mime: Buffer): Promise<void> {
     const config = account.imap;
-    const secret = resolveEmailSecret(config, this.env);
+    const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     const client = new ImapFlow({ host: config.host, port: config.port, secure: config.tls === "implicit", doSTARTTLS: config.tls === "starttls", logger: false,
       auth: { user: config.username, ...(config.auth.type === "oauth2" ? { accessToken: secret } : { pass: secret }) },
       connectionTimeout: account.connectionTimeoutMs, greetingTimeout: account.connectionTimeoutMs, socketTimeout: account.connectionTimeoutMs,
@@ -434,7 +434,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     client.on("error", () => {});
     await this.bounded(account, () => client.close(), async () => {
       await client.connect();
-      resolveEmailSecret(config, this.env);
+      resolveEmailSecret(config, this.accounts.secrets, this.env);
       try {
         if (!await client.append(account.sentFolder!, mime, ["\\Seen"])) throw new EmailError("EMAIL_CONNECTION_FAILED");
       }
@@ -447,7 +447,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
 
   protected async submit(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[], mime?: Buffer): Promise<SendEmailResult> {
     const config = account.smtp;
-    const secret = resolveEmailSecret(config, this.env);
+    const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     let socket: Socket | undefined;
     const transport = nodemailer.createTransport({
       host: config.host, port: config.port, secure: config.tls === "implicit",
@@ -556,7 +556,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     let client: ImapFlow | undefined;
     try {
       const config = account.imap;
-      const secret = resolveEmailSecret(config, this.env);
+      const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
       client = new ImapFlow({
         host: config.host, port: config.port, secure: config.tls === "implicit",
         doSTARTTLS: config.tls === "starttls", logger: false,
@@ -578,7 +578,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     let socket: Socket | undefined;
     try {
       const config: EmailConnection = account.smtp;
-      const secret = resolveEmailSecret(config, this.env);
+      const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
       const options: SMTPTransport.Options = {
         host: config.host, port: config.port, forceAuth: true,
         secure: config.tls === "implicit", requireTLS: config.tls === "starttls",

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { Type } from "typebox";
-import { peekDefaultModel } from "../../models/catalog.js";
+import { LAST_RESORT_MODEL } from "../../models/catalog.js";
 import { parse as parseYaml } from "yaml";
 import {
   CatalogPathError,
@@ -29,13 +29,6 @@ import {
   resolvePickerCatalogPipelines,
   type WorkshopPickerCatalogPipeline,
 } from "../../workshop/buildStore.js";
-import {
-  focusWorkshopBuildPointer,
-  pinWorkshopBuildOnCreate,
-  recordPinnedWorkshopSave,
-  resolveLiveWorkshopBinding,
-  resolvePinnedSaveDestination,
-} from "../../workshop/workshopPin.js";
 import {
   affectedStageIds,
   diffDraftPackages,
@@ -360,7 +353,7 @@ export function buildCreateStageDraft(
       stringArg(args, "system_prompt") ??
       stringArg(args, "systemPrompt") ??
       `Stage for: ${stringArg(args, "summary") ?? stageId}`,
-    model: stringArg(args, "model") ?? peekDefaultModel(),
+    model: stringArg(args, "model") ?? LAST_RESORT_MODEL,
     ...REQUIRED_IO,
     ...(bodyFromArgs ?? {}),
   };
@@ -451,7 +444,7 @@ export function buildEditStageDraft(
     ...(existingArt?.body ?? {
       id: stageId,
       system_prompt: `Stage ${stageId}`,
-      model: peekDefaultModel(),
+      model: LAST_RESORT_MODEL,
       ...REQUIRED_IO,
     }),
     ...patch,
@@ -514,7 +507,7 @@ export function buildCreatePipelineDraft(
           model:
             typeof pipeline.model === "string" && pipeline.model.trim()
               ? pipeline.model
-              : stringArg(args, "model") ?? peekDefaultModel(),
+              : stringArg(args, "model") ?? LAST_RESORT_MODEL,
           stages: normalizePipelineStagesRouteOn(pipeline.stages, {
             ensureEntry: true,
           }),
@@ -532,7 +525,7 @@ export function buildCreatePipelineDraft(
       pipeline: {
         ...draft.pipeline,
         id,
-        model: stringArg(args, "model") ?? peekDefaultModel(),
+        model: stringArg(args, "model") ?? LAST_RESORT_MODEL,
         ...(args.agent !== undefined ? { agent: args.agent } : {}),
         ...(Array.isArray(args.stages)
           ? {
@@ -698,7 +691,7 @@ const WORKSHOP_TURN_REQUIRED =
   "workshop chat session is required";
 
 function liveWorkshopBinding(ctx: OperatorAgentToolContext) {
-  return resolveLiveWorkshopBinding(ctx.getContext());
+  return ctx.workshopPin?.resolveLiveWorkshopBinding(ctx.getContext()) ?? null;
 }
 
 async function listPickerCatalog(storeRoot: string): Promise<{
@@ -818,7 +811,7 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
         if (!focused.ok) {
           return { ok: false, content: null, error: focused.error };
         }
-        focusWorkshopBuildPointer({
+        ctx.workshopPin!.focusWorkshopBuildPointer({
           sessionId: live.sessionId,
           buildId: focused.build.id,
           registry: live.registry,
@@ -836,7 +829,7 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
       }
 
       try {
-        const pointed = focusWorkshopBuildPointer({
+        const pointed = ctx.workshopPin!.focusWorkshopBuildPointer({
           sessionId: live.sessionId,
           buildId,
           registry: live.registry,
@@ -866,7 +859,7 @@ export function createWorkshopBuildTools(): OperatorAgentTool[] {
       if (!live) {
         return { ok: false, content: null, error: WORKSHOP_TURN_REQUIRED };
       }
-      const build = pinWorkshopBuildOnCreate({
+      const build = ctx.workshopPin!.pinWorkshopBuildOnCreate({
         sessionId: live.sessionId,
         draft: emptyDraftPackage(),
         registry: live.registry,
@@ -1095,7 +1088,7 @@ export function createSaveTool(
       }
       const { fsRoot, catalogRootKind, wireProjectRoot } = writeTarget.target;
 
-      const pinnedDestination = resolvePinnedSaveDestination(
+      const pinnedDestination = ctx.workshopPin?.resolvePinnedSaveDestination(
         ctx.getContext(),
         fsRoot,
       );
@@ -1148,7 +1141,7 @@ export function createSaveTool(
           projectRoot: fsRoot,
           ...(result.fileHashes ? { fileHashes: result.fileHashes } : {}),
         });
-        recordPinnedWorkshopSave(ctx.getContext(), {
+        ctx.workshopPin?.recordPinnedWorkshopSave(ctx.getContext(), {
           directory: destination.directory,
           ...(destination.pipelineFilename
             ? { pipelineFilename: destination.pipelineFilename }

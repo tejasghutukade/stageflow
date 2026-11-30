@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,12 +11,9 @@ import {
   type ProviderAuthRuntime,
 } from "../src/agent/providerAuth.js";
 import {
-  answerLoginSession,
-  cancelLoginSession,
+  createOAuthLoginSessionManager,
   DEVICE_CODE_UNAVAILABLE_MESSAGE,
-  getLoginSession,
-  resetSessionsForTests,
-  startOAuthLoginSession,
+  type OAuthLoginSessionManager,
 } from "../src/agent/oauthSessionManager.js";
 import { writeCredentialSourceToFile } from "../src/runtime/settingsFile.js";
 
@@ -132,8 +129,10 @@ function makeTestContext(runtime: ProviderAuthRuntime): ProviderAuthContext {
 }
 
 describe("providerAuth oauth sessions", () => {
-  afterEach(() => {
-    resetSessionsForTests();
+  let sessions: OAuthLoginSessionManager;
+
+  beforeEach(() => {
+    sessions = createOAuthLoginSessionManager();
   });
 
   it("auth_url then manual_code completes without retaining the answer", async () => {
@@ -157,22 +156,22 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
+    const started = await sessions.start(root, "oauth-provider", ctx);
     expect(started.status).toBe("running");
 
     await waitFor(() => {
-      const s = getLoginSession(started.id);
+      const s = sessions.get(started.id);
       return s?.pendingPrompt?.type === "manual_code";
     });
-    const pending = getLoginSession(started.id)!;
+    const pending = sessions.get(started.id)!;
     expect(pending.events.some((e) => e.type === "auth_url")).toBe(true);
 
-    const afterAnswer = answerLoginSession(started.id, canary);
+    const afterAnswer = sessions.answer(started.id, canary);
     expect(JSON.stringify(afterAnswer)).not.toContain(canary);
     expect(afterAnswer.pendingPrompt).toBeUndefined();
 
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
-    const done = getLoginSession(started.id)!;
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    const done = sessions.get(started.id)!;
     expect(done.status).toBe("completed");
     expect(done.provider?.configured).toBe(true);
     expect(JSON.stringify(done)).not.toContain(canary);
@@ -194,13 +193,13 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
+    const started = await sessions.start(root, "oauth-provider", ctx);
     await waitFor(() =>
       Boolean(
-        getLoginSession(started.id)?.events.some((e) => e.type === "device_code"),
+        sessions.get(started.id)?.events.some((e) => e.type === "device_code"),
       ),
     );
-    const mid = getLoginSession(started.id)!;
+    const mid = sessions.get(started.id)!;
     expect(
       mid.events.find((e) => e.type === "device_code") &&
         (mid.events.find((e) => e.type === "device_code") as {
@@ -208,8 +207,8 @@ describe("providerAuth oauth sessions", () => {
         }).userCode,
     ).toBe(deviceCode);
 
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
-    expect(getLoginSession(started.id)?.provider?.authKind).toBe("oauth");
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    expect(sessions.get(started.id)?.provider?.authKind).toBe("oauth");
   });
 
   it("select prompt answers with option id", async () => {
@@ -230,10 +229,10 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
-    await waitFor(() => getLoginSession(started.id)?.pendingPrompt?.type === "select");
-    answerLoginSession(started.id, "corp");
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
+    const started = await sessions.start(root, "oauth-provider", ctx);
+    await waitFor(() => sessions.get(started.id)?.pendingPrompt?.type === "select");
+    sessions.answer(started.id, "corp");
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
     expect(chosen).toBe("corp");
   });
 
@@ -247,10 +246,10 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const first = await startOAuthLoginSession(root, "oauth-provider", ctx);
-    await waitFor(() => getLoginSession(first.id)?.pendingPrompt !== undefined);
+    const first = await sessions.start(root, "oauth-provider", ctx);
+    await waitFor(() => sessions.get(first.id)?.pendingPrompt !== undefined);
     await expect(
-      startOAuthLoginSession(root, "oauth-provider", ctx),
+      sessions.start(root, "oauth-provider", ctx),
     ).rejects.toMatchObject({ status: 409 });
   });
 
@@ -270,12 +269,12 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
-    await waitFor(() => getLoginSession(started.id)?.pendingPrompt !== undefined);
-    const cancelled = cancelLoginSession(started.id);
+    const started = await sessions.start(root, "oauth-provider", ctx);
+    await waitFor(() => sessions.get(started.id)?.pendingPrompt !== undefined);
+    const cancelled = sessions.cancel(started.id);
     expect(cancelled.status).toBe("cancelled");
     await waitFor(() => loginRejected);
-    expect(getLoginSession(started.id)?.status).toBe("cancelled");
+    expect(sessions.get(started.id)?.status).toBe("cancelled");
   });
 
   it("CredentialSynchronizationError becomes completed with warning", async () => {
@@ -298,9 +297,9 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
-    const done = getLoginSession(started.id)!;
+    const started = await sessions.start(root, "oauth-provider", ctx);
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    const done = sessions.get(started.id)!;
     expect(done.status).toBe("completed");
     expect(done.warning?.message).toMatch(/catalog sync failed/i);
     expect(done.warning?.message).toMatch(/without disconnecting/i);
@@ -334,14 +333,14 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
+    const started = await sessions.start(root, "oauth-provider", ctx);
     await waitFor(() => {
-      const s = getLoginSession(started.id);
+      const s = sessions.get(started.id);
       return s?.pendingPrompt?.type === "manual_code";
     });
-    await waitFor(() => getLoginSession(started.id)?.pendingPrompt === undefined);
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
-    const done = getLoginSession(started.id)!;
+    await waitFor(() => sessions.get(started.id)?.pendingPrompt === undefined);
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    const done = sessions.get(started.id)!;
     expect(promptRejected).toBe(true);
     expect(done.status).toBe("completed");
     expect(done.error).toBeUndefined();
@@ -360,9 +359,9 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
-    await waitFor(() => getLoginSession(started.id)?.status === "failed");
-    const failed = getLoginSession(started.id)!;
+    const started = await sessions.start(root, "oauth-provider", ctx);
+    await waitFor(() => sessions.get(started.id)?.status === "failed");
+    const failed = sessions.get(started.id)!;
     expect(failed.error?.message).toBe("Provider login failed");
     expect(JSON.stringify(failed)).not.toContain(secret);
   });
@@ -394,17 +393,17 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx);
+    const started = await sessions.start(root, "oauth-provider", ctx);
     expect(started.hosted).toBe(false);
     await waitFor(
-      () => getLoginSession(started.id)?.pendingPrompt?.type === "select",
+      () => sessions.get(started.id)?.pendingPrompt?.type === "select",
     );
     expect(chosen).toBeUndefined();
     expect(
-      getLoginSession(started.id)?.pendingPrompt?.options?.map((option) => option.id),
+      sessions.get(started.id)?.pendingPrompt?.options?.map((option) => option.id),
     ).toEqual(["browser", "device_code"]);
-    answerLoginSession(started.id, "browser");
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
+    sessions.answer(started.id, "browser");
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
     expect(chosen).toBe("browser");
   });
 
@@ -427,19 +426,19 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx, {
+    const started = await sessions.start(root, "oauth-provider", ctx, {
       hosted: true,
     });
     expect(started.hosted).toBe(true);
     await waitFor(() =>
       Boolean(
-        getLoginSession(started.id)?.events.some((event) => event.type === "device_code"),
+        sessions.get(started.id)?.events.some((event) => event.type === "device_code"),
       ),
     );
-    const mid = getLoginSession(started.id)!;
+    const mid = sessions.get(started.id)!;
     expect(mid.pendingPrompt).toBeUndefined();
     expect(chosen).toBe("device_code");
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
   });
 
   it("hosted does not auto-answer a select that has no device_code option", async () => {
@@ -460,15 +459,15 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx, {
+    const started = await sessions.start(root, "oauth-provider", ctx, {
       hosted: true,
     });
     await waitFor(
-      () => getLoginSession(started.id)?.pendingPrompt?.type === "select",
+      () => sessions.get(started.id)?.pendingPrompt?.type === "select",
     );
     expect(chosen).toBeUndefined();
-    answerLoginSession(started.id, "personal");
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
+    sessions.answer(started.id, "personal");
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
     expect(chosen).toBe("personal");
   });
 
@@ -508,13 +507,13 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx, {
+    const started = await sessions.start(root, "oauth-provider", ctx, {
       hosted: true,
     });
     await waitFor(
-      () => getLoginSession(started.id)?.pendingPrompt?.type === "manual_code",
+      () => sessions.get(started.id)?.pendingPrompt?.type === "manual_code",
     );
-    const mid = getLoginSession(started.id)!;
+    const mid = sessions.get(started.id)!;
     expect(methods).toEqual(["device_code", "browser"]);
     expect(mid.status).toBe("running");
     expect(mid.pendingPrompt?.type).toBe("manual_code");
@@ -531,9 +530,9 @@ describe("providerAuth oauth sessions", () => {
     expect(JSON.stringify(mid)).not.toContain("SECRET-LEAK");
     expect(JSON.stringify(mid)).not.toContain(canary);
 
-    answerLoginSession(started.id, canary);
-    await waitFor(() => getLoginSession(started.id)?.status === "completed");
-    const done = getLoginSession(started.id)!;
+    sessions.answer(started.id, canary);
+    await waitFor(() => sessions.get(started.id)?.status === "completed");
+    const done = sessions.get(started.id)!;
     expect(done.status).toBe("completed");
     expect(done.error).toBeUndefined();
     expect(JSON.stringify(done)).not.toContain(canary);
@@ -561,11 +560,11 @@ describe("providerAuth oauth sessions", () => {
     });
     const ctx = makeTestContext(runtime);
 
-    const started = await startOAuthLoginSession(root, "oauth-provider", ctx, {
+    const started = await sessions.start(root, "oauth-provider", ctx, {
       hosted: true,
     });
-    await waitFor(() => getLoginSession(started.id)?.status === "failed");
-    const failed = getLoginSession(started.id)!;
+    await waitFor(() => sessions.get(started.id)?.status === "failed");
+    const failed = sessions.get(started.id)!;
     expect(calls).toBe(1);
     expect(failed.error?.message).toBe("Provider login failed");
     expect(JSON.stringify(failed)).not.toContain(secret);
@@ -576,10 +575,32 @@ describe("providerAuth oauth sessions", () => {
     writeCredentialSourceToFile(root, "sf_owned");
     const ctx = makeTestContext(createFakeRuntime());
     await expect(
-      startOAuthLoginSession(root, "missing", ctx),
+      sessions.start(root, "missing", ctx),
     ).rejects.toBeInstanceOf(ProviderAuthError);
     await expect(
-      startOAuthLoginSession(root, "key-only", ctx),
+      sessions.start(root, "key-only", ctx),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("two managers are isolated", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-oauth-isolated-"));
+    writeCredentialSourceToFile(root, "sf_owned");
+    const runtime = createFakeRuntime({
+      onLogin: async (_id, _type, interaction) => {
+        await interaction.prompt({ type: "text", message: "hold" });
+      },
+    });
+    const ctx = makeTestContext(runtime);
+    const managerA = createOAuthLoginSessionManager();
+    const managerB = createOAuthLoginSessionManager();
+
+    const started = await managerA.start(root, "oauth-provider", ctx);
+    await waitFor(() => managerA.get(started.id)?.pendingPrompt !== undefined);
+
+    expect(managerB.get(started.id)).toBeUndefined();
+    const startedB = await managerB.start(root, "oauth-provider", ctx);
+    expect(startedB.status).toBe("running");
+    managerA.cancel(started.id);
+    managerB.cancel(startedB.id);
   });
 });

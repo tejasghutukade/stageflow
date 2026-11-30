@@ -14,7 +14,7 @@ import {
   resolveWriteDir,
   type WriteRootKind,
 } from "./evalWriteRoots.js";
-import { peekDefaultModel } from "../models/catalog.js";
+import { LAST_RESORT_MODEL, type ModelCatalog } from "../models/catalog.js";
 import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
 
 export const EVAL_SAMPLE_FILES = {
@@ -84,6 +84,8 @@ export async function installEvalSample(input: {
   sourceDir?: string;
   kind?: EvalSampleKind;
   agents?: EvalSampleAgents;
+  /** Host-owned catalog; used when the project manifest has no default model. */
+  catalog?: Pick<ModelCatalog, "peekDefault">;
 }): Promise<{ evalId: string }> {
   if (input.kind === "agent") return installAgentEvalSample(input);
   const { projectRoot } = input;
@@ -134,7 +136,10 @@ export async function installEvalSample(input: {
   const hasDefaultModel = projectManifest.ok && projectManifest.value.manifest.model !== undefined;
   const pipelineText = hasDefaultModel
     ? texts.pipeline
-    : texts.pipeline.replace(/^id: .*\n/m, (line) => `${line}model: ${peekDefaultModel()}\n`);
+    : texts.pipeline.replace(
+        /^id: .*\n/m,
+        (line) => `${line}model: ${input.catalog?.peekDefault() ?? LAST_RESORT_MODEL}\n`,
+      );
   await writeFileAtomic(targets.pipeline, pipelineText);
   await writeFileAtomic(targets.dataset, texts.dataset);
   await writeFileAtomic(targets.eval, evalText);

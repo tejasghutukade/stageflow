@@ -3415,9 +3415,6 @@ describe("localhost HTTP API", () => {
         "../src/runtime/settingsFile.js"
       );
       const { makeMutationLock } = await import("../src/agent/providerAuth.js");
-      const { resetSessionsForTests } = await import(
-        "../src/agent/oauthSessionManager.js"
-      );
       writeCredentialSourceToFile(root, "sf_owned");
 
       const canary = "OAUTH-ANSWER-CANARY-http-secret";
@@ -3643,7 +3640,6 @@ describe("localhost HTTP API", () => {
         } else {
           process.env.STAGEFLOW_BIND = previousBind;
         }
-        resetSessionsForTests();
         await closeServer(server);
       }
     });
@@ -3654,9 +3650,6 @@ describe("localhost HTTP API", () => {
         "../src/runtime/settingsFile.js"
       );
       const { makeMutationLock } = await import("../src/agent/providerAuth.js");
-      const { resetSessionsForTests } = await import(
-        "../src/agent/oauthSessionManager.js"
-      );
       writeCredentialSourceToFile(root, "sf_owned");
 
       const providers = [
@@ -3802,7 +3795,6 @@ describe("localhost HTTP API", () => {
         } else {
           process.env.STAGEFLOW_BIND = previousBind;
         }
-        resetSessionsForTests();
         await closeServer(server);
       }
     });

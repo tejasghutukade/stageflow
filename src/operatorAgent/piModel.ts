@@ -38,6 +38,7 @@ import {
   resolveCredentialBinding,
 } from "../runtime/credentialBinding.js";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 import {
   createOperatorAgentHost,
   invokeProfileTool,
@@ -785,6 +786,7 @@ export type LiveWorkshopOperatorHostOptions = WorkshopAuthorProfileOptions &
     guideDeps?: McpToolDeps;
     /** Same signal as agent chat HTML cards: offer live.html only when visitors can reach the sandbox. */
     guideHtmlCardsAvailable?: boolean | (() => boolean);
+    workshopPin?: WorkshopPinCoordinator;
   };
 
 export function createLiveWorkshopOperatorHost(
@@ -804,6 +806,7 @@ export function createLiveWorkshopOperatorHost(
     projectRoot,
     guideDeps,
     guideHtmlCardsAvailable,
+    workshopPin,
   } = options;
 
   return createOperatorAgentHost(
@@ -826,5 +829,6 @@ export function createLiveWorkshopOperatorHost(
       createAgentAuthorProfile(),
       createStageflowGuideProfile(guideDeps, { htmlCardsAvailable: guideHtmlCardsAvailable }),
     ],
+    { ...(workshopPin ? { workshopPin } : {}) },
   );
 }

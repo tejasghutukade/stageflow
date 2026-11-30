@@ -15,6 +15,7 @@ import { resolveAllowedHosts } from "../src/server/allowedHosts.js";
 import { loadControlTokens } from "../src/server/controlToken.js";
 import { json } from "../src/server/createHttpHost.js";
 import { createOperatorRoutes } from "../src/server/http.js";
+import { operatorRouteChatDeps } from "./helpers/operatorRouteChatDeps.js";
 import { LIVE_VIEW_CSRF_HEADER, LIVE_VIEW_MAX_DIALOG_BYTES, LIVE_VIEW_MAX_INPUT_BYTES } from "../src/server/liveViewRoutes.js";
 import { localOwnerResolver } from "../src/owner/resolve.js";
 
@@ -128,6 +129,7 @@ async function startHarness(
     providerAuthContext: undefined,
     allowedHosts: resolveAllowedHosts({}),
     controlTokens: loadControlTokens(opts.tokens ? { STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_READ_TOKEN: READ } : {}),
+    ...operatorRouteChatDeps(root),
     liveView: {
       relay,
       audit,

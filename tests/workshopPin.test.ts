@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { DraftPackage } from "../src/config/draftPackage.js";
 import {
   createWorkshopBuild,
@@ -6,12 +6,7 @@ import {
   listWorkshopBuilds,
 } from "../src/workshop/buildStore.js";
 import {
-  focusWorkshopBuildPointer,
-  pinWorkshopBuildOnCreate,
-  recordPinnedWorkshopSave,
-  registerLiveWorkshopSession,
-  resetWorkshopPinStateForTests,
-  resolvePinnedSaveDestination,
+  WorkshopPinCoordinator,
   type WorkshopPinRegistry,
   type WorkshopPointerChange,
 } from "../src/workshop/workshopPin.js";
@@ -66,7 +61,13 @@ function mockRegistry(
 }
 
 describe("workshop pin save tie", () => {
-  it("resolvePinnedSaveDestination ignores tie when write root differs", async () => {
+  let pin: WorkshopPinCoordinator;
+
+  beforeEach(() => {
+    pin = new WorkshopPinCoordinator();
+  });
+
+  it("pin.resolvePinnedSaveDestination ignores tie when write root differs", async () => {
     await withIsolatedHome(async (home) => {
       const storeRoot = home;
       createWorkshopBuild(storeRoot, {
@@ -76,11 +77,11 @@ describe("workshop pin save tie", () => {
         relativePath: "examples/demo.pipeline.yaml",
       });
       const sessionId = "sess-1";
-      registerLiveWorkshopSession(sessionId, {
+      pin.registerLiveWorkshopSession(sessionId, {
         storeRoot,
         registry: mockRegistry(sessionId),
       });
-      const pinned = resolvePinnedSaveDestination(
+      const pinned = pin.resolvePinnedSaveDestination(
         {
           draft,
           chatSessionId: sessionId,
@@ -90,7 +91,7 @@ describe("workshop pin save tie", () => {
         "/catalog",
       );
       expect(pinned).toBeNull();
-      const sameRoot = resolvePinnedSaveDestination(
+      const sameRoot = pin.resolvePinnedSaveDestination(
         {
           draft,
           chatSessionId: sessionId,
@@ -106,9 +107,9 @@ describe("workshop pin save tie", () => {
     });
   });
 
-  it("recordPinnedWorkshopSave replaces an existing stale tie", async () => {
+  it("pin.recordPinnedWorkshopSave replaces an existing stale tie", async () => {
     await withIsolatedHome(async (home) => {
-      resetWorkshopPinStateForTests();
+      
       const storeRoot = home;
       createWorkshopBuild(storeRoot, {
         id: "build-1",
@@ -117,11 +118,11 @@ describe("workshop pin save tie", () => {
         relativePath: "examples/demo.pipeline.yaml",
       });
       const sessionId = "sess-1";
-      registerLiveWorkshopSession(sessionId, {
+      pin.registerLiveWorkshopSession(sessionId, {
         storeRoot,
         registry: mockRegistry(sessionId),
       });
-      recordPinnedWorkshopSave(
+      pin.recordPinnedWorkshopSave(
         {
           draft,
           chatSessionId: sessionId,
@@ -142,9 +143,14 @@ describe("workshop pin save tie", () => {
 });
 
 describe("workshop pin focus and create", () => {
+  let pin: WorkshopPinCoordinator;
+
+  beforeEach(() => {
+    pin = new WorkshopPinCoordinator();
+  });
+
   it("mid-turn focus moves an existing pin onto the focused build", async () => {
     await withIsolatedHome(async (home) => {
-      resetWorkshopPinStateForTests();
       const storeRoot = home;
       createWorkshopBuild(storeRoot, {
         id: "build-a",
@@ -160,8 +166,8 @@ describe("workshop pin focus and create", () => {
         liveTurn: true,
         onPointerChange: (frame) => pointerFrames.push(frame.buildId),
       });
-      registerLiveWorkshopSession("sess-focus", { storeRoot, registry });
-      const focus = focusWorkshopBuildPointer({
+      pin.registerLiveWorkshopSession("sess-focus", { storeRoot, registry });
+      const focus = pin.focusWorkshopBuildPointer({
         sessionId: "sess-focus",
         buildId: "build-b",
         registry,
@@ -179,7 +185,7 @@ describe("workshop pin focus and create", () => {
 
   it("create_build reuses the pinned build instead of creating Untitled", async () => {
     await withIsolatedHome(async (home) => {
-      resetWorkshopPinStateForTests();
+      
       const storeRoot = home;
       createWorkshopBuild(storeRoot, {
         id: "build-open",
@@ -189,8 +195,8 @@ describe("workshop pin focus and create", () => {
         pinnedBuildId: "build-open",
         liveTurn: true,
       });
-      registerLiveWorkshopSession("sess-create", { storeRoot, registry });
-      const build = pinWorkshopBuildOnCreate({
+      pin.registerLiveWorkshopSession("sess-create", { storeRoot, registry });
+      const build = pin.pinWorkshopBuildOnCreate({
         sessionId: "sess-create",
         draft: { pipeline: { id: "untitled", stages: [] } },
         registry,
@@ -206,14 +212,14 @@ describe("workshop pin focus and create", () => {
 
   it("create_build creates Untitled when no pin exists", async () => {
     await withIsolatedHome(async (home) => {
-      resetWorkshopPinStateForTests();
+      
       const storeRoot = home;
       const registry = mockRegistry("sess-blank", {
         pinnedBuildId: null,
         liveTurn: true,
       });
-      registerLiveWorkshopSession("sess-blank", { storeRoot, registry });
-      const build = pinWorkshopBuildOnCreate({
+      pin.registerLiveWorkshopSession("sess-blank", { storeRoot, registry });
+      const build = pin.pinWorkshopBuildOnCreate({
         sessionId: "sess-blank",
         draft: { pipeline: { id: "untitled", stages: [] } },
         registry,

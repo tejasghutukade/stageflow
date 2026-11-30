@@ -16,6 +16,7 @@ import { loadTaskOutcome } from "./loadTask.js";
 import { loadTriggerOutcome } from "./loadTrigger.js";
 import { secretRefError, triggerSourceTakesSecret } from "./triggerSecret.js";
 import { githubMatchActionError, isGithubTriggerAction } from "./githubTriggerAction.js";
+import { ModelCatalog } from "../models/catalog.js";
 import { loadEvalCatalog } from "./evalCatalog.js";
 import { evalFindingsFromIssues } from "./validateEval.js";
 import { readYamlObject } from "./readYamlObject.js";
@@ -1143,7 +1144,9 @@ async function validateManifestAll(
     }
   }
 
-  for (const entry of await loadEvalCatalog(manifest)) {
+  for (const entry of await loadEvalCatalog(manifest, {
+    catalog: new ModelCatalog({ cwd: projectRoot }),
+  })) {
     findings.push(...entry.findings);
   }
 

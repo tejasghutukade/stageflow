@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { parse as parseYaml } from "yaml";
-import { peekDefaultModel } from "../../models/catalog.js";
+import { LAST_RESORT_MODEL } from "../../models/catalog.js";
 import {
   validateDraftPackage,
   type DraftPackage,
@@ -108,7 +108,7 @@ export function buildStageAddProposal(
           body: {
             id: stageId,
             system_prompt: `Stage for: ${userText.trim() || "workshop draft"}`,
-            model: peekDefaultModel(),
+            model: LAST_RESORT_MODEL,
             ...REQUIRED_IO,
           },
         },

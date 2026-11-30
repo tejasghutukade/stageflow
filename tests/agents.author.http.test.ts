@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
-import { resetAgentAuthorSessionsForTests } from "../src/agents/authorChat.js";
 import { readAuthorSession } from "../src/agents/authorSessionStore.js";
 import { createWorkshopOperatorHost } from "../src/operatorAgent/index.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -17,7 +16,6 @@ const servers: Array<{ close: (cb?: () => void) => void }> = [];
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => closeServer(server)));
-  resetAgentAuthorSessionsForTests();
 });
 
 describe("POST /api/agent-author/chat", () => {

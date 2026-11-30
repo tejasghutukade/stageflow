@@ -212,9 +212,10 @@ describe("CLI providers oauth", () => {
     );
 
     const cap = captureIo();
-    const startSpy = vi.spyOn(oauthSessionApis, "startOAuthLoginSession");
-    const answerSpy = vi.spyOn(oauthSessionApis, "answerLoginSession");
-    const cancelSpy = vi.spyOn(oauthSessionApis, "cancelLoginSession");
+    const createManagerSpy = vi.spyOn(
+      oauthSessionApis,
+      "createOAuthLoginSessionManager",
+    );
     const fetchSpy = vi.spyOn(globalThis, "fetch");
 
     cap.io.createAuthInteraction = () => ({
@@ -241,9 +242,7 @@ describe("CLI providers oauth", () => {
     expect(notified).toEqual(["https://example.test/oauth"]);
     expect(cap.combined()).toMatch(/example\.test\/oauth/);
     expect(cap.combined()).not.toContain(canary);
-    expect(startSpy).not.toHaveBeenCalled();
-    expect(answerSpy).not.toHaveBeenCalled();
-    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(createManagerSpy).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

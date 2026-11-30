@@ -1,7 +1,7 @@
 import type { RunStore } from "../runstore/port.js";
 import { listModelsMultiProject } from "../config/multiProjectCatalog.js";
 import { judgeCapableModels } from "../evals/judgeProviders.js";
-import { getModelCatalog, type CatalogModel, type CatalogProvider } from "./catalog.js";
+import type { CatalogModel, CatalogProvider, ModelCatalog } from "./catalog.js";
 
 export type ModelsResponseProvider = Omit<CatalogProvider, "models"> & {
   models: Array<CatalogModel & { judge_capable: boolean }>;
@@ -25,10 +25,11 @@ export type ModelsResponse = {
 export async function buildModelsResponse(options: {
   store: RunStore;
   cwd: string;
+  catalog: Pick<ModelCatalog, "snapshot" | "defaultModel">;
   projectRootFilter?: string | undefined;
   refresh?: boolean;
 }): Promise<{ response: ModelsResponse; used: Awaited<ReturnType<typeof listModelsMultiProject>> }> {
-  const catalog = getModelCatalog(options.cwd);
+  const catalog = options.catalog;
   const [snapshot, used, defaultModel] = await Promise.all([
     catalog.snapshot(options.refresh ? { refresh: true } : {}),
     listModelsMultiProject({ store: options.store, bootCwd: options.cwd, projectRootFilter: options.projectRootFilter }),

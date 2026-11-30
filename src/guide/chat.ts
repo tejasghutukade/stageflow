@@ -64,21 +64,192 @@ export type GuideFrame =
   | { type: "done"; message: GuideMessage }
   | { type: "error"; code: string; message: string };
 
-const sessions = new Map<string, OperatorAgentSession>();
-const running = new Set<string>();
+export type GuideChat = {
+  /** Guide chat turns running now; the Host reports it so a hosted VM is not put to sleep mid-turn. */
+  turnsInFlight(): number;
+  isThreadRunning(threadId: string): boolean;
+  abortTurn(threadId: string): boolean;
+  streamTurn(input: {
+    host: OperatorAgentHost;
+    threadId: string;
+    text: string;
+    attachments?: unknown;
+    model?: string | null;
+    storeRoot?: string;
+    signal?: AbortSignal;
+  }): AsyncGenerator<GuideFrame>;
+};
 
-/** Guide chat turns running now; the Host reports it so a hosted VM is not put to sleep mid-turn. */
-export function guideTurnsInFlight(): number {
-  return running.size;
-}
-const turnAborts = new Map<string, AbortController>();
+export function createGuideChat(): GuideChat {
+  const sessions = new Map<string, OperatorAgentSession>();
+  const running = new Set<string>();
+  const turnAborts = new Map<string, AbortController>();
 
-export function resetGuideSessionsForTests(): void {
-  for (const controller of turnAborts.values()) controller.abort();
-  turnAborts.clear();
-  for (const session of sessions.values()) session.close();
-  sessions.clear();
-  running.clear();
+  async function openGuideSession(
+    host: OperatorAgentHost,
+    record: GuideThreadRecord,
+  ): Promise<OperatorAgentSession> {
+    const existing = sessions.get(record.id);
+    if (existing) return existing;
+    const profile = host.getProfile(STAGEFLOW_GUIDE_PROFILE_ID);
+    if (!profile) throw new GuideError("guide.unavailable", 503);
+    const session = host.openSession({
+      profileId: STAGEFLOW_GUIDE_PROFILE_ID,
+      context: { kind: "stageflow_guide" },
+    });
+    sessions.set(record.id, session);
+    session.setContext({ ...guideContextOf(session.getContext()), threadId: record.id });
+    if (record.messages.length > 0) {
+      await session.prepareRestart?.(
+        record.messages.map((message) => ({
+          role: message.role,
+          text: message.role === "assistant" ? toolPartsReplayText(message) : message.text,
+        })),
+      );
+    }
+    return session;
+  }
+
+  return {
+    turnsInFlight() {
+      return running.size;
+    },
+
+    isThreadRunning(threadId: string) {
+      return running.has(threadId);
+    },
+
+    abortTurn(threadId: string) {
+      const controller = turnAborts.get(threadId);
+      if (!controller) return false;
+      controller.abort();
+      return true;
+    },
+
+    async *streamTurn(input) {
+      const text = input.text.trim();
+      const parsedAttachments = parseWorkshopChatAttachments(input.attachments);
+      if (!parsedAttachments.ok) throw new GuideError("guide.attachment", 400);
+      const attachments = parsedAttachments.attachments;
+      if (!text && attachments.length === 0) throw new GuideError("guide.invalid", 400);
+      if (text.length > GUIDE_MAX_MESSAGE_CHARS) throw new GuideError("guide.message_too_long", 413);
+      const record = readGuideThread(input.threadId, input.storeRoot);
+      if (!record) throw new GuideError("guide.not_found", 404);
+      if (running.has(record.id)) throw new GuideError("guide.busy", 409);
+      if (input.signal?.aborted) return;
+
+      const turnAbort = new AbortController();
+      const onExternalAbort = () => turnAbort.abort();
+      if (input.signal) {
+        input.signal.addEventListener("abort", onExternalAbort);
+      }
+      turnAborts.set(record.id, turnAbort);
+      running.add(record.id);
+      let live: ReturnType<typeof createFrameQueue> | undefined;
+      try {
+        const now = new Date().toISOString();
+        const attachmentMeta = attachments.map(({ name, size, mediaType }) => ({ name, size, mediaType }));
+        const userMessage: GuideMessage = {
+          id: randomUUID(),
+          role: "user",
+          text,
+          createdAt: now,
+          ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}),
+        };
+        const titled = record.title.trim() ? record : { ...record, title: guideTitleFrom(text || attachments[0]?.name || "") };
+        const incoming =
+          typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
+        const sessionModel = incoming ?? record.model;
+        saveGuideThread(
+          {
+            ...titled,
+            updatedAt: now,
+            messages: [...titled.messages, userMessage],
+            ...(sessionModel ? { model: sessionModel } : {}),
+          },
+          input.storeRoot,
+        );
+
+        const queue = createFrameQueue();
+        live = queue;
+        let streamed = "";
+        const parts = createPartsRecorder();
+        const session = await openGuideSession(input.host, titled);
+        const onAbort = () => {
+          void session.abort();
+        };
+        turnAbort.signal.addEventListener("abort", onAbort);
+        if (turnAbort.signal.aborted) onAbort();
+        const prompt = buildWorkshopChatPrompt(text || "Please look at the attached files.", attachments, null);
+        const modelId = resolveWorkshopModel({ sessionOverride: sessionModel });
+        session.setContext({ ...advanceGuideTurn(session.getContext()), threadId: record.id });
+        const finished = session
+          .send(prompt, {
+            modelId,
+            onDelta: (delta) => {
+              streamed += delta;
+              parts.text(delta);
+              queue.push({ type: "delta", text: delta });
+            },
+            onActivity: (update) => {
+              queue.push(parts.tool(update));
+            },
+          })
+          .then((events) => ({ ok: true as const, events }))
+          .catch((err: unknown) => ({ ok: false as const, err }))
+          .finally(() => queue.close());
+
+        for await (const frame of queue.frames()) {
+          yield frame;
+          if (turnAbort.signal.aborted) break;
+        }
+
+        const result = await finished;
+        turnAbort.signal.removeEventListener("abort", onAbort);
+        if (turnAbort.signal.aborted) {
+          persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
+          return;
+        }
+        if (!result.ok) {
+          if (result.err instanceof GuideError) throw result.err;
+          persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
+          log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
+          yield { type: "error", code: "guide.failed", message: "" };
+          return;
+        }
+        const reply = assistantText(result.events) || streamed;
+        const failed = result.events.some((event) => event.type === "error");
+        if (failed && !reply) {
+          log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
+          yield { type: "error", code: "guide.failed", message: "" };
+          return;
+        }
+        if (reply.startsWith(streamed)) {
+          const rest = reply.slice(streamed.length);
+          if (rest) {
+            parts.text(rest);
+            yield { type: "delta", text: rest };
+          }
+        } else if (reply && reply !== streamed) {
+          parts.replaceText(reply);
+          yield { type: "delta", text: reply };
+        }
+        const saved = persistAssistant(input.threadId, input.storeRoot, reply, parts.finish());
+        if (saved) yield { type: "done", message: saved };
+        else yield { type: "error", code: "guide.failed", message: "" };
+      } catch (err) {
+        if (turnAbort.signal.aborted) return;
+        if (err instanceof GuideError) throw err;
+        log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
+        yield { type: "error", code: "guide.failed", message: "" };
+      } finally {
+        input.signal?.removeEventListener("abort", onExternalAbort);
+        live?.close();
+        turnAborts.delete(record.id);
+        running.delete(record.id);
+      }
+    },
+  };
 }
 
 export function guideAgentInfo(host: OperatorAgentHost): { name: string; greeting: string } {
@@ -89,180 +260,12 @@ export function guideAgentInfo(host: OperatorAgentHost): { name: string; greetin
   };
 }
 
-export function isGuideThreadRunning(threadId: string): boolean {
-  return running.has(threadId);
-}
-
-export function abortGuideTurn(threadId: string): boolean {
-  const controller = turnAborts.get(threadId);
-  if (!controller) return false;
-  controller.abort();
-  return true;
-}
-
-async function openGuideSession(
-  host: OperatorAgentHost,
-  record: GuideThreadRecord,
-): Promise<OperatorAgentSession> {
-  const existing = sessions.get(record.id);
-  if (existing) return existing;
-  const profile = host.getProfile(STAGEFLOW_GUIDE_PROFILE_ID);
-  if (!profile) throw new GuideError("guide.unavailable", 503);
-  const session = host.openSession({
-    profileId: STAGEFLOW_GUIDE_PROFILE_ID,
-    context: { kind: "stageflow_guide" },
-  });
-  sessions.set(record.id, session);
-  session.setContext({ ...guideContextOf(session.getContext()), threadId: record.id });
-  if (record.messages.length > 0) {
-    await session.prepareRestart?.(
-      record.messages.map((message) => ({
-        role: message.role,
-        text: message.role === "assistant" ? toolPartsReplayText(message) : message.text,
-      })),
-    );
-  }
-  return session;
-}
-
 function assistantText(events: readonly { type: string; role?: string; text?: string }[]): string {
   return events
     .filter((event) => event.type === "message" && event.role === "assistant" && typeof event.text === "string")
     .map((event) => event.text ?? "")
     .filter(Boolean)
     .join("\n\n");
-}
-
-export async function* streamGuideTurn(input: {
-  host: OperatorAgentHost;
-  threadId: string;
-  text: string;
-  attachments?: unknown;
-  model?: string | null;
-  storeRoot?: string;
-  signal?: AbortSignal;
-}): AsyncGenerator<GuideFrame> {
-  const text = input.text.trim();
-  const parsedAttachments = parseWorkshopChatAttachments(input.attachments);
-  if (!parsedAttachments.ok) throw new GuideError("guide.attachment", 400);
-  const attachments = parsedAttachments.attachments;
-  if (!text && attachments.length === 0) throw new GuideError("guide.invalid", 400);
-  if (text.length > GUIDE_MAX_MESSAGE_CHARS) throw new GuideError("guide.message_too_long", 413);
-  const record = readGuideThread(input.threadId, input.storeRoot);
-  if (!record) throw new GuideError("guide.not_found", 404);
-  if (running.has(record.id)) throw new GuideError("guide.busy", 409);
-  if (input.signal?.aborted) return;
-
-  const turnAbort = new AbortController();
-  const onExternalAbort = () => turnAbort.abort();
-  if (input.signal) {
-    input.signal.addEventListener("abort", onExternalAbort);
-  }
-  turnAborts.set(record.id, turnAbort);
-  running.add(record.id);
-  let live: ReturnType<typeof createFrameQueue> | undefined;
-  try {
-    const now = new Date().toISOString();
-    const attachmentMeta = attachments.map(({ name, size, mediaType }) => ({ name, size, mediaType }));
-    const userMessage: GuideMessage = {
-      id: randomUUID(),
-      role: "user",
-      text,
-      createdAt: now,
-      ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}),
-    };
-    const titled = record.title.trim() ? record : { ...record, title: guideTitleFrom(text || attachments[0]?.name || "") };
-    const incoming =
-      typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
-    const sessionModel = incoming ?? record.model;
-    saveGuideThread(
-      {
-        ...titled,
-        updatedAt: now,
-        messages: [...titled.messages, userMessage],
-        ...(sessionModel ? { model: sessionModel } : {}),
-      },
-      input.storeRoot,
-    );
-
-    const queue = createFrameQueue();
-    live = queue;
-    let streamed = "";
-    const parts = createPartsRecorder();
-    const session = await openGuideSession(input.host, titled);
-    const onAbort = () => {
-      void session.abort();
-    };
-    turnAbort.signal.addEventListener("abort", onAbort);
-    if (turnAbort.signal.aborted) onAbort();
-    const prompt = buildWorkshopChatPrompt(text || "Please look at the attached files.", attachments, null);
-    const modelId = resolveWorkshopModel({ sessionOverride: sessionModel });
-    session.setContext({ ...advanceGuideTurn(session.getContext()), threadId: record.id });
-    const finished = session
-      .send(prompt, {
-        modelId,
-        onDelta: (delta) => {
-          streamed += delta;
-          parts.text(delta);
-          queue.push({ type: "delta", text: delta });
-        },
-        onActivity: (update) => {
-          queue.push(parts.tool(update));
-        },
-      })
-      .then((events) => ({ ok: true as const, events }))
-      .catch((err: unknown) => ({ ok: false as const, err }))
-      .finally(() => queue.close());
-
-    for await (const frame of queue.frames()) {
-      yield frame;
-      if (turnAbort.signal.aborted) break;
-    }
-
-    const result = await finished;
-    turnAbort.signal.removeEventListener("abort", onAbort);
-    if (turnAbort.signal.aborted) {
-      persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
-      return;
-    }
-    if (!result.ok) {
-      if (result.err instanceof GuideError) throw result.err;
-      persistAssistant(input.threadId, input.storeRoot, streamed, parts.finish());
-      log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
-      yield { type: "error", code: "guide.failed", message: "" };
-      return;
-    }
-    const reply = assistantText(result.events) || streamed;
-    const failed = result.events.some((event) => event.type === "error");
-    if (failed && !reply) {
-      log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
-      yield { type: "error", code: "guide.failed", message: "" };
-      return;
-    }
-    if (reply.startsWith(streamed)) {
-      const rest = reply.slice(streamed.length);
-      if (rest) {
-        parts.text(rest);
-        yield { type: "delta", text: rest };
-      }
-    } else if (reply && reply !== streamed) {
-      parts.replaceText(reply);
-      yield { type: "delta", text: reply };
-    }
-    const saved = persistAssistant(input.threadId, input.storeRoot, reply, parts.finish());
-    if (saved) yield { type: "done", message: saved };
-    else yield { type: "error", code: "guide.failed", message: "" };
-  } catch (err) {
-    if (turnAbort.signal.aborted) return;
-    if (err instanceof GuideError) throw err;
-    log.warn("guide.turn.failed", "turn failed", { threadId: record.id });
-    yield { type: "error", code: "guide.failed", message: "" };
-  } finally {
-    input.signal?.removeEventListener("abort", onExternalAbort);
-    live?.close();
-    turnAborts.delete(record.id);
-    running.delete(record.id);
-  }
 }
 
 function createFrameQueue(): {

@@ -1,5 +1,6 @@
 import * as childProcess from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import path from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
@@ -31,7 +32,7 @@ import {
   type StageWorkerResult,
 } from "./stageWorkerProtocol.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
-import { emailHostFor, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts } from "../email/host.js";
+import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
 import { channelFault, channelHostFor, channelsWorkerEnvironment, stageChannels, validateStageChannelConnections, type ChannelSendInput } from "../channels/host.js";
 import { MemoryError, memoryHostFor } from "../memory/host.js";
@@ -125,6 +126,10 @@ export type StageProcessLauncherOptions = {
   /** Test seam: override child_process.fork. */
   forkFn?: typeof childProcess.fork;
   functionInvoker?: StageFunctionHost;
+  /** Host-owned email bag; used when its cwd matches the stage factory cwd. */
+  emailHost?: EmailHost;
+  /** Test seam / override for creating email hosts when none is injected. */
+  createEmailHost?: (cwd: string) => EmailHost;
 };
 
 function defaultStageCliEntry(): string {
@@ -286,12 +291,31 @@ export class StageProcessLauncher {
   private readonly functionCalls = new Map<ChildProcess, Set<string>>();
   private readonly mcpCalls = new Map<ChildProcess, Map<string, AbortController>>();
   private artifactStore: RunStore | undefined;
+  private readonly injectedEmailHost: EmailHost | undefined;
+  private readonly createEmailHostFn: (cwd: string) => EmailHost;
+  private readonly emailHosts = new Map<string, EmailHost>();
 
   private artifactHostStore(): RunStore {
     if (!this.artifactStore) {
       this.artifactStore = createRunStore({ rootDir: globalStageflowHome() });
     }
     return this.artifactStore;
+  }
+
+  private emailHostForCwd(cwd: string): EmailHost {
+    const key = path.resolve(cwd);
+    if (
+      this.injectedEmailHost !== undefined &&
+      path.resolve(this.injectedEmailHost.cwd) === key
+    ) {
+      return this.injectedEmailHost;
+    }
+    let host = this.emailHosts.get(key);
+    if (!host) {
+      host = this.createEmailHostFn(key);
+      this.emailHosts.set(key, host);
+    }
+    return host;
   }
 
   constructor(options: StageProcessLauncherOptions = {}) {
@@ -321,6 +345,8 @@ export class StageProcessLauncher {
       options.logger ?? rootLogger.child({ component: "runtime" });
     this.forkFn = options.forkFn ?? childProcess.fork;
     this.functionInvokerOption = options.functionInvoker;
+    this.injectedEmailHost = options.emailHost;
+    this.createEmailHostFn = options.createEmailHost ?? createEmailHost;
   }
 
   private functionHost(): StageFunctionHost {
@@ -355,7 +381,7 @@ export class StageProcessLauncher {
 
   async launch(input: StageLaunchInput): Promise<StageLaunchResult> {
     try {
-      if (input.stage?.email?.length) validateStageEmailAccounts(emailHostFor(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir).accounts, input.stage);
+      if (input.stage?.email?.length) validateStageEmailAccounts(this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir).accounts, input.stage);
     } catch (error) {
       if (error instanceof EmailError) return { type: "failed", reason: error.code };
       throw error;
@@ -587,7 +613,7 @@ export class StageProcessLauncher {
 
     const child = this.forkFn(this.cliEntry, args, {
       cwd: input.rootDir,
-      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, emailHostFor(factoryCwd).accounts), factoryCwd),
+      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), factoryCwd),
       stdio: ["pipe", "pipe", "pipe", "ipc"],
       detached: true,
       // Explicit: do not inherit Host execArgv; set heap from cgroup budget.
@@ -693,7 +719,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new EmailError("EMAIL_UNAUTHORIZED");
-              const email = stageEmail(emailHostFor(factoryCwd).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
+              const email = stageEmail(this.emailHostForCwd(factoryCwd).mailbox, stage, input.runId, input.workspaceDir ? { workspaceDir: input.workspaceDir, attempt: input.attempt ?? 1 } : undefined);
               if (request.type === "email.send") response = { receipt: await email.send(request.input as SendEmailInput) };
               else if (request.type === "email.reply") response = { receipt: await email.reply(request.input as ReplyToEmailInput) };
               else if (request.type === "email.search") response = { result: await email.search(request.input as SearchEmailsInput) };

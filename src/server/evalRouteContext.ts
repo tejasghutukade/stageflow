@@ -9,6 +9,7 @@ import type { EvalRunRow } from "../evals/storeTypes.js";
 import type { TriageDeps } from "../evals/triage/service.js";
 import { writeAudit } from "../logging/audit.js";
 import type { Logger } from "../logging/logger.js";
+import type { ModelCatalog } from "../models/catalog.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
@@ -23,6 +24,8 @@ export type EvalRoutesDeps = {
   auditLog: Logger;
   engineStatus: () => EngineStatus;
   isKnownModel?: (id: string) => Promise<boolean>;
+  /** Host-owned catalog for sample install and judge checks. */
+  modelCatalog?: Pick<ModelCatalog, "peekDefault" | "isKnown" | "snapshot">;
   sampleSourceDir?: string;
   now?: () => Date;
   /** Lazy view of the agent service; absent or undefined means agents are unavailable on this host. */

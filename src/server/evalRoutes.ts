@@ -530,6 +530,7 @@ async function handleSampleInstall(c: Ctx): Promise<void> {
       ...(kind === "agent" ? { kind } : {}),
       ...(samplePort ? { agents: samplePort } : {}),
       ...(c.sampleSourceDir !== undefined ? { sourceDir: c.sampleSourceDir } : {}),
+      ...(c.modelCatalog ? { catalog: c.modelCatalog } : {}),
     });
     audit(c, "eval_sample_install", "ok");
     c.json(c.res, 201, { eval_id: result.evalId });

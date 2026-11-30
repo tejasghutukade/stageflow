@@ -1,9 +1,11 @@
-import { getModelCatalog, peekDefaultModel } from "../models/catalog.js";
+import { LAST_RESORT_MODEL, type ModelCatalog } from "../models/catalog.js";
 
 export type ResolveWorkshopModelInput = {
   sessionOverride?: string | null;
   settingsDefault?: string | null;
   profileDefault?: string | null;
+  /** Host-owned catalog; used when nothing else is set. */
+  catalog?: Pick<ModelCatalog, "peekDefault">;
 };
 
 /**
@@ -20,7 +22,7 @@ export function resolveWorkshopModel(
   if (settings) return settings;
   const profile = normalizeModelId(input.profileDefault);
   if (profile) return profile;
-  return peekDefaultModel();
+  return input.catalog?.peekDefault() ?? LAST_RESORT_MODEL;
 }
 
 export function parseWorkshopModel(value: unknown): string | undefined {
@@ -34,8 +36,10 @@ export function parseWorkshopModel(value: unknown): string | undefined {
  * stageflow.yaml `model` wins; a saved Settings workshop model is used only
  * when the manifest has none.
  */
-export async function readWorkshopOpenModel(cwd: string): Promise<string> {
-  return getModelCatalog(cwd).defaultModel();
+export async function readWorkshopOpenModel(
+  catalog: Pick<ModelCatalog, "defaultModel">,
+): Promise<string> {
+  return catalog.defaultModel();
 }
 
 function normalizeModelId(value: string | null | undefined): string | undefined {

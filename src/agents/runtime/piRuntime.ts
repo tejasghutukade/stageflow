@@ -31,7 +31,7 @@ import { resolveSkillByName } from "../../config/listSkills.js";
 import { resolveStageMcpServers } from "../../config/resolveStageMcpServers.js";
 import { globalStageflowHome } from "../../project/globalHome.js";
 import { isUsableAuthFile, resolveCredentialBinding } from "../../runtime/credentialBinding.js";
-import { getModelCatalog } from "../../models/catalog.js";
+import { ModelCatalog } from "../../models/catalog.js";
 import { AgentError } from "../errors.js";
 import { MEMORY_STORE_BASH_DENIED, memoryStorePathInCommand } from "../../memory/bashDeny.js";
 import { compactionUsageCost, type CompactionEndSessionEvent } from "../../agent/compactionEvents.js";
@@ -56,6 +56,8 @@ import { resolveFunctionTools, type ResolvedFunctionTool } from "../../functions
 export type PiRuntimeOptions = {
   cwd: string;
   agentDir: string;
+  /** Host-owned catalog; when absent, a fresh catalog is created for this runtime. */
+  modelCatalog?: ModelCatalog;
   sandbox?: SandboxRunner;
   /** Whether chat readers can reach the HTML card sandbox: live.html cards are taught and accepted only while true. */
   htmlCardsAvailable?: boolean | (() => boolean);
@@ -156,7 +158,9 @@ function replayPrompt(prior: Array<{ role: string; text: string; parts?: Paramet
 
 async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput): Promise<OpenedSession> {
   const { definition, projectRoot } = input;
-  const modelId = definition.model.id ?? (await getModelCatalog(options.cwd).defaultModel());
+  const modelId =
+    definition.model.id ??
+    (await (options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd })).defaultModel());
   // Cursor's SDK agent runs its own file and shell tools beside Pi's, so grants and ask-first cannot hold.
   if (
     isCursorModelRef(modelId) &&

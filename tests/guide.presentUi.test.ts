@@ -1,10 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PRESENT_UI_TOOL_NAME, resetCardLimiterForTests, toolPartsReplayText as guideMessageReplayText } from "../src/genui/index.js";
 import { UI_PART_KIND_CARD, UI_PART_SCHEMA_VERSION } from "../src/artifacts/uiPart.js";
-import { resetGuideSessionsForTests, streamGuideTurn } from "../src/guide/chat.js";
+import { createGuideChat } from "../src/guide/chat.js";
 import { createGuideThread, readGuideThread } from "../src/guide/threadStore.js";
 import { createWorkshopOperatorHost } from "../src/operatorAgent/fakeHost.js";
 import { guideContextOf } from "../src/operatorAgent/profiles/guideConfirm.js";
@@ -16,9 +16,13 @@ const manifest = { kind: "live.declarative", format: "openui-lang", library: { n
 
 describe("Guide present_ui", () => {
   let storeRoot: string;
+  let guideChat: ReturnType<typeof createGuideChat>;
+
+  beforeEach(() => {
+    guideChat = createGuideChat();
+  });
 
   afterEach(async () => {
-    resetGuideSessionsForTests();
     resetCardLimiterForTests();
     if (storeRoot) await rm(storeRoot, { recursive: true, force: true });
   });
@@ -91,7 +95,7 @@ describe("Guide present_ui", () => {
     host.registerProfile(createStageflowGuideProfile({ cwd: process.cwd(), manager: {} as never, store: {} as never, projectRoot: process.cwd() }));
     const thread = createGuideThread(storeRoot);
     const frames = [];
-    for await (const frame of streamGuideTurn({ host, threadId: thread.id, text: "Chart my runs", storeRoot })) {
+    for await (const frame of guideChat.streamTurn({ host, threadId: thread.id, text: "Chart my runs", storeRoot })) {
       frames.push(frame);
     }
     const done = frames.find((frame) => frame.type === "done");

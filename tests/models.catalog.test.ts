@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LAST_RESORT_MODEL,
   ModelCatalog,
-  peekDefaultModel,
-  resetModelCatalogsForTests,
   type CatalogRuntime,
 } from "../src/models/catalog.js";
 import { writeFactorySettings } from "../src/runtime/settingsFile.js";
@@ -50,7 +48,6 @@ describe("model catalog", () => {
   beforeEach(async () => {
     home = await mkdtemp(path.join(tmpdir(), "sf-models-"));
     bindStageflowHomeForTests(home);
-    resetModelCatalogsForTests();
   });
   afterEach(async () => {
     await rm(home, { recursive: true, force: true });
@@ -172,8 +169,26 @@ describe("model catalog", () => {
       const { runtime } = fakeRuntime({ connected: ["anthropic"], models: builtin });
       const catalog = catalogFor(runtime);
       await expect(catalog.defaultModel()).resolves.toBe("acme/custom");
-      expect(peekDefaultModel()).toBe("acme/custom");
+      expect(catalog.peekDefault()).toBe("acme/custom");
     });
+  });
+
+  it("isolates remembered default and cache across two catalog instances", async () => {
+    const { runtime: runtimeA } = fakeRuntime({ connected: ["anthropic"], models: builtin });
+    const { runtime: runtimeB } = fakeRuntime({
+      connected: ["openrouter"],
+      models: { openrouter: [{ id: "openai/gpt-oss", provider: "openrouter" }] },
+    });
+    const catalogA = catalogFor(runtimeA);
+    const catalogB = catalogFor(runtimeB);
+    await expect(catalogA.defaultModel()).resolves.toBe("anthropic/claude-sonnet");
+    expect(catalogA.peekDefault()).toBe("anthropic/claude-sonnet");
+    expect(catalogB.peekDefault()).toBe(LAST_RESORT_MODEL);
+    const snapA = await catalogA.snapshot();
+    const snapB = await catalogB.snapshot();
+    expect(snapA.models).toEqual(["anthropic/claude-sonnet"]);
+    expect(snapB.models).toEqual(["openrouter/openai/gpt-oss"]);
+    expect(snapA.models).not.toEqual(snapB.models);
   });
 
   it("serves the last good list when a rebuild fails", async () => {

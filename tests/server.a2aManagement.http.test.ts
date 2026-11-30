@@ -58,6 +58,10 @@ async function startHost(options: { withoutManagement?: boolean } = {}) {
     providerAuthContext: boot.providerAuthContext,
     allowedHosts,
     controlTokens,
+    modelCatalog: boot.modelCatalog,
+    agentAuthorChat: boot.agentAuthorChat,
+    guideChat: boot.guideChat,
+    workshopPin: boot.workshopPin,
   });
   const envelope = await createHttpHost({
     boot: options.withoutManagement ? { ...boot, a2aManagement: undefined } : boot,

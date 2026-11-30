@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMap, parseDocument } from "yaml";
-import { getModelCatalog, type ModelCatalog } from "../models/catalog.js";
+import type { ModelCatalog } from "../models/catalog.js";
 import { STARTERS_PENDING_FILE } from "./workspaceCatalog.js";
 
 export { STARTERS_PENDING_FILE };
@@ -81,15 +81,15 @@ const inflight = new Map<string, Promise<InstallStartersResult>>();
 export function installStartersWhenConnected(input: {
   cwd: string;
   workspacePath: string;
+  catalog: Pick<ModelCatalog, "snapshot" | "refresh" | "defaultModel">;
   refresh?: boolean;
-  catalog?: Pick<ModelCatalog, "snapshot" | "refresh" | "defaultModel">;
   env?: NodeJS.ProcessEnv;
 }): Promise<InstallStartersResult> {
   if ((input.env ?? process.env).STAGEFLOW_NO_STARTERS === "1") return Promise.resolve({ installed: false, files: [] });
   if (!startersPending(input.workspacePath)) return Promise.resolve({ installed: false, files: [] });
   const running = inflight.get(input.workspacePath);
   if (running) return running;
-  const catalog = input.catalog ?? getModelCatalog(input.cwd);
+  const catalog = input.catalog;
   const run = (async () => {
     const snapshot = await (input.refresh ? catalog.refresh() : catalog.snapshot());
     if (snapshot.providers.length === 0) return { installed: false, files: [] };

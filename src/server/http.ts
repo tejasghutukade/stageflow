@@ -202,10 +202,10 @@ import {
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import type { TaskFile } from "../types/task.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
-import { emailHostFor, releaseEmailHost } from "../email/host.js";
 import { handleEmailRoutes } from "./emailRoutes.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { PublicWebChat } from "../agents/webChat/publicChat.js";
+import type { ModelCatalog } from "../models/catalog.js";
 import { buildModelsResponse } from "../models/response.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import {
@@ -282,8 +282,9 @@ import {
   runWithRequestAuth,
 } from "./requestAuthContext.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
-import { agentAuthorTurnsInFlight } from "../agents/authorChat.js";
-import { guideTurnsInFlight } from "../guide/chat.js";
+import type { AgentAuthorChat } from "../agents/authorChat.js";
+import type { GuideChat } from "../guide/chat.js";
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 
 const auditLog = rootLogger.child({ component: "audit" });
 
@@ -343,6 +344,8 @@ export type UiServerOptions = {
   consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
   /** Delivery target for product telemetry. Tests pass a fake. */
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
+  /** Test seam: inject a fake model catalog into Host bootstrap. */
+  modelCatalog?: ModelCatalog;
 };
 
 function textPlain(res: ServerResponse, status: number, body: string): void {
@@ -493,6 +496,9 @@ export type OperatorRouteDeps = {
    * Defaults to a registry owned by this route surface.
    */
   workshopChatRegistry?: WorkshopChatSessionRegistry;
+  agentAuthorChat: AgentAuthorChat;
+  guideChat: GuideChat;
+  workshopPin: WorkshopPinCoordinator;
   /** Injectable agent chat backend (tests). Defaults to Pi conversation host. */
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
@@ -519,6 +525,8 @@ export type OperatorRouteDeps = {
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
   sandboxAdvertised?: { origins: string[]; cardsReachable: boolean };
   updateService?: import("../update/updateService.js").UpdateService;
+  /** Host-owned model catalog. */
+  modelCatalog: ModelCatalog;
 };
 
 /**
@@ -556,6 +564,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           cwd,
           agentDir,
           connection: agentConnection,
+          modelCatalog: deps.modelCatalog,
           ...(agentConversationBackend ? { backend: agentConversationBackend } : {}),
         })
       : undefined);
@@ -574,11 +583,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       source: "schedule",
     });
   });
+  const workshopPin = deps.workshopPin;
   const operatorHost =
     workshopOperatorHost ??
     resolveAgentPort({
       cwd,
       projectRoot: cwd,
+      ...(workshopPin ? { workshopPin } : {}),
       guideHtmlCardsAvailable: () => deps.sandboxAdvertised?.cardsReachable === true,
       guideDeps: {
         manager,
@@ -586,6 +597,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         cwd,
         agentDir,
         projectRoot: guideWriteRoot(rootDir),
+        modelCatalog: deps.modelCatalog,
         ...(providerAuthContext ? { providerAuthContext } : {}),
         ...(deps.evalRunManager ? { evalRunManager: deps.evalRunManager } : {}),
         ...(deps.channels ? { channels: deps.channels } : {}),
@@ -603,12 +615,18 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
     });
   if (deps.operatorHostSlot) deps.operatorHostSlot.current = operatorHost;
   const workshopChatRegistry =
-    deps.workshopChatRegistry ?? new WorkshopChatSessionRegistry(operatorHost);
+    deps.workshopChatRegistry ??
+    new WorkshopChatSessionRegistry(operatorHost, workshopPin);
+  const agentAuthorChat = deps.agentAuthorChat;
+  const guideChat = deps.guideChat;
   deps.updateService?.setWorkshopTurnsInFlight(() => workshopChatRegistry.turnsInFlightCount());
   const hostActivity = async (): Promise<HostActivity> => ({
     evals: deps.evalRunManager?.isBusy() ? 1 : 0,
     agent_turns: agentHost?.chat.activeTurnCount() ?? 0,
-    author_turns: workshopChatRegistry.turnsInFlightCount() + agentAuthorTurnsInFlight() + guideTurnsInFlight(),
+    author_turns:
+      workshopChatRegistry.turnsInFlightCount() +
+      agentAuthorChat.turnsInFlight() +
+      guideChat.turnsInFlight(),
     // An unreadable schedule reads as due now, so a platform keeps the Host awake rather than miss it.
     next_agent_schedule_at: (await agentScheduleSource?.nextFireAt().catch(() => new Date().toISOString())) ?? null,
   });
@@ -683,10 +701,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           pathname === "/api/agent-author/sessions" ||
           pathname.startsWith("/api/agent-author/sessions/")
         ) {
-          if (await handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, res, json)) return true;
+          if (await handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, agentAuthorChat, res, json)) return true;
         }
         if (pathname === "/api/guide" || pathname.startsWith("/api/guide/")) {
-          if (await handleGuideRoutes(req, method, pathname, operatorHost, res, json)) return true;
+          if (await handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json)) return true;
         }
         if (handleInternalAgentRoutes(method, pathname, operatorHost, res, json)) return true;
         if (PublicWebChat.owns(pathname)) {
@@ -3215,6 +3233,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             const result = await undoWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
+              host: operatorHost,
               ...(typeof body.mutationId === "string"
                 ? { mutationId: body.mutationId }
                 : {}),
@@ -3268,6 +3287,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             const result = await acceptWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
+              host: operatorHost,
               ...(typeof body.mutationId === "string"
                 ? { mutationId: body.mutationId }
                 : {}),
@@ -3352,7 +3372,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             });
             return true;
           }
-          const settingsDefault = await readWorkshopOpenModel(cwd);
+          const settingsDefault = await readWorkshopOpenModel(boot.modelCatalog);
           const accept = String(req.headers.accept ?? "");
           const wantsStream =
             body.stream === true ||
@@ -3385,6 +3405,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
           }
           const chatTurnBase = {
+            host: operatorHost,
             sessionId: body.sessionId,
             draft: draftParsed,
             message: body.message,
@@ -3430,6 +3451,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                   ? body.model
                   : undefined,
               settingsDefault: settingsDefault ?? null,
+              catalog: boot.modelCatalog,
             });
             const writeFrame = async (frame: unknown): Promise<void> => {
               if (req.aborted || res.writableEnded || res.destroyed) return;
@@ -3629,6 +3651,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const { response, used } = await buildModelsResponse({
             store,
             cwd,
+            catalog: boot.modelCatalog,
             projectRootFilter: filter,
             refresh: method === "POST",
           });
@@ -3653,12 +3676,16 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             readJsonBody,
             json,
             providerAuthContext,
+            oauthSessions: boot.oauthSessions,
             onProviderConnected: () => {
               const workspace = lastWorkspaceProvisionResult();
               if (!workspace?.ok) return;
-              void installStartersWhenConnected({ cwd, workspacePath: workspace.path, refresh: true }).catch(
-                () => undefined,
-              );
+              void installStartersWhenConnected({
+                cwd,
+                workspacePath: workspace.path,
+                catalog: boot.modelCatalog,
+                refresh: true,
+              }).catch(() => undefined);
             },
           })
         ) {
@@ -3689,6 +3716,8 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             agents: () => agentHost?.service,
             loadPrices: defaultLoadJudgePrices,
             triage: { judgeBackend: () => agentHost?.backend },
+            isKnownModel: (id) => boot.modelCatalog.isKnown(id),
+            modelCatalog: boot.modelCatalog,
           })
         ) {
           return true;
@@ -3898,7 +3927,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const health = manager.getHealth();
           const credential = getCredentialSourceSettings(cwd);
           const factory = readFactorySettings(cwd);
-          const defaultModel = await readWorkshopOpenModel(cwd);
+          const defaultModel = await readWorkshopOpenModel(boot.modelCatalog);
           json(res, 200, {
             maxConcurrent: health.maxConcurrent,
             ...credential,
@@ -3978,7 +4007,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             ...health,
             ...credential,
             ...(workshopModel !== undefined ? { workshopModel } : {}),
-            defaultModel: await readWorkshopOpenModel(cwd),
+            defaultModel: await readWorkshopOpenModel(boot.modelCatalog),
           });
           return true;
         }
@@ -4068,6 +4097,10 @@ async function launchUiServer(
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          modelCatalog: boot.modelCatalog,
+          agentAuthorChat: boot.agentAuthorChat,
+          guideChat: boot.guideChat,
+          workshopPin: boot.workshopPin,
         });
   const envelope = await createHttpHost({
     boot,
