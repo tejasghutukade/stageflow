@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Internal: every Pi model runtime is opened through one model access interface that takes an owner.
 
+### Fixed
+- The console's control token field no longer clears what you typed or pasted. Other requests failing with 401 while the prompt was open reset the field.
+
 ## [0.71.5] - 2026-11-29
 
 ### Changed
