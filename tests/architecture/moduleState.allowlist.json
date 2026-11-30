@@ -144,9 +144,6 @@
   "src/runtime/hostWorkGate.ts": {
     "block": "host-constant"
   },
-  "src/runtime/pipelineRunner.ts": {
-    "defaultStageProcessLauncher": "host-constant"
-  },
   "src/runtime/settingsFile.ts": {
     "piHomeNoticeLogged": "host-constant"
   },

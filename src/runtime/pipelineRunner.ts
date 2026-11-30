@@ -161,8 +161,6 @@ export type PreparedPipeline = {
   findings?: ValidationFinding[];
 };
 
-let defaultStageProcessLauncher: StageProcessLauncher | undefined;
-
 function resolveStageProcessLauncher(
   executionMode: StageExecutionMode,
   override?: StageProcessLauncher,
@@ -173,10 +171,7 @@ function resolveStageProcessLauncher(
   if (override !== undefined) {
     return override;
   }
-  if (defaultStageProcessLauncher === undefined) {
-    defaultStageProcessLauncher = new StageProcessLauncher();
-  }
-  return defaultStageProcessLauncher;
+  return new StageProcessLauncher();
 }
 
 async function preparePipeline(options: {
