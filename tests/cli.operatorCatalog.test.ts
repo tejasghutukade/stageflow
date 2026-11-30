@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { parseRunStageArgs } from "../src/cli.js";
 import { resolveOperatorCatalog } from "../src/cli/operatorCatalog.js";
 import { runRunCommand } from "../src/cli/runCommand.js";
+import { globalStageflowHome } from "../src/project/globalHome.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePaths.js";
 
@@ -73,14 +73,14 @@ describe("resolveOperatorCatalog", () => {
     expect(catalog).toEqual({ cwd: "/env-cwd", agentDir: "/env-agent" });
   });
 
-  it("falls back to default cwd and getAgentDir when unset", () => {
+  it("falls back to default cwd and STAGEFLOW_HOME/agent when unset", () => {
     const catalog = resolveOperatorCatalog({
       flags: {},
       env: {},
       defaultCwd: "/default-cwd",
     });
     expect(catalog.cwd).toBe("/default-cwd");
-    expect(catalog.agentDir).toBe(getAgentDir());
+    expect(catalog.agentDir).toBe(path.join(globalStageflowHome(), "agent"));
   });
 
   it("treats blank flag and env values as unset", () => {
@@ -93,7 +93,7 @@ describe("resolveOperatorCatalog", () => {
       defaultCwd: "/default-cwd",
     });
     expect(catalog.cwd).toBe("/default-cwd");
-    expect(catalog.agentDir).toBe(getAgentDir());
+    expect(catalog.agentDir).toBe(path.join(globalStageflowHome(), "agent"));
   });
 });
 

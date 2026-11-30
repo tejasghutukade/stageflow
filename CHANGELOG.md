@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.4] - 2026-11-29
+
+### Changed
+- Internal: the Host no longer puts credentials or credential paths into its process environment; an architecture test keeps new writes out.
+
 ## [0.71.3] - 2026-11-29
 
 ### Added

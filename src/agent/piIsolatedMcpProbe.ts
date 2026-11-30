@@ -7,6 +7,7 @@ import {
 } from "../config/resolveStageMcpServers.js";
 import { collectSecretValues, scrubText } from "../config/mcpRedaction.js";
 import { listCachedMcpTools, type McpToolInfo } from "../config/mcpToolCache.js";
+import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import * as piIsolatedMcp from "./piIsolatedMcp.js";
 import type { IsolatedMcpAttach } from "./piIsolatedMcp.js";
 
@@ -352,7 +353,10 @@ export async function probeProjectMcpServer(
           : {}),
       };
     }
-    const tools = waited.status === "connected" ? listCachedMcpTools(name)?.tools : undefined;
+    const tools =
+      waited.status === "connected"
+        ? listCachedMcpTools(name, resolveHostAgentDir())?.tools
+        : undefined;
     return { name, status: waited.status, ...(tools ? { tools } : {}) };
   } catch (err) {
     if (options.signal?.aborted) {

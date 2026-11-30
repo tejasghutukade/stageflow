@@ -180,6 +180,7 @@ async function setup(opts: { withManager?: boolean; agents?: AgentService } = {}
     manager,
     store,
     cwd: root,
+    agentDir: path.join(home, "agent"),
     ...(opts.withManager === false ? {} : { evalRunManager }),
     evalEngineStatus: () => engine,
     ...(opts.agents !== undefined ? { agentService: opts.agents } : {}),

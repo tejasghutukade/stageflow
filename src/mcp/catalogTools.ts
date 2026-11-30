@@ -16,7 +16,7 @@ import { readYamlObject } from "../config/readYamlObject.js";
 import { writeAudit } from "../logging/audit.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { PACKAGE_VERSION, BUILD_SHA } from "../package-meta.js";
-import { stageflowHomeForDisplay } from "../project/globalHome.js";
+import { globalStageflowHome, stageflowHomeForDisplay } from "../project/globalHome.js";
 import {
   getAuthStatus,
 } from "../agent/providerAuth.js";
@@ -57,7 +57,6 @@ import { runValidateKind } from "./validateMcpKinds.js";
 import { buildRunExportPayload } from "../runstore/exportRunPayload.js";
 import { redactRunManifestForRead } from "../runstore/runManifest.js";
 import { collectRunStats } from "../runstore/runStats.js";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { runSkillsDir } from "../runtime/runSkills.js";
 import { listSkillsWithOrigin } from "../config/listSkills.js";
 import {
@@ -80,7 +79,7 @@ const runStatusSchema = z.enum([
 
 export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void {
   const { manager, store, cwd, providerAuthContext, providerBoot } = deps;
-  const agentDir = deps.agentDir ?? getAgentDir();
+  const agentDir = deps.agentDir ?? path.join(globalStageflowHome(), "agent");
 
   server.registerTool(
     "list_catalog",

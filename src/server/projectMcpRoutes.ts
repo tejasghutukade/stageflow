@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
 import { probeProjectMcpServer } from "../agent/piIsolatedMcpProbe.js";
 import {
   assertServerName,
@@ -31,6 +32,7 @@ import {
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 
 export type ProjectMcpRoutesCtx = {
   projectRoot: string;
@@ -201,7 +203,7 @@ async function handleRoutes(
   if (toolsMatch && method === "GET") {
     const name = nameParam(toolsMatch[1]);
     if (name === undefined) return true;
-    const cached = listCachedMcpTools(name);
+    const cached = listCachedMcpTools(name, resolveHostAgentDir());
     json(res, 200, cached ? { name, tools: cached.tools, cachedAt: cached.cachedAt } : { name, tools: null });
     return true;
   }

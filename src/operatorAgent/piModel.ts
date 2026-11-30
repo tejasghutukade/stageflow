@@ -22,7 +22,12 @@ import {
 } from "../agent/piSessionFactory.js";
 import { createPiSettingsManager } from "../agent/piSettings.js";
 import { createSessionContextWiring } from "../compaction/sessionWiring.js";
-import { bindCursorApiKey, cursorBridgePrompt, isCursorModelRef } from "../agent/cursorProvider.js";
+import {
+  cursorBridgePrompt,
+  cursorCredentialMissingReason,
+  isCursorModelRef,
+  readCursorApiKey,
+} from "../agent/cursorProvider.js";
 import { findProviderSupport } from "../agent/providerSupport.js";
 import "../agent/cursorProvider.js";
 import { logger as rootLogger } from "../logging/logger.js";
@@ -377,16 +382,9 @@ async function openDefaultPiSession(
   }
   const additionalExtensionPaths: string[] = [];
   let restoreProvider: (() => void) | undefined;
-  let restoreCursorKey: (() => void) | undefined;
-  const bindCursor = (modelId: string) => {
-    const restore = bindCursorApiKey(modelId);
-    if (restore) restoreCursorKey = restore;
-  };
-  bindCursor(input.modelId);
   if (provider) {
     const prepared = provider.prepare(input.modelId);
     if (prepared.error) {
-      restoreCursorKey?.();
       throw new Error(prepared.error);
     }
     additionalExtensionPaths.push(...prepared.extensionPaths);
@@ -402,6 +400,13 @@ async function openDefaultPiSession(
     authPath: input.authPath,
     modelsPath: path.join(path.dirname(input.authPath), "models.json"),
   });
+  const applyCursorRuntimeKey = async (modelId: string): Promise<void> => {
+    if (!isCursorModelRef(modelId)) return;
+    const key = readCursorApiKey();
+    if (!key) throw new Error(cursorCredentialMissingReason());
+    await modelRuntime.setRuntimeApiKey("cursor", key);
+  };
+  await applyCursorRuntimeKey(input.modelId);
   const settingsManager = createPiSettingsManager();
   const contextWiring = createSessionContextWiring({ workingState: true });
   const loader = createSealedResourceLoader({
@@ -463,10 +468,10 @@ async function openDefaultPiSession(
     let currentModelId = input.modelId;
     const applyModel = async (modelId: string): Promise<void> => {
       if (modelId === currentModelId) return;
-      bindCursor(modelId);
-      const provider = findProviderSupport(modelId);
-      if (provider) {
-        const prepared = provider.prepare(modelId);
+      await applyCursorRuntimeKey(modelId);
+      const nextProvider = findProviderSupport(modelId);
+      if (nextProvider) {
+        const prepared = nextProvider.prepare(modelId);
         if (prepared.error) {
           throw new Error(prepared.error);
         }
@@ -498,7 +503,6 @@ async function openDefaultPiSession(
         } catch {
           // best-effort
         }
-        restoreCursorKey?.();
         restoreProvider?.();
       },
     };
@@ -508,7 +512,6 @@ async function openDefaultPiSession(
     } catch {
       // best-effort
     }
-    restoreCursorKey?.();
     restoreProvider?.();
     throw err;
   }

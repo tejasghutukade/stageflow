@@ -1,7 +1,6 @@
 import "../telemetry/installEnvSnapshot.js";
 import "../artifacts/library/telemetryEnv.js";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createA2aHost, type A2aHost } from "../a2a/server.js";
 import { A2aManagement } from "../a2a/management.js";
 import { ChannelSecretStore } from "../channels/secretStore.js";
@@ -50,7 +49,6 @@ import { RunTokenRegistry } from "../evals/engine/promptfoo/runTokens.js";
 import { EVAL_DEFAULT_ENGINE } from "../evals/manager.js";
 import type { EvalInternalServices } from "./evalInternalRoutes.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
-import { PI_CODING_AGENT_DIR_ENV } from "../runtime/stageRoots.js";
 import {
   ScheduleSource,
   triggerTickIntervalMsFromEnv,
@@ -85,7 +83,6 @@ import {
   type HostConfig,
 } from "../config/hostConfig.js";
 import { bootProviderConfig } from "../agent/bootProviderConfig.js";
-import { readCursorApiKey } from "../agent/cursorProvider.js";
 import {
   applyPendingRestoreAtBoot,
   type BootRestoreOutcome,
@@ -124,8 +121,6 @@ import {
 } from "../update/livePreflight.js";
 import { probeInstallEnvironmentFromProcess } from "../update/liveInstallProbe.js";
 import type { InstallDescriptor } from "../update/types.js";
-
-process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
 
 export const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -312,13 +307,6 @@ export async function bootstrapStageflowHost(
     credentialRoot: globalCredentialRoot(),
     home: ctx.globalHome,
   });
-  const cursorKey = readCursorApiKey(env, secretSource);
-  if (
-    cursorKey !== undefined &&
-    (env.CURSOR_API_KEY === undefined || env.CURSOR_API_KEY.trim() === "")
-  ) {
-    process.env.CURSOR_API_KEY = cursorKey;
-  }
   assertTmpdirUsable(env);
   const hostConfig =
     options.hostConfig ??
@@ -343,8 +331,7 @@ export async function bootstrapStageflowHost(
         requireProviders: hostConfig?.requireProviders,
         authContext: options.providerAuthContext,
       });
-  process.env[PI_CODING_AGENT_DIR_ENV] = path.join(ctx.globalHome, "agent");
-  const agentDir = options.agentDir ?? getAgentDir();
+  const agentDir = options.agentDir ?? path.join(ctx.globalHome, "agent");
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
   const emailHost = emailHostFor(rootDir);

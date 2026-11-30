@@ -273,7 +273,7 @@ describe("MCP OAuth sign-in", () => {
 
     const after = await probeProjectMcpServer({ projectRoot: root, name: "remote", timeoutMs: 8000 });
     expect(after).toEqual({ name: "remote", status: "connected", tools: [{ name: "ping", description: "ping" }] });
-    expect(listCachedMcpTools("remote")?.tools).toEqual([{ name: "ping", description: "ping" }]);
+    expect(listCachedMcpTools("remote", agentDir)?.tools).toEqual([{ name: "ping", description: "ping" }]);
   }, 30_000);
 
   it("rejects unknown and local-command servers", async () => {

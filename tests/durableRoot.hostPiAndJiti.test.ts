@@ -99,7 +99,7 @@ describe("durable root Host Pi and jiti", () => {
     });
   });
 
-  it("Host sets PI_CODING_AGENT_DIR to STAGEFLOW_HOME/agent; worker overrides per attempt", async () => {
+  it("Host exposes agentDir without writing PI_CODING_AGENT_DIR; worker binds per attempt", async () => {
     await withStageflowHome(async (stageflowHome) => {
       const { root, cleanup } = await initTempGitRepo();
       try {
@@ -110,7 +110,8 @@ describe("durable root Host Pi and jiti", () => {
         await boot.mcpHandler.close();
 
         const hostAgentDir = path.join(stageflowHome, "agent");
-        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBe(hostAgentDir);
+        expect(boot.agentDir).toBe(hostAgentDir);
+        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBeUndefined();
 
         const attemptDir = path.join(
           stageflowHome,
@@ -125,7 +126,7 @@ describe("durable root Host Pi and jiti", () => {
         const unbind = bindPiAgentDirEnv(attemptDir);
         expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBe(attemptDir);
         unbind();
-        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBe(hostAgentDir);
+        expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBeUndefined();
       } finally {
         await cleanup();
       }
