@@ -2,6 +2,7 @@ import type { NamedSecret } from "../logging/redact.js";
 import { readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
+/** A process-wide deny-list: every log line, export and bundle redacts every value registered by any run. Sharing it can only over-redact, never expose one owner's data to another, so it is not per-owner state. */
 let registry: NamedSecret[] = [];
 
 export const REDACTION_SECRETS_FILENAME = "redaction-secrets.json";
