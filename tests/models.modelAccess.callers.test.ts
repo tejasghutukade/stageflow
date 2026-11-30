@@ -6,6 +6,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createProviderAuthRuntime } from "../src/agent/providerAuth.js";
 import { createJudgePriceLoader } from "../src/evals/engine/promptfoo/judgeServices.js";
 import { ModelCatalog } from "../src/models/catalog.js";
+import { createLocalModelAccess } from "../src/models/localModelAccess.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
@@ -54,11 +55,27 @@ describe("callers open model runtimes through model access", () => {
 
   it("provider auth asks for purpose provider-auth, local owner, no refresh", async () => {
     const openModelRuntime = vi.fn(async () => fakeRuntime());
-    const runtime = await createProviderAuthRuntime({ openModelRuntime })(path.join(home, "auth.json"));
+    const authPath = path.join(home, "named", "auth.json");
+    const runtime = await createProviderAuthRuntime({ openModelRuntime })(authPath);
     expect(runtime).toBeDefined();
     expect(openModelRuntime).toHaveBeenCalledWith({
       owner: LOCAL_OWNER,
       purpose: "provider-auth",
+      binding: { authPath },
+      refreshOnCreate: false,
+    });
+  });
+
+  it("provider auth honors an explicit authPath that differs from the credential binding", async () => {
+    const create = vi.fn(async () => fakeRuntime());
+    const named = path.join(home, "named", "auth.json");
+    const runtime = await createProviderAuthRuntime(
+      createLocalModelAccess({ resolveAuthPath: () => path.join(home, "host", "auth.json"), create }),
+    )(named);
+    expect(runtime).toBeDefined();
+    expect(create).toHaveBeenCalledWith({
+      authPath: named,
+      modelsPath: path.join(home, "named", "models.json"),
       refreshOnCreate: false,
     });
   });

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { LOCAL_OWNER, sameOwner } from "../owner/ownerScope.js";
+import { currentAuthPath } from "../runtime/credentialBinding.js";
 import { ModelAccessError, type ModelAccess } from "./modelAccess.js";
 
 type CreateModelRuntime = (options: {
@@ -39,4 +40,9 @@ export function createLocalModelAccess(options: LocalModelAccessOptions): ModelA
       });
     },
   };
+}
+
+/** Local model access resolved against the Host's current credential binding. */
+export function createHostModelAccess(): ModelAccess {
+  return createLocalModelAccess({ resolveAuthPath: currentAuthPath });
 }

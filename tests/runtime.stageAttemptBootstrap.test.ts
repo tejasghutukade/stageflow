@@ -24,7 +24,7 @@ import type { ResolvedPipelineDag } from "../src/types/pipeline.js";
 import type { StageConfig } from "../src/types/stage.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import type { TaskFile } from "../src/types/task.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -353,6 +353,16 @@ describe("openStageAttempt", () => {
       reason: 'missing envelope for upstream stage "clarify"',
     });
     expect(opened).toHaveLength(0);
+  });
+
+  it("passes the run's stored owner into StagePort input", async () => {
+    const local = await bootHarness("sf-boot-owner-local-", factoryCwd);
+    expect((await local.open({ stage: stage("work") })).ok).toBe(true);
+    expect(local.opened[0]?.owner).toEqual(LOCAL_OWNER);
+
+    const tenant = await bootHarness("sf-boot-owner-tenant-", factoryCwd, { owner: ownerScope("tenant-a") });
+    expect((await tenant.open({ stage: stage("work") })).ok).toBe(true);
+    expect(tenant.opened[0]?.owner).toEqual(ownerScope("tenant-a"));
   });
 
   it("forwards instance stageId into StagePort input", async () => {

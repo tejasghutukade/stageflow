@@ -100,9 +100,8 @@ import {
 import { assertTmpdirUsable } from "../runstore/assertTmpdir.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { ModelCatalog } from "../models/catalog.js";
-import { createLocalModelAccess } from "../models/localModelAccess.js";
+import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
-import { currentAuthPath } from "../runtime/credentialBinding.js";
 import { createAgentAuthorChat, type AgentAuthorChat } from "../agents/authorChat.js";
 import { createGuideChat, type GuideChat } from "../guide/chat.js";
 import { createWorkshopPinCoordinator, type WorkshopPinCoordinator } from "../workshop/workshopPin.js";
@@ -363,7 +362,7 @@ export async function bootstrapStageflowHost(
   for (const warning of hostConfig?.warnings ?? []) {
     console.warn(`stageflow: ${warning}`);
   }
-  const modelAccess = options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath });
+  const modelAccess = options.modelAccess ?? createHostModelAccess();
   const providerAuthContext: ProviderAuthContext | undefined =
     options.providerAuthContext ??
     { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess) };

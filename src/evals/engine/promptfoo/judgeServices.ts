@@ -1,7 +1,7 @@
-import { createLocalModelAccess } from "../../../models/localModelAccess.js";
+import { createHostModelAccess } from "../../../models/localModelAccess.js";
 import type { ModelAccess } from "../../../models/modelAccess.js";
 import { LOCAL_OWNER } from "../../../owner/ownerScope.js";
-import { currentAuthPath, resolveCredentialBinding } from "../../../runtime/credentialBinding.js";
+import { resolveCredentialBinding } from "../../../runtime/credentialBinding.js";
 import type { JudgeMapping } from "../../judgeProviders.js";
 import { readAuthKey } from "../../providerKeys.js";
 import type { JudgePrice } from "./normalize.js";
@@ -53,5 +53,5 @@ export function createJudgePriceLoader(access: ModelAccess): JudgePriceLoader {
 }
 
 export const defaultLoadJudgePrices: JudgePriceLoader = createJudgePriceLoader(
-  createLocalModelAccess({ resolveAuthPath: currentAuthPath }),
+  createHostModelAccess(),
 );

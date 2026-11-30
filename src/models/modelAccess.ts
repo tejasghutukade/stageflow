@@ -27,7 +27,7 @@ export interface ModelAccess {
 }
 
 export class ModelAccessError extends Error {
-  constructor(readonly code: "MODEL_ACCESS_OWNER_UNSUPPORTED" | "MODEL_ACCESS_FAILED") {
+  constructor(readonly code: "MODEL_ACCESS_OWNER_UNSUPPORTED") {
     super(code);
     this.name = "ModelAccessError";
   }

@@ -15,9 +15,8 @@ import {
   resolveCredentialBinding,
   writeCredentialSourceToContext,
   isUsableAuthFile,
-  currentAuthPath,
 } from "../runtime/credentialBinding.js";
-import { createLocalModelAccess } from "../models/localModelAccess.js";
+import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { getCursorHostStatus } from "./cursorProvider.js";
@@ -136,16 +135,19 @@ export class ProviderAuthError extends Error {
   }
 }
 
-function isAccessBacked(create: CreateProviderAuthRuntime): boolean {
-  return (create as { accessBacked?: true }).accessBacked === true;
+type AccessBackedProviderAuthRuntime = CreateProviderAuthRuntime & { accessBacked: true };
+
+function isAccessBacked(create: CreateProviderAuthRuntime): create is AccessBackedProviderAuthRuntime {
+  return (create as Partial<AccessBackedProviderAuthRuntime>).accessBacked === true;
 }
 
 /** Provider login, logout and status open Pi's runtime through the Host's model access. */
-export function createProviderAuthRuntime(access: ModelAccess): CreateProviderAuthRuntime {
-  const create: CreateProviderAuthRuntime = async () => {
+export function createProviderAuthRuntime(access: ModelAccess): AccessBackedProviderAuthRuntime {
+  const create: CreateProviderAuthRuntime = async (authPath) => {
     const runtime = await access.openModelRuntime({
       owner: LOCAL_OWNER,
       purpose: "provider-auth",
+      binding: { authPath },
       refreshOnCreate: false,
     });
     if (runtime === undefined) throw new ProviderAuthError("Provider auth is unavailable", 500);
@@ -154,9 +156,7 @@ export function createProviderAuthRuntime(access: ModelAccess): CreateProviderAu
   return Object.assign(create, { accessBacked: true as const });
 }
 
-const defaultCreateRuntime = createProviderAuthRuntime(
-  createLocalModelAccess({ resolveAuthPath: currentAuthPath }),
-);
+const defaultCreateRuntime = createProviderAuthRuntime(createHostModelAccess());
 
 async function ensurePiAuthFile(authPath: string): Promise<string> {
   const resolved = path.resolve(authPath);

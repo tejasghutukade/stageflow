@@ -9,10 +9,9 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { createLocalModelAccess } from "../../models/localModelAccess.js";
+import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
 import { LOCAL_OWNER } from "../../owner/ownerScope.js";
-import { currentAuthPath } from "../../runtime/credentialBinding.js";
 import { collectMcpExtensionToolNames, mcpToolMetadataMissing } from "../../agent/piAdapter.js";
 import { attachIsolatedMcp } from "../../agent/piIsolatedMcp.js";
 import { warmIsolatedMcpMetadata } from "../../agent/piIsolatedMcpProbe.js";
@@ -216,7 +215,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   let session: AgentSession | undefined;
   try {
     await mkdir(options.agentDir, { recursive: true });
-    const modelRuntime = await (options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath })).openModelRuntime({
+    const modelRuntime = await (options.modelAccess ?? createHostModelAccess()).openModelRuntime({
       owner: LOCAL_OWNER,
       purpose: input.purpose,
     });

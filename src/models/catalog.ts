@@ -4,8 +4,8 @@ import { getCursorHostStatus } from "../agent/cursorProvider.js";
 import { globalModelFromManifest } from "../config/resolveModel.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
-import { currentAuthPath, resolveCredentialBinding } from "../runtime/credentialBinding.js";
-import { createLocalModelAccess } from "./localModelAccess.js";
+import { resolveCredentialBinding } from "../runtime/credentialBinding.js";
+import { createHostModelAccess } from "./localModelAccess.js";
 import type { ModelAccess } from "./modelAccess.js";
 import { readFactorySettings } from "../runtime/settingsFile.js";
 
@@ -136,12 +136,14 @@ function isFree(model: { id: string; cost?: { input?: number; output?: number } 
  */
 export class ModelCatalog {
   private readonly options: ModelCatalogOptions;
+  private readonly modelAccess: ModelAccess;
   private cached: { snapshot: ModelCatalogSnapshot; builtAt: number } | undefined;
   private inflight: Promise<ModelCatalogSnapshot> | undefined;
   private lastDefault: string | undefined;
 
   constructor(options: ModelCatalogOptions) {
     this.options = options;
+    this.modelAccess = options.modelAccess ?? createHostModelAccess();
   }
 
   private now(): number {
@@ -216,7 +218,7 @@ export class ModelCatalog {
 
   private async build(force: boolean): Promise<ModelCatalogSnapshot> {
     const authPath = resolveCredentialBinding(this.options.cwd).authPath;
-    const runtime = await (this.options.createRuntime ?? createCatalogRuntime(this.options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath })))(authPath);
+    const runtime = await (this.options.createRuntime ?? createCatalogRuntime(this.modelAccess))(authPath);
     const credentials = new Set((await runtime.listCredentials().catch(() => [])).map((entry) => entry.providerId));
     const connected = runtime
       .getProviders()

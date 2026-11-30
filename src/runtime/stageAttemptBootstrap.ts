@@ -1,4 +1,5 @@
-import { ownerScope } from "../owner/ownerScope.js";import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { ownerScope } from "../owner/ownerScope.js";
+import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import {
   listPublishedIdsForAttempt,

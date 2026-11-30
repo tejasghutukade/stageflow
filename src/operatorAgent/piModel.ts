@@ -31,13 +31,12 @@ import { findProviderSupport } from "../agent/providerSupport.js";
 import "../agent/cursorProvider.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import type { McpToolDeps } from "../mcp/deps.js";
-import { createLocalModelAccess } from "../models/localModelAccess.js";
+import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   isUsableAuthFile,
-  currentAuthPath,
   resolveCredentialBinding,
 } from "../runtime/credentialBinding.js";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
@@ -547,7 +546,7 @@ export function createPiOperatorAgentModel(
 ): PiOperatorAgentModel {
   const cwd = options.cwd;
   const agentDir = options.agentDir ?? workshopAgentDir();
-  const modelAccess = options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath });
+  const modelAccess = options.modelAccess ?? createHostModelAccess();
   const openPiSession =
     options.openPiSession ?? ((input: PiOperatorOpenSessionInput) => openDefaultPiSession(input, modelAccess));
   const bindings = new WeakMap<OperatorAgentToolContext, BoundPiState>();
