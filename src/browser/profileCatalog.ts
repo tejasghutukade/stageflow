@@ -5,7 +5,7 @@ import type { StageBrowserSupport } from "./browserHost.js";
 import { closeBrowserSession } from "./browserTeardown.js";
 import { localOwnerScope } from "./ownerScope.js";
 import { createProfileHostHints, type ProfileHostHints } from "./profileHostHint.js";
-import { defaultProfileMetaStore } from "./profileMeta.js";
+import { profileMetaFor } from "./profileMeta.js";
 import { stageProfileLock } from "./stageProfileLock.js";
 import { createProfileLoginFlow, type CheckOutcome, type LoginFinish, type LoginStart, type ProfileLoginFlow } from "./profileLoginFlow.js";
 import type { ProfileLock, RunLiveness } from "./profileLock.js";
@@ -230,7 +230,7 @@ export function createHostProfileCatalog(input: {
     locks: stageProfileLock(support),
     isRunLive: input.isRunLive,
     hints: createProfileHostHints(),
-    meta: defaultProfileMetaStore(),
+    meta: profileMetaFor(support),
     auditLastUsed: auditLastUsedByProfile,
     pinnedByConfig: input.pinnedByConfig,
     flow: createProfileLoginFlow({ support, scope: input.scope ?? localOwnerScope() }),

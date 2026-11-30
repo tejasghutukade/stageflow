@@ -1,10 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   authorSessionForApi,
-  forgetAgentAuthorSession,
   parseAgentAuthorDraft,
-  runAgentAuthorTurn,
-  undoAgentAuthorTurn,
+  type AgentAuthorChat,
 } from "../agents/authorChat.js";
 import {
   createAuthorSession,
@@ -44,6 +42,7 @@ export async function handleAgentAuthorRoutes(
   pathname: string,
   projectRoot: string,
   host: OperatorAgentHost,
+  authorChat: AgentAuthorChat,
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -76,7 +75,7 @@ export async function handleAgentAuthorRoutes(
         return true;
       }
       if (method === "DELETE") {
-        forgetAgentAuthorSession(sessionId);
+        authorChat.forgetSession(sessionId);
         if (!deleteAuthorSession(sessionId)) {
           json(res, 404, { code: "agent.session_not_found" });
           return true;
@@ -118,12 +117,12 @@ export async function handleAgentAuthorRoutes(
         json(res, 400, { code: "agent.invalid" });
         return true;
       }
-      json(res, 200, { draft: undoAgentAuthorTurn(sessionId) });
+      json(res, 200, { draft: authorChat.undoTurn(sessionId) });
       return true;
     }
     const message = typeof body.message === "string" ? body.message : "";
     const model = parseWorkshopModel(body.model);
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot,
       message,

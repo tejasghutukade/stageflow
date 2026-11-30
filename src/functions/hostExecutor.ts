@@ -11,15 +11,16 @@ export type HostFunctionCall = {
   sideEffect(invocationId: string, request: FunctionCapabilityRequest): boolean;
 };
 
-const owners = new Map<string, HostFunctionCall>();
-let executor: FunctionExecutor | undefined;
+/** One function executor and the in-flight calls it can answer. A Host owns one; a CLI process owns another. */
+export type HostFunctionRuntime = {
+  readonly executor: FunctionExecutor;
+  bind(invocationId: string, call: HostFunctionCall): void;
+  unbind(invocationId: string): void;
+};
 
-export function isHostFunctionExecutor(candidate: FunctionExecutor): boolean {
-  return executor !== undefined && candidate === executor;
-}
-
-function hostExecutorOptions(forkFn?: typeof childProcess.fork): ConstructorParameters<typeof FunctionExecutor>[0] {
-  return {
+export function createHostFunctionRuntime(forkFn?: typeof childProcess.fork): HostFunctionRuntime {
+  const owners = new Map<string, HostFunctionCall>();
+  const executor = new FunctionExecutor({
     ...(forkFn ? { forkFn } : {}),
     onCapability: (invocationId, request, signal) => {
       const owner = owners.get(invocationId);
@@ -35,28 +36,25 @@ function hostExecutorOptions(forkFn?: typeof childProcess.fork): ConstructorPara
       return owner.answer(invocationId, request, signal);
     },
     sideEffect: (invocationId, request) => owners.get(invocationId)?.sideEffect(invocationId, request) ?? false,
+  });
+  return {
+    executor,
+    bind(invocationId, call) {
+      owners.set(invocationId, call);
+    },
+    unbind(invocationId) {
+      owners.delete(invocationId);
+    },
   };
 }
 
-export function hostFunctionExecutor(): FunctionExecutor {
-  if (!executor) executor = new FunctionExecutor(hostExecutorOptions());
-  return executor;
+const runtimesByConnection = new WeakMap<object, HostFunctionRuntime>();
+
+/** Makes `runtime` the executor every invoker built on `connection` shares, so the Host has one concurrency cap. */
+export function bindHostFunctionRuntime(connection: object, runtime: HostFunctionRuntime): void {
+  runtimesByConnection.set(connection, runtime);
 }
 
-export function setHostFunctionForkForTests(forkFn: typeof childProcess.fork | undefined): void {
-  executor = forkFn ? new FunctionExecutor(hostExecutorOptions(forkFn)) : undefined;
-  if (forkFn === undefined) owners.clear();
-}
-
-export function bindHostFunctionCall(invocationId: string, call: HostFunctionCall): void {
-  owners.set(invocationId, call);
-}
-
-export function unbindHostFunctionCall(invocationId: string): void {
-  owners.delete(invocationId);
-}
-
-export function setHostFunctionExecutorForTests(next: FunctionExecutor | undefined): void {
-  executor = next;
-  if (next === undefined) owners.clear();
+export function hostFunctionRuntimeFor(connection: object): HostFunctionRuntime | undefined {
+  return runtimesByConnection.get(connection);
 }

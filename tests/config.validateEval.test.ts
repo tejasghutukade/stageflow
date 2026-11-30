@@ -14,11 +14,7 @@ import {
 } from "../src/config/validateCatalog.js";
 import { validateEval, type DatasetReport } from "../src/config/validateEval.js";
 import { runValidateCommand } from "../src/cli/validateCommand.js";
-import {
-  ModelCatalog,
-  resetModelCatalogsForTests,
-  setModelCatalogForTests,
-} from "../src/models/catalog.js";
+import { ModelCatalog } from "../src/models/catalog.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
@@ -445,32 +441,25 @@ describe("loadEvalCatalog and duplicate ids", () => {
   });
 
   it("checks judges against the Host model catalog when it lists models", async () => {
-    setModelCatalogForTests(
-      root,
-      new ModelCatalog({
-        cwd: root,
-        cursor: () => ({ connected: false, modelIds: [] }),
-        createRuntime: async () => ({
-          getProviders: () => [{ id: "anthropic" }],
-          getProviderAuthStatus: () => ({ configured: true }),
-          listCredentials: async () => [],
-          getModels: () => [{ id: "claude-sonnet-4-5", provider: "anthropic" }],
-          refresh: async () => undefined,
-        }),
+    const catalog = new ModelCatalog({
+      cwd: root,
+      cursor: () => ({ connected: false, modelIds: [] }),
+      createRuntime: async () => ({
+        getProviders: () => [{ id: "anthropic" }],
+        getProviderAuthStatus: () => ({ configured: true }),
+        listCredentials: async () => [],
+        getModels: () => [{ id: "claude-sonnet-4-5", provider: "anthropic" }],
+        refresh: async () => undefined,
       }),
-    );
-    try {
-      const evalPath = path.join(root, "evals", "valid.eval.yaml");
-      const manifest = await loadStageflowManifestOutcome(root);
-      if (!manifest.ok) throw new Error("manifest");
-      expect((await loadEvalCatalog(manifest.value))[0]?.findings).toEqual([]);
-      const text = (await import("node:fs")).readFileSync(evalPath, "utf8");
-      await writeFile(evalPath, text.replace("judge: anthropic/claude-sonnet-4-5", "judge: nowhere/x"));
-      const findings = (await loadEvalCatalog(manifest.value))[0]?.findings ?? [];
-      expect(codes(findings)).toEqual(["eval.judge_unknown_model"]);
-    } finally {
-      resetModelCatalogsForTests();
-    }
+    });
+    const evalPath = path.join(root, "evals", "valid.eval.yaml");
+    const manifest = await loadStageflowManifestOutcome(root);
+    if (!manifest.ok) throw new Error("manifest");
+    expect((await loadEvalCatalog(manifest.value, { catalog }))[0]?.findings).toEqual([]);
+    const text = (await import("node:fs")).readFileSync(evalPath, "utf8");
+    await writeFile(evalPath, text.replace("judge: anthropic/claude-sonnet-4-5", "judge: nowhere/x"));
+    const findings = (await loadEvalCatalog(manifest.value, { catalog }))[0]?.findings ?? [];
+    expect(codes(findings)).toEqual(["eval.judge_unknown_model"]);
   });
 
   it("uses datasetReportFor when provided", async () => {

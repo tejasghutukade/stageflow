@@ -102,7 +102,12 @@ type WorkerTransport = {
 };
 
 export function publishSessionArtifact(
-  deps: { db: Database.Database; roots: readonly CatalogRoot[] },
+  deps: {
+    db: Database.Database;
+    roots: readonly CatalogRoot[];
+    catalog?: import("./bindings.js").BindingCatalog;
+    programs?: import("./program.js").ProgramValidationGate;
+  },
   context: SessionPublishContext,
   body: SessionPublishBody,
 ): Promise<SessionPublishSuccess> {
@@ -128,6 +133,8 @@ export function publishSessionArtifact(
     },
     ...(hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
     roots: deps.roots,
+    ...(deps.catalog ? { catalog: deps.catalog } : {}),
+    ...(deps.programs ? { programs: deps.programs } : {}),
   }).then((result) => ({
     key: result.key,
     version: result.version,

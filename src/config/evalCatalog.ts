@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { LoadedManifest } from "../types/stageflowManifest.js";
 import { isInsideProjectRoot } from "./catalogRelativePath.js";
-import { getModelCatalog } from "../models/catalog.js";
+import type { ModelCatalog } from "../models/catalog.js";
 import { loadDatasetFile } from "./loadDataset.js";
 import { loadEvalOutcome, resolveEvalPaths, type LoadedEval } from "./loadEval.js";
 import type { LoadOutcome } from "./loadOutcome.js";
@@ -71,6 +71,8 @@ export type EvalCatalogEntry = {
 
 export type LoadEvalCatalogOptions = {
   isKnownModel?: (id: string) => Promise<boolean>;
+  /** Host-owned catalog used when `isKnownModel` is not supplied. */
+  catalog?: Pick<ModelCatalog, "snapshot">;
   datasetReportFor?: (loaded: LoadedEval) => Promise<DatasetReport | undefined>;
 };
 
@@ -80,16 +82,19 @@ export async function loadEvalCatalog(
 ): Promise<EvalCatalogEntry[]> {
   const refs = await listEvalFiles(manifest);
   const { projectRoot } = manifest;
+  const catalog = options.catalog;
   const isKnownModel =
     options.isKnownModel ??
-    (async (id: string): Promise<boolean> => {
-      try {
-        const { models } = await getModelCatalog(projectRoot).snapshot();
-        return models.length === 0 || models.includes(id);
-      } catch {
-        return true;
-      }
-    });
+    (catalog
+      ? async (id: string): Promise<boolean> => {
+          try {
+            const { models } = await catalog.snapshot();
+            return models.length === 0 || models.includes(id);
+          } catch {
+            return true;
+          }
+        }
+      : async (): Promise<boolean> => true);
 
   const datasetReportFor =
     options.datasetReportFor ??

@@ -15,7 +15,9 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { isSiteBlockedReport } from "../browser/siteBlocked.js";
 import type { StageBrowserConfig } from "../types/stage.js";
-import { recordProfileSession, stageSites } from "../browser/profileMeta.js";
+import { profileMetaFor, recordProfileSession, stageSites } from "../browser/profileMeta.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import { readStageHandoff } from "../browser/stageHandoff.js";
 import {
   teardownRunBrowsers,
@@ -127,6 +129,8 @@ type SchedulerPreparedPipeline = {
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
 };
 
 export type { SchedulerPreparedPipeline };
@@ -787,6 +791,7 @@ export async function runPipelineDag(
     projectRoot,
   } = prepared;
   const factoryCwd = projectRoot ?? cwd ?? process.cwd();
+  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport());
   const fallbackDag = buildPipelineDagSnapshotFromLoaded(loaded);
   let {
     states,
@@ -1081,7 +1086,7 @@ export async function runPipelineDag(
   ): Promise<boolean> => {
     const profile = stage.browser?.profile;
     if (profile === undefined || envelope?.status !== "failure" || !isSiteBlockedReport(envelope.summary)) return false;
-    const support = prepared.browser ?? defaultStageBrowserSupport();
+    const support = browserOf();
     const outcome = await support.host
       .noteSiteBlocked?.({
         scope: runOwnerScope(support, { runId: run.runId }),
@@ -1099,7 +1104,7 @@ export async function runPipelineDag(
   ): Promise<void> => {
     const name = stage.browser?.profile;
     if (name === undefined || !isHumanLoginStage(dag, stage.id, stage.browser)) return;
-    const support = prepared.browser ?? defaultStageBrowserSupport();
+    const support = browserOf();
     const handle = await support.profiles
       .open({ scope: runOwnerScope(support, { runId: run.runId }), name })
       .catch(() => undefined);
@@ -1113,7 +1118,7 @@ export async function runPipelineDag(
       where: handoff?.ownBrowser === true ? "own_chrome" : "host_browser",
       ...(stage.browser?.check !== undefined ? { check: stage.browser.check } : {}),
       ...(stage.browser?.login_url !== undefined ? { login_url: stage.browser.login_url } : {}),
-    });
+    }, profileMetaFor(browserOf()));
   };
 
   /** The browser host moved a blocked stage's profile to the operator's own browser: run the stage once more there. */
@@ -1502,9 +1507,9 @@ export async function runPipelineDag(
       let acquired: Awaited<ReturnType<typeof acquireStageProfile>>;
       try {
         acquired = await acquireStageProfile(
-          prepared.browser ?? defaultStageBrowserSupport(),
+          browserOf(),
           {
-            scope: runOwnerScope(prepared.browser ?? defaultStageBrowserSupport(), { runId: run.runId }),
+            scope: runOwnerScope(browserOf(), { runId: run.runId }),
             profile,
             owner: { runId: run.runId, stageId },
             isRunLive: createRunLiveness(store),
@@ -1580,11 +1585,11 @@ export async function runPipelineDag(
     let browserEnv: Record<string, string> | undefined;
     try {
       browserEnv = await resolveStageBrowserEnv(
-        prepared.browser ?? defaultStageBrowserSupport(),
+        browserOf(),
         {
           runId: run.runId,
           stageId,
-          scope: runOwnerScope(prepared.browser ?? defaultStageBrowserSupport(), { runId: run.runId }),
+          scope: runOwnerScope(browserOf(), { runId: run.runId }),
           runDir: run.workspaceDir,
           browser: stage.browser,
           attempt,
@@ -1720,6 +1725,8 @@ export async function runPipelineDag(
       ...(options.functionRouteInvoker !== undefined
         ? { functionRouteInvoker: options.functionRouteInvoker }
         : {}),
+      ...(prepared.artifacts ? { artifacts: prepared.artifacts } : {}),
+      ...(prepared.channelHost ? { channelHost: prepared.channelHost } : {}),
     });
     cleanupAttemptCredentials();
 
@@ -1765,7 +1772,7 @@ export async function runPipelineDag(
         const state = states.get(stageId);
         if (runUsesBrowser && (state === "succeeded" || state === "failed")) {
           await teardownStageBrowser(
-            prepared.browser ?? defaultStageBrowserSupport(),
+            browserOf(),
             {
               runId: run.runId,
               runDir: run.workspaceDir,
@@ -1906,7 +1913,7 @@ export async function runPipelineDag(
     !options.schedulingHalt?.hostShutdown
   ) {
     await teardownRunBrowsers(
-      prepared.browser ?? defaultStageBrowserSupport(),
+      browserOf(),
       {
         runId: run.runId,
         runDir: run.workspaceDir,

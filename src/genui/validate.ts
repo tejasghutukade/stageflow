@@ -1,4 +1,5 @@
 import { ArtifactPublishError, type ArtifactIssue } from "../artifacts/limits.js";
+import { createProgramValidation, type ProgramValidationGate } from "../artifacts/program.js";
 import { genUiKind, type GenUiContent, type GenUiKind, type GenUiMode } from "./kinds.js";
 
 export type GenUiValidateInput = {
@@ -57,21 +58,31 @@ export function checkGenUiContent(input: {
   program: string | (() => string);
   projectRoot: string;
   mode: GenUiMode;
+  programs?: ProgramValidationGate;
 }): Promise<ArtifactIssue[]> {
   return entryOf(input.kind).check({
     content: input.content,
     text: reader(input.program),
     projectRoot: input.projectRoot,
     mode: input.mode,
+    ...(input.programs ? { programs: input.programs } : {}),
   });
 }
 
 /** The one validator for generative UI content: what a card and a published artifact of a kind must satisfy. */
 export async function validateGenUi(
-  input: GenUiValidateInput & { projectRoot: string },
+  input: GenUiValidateInput & { projectRoot: string; programs?: ProgramValidationGate },
 ): Promise<{ content: GenUiContent; warnings: ArtifactIssue[] }> {
   const program = reader(input.program);
   const content = parseGenUiManifest({ ...input, program });
-  const warnings = await checkGenUiContent({ kind: input.kind, content, program, projectRoot: input.projectRoot, mode: input.mode });
+  const programs = input.programs ?? createProgramValidation();
+  const warnings = await checkGenUiContent({
+    kind: input.kind,
+    content,
+    program,
+    projectRoot: input.projectRoot,
+    mode: input.mode,
+    programs,
+  });
   return { content, warnings };
 }

@@ -9,13 +9,14 @@ import {
 import { effectiveFunctionPolicy } from "./toolPolicy.js";
 import { canonicalJson } from "../evals/canonical.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { createRunStoreWithConnection } from "../runstore/createStore.js";
 import {
   createFunctionInvoker,
-  hostFunctionInvoker,
   type FunctionCallInput,
   type FunctionInvoker,
   type FunctionRunView,
 } from "./invoke.js";
+import { stageFunctionCallsUseHost, callFunctionOnHost } from "./workerIpc.js";
 import { FunctionService } from "./service.js";
 import { FunctionStore } from "./store.js";
 import type { StageFunctionCallPlace } from "./stageCall.js";
@@ -98,6 +99,7 @@ export async function resolveFunctionTools(input: {
 }): Promise<{ ok: true; tools: ResolvedFunctionTool[] } | { ok: false; reason: string }> {
   const tools: ResolvedFunctionTool[] = [];
   const names = new Set<string>();
+  const invoker = input.invoker ?? invokerFor(input.db);
   for (const attachment of input.attachments) {
     const file = await readFunctionFile(input.projectRoot, attachment.id);
     if (file.missing || !file.parsed.ok || file.parsed.value.id !== attachment.id) {
@@ -125,7 +127,7 @@ export async function resolveFunctionTools(input: {
           grants,
           args,
           db: input.db,
-          invoker: input.invoker,
+          invoker,
           definition,
           execution: { ...(input.execution?.(callId) ?? {}), toolCall: callId },
           place: input.place,
@@ -212,9 +214,14 @@ async function loadDefinition(projectRoot: string, functionId: string): Promise<
   return file.parsed.value;
 }
 
-function invokerFor(db: Database.Database | undefined): FunctionInvoker {
-  if (db) return createFunctionInvoker({ db, stageflowHome: globalStageflowHome() });
-  return hostFunctionInvoker();
+function invokerFor(db: Database.Database | undefined): FunctionToolInvoker {
+  if (stageFunctionCallsUseHost()) {
+    return { call(_projectRoot, input) { return callFunctionOnHost(input); } };
+  }
+  const home = globalStageflowHome();
+  if (db) return createFunctionInvoker({ db, stageflowHome: home });
+  const { connection } = createRunStoreWithConnection({ rootDir: home });
+  return createFunctionInvoker({ db: connection, stageflowHome: home });
 }
 
 async function pinnedToolRevision(input: {

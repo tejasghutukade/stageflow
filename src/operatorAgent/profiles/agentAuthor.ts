@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
@@ -60,11 +61,8 @@ const agentDraftPatchFields = {
 const agentDraftPatchObject = Type.Object(agentDraftPatchFields, closed);
 const AGENT_DRAFT_PATCH_KEYS = new Set(Object.keys(agentDraftPatchFields));
 
-let proposalSeq = 0;
-
 function nextProposalId(): string {
-  proposalSeq += 1;
-  return `agent-author-${proposalSeq}`;
+  return `agent-author-${randomUUID()}`;
 }
 
 function projectRootOf(ctx: OperatorAgentToolContext): string | undefined {

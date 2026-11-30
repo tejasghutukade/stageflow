@@ -1,8 +1,8 @@
 import { statfs } from "node:fs";
 import { promisify } from "node:util";
-import { agentAuthorTurnsInFlight } from "../agents/authorChat.js";
+import type { AgentAuthorChat } from "../agents/authorChat.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
-import { guideTurnsInFlight } from "../guide/chat.js";
+import type { GuideChat } from "../guide/chat.js";
 import { projectWaitingGates } from "../runread/waitingGates.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
@@ -32,6 +32,8 @@ export type LivePreflightHost = {
   manager: RunManager;
   evalRunManager?: EvalRunManager;
   agentHost?: () => AgentHostContext | undefined;
+  agentAuthorChat?: AgentAuthorChat;
+  guideChat?: GuideChat;
   probe: () => InstallDescriptor;
   updateInProgress?: () => boolean;
   now?: () => Date;
@@ -55,7 +57,8 @@ export function createLivePreflightSignals(host: LivePreflightHost): UpdatePrefl
     activeStages: () => host.manager.getActiveStageProcessList(),
     evalRunsBusy: () => host.evalRunManager?.isBusy() ?? false,
     agentTurnsInFlight: () => host.agentHost?.()?.chat.activeTurnCount() ?? 0,
-    authorTurnsInFlight: () => agentAuthorTurnsInFlight() + guideTurnsInFlight(),
+    authorTurnsInFlight: () =>
+      (host.agentAuthorChat?.turnsInFlight() ?? 0) + (host.guideChat?.turnsInFlight() ?? 0),
     updateInProgress: () => host.updateInProgress?.() ?? false,
     hitlGatesWaitingCount: async () => {
       const gates = await projectWaitingGates(host.store);

@@ -25,8 +25,6 @@ import {
 } from "../telemetry/client.js";
 import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
-import { installStartersWhenConnected } from "../project/starters.js";
-import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
 import { handleProjectMcpRoutes } from "./projectMcpRoutes.js";
 import type { ChannelService } from "../channels/service.js";
 import type { EvalRunManager } from "../evals/manager.js";
@@ -202,10 +200,10 @@ import {
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import type { TaskFile } from "../types/task.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
-import { emailHostFor, releaseEmailHost } from "../email/host.js";
 import { handleEmailRoutes } from "./emailRoutes.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { PublicWebChat } from "../agents/webChat/publicChat.js";
+import type { ModelCatalog } from "../models/catalog.js";
 import { buildModelsResponse } from "../models/response.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import {
@@ -282,8 +280,9 @@ import {
   runWithRequestAuth,
 } from "./requestAuthContext.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
-import { agentAuthorTurnsInFlight } from "../agents/authorChat.js";
-import { guideTurnsInFlight } from "../guide/chat.js";
+import type { AgentAuthorChat } from "../agents/authorChat.js";
+import type { GuideChat } from "../guide/chat.js";
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 
 const auditLog = rootLogger.child({ component: "audit" });
 
@@ -343,6 +342,8 @@ export type UiServerOptions = {
   consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
   /** Delivery target for product telemetry. Tests pass a fake. */
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
+  /** Test seam: inject a fake model catalog into Host bootstrap. */
+  modelCatalog?: ModelCatalog;
 };
 
 function textPlain(res: ServerResponse, status: number, body: string): void {
@@ -493,6 +494,9 @@ export type OperatorRouteDeps = {
    * Defaults to a registry owned by this route surface.
    */
   workshopChatRegistry?: WorkshopChatSessionRegistry;
+  agentAuthorChat: AgentAuthorChat;
+  guideChat: GuideChat;
+  workshopPin: WorkshopPinCoordinator;
   /** Injectable agent chat backend (tests). Defaults to Pi conversation host. */
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
@@ -508,6 +512,12 @@ export type OperatorRouteDeps = {
   evalRunManager?: EvalRunManager;
   /** Wired by the eval manager; until then the internal eval callback answers 404. */
   evalServices?: EvalServices;
+  /** Host artifact services; the Guide shares their program-validation gate. */
+  artifacts?: import("../artifacts/bindingQuery.js").ArtifactHostServices;
+  /** Host card limiter; the Guide shares it with agents. */
+  cardRate?: import("../genui/budget.js").CardRateLimiter;
+  /** Host workspace provision memory; a Guide write records its result here. */
+  workspaceCatalogState?: import("../project/workspaceCatalog.js").WorkspaceCatalogState;
   /** Host connections. Guide and MCP use the same service the console does. */
   channels?: ChannelService;
   /** Shared secret source from Host bootstrap. */
@@ -519,6 +529,8 @@ export type OperatorRouteDeps = {
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
   sandboxAdvertised?: { origins: string[]; cardsReachable: boolean };
   updateService?: import("../update/updateService.js").UpdateService;
+  /** Host-owned model catalog. */
+  modelCatalog: ModelCatalog;
 };
 
 /**
@@ -556,6 +568,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           cwd,
           agentDir,
           connection: agentConnection,
+          modelCatalog: deps.modelCatalog,
           ...(agentConversationBackend ? { backend: agentConversationBackend } : {}),
         })
       : undefined);
@@ -574,18 +587,23 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       source: "schedule",
     });
   });
+  const workshopPin = deps.workshopPin;
   const operatorHost =
     workshopOperatorHost ??
     resolveAgentPort({
       cwd,
       projectRoot: cwd,
+      ...(workshopPin ? { workshopPin } : {}),
       guideHtmlCardsAvailable: () => deps.sandboxAdvertised?.cardsReachable === true,
       guideDeps: {
         manager,
         store,
         cwd,
         agentDir,
-        projectRoot: guideWriteRoot(rootDir),
+        projectRoot: guideWriteRoot(rootDir, deps.workspaceCatalogState),
+        ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
+        ...(deps.cardRate ? { cardRate: deps.cardRate } : {}),
+        modelCatalog: deps.modelCatalog,
         ...(providerAuthContext ? { providerAuthContext } : {}),
         ...(deps.evalRunManager ? { evalRunManager: deps.evalRunManager } : {}),
         ...(deps.channels ? { channels: deps.channels } : {}),
@@ -603,12 +621,18 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
     });
   if (deps.operatorHostSlot) deps.operatorHostSlot.current = operatorHost;
   const workshopChatRegistry =
-    deps.workshopChatRegistry ?? new WorkshopChatSessionRegistry(operatorHost);
+    deps.workshopChatRegistry ??
+    new WorkshopChatSessionRegistry(operatorHost, workshopPin);
+  const agentAuthorChat = deps.agentAuthorChat;
+  const guideChat = deps.guideChat;
   deps.updateService?.setWorkshopTurnsInFlight(() => workshopChatRegistry.turnsInFlightCount());
   const hostActivity = async (): Promise<HostActivity> => ({
     evals: deps.evalRunManager?.isBusy() ? 1 : 0,
     agent_turns: agentHost?.chat.activeTurnCount() ?? 0,
-    author_turns: workshopChatRegistry.turnsInFlightCount() + agentAuthorTurnsInFlight() + guideTurnsInFlight(),
+    author_turns:
+      workshopChatRegistry.turnsInFlightCount() +
+      agentAuthorChat.turnsInFlight() +
+      guideChat.turnsInFlight(),
     // An unreadable schedule reads as due now, so a platform keeps the Host awake rather than miss it.
     next_agent_schedule_at: (await agentScheduleSource?.nextFireAt().catch(() => new Date().toISOString())) ?? null,
   });
@@ -683,10 +707,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           pathname === "/api/agent-author/sessions" ||
           pathname.startsWith("/api/agent-author/sessions/")
         ) {
-          if (await handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, res, json)) return true;
+          if (await handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, agentAuthorChat, res, json)) return true;
         }
         if (pathname === "/api/guide" || pathname.startsWith("/api/guide/")) {
-          if (await handleGuideRoutes(req, method, pathname, operatorHost, res, json)) return true;
+          if (await handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json)) return true;
         }
         if (handleInternalAgentRoutes(method, pathname, operatorHost, res, json)) return true;
         if (PublicWebChat.owns(pathname)) {
@@ -784,7 +808,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           if (await handleMemoryRoutes(req, method, pathname, boot.memories, res, json)) return true;
         }
         if (pathname === "/api/artifacts" || pathname.startsWith("/api/artifacts/")) {
-          if (await handleArtifactRoutes(req, method, pathname, url, store, res, json)) return true;
+          if (await handleArtifactRoutes(req, method, pathname, url, store, res, json, boot.artifacts)) return true;
         }
         if (pathname.startsWith("/api/a2a/")) {
           if (!boot.a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
@@ -1761,7 +1785,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "GET" && pathname === "/api/catalog/roots") {
-          const roots = await listCatalogRootsForApi({ store, bootCwd: cwd });
+          const roots = await listCatalogRootsForApi({ store, bootCwd: cwd, workspace: boot.workspaceCatalogState });
           json(res, 200, { roots });
           return true;
         }
@@ -3215,6 +3239,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             const result = await undoWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
+              host: operatorHost,
               ...(typeof body.mutationId === "string"
                 ? { mutationId: body.mutationId }
                 : {}),
@@ -3268,6 +3293,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             const result = await acceptWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
+              host: operatorHost,
               ...(typeof body.mutationId === "string"
                 ? { mutationId: body.mutationId }
                 : {}),
@@ -3352,7 +3378,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             });
             return true;
           }
-          const settingsDefault = await readWorkshopOpenModel(cwd);
+          const settingsDefault = await readWorkshopOpenModel(boot.modelCatalog);
           const accept = String(req.headers.accept ?? "");
           const wantsStream =
             body.stream === true ||
@@ -3385,6 +3411,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
           }
           const chatTurnBase = {
+            host: operatorHost,
             sessionId: body.sessionId,
             draft: draftParsed,
             message: body.message,
@@ -3430,6 +3457,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                   ? body.model
                   : undefined,
               settingsDefault: settingsDefault ?? null,
+              catalog: boot.modelCatalog,
             });
             const writeFrame = async (frame: unknown): Promise<void> => {
               if (req.aborted || res.writableEnded || res.destroyed) return;
@@ -3629,6 +3657,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const { response, used } = await buildModelsResponse({
             store,
             cwd,
+            catalog: boot.modelCatalog,
             projectRootFilter: filter,
             refresh: method === "POST",
           });
@@ -3653,12 +3682,16 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             readJsonBody,
             json,
             providerAuthContext,
+            oauthSessions: boot.oauthSessions,
             onProviderConnected: () => {
-              const workspace = lastWorkspaceProvisionResult();
+              const workspace = boot.workspaceCatalogState.last();
               if (!workspace?.ok) return;
-              void installStartersWhenConnected({ cwd, workspacePath: workspace.path, refresh: true }).catch(
-                () => undefined,
-              );
+              void boot.starters.whenConnected({
+                cwd,
+                workspacePath: workspace.path,
+                catalog: boot.modelCatalog,
+                refresh: true,
+              }).catch(() => undefined);
             },
           })
         ) {
@@ -3689,6 +3722,8 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             agents: () => agentHost?.service,
             loadPrices: defaultLoadJudgePrices,
             triage: { judgeBackend: () => agentHost?.backend },
+            isKnownModel: (id) => boot.modelCatalog.isKnown(id),
+            modelCatalog: boot.modelCatalog,
           })
         ) {
           return true;
@@ -3898,7 +3933,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const health = manager.getHealth();
           const credential = getCredentialSourceSettings(cwd);
           const factory = readFactorySettings(cwd);
-          const defaultModel = await readWorkshopOpenModel(cwd);
+          const defaultModel = await readWorkshopOpenModel(boot.modelCatalog);
           json(res, 200, {
             maxConcurrent: health.maxConcurrent,
             ...credential,
@@ -3978,7 +4013,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             ...health,
             ...credential,
             ...(workshopModel !== undefined ? { workshopModel } : {}),
-            defaultModel: await readWorkshopOpenModel(cwd),
+            defaultModel: await readWorkshopOpenModel(boot.modelCatalog),
           });
           return true;
         }
@@ -4025,7 +4060,7 @@ async function launchUiServer(
   host: string,
   port: number,
   uiDistDir: string,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
   const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
@@ -4054,6 +4089,9 @@ async function launchUiServer(
           ...(boot.agentHost ? { agentHost: boot.agentHost } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
+          artifacts: boot.artifacts,
+          cardRate: boot.cardRate,
+          workspaceCatalogState: boot.workspaceCatalogState,
           ...(boot.operatorHostSlot ? { operatorHostSlot: boot.operatorHostSlot } : {}),
           ...(boot.evalRunManager ? { evalRunManager: boot.evalRunManager } : {}),
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
@@ -4068,6 +4106,10 @@ async function launchUiServer(
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          modelCatalog: boot.modelCatalog,
+          agentAuthorChat: boot.agentAuthorChat,
+          guideChat: boot.guideChat,
+          workshopPin: boot.workshopPin,
         });
   const envelope = await createHttpHost({
     boot,
@@ -4124,12 +4166,12 @@ async function launchUiServer(
     if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
     if ("dispose" in routes) void routes.dispose();
   });
-  return { ...envelope, shutdown };
+  return { ...envelope, shutdown, consoleLogin: boot.consoleLogin };
 }
 
 export async function startUiServer(
   options: UiServerOptions,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
   const uiDistDir = options.uiDistDir ?? defaultUiDistDir();

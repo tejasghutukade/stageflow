@@ -75,7 +75,15 @@ function presentDescription(policy: SurfacePolicy): string {
 async function presentProgram(surface: Surface, input: { title?: string; program: string; manifest: unknown }, slot: number): Promise<PresentArtifactResult> {
   const allowedKinds = inlineKinds(surface.policy);
   if (surface.policy.cardsInConversation) {
-    return presentCard({ projectRoot: surface.projectRoot, surfaceKey: surface.key, ...input, presentedInMessage: slot, allowedKinds });
+    return presentCard({
+      projectRoot: surface.projectRoot,
+      surfaceKey: surface.key,
+      ...input,
+      presentedInMessage: slot,
+      allowedKinds,
+      ...(surface.programs ? { programs: surface.programs } : {}),
+      ...(surface.cardRate ? { cardRate: surface.cardRate } : {}),
+    });
   }
   const store = await surface.artifacts?.();
   if (!store) return { ok: false, code: "ui.unavailable", message: "present_ui is not available" };
@@ -88,6 +96,9 @@ async function presentProgram(surface: Surface, input: { title?: string; program
     hidden: surface.hiddenArtifacts?.(store.db) ?? false,
     presentedInMessage: slot,
     allowedKinds,
+    ...(surface.sessionArtifacts ? { sessionArtifacts: surface.sessionArtifacts } : {}),
+    ...(surface.programs ? { programs: surface.programs } : {}),
+    ...(surface.catalog ? { catalog: surface.catalog } : {}),
   });
 }
 

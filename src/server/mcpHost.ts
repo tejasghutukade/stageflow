@@ -119,6 +119,9 @@ async function launchMcpServer(
           ...(boot.agentHost ? { agentHost: boot.agentHost } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
+          artifacts: boot.artifacts,
+          cardRate: boot.cardRate,
+          workspaceCatalogState: boot.workspaceCatalogState,
           ...(boot.evalRunManager ? { evalRunManager: boot.evalRunManager } : {}),
           ...(boot.evalServices ? { evalServices: boot.evalServices } : {}),
           ...(boot.channels ? { channels: boot.channels } : {}),
@@ -126,6 +129,10 @@ async function launchMcpServer(
           ...(boot.secrets ? { secrets: boot.secrets } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          modelCatalog: boot.modelCatalog,
+          agentAuthorChat: boot.agentAuthorChat,
+          guideChat: boot.guideChat,
+          workshopPin: boot.workshopPin,
         });
   const envelope = await createHttpHost({
     boot,

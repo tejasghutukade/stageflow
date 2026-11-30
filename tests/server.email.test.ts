@@ -9,7 +9,6 @@ import { EmailAccounts } from "../src/email/accounts.js";
 import { InMemoryEmailAdapter } from "../src/email/adapter.js";
 import { EmailError } from "../src/email/port.js";
 import { handleEmailRoutes } from "../src/server/emailRoutes.js";
-import { emailHostFor } from "../src/email/host.js";
 import { mailServer } from "./fixtures/mailServers.js";
 
 describe("host email account management", () => {
@@ -23,7 +22,7 @@ describe("host email account management", () => {
     try {
       expect(fixture.sockets.size).toBe(1);
       fixture.mailbox.messages.push({ uid: 1, source: Buffer.from("Subject: New mail\r\n\r\nPRIVATE BODY"), flags: new Set(), receivedAt: new Date() }); fixture.signal();
-      await expect.poll(() => emailHostFor(root).mailbox.events.list().length).toBe(1);
+      await expect.poll(async () => (await (await fetch(`${host.url}/api/email/events`)).text()).includes("New mail")).toBe(true);
       const watchers = await (await fetch(`${host.url}/api/email/watchers`)).json();
       expect(watchers.watchers[0]).toMatchObject({ folder: "INBOX", state: "watching" });
       const events = await (await fetch(`${host.url}/api/email/events`)).text();

@@ -1,10 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  abortGuideTurn,
   GuideError,
   guideAgentInfo,
-  isGuideThreadRunning,
-  streamGuideTurn,
+  type GuideChat,
 } from "../guide/chat.js";
 import {
   createGuideThread,
@@ -49,6 +47,7 @@ export async function handleGuideRoutes(
   method: string,
   pathname: string,
   host: OperatorAgentHost,
+  guideChat: GuideChat,
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -67,7 +66,7 @@ export async function handleGuideRoutes(
     json(res, 200, {
       threads: listGuideThreads().map((thread) => ({
         ...thread,
-        status: isGuideThreadRunning(thread.id) ? "running" : "open",
+        status: guideChat.isThreadRunning(thread.id) ? "running" : "open",
       })),
     });
     return true;
@@ -84,7 +83,7 @@ export async function handleGuideRoutes(
       json(res, 404, { code: "guide.not_found", message: "" });
       return true;
     }
-    json(res, 200, { ok: true, stopped: abortGuideTurn(threadId) });
+    json(res, 200, { ok: true, stopped: guideChat.abortTurn(threadId) });
     return true;
   }
   if (threadMatch && method === "GET") {
@@ -96,7 +95,7 @@ export async function handleGuideRoutes(
     }
     json(res, 200, {
       thread: threadSummary(record),
-      status: isGuideThreadRunning(record.id) ? "running" : "open",
+      status: guideChat.isThreadRunning(record.id) ? "running" : "open",
       messages: record.messages,
       model: record.model ?? null,
     });
@@ -147,7 +146,7 @@ export async function handleGuideRoutes(
     const text = typeof body.text === "string" ? body.text : "";
     let started = false;
     try {
-      for await (const frame of streamGuideTurn({
+      for await (const frame of guideChat.streamTurn({
         host,
         threadId,
         text,

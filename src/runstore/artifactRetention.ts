@@ -10,7 +10,7 @@ import {
   repairDirtyArtifactSearch,
   unindexArtifactSearch,
 } from "../artifacts/search.js";
-import { recoverRefreshingArtifacts } from "../artifacts/refresh.js";
+import { recoverRefreshingArtifacts, type ArtifactRefresh } from "../artifacts/refresh.js";
 import { retentionWindowsFromEnv } from "./retention.js";
 import { attemptArtifactsDir } from "./workspaceLayout.js";
 
@@ -312,9 +312,11 @@ export async function repairMissingIndexed(
   now: string,
   limit: number = INDEXED_ARTIFACT_REPAIR_BATCH,
   afterKey = "",
+  refresh?: ArtifactRefresh,
 ): Promise<string> {
   try {
-    recoverRefreshingArtifacts(db, "sweep");
+    if (refresh) refresh.recoverRefreshingArtifacts(db, "sweep");
+    else recoverRefreshingArtifacts(db, "sweep");
   } catch (error) {
     logArtifactIndexFailure("artifact refresh recovery", error);
   }

@@ -104,6 +104,7 @@ Feature code reaches the database, child processes and the filesystem only throu
 - When your change removes the last such import from a file, remove that file from the allowlist. The test fails until you do.
 - A new interface method ships with its conformance test in the same PR.
 - Do not write to `process.env` in Host code. Pass the value as an argument or in a child process's `env`. `tests/architecture.processEnv.test.ts` allows only Host-wide constants, stage worker flags and values a library reads only from the environment.
+- Do not keep per-user data in module-level variables. Create the state in an object the Host owns and pass it in. `tests/architecture.moduleState.test.ts` lists the module-level state that is allowed and why.
 
 ### Reusable JavaScript functions
 

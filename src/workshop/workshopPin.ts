@@ -51,39 +51,185 @@ export type WorkshopPinRegistry = {
     | undefined;
 };
 
-const sessionWriteTails = new Map<string, Promise<void>>();
-const liveBySession = new Map<
-  string,
-  { storeRoot: string; registry: WorkshopPinRegistry }
->();
+export class WorkshopPinCoordinator {
+  private readonly sessionWriteTails = new Map<string, Promise<void>>();
+  private readonly liveBySession = new Map<
+    string,
+    { storeRoot: string; registry: WorkshopPinRegistry }
+  >();
 
-export function enqueueSessionWrite<T>(sessionId: string, fn: () => T): Promise<T> {
-  const prev = sessionWriteTails.get(sessionId) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  sessionWriteTails.set(
-    sessionId,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return run;
+  enqueueSessionWrite<T>(sessionId: string, fn: () => T): Promise<T> {
+    const prev = this.sessionWriteTails.get(sessionId) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    this.sessionWriteTails.set(
+      sessionId,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
+  }
+
+  registerLiveWorkshopSession(
+    sessionId: string,
+    live: { storeRoot: string; registry: WorkshopPinRegistry },
+  ): void {
+    this.liveBySession.set(sessionId, live);
+  }
+
+  unregisterLiveWorkshopSession(sessionId: string): void {
+    this.liveBySession.delete(sessionId);
+  }
+
+  resolveLiveWorkshopBinding(context: unknown): {
+    sessionId: string;
+    registry: WorkshopPinRegistry;
+    storeRoot: string;
+  } | null {
+    if (!isWorkshopDraftContext(context) || !context.chatSessionId) return null;
+    const live = this.liveBySession.get(context.chatSessionId);
+    if (!live) return null;
+    return {
+      sessionId: context.chatSessionId,
+      registry: live.registry,
+      storeRoot: live.storeRoot,
+    };
+  }
+
+  rejectUnlinkedWorkshopDraftTool(
+    context: unknown,
+    toolName: string,
+  ): OperatorAgentToolResult | null {
+    if (!WORKSHOP_DRAFT_TOOL_NAMES.has(toolName)) return null;
+    if (!isWorkshopDraftContext(context) || !context.chatSessionId) return null;
+    if (context.buildId) return null;
+    return {
+      ok: false,
+      content: null,
+      error: WORKSHOP_UNLINKED_DRAFT_TOOL_ERROR,
+    };
+  }
+
+  resolvePinnedSaveDestination(
+    context: unknown,
+    writeProjectRoot?: string | null,
+  ): { directory: string; pipelineFilename: string } | null {
+    if (
+      !isWorkshopDraftContext(context) ||
+      !context.buildId ||
+      !context.chatSessionId
+    ) {
+      return null;
+    }
+    const live = this.liveBySession.get(context.chatSessionId);
+    if (!live) return null;
+    const build = readWorkshopBuild(live.storeRoot, context.buildId);
+    if (!build?.projectRoot || !build.relativePath) return null;
+    if (writeProjectRoot?.trim()) {
+      const tieRoot = path.resolve(build.projectRoot);
+      const writeRoot = path.resolve(writeProjectRoot.trim());
+      if (tieRoot !== writeRoot) return null;
+    }
+    return destinationFromRelativePath(build.relativePath);
+  }
+
+  recordPinnedWorkshopSave(
+    context: unknown,
+    saved: {
+      directory: string;
+      pipelineFilename?: string;
+      projectRoot: string;
+      draft: DraftPackage;
+      relativePath?: string;
+    },
+  ): void {
+    if (
+      !isWorkshopDraftContext(context) ||
+      !context.buildId ||
+      !context.chatSessionId
+    ) {
+      return;
+    }
+    const live = this.liveBySession.get(context.chatSessionId);
+    if (!live) return;
+    const build = readWorkshopBuild(live.storeRoot, context.buildId);
+    if (!build) return;
+    const pipelineFilename =
+      saved.pipelineFilename?.trim() ||
+      `${saved.draft.pipeline.id}.pipeline.yaml`;
+    const relativePath = saved.relativePath?.trim()
+      ? normalizeSavedRelativePath(saved.relativePath)
+      : relativePathFromDestination(saved.directory, pipelineFilename);
+    const updated = updateWorkshopBuild(live.storeRoot, build.id, {
+      draft: saved.draft,
+      projectRoot: path.resolve(saved.projectRoot),
+      relativePath,
+    });
+    const session = live.registry.get(context.chatSessionId);
+    if (session) {
+      session.setContext(
+        bindPinnedBuildContext(session.getContext(), updated, context.chatSessionId),
+      );
+    }
+    emitPointerChange(live.registry, context.chatSessionId, updated);
+  }
+
+  pinWorkshopBuildOnCreate(input: {
+    sessionId: string;
+    draft: DraftPackage;
+    registry: WorkshopPinRegistry;
+    storeRoot: string;
+  }): WorkshopBuildRecord {
+    this.registerLiveWorkshopSession(input.sessionId, {
+      storeRoot: input.storeRoot,
+      registry: input.registry,
+    });
+    const existingId = input.registry.getPinnedBuildId(input.sessionId);
+    if (existingId) {
+      const existing = readWorkshopBuild(input.storeRoot, existingId);
+      if (existing) return existing;
+    }
+    const build = createWorkshopBuild(input.storeRoot, { draft: input.draft });
+    movePinOntoBuild(this, input.registry, input.sessionId, build, input.storeRoot);
+    return build;
+  }
+
+  focusWorkshopBuildPointer(input: {
+    sessionId: string;
+    buildId: string;
+    registry: WorkshopPinRegistry;
+    storeRoot: string;
+  }): { pinMoved: boolean; activeBuildId: string } {
+    const build = getWorkshopBuild(input.storeRoot, input.buildId);
+    this.registerLiveWorkshopSession(input.sessionId, {
+      storeRoot: input.storeRoot,
+      registry: input.registry,
+    });
+    const turnLive = input.registry.getLiveTurn(input.sessionId);
+    if (turnLive) {
+      movePinOntoBuild(
+        this,
+        input.registry,
+        input.sessionId,
+        build,
+        input.storeRoot,
+      );
+      return { pinMoved: true, activeBuildId: build.id };
+    }
+    this.enqueueSessionWrite(input.sessionId, () => {
+      updateWorkshopSessionActiveBuildId(
+        input.storeRoot,
+        input.sessionId,
+        build.id,
+      );
+    });
+    return { pinMoved: false, activeBuildId: build.id };
+  }
 }
 
-export function registerLiveWorkshopSession(
-  sessionId: string,
-  live: { storeRoot: string; registry: WorkshopPinRegistry },
-): void {
-  liveBySession.set(sessionId, live);
-}
-
-export function unregisterLiveWorkshopSession(sessionId: string): void {
-  liveBySession.delete(sessionId);
-}
-
-export function resetWorkshopPinStateForTests(): void {
-  sessionWriteTails.clear();
-  liveBySession.clear();
+export function createWorkshopPinCoordinator(): WorkshopPinCoordinator {
+  return new WorkshopPinCoordinator();
 }
 
 function destinationFromRelativePath(relativePath: string): {
@@ -145,6 +291,7 @@ function emitPointerChange(
 }
 
 function movePinOntoBuild(
+  pin: WorkshopPinCoordinator,
   registry: WorkshopPinRegistry,
   sessionId: string,
   build: WorkshopBuildRecord,
@@ -157,172 +304,14 @@ function movePinOntoBuild(
     );
   }
   registry.setPinnedBuildId(sessionId, build.id);
-  enqueueSessionWrite(sessionId, () => {
+  pin.enqueueSessionWrite(sessionId, () => {
     updateWorkshopSessionActiveBuildId(storeRoot, sessionId, build.id);
   });
   emitPointerChange(registry, sessionId, build);
-}
-
-export function resolveLiveWorkshopBinding(context: unknown): {
-  sessionId: string;
-  registry: WorkshopPinRegistry;
-  storeRoot: string;
-} | null {
-  if (!isWorkshopDraftContext(context) || !context.chatSessionId) return null;
-  const live = liveBySession.get(context.chatSessionId);
-  if (!live) return null;
-  return {
-    sessionId: context.chatSessionId,
-    registry: live.registry,
-    storeRoot: live.storeRoot,
-  };
-}
-
-/**
- * Draft tools call this. Outside a workshop chat turn it does nothing.
- * An unlinked chat turn fails the tool and does not create a build.
- */
-export function rejectUnlinkedWorkshopDraftTool(
-  context: unknown,
-  toolName: string,
-): OperatorAgentToolResult | null {
-  if (!WORKSHOP_DRAFT_TOOL_NAMES.has(toolName)) return null;
-  if (!isWorkshopDraftContext(context) || !context.chatSessionId) return null;
-  if (context.buildId) return null;
-  return {
-    ok: false,
-    content: null,
-    error: WORKSHOP_UNLINKED_DRAFT_TOOL_ERROR,
-  };
-}
-
-/** Tied builds save to the stored path when the write root matches the build tie. */
-export function resolvePinnedSaveDestination(
-  context: unknown,
-  writeProjectRoot?: string | null,
-): { directory: string; pipelineFilename: string } | null {
-  if (
-    !isWorkshopDraftContext(context) ||
-    !context.buildId ||
-    !context.chatSessionId
-  ) {
-    return null;
-  }
-  const live = liveBySession.get(context.chatSessionId);
-  if (!live) return null;
-  const build = readWorkshopBuild(live.storeRoot, context.buildId);
-  if (!build?.projectRoot || !build.relativePath) return null;
-  if (writeProjectRoot?.trim()) {
-    const tieRoot = path.resolve(build.projectRoot);
-    const writeRoot = path.resolve(writeProjectRoot.trim());
-    if (tieRoot !== writeRoot) return null;
-  }
-  return destinationFromRelativePath(build.relativePath);
 }
 
 function normalizeSavedRelativePath(value: string): string {
   let trimmed = value.trim().replace(/\\/g, "/");
   while (trimmed.startsWith("./")) trimmed = trimmed.slice(2);
   return trimmed;
-}
-
-/** A successful catalog save updates the build tie and in-memory pointer. */
-export function recordPinnedWorkshopSave(
-  context: unknown,
-  saved: {
-    directory: string;
-    pipelineFilename?: string;
-    projectRoot: string;
-    draft: DraftPackage;
-    relativePath?: string;
-  },
-): void {
-  if (
-    !isWorkshopDraftContext(context) ||
-    !context.buildId ||
-    !context.chatSessionId
-  ) {
-    return;
-  }
-  const live = liveBySession.get(context.chatSessionId);
-  if (!live) return;
-  const build = readWorkshopBuild(live.storeRoot, context.buildId);
-  if (!build) return;
-  const pipelineFilename =
-    saved.pipelineFilename?.trim() ||
-    `${saved.draft.pipeline.id}.pipeline.yaml`;
-  const relativePath = saved.relativePath?.trim()
-    ? normalizeSavedRelativePath(saved.relativePath)
-    : relativePathFromDestination(saved.directory, pipelineFilename);
-  const updated = updateWorkshopBuild(live.storeRoot, build.id, {
-    draft: saved.draft,
-    projectRoot: path.resolve(saved.projectRoot),
-    relativePath,
-  });
-  const session = live.registry.get(context.chatSessionId);
-  if (session) {
-    session.setContext(
-      bindPinnedBuildContext(session.getContext(), updated, context.chatSessionId),
-    );
-  }
-  emitPointerChange(live.registry, context.chatSessionId, updated);
-}
-
-/**
- * Create an untitled build and move this turn's pin onto it.
- * When a pin already exists, return that build without creating another.
- */
-export function pinWorkshopBuildOnCreate(input: {
-  sessionId: string;
-  draft: DraftPackage;
-  registry: WorkshopPinRegistry;
-  storeRoot: string;
-}): WorkshopBuildRecord {
-  registerLiveWorkshopSession(input.sessionId, {
-    storeRoot: input.storeRoot,
-    registry: input.registry,
-  });
-  const existingId = input.registry.getPinnedBuildId(input.sessionId);
-  if (existingId) {
-    const existing = readWorkshopBuild(input.storeRoot, existingId);
-    if (existing) return existing;
-  }
-  const build = createWorkshopBuild(input.storeRoot, { draft: input.draft });
-  movePinOntoBuild(input.registry, input.sessionId, build, input.storeRoot);
-  return build;
-}
-
-/**
- * Focus a build. Mid-turn, always move the mutation pin onto it so the studio
- * pointer and draft tools stay locked to the same build.
- */
-export function focusWorkshopBuildPointer(input: {
-  sessionId: string;
-  buildId: string;
-  registry: WorkshopPinRegistry;
-  storeRoot: string;
-}): { pinMoved: boolean; activeBuildId: string } {
-  const build = getWorkshopBuild(input.storeRoot, input.buildId);
-  registerLiveWorkshopSession(input.sessionId, {
-    storeRoot: input.storeRoot,
-    registry: input.registry,
-  });
-  const turnLive = input.registry.getLiveTurn(input.sessionId);
-  if (turnLive) {
-    movePinOntoBuild(
-      input.registry,
-      input.sessionId,
-      build,
-      input.storeRoot,
-    );
-    return { pinMoved: true, activeBuildId: build.id };
-  }
-  enqueueSessionWrite(input.sessionId, () => {
-    updateWorkshopSessionActiveBuildId(
-      input.storeRoot,
-      input.sessionId,
-      build.id,
-    );
-  });
-  return { pinMoved: false, activeBuildId: build.id };
 }

@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ZodType } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ChannelError } from "../src/channels/errors.js";
-import { releaseChannelHost } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { connectionsFilePath } from "../src/channels/registry.js";
 import { startChannelService, type ChannelService } from "../src/channels/service.js";
@@ -207,7 +206,6 @@ describe("connection MCP tools against a local channel service", () => {
 
   afterEach(async () => {
     await service?.stop();
-    if (home) await releaseChannelHost(home);
     unregisterChannelProvider("fake");
     restoreEnv();
     if (home) await rm(home, { recursive: true, force: true });
@@ -323,7 +321,6 @@ describe("connection MCP tools against a local channel service", () => {
       "version: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n",
     );
     await service.stop();
-    await releaseChannelHost(home);
     service = startChannelService(home, { intervalMs: 3_600_000 });
     deps.channels = service;
     const listed = await invoke(tools, "get_connection");

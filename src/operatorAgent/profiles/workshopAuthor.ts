@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import { parse as parseYaml } from "yaml";
-import { peekDefaultModel } from "../../models/catalog.js";
+import { LAST_RESORT_MODEL } from "../../models/catalog.js";
 import {
   validateDraftPackage,
   type DraftPackage,
@@ -61,11 +62,8 @@ const REQUIRED_IO = {
   },
 };
 
-let proposalSeq = 0;
-
 function nextProposalId(): string {
-  proposalSeq += 1;
-  return `proposal-${proposalSeq}`;
+  return `proposal-${randomUUID()}`;
 }
 
 function slugifyStageId(text: string): string {
@@ -108,7 +106,7 @@ export function buildStageAddProposal(
           body: {
             id: stageId,
             system_prompt: `Stage for: ${userText.trim() || "workshop draft"}`,
-            model: peekDefaultModel(),
+            model: LAST_RESORT_MODEL,
             ...REQUIRED_IO,
           },
         },

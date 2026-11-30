@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { guidePipelineFile, guideWriteRoot, placeGuideWriteArgs } from "../src/guide/writeRoot.js";
-import { workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
+import { createWorkspaceCatalogState, workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
 
 describe("guideWriteRoot", () => {
   it("keeps a project that already has stageflow.yaml", () => {
@@ -60,5 +60,15 @@ describe("placeGuideWriteArgs", () => {
     expect(
       placeGuideWriteArgs("write_stage", { mode: "create", path: given }, () => true).args.path,
     ).toBe(guidePipelineFile("policy-check"));
+  });
+});
+
+describe("guideWriteRoot with Host state", () => {
+  it("records the provision result on the Host's workspace state", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "sf-guide-root-"));
+    const state = createWorkspaceCatalogState();
+    expect(state.last()).toBeUndefined();
+    guideWriteRoot(root, state);
+    expect(state.last()?.ok).toBe(true);
   });
 });

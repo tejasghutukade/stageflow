@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
+import { createOAuthLoginSessionManager } from "../src/agent/oauthSessionManager.js";
 import { makeMutationLock } from "../src/agent/providerAuth.js";
 import { handleProviderRoutes } from "../src/server/providerRoutes.js";
 
@@ -30,6 +31,7 @@ async function postLogin(failLogin: boolean): Promise<{ status: number; connecte
       status = code;
     },
     providerAuthContext: { createRuntime: async () => fakeRuntime(failLogin) as never, lock: makeMutationLock() },
+    oauthSessions: createOAuthLoginSessionManager(),
     onProviderConnected: () => {
       connected += 1;
     },

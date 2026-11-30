@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { channelHostFor } from "../../channels/host.js";
+import type { ChannelHost } from "../../channels/host.js";
 import type { InboundConnections } from "./inbound.js";
 
 const hashOf = (parts: unknown): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
 /** Inbound lookups and replies over the Host's connections (`connections.yaml`). */
-export function channelInboundConnections(cwd: string): InboundConnections {
+export function channelInboundConnections(hostFor: () => ChannelHost | undefined): InboundConnections {
   return {
     find(connectionId) {
       try {
-        const host = channelHostFor(cwd);
+        const host = hostFor();
+        if (!host) return undefined;
         const connection = host.registry.resolve(connectionId);
         return { provider: connection.provider, secret: connection.secrets.inboundSecret };
       } catch {
@@ -17,7 +18,8 @@ export function channelInboundConnections(cwd: string): InboundConnections {
       }
     },
     async reply(connectionId, to, text, operationKey) {
-      const host = channelHostFor(cwd);
+      const host = hostFor();
+      if (!host) return;
       const provider = host.registry.providerFor(connectionId);
       const connection = host.registry.resolve(connectionId);
       const message = { text };
@@ -29,7 +31,8 @@ export function channelInboundConnections(cwd: string): InboundConnections {
     },
     async contact(connectionId) {
       try {
-        const host = channelHostFor(cwd);
+        const host = hostFor();
+        if (!host) return undefined;
         const provider = host.registry.providerFor(connectionId);
         if (!provider.contact) return undefined;
         return await provider.contact(host.registry.resolve(connectionId, false));
@@ -39,7 +42,8 @@ export function channelInboundConnections(cwd: string): InboundConnections {
     },
     resolve(connectionId) {
       try {
-        const host = channelHostFor(cwd);
+        const host = hostFor();
+        if (!host) return undefined;
         const connection = host.registry.resolve(connectionId);
         return { id: connection.id, provider: connection.provider, config: connection.config, secrets: connection.secrets, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined };
       } catch {

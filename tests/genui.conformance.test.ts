@@ -1,15 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createAgentPublishArtifactTool } from "../src/agents/artifactTools.js";
-import { resetCardLimiterForTests } from "../src/genui/budget.js";
 import { createPiAgentRuntime, type OpenSessionInput, type PiRuntimeOptions } from "../src/agents/runtime/piRuntime.js";
 import type { TurnHooks } from "../src/agents/runtime/types.js";
 import { ARTIFACT_TITLE_MAX_CHARS } from "../src/artifacts/limits.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { publishSessionArtifact } from "../src/artifacts/sessionPublish.js";
-import { resetSessionArtifactLimiterForTests, SESSION_ARTIFACT_RATE_LIMIT, SESSION_ARTIFACTS_PER_MESSAGE } from "../src/artifacts/sessionScope.js";
+import { SESSION_ARTIFACT_RATE_LIMIT, SESSION_ARTIFACTS_PER_MESSAGE } from "../src/artifacts/sessionScope.js";
 import { CARD_PROGRAM_MAX_BYTES, UI_PART_KIND_ARTIFACT_REF, UI_PART_KIND_CARD, UI_PART_SCHEMA_VERSION } from "../src/artifacts/uiPart.js";
 import type { AgentDefinition } from "../src/config/loadAgent.js";
 import { agentSessionCards } from "../src/agents/sessionCards.js";
@@ -58,11 +57,6 @@ afterAll(async () => {
   if (previousHome === undefined) delete process.env.STAGEFLOW_HOME;
   else process.env.STAGEFLOW_HOME = previousHome;
   await fx?.cleanup();
-});
-
-beforeEach(() => {
-  resetCardLimiterForTests();
-  resetSessionArtifactLimiterForTests();
 });
 
 function roots(): CatalogRoot[] {

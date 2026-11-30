@@ -1,3 +1,4 @@
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 import {
   createOperatorAgentHost,
   invokeProfileTool,
@@ -147,6 +148,7 @@ export type WorkshopOperatorHostOptions = WorkshopAuthorProfileOptions & {
    * — keep as the test / default path (R13).
    */
   model?: OperatorAgentModel;
+  workshopPin?: WorkshopPinCoordinator;
 };
 
 export function createWorkshopOperatorHost(
@@ -165,6 +167,7 @@ export function createWorkshopOperatorHost(
       createAgentAuthorProfile(),
       createStageflowGuideProfile(),
     ],
+    { ...(options.workshopPin ? { workshopPin: options.workshopPin } : {}) },
   );
   return host;
 }

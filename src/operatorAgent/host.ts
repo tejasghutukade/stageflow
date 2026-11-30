@@ -17,7 +17,7 @@ import type {
   OperatorAgentToolResult,
   WorkshopToolActivityUpdate,
 } from "./types.js";
-import { rejectUnlinkedWorkshopDraftTool } from "../workshop/workshopPin.js";
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 
 export type OperatorAgentModelTurn = {
   events: OperatorAgentSessionEvent[];
@@ -62,8 +62,13 @@ function createSession(
   profile: OperatorAgentProfile,
   initialContext: unknown,
   model: OperatorAgentModel,
-  evalGate?: OperatorAgentToolContext["evalGate"],
+  options?: {
+    evalGate?: OperatorAgentToolContext["evalGate"];
+    workshopPin?: WorkshopPinCoordinator;
+  },
 ): OperatorAgentSession {
+  const evalGate = options?.evalGate;
+  const workshopPin = options?.workshopPin;
   let context = initialContext;
   let closed = false;
   const mutations = new Map<string, OperatorAgentProposal>();
@@ -87,6 +92,7 @@ function createSession(
       lastEmitted = applied;
     },
     ...(evalGate ? { evalGate } : {}),
+    ...(workshopPin ? { workshopPin } : {}),
   };
 
   function resolveMutation(
@@ -215,7 +221,9 @@ function createSession(
 export function createOperatorAgentHost(
   model: OperatorAgentModel,
   seedProfiles: OperatorAgentProfile[] = [],
+  options?: { workshopPin?: WorkshopPinCoordinator },
 ): OperatorAgentHost {
+  const workshopPin = options?.workshopPin;
   const profiles = new Map<string, OperatorAgentProfile>();
   for (const profile of seedProfiles) {
     profiles.set(profile.id, profile);
@@ -236,7 +244,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model);
+      return createSession(profile, context, model, { workshopPin });
     },
     openEvalSession({ profileId, context, gate }) {
       if (!gate) {
@@ -246,7 +254,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model, gate);
+      return createSession(profile, context, model, { evalGate: gate, workshopPin });
     },
   };
 }
@@ -264,7 +272,7 @@ export async function invokeProfileTool(
   if (!profileMayUse(profile.id, name)) {
     return { ok: false, content: null, error: `${profile.id} is not granted ${name}` };
   }
-  const blocked = rejectUnlinkedWorkshopDraftTool(ctx.getContext(), name);
+  const blocked = ctx.workshopPin?.rejectUnlinkedWorkshopDraftTool(ctx.getContext(), name);
   if (blocked) return blocked;
   const refused = ctx.evalGate?.decide(name, args);
   if (refused) return refused;

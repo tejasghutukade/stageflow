@@ -25,6 +25,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { json } from "../src/server/createHttpHost.js";
 import { decodeBase64, handleArtifactRoutes } from "../src/server/artifactRoutes.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { STATIC_HTML_CONTENT_SECURITY_POLICY } from "../src/artifacts/content.js";
 import Database from "better-sqlite3";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
@@ -127,7 +128,7 @@ async function call(
 ): Promise<{ status: number; body: any; raw: string | Buffer; headers: Record<string, string | number> }> {
   const url = new URL(route, "http://127.0.0.1");
   const captured = captureResponse();
-  const handled = await handleArtifactRoutes(request(body), method, url.pathname, url, store, captured.res, json);
+  const handled = await handleArtifactRoutes(request(body), method, url.pathname, url, store, captured.res, json, createArtifactHostServices());
   expect(handled).toBe(true);
   return captured.read();
 }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChannelError } from "../src/channels/errors.js";
 import {
-  channelHostFor, channelsWorkerEnvironment, releaseChannelHost, stageChannels, validateStageChannelConnections,
+  channelsWorkerEnvironment, createChannelHost, stageChannels, validateStageChannelConnections,
 } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import type { StageConfig } from "../src/types/stage.js";
@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(async () => {
   unregisterChannelProvider("fake");
   delete process.env.CH_TEST_TOKEN;
-  for (const root of roots.splice(0)) { await releaseChannelHost(root); await rm(root, { recursive: true, force: true }); }
+  for (const root of roots.splice(0)) { await rm(root, { recursive: true, force: true }); }
 });
 
 const connections = `version: 1
@@ -49,7 +49,7 @@ async function setup(yaml = connections) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-chhost-"));
   roots.push(root);
   await writeFile(path.join(root, "connections.yaml"), yaml);
-  return { root, host: channelHostFor(root) };
+  return { root, host: createChannelHost(root) };
 }
 const stage = (channels: StageConfig["channels"]): StageConfig => ({ id: "notify", system_prompt: "x", channels });
 const ch = (connection: string, to = "#general", extra: Record<string, unknown> = {}) => ({ connection, to, operations: ["send" as const], ...extra });
@@ -171,8 +171,7 @@ describe("idempotency", () => {
     expect(await code(s.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     provider.failWith = undefined;
     expect(await code(s.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
-    await releaseChannelHost(root);
-    const again = stageChannels(channelHostFor(root), stage([ch("ops")]), "r");
+    const again = stageChannels(createChannelHost(root), stage([ch("ops")]), "r");
     expect(await code(again.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     expect(provider.sent).toHaveLength(0);
   });
@@ -198,29 +197,28 @@ describe("validateStageChannelConnections", () => {
 
 describe("channelsWorkerEnvironment", () => {
   it("removes referenced secrets and their _FILE form and leaves everything else", async () => {
-    const { root } = await setup();
-    const env = channelsWorkerEnvironment({ CH_TEST_TOKEN: "s", CH_TEST_TOKEN_FILE: "/x", KEEP: "1", PATH: "/bin" }, root);
+    const { host } = await setup();
+    const env = channelsWorkerEnvironment({ CH_TEST_TOKEN: "s", CH_TEST_TOKEN_FILE: "/x", KEEP: "1", PATH: "/bin" }, host);
     expect(env).toEqual({ KEEP: "1", PATH: "/bin" });
   });
 
   it("covers credentials and leaves the environment unchanged when the file is unreadable", async () => {
     const { root } = await setup("version: 1\ncredentials:\n  - id: p\n    provider: photon\n    secrets: { projectSecret: env:PHOTON_SECRET }\n");
-    expect(channelsWorkerEnvironment({ PHOTON_SECRET: "s", KEEP: "1" }, root)).toEqual({ KEEP: "1" });
-    await releaseChannelHost(root);
+    expect(channelsWorkerEnvironment({ PHOTON_SECRET: "s", KEEP: "1" }, createChannelHost(root))).toEqual({ KEEP: "1" });
     await writeFile(path.join(root, "connections.yaml"), "version: [");
-    expect(channelsWorkerEnvironment({ PHOTON_SECRET: "s" }, root)).toEqual({ PHOTON_SECRET: "s" });
+    expect(() => createChannelHost(root)).toThrow();
   });
 
   it("strips the names of the file the host loaded, not of a file it re-reads", async () => {
-    const { root } = await setup();
+    const { root, host } = await setup();
     await writeFile(path.join(root, "connections.yaml"), "version: 1\nconnections:\n  - id: other\n    provider: fake\n    config: { inbox: o@b.test }\n    secrets: { token: env:OTHER_TOKEN }\n");
-    expect(channelsWorkerEnvironment({ CH_TEST_TOKEN: "s", OTHER_TOKEN: "o" }, root)).toEqual({ OTHER_TOKEN: "o" });
+    expect(channelsWorkerEnvironment({ CH_TEST_TOKEN: "s", OTHER_TOKEN: "o" }, host)).toEqual({ OTHER_TOKEN: "o" });
   });
 
   it("is a no-op without a connections file", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-chhost-"));
     roots.push(root);
-    expect(channelsWorkerEnvironment({ A: "1" }, root)).toEqual({ A: "1" });
+    expect(channelsWorkerEnvironment({ A: "1" }, createChannelHost(root))).toEqual({ A: "1" });
   });
 });
 

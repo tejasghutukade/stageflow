@@ -5,11 +5,14 @@ import { parseOwnerKey, type ArtifactOwner } from "../artifacts/owners.js";
 import { storedProjectMatches } from "../artifacts/projectIdentity.js";
 import { publishArtifact } from "../artifacts/publish.js";
 import { ArtifactQueryError, readArtifact } from "../artifacts/query.js";
+import type { BindingCatalog } from "../artifacts/bindings.js";
+import type { ProgramValidationGate } from "../artifacts/program.js";
 import {
-  assertSessionArtifactCaps,
+  createSessionArtifactScope,
   newSessionArtifactId,
   SESSION_ARTIFACTS_PER_MESSAGE,
   sessionArtifactExpiresAt,
+  type SessionArtifactScope,
 } from "../artifacts/sessionScope.js";
 import {
   UI_PART_FALLBACK_TEXT_MAX_CHARS,
@@ -22,7 +25,7 @@ import {
 } from "../artifacts/uiPart.js";
 import { readArtifactVersionRow } from "../artifacts/versions.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
-import { takeCardRate } from "./budget.js";
+import type { CardRateLimiter } from "./budget.js";
 import { genUiKind } from "./kinds.js";
 import { assertGenUiSize, validateGenUi } from "./validate.js";
 
@@ -45,6 +48,9 @@ export type PresentArtifactInput = {
   allowedKinds: readonly string[];
   /** Console link for a hash path (`/artifacts/...`), as the Host serves it. */
   consoleUrl: (hashPath: string) => string;
+  sessionArtifacts?: SessionArtifactScope;
+  programs?: ProgramValidationGate;
+  catalog?: BindingCatalog;
 };
 
 export type PresentArtifactResult =
@@ -122,8 +128,9 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
   const owner = input.owner;
   if (!sessionId || !owner) return toolFailure("ui.unavailable", "present_ui is not available");
   const nowMs = input.nowMs ?? Date.now();
+  const sessions = input.sessionArtifacts ?? createSessionArtifactScope();
   try {
-    assertSessionArtifactCaps(input.db, sessionId, input.presentedInMessage ?? 1, nowMs);
+    sessions.assertSessionArtifactCaps(input.db, sessionId, input.presentedInMessage ?? 1, nowMs);
     const title = presentedTitle(input.title, manifest, program);
     const artifactManifest = entry.toArtifactManifest(manifest, program);
     const published = await publishArtifact(input.db, {
@@ -140,6 +147,8 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
       expiresAt: sessionArtifactExpiresAt(nowMs),
       ...(input.hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
       roots: input.roots,
+      ...(input.catalog ? { catalog: input.catalog } : {}),
+      ...(input.programs ? { programs: input.programs } : {}),
     });
     const slash = published.key.lastIndexOf("/");
     const ownerKey = published.key.slice(0, slash);
@@ -171,6 +180,8 @@ export type PresentCardInput = {
   presentedInMessage: number;
   allowedKinds: readonly string[];
   nowMs?: number;
+  programs?: ProgramValidationGate;
+  cardRate?: CardRateLimiter;
 };
 
 /** Checks a card program and returns it as a ui part. Nothing is written: the card lives in the message. */
@@ -193,13 +204,20 @@ export async function presentCard(input: PresentCardInput): Promise<PresentArtif
   if (input.presentedInMessage > SESSION_ARTIFACTS_PER_MESSAGE) {
     return toolFailure("ui.message_cap", `A reply can hold at most ${SESSION_ARTIFACTS_PER_MESSAGE} cards`);
   }
-  const rate = takeCardRate(input.surfaceKey, input.nowMs ?? Date.now());
-  if (!rate.ok) return toolFailure("ui.rate_limited", `Too many cards. Try again in ${rate.retryAfterSec}s`);
+  const rate = input.cardRate?.take(input.surfaceKey, input.nowMs ?? Date.now());
+  if (rate && !rate.ok) return toolFailure("ui.rate_limited", `Too many cards. Try again in ${rate.retryAfterSec}s`);
   const title = presentedTitle(input.title, manifest, program);
   let library: UiPartCard["library"];
   let libraries: UiPartCard["libraries"];
   try {
-    const { content } = await validateGenUi({ kind, manifest, program, mode: "card", projectRoot: input.projectRoot });
+    const { content } = await validateGenUi({
+      kind,
+      manifest,
+      program,
+      mode: "card",
+      projectRoot: input.projectRoot,
+      ...(input.programs ? { programs: input.programs } : {}),
+    });
     if (content.live) library = { name: content.live.library.name, version: content.live.library.version };
     libraries = content.html?.libraries?.map((entry) => ({ name: entry.name, version: entry.version }));
   } catch (error) {

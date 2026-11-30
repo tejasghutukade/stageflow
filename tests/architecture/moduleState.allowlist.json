@@ -1,0 +1,184 @@
+{
+  "src/agent/piIsolatedMcp.ts": {
+    "cachedCreateMcpAdapter": "module-import"
+  },
+  "src/agent/providerSupport.ts": {
+    "registry": "static-registry"
+  },
+  "src/artifacts/indexDeclared.ts": {
+    "hashMaxBytes": "test-only"
+  },
+  "src/artifacts/library/htmlLibraryFiles.ts": {
+    "libraryCache": "static-registry",
+    "libraryCacheBytes": "static-registry",
+    "libraryDiskReads": "test-only"
+  },
+  "src/artifacts/library/index.ts": {
+    "promptCache": "static-registry",
+    "schemaCache": "static-registry"
+  },
+  "src/artifacts/projectScope.ts": {
+    "extraRootsForTests": "test-only"
+  },
+  "src/artifacts/publish.ts": {
+    "failAfterVersionInsert": "test-only",
+    "keyOperationTrace": "test-only",
+    "publishChains": "path-lock"
+  },
+  "src/artifacts/search.ts": {
+    "afterUnindex": "test-only",
+    "beforeRepairWrite": "test-only",
+    "failQuery": "test-only",
+    "failWrites": "test-only",
+    "ftsDdl": "test-only",
+    "loggedFtsFallback": "host-constant",
+    "loggedFtsRecreate": "host-constant",
+    "loggedIndexFailure": "host-constant",
+    "repairCursor": "host-constant",
+    "repairEpoch": "host-constant"
+  },
+  "src/artifacts/store.ts": {
+    "failAfterRename": "test-only",
+    "failNextPromote": "test-only",
+    "failNextWrite": "test-only"
+  },
+  "src/artifacts/storeInventory.ts": {
+    "artifactKeyHashCalls": "test-only"
+  },
+  "src/artifacts/versions.ts": {
+    "pruneFailure": "test-only"
+  },
+  "src/browser/anchor.ts": {
+    "inflight": "run-keyed"
+  },
+  "src/browser/browserTeardown.ts": {
+    "anchorTeardowns": "run-keyed",
+    "stageTeardowns": "run-keyed"
+  },
+  "src/channels/providers.ts": {
+    "providers": "static-registry"
+  },
+  "src/channels/stageChannels.ts": {
+    "channelLimit": "test-only"
+  },
+  "src/cli.ts": {
+    "openBrowserImpl": "test-only"
+  },
+  "src/cli/hostClient.ts": {
+    "unauthorizedHintShown": "host-constant"
+  },
+  "src/config/atomicWrite.ts": {
+    "packageDirChains": "path-lock"
+  },
+  "src/config/hostLoginMcp.ts": {
+    "byAttempt": "run-keyed"
+  },
+  "src/config/loadStage.ts": {
+    "afterCompletionByStage": "run-keyed"
+  },
+  "src/config/mcpOAuth.ts": {
+    "cachedBundle": "module-import",
+    "grantTails": "path-lock"
+  },
+  "src/diagnostics/checks.ts": {
+    "homeIds": "host-constant",
+    "readyzCache": "host-constant"
+  },
+  "src/evals/engine/index.ts": {
+    "factories": "static-registry"
+  },
+  "src/functions/hostExecutor.ts": {
+    "runtimesByConnection": "path-lock"
+  },
+  "src/git/cache.ts": {
+    "mutexTails": "path-lock",
+    "remoteUrlOverride": "test-only"
+  },
+  "src/identity/assurance.ts": {
+    "requiredOverrides": "test-only"
+  },
+  "src/logging/namedSecrets.ts": {
+    "registry": "host-constant"
+  },
+  "src/mcp/defineTool.ts": {
+    "slimmedSchemas": "static-registry"
+  },
+  "src/net/proxy.ts": {
+    "installed": "host-constant"
+  },
+  "src/project/findManifestRoot.ts": {
+    "cache": "path-lock"
+  },
+  "src/project/findProjectRoot.ts": {
+    "cache": "path-lock"
+  },
+  "src/project/globalHome.ts": {
+    "memoizedCredentialRoot": "host-constant",
+    "memoizedHome": "host-constant"
+  },
+  "src/runstore/diskUsage.ts": {
+    "freeSpaceReaderOverride": "test-only",
+    "walkCallCount": "test-only"
+  },
+  "src/runstore/restore.ts": {
+    "artifactSwapFault": "test-only"
+  },
+  "src/runstore/sqlite/SqliteRunStore.ts": {
+    "ensuredStageDirs": "path-lock"
+  },
+  "src/runstore/sqlite/migrations/027-artifact-search.ts": {
+    "createFtsForTests": "test-only"
+  },
+  "src/runtime/containerLimits.ts": {
+    "cached": "host-constant"
+  },
+  "src/runtime/hostWorkGate.ts": {
+    "block": "host-constant"
+  },
+  "src/runtime/settingsFile.ts": {
+    "piHomeNoticeLogged": "host-constant"
+  },
+  "src/runtime/stageCacheEnv.ts": {
+    "cacheEnsured": "host-constant"
+  },
+  "src/runtime/stageFunctionChecks.ts": {
+    "invokers": "path-lock"
+  },
+  "src/runtime/stageMcpHost.ts": {
+    "upstream": "test-only"
+  },
+  "src/server/artifactRoutes.ts": {
+    "refreshInvokeForTests": "test-only"
+  },
+  "src/server/hostLock.ts": {
+    "exitHookInstalled": "host-constant",
+    "held": "host-constant"
+  },
+  "src/telemetry/emitter.ts": {
+    "installed": "host-constant"
+  },
+  "src/telemetry/envSnapshot.ts": {
+    "captured": "host-constant"
+  },
+  "src/telemetry/featureUsage.ts": {
+    "reported": "host-constant"
+  },
+  "src/toolkit/index.ts": {
+    "catalogCache": "static-registry"
+  },
+  "src/toolkit/modes.ts": {
+    "testResolvers": "test-only"
+  },
+  "src/tools/publishArtifact.ts": {
+    "beforePublishFileOpen": "test-only",
+    "publishPathBytesRead": "test-only"
+  },
+  "src/update/detachedUpdater.mjs": {
+    "finishing": "host-constant",
+    "hostChild": "host-constant",
+    "hostExit": "host-constant",
+    "hostGeneration": "host-constant",
+    "journal": "host-constant",
+    "npmChild": "host-constant"
+  }
+}

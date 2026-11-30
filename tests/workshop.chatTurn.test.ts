@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDraftPackage, type DraftPackage } from "../src/config/draftPackage.js";
 import {
   createWorkshopOperatorHost,
+  type WorkshopOperatorHostOptions,
   emptyDraftPackage,
   invokeProfileTool,
   proposeStageFromUserMessage,
@@ -13,18 +14,15 @@ import {
 import {
   chunkAssistantText,
   iterateWorkshopChatStreamFrames,
-  resetWorkshopChatSessionsForTests,
   runWorkshopChatTurn,
   stopWorkshopChatTurn,
   undoWorkshopSessionMutation,
   WorkshopChatSessionRegistry,
   WorkshopSessionStoreError,
 } from "../src/workshop/chatTurn.js";
-import {
-  focusWorkshopBuildPointer,
-  pinWorkshopBuildOnCreate,
-} from "../src/workshop/workshopPin.js";
-import { peekDefaultModel } from "../src/models/catalog.js";
+import { WorkshopPinCoordinator } from "../src/workshop/workshopPin.js";
+import type { FakeOperatorTurn } from "../src/operatorAgent/fakeHost.js";
+import { LAST_RESORT_MODEL } from "../src/models/catalog.js";
 import {
   createWorkshopBuild,
   getWorkshopBuild,
@@ -40,6 +38,17 @@ import {
   initTempGitRepo,
   withIsolatedHome,
 } from "./helpers/projectContext.js";
+
+function openWorkshopRegistry(
+  scriptOrOptions?: FakeOperatorTurn[] | WorkshopOperatorHostOptions,
+) {
+  const pin = new WorkshopPinCoordinator();
+  const host = Array.isArray(scriptOrOptions)
+    ? createWorkshopOperatorHost({ script: scriptOrOptions, workshopPin: pin })
+    : createWorkshopOperatorHost({ ...(scriptOrOptions ?? {}), workshopPin: pin });
+  const registry = new WorkshopChatSessionRegistry(host, pin);
+  return { host, registry, pin };
+}
 
 const SAVE_MODEL = "anthropic/claude-sonnet-4-5";
 const SAVE_IO = {
@@ -69,17 +78,12 @@ function savableDraft(id: string, prompt = "Clarify"): DraftPackage {
   };
 }
 
-afterEach(() => {
-  resetWorkshopChatSessionsForTests();
-});
-
 describe("runWorkshopChatTurn", () => {
   it("applies the proposed stage immediately, returns an undo card, and honors the session model", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       const created = createWorkshopSession(storeRoot, { id: "sess-1" });
-      const host = createWorkshopOperatorHost([{ type: "propose_stage" }]);
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry([{ type: "propose_stage" }]);
       const draft = emptyDraftPackage("demo");
       const result = await runWorkshopChatTurn({
         sessionId: created.id,
@@ -106,13 +110,12 @@ describe("runWorkshopChatTurn", () => {
 
   it.each([
     { name: "settings default when session model is absent", settingsDefault: "openai/gpt-5", expected: "openai/gpt-5" },
-    { name: "the catalog default when nothing is configured", settingsDefault: undefined, expected: peekDefaultModel() },
+    { name: "the catalog default when nothing is configured", settingsDefault: undefined, expected: LAST_RESORT_MODEL },
   ])("resolves the turn model from $name", async ({ settingsDefault, expected }) => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       createWorkshopSession(storeRoot, { id: "sess-model" });
-      const host = createWorkshopOperatorHost([{ type: "echo" }]);
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry([{ type: "echo" }]);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-model",
         draft: emptyDraftPackage("demo"),
@@ -133,11 +136,10 @@ describe("runWorkshopChatTurn", () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       createWorkshopSession(storeRoot, { id: "sess-multi" });
-      const host = createWorkshopOperatorHost([
+      const { host, registry, pin } = openWorkshopRegistry([
         { type: "propose_stage" },
         { type: "echo" },
       ]);
-      const registry = new WorkshopChatSessionRegistry(host);
 
       const first = await runWorkshopChatTurn({
         sessionId: "sess-multi",
@@ -181,8 +183,7 @@ describe("runWorkshopChatTurn", () => {
   it("rejects unknown sessionId without create-on-missing", async () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
-      const host = createWorkshopOperatorHost([{ type: "echo" }]);
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry([{ type: "echo" }]);
       await expect(
         runWorkshopChatTurn({
           sessionId: "missing",
@@ -201,11 +202,10 @@ describe("runWorkshopChatTurn", () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       createWorkshopSession(storeRoot, { id: "sess-rebind" });
-      const host = createWorkshopOperatorHost([
+      const { host, registry, pin } = openWorkshopRegistry([
         { type: "propose_stage" },
         { type: "echo" },
       ]);
-      const registry = new WorkshopChatSessionRegistry(host);
 
       await runWorkshopChatTurn({
         sessionId: "sess-rebind",
@@ -259,8 +259,7 @@ describe("runWorkshopChatTurn", () => {
           };
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry({ model });
       const liveDraft = emptyDraftPackage("live-host");
       liveDraft.pipeline.stages = [
         { id: "live-stage", name: "Live", prompt: "keep" },
@@ -336,8 +335,7 @@ describe("runWorkshopChatTurn", () => {
             releaseSend();
           },
         };
-        const host = createWorkshopOperatorHost({ model });
-        const registry = new WorkshopChatSessionRegistry(host);
+        const { host, registry, pin } = openWorkshopRegistry({ model });
         const turnPromise = runWorkshopChatTurn({
           sessionId: "sess-abort",
           draft: emptyDraftPackage("demo"),
@@ -394,8 +392,7 @@ describe("runWorkshopChatTurn", () => {
           };
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry({ model });
       const turnPromise = runWorkshopChatTurn({
         sessionId: "sess-focus-inflight",
         draft: emptyDraftPackage("posted"),
@@ -413,7 +410,7 @@ describe("runWorkshopChatTurn", () => {
       );
       expect(hostDuring.pipeline.id).toBe("alpha");
       expect(registry.getPinnedBuildId("sess-focus-inflight")).toBe("build-a");
-      const focus = focusWorkshopBuildPointer({
+      const focus = pin.focusWorkshopBuildPointer({
         sessionId: "sess-focus-inflight",
         buildId: "build-b",
         registry,
@@ -472,8 +469,7 @@ describe("runWorkshopChatTurn", () => {
           release();
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry({ model });
       const turnPromise = runWorkshopChatTurn({
         sessionId: "sess-stop-pin",
         draft: emptyDraftPackage("posted"),
@@ -517,7 +513,7 @@ describe("runWorkshopChatTurn", () => {
           "sess-tied-save",
           "build-tied",
         );
-        const host = createWorkshopOperatorHost({
+        const { host, registry, pin } = openWorkshopRegistry({
           projectRoot: repo.root,
           script: [
             {
@@ -531,7 +527,7 @@ describe("runWorkshopChatTurn", () => {
             },
           ],
         });
-        const registry = new WorkshopChatSessionRegistry(host);
+        void pin;
         const result = await runWorkshopChatTurn({
           sessionId: "sess-tied-save",
           draft: emptyDraftPackage("posted"),
@@ -583,10 +579,9 @@ describe("runWorkshopChatTurn", () => {
         "sess-untitled-save",
         "build-untitled",
       );
-      const host = createWorkshopOperatorHost([
+      const { host, registry, pin } = openWorkshopRegistry([
         { type: "call_tool", name: "save", args: {} },
       ]);
-      const registry = new WorkshopChatSessionRegistry(host);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-untitled-save",
         draft: emptyDraftPackage("posted"),
@@ -618,7 +613,7 @@ describe("runWorkshopChatTurn", () => {
           draft: savableDraft("saved-new"),
         });
         updateWorkshopSessionActiveBuildId(storeRoot, "sess-save-dest", "build-save");
-        const host = createWorkshopOperatorHost({
+        const { host, registry } = openWorkshopRegistry({
           projectRoot: repo.root,
           script: [
             {
@@ -628,7 +623,6 @@ describe("runWorkshopChatTurn", () => {
             },
           ],
         });
-        const registry = new WorkshopChatSessionRegistry(host);
         const result = await runWorkshopChatTurn({
           sessionId: "sess-save-dest",
           draft: emptyDraftPackage("posted"),
@@ -671,10 +665,9 @@ describe("runWorkshopChatTurn", () => {
           "sess-save-root",
           "build-chat-root",
         );
-        const host = createWorkshopOperatorHost([
+        const { host, registry, pin } = openWorkshopRegistry([
           { type: "call_tool", name: "save", args: {} },
         ]);
-        const registry = new WorkshopChatSessionRegistry(host);
         const result = await runWorkshopChatTurn({
           sessionId: "sess-save-root",
           draft: emptyDraftPackage("posted"),
@@ -711,9 +704,11 @@ describe("runWorkshopChatTurn", () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       createWorkshopSession(storeRoot, { id: "sess-create" });
       const pointerFrames: Array<{ buildId: string; draftId: string }> = [];
+      const pin = new WorkshopPinCoordinator();
+      let registry!: WorkshopChatSessionRegistry;
       const model: OperatorAgentModel = {
         async complete({ tools, profile }) {
-          const build = pinWorkshopBuildOnCreate({
+          const build = pin.pinWorkshopBuildOnCreate({
             sessionId: "sess-create",
             draft: emptyDraftPackage("fresh"),
             registry,
@@ -729,8 +724,8 @@ describe("runWorkshopChatTurn", () => {
           };
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const host = createWorkshopOperatorHost({ model, workshopPin: pin });
+      registry = new WorkshopChatSessionRegistry(host, pin);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-create",
         draft: emptyDraftPackage("posted"),
@@ -767,8 +762,7 @@ describe("workshop chat stream frames", () => {
     await withIsolatedHome(async () => {
       const storeRoot = resolveWorkshopSessionStoreRoot();
       createWorkshopSession(storeRoot, { id: "sess-stream" });
-      const host = createWorkshopOperatorHost([{ type: "echo" }]);
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry([{ type: "echo" }]);
       const result = await runWorkshopChatTurn({
         sessionId: "sess-stream",
         draft: emptyDraftPackage("demo"),
@@ -787,7 +781,7 @@ describe("workshop chat stream frames", () => {
       expect(done?.type).toBe("done");
       if (done?.type === "done") {
         expect(done.sessionId).toBe("sess-stream");
-        expect(done.model).toBe(peekDefaultModel());
+        expect(done.model).toBe(LAST_RESORT_MODEL);
         expect(done.draft.pipeline.id).toBe("demo");
       }
     });
@@ -801,7 +795,7 @@ describe("workshop chat stream frames", () => {
       let completeResolved = false;
       const model: OperatorAgentModel = {
         async complete({ onDelta, modelId }) {
-          expect(modelId).toBe(peekDefaultModel());
+          expect(modelId).toBe(LAST_RESORT_MODEL);
           onDelta?.("Hel");
           await new Promise((r) => setTimeout(r, 15));
           expect(completeResolved).toBe(false);
@@ -814,8 +808,7 @@ describe("workshop chat stream frames", () => {
           };
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry({ model });
       const resultPromise = runWorkshopChatTurn({
         sessionId: "sess-mid-delta",
         draft: emptyDraftPackage("demo"),
@@ -848,8 +841,7 @@ describe("workshop chat stream frames", () => {
           return { events: [] };
         },
       };
-      const host = createWorkshopOperatorHost({ model });
-      const registry = new WorkshopChatSessionRegistry(host);
+      const { host, registry, pin } = openWorkshopRegistry({ model });
       const result = await runWorkshopChatTurn({
         sessionId: "sess-tool-only",
         draft: emptyDraftPackage("demo"),

@@ -187,12 +187,11 @@ export class ModelCatalog {
 
   /** Synchronous default for call sites that cannot await: the last resolved default, else the last resort. */
   peekDefault(): string {
-    return this.lastDefault ?? this.configuredDefaultSync() ?? this.pick(this.cached?.snapshot);
+    return this.lastDefault ?? LAST_RESORT_MODEL;
   }
 
   private remember(id: string): string {
     this.lastDefault = id;
-    lastKnownDefault = id;
     return id;
   }
 
@@ -200,11 +199,6 @@ export class ModelCatalog {
     const ctx = await resolveStageflowContext(this.options.cwd);
     const model = globalModelFromManifest(ctx.manifest) ?? readFactorySettings(this.options.cwd).workshopModel;
     const trimmed = model?.trim();
-    return trimmed ? trimmed : undefined;
-  }
-
-  private configuredDefaultSync(): string | undefined {
-    const trimmed = readFactorySettings(this.options.cwd).workshopModel?.trim();
     return trimmed ? trimmed : undefined;
   }
 
@@ -281,35 +275,4 @@ export class ModelCatalog {
       fetchedAt: new Date(this.now()).toISOString(),
     };
   }
-}
-
-const catalogs = new Map<string, ModelCatalog>();
-let lastKnownDefault: string | undefined;
-
-/**
- * The most recently resolved default, for call sites that cannot await. Hosts resolve it at boot,
- * so this is the catalog's answer, not a second source.
- */
-export function peekDefaultModel(): string {
-  return lastKnownDefault ?? LAST_RESORT_MODEL;
-}
-
-/** The Host's catalog for a working directory, shared by every consumer in the process. */
-export function getModelCatalog(cwd: string): ModelCatalog {
-  const key = path.resolve(cwd);
-  let catalog = catalogs.get(key);
-  if (!catalog) {
-    catalog = new ModelCatalog({ cwd: key });
-    catalogs.set(key, catalog);
-  }
-  return catalog;
-}
-
-export function resetModelCatalogsForTests(): void {
-  catalogs.clear();
-  lastKnownDefault = undefined;
-}
-
-export function setModelCatalogForTests(cwd: string, catalog: ModelCatalog): void {
-  catalogs.set(path.resolve(cwd), catalog);
 }

@@ -7,7 +7,7 @@ import { simpleParser } from "mailparser";
 import { EmailAccounts } from "../src/email/accounts.js";
 import { InMemoryEmailAdapter, LocalEmailAdapter } from "../src/email/adapter.js";
 import { EMAIL_SOURCE_LIMIT, messageRef, type MailRecord } from "../src/email/messages.js";
-import { stageEmail, releaseEmailHost, workerStageEmail } from "../src/email/host.js";
+import { stageEmail, createEmailHost, workerStageEmail } from "../src/email/host.js";
 import { createReplyEmailTool } from "../src/tools/replyEmail.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { openStageAttempt } from "../src/runtime/stageAttemptBootstrap.js";
@@ -209,12 +209,13 @@ it("scopes reply-only tools and hashes operation keys without tuple collisions o
 });
 
 it("replies through the actual private child IPC with reply-only permissions and no credentials", async () => {
-  const { root, account, input, smtp } = await setup("local"); cleanups.push(() => releaseEmailHost(root));
+  const { root, account, input, smtp } = await setup("local");
+  const email = createEmailHost(root); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   const stage = { id: "reply", model: "test", system_prompt: "Reply", email: [{ accountId: account.accountId, operations: ["reply" as const] }] };
   try {
     for (const denied of [false, true]) {
-      const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReplyWorker.mjs", import.meta.url)),
+      const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailReplyWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_EXPECT_DENIED: String(denied) } });
       expect(await launcher.launch({ rootDir: root, stageId: "reply", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
     }
@@ -223,7 +224,8 @@ it("replies through the actual private child IPC with reply-only permissions and
 });
 
 it("replies through in-process stage execution with a reply-only grant", async () => {
-  const { root, account, input, smtp } = await setup("local"); cleanups.push(() => releaseEmailHost(root));
+  const { root, account, input, smtp } = await setup("local");
+  const email = createEmailHost(root); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
   await writeFile(path.join(root, "pipelines", "reply.pipeline.yaml"), "id: reply\nstages:\n  - id: reply\n    uses: ../stages/reply.yaml\n    entry: true\n");
@@ -237,7 +239,7 @@ it("replies through in-process stage execution with a reply-only grant", async (
   } }); } };
   try {
     const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
-      task: { id: "reply", goal: "Reply" }, workspaceDir: run.workspaceDir, factoryCwd: root });
+      task: { id: "reply", goal: "Reply" }, workspaceDir: run.workspaceDir, factoryCwd: root, email });
     expect(opened.ok).toBe(true);
     if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }
     expect(smtp.messages).toHaveLength(1);

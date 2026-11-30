@@ -6,7 +6,6 @@ import path from "node:path";
 import { createCompletedOnlyStageHandle } from "../src/agent/port.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
-import { releaseChannelHost } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
@@ -56,7 +55,6 @@ describe("/api/connections", () => {
     unregisterChannelProvider("fake");
     delete process.env.CH_TEST_TOKEN;
     if (close) await close();
-    await releaseChannelHost(root);
     clearFindProjectRootCacheForTests();
     await store.close();
     await cleanupRoot();

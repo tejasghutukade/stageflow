@@ -9,7 +9,7 @@ import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { publishArtifact } from "../src/artifacts/publish.js";
 import {
   MAX_PROGRAM_QUERIES,
-  assertLiveProgramAtPublish,
+  createProgramValidation,
   reconcileProgram,
   validateProgram,
   type ResolvedOutputSchema,
@@ -129,7 +129,7 @@ describe("live program budgets", () => {
     const live = manifest(program, bindings);
     const calls: string[] = [];
     const started = performance.now();
-    await assertLiveProgramAtPublish(registered, live, async (_root, functionId) => {
+    await createProgramValidation().assertLiveProgramAtPublish(registered, live, async (_root, functionId) => {
       calls.push(functionId);
       return { type: "object", properties: { rows: { type: "array" } } };
     });
@@ -176,8 +176,9 @@ describe("live program budgets", () => {
       blocked = Math.max(blocked, now - last - interval);
       last = now;
     }, interval);
+    const programs = createProgramValidation();
     await Promise.all(
-      Array.from({ length: 20 }, () => assertLiveProgramAtPublish(tmpdir(), live, async () => schema)),
+      Array.from({ length: 20 }, () => programs.assertLiveProgramAtPublish(tmpdir(), live, async () => schema)),
     );
     await new Promise((resolve) => setTimeout(resolve, 40));
     clearInterval(timer);
@@ -186,8 +187,9 @@ describe("live program budgets", () => {
 
   it("returns 429 when more than 32 validations are waiting", async () => {
     const live = manifest('root = TextContent("x")', []);
+    const programs = createProgramValidation();
     const results = await Promise.allSettled(
-      Array.from({ length: 35 }, () => assertLiveProgramAtPublish(tmpdir(), live, async () => undefined)),
+      Array.from({ length: 35 }, () => programs.assertLiveProgramAtPublish(tmpdir(), live, async () => undefined)),
     );
     const rejected = results.filter((result) => result.status === "rejected");
     expect(rejected.length).toBeGreaterThan(0);

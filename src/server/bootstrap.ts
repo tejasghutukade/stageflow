@@ -8,7 +8,8 @@ import { A2aStore } from "../a2a/store.js";
 import type { StagePort } from "../agent/port.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
 import type Database from "better-sqlite3";
-import { createFunctionInvoker, registerHostFunctionInvoker } from "../functions/invoke.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
+import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
@@ -20,7 +21,8 @@ import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../
 import { ConsumerIdentityRuntime } from "../identity/runtime.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import {
-  ensureWorkspaceCatalog,
+  createWorkspaceCatalogState,
+  type WorkspaceCatalogState,
   type WorkspaceProvisionResult,
 } from "../project/workspaceCatalog.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
@@ -39,7 +41,9 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { consoleStageBrowserSupport } from "../browser/stageBrowserEnv.js";
 import { createHostProfileCatalog, type ProfileCatalog } from "../browser/profileCatalog.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
-import { recoverRefreshingArtifacts } from "../artifacts/refresh.js";
+import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { SessionArtifactScope } from "../artifacts/sessionScope.js";
+import { createSessionArtifactScope } from "../artifacts/sessionScope.js";
 import { ensureArtifactSearchIndex, repairArtifactSearchOnHostStart, stopArtifactSearchRepair } from "../artifacts/search.js";
 import { RunManager } from "../runtime/runManager.js";
 import { EvalRunManager } from "../evals/manager.js";
@@ -58,7 +62,9 @@ import {
   githubPollIntervalMsFromEnv,
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
-import { emailHostFor, releaseEmailHost } from "../email/host.js";
+import { createOAuthLoginSessionManager, type OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
+import { createEmailHost, type EmailHost } from "../email/host.js";
+import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
@@ -89,8 +95,13 @@ import {
 } from "../runstore/restore.js";
 import { assertTmpdirUsable } from "../runstore/assertTmpdir.js";
 import { logger as rootLogger } from "../logging/logger.js";
-import { getModelCatalog } from "../models/catalog.js";
-import { installStartersWhenConnected } from "../project/starters.js";
+import { ModelCatalog } from "../models/catalog.js";
+import { createAgentAuthorChat, type AgentAuthorChat } from "../agents/authorChat.js";
+import { createGuideChat, type GuideChat } from "../guide/chat.js";
+import { createWorkshopPinCoordinator, type WorkshopPinCoordinator } from "../workshop/workshopPin.js";
+import { createStarterInstalls, type StarterInstalls } from "../project/starters.js";
+import { createConsoleLogin, type ConsoleLogin } from "./consoleLogin.js";
+import { createCardRateLimiter, type CardRateLimiter } from "../genui/budget.js";
 import { createAgentCaseRunner } from "../evals/runner/agentCaseRunner.js";
 import { createEvalCaseRunner } from "../evals/runner/caseRunner.js";
 import { createInternalAgentCaseRunner } from "../evals/runner/internalAgentCaseRunner.js";
@@ -163,6 +174,11 @@ export type StageflowHostOptions = {
   updateDrain?: UpdateDrain;
   updateDrainDeadlineMs?: number;
   stageProcessLauncher?: import("../runtime/stageProcessLauncher.js").StageProcessLauncher;
+  /** Test seam: inject a fake catalog. Production builds one for `cwd`. */
+  modelCatalog?: ModelCatalog;
+  agentAuthorChat?: AgentAuthorChat;
+  guideChat?: GuideChat;
+  workshopPin?: WorkshopPinCoordinator;
 };
 
 export type StageflowHostBootstrap = {
@@ -220,7 +236,7 @@ export type StageflowHostBootstrap = {
   operatorHostSlot?: { current?: OperatorAgentHost };
   /** Listen socket claimed before run-data mutation. The HTTP host adopts it. */
   boundPort?: BoundHostPort;
-  email?: ReturnType<typeof emailHostFor> & { triggers: EmailTriggers; stop: () => Promise<void> };
+  email?: EmailHost & { triggers: EmailTriggers; stop: () => Promise<void> };
   /** Filesystem classification for `$STAGEFLOW_HOME` (Slot 8). */
   storeFilesystem?: StoreFilesystemClassification;
   sandboxOrigin?: string | null;
@@ -238,6 +254,19 @@ export type StageflowHostBootstrap = {
   updateService?: UpdateService;
   /** Resolves the request owner for REST/MCP. */
   ownerResolver: OwnerResolver;
+  /** Console OAuth login sessions for provider routes. */
+  oauthSessions: OAuthLoginSessionManager;
+  /** Connected-provider model list and default for this Host. */
+  modelCatalog: ModelCatalog;
+  agentAuthorChat: AgentAuthorChat;
+  guideChat: GuideChat;
+  workshopPin: WorkshopPinCoordinator;
+  artifacts: ArtifactHostServices;
+  sessionArtifacts: SessionArtifactScope;
+  consoleLogin: ConsoleLogin;
+  workspaceCatalogState: WorkspaceCatalogState;
+  starters: StarterInstalls;
+  cardRate: CardRateLimiter;
 };
 
 
@@ -334,7 +363,19 @@ export async function bootstrapStageflowHost(
   const agentDir = options.agentDir ?? path.join(ctx.globalHome, "agent");
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
-  const emailHost = emailHostFor(rootDir);
+  const oauthSessions = createOAuthLoginSessionManager();
+  const emailHost = createEmailHost(rootDir);
+  const artifacts = createArtifactHostServices();
+  const sessionArtifacts = createSessionArtifactScope();
+  const consoleLogin = createConsoleLogin();
+  const workspaceCatalogState = createWorkspaceCatalogState();
+  const starters = createStarterInstalls();
+  const cardRate = createCardRateLimiter();
+  const stageBrowser = options.browser ?? consoleStageBrowserSupport();
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd });
+  const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
+  const guideChat = options.guideChat ?? createGuideChat();
+  const workshopPin = options.workshopPin ?? createWorkshopPinCoordinator();
   const isGitProject =
     options.rootDir !== undefined
       ? findProjectRoot(rootDir) !== null
@@ -473,6 +514,17 @@ export async function bootstrapStageflowHost(
       telemetry,
       updateService,
       ownerResolver: localOwnerResolver,
+      oauthSessions,
+      modelCatalog,
+      agentAuthorChat,
+      guideChat,
+      workshopPin,
+      artifacts,
+      sessionArtifacts,
+      consoleLogin,
+      workspaceCatalogState,
+      starters,
+      cardRate,
       ...(hostConfig !== undefined ? { hostConfig } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       ...(boundPort !== undefined ? { boundPort } : {}),
@@ -554,7 +606,7 @@ export async function bootstrapStageflowHost(
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
-      recoverRefreshingArtifacts(sqliteConnection);
+      artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection);
       await repairArtifactSearchOnHostStart(sqliteConnection, (runId) => store.getWorkspaceDir(runId));
     } catch (error) {
       bootLog.error(
@@ -564,13 +616,28 @@ export async function bootstrapStageflowHost(
     }
   }
   await ensureProjectRootsFromEnv(env, store);
-  const workspaceCatalog = ensureWorkspaceCatalog(ctx.globalHome);
+  const workspaceCatalog = workspaceCatalogState.ensure(ctx.globalHome);
+  rawStore.setArtifactRefresh?.(artifacts.refresh);
   if (!workspaceCatalog.ok) {
     bootLog.warn(
       "workspace.provision_failed",
       workspaceCatalog.reason ?? "unknown",
     );
   }
+  const channelSecrets = new ChannelSecretStore(secretSource);
+  const launcherSlot: { current?: StageProcessLauncher } = {};
+  const channels = startChannelService(cwd, {
+    secrets: channelSecrets,
+    onReload: () => launcherSlot.current?.reloadChannelHosts(),
+    onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
+  });
+  const functionStore = sqliteConnection !== undefined ? new FunctionStore(sqliteConnection) : undefined;
+  const functionService = functionStore ? new FunctionService({ store: functionStore }) : undefined;
+  const functionRuntime = createHostFunctionRuntime();
+  if (sqliteConnection !== undefined) bindHostFunctionRuntime(sqliteConnection, functionRuntime);
+  const functionInvoker = sqliteConnection !== undefined
+    ? createFunctionInvoker({ db: sqliteConnection, hostRuntime: functionRuntime })
+    : undefined;
   const manager = new RunManager({
     agent: options.agent,
     cwd,
@@ -582,7 +649,14 @@ export async function bootstrapStageflowHost(
           stageProcessLauncher: options.stageProcessLauncher,
           executionMode: "process" as const,
         }
-      : {}),
+      : {
+          stageProcessLauncher: (launcherSlot.current = new StageProcessLauncher({
+            emailHost,
+            artifacts,
+            ...(functionInvoker ? { functionInvoker } : {}),
+            channelHost: () => channels.host(),
+          })),
+        }),
     maxConcurrent:
       options.maxConcurrent ??
       (hostConfig?.maxConcurrentRunsExplicit
@@ -598,7 +672,10 @@ export async function bootstrapStageflowHost(
     ),
     operatorCatalog: { cwd, agentDir },
     a2aStore,
-    browser: options.browser ?? consoleStageBrowserSupport(),
+    browser: stageBrowser,
+    artifacts,
+    emailHost,
+    channelHost: () => channels.host(),
   });
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
@@ -735,7 +812,7 @@ export async function bootstrapStageflowHost(
   await emailSource.start(onTriggerFire);
   const emailTriggers = new EmailTriggers({ cwd: rootDir, accounts: emailHost.accounts, mailbox: emailHost.mailbox, manager, store, queue: options.emailTriggerQueue });
   let stoppingEmail: Promise<void> | undefined;
-  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), releaseEmailHost(rootDir)]).then(() => undefined);
+  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
   void emailTriggers.recover().catch(() => undefined);
   try {
     await emailHost.mailbox.start(event => emailTriggers.accept(event));
@@ -743,15 +820,12 @@ export async function bootstrapStageflowHost(
     await Promise.all([stopAccountEmail(), emailSource.stop(), scheduleSource.stop(), githubPollSource.stop()]);
     throw error;
   }
-  const channelSecrets = new ChannelSecretStore(secretSource);
-  const channels = startChannelService(cwd, { secrets: channelSecrets });
-
   // Resolve the connected-provider list and the default model once at boot so sync callers see the catalog's answer.
-  void getModelCatalog(cwd)
+  void modelCatalog
     .defaultModel()
     .catch((error) => bootLog.warn("models.catalog_warm_failed", String(error)));
   if (workspaceCatalog.ok) {
-    void installStartersWhenConnected({ cwd, workspacePath: workspaceCatalog.path }).catch((error) =>
+    void starters.whenConnected({ cwd, workspacePath: workspaceCatalog.path, catalog: modelCatalog }).catch((error) =>
       bootLog.warn("workspace.starters_failed", String(error)),
     );
   }
@@ -764,10 +838,6 @@ export async function bootstrapStageflowHost(
         allowLoopback: (options.env ?? process.env).STAGEFLOW_IDENTITY_ALLOW_LOOPBACK === "1",
       });
   consumerIdentity?.init();
-  const functionStore = sqliteConnection !== undefined ? new FunctionStore(sqliteConnection) : undefined;
-  const functionService = functionStore ? new FunctionService({ store: functionStore }) : undefined;
-  const functionInvoker = sqliteConnection !== undefined ? createFunctionInvoker({ db: sqliteConnection }) : undefined;
-  if (functionInvoker) registerHostFunctionInvoker(functionInvoker);
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
   const agentHost =
     sqliteConnection !== undefined
@@ -779,6 +849,10 @@ export async function bootstrapStageflowHost(
           agentDir,
           connection: sqliteConnection,
           channels,
+          modelCatalog,
+          artifacts,
+          sessionArtifacts,
+          cardRate,
           ...(options.agentConversationBackend ? { backend: options.agentConversationBackend } : {}),
           listenOnChannels: process.env.STAGEFLOW_AGENT_CHANNEL_LISTENERS !== "0",
           toolkitDeps: {
@@ -793,6 +867,8 @@ export async function bootstrapStageflowHost(
             ...(providerBoot !== undefined ? { providerBoot } : {}),
             ...(functionService ? { functionService } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
+            cardRate,
+            artifacts,
           },
         })
       : undefined;
@@ -810,6 +886,8 @@ export async function bootstrapStageflowHost(
     manager,
     evalRunManager,
     agentHost: () => agentHost,
+    agentAuthorChat,
+    guideChat,
     probe:
       options.updateProbe ?? (() => probeInstallEnvironmentFromProcess({ env })),
     updateInProgress: () => updateService.isUpdateInProgress(),
@@ -837,6 +915,7 @@ export async function bootstrapStageflowHost(
       evalRunManager,
       channels,
       memories: memoryHostFor(),
+      modelCatalog,
       ...(agentHost
         ? {
             agentService: agentHost.service,
@@ -847,6 +926,8 @@ export async function bootstrapStageflowHost(
       ...(functionService ? { functionService } : {}),
       ...(functionInvoker ? { functionInvoker } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
+      artifacts,
+      cardRate,
     },
     { mcpStateless },
   );
@@ -897,7 +978,7 @@ export async function bootstrapStageflowHost(
     secretSource,
     secrets: channelSecrets,
     browserProfiles: createHostProfileCatalog({
-      support: options.browser ?? consoleStageBrowserSupport(),
+      support: stageBrowser,
       isRunLive: createRunLiveness(store),
       pinnedByConfig: new Set(Object.keys(hostConfig?.browserProfileHosts ?? {})),
     }),
@@ -914,6 +995,17 @@ export async function bootstrapStageflowHost(
     telemetry,
     updateService,
     ownerResolver: localOwnerResolver,
+    oauthSessions,
+    modelCatalog,
+    agentAuthorChat,
+    guideChat,
+    workshopPin,
+    artifacts,
+    sessionArtifacts,
+    consoleLogin,
+    workspaceCatalogState,
+    starters,
+    cardRate,
   };
   telemetry.emit("host_started", hostStartedProperties());
   return started;

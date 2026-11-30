@@ -11,7 +11,6 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { writeFactorySettings } from "../src/runtime/settingsFile.js";
 import { readDraftFromContext } from "../src/operatorAgent/index.js";
-import { resetWorkshopChatSessionsForTests } from "../src/workshop/chatTurn.js";
 import {
   createWorkshopBuild,
   getWorkshopBuild,
@@ -77,7 +76,7 @@ describe("POST /api/workshop/chat", () => {
       const fn = cleanups.pop();
       if (fn) await fn();
     }
-    resetWorkshopChatSessionsForTests();
+    
   });
 
   it("runs Operator Agent Host and returns proposal + resolved model", async () => {
@@ -705,7 +704,7 @@ describe("Workshop sessions HTTP API", () => {
       const fn = cleanups.pop();
       if (fn) await fn();
     }
-    resetWorkshopChatSessionsForTests();
+    
   });
 
   it("creates, lists, and gets sessions for History/New", async () => {
@@ -796,7 +795,7 @@ describe("POST /api/workshop/chat attachments and context", () => {
       const fn = cleanups.pop();
       if (fn) await fn();
     }
-    resetWorkshopChatSessionsForTests();
+    
   });
 
   async function withCapturingServer() {

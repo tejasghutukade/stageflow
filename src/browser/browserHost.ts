@@ -109,6 +109,8 @@ export type StageBrowserSupport = {
   runner?: BrowserRunner;
   /** Profile lock; defaults to the local lock-file implementation. */
   locks?: ProfileLock;
+  /** Saved-login bookkeeping for this support. Created on first use when omitted. */
+  profileMeta?: import("./profileMeta.js").ProfileMetaStore;
   /** Poll interval while a stage waits for a busy profile. */
   lockPollMs?: number;
   /** Upper bound for waiting on the daemon to exit after `close`. */

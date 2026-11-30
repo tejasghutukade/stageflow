@@ -9,12 +9,7 @@ import {
   type ProviderAuthContext,
 } from "../agent/providerAuth.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
-import {
-  answerLoginSession,
-  cancelLoginSession,
-  getLoginSession,
-  startOAuthLoginSession,
-} from "../agent/oauthSessionManager.js";
+import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
 
 export type ProviderRoutesCtx = {
@@ -22,6 +17,7 @@ export type ProviderRoutesCtx = {
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   json: (res: ServerResponse, status: number, body: unknown) => void;
   providerAuthContext?: ProviderAuthContext;
+  oauthSessions: OAuthLoginSessionManager;
   /** Called after a provider login succeeds (API key saved, or an OAuth session completed). */
   onProviderConnected?: () => void;
 };
@@ -31,7 +27,7 @@ export async function handleProviderRoutes(
   res: ServerResponse,
   ctx: ProviderRoutesCtx,
 ): Promise<boolean> {
-  const { cwd, readJsonBody, json } = ctx;
+  const { cwd, readJsonBody, json, oauthSessions } = ctx;
   const authCtx = ctx.providerAuthContext ?? defaultContext;
   const method = req.method ?? "GET";
   const rawUrl = req.url ?? "/";
@@ -90,7 +86,7 @@ export async function handleProviderRoutes(
     const authType = record.authType;
     if (authType === "oauth") {
       try {
-        const session = await startOAuthLoginSession(cwd, providerId, authCtx, {
+        const session = await oauthSessions.start(cwd, providerId, authCtx, {
           hosted: isHostedConsole(),
         });
         json(res, 200, { ok: true, session });
@@ -129,7 +125,7 @@ export async function handleProviderRoutes(
     const action = providerLoginSessionMatch[3];
 
     if (method === "GET" && action === undefined) {
-      const session = getLoginSession(sessionId);
+      const session = oauthSessions.get(sessionId);
       if (!session || session.providerId !== providerId) {
         json(res, 404, { error: "Login session not found" });
         return true;
@@ -157,12 +153,12 @@ export async function handleProviderRoutes(
         return true;
       }
       try {
-        const existing = getLoginSession(sessionId);
+        const existing = oauthSessions.get(sessionId);
         if (!existing || existing.providerId !== providerId) {
           json(res, 404, { error: "Login session not found" });
           return true;
         }
-        const session = answerLoginSession(sessionId, value);
+        const session = oauthSessions.answer(sessionId, value);
         json(res, 200, { ok: true, session });
       } catch (err) {
         const mapped = mapProviderAuthError(err);
@@ -178,12 +174,12 @@ export async function handleProviderRoutes(
         // empty body ok
       }
       try {
-        const existing = getLoginSession(sessionId);
+        const existing = oauthSessions.get(sessionId);
         if (!existing || existing.providerId !== providerId) {
           json(res, 404, { error: "Login session not found" });
           return true;
         }
-        const session = cancelLoginSession(sessionId);
+        const session = oauthSessions.cancel(sessionId);
         json(res, 200, { ok: true, session });
       } catch (err) {
         const mapped = mapProviderAuthError(err);

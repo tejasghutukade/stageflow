@@ -5,14 +5,10 @@ import * as childProcess from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FunctionBroker } from "../src/functions/broker.js";
 import { FunctionExecutor } from "../src/functions/executor.js";
-import {
-  hostFunctionExecutor,
-  setHostFunctionExecutorForTests,
-  setHostFunctionForkForTests,
-} from "../src/functions/hostExecutor.js";
+import { createHostFunctionRuntime } from "../src/functions/hostExecutor.js";
 import {
   FUNCTION_KILL_GRACE_MS,
   FUNCTION_MAX_RUNNING,
@@ -65,10 +61,6 @@ function fakeChild(): ChildProcess & { emitSuccess: () => void } {
   return child;
 }
 
-afterEach(() => {
-  setHostFunctionExecutorForTests(undefined);
-});
-
 describe("function host queue", () => {
   it("shares one admission queue across brokers", async () => {
     let started = 0;
@@ -86,10 +78,8 @@ describe("function host queue", () => {
         return child;
       }) as typeof childProcess.fork,
     });
-    setHostFunctionExecutorForTests(executor);
-    const shared = hostFunctionExecutor();
-    const first = new FunctionBroker({ executor: shared });
-    const second = new FunctionBroker({ executor: shared });
+    const first = new FunctionBroker({ executor });
+    const second = new FunctionBroker({ executor });
     const invoke = (broker: FunctionBroker, invocationId: string) =>
       broker.invoke({
         invocationId,
@@ -251,7 +241,7 @@ describe("function host queue", () => {
   it("answers a child capability from the broker that started the call", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fn-host-cap-"));
     const replies: unknown[] = [];
-    setHostFunctionForkForTests((() => {
+    const runtime = createHostFunctionRuntime((() => {
       const child = fakeChild();
       child.send = ((message: unknown) => {
         const record = message as { type?: string };
@@ -274,7 +264,7 @@ describe("function host queue", () => {
       return child;
     }) as typeof childProcess.fork);
     const broker = new FunctionBroker({
-      executor: hostFunctionExecutor(),
+      hostRuntime: runtime,
       stageflowHome: path.join(root, "home"),
     });
 
@@ -317,8 +307,7 @@ describe("function host queue", () => {
         return child;
       }) as typeof childProcess.fork,
     });
-    setHostFunctionExecutorForTests(executor);
-    const broker = new FunctionBroker({ executor: hostFunctionExecutor() });
+    const broker = new FunctionBroker({ executor });
     const invoke = (invocationId: string) =>
       broker.invoke({
         invocationId,
@@ -357,9 +346,7 @@ describe("function host queue", () => {
         return child;
       }) as typeof childProcess.fork,
     });
-    setHostFunctionExecutorForTests(executor);
-    const shared = hostFunctionExecutor();
-    const broker = new FunctionBroker({ executor: shared });
+    const broker = new FunctionBroker({ executor });
     const host: StageFunctionHost = {
       async call(_projectRoot, input) {
         const result = await broker.invoke({

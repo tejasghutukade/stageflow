@@ -410,6 +410,7 @@ export class SqliteRunStore implements RunStore {
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
   private onRunTerminal?: RunTerminalHook;
+  private artifactRefresh?: import("../../artifacts/refresh.js").ArtifactRefresh;
 
   constructor(
     private readonly storeRoot: string,
@@ -441,6 +442,10 @@ export class SqliteRunStore implements RunStore {
 
   setOnRunTerminal(hook: RunTerminalHook | undefined): void {
     this.onRunTerminal = hook;
+  }
+
+  setArtifactRefresh(refresh: import("../../artifacts/refresh.js").ArtifactRefresh | undefined): void {
+    this.artifactRefresh = refresh;
   }
 
   /** Await one-shot disk import before catalog reads (create paths also wait). */
@@ -841,6 +846,7 @@ export class SqliteRunStore implements RunStore {
       now,
       limit,
       this.indexedRepairAfterKey,
+      this.artifactRefresh,
     );
   }
 

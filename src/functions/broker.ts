@@ -3,7 +3,7 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import { loadSecretRegistry, type SecretRegistry } from "../runtime/stageSecrets.js";
 import { FunctionExecutor, type FunctionExecutorOptions } from "./executor.js";
-import { bindHostFunctionCall, isHostFunctionExecutor, unbindHostFunctionCall } from "./hostExecutor.js";
+import type { HostFunctionRuntime } from "./hostExecutor.js";
 import { performFileCapability, type ContainerFiles, type FunctionFileGrant } from "./files.js";
 import {
   functionApiIsAction,
@@ -52,6 +52,8 @@ export type FunctionBrokerInvoke = {
 
 export type FunctionBrokerOptions = {
   executor?: FunctionExecutor;
+  /** When set, capabilities are answered through this runtime's executor. */
+  hostRuntime?: HostFunctionRuntime;
   env?: NodeJS.ProcessEnv;
   stageflowHome?: string;
   containerFiles?: ContainerFiles;
@@ -77,7 +79,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export class FunctionBroker {
   private readonly executor: FunctionExecutor;
-  private readonly usesHostExecutor: boolean;
+  private readonly hostRuntime: HostFunctionRuntime | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly stageflowHome: string;
   private secretRegistry: SecretRegistry | undefined;
@@ -86,8 +88,9 @@ export class FunctionBroker {
   constructor(private readonly options: FunctionBrokerOptions = {}) {
     this.env = options.env ?? process.env;
     this.stageflowHome = options.stageflowHome ?? globalStageflowHome();
-    this.usesHostExecutor = options.executor !== undefined && isHostFunctionExecutor(options.executor);
+    this.hostRuntime = options.hostRuntime;
     this.executor =
+      options.hostRuntime?.executor ??
       options.executor ??
       new FunctionExecutor({
         forkFn: options.forkFn,
@@ -121,8 +124,8 @@ export class FunctionBroker {
       dial: input.dial,
     };
     this.active.set(input.invocationId, call);
-    if (this.usesHostExecutor) {
-      bindHostFunctionCall(input.invocationId, {
+    if (this.hostRuntime) {
+      this.hostRuntime.bind(input.invocationId, {
         answer: (invocationId, request, signal) => this.answer(invocationId, request, signal),
         sideEffect: (invocationId, request) => this.actionDispatched(invocationId, request),
       });
@@ -136,7 +139,7 @@ export class FunctionBroker {
         memoryLimitBytes: input.memoryLimitBytes,
       });
     } finally {
-      if (this.usesHostExecutor) unbindHostFunctionCall(input.invocationId);
+      if (this.hostRuntime) this.hostRuntime.unbind(input.invocationId);
       this.active.delete(input.invocationId);
     }
   }

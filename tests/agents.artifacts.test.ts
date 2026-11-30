@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deletePublishedArtifact, publishArtifact } from "../src/artifacts/publish.js";
-import { refreshArtifact } from "../src/artifacts/refresh.js";
+import { createArtifactRefresh } from "../src/artifacts/refresh.js";
 import { artifactStorageKey } from "../src/artifacts/keys.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
 import type { CatalogRoot } from "../src/config/resolveCatalogRoots.js";
@@ -518,7 +518,7 @@ ${source
           const key = String(args.key);
           const slash = key.lastIndexOf("/");
           const storageKey = artifactStorageKey(fx.project, key.slice(0, slash), key.slice(slash + 1));
-          const result = await refreshArtifact(fx.connection, { projectRoot: fx.project }, storageKey, {});
+          const result = await createArtifactRefresh().refreshArtifact(fx.connection, { projectRoot: fx.project }, storageKey, {});
           return { ok: true, text: JSON.stringify(result) };
         },
       },

@@ -8,7 +8,7 @@ import { addConnectionYaml, removeConnectionYaml, updateConnectionYaml } from ".
 import { resolveSecretRef } from "../src/channels/secrets.js";
 import { connectionsFilePath } from "../src/channels/registry.js";
 import { startChannelService, type ChannelService } from "../src/channels/service.js";
-import { channelHostFor, releaseChannelHost } from "../src/channels/host.js";
+import { createChannelHost } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { ChannelError } from "../src/channels/errors.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
@@ -137,7 +137,6 @@ describe("channel service edits", () => {
   });
   afterEach(async () => {
     await service.stop();
-    await releaseChannelHost(cwd);
     unregisterChannelProvider("fake");
     await rm(file, { force: true });
     await rm(cwd, { recursive: true, force: true });
@@ -226,7 +225,6 @@ describe("channel service edits", () => {
   it("converts an env reference to a stored secret on replace and keeps the user's comments", async () => {
     await writeFile(file, "# mine\nversion: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n");
     await service.stop();
-    await releaseChannelHost(cwd);
     service = startChannelService(cwd, { intervalMs: 3600000 });
     expect(service.list().connections[0]).toMatchObject({ secrets: { token: "env" } });
     await service.update("box", { secrets: { token: SECRET } });
@@ -259,15 +257,17 @@ describe("channel service edits", () => {
   it("writes a first connection to the host-level file and every cached project host sees it", async () => {
     const other = await mkdtemp(path.join(tmpdir(), "sf-other-"));
     try {
-      const otherHost = channelHostFor(other);
+      const otherHost = createChannelHost(other);
       expect(otherHost.registry.list()).toEqual([]);
       await service.create(input({ id: "shared" }));
       expect(file).toBe(path.join(process.env.STAGEFLOW_HOME!, "connections.yaml"));
+      expect(otherHost.registry.list()).toEqual([]);
+      otherHost.reload();
       expect(otherHost.registry.list().map(entry => entry.id)).toEqual(["shared"]);
       await service.remove("shared");
+      otherHost.reload();
       expect(otherHost.registry.list()).toEqual([]);
     } finally {
-      await releaseChannelHost(other);
       await rm(other, { recursive: true, force: true });
     }
   });

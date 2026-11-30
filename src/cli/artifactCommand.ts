@@ -10,8 +10,7 @@ import { approveOrigins, revokeOrigins } from "../artifacts/originApproval.js";
 import { isInsideStageflowSession } from "../artifacts/sessionEnv.js";
 import { deletePublishedArtifact, publishArtifact } from "../artifacts/publish.js";
 import { promoteSessionArtifact } from "../artifacts/sessionScope.js";
-import { queryBinding } from "../artifacts/bindingQuery.js";
-import { refreshArtifact } from "../artifacts/refresh.js";
+import { createArtifactHostServices } from "../artifacts/bindingQuery.js";
 import {
   ArtifactQueryError,
   listArtifacts,
@@ -757,6 +756,7 @@ async function runPublishSubcommand(
         return reportCommandError("manifest is not JSON", "artifact.invalid_shape", parsed.json, out);
       }
     }
+    const artifacts = createArtifactHostServices();
     const result = await publishArtifact(db, {
       owner: parsePublishOwner(parsed.owner ?? ""),
       projectRoot: parsed.projectRoot,
@@ -770,6 +770,8 @@ async function runPublishSubcommand(
       ...(manifest !== undefined ? { manifest } : {}),
       publishSource: "console",
       roots: await catalogRootsForArtifacts(store),
+      catalog: artifacts.catalog,
+      programs: artifacts.programs,
     });
     if (parsed.json) out.log(JSON.stringify(result));
     else out.log(`${result.unchanged ? "Unchanged" : "Published"} ${result.key} version ${result.version}`);
@@ -808,7 +810,8 @@ async function runRefreshSubcommand(
       return reportQueryError(new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live"), parsed.json, out);
     }
     const root = roots.find((item) => item.project_root === record.project.id);
-    const result = await refreshArtifact(
+    const artifacts = createArtifactHostServices();
+    const result = await artifacts.refresh.refreshArtifact(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
@@ -866,7 +869,8 @@ async function runQuerySubcommand(
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const root = roots.find((item) => item.project_root === record.project.id);
     const args = parseQueryArgsJson(parsed.args);
-    const result = await queryBinding(
+    const artifacts = createArtifactHostServices();
+    const result = await artifacts.queries.queryBinding(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
@@ -922,7 +926,8 @@ async function runDeleteSubcommand(
   }
   try {
     const roots = await catalogRootsForArtifacts(store);
-    const deleted = await deletePublishedArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const artifacts = createArtifactHostServices();
+    const deleted = await deletePublishedArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh);
     if (parsed.json) out.log(JSON.stringify(deleted));
     else out.log(`Deleted ${deleted.key}`);
     return 0;

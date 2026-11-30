@@ -1,4 +1,5 @@
 import path from "node:path";
+import { ModelCatalog } from "../models/catalog.js";
 import { buildModelsResponse } from "../models/response.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -180,6 +181,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
           const { response, used: result } = await buildModelsResponse({
             store,
             cwd,
+            catalog: deps.modelCatalog ?? new ModelCatalog({ cwd }),
             projectRootFilter: project_root,
           });
           if (

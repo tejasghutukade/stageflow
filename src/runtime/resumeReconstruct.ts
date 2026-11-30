@@ -16,6 +16,8 @@ import { WAIT_WITHOUT_WORKER_DISPATCH } from "./answerResume.js";
 import { resumeRun } from "./pipelineScheduler.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import { StageHitlController } from "./stageHitl.js";
 import { buildStageRoots, withResolvedAuthPath } from "./stageRoots.js";
 import { runStage, isRunStageWaiting } from "./stageRunner.js";
@@ -38,6 +40,8 @@ export type PreparedResumeContext = {
   factoryCwd?: string;
   maxActiveStagesPerRun: number;
   operatorCatalog?: OperatorCatalog;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
 };
 
 export type LoadedRunContext = {
@@ -145,6 +149,8 @@ export async function reconstructAndContinue(
       factoryCwd,
       attemptCtx,
       operatorCatalog: ctx.operatorCatalog,
+      ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+      ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       onActivity: (event) => {
         void store.appendStageEvent(runId, stageId, event, attemptOpt);
       },

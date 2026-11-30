@@ -6,6 +6,7 @@ import type {
   ProposalArtifactDiff,
   UndoMutationResult,
 } from "./proposals.js";
+import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 
 export type OperatorAgentToolResult = {
   ok: boolean;
@@ -38,6 +39,8 @@ export type OperatorAgentToolContext = {
     decide(name: string, args: Record<string, unknown>): OperatorAgentToolResult | null;
     observe(name: string, result: OperatorAgentToolResult): void;
   };
+  /** Workshop live pin state for this Host; required for draft tools during a chat turn. */
+  workshopPin?: WorkshopPinCoordinator;
 };
 
 export type OperatorAgentProposal = {

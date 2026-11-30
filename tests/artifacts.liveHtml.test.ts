@@ -26,6 +26,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
 import { json } from "../src/server/createHttpHost.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { handleArtifactRoutes, setArtifactRouteRefreshInvokeForTests } from "../src/server/artifactRoutes.js";
 import { createPublishArtifactTool } from "../src/tools/publishArtifact.js";
 
@@ -526,7 +527,7 @@ async function call(store: RunStore, method: string, pathname: string, body?: un
     json(response, status, payload);
     sent.status = status;
     sent.body = payload as Record<string, unknown>;
-  });
+  }, createArtifactHostServices());
   return sent;
 }
 

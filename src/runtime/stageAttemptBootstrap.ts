@@ -1,3 +1,4 @@
+import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import {
   listPublishedIdsForAttempt,
@@ -8,9 +9,9 @@ import {
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { emailHostFor, stageEmail, workerStageEmail, validateStageEmailAccounts } from "../email/host.js";
+import { createEmailHost, stageEmail, workerStageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
-import { channelHostFor, stageChannels, validateStageChannelConnections, workerStageChannels } from "../channels/host.js";
+import { createChannelHost, stageChannels, validateStageChannelConnections, workerStageChannels, type ChannelHost } from "../channels/host.js";
 import { bindStageMemory } from "../memory/access.js";
 import { memoryHostFor } from "../memory/host.js";
 import { workerMemoryForStage } from "../memory/worker.js";
@@ -147,6 +148,12 @@ export type StageAttemptOpenInput = {
   stageEnv?: Record<string, string>;
   trustWorkspaceConfig?: string[];
   bindingKind?: DerivedBindingKind;
+  /** Host-owned email bag; CLI in-process path falls back to createEmailHost. */
+  email?: EmailHost;
+  /** Host-owned artifact services. CLI without a Host creates its own. */
+  artifacts?: ArtifactHostServices;
+  /** Host channel ledger. CLI without a Host creates its own. */
+  channelHost?: ChannelHost;
 };
 
 export type StageAttemptOpenResult =
@@ -794,11 +801,16 @@ export async function openStageAttempt(
     } else {
       const db = sqliteConnectionFromStore(input.store);
       const roots = db ? await catalogRootsForArtifacts(input.store) : [];
+      const artifacts = input.artifacts ?? createArtifactHostServices();
       publishArtifact = (body) => {
         if (!db) {
           return Promise.reject(new SessionPublishError("artifact.invalid_shape", "artifact publish is not available"));
         }
-        return publishSessionArtifact({ db, roots }, publishContext, body);
+        return publishSessionArtifact(
+          { db, roots, catalog: artifacts.catalog, programs: artifacts.programs },
+          publishContext,
+          body,
+        );
       };
       publishedArtifactIds = async () => {
         if (!db) {
@@ -814,15 +826,23 @@ export async function openStageAttempt(
     input.trustWorkspaceConfig,
   );
 
-  if (process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length) {
-    try { validateStageEmailAccounts(emailHostFor(input.factoryCwd ?? process.cwd()).accounts, input.stage); }
+  const hostEmail =
+    process.env.SF_STAGE_WORKER !== "1" && input.stage.email?.length
+      ? (input.email ?? createEmailHost(input.factoryCwd ?? process.cwd()))
+      : undefined;
+  if (hostEmail) {
+    try { validateStageEmailAccounts(hostEmail.accounts, input.stage); }
     catch (error) {
       if (error instanceof EmailError) return { ok: false, reason: error.code };
       throw error;
     }
   }
-  if (process.env.SF_STAGE_WORKER !== "1" && input.stage.channels?.length) {
-    try { validateStageChannelConnections(channelHostFor(input.factoryCwd ?? process.cwd()), input.stage); }
+  const hostChannels =
+    process.env.SF_STAGE_WORKER !== "1" && input.stage.channels?.length
+      ? (input.channelHost ?? createChannelHost(input.factoryCwd ?? process.cwd()))
+      : undefined;
+  if (hostChannels) {
+    try { validateStageChannelConnections(hostChannels, input.stage); }
     catch (error) {
       if (error instanceof ChannelError) return { ok: false, reason: error.code };
       throw error;
@@ -850,10 +870,10 @@ export async function openStageAttempt(
         : {}),
       resumeToken,
       email: input.stage.email?.length ? (process.env.SF_STAGE_WORKER === "1" ? workerStageEmail()
-        : stageEmail(emailHostFor(input.factoryCwd ?? process.cwd()).mailbox, input.stage, input.runId, { workspaceDir: input.workspaceDir, attempt })) : undefined,
+        : stageEmail(hostEmail!.mailbox, input.stage, input.runId, { workspaceDir: input.workspaceDir, attempt })) : undefined,
       ...(input.stage.channels?.length ? {
         channels: process.env.SF_STAGE_WORKER === "1" ? workerStageChannels()
-          : stageChannels(channelHostFor(input.factoryCwd ?? process.cwd()), input.stage, input.runId),
+          : stageChannels(hostChannels!, input.stage, input.runId),
       } : {}),
       ...(stageMemory
         ? { memory: stageMemory, memoryPrompt: await memoryPrompt(stageMemory) }

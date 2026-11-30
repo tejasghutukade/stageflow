@@ -6,7 +6,7 @@ import path from "node:path";
 import { EmailAccounts } from "../src/email/accounts.js";
 import { LocalEmailAdapter, InMemoryEmailAdapter } from "../src/email/adapter.js";
 import { EmailSubmissions } from "../src/email/submissions.js";
-import { stageEmail, emailWorkerEnvironment, emailHostFor, releaseEmailHost, workerStageEmail } from "../src/email/host.js";
+import { stageEmail, emailWorkerEnvironment, createEmailHost, workerStageEmail } from "../src/email/host.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { openStageAttempt } from "../src/runtime/stageAttemptBootstrap.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -92,17 +92,17 @@ describe("SMTP outcomes and stage configuration", () => {
   });
   it("uses private child IPC with frozen host permissions and no mailbox credentials", async () => {
     const { root, accounts, account, input, server } = await setup("local");
-    const host = emailHostFor(root);
-    cleanups.push(() => releaseEmailHost(root));
+    const host = createEmailHost(root);
+    cleanups.push(() => host.stop());
     const previous = process.env.MAIL_SECRET;
     process.env.MAIL_SECRET = "fixture-secret";
     const stage = { id: "notify", model: "model", system_prompt: "notify", email: [{ accountId: account.accountId, operations: ["send" as const] }] };
     try {
-      const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
+      const launcher = new StageProcessLauncher({ emailHost: host, cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify(input), MODEL_TEST_SECRET: "preserved" } });
       expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
       expect(server.messages).toHaveLength(1);
-      const unauthorized = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
+      const unauthorized = new StageProcessLauncher({ emailHost: host, cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify({ ...input, accountId: "forged-account" }), MODEL_TEST_SECRET: "preserved", EMAIL_EXPECT_ERROR: "EMAIL_UNAUTHORIZED" } });
       expect(await unauthorized.launch({ rootDir: root, stageId: "notify", runId: "run-2", stage })).toEqual({ type: "succeeded" });
       expect(server.messages).toHaveLength(1);
@@ -112,7 +112,8 @@ describe("SMTP outcomes and stage configuration", () => {
   it("provides scoped email through the existing in-process stage bootstrap", async () => {
     const { root, account, input, server } = await setup("local");
     const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
-    cleanups.push(() => releaseEmailHost(root));
+    const email = createEmailHost(root);
+    cleanups.push(() => email.stop());
     await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
     await writeFile(path.join(root, "pipelines", "notify.pipeline.yaml"), "id: notify\nstages:\n  - id: notify\n    uses: ../stages/notify.yaml\n    entry: true\n");
     await writeFile(path.join(root, "stages", "notify.yaml"), `id: notify\nmodel: model\nsystem_prompt: notify\nemail:\n  - accountId: ${account.accountId}\n    operations: [send]\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n`);
@@ -125,7 +126,7 @@ describe("SMTP outcomes and stage configuration", () => {
     } }); } };
     try {
       const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
-        task: { id: "notification", goal: "Notify" }, workspaceDir: run.workspaceDir, factoryCwd: root });
+        task: { id: "notification", goal: "Notify" }, workspaceDir: run.workspaceDir, factoryCwd: root, email });
       expect(opened.ok).toBe(true);
       if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }
       expect(observed?.email).toBeDefined(); expect(server.messages).toHaveLength(1);
@@ -133,8 +134,8 @@ describe("SMTP outcomes and stage configuration", () => {
   });
   it("recreates the host adapter after same-scope shutdown", async () => {
     const { root } = await setup("local");
-    const first = emailHostFor(root); await releaseEmailHost(root);
-    const second = emailHostFor(root); cleanups.push(() => releaseEmailHost(root));
+    const first = createEmailHost(root); await first.stop();
+    const second = createEmailHost(root); cleanups.push(() => second.stop());
     expect(second.mailbox).not.toBe(first.mailbox); expect(second.accounts.list()).toHaveLength(1);
   });
   it("reports partial and total recipient rejection, and does not leak Bcc in MIME", async () => {

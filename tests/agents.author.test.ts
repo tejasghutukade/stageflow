@@ -1,12 +1,8 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import {
-  forgetAgentAuthorSession,
-  resetAgentAuthorSessionsForTests,
-  runAgentAuthorTurn,
-} from "../src/agents/authorChat.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createAgentAuthorChat } from "../src/agents/authorChat.js";
 import {
   createAuthorSession,
   deleteAuthorSession,
@@ -29,6 +25,10 @@ import {
 } from "../src/operatorAgent/index.js";
 
 describe("agent author", () => {
+  let authorChat: ReturnType<typeof createAgentAuthorChat>;
+  beforeEach(() => {
+    authorChat = createAgentAuthorChat();
+  });
   it("applies a draft through the operator host and undoes it", async () => {
     const host = createWorkshopOperatorHost([
       {
@@ -50,7 +50,7 @@ describe("agent author", () => {
     expect(session.undoMutation().ok).toBe(true);
     expect(readAgentAuthorDraft(session.getContext())).toEqual({});
     session.close();
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("reads a project file and refuses paths outside it", async () => {
@@ -183,14 +183,14 @@ describe("agent author", () => {
       },
     };
     const host = createWorkshopOperatorHost({ model });
-    await runAgentAuthorTurn({
+    await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "A compliance reviewer.",
       model: "openrouter/test-model",
     });
     expect(seen).toEqual(["openrouter/test-model"]);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("reloads the draft and transcript after the in-memory session is gone", async () => {
@@ -202,15 +202,15 @@ describe("agent author", () => {
       },
     };
     const host = createWorkshopOperatorHost({ model });
-    const first = await runAgentAuthorTurn({
+    const first = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "A compliance reviewer.",
       draft: { name: "Compliance" },
     });
     expect(readAuthorSession(first.sessionId)?.transcript).toHaveLength(2);
-    resetAgentAuthorSessionsForTests();
-    const second = await runAgentAuthorTurn({
+    
+    const second = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "People pasting contracts.",
@@ -220,7 +220,7 @@ describe("agent author", () => {
     expect(second.sessionId).toBe(first.sessionId);
     expect(readAuthorSession(first.sessionId)?.draft).toMatchObject({ name: "Compliance" });
     expect(readAuthorSession(first.sessionId)?.transcript).toHaveLength(4);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("lists named drafts and skips empty shells", async () => {
@@ -255,16 +255,16 @@ describe("agent author", () => {
         },
       },
     });
-    const first = await runAgentAuthorTurn({
+    const first = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "A scout.",
       draft: { name: "Scout" },
     });
-    forgetAgentAuthorSession(first.sessionId);
+    authorChat.forgetSession(first.sessionId);
     expect(deleteAuthorSession(first.sessionId, home)).toBe(true);
     await expect(
-      runAgentAuthorTurn({
+      authorChat.runTurn({
         host,
         projectRoot: "/tmp/project",
         message: "Again.",
@@ -272,7 +272,7 @@ describe("agent author", () => {
         draft: { name: "Scout" },
       }),
     ).rejects.toThrow("agent.session_not_found");
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("keeps a disk edit made during a question-only turn and appends both transcript lines", async () => {
@@ -291,7 +291,7 @@ describe("agent author", () => {
       },
     };
     const host = createWorkshopOperatorHost({ model });
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "What should it do?",
@@ -302,7 +302,7 @@ describe("agent author", () => {
     expect(saved?.transcript.map((entry) => entry.text)).toEqual(["What should it do?", "Who is it for?"]);
     expect(result.draft).toEqual({ name: "Scout", instructions: "Operator rewrote this." });
     expect(result.summaryLines).toEqual([]);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("writes the turn's name and keeps instructions changed on disk during the turn", async () => {
@@ -325,7 +325,7 @@ describe("agent author", () => {
         },
       },
     });
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "Call it Scout.",
@@ -336,7 +336,7 @@ describe("agent author", () => {
     expect(result.draft).toEqual({ id: "scout", name: "Scout", instructions: "Disk instructions." });
     expect(result.summaryLines).toEqual([{ label: "Identity", value: "Scout · scout" }]);
     expect(saved?.transcript.at(-1)?.summaryLines).toEqual([{ label: "Identity", value: "Scout · scout" }]);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("keeps the turn's name when the operator also changed the name", async () => {
@@ -357,7 +357,7 @@ describe("agent author", () => {
         },
       },
     });
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "Call it Scout.",
@@ -366,7 +366,7 @@ describe("agent author", () => {
     const saved = readAuthorSession(created.id);
     expect(saved?.draft).toEqual({ id: "scout", name: "Scout", instructions: "Search." });
     expect(result.draft).toEqual(saved?.draft);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("drops a field the turn removed even if disk still has it", async () => {
@@ -394,7 +394,7 @@ describe("agent author", () => {
         },
       },
     });
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "Drop the greeting.",
@@ -403,7 +403,7 @@ describe("agent author", () => {
     const saved = readAuthorSession(created.id);
     expect(saved?.draft).toEqual({ id: "scout", name: "Scout", instructions: "Disk instructions." });
     expect(result.draft).toEqual(saved?.draft);
-    resetAgentAuthorSessionsForTests();
+    
   });
 
   it("appends the user line and the error text and still merges the disk draft", async () => {
@@ -426,7 +426,7 @@ describe("agent author", () => {
         },
       },
     });
-    const result = await runAgentAuthorTurn({
+    const result = await authorChat.runTurn({
       host,
       projectRoot: "/tmp/project",
       message: "Call it Scout.",
@@ -437,7 +437,7 @@ describe("agent author", () => {
     expect(result.draft).toEqual(saved?.draft);
     expect(saved?.transcript.map((entry) => entry.text)).toEqual(["Call it Scout.", "provider down"]);
     expect(result.summaryLines).toEqual([{ label: "Identity", value: "Scout · scout" }]);
-    resetAgentAuthorSessionsForTests();
+    
   });
 });
 

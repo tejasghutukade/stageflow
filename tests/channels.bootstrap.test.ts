@@ -6,7 +6,6 @@ import { openStageAttempt } from "../src/runtime/stageAttemptBootstrap.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { createCompletedOnlyStageHandle, type StageRunInput } from "../src/agent/port.js";
-import { releaseChannelHost } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -21,7 +20,7 @@ beforeEach(() => {
 afterEach(async () => {
   unregisterChannelProvider("fake");
   delete process.env.CH_TEST_TOKEN;
-  for (const root of roots.splice(0)) { await releaseChannelHost(root); await rm(root, { recursive: true, force: true }); }
+  for (const root of roots.splice(0)) { await rm(root, { recursive: true, force: true }); }
 });
 
 async function workspace(stageChannels: string, pipelineChannels = "") {
@@ -75,7 +74,6 @@ describe("in-process stage bootstrap", () => {
   it("refuses to open a stage whose connection is gone", async () => {
     const { root, loaded, store, run } = await workspace(channelsYaml);
     await writeFile(path.join(root, "connections.yaml"), "version: 1\n");
-    await releaseChannelHost(root);
     const agent = { openStage() { throw new Error("must not open"); } };
     const opened = await openStageAttempt({ agent: agent as never, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
       task: { id: "n", goal: "n" }, workspaceDir: run.workspaceDir, factoryCwd: root });

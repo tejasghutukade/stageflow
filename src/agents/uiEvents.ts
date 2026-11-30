@@ -52,13 +52,11 @@ export type UiEventHandler = (input: {
   body: UiEventBody;
 }) => Promise<UiEventResult>;
 
-const cache = new Map<string, Promise<UiEventResult>>();
-
-export function resetUiEventsForTests(): void {
-  cache.clear();
-}
-
-function remember(key: string, promise: Promise<UiEventResult>): Promise<UiEventResult> {
+function remember(
+  cache: Map<string, Promise<UiEventResult>>,
+  key: string,
+  promise: Promise<UiEventResult>,
+): Promise<UiEventResult> {
   cache.set(key, promise);
   if (cache.size <= CACHE_MAX) return promise;
   const oldest = cache.keys().next().value;
@@ -148,6 +146,7 @@ export function createUiEventHandler(deps: {
   query: (artifact: ChatArtifact, request: BindingQueryRequest) => Promise<BindingQueryResult>;
   validateArgs?: (projectRoot: string, functionId: string, args: Record<string, unknown>) => Promise<void>;
 }): UiEventHandler {
+  const cache = new Map<string, Promise<UiEventResult>>();
   return async function handleUiEvent(input) {
     const id = input.body.id;
     if (typeof id !== "string" || !EVENT_ID.test(id)) throw new AgentError("agent.invalid", "id is required");
@@ -157,7 +156,7 @@ export function createUiEventHandler(deps: {
       const prior = await cached;
       return { status: prior.status, body: { ...prior.body, duplicate: true } };
     }
-    const promise = remember(cacheKey, runUiEvent(deps, input, id));
+    const promise = remember(cache, cacheKey, runUiEvent(deps, input, id));
     promise.catch(() => {
       if (cache.get(cacheKey) === promise) cache.delete(cacheKey);
     });

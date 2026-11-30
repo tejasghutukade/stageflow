@@ -13,14 +13,25 @@ export type WorkspaceProvisionResult = {
   reason?: string;
 };
 
-let lastProvisionResult: WorkspaceProvisionResult | undefined;
+export type WorkspaceCatalogState = {
+  last(): WorkspaceProvisionResult | undefined;
+  ensure(home?: string): WorkspaceProvisionResult;
+};
 
-export function resetWorkspaceProvisionForTests(): void {
-  lastProvisionResult = undefined;
+export function createWorkspaceCatalogState(): WorkspaceCatalogState {
+  let lastProvisionResult: WorkspaceProvisionResult | undefined;
+  return {
+    last: () => lastProvisionResult,
+    ensure(home) {
+      const result = ensureWorkspaceCatalog(home);
+      lastProvisionResult = result;
+      return result;
+    },
+  };
 }
 
-export function lastWorkspaceProvisionResult(): WorkspaceProvisionResult | undefined {
-  return lastProvisionResult;
+export function lastWorkspaceProvisionResult(state: WorkspaceCatalogState): WorkspaceProvisionResult | undefined {
+  return state.last();
 }
 
 export function workspaceCatalogPath(home?: string): string {
@@ -74,7 +85,6 @@ export function ensureWorkspaceCatalog(home?: string): WorkspaceProvisionResult 
       ok: false,
       reason: workspaceNotWritableReason(wsPath),
     };
-    lastProvisionResult = result;
     return result;
   }
   try {
@@ -88,7 +98,6 @@ export function ensureWorkspaceCatalog(home?: string): WorkspaceProvisionResult 
       writeFileSync(path.join(wsPath, STARTERS_PENDING_FILE), "", "utf8");
     }
     const result: WorkspaceProvisionResult = { path: wsPath, ok: true };
-    lastProvisionResult = result;
     return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -97,7 +106,6 @@ export function ensureWorkspaceCatalog(home?: string): WorkspaceProvisionResult 
       ok: false,
       reason: `${workspaceNotWritableReason(wsPath)} (${message})`,
     };
-    lastProvisionResult = result;
     return result;
   }
 }

@@ -24,6 +24,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -154,6 +155,7 @@ async function getArtifacts(
     store,
     res,
     json,
+    createArtifactHostServices(),
   );
   expect(handled).toBe(true);
   return { status, body: payload ? JSON.parse(payload) : undefined };
@@ -580,7 +582,7 @@ describe("artifact list filters and sort", () => {
           yield body;
         },
       } as unknown as IncomingMessage;
-      const handled = await handleArtifactRoutes(req, "POST", url.pathname, url, store, res, json);
+      const handled = await handleArtifactRoutes(req, "POST", url.pathname, url, store, res, json, createArtifactHostServices());
       expect(handled).toBe(true);
       expect(status, payload).toBe(200);
       expect(ARTIFACT_TAG_PATTERN.test("2024")).toBe(true);

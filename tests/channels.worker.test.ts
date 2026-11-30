@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
-import { channelHostFor, releaseChannelHost, workerStageChannels } from "../src/channels/host.js";
+import { createChannelHost, workerStageChannels } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { PiAgentAdapter } from "../src/agent/piAdapter.js";
@@ -32,7 +32,7 @@ afterEach(async () => {
   unregisterChannelProvider("fake");
   delete process.env.CH_TEST_TOKEN;
   delete process.env.CH_TEST_TOKEN_FILE;
-  for (const root of roots.splice(0)) { await releaseChannelHost(root); await rm(root, { recursive: true, force: true }); }
+  for (const root of roots.splice(0)) { await rm(root, { recursive: true, force: true }); }
 });
 async function workspace() {
   const root = await mkdtemp(path.join(tmpdir(), "sf-chworker-"));
@@ -146,9 +146,9 @@ describe("Pi send_message registration", () => {
 describe("host construction", () => {
   it("is shared per workspace and rejects an invalid file as an error, not a crash", async () => {
     const root = await workspace();
-    expect(channelHostFor(root)).toBe(channelHostFor(root));
-    await releaseChannelHost(root);
+    const host = createChannelHost(root);
+    expect(createChannelHost(root)).not.toBe(host);
     await writeFile(path.join(root, "connections.yaml"), "version: [");
-    expect(() => channelHostFor(root)).toThrowError(expect.objectContaining({ code: "CHANNEL_INVALID_INPUT" }));
+    expect(() => createChannelHost(root)).toThrowError(expect.objectContaining({ code: "CHANNEL_INVALID_INPUT" }));
   });
 });

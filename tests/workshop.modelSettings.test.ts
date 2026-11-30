@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { peekDefaultModel } from "../src/models/catalog.js";
+import { LAST_RESORT_MODEL, ModelCatalog } from "../src/models/catalog.js";
 import {
   parseWorkshopModel,
   readWorkshopOpenModel,
@@ -69,7 +69,12 @@ describe("resolveWorkshopModel", () => {
         profileDefault: "google/gemini-2.5-flash",
       }),
     ).toBe("google/gemini-2.5-flash");
-    expect(resolveWorkshopModel({})).toBe(peekDefaultModel());
+    expect(resolveWorkshopModel({})).toBe(LAST_RESORT_MODEL);
+    expect(
+      resolveWorkshopModel({
+        catalog: { peekDefault: () => "openrouter/picked" },
+      }),
+    ).toBe("openrouter/picked");
     expect(parseWorkshopModel("  ")).toBeUndefined();
     expect(parseWorkshopModel("openai/gpt-5")).toBe("openai/gpt-5");
   });
@@ -219,6 +224,17 @@ describe("Save As destination behavior", () => {
       "utf8",
     );
     writeFactorySettings(root, { workshopModel: MODEL });
-    await expect(readWorkshopOpenModel(root)).resolves.toBe("cursor/auto");
+    const catalog = new ModelCatalog({
+      cwd: root,
+      createRuntime: async () => ({
+        getProviders: () => [],
+        getProviderAuthStatus: () => ({ configured: false }),
+        listCredentials: async () => [],
+        getModels: () => [],
+        refresh: async () => undefined,
+      }),
+      cursor: () => ({ connected: false, modelIds: [] }),
+    });
+    await expect(readWorkshopOpenModel(catalog)).resolves.toBe("cursor/auto");
   });
 });

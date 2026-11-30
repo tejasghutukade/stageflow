@@ -2,17 +2,18 @@ import { accessSync } from "node:fs";
 import path from "node:path";
 import { GUIDE_PIPELINES_ROOT } from "../config/ensureCatalogScanRoot.js";
 import { STAGE_ID_PATTERN } from "../config/createStage.js";
-import { ensureWorkspaceCatalog, workspaceCatalogPath } from "../project/workspaceCatalog.js";
+import { ensureWorkspaceCatalog, workspaceCatalogPath, type WorkspaceCatalogState } from "../project/workspaceCatalog.js";
 import { placementDeniedByMode } from "../toolkit/modePolicy.js";
 import { resolveMode } from "../toolkit/modes.js";
 
 /** Where the Guide saves. A project with stageflow.yaml keeps its own catalog. Otherwise the workspace catalog, which Pipelines and Catalog list. */
-export function guideWriteRoot(hostProjectRoot: string): string {
+export function guideWriteRoot(hostProjectRoot: string, workspace?: WorkspaceCatalogState): string {
   try {
     accessSync(path.join(hostProjectRoot, "stageflow.yaml"));
     return hostProjectRoot;
   } catch {
-    ensureWorkspaceCatalog();
+    if (workspace) workspace.ensure();
+    else ensureWorkspaceCatalog();
     return workspaceCatalogPath();
   }
 }

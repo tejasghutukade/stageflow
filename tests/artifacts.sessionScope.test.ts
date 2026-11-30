@@ -1,18 +1,19 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { presentInline } from "../src/genui/present.js";
 import { agentSessionIsEval } from "../src/artifacts/sessionPublish.js";
 import { LIBRARY_NAME, LIBRARY_VERSION } from "../src/artifacts/library/index.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { listArtifacts } from "../src/artifacts/query.js";
 import {
+  createSessionArtifactScope,
   expireDueSessionArtifacts,
   promoteSessionArtifact,
   purgeSessionArtifacts,
-  resetSessionArtifactLimiterForTests,
   SESSION_ARTIFACT_TTL_MS,
+  type SessionArtifactScope,
 } from "../src/artifacts/sessionScope.js";
 import { artifactStorageKey } from "../src/artifacts/keys.js";
 import { agentProjectKey } from "../src/agents/store.js";
@@ -23,9 +24,13 @@ import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/creat
 
 const cleanups: Array<() => Promise<void>> = [];
 const previousHome = process.env.STAGEFLOW_HOME;
+let sessions: SessionArtifactScope;
+
+beforeEach(() => {
+  sessions = createSessionArtifactScope();
+});
 
 afterEach(async () => {
-  resetSessionArtifactLimiterForTests();
   resetGlobalStageflowHomeForTests();
   if (previousHome === undefined) delete process.env.STAGEFLOW_HOME;
   else process.env.STAGEFLOW_HOME = previousHome;
@@ -78,6 +83,7 @@ describe("session artifacts", () => {
       presentedInMessage: 1,
       nowMs,
       allowedKinds: ["live.declarative"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
       title: "Card",
     });
@@ -112,6 +118,7 @@ describe("session artifacts", () => {
       owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["static.markdown"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
@@ -131,6 +138,7 @@ describe("session artifacts", () => {
       owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["static.markdown", "live.html"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown).toMatchObject({ ok: false, code: "artifact.invalid_shape" });
@@ -150,6 +158,7 @@ describe("session artifacts", () => {
       owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["live.declarative"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(false);
@@ -177,6 +186,7 @@ describe("session artifacts", () => {
       hidden: agentSessionIsEval(db, "eval-1"),
       presentedInMessage: 1,
       allowedKinds: ["live.declarative"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
@@ -203,6 +213,7 @@ describe("session artifacts", () => {
       presentedInMessage: 1,
       nowMs: Date.parse("2026-01-01T00:00:00.000Z"),
       allowedKinds: ["live.declarative"],
+      sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);

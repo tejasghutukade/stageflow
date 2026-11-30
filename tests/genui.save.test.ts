@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { createEvalGate, EvalGateRegistry } from "../src/agents/evalGate.js";
 import { createPiAgentRuntime, type OpenSessionInput } from "../src/agents/runtime/piRuntime.js";
@@ -7,12 +7,10 @@ import { classifyTool } from "../src/agents/toolRisk.js";
 import { readStoredArtifactFile } from "../src/artifacts/store.js";
 import { listArtifacts } from "../src/artifacts/query.js";
 import { deletePublishedArtifact } from "../src/artifacts/publish.js";
-import { resetSessionArtifactLimiterForTests } from "../src/artifacts/sessionScope.js";
 import { UI_PART_KIND_ARTIFACT_REF, UI_PART_KIND_CARD, type UiPart } from "../src/artifacts/uiPart.js";
 import { sessionArtifactVisible } from "../src/agents/webChat/visitorArtifacts.js";
 import { grantedToolIds } from "../src/config/loadAgent.js";
 import type { CatalogRoot } from "../src/config/resolveCatalogRoots.js";
-import { resetCardLimiterForTests } from "../src/genui/budget.js";
 import { AGENT_PRESENT_CARD_SENTENCE, SAVE_CARD_SENTENCE } from "../src/genui/prompt.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
@@ -44,11 +42,6 @@ afterAll(async () => {
   if (previousHome === undefined) delete process.env.STAGEFLOW_HOME;
   else process.env.STAGEFLOW_HOME = previousHome;
   await fx?.cleanup();
-});
-
-beforeEach(() => {
-  resetCardLimiterForTests();
-  resetSessionArtifactLimiterForTests();
 });
 
 function roots(): CatalogRoot[] {

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { EmailAccounts } from "../src/email/accounts.js";
 import { InMemoryEmailAdapter, LocalEmailAdapter } from "../src/email/adapter.js";
 import { EMAIL_SOURCE_LIMIT, messageRef, type MailRecord } from "../src/email/messages.js";
-import { stageEmail, releaseEmailHost } from "../src/email/host.js";
+import { stageEmail, createEmailHost } from "../src/email/host.js";
 import { createSearchEmailTool, createGetEmailTool } from "../src/tools/readEmail.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { openStageAttempt } from "../src/runtime/stageAttemptBootstrap.js";
@@ -196,32 +196,30 @@ for (const kind of ["memory", "local"] as const) describe(`${kind} message contr
 });
 it("lists and reads through the actual private child IPC and rejects undeclared operations", async () => {
   const { root, account } = await setup("local", [record(1), record(2), record(3)]);
-  cleanups.push(() => releaseEmailHost(root));
+  const email = createEmailHost(root); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   const stage = { id: "read", model: "test", system_prompt: "read", email: [{ accountId: account.accountId, operations: ["search", "getMessage"] as ("search" | "getMessage")[] }] };
   try {
     for (const denied of [false, true]) {
-      const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)), env: { EMAIL_ACCOUNT: account.accountId, EMAIL_EXPECT_DENIED: String(denied) } });
+      const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)), env: { EMAIL_ACCOUNT: account.accountId, EMAIL_EXPECT_DENIED: String(denied) } });
       expect(await launcher.launch({ rootDir: root, stageId: "read", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
     }
   } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }
 });
 it("rejects unknown and disabled declared accounts before starting a child", async () => {
   const { root, account, accounts } = await setup("local");
-  cleanups.push(() => releaseEmailHost(root));
-  const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)) });
   for (const id of ["unknown", account.accountId]) {
     if (id === account.accountId) accounts.update(id, { enabled: false });
     const stage = { id: "read", model: "test", system_prompt: "read", email: [{ accountId: id, operations: ["search" as const] }] };
-    // Release cached configuration so the host reads the changed account state.
-    await releaseEmailHost(root);
+    // Fresh launcher so instance-cached EmailAccounts re-reads disabled state from disk.
+    const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)) });
     expect(await launcher.launch({ rootDir: root, stageId: "read", runId: "run", stage })).toEqual({ type: "failed", reason: id === "unknown" ? "EMAIL_ACCOUNT_NOT_FOUND" : "EMAIL_ACCOUNT_DISABLED" });
     expect(launcher.activeCount()).toBe(0);
   }
 });
 it("reads through in-process stage execution and rejects bad account declarations before agent execution", async () => {
-  const { root, account, accounts } = await setup("local");
-  cleanups.push(() => releaseEmailHost(root));
+  const { root, account } = await setup("local");
+  const email = createEmailHost(root); cleanups.push(() => email.stop());
   const previous = process.env.MAIL_SECRET; process.env.MAIL_SECRET = "fixture-secret";
   await mkdir(path.join(root, "pipelines")); await mkdir(path.join(root, "stages"));
   await writeFile(path.join(root, "pipelines", "read.pipeline.yaml"), "id: read\nstages:\n  - id: read\n    uses: ../stages/read.yaml\n    entry: true\n");
@@ -240,13 +238,13 @@ it("reads through in-process stage execution and rejects bad account declaration
     } });
   } };
   try {
-    const input = { agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag, task: { id: "read", goal: "Read" }, workspaceDir: run.workspaceDir, factoryCwd: root };
+    const input = { agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag, task: { id: "read", goal: "Read" }, workspaceDir: run.workspaceDir, factoryCwd: root, email };
     const opened = await openStageAttempt(input);
     expect(opened.ok).toBe(true);
     if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }
     expect(openedCount).toBe(1);
     expect(await openStageAttempt({ ...input, stage: { ...input.stage, email: [{ accountId: "unknown", operations: ["search"] }] } })).toMatchObject({ ok: false, reason: "EMAIL_ACCOUNT_NOT_FOUND" });
-    await releaseEmailHost(root); accounts.update(account.accountId, { enabled: false });
+    email.accounts.update(account.accountId, { enabled: false });
     expect(await openStageAttempt(input)).toMatchObject({ ok: false, reason: "EMAIL_ACCOUNT_DISABLED" });
     expect(openedCount).toBe(1);
   } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }

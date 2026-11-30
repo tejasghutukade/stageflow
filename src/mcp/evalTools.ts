@@ -627,6 +627,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
             projectRoot,
             ...(input.kind === "agent" ? { kind: input.kind } : {}),
             ...(port ? { agents: port } : {}),
+            ...(deps.modelCatalog ? { catalog: deps.modelCatalog } : {}),
           });
           audit("eval_sample_install", "ok");
           return textResult({ eval_id: result.evalId });

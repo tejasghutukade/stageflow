@@ -41,22 +41,22 @@ function fsCode(error: unknown): string | undefined {
 
 type ReadText = { ok: true; text: string } | { ok: false; missing: boolean; message: string };
 
-let catalogReadForTests: ((file: string) => Promise<string>) | undefined;
+type CatalogState = {
+  memos: Map<string, CatalogMemo>;
+  inflight: Map<string, Promise<CatalogSnapshot>>;
+  readFile?: (file: string) => Promise<string>;
+};
 
-export function setBindingCatalogReadForTests(read: ((file: string) => Promise<string>) | undefined): void {
-  catalogReadForTests = read;
-}
-
-async function readUtf8(file: string): Promise<string> {
-  if (catalogReadForTests) return catalogReadForTests(file);
+async function readUtf8(state: CatalogState, file: string): Promise<string> {
+  if (state.readFile) return state.readFile(file);
   return readFile(file, "utf8");
 }
 
-async function readTextRetry(file: string): Promise<ReadText> {
+async function readTextRetry(state: CatalogState, file: string): Promise<ReadText> {
   let last: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return { ok: true, text: await readUtf8(file) };
+      return { ok: true, text: await readUtf8(state, file) };
     } catch (error) {
       last = error;
       const code = fsCode(error);
@@ -177,26 +177,25 @@ export type OwnerFunctionAccess =
   | { ok: true; grants: FunctionGrant[] }
   | { ok: false; message: string; code?: "artifact.catalog_unavailable"; status?: number };
 
-export async function ownerFunctionAccess(
+async function ownerFunctionAccess(
+  state: CatalogState,
   projectRoot: string,
   owner: ArtifactOwner,
   functionId: string,
 ): Promise<OwnerFunctionAccess> {
-  const access = FUNCTION_ACCESS[owner.kind] as OwnerAccess<ArtifactOwner> | undefined;
-  if (!ownerCanBind(owner) || !access) return { ok: false, message: `${ownerTitle(owner)} artifacts do not attach functions` };
-  return access(projectRoot, owner, functionId);
+  if (!ownerCanBind(owner)) return { ok: false, message: `${ownerTitle(owner)} artifacts do not attach functions` };
+  if (owner.kind === "agent") return agentFunctionAccess(state, projectRoot, owner.agent, functionId);
+  if (owner.kind === "stage") return stageFunctionAccess(state, projectRoot, owner.pipeline, owner.stage, functionId);
+  return { ok: false, message: `${ownerTitle(owner)} artifacts do not attach functions` };
 }
 
-type OwnerAccess<O> = (projectRoot: string, owner: O, functionId: string) => Promise<OwnerFunctionAccess>;
-
-/** How each owner kind that can bind (`canBind` in owners.ts) looks up a function attachment. */
-const FUNCTION_ACCESS: { [K in ArtifactOwner["kind"]]?: OwnerAccess<Extract<ArtifactOwner, { kind: K }>> } = {
-  agent: (projectRoot, owner, functionId) => agentFunctionAccess(projectRoot, owner.agent, functionId),
-  stage: (projectRoot, owner, functionId) => stageFunctionAccess(projectRoot, owner.pipeline, owner.stage, functionId),
-};
-
-async function agentFunctionAccess(projectRoot: string, agentId: string, functionId: string): Promise<OwnerFunctionAccess> {
-  const read = await readTextRetry(path.join(projectRoot, "agents", `${agentId}.agent.yaml`));
+async function agentFunctionAccess(
+  state: CatalogState,
+  projectRoot: string,
+  agentId: string,
+  functionId: string,
+): Promise<OwnerFunctionAccess> {
+  const read = await readTextRetry(state, path.join(projectRoot, "agents", `${agentId}.agent.yaml`));
   if (!read.ok) {
     if (!read.missing) return catalogUnavailable(read.message);
     return { ok: false, message: `Agent ${agentId} was not found` };
@@ -239,12 +238,13 @@ function attachmentRead(tools: unknown, functionId: string): AttachmentRead {
 }
 
 async function stageBody(
+  state: CatalogState,
   file: string,
   entry: Record<string, unknown>,
 ): Promise<{ skip: boolean; unavailable?: string; body: Record<string, unknown> }> {
   if (typeof entry.uses !== "string") return { skip: false, body: entry };
   const usedPath = path.resolve(path.dirname(file), entry.uses);
-  const read = await readTextRetry(usedPath);
+  const read = await readTextRetry(state, usedPath);
   if (!read.ok) {
     if (!read.missing) return { skip: true, unavailable: read.message, body: entry };
     console.warn(`artifact binding: skipped unreadable stage file ${usedPath}: ${read.message}`);
@@ -356,21 +356,21 @@ type CatalogSnapshot = {
 
 type CatalogMemo = { depth: number; snapshot?: Promise<CatalogSnapshot> };
 
-const catalogMemos = new Map<string, CatalogMemo>();
-const catalogInflight = new Map<string, Promise<CatalogSnapshot>>();
-
-function retainCatalog(projectRoot: string): () => void {
-  const slot = catalogMemos.get(projectRoot) ?? { depth: 0 };
+function retainCatalog(state: CatalogState, projectRoot: string): () => void {
+  const slot = state.memos.get(projectRoot) ?? { depth: 0 };
   slot.depth += 1;
-  catalogMemos.set(projectRoot, slot);
+  state.memos.set(projectRoot, slot);
   return () => {
     slot.depth -= 1;
-    if (slot.depth <= 0) catalogMemos.delete(projectRoot);
+    if (slot.depth <= 0) state.memos.delete(projectRoot);
   };
 }
 
-async function readPipelineFile(file: string): Promise<{ file: PipelineFile } | { unavailable: string } | { skip: true }> {
-  const read = await readTextRetry(file);
+async function readPipelineFile(
+  state: CatalogState,
+  file: string,
+): Promise<{ file: PipelineFile } | { unavailable: string } | { skip: true }> {
+  const read = await readTextRetry(state, file);
   if (!read.ok) {
     if (read.missing) return { skip: true };
     return { unavailable: read.message };
@@ -387,7 +387,7 @@ async function readPipelineFile(file: string): Promise<{ file: PipelineFile } | 
   return { file: { file, id: parsed.id, text: read.text } };
 }
 
-async function buildCatalogSnapshot(projectRoot: string): Promise<CatalogSnapshot> {
+async function buildCatalogSnapshot(state: CatalogState, projectRoot: string): Promise<CatalogSnapshot> {
   const manifest = await loadStageflowManifestOutcome(projectRoot);
   if (!manifest.ok) return { failure: manifestAccessFailure(projectRoot, manifest.issues), included: [], excludedIds: new Set() };
   if (manifest.value.manifest.catalog.pipelines.length === 0) {
@@ -402,22 +402,22 @@ async function buildCatalogSnapshot(projectRoot: string): Promise<CatalogSnapsho
   const excludedIds = new Set<string>();
   let readError = unreadable;
   for (const file of excluded) {
-    const read = await readPipelineFile(file);
+    const read = await readPipelineFile(state, file);
     if ("unavailable" in read) readError = read.unavailable;
     else if ("file" in read && read.file.id) excludedIds.add(read.file.id);
   }
   for (const file of included) {
-    const read = await readPipelineFile(file);
+    const read = await readPipelineFile(state, file);
     if ("unavailable" in read) readError = read.unavailable;
     else if ("file" in read) files.push(read.file);
   }
   return { included: files, excludedIds, unreadable: readError };
 }
 
-async function catalogSnapshot(projectRoot: string): Promise<CatalogSnapshot> {
-  const slot = catalogMemos.get(projectRoot);
+async function catalogSnapshot(state: CatalogState, projectRoot: string): Promise<CatalogSnapshot> {
+  const slot = state.memos.get(projectRoot);
   if (slot?.snapshot) return slot.snapshot;
-  const existing = catalogInflight.get(projectRoot);
+  const existing = state.inflight.get(projectRoot);
   if (existing) {
     if (slot) slot.snapshot = existing;
     return existing;
@@ -428,21 +428,22 @@ async function catalogSnapshot(projectRoot: string): Promise<CatalogSnapshot> {
     resolvePending = resolve;
     rejectPending = reject;
   });
-  catalogInflight.set(projectRoot, pending);
+  state.inflight.set(projectRoot, pending);
   if (slot) slot.snapshot = pending;
-  void buildCatalogSnapshot(projectRoot).then(resolvePending, rejectPending).finally(() => {
-    if (catalogInflight.get(projectRoot) === pending) catalogInflight.delete(projectRoot);
+  void buildCatalogSnapshot(state, projectRoot).then(resolvePending, rejectPending).finally(() => {
+    if (state.inflight.get(projectRoot) === pending) state.inflight.delete(projectRoot);
   });
   return pending;
 }
 
 async function stageFunctionAccess(
+  state: CatalogState,
   projectRoot: string,
   pipelineId: string,
   stageId: string,
   functionId: string,
 ): Promise<OwnerFunctionAccess> {
-  const snapshot = await catalogSnapshot(projectRoot);
+  const snapshot = await catalogSnapshot(state, projectRoot);
   if (snapshot.failure) return snapshot.failure;
   const matches = snapshot.included.filter((file) => file.id === pipelineId);
   if (matches.length === 0) {
@@ -454,7 +455,7 @@ async function stageFunctionAccess(
   }
   const matching = matches[0]!;
   const relative = path.relative(projectRoot, matching.file).replace(/\\/g, "/");
-  const found = await stageGrantInFile(matching.file, stageId, functionId, matching.text);
+  const found = await stageGrantInFile(state, matching.file, stageId, functionId, matching.text);
   if (found.state === "unavailable") return catalogUnavailable(found.message);
   if (found.state === "invalid") {
     return { ok: false, message: `Stage ${stageId} on pipeline ${pipelineId} could not be read: ${found.message}` };
@@ -476,6 +477,7 @@ async function stageFunctionAccess(
 }
 
 async function stageGrantInFile(
+  state: CatalogState,
   file: string,
   stageId: string,
   functionId: string,
@@ -483,7 +485,7 @@ async function stageGrantInFile(
 ): Promise<AttachmentRead | { state: "no-stage" } | { state: "unavailable"; message: string }> {
   let source = text;
   if (source === undefined) {
-    const read = await readTextRetry(file);
+    const read = await readTextRetry(state, file);
     if (!read.ok) {
       if (read.missing) return { state: "no-stage" };
       return { state: "unavailable", message: read.message };
@@ -503,7 +505,7 @@ async function stageGrantInFile(
   let sawStage = false;
   for (const raw of parsed.stages) {
     if (!isRecord(raw)) continue;
-    const loaded = await stageBody(file, raw);
+    const loaded = await stageBody(state, file, raw);
     if (loaded.unavailable) {
       const skippedId = typeof raw.id === "string" ? raw.id : "";
       if (skippedId === stageId) return { state: "unavailable", message: loaded.unavailable };
@@ -533,7 +535,8 @@ export type BindingCheck = {
   grants: FunctionGrant[];
 };
 
-export async function checkBinding(
+async function checkBinding(
+  state: CatalogState,
   projectRoot: string,
   owner: ArtifactOwner,
   binding: LiveBinding,
@@ -548,7 +551,7 @@ export async function checkBinding(
       grants: [],
     };
   }
-  const access = await ownerFunctionAccess(projectRoot, owner, binding.function);
+  const access = await ownerFunctionAccess(state, projectRoot, owner, binding.function);
   if (!access.ok) {
     return {
       failure: bindingFailure(
@@ -573,17 +576,18 @@ export async function checkBinding(
   };
 }
 
-export async function assertBindingsAtPublish(
+async function assertBindingsAtPublish(
+  state: CatalogState,
   projectRoot: string,
   owner: ArtifactOwner,
   bindings: readonly LiveBinding[],
 ): Promise<void> {
-  const release = retainCatalog(projectRoot);
+  const release = retainCatalog(state, projectRoot);
   try {
     const issues: ArtifactIssue[] = [];
     let failure: BindingFailure | undefined;
     for (let index = 0; index < bindings.length; index += 1) {
-      const result = await checkBinding(projectRoot, owner, bindings[index]!, index);
+      const result = await checkBinding(state, projectRoot, owner, bindings[index]!, index);
       if (!result.failure) continue;
       failure = failure ?? result.failure;
       issues.push(...result.failure.issues);
@@ -594,4 +598,35 @@ export async function assertBindingsAtPublish(
   } finally {
     release();
   }
+}
+
+export type BindingCatalog = {
+  ownerFunctionAccess(projectRoot: string, owner: ArtifactOwner, functionId: string): Promise<OwnerFunctionAccess>;
+  checkBinding(
+    projectRoot: string,
+    owner: ArtifactOwner,
+    binding: LiveBinding,
+    index: number,
+    definition?: FunctionDefinition,
+  ): Promise<BindingCheck>;
+  assertBindingsAtPublish(projectRoot: string, owner: ArtifactOwner, bindings: readonly LiveBinding[]): Promise<void>;
+};
+
+export type BindingCatalogOptions = {
+  /** Test hook: replaces catalog file reads. Production leaves this unset. */
+  readFile?: (file: string) => Promise<string>;
+};
+
+export function createBindingCatalog(options: BindingCatalogOptions = {}): BindingCatalog {
+  const state: CatalogState = {
+    memos: new Map(),
+    inflight: new Map(),
+    ...(options.readFile ? { readFile: options.readFile } : {}),
+  };
+  return {
+    ownerFunctionAccess: (projectRoot, owner, functionId) => ownerFunctionAccess(state, projectRoot, owner, functionId),
+    checkBinding: (projectRoot, owner, binding, index, definition) =>
+      checkBinding(state, projectRoot, owner, binding, index, definition),
+    assertBindingsAtPublish: (projectRoot, owner, bindings) => assertBindingsAtPublish(state, projectRoot, owner, bindings),
+  };
 }

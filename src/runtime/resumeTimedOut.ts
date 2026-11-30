@@ -9,6 +9,8 @@ import {
   resolveStageBrowserEnv,
 } from "../browser/stageBrowserEnv.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
@@ -52,6 +54,8 @@ export type ResumeTimedOutContext = {
   maxActiveStagesPerRun: number;
   operatorCatalog?: OperatorCatalog;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
 };
 
 export function assertResumableStage(
@@ -151,6 +155,8 @@ export async function reconstructTimedOutAndContinue(
         hitl: ctx.hitl,
         operatorCatalog: ctx.operatorCatalog,
         ...(ctx.browser !== undefined ? { browser: ctx.browser } : {}),
+        ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+        ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       },
       maxActiveStagesPerRun: ctx.maxActiveStagesPerRun,
       resumeFromStageId: stageId,
@@ -177,7 +183,7 @@ export async function reconstructTimedOutAndContinue(
         await store.updateRunStatus(runId, "failed");
         return { ok: false, reason };
       }
-      const browser = ctx.browser ?? defaultStageBrowserSupport();
+      const browser = (ctx.browser ??= defaultStageBrowserSupport());
       let prep;
       try {
         prep = await prepareResumeAttemptHome({

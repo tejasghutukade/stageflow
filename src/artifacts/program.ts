@@ -1575,34 +1575,50 @@ function toIssues(items: ProgramDiagnostic[]): ArtifactIssue[] {
   return items.map((item) => ({ path: item.path, code: item.code, message: item.message }));
 }
 
-let activeValidations = 0;
-const validationWaiters: Array<() => void> = [];
+type ValidationState = {
+  active: number;
+  waiters: Array<() => void>;
+};
 
-export async function withArtifactValidation<T>(run: () => Promise<T>): Promise<T> {
-  return withProgramValidation(run);
-}
-
-async function withProgramValidation<T>(run: () => Promise<T>): Promise<T> {
-  if (activeValidations >= MAX_CONCURRENT_PROGRAM_VALIDATIONS) {
-    if (validationWaiters.length >= MAX_QUEUED_PROGRAM_VALIDATIONS) {
+async function withProgramValidation<T>(state: ValidationState, run: () => Promise<T>): Promise<T> {
+  if (state.active >= MAX_CONCURRENT_PROGRAM_VALIDATIONS) {
+    if (state.waiters.length >= MAX_QUEUED_PROGRAM_VALIDATIONS) {
       throw new ArtifactPublishError(429, "artifact.resource_limit", "Too many program validations are waiting");
     }
     await new Promise<void>((resolve) => {
-      validationWaiters.push(resolve);
+      state.waiters.push(resolve);
     });
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
   } else {
-    activeValidations += 1;
+    state.active += 1;
   }
   try {
     return await run();
   } finally {
-    const next = validationWaiters.shift();
+    const next = state.waiters.shift();
     if (next) next();
-    else activeValidations -= 1;
+    else state.active -= 1;
   }
+}
+
+export type ProgramValidationGate = {
+  withArtifactValidation<T>(run: () => Promise<T>): Promise<T>;
+  assertLiveProgramAtPublish(
+    projectRoot: string,
+    manifest: LiveManifest,
+    load?: FunctionSchemaLoader,
+  ): Promise<ArtifactIssue[]>;
+};
+
+export function createProgramValidation(): ProgramValidationGate {
+  const state: ValidationState = { active: 0, waiters: [] };
+  return {
+    withArtifactValidation: (run) => withProgramValidation(state, run),
+    assertLiveProgramAtPublish: (projectRoot, manifest, load = loadFunctionOutputSchema) =>
+      withProgramValidation(state, () => assertLiveProgram(projectRoot, manifest, load)),
+  };
 }
 
 export async function loadFunctionOutputSchema(projectRoot: string, functionId: string): Promise<OutputSchema> {
@@ -1632,14 +1648,6 @@ async function loadSchemas(
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
-export async function assertLiveProgramAtPublish(
-  projectRoot: string,
-  manifest: LiveManifest,
-  load: FunctionSchemaLoader = loadFunctionOutputSchema,
-): Promise<ArtifactIssue[]> {
-  return withProgramValidation(() => assertLiveProgram(projectRoot, manifest, load));
 }
 
 async function assertLiveProgram(

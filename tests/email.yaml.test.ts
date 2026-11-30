@@ -6,7 +6,7 @@ import path from "node:path";
 import { stringify } from "yaml";
 import { EmailAccounts, resolveEmailSecret, type EmailAccountInput } from "../src/email/accounts.js";
 import { InMemoryEmailAdapter } from "../src/email/adapter.js";
-import { emailHostFor, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts } from "../src/email/host.js";
+import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts } from "../src/email/host.js";
 import { startUiServer } from "../src/server/http.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { mailServer } from "./fixtures/mailServers.js";
@@ -38,14 +38,34 @@ describe("email.yaml account startup", () => {
     }]);
     const accounts = new EmailAccounts(root);
     const loaded = accounts.get("personal");
-    expect(resolveEmailSecret(loaded.imap, {})).toBe("inline-receive-secret");
-    expect(resolveEmailSecret(loaded.smtp, {})).toBe("inline-send-secret");
+    expect(resolveEmailSecret(loaded.imap, accounts.secrets, {})).toBe("inline-receive-secret");
+    expect(resolveEmailSecret(loaded.smtp, accounts.secrets, {})).toBe("inline-send-secret");
     expect(JSON.stringify(accounts.list())).not.toContain("inline-receive-secret");
     expect(JSON.stringify(accounts.list())).not.toContain("inline-send-secret");
     const persisted = await readFile(savedPath(root), "utf8");
     expect(persisted).not.toContain("inline-receive-secret");
     expect(persisted).not.toContain("inline-send-secret");
-    expect(resolveEmailSecret(new EmailAccounts(root).get("personal").smtp, {})).toBe("inline-send-secret");
+    const reloaded = new EmailAccounts(root);
+    expect(resolveEmailSecret(reloaded.get("personal").smtp, reloaded.secrets, {})).toBe("inline-send-secret");
+  });
+  it("keeps inline secrets in the owning bag only", async () => {
+    const rootA = await workspace();
+    const rootB = await workspace();
+    const account = { ...input(), accountId: "personal" };
+    await configure(rootA, [{ ...account,
+      imap: { ...account.imap, auth: { type: "password", password: "secret-from-a" } },
+      smtp: { ...account.smtp, auth: { type: "password", password: "secret-from-a-smtp" } },
+    }]);
+    await configure(rootB, [{ ...account,
+      imap: { ...account.imap, auth: { type: "password", password: "secret-from-b" } },
+      smtp: { ...account.smtp, auth: { type: "password", password: "secret-from-b-smtp" } },
+    }]);
+    const a = new EmailAccounts(rootA);
+    const b = new EmailAccounts(rootB);
+    expect(resolveEmailSecret(a.get("personal").imap, a.secrets, {})).toBe("secret-from-a");
+    expect(resolveEmailSecret(b.get("personal").imap, b.secrets, {})).toBe("secret-from-b");
+    expect(() => resolveEmailSecret(a.get("personal").imap, b.secrets, {})).toThrow("EMAIL_AUTH_FAILED");
+    expect(() => resolveEmailSecret(b.get("personal").imap, a.secrets, {})).toThrow("EMAIL_AUTH_FAILED");
   });
   it("normalizes only grouped Gmail app passwords", async () => {
     const root = await workspace();
@@ -54,9 +74,10 @@ describe("email.yaml account startup", () => {
       smtp: { ...account.smtp, host: "smtp.gmail.com", auth: { type: "password", password: "abcd efgh ijkl mnop" } },
       imap: { ...account.imap, auth: { type: "password", password: "abcd efgh ijkl mnop" } },
     }]);
-    const loaded = new EmailAccounts(root).get("personal");
-    expect(resolveEmailSecret(loaded.smtp, {})).toBe("abcdefghijklmnop");
-    expect(resolveEmailSecret(loaded.imap, {})).toBe("abcd efgh ijkl mnop");
+    const accounts = new EmailAccounts(root);
+    const loaded = accounts.get("personal");
+    expect(resolveEmailSecret(loaded.smtp, accounts.secrets, {})).toBe("abcdefghijklmnop");
+    expect(resolveEmailSecret(loaded.imap, accounts.secrets, {})).toBe("abcd efgh ijkl mnop");
   });
   it("loads multiple stable IDs, preserves defaults and all account settings", async () => {
     const root = await workspace();
@@ -211,7 +232,8 @@ describe("email.yaml account startup", () => {
     const response = await (await fetch(`${host.url}/api/email/accounts`)).text();
     expect(response).toContain("company-inbox"); expect(response).not.toContain("fixture-secret");
     const stage = { id: "inspect", model: "test", system_prompt: "Inspect", email: [{ accountId: "company-inbox", operations: ["search" as const] }] };
-    const email = emailHostFor(root); validateStageEmailAccounts(email.accounts, stage);
+    const email = createEmailHost(root); cleanup.push(() => email.stop());
+    validateStageEmailAccounts(email.accounts, stage);
     expect(await stageEmail(email.mailbox, stage, "run").search({ accountId: "company-inbox" })).toEqual({ messages: [] });
     for (const method of ["PATCH", "DELETE"]) {
       const response = await fetch(`${host.url}/api/email/accounts/company-inbox`, { method, headers: { Origin: host.url },

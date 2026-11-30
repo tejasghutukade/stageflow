@@ -48,13 +48,16 @@ export class TurnBudgets {
   }
 }
 
-let cardLimiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+export type CardRateLimiter = {
+  /** Cards per minute for one surface (`surfaceKey`). */
+  take(key: string, nowMs: number): { ok: true } | { ok: false; retryAfterSec: number };
+};
 
-/** Cards per minute for one surface (`surfaceKey`). */
-export function takeCardRate(key: string, nowMs: number): { ok: true } | { ok: false; retryAfterSec: number } {
-  return cardLimiter.take(key, SESSION_ARTIFACT_RATE_LIMIT, nowMs);
-}
-
-export function resetCardLimiterForTests(): void {
-  cardLimiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+export function createCardRateLimiter(): CardRateLimiter {
+  const limiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+  return {
+    take(key, nowMs) {
+      return limiter.take(key, SESSION_ARTIFACT_RATE_LIMIT, nowMs);
+    },
+  };
 }

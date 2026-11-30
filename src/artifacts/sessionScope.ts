@@ -13,10 +13,41 @@ export const SESSION_ARTIFACTS_PER_MESSAGE = 4;
 export const SESSION_ARTIFACT_RATE_LIMIT = 12;
 export const SESSION_ARTIFACT_RATE_WINDOW_MS = 60_000;
 
-let limiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+export type SessionArtifactScope = {
+  assertSessionArtifactCaps(db: Database.Database, sessionId: string, presentedInMessage: number, nowMs: number): void;
+};
 
-export function resetSessionArtifactLimiterForTests(): void {
-  limiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+export function createSessionArtifactScope(): SessionArtifactScope {
+  const limiter = new SlidingWindowLimiter(SESSION_ARTIFACT_RATE_WINDOW_MS);
+  return {
+    assertSessionArtifactCaps(db, sessionId, presentedInMessage, nowMs) {
+      const rate = limiter.take(sessionId, SESSION_ARTIFACT_RATE_LIMIT, nowMs);
+      if (!rate.ok) {
+        throw new ArtifactPublishError(
+          429,
+          "ui.rate_limited",
+          `Too many session artifacts. Try again in ${rate.retryAfterSec}s`,
+          [{ path: "program", message: `Too many session artifacts. Try again in ${rate.retryAfterSec}s` }],
+        );
+      }
+      if (presentedInMessage > SESSION_ARTIFACTS_PER_MESSAGE) {
+        throw new ArtifactPublishError(429, "ui.message_cap", "This message already has the maximum number of session artifacts", [
+          { path: "program", message: "This message already has the maximum number of session artifacts" },
+        ]);
+      }
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM artifacts
+       WHERE scope = 'session' AND source_session_id = ? AND deleted_at IS NULL AND status = 'available'`,
+        )
+        .get(sessionId) as { n: number };
+      if (Number(row.n) >= SESSION_ARTIFACTS_PER_SESSION) {
+        throw new ArtifactPublishError(429, "ui.session_cap", "This conversation already has the maximum number of session artifacts", [
+          { path: "program", message: "This conversation already has the maximum number of session artifacts" },
+        ]);
+      }
+    },
+  };
 }
 
 export function sessionArtifactExpiresAt(nowMs: number): string {
@@ -25,39 +56,6 @@ export function sessionArtifactExpiresAt(nowMs: number): string {
 
 export function newSessionArtifactId(): string {
   return `c${randomBytes(8).toString("hex")}`;
-}
-
-export function assertSessionArtifactCaps(
-  db: Database.Database,
-  sessionId: string,
-  presentedInMessage: number,
-  nowMs: number,
-): void {
-  const rate = limiter.take(sessionId, SESSION_ARTIFACT_RATE_LIMIT, nowMs);
-  if (!rate.ok) {
-    throw new ArtifactPublishError(
-      429,
-      "ui.rate_limited",
-      `Too many session artifacts. Try again in ${rate.retryAfterSec}s`,
-      [{ path: "program", message: `Too many session artifacts. Try again in ${rate.retryAfterSec}s` }],
-    );
-  }
-  if (presentedInMessage > SESSION_ARTIFACTS_PER_MESSAGE) {
-    throw new ArtifactPublishError(429, "ui.message_cap", "This message already has the maximum number of session artifacts", [
-      { path: "program", message: "This message already has the maximum number of session artifacts" },
-    ]);
-  }
-  const row = db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM artifacts
-       WHERE scope = 'session' AND source_session_id = ? AND deleted_at IS NULL AND status = 'available'`,
-    )
-    .get(sessionId) as { n: number };
-  if (Number(row.n) >= SESSION_ARTIFACTS_PER_SESSION) {
-    throw new ArtifactPublishError(429, "ui.session_cap", "This conversation already has the maximum number of session artifacts", [
-      { path: "program", message: "This conversation already has the maximum number of session artifacts" },
-    ]);
-  }
 }
 
 export function promoteSessionArtifact(db: Database.Database, storageKey: string, now = new Date().toISOString()): void {

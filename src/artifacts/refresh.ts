@@ -8,7 +8,7 @@ import { createFunctionInvoker } from "../functions/invoke.js";
 import { FunctionError } from "../functions/service.js";
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
-import { checkBinding } from "./bindings.js";
+import { createBindingCatalog, type BindingCatalog } from "./bindings.js";
 import { expiredContentMessage } from "./content.js";
 import { LIVE_SNAPSHOT_MAX_BYTES, ArtifactPublishError } from "./limits.js";
 import { loadStoredLiveBindings } from "./htmlManifest.js";
@@ -24,7 +24,7 @@ import {
   snapshotNeedsRefresh,
   type ArtifactSnapshotSource,
 } from "./refreshPolicy.js";
-import { coordinateRefresh, refreshInFlightCount, type RefreshShareOptions } from "./refreshShare.js";
+import { createRefreshShare, type RefreshShare, type RefreshShareOptions } from "./refreshShare.js";
 
 export type ArtifactRefreshDeps = {
   /** Absolute catalog path (or the wire id when the project has no catalog root). Used to load functions. */
@@ -99,10 +99,14 @@ type ArtifactLiveRow = {
  * lock. They are not subject to the cap. Aborting a joined caller does not cancel
  * the shared execution.
  */
-const refreshHeld = new AsyncLocalStorage<Set<string>>();
-const refreshQueues = new Map<string, Array<{ kind: RefreshLockKind; run: () => Promise<void> }>>();
-const refreshRunning = new Map<string, RefreshLockKind>();
-const refreshLeadersPending = new Map<string, number>();
+type RefreshJob = { kind: RefreshLockKind; run: () => Promise<void> };
+
+type RefreshLockState = {
+  held: AsyncLocalStorage<Set<string>>;
+  queues: Map<string, RefreshJob[]>;
+  running: Map<string, RefreshLockKind>;
+  leaders: Map<string, number>;
+};
 
 export const REFRESH_QUEUE_WAITING = 32;
 export const SNAPSHOT_MAX_DEPTH = 64;
@@ -117,62 +121,58 @@ function bumpCount(map: Map<string, number>, key: string, delta: number): void {
   else map.set(key, next);
 }
 
-function refreshExecutionCount(key: string): number {
-  let count = refreshRunning.get(key) === "refresh" ? 1 : 0;
-  count += (refreshQueues.get(key) ?? []).filter((job) => job.kind === "refresh").length;
-  count += refreshLeadersPending.get(key) ?? 0;
+function refreshExecutionCount(state: RefreshLockState, key: string): number {
+  let count = state.running.get(key) === "refresh" ? 1 : 0;
+  count += (state.queues.get(key) ?? []).filter((job) => job.kind === "refresh").length;
+  count += state.leaders.get(key) ?? 0;
   return count;
 }
 
-export function tryBeginRefreshLeader(key: string): boolean {
-  if (refreshExecutionCount(key) > REFRESH_QUEUE_WAITING) return false;
-  bumpCount(refreshLeadersPending, key, 1);
+function tryBeginRefreshLeader(state: RefreshLockState, key: string): boolean {
+  if (refreshExecutionCount(state, key) > REFRESH_QUEUE_WAITING) return false;
+  bumpCount(state.leaders, key, 1);
   return true;
 }
 
-export function refreshLeaderEntered(key: string): void {
-  bumpCount(refreshLeadersPending, key, -1);
+function refreshLeaderEntered(state: RefreshLockState, key: string): void {
+  bumpCount(state.leaders, key, -1);
 }
 
-export function refreshShareIdle(): boolean {
-  return (
-    refreshInFlightCount() === 0 &&
-    refreshLeadersPending.size === 0 &&
-    refreshRunning.size === 0 &&
-    refreshQueues.size === 0
-  );
+function heldRefreshKeys(state: RefreshLockState): string[] {
+  return [...new Set([...state.running.keys(), ...state.queues.keys()])];
 }
 
-function pumpRefreshLock(key: string): void {
-  if (refreshRunning.has(key)) return;
-  const queue = refreshQueues.get(key);
+function pumpRefreshLock(state: RefreshLockState, key: string): void {
+  if (state.running.has(key)) return;
+  const queue = state.queues.get(key);
   if (!queue || queue.length === 0) {
-    refreshQueues.delete(key);
+    state.queues.delete(key);
     return;
   }
   const job = queue.shift()!;
-  if (queue.length === 0) refreshQueues.delete(key);
-  refreshRunning.set(key, job.kind);
-  const nextHeld = new Set(refreshHeld.getStore());
+  if (queue.length === 0) state.queues.delete(key);
+  state.running.set(key, job.kind);
+  const nextHeld = new Set(state.held.getStore());
   nextHeld.add(key);
-  void refreshHeld
+  void state.held
     .run(nextHeld, job.run)
     .finally(() => {
-      refreshRunning.delete(key);
-      pumpRefreshLock(key);
+      state.running.delete(key);
+      pumpRefreshLock(state, key);
     });
 }
 
-export function refreshLockHeld(key: string): boolean {
-  return refreshRunning.has(key) || (refreshQueues.get(key)?.length ?? 0) > 0;
+function refreshLockHeld(state: RefreshLockState, key: string): boolean {
+  return state.running.has(key) || (state.queues.get(key)?.length ?? 0) > 0;
 }
 
-export function withRefreshLock<T>(
+function withRefreshLock<T>(
+  state: RefreshLockState,
   key: string,
   fn: () => Promise<T>,
   kind: RefreshLockKind = "refresh",
 ): Promise<T> {
-  const held = refreshHeld.getStore();
+  const held = state.held.getStore();
   if (held?.has(key)) return fn();
   return new Promise<T>((resolve, reject) => {
     const job = {
@@ -185,10 +185,10 @@ export function withRefreshLock<T>(
         }
       },
     };
-    let queue = refreshQueues.get(key);
+    let queue = state.queues.get(key);
     if (!queue) {
       queue = [];
-      refreshQueues.set(key, queue);
+      state.queues.set(key, queue);
     }
     if (kind === "mutate") {
       const nextRefresh = queue.findIndex((entry) => entry.kind === "refresh");
@@ -197,8 +197,54 @@ export function withRefreshLock<T>(
     } else {
       queue.push(job);
     }
-    pumpRefreshLock(key);
+    pumpRefreshLock(state, key);
   });
+}
+
+export type ArtifactRefresh = {
+  catalog: BindingCatalog;
+  share: RefreshShare;
+  refreshShareIdle(): boolean;
+  refreshLockHeld(key: string): boolean;
+  withRefreshLock<T>(key: string, fn: () => Promise<T>, kind?: RefreshLockKind): Promise<T>;
+  refreshArtifact(
+    db: Database.Database,
+    deps: ArtifactRefreshDeps,
+    key: string,
+    options?: ArtifactRefreshOptions,
+  ): Promise<ArtifactRefreshResult>;
+  recoverRefreshingArtifacts(
+    db: Database.Database,
+    scope?: RecoverRefreshingScope,
+    nowMs?: number,
+  ): number;
+};
+
+export function createArtifactRefresh(catalog: BindingCatalog = createBindingCatalog()): ArtifactRefresh {
+  const state: RefreshLockState = {
+    held: new AsyncLocalStorage(),
+    queues: new Map(),
+    running: new Map(),
+    leaders: new Map(),
+  };
+  const share = createRefreshShare({
+    tryBeginRefreshLeader: (key) => tryBeginRefreshLeader(state, key),
+    refreshLeaderEntered: (key) => refreshLeaderEntered(state, key),
+  });
+  return {
+    catalog,
+    share,
+    refreshShareIdle: () =>
+      share.refreshInFlightCount() === 0 &&
+      state.leaders.size === 0 &&
+      state.running.size === 0 &&
+      state.queues.size === 0,
+    refreshLockHeld: (key) => refreshLockHeld(state, key),
+    withRefreshLock: (key, fn, kind) => withRefreshLock(state, key, fn, kind),
+    refreshArtifact: (db, deps, key, options) => runRefreshArtifact(state, share, catalog, db, deps, key, options),
+    recoverRefreshingArtifacts: (db, scope, nowMs) =>
+      recoverRefreshingArtifacts(db, scope, nowMs, heldRefreshKeys(state)),
+  };
 }
 
 
@@ -521,17 +567,20 @@ function freshIfStaleResult(
   };
 }
 
-export async function refreshArtifact(
+async function runRefreshArtifact(
+  state: RefreshLockState,
+  share: RefreshShare,
+  catalog: BindingCatalog,
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions = {},
 ): Promise<ArtifactRefreshResult> {
-  return coordinateRefresh(
+  return share.coordinateRefresh(
     key,
     options,
-    () => withRefreshLock(key, () => refreshLocked(db, deps, key, options)),
-    (next) => refreshArtifact(db, deps, key, next),
+    () => withRefreshLock(state, key, () => refreshLocked(db, deps, key, options, catalog)),
+    (next) => runRefreshArtifact(state, share, catalog, db, deps, key, next),
     {
       onCapacity: () => capacityRefreshResult(db, deps, key, options),
       freshCache: () => freshIfStaleResult(db, deps, key, options),
@@ -560,6 +609,7 @@ export function recoverRefreshingArtifacts(
   db: Database.Database,
   scope: RecoverRefreshingScope = "startup",
   nowMs: number = Date.now(),
+  heldKeys: readonly string[] = [],
 ): number {
   const columns = db.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>;
   if (!columns.some((column) => column.name === "live_status")) return 0;
@@ -578,7 +628,6 @@ export function recoverRefreshingArtifacts(
   if (scope === "startup") {
     return db.prepare(staleSql).run().changes;
   }
-  const heldKeys = [...new Set([...refreshRunning.keys(), ...refreshQueues.keys()])];
   const staleBefore = new Date(nowMs - REFRESH_RECOVERY_STALE_MS).toISOString();
   const sweepSql = `${staleSql} AND updated_at < ?${
     heldKeys.length > 0 ? ` AND key NOT IN (${heldKeys.map(() => "?").join(", ")})` : ""
@@ -613,6 +662,7 @@ async function refreshLocked(
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
+  catalog: BindingCatalog,
 ): Promise<ArtifactRefreshResult> {
   let markedRefreshing = false;
   try {
@@ -663,7 +713,7 @@ async function refreshLocked(
     for (let index = 0; index < manifest.bindings.length; index += 1) {
       const binding = manifest.bindings[index]!;
       if (!runnable.has(binding.id)) continue;
-      const outcome = await executeLiveBinding(db, deps.projectRoot, owner, binding, index, invoke);
+      const outcome = await executeLiveBinding(db, deps.projectRoot, owner, binding, index, invoke, catalog);
       if (outcome.code) errors.push({ binding_id: binding.id, code: outcome.code });
       else if (outcome.valueJson !== undefined) {
         ready.push({ binding, valueJson: outcome.valueJson, duration: outcome.duration ?? 0 });
@@ -787,11 +837,12 @@ export async function executeLiveBinding(
   binding: LiveBinding,
   index: number,
   invoke: NonNullable<ArtifactRefreshDeps["invoke"]>,
+  catalog: BindingCatalog,
   pinned?: { definition: FunctionDefinition; revision: number },
 ): Promise<{ code?: string; valueJson?: string; duration?: number }> {
   try {
     const loaded = pinned ?? (await loadPinnedFunction(db, projectRoot, binding.function));
-    const checked = await checkBinding(projectRoot, owner, binding, index, loaded?.definition);
+    const checked = await catalog.checkBinding(projectRoot, owner, binding, index, loaded?.definition);
     if (checked.failure) return { code: checked.failure.code };
     if (!loaded) return { code: "artifact.function_changed" };
     const started = Date.now();
