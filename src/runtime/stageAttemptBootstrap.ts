@@ -1,4 +1,4 @@
-import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { ownerScope } from "../owner/ownerScope.js";import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import {
   listPublishedIdsForAttempt,
@@ -857,6 +857,7 @@ export async function openStageAttempt(
     input.agent,
     {
       roots,
+      owner: ownerScope(meta.ownerScope),
       stage: input.stage,
       stageId,
       runId: input.runId,

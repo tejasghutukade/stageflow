@@ -192,7 +192,6 @@
     "src/evals/engine/promptfoo/PromptfooEngine.ts",
     "src/evals/engine/promptfoo/guard.ts",
     "src/evals/engine/promptfoo/install.ts",
-    "src/evals/engine/promptfoo/judgeServices.ts",
     "src/evals/engine/promptfoo/locate.ts",
     "src/evals/manager.ts",
     "src/evals/providerKeys.ts",
@@ -216,6 +215,7 @@
     "src/mcp/writeTarget.ts",
     "src/memory/host.ts",
     "src/models/catalog.ts",
+    "src/models/localModelAccess.ts",
     "src/operatorAgent/docsRetrieval.ts",
     "src/operatorAgent/piModel.ts",
     "src/operatorAgent/profiles/agentAuthor.ts",
@@ -304,5 +304,6 @@
     "src/workshop/buildStore.ts",
     "src/workshop/chatAttachments.ts",
     "src/workshop/sessionStore.ts"
-  ]
+  ],
+  "model_runtime": []
 }

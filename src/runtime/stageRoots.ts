@@ -32,7 +32,7 @@ export type StageRoots = {
   checkoutRoot?: string;
   agentDir: string;
   attempt?: number;
-  /** Durable Pi auth.json path for ModelRuntime.create({ authPath }). */
+  /** Durable Pi auth.json path for the model runtime opened through model access. */
   authPath?: string;
   /**
    * Sandbox container `stageWorker.ts` started for this attempt, if any.

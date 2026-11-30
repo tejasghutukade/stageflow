@@ -11,7 +11,6 @@ import path from "node:path";
 import {
   type AgentSession,
   defineTool,
-  ModelRuntime,
   resolveCliModel,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
@@ -32,9 +31,13 @@ import { findProviderSupport } from "../agent/providerSupport.js";
 import "../agent/cursorProvider.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import type { McpToolDeps } from "../mcp/deps.js";
+import { createLocalModelAccess } from "../models/localModelAccess.js";
+import type { ModelAccess } from "../models/modelAccess.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   isUsableAuthFile,
+  currentAuthPath,
   resolveCredentialBinding,
 } from "../runtime/credentialBinding.js";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
@@ -78,6 +81,8 @@ export type PiOperatorAgentModelOptions = {
   agentDir?: string;
   /** Override credential auth.json; defaults via resolveCredentialBinding(cwd). */
   authPath?: string;
+  /** Host-owned model access. When absent, the local implementation is created for this model. */
+  modelAccess?: ModelAccess;
   /** Model id; defaults via resolveWorkshopModel. */
   model?: string | null;
   settingsDefault?: string | null;
@@ -103,6 +108,8 @@ export type PiOperatorOpenSessionInput = {
   customTools: ReturnType<typeof defineTool>[];
   modelId: string;
   authPath: string;
+  /** Set only when the caller pinned an auth.json; otherwise model access resolves it. */
+  binding?: { authPath: string };
   piSessionDir?: string;
 };
 
@@ -376,6 +383,7 @@ function extractAssistantText(message: {
 
 async function openDefaultPiSession(
   input: PiOperatorOpenSessionInput,
+  modelAccess: ModelAccess,
 ): Promise<PiOperatorSessionHandle> {
   const provider = findProviderSupport(input.modelId);
   if (!provider && !isUsableAuthFile(input.authPath)) {
@@ -397,10 +405,12 @@ async function openDefaultPiSession(
     await mkdir(input.piSessionDir, { recursive: true });
   }
 
-  const modelRuntime = await ModelRuntime.create({
-    authPath: input.authPath,
-    modelsPath: path.join(path.dirname(input.authPath), "models.json"),
+  const modelRuntime = await modelAccess.openModelRuntime({
+    owner: LOCAL_OWNER,
+    purpose: "operator",
+    ...(input.binding ? { binding: input.binding } : {}),
   });
+  if (modelRuntime === undefined) throw new Error("Model access is unavailable.");
   const applyCursorRuntimeKey = async (modelId: string): Promise<void> => {
     if (!isCursorModelRef(modelId)) return;
     const key = readCursorApiKey();
@@ -537,7 +547,9 @@ export function createPiOperatorAgentModel(
 ): PiOperatorAgentModel {
   const cwd = options.cwd;
   const agentDir = options.agentDir ?? workshopAgentDir();
-  const openPiSession = options.openPiSession ?? openDefaultPiSession;
+  const modelAccess = options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath });
+  const openPiSession =
+    options.openPiSession ?? ((input: PiOperatorOpenSessionInput) => openDefaultPiSession(input, modelAccess));
   const bindings = new WeakMap<OperatorAgentToolContext, BoundPiState>();
   const activeTools = new Set<OperatorAgentToolContext>();
 
@@ -620,6 +632,7 @@ export function createPiOperatorAgentModel(
       customTools,
       modelId: modelId ?? resolveModelId(),
       authPath: resolveAuthPath(),
+      ...(options.authPath ? { binding: { authPath: options.authPath } } : {}),
       ...(options.piSessionDir ? { piSessionDir: options.piSessionDir } : {}),
     });
 
@@ -796,6 +809,7 @@ export function createLiveWorkshopOperatorHost(
     cwd,
     agentDir,
     authPath,
+    modelAccess,
     model,
     settingsDefault,
     profileDefault,
@@ -814,6 +828,7 @@ export function createLiveWorkshopOperatorHost(
       cwd,
       ...(agentDir !== undefined ? { agentDir } : {}),
       ...(authPath !== undefined ? { authPath } : {}),
+      ...(modelAccess !== undefined ? { modelAccess } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(settingsDefault !== undefined ? { settingsDefault } : {}),
       ...(profileDefault !== undefined ? { profileDefault } : {}),

@@ -5,11 +5,14 @@ import {
   defineTool,
   type ExtensionFactory,
   type InlineExtension,
-  ModelRuntime,
   resolveCliModel,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createLocalModelAccess } from "../../models/localModelAccess.js";
+import type { ModelAccess } from "../../models/modelAccess.js";
+import { LOCAL_OWNER } from "../../owner/ownerScope.js";
+import { currentAuthPath } from "../../runtime/credentialBinding.js";
 import { collectMcpExtensionToolNames, mcpToolMetadataMissing } from "../../agent/piAdapter.js";
 import { attachIsolatedMcp } from "../../agent/piIsolatedMcp.js";
 import { warmIsolatedMcpMetadata } from "../../agent/piIsolatedMcpProbe.js";
@@ -63,6 +66,8 @@ export type PiRuntimeOptions = {
   agentDir: string;
   /** Host-owned catalog; when absent, a fresh catalog is created for this runtime. */
   modelCatalog?: ModelCatalog;
+  /** Host-owned model access. When absent, the local implementation is created for this runtime. */
+  modelAccess?: ModelAccess;
   sandbox?: SandboxRunner;
   /** Whether chat readers can reach the HTML card sandbox: live.html cards are taught and accepted only while true. */
   htmlCardsAvailable?: boolean | (() => boolean);
@@ -99,6 +104,8 @@ export type PiRuntimeOptions = {
 };
 
 export type OpenSessionInput = {
+  /** Why the model is opened: an agent turn, or a one-shot judge call. */
+  purpose: "agent" | "agent-judge";
   consumerTools?: import("../../identity/types.js").ConsumerRuntimeTool[];
   projectRoot: string;
   definition: AgentDefinition;
@@ -209,7 +216,11 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   let session: AgentSession | undefined;
   try {
     await mkdir(options.agentDir, { recursive: true });
-    const modelRuntime = await ModelRuntime.create({ authPath, modelsPath: path.join(path.dirname(authPath), "models.json") });
+    const modelRuntime = await (options.modelAccess ?? createLocalModelAccess({ resolveAuthPath: currentAuthPath })).openModelRuntime({
+      owner: LOCAL_OWNER,
+      purpose: input.purpose,
+    });
+    if (modelRuntime === undefined) throw new AgentError("agent.backend_unavailable", "Model access is unavailable.");
     if (isCursorModelRef(modelId)) {
       const key = readCursorApiKey();
       if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
@@ -596,6 +607,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
     const presentSection = genUiPresentPrompt(surface.policy);
     const systemPrompt = presentSection === undefined ? withArtifacts : `${withArtifacts}\n\n${presentSection}`;
     state.opened = await open({
+      purpose: "agent",
       projectRoot,
       definition,
       systemPrompt,
@@ -805,6 +817,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
     },
     async judge(input) {
       const opened = await open({
+        purpose: "agent-judge",
         projectRoot: input.projectRoot,
         definition: { ...input.definition, tools: { ...input.definition.tools, builtin: [], builtin_tools: [], mcp: {}, skills: [] }, sub_agents: [] },
         systemPrompt: input.systemPrompt ?? "You are a strict evaluator. Answer only with the requested number.",

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.6] - 2026-11-30
+
+### Changed
+- Internal: every Pi model runtime is opened through one model access interface that takes an owner.
+
 ## [0.71.5] - 2026-11-29
 
 ### Changed

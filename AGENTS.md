@@ -46,6 +46,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `evals/` | Evals: stats, scoring, compare, plan and snapshot, run manager, graders (envelope and conversation), case runners (`runner/`: stage in `stageCaseRunner.ts`, agent in `agentCaseRunner.ts` with user drivers and the simulator), `EvalEngine` interface with `FakeEngine` and the promptfoo engine (`engine/promptfoo/`), read models for the API (see Evals below) |
 | `envelope/` | Envelope schema and validation |
 | `secrets/` | Secret source interface and the file implementation; Stageflow-owned secret files are read and written only here |
+| `models/` | Model catalog and model access. `modelAccess.ts`: the only way to open a Pi model runtime; takes an owner. `localModelAccess.ts` is the local implementation and the only `ModelRuntime.create` call (`tests/architecture.boundaries.test.ts`, rule `model_runtime`) |
 | `owner/` | Owner scope: the one owner type, its resolver and request context. Code below the HTTP/MCP layer takes an owner as an argument |
 
 Entry point: `src/cli.ts`. Library exports: `src/index.ts`.

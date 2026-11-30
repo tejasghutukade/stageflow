@@ -1,10 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile, chmod, access } from "node:fs/promises";
 import path from "node:path";
-import {
-  CredentialSynchronizationError,
-  ModelRuntime,
-} from "@earendil-works/pi-coding-agent";
+import { CredentialSynchronizationError } from "@earendil-works/pi-coding-agent";
 import type {
   AuthEvent,
   AuthInteraction,
@@ -18,7 +15,11 @@ import {
   resolveCredentialBinding,
   writeCredentialSourceToContext,
   isUsableAuthFile,
+  currentAuthPath,
 } from "../runtime/credentialBinding.js";
+import { createLocalModelAccess } from "../models/localModelAccess.js";
+import type { ModelAccess } from "../models/modelAccess.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { getCursorHostStatus } from "./cursorProvider.js";
 import {
   readPersistedCredentialSourceFromContext,
@@ -135,14 +136,27 @@ export class ProviderAuthError extends Error {
   }
 }
 
-const defaultCreateRuntime: CreateProviderAuthRuntime = async (authPath) =>
-  ModelRuntime.create({
-    authPath,
-    // ModelRuntime otherwise reads models.json from PI_CODING_AGENT_DIR,
-    // which stays on the process data directory.
-    modelsPath: path.join(path.dirname(authPath), "models.json"),
-    refreshOnCreate: false,
-  });
+function isAccessBacked(create: CreateProviderAuthRuntime): boolean {
+  return (create as { accessBacked?: true }).accessBacked === true;
+}
+
+/** Provider login, logout and status open Pi's runtime through the Host's model access. */
+export function createProviderAuthRuntime(access: ModelAccess): CreateProviderAuthRuntime {
+  const create: CreateProviderAuthRuntime = async () => {
+    const runtime = await access.openModelRuntime({
+      owner: LOCAL_OWNER,
+      purpose: "provider-auth",
+      refreshOnCreate: false,
+    });
+    if (runtime === undefined) throw new ProviderAuthError("Provider auth is unavailable", 500);
+    return runtime;
+  };
+  return Object.assign(create, { accessBacked: true as const });
+}
+
+const defaultCreateRuntime = createProviderAuthRuntime(
+  createLocalModelAccess({ resolveAuthPath: currentAuthPath }),
+);
 
 async function ensurePiAuthFile(authPath: string): Promise<string> {
   const resolved = path.resolve(authPath);
@@ -195,9 +209,9 @@ async function openReadRuntime(
   ctx: ProviderAuthContext,
 ): Promise<ProviderAuthRuntime> {
   const binding = resolveCredentialBinding(cwd);
-  // ModelRuntime.create writes auth.json when that file is missing.
+  // Opening Pi's runtime writes auth.json when that file is missing.
   if (
-    ctx.createRuntime === defaultCreateRuntime &&
+    isAccessBacked(ctx.createRuntime) &&
     !existsSync(binding.authPath)
   ) {
     return catalogRuntime();

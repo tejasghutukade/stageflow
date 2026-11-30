@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { resolveCredentialBinding } from "../../../runtime/credentialBinding.js";
+import { createLocalModelAccess } from "../../../models/localModelAccess.js";
+import type { ModelAccess } from "../../../models/modelAccess.js";
+import { LOCAL_OWNER } from "../../../owner/ownerScope.js";
+import { currentAuthPath, resolveCredentialBinding } from "../../../runtime/credentialBinding.js";
 import type { JudgeMapping } from "../../judgeProviders.js";
 import { readAuthKey } from "../../providerKeys.js";
 import type { JudgePrice } from "./normalize.js";
@@ -23,29 +23,35 @@ export const defaultResolveJudgeKey: JudgeKeyResolver = (mapping, projectRoot) =
   return fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : undefined;
 };
 
-export const defaultLoadJudgePrices: JudgePriceLoader = async (modelIds, projectRoot) => {
-  const prices = new Map<string, JudgePrice>();
-  if (modelIds.length === 0) return prices;
-  try {
-    const authPath = resolveCredentialBinding(projectRoot).authPath;
-    if (!existsSync(authPath)) return prices;
-    const runtime = await ModelRuntime.create({
-      authPath,
-      modelsPath: path.join(path.dirname(authPath), "models.json"),
-      refreshOnCreate: false,
-    });
-    for (const id of modelIds) {
-      const slash = id.indexOf("/");
-      const model = runtime
-        .getModels(id.slice(0, slash))
-        .find((candidate) => candidate.id === id.slice(slash + 1));
-      const cost = model?.cost;
-      if (cost !== undefined && typeof cost.input === "number" && typeof cost.output === "number") {
-        prices.set(id, { inputPerMillion: cost.input, outputPerMillion: cost.output });
+export function createJudgePriceLoader(access: ModelAccess): JudgePriceLoader {
+  return async (modelIds) => {
+    const prices = new Map<string, JudgePrice>();
+    if (modelIds.length === 0) return prices;
+    try {
+      const runtime = await access.openModelRuntime({
+        owner: LOCAL_OWNER,
+        purpose: "eval-prices",
+        refreshOnCreate: false,
+        ifExists: true,
+      });
+      if (runtime === undefined) return prices;
+      for (const id of modelIds) {
+        const slash = id.indexOf("/");
+        const model = runtime
+          .getModels(id.slice(0, slash))
+          .find((candidate) => candidate.id === id.slice(slash + 1));
+        const cost = model?.cost;
+        if (cost !== undefined && typeof cost.input === "number" && typeof cost.output === "number") {
+          prices.set(id, { inputPerMillion: cost.input, outputPerMillion: cost.output });
+        }
       }
+    } catch {
+      return prices;
     }
-  } catch {
     return prices;
-  }
-  return prices;
-};
+  };
+}
+
+export const defaultLoadJudgePrices: JudgePriceLoader = createJudgePriceLoader(
+  createLocalModelAccess({ resolveAuthPath: currentAuthPath }),
+);

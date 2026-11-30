@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Provider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   loginWithApiKey,
   makeMutationLock,
@@ -743,6 +744,36 @@ describe("createPiOperatorAgentModel", () => {
       expect(await readFile(operatorAuth, "utf8")).toBe(USABLE_AUTH);
       expect(await readFile(dataAuth, "utf8")).toBe("{}\n");
       session.close();
+    });
+  });
+
+  it("opens its model runtime through model access for the local owner", async () => {
+    await withSplitRoots(async ({ data, creds, cwd }) => {
+      const operatorAuth = path.join(creds, "agent", "auth.json");
+      await mkdir(path.dirname(operatorAuth), { recursive: true });
+      await writeFile(operatorAuth, USABLE_AUTH);
+      const openModelRuntime = vi.fn(async () => {
+        throw new Error("fake-model-access");
+      });
+      const host = createLiveWorkshopOperatorHost({
+        cwd,
+        agentDir: path.join(data, "workshop-agent"),
+        modelAccess: { openModelRuntime },
+        model: AUTHOR_MODEL,
+        settingsDefault: "openai/gpt-4.1",
+        profileDefault: "cursor/auto",
+      });
+      const session = host.openSession({
+        profileId: WORKSHOP_AUTHOR_PROFILE_ID,
+        context: createWorkshopDraftContext(emptyDraftPackage("demo")),
+      });
+      try {
+        const events = await session.send("hello");
+        expect(events.find((event) => event.type === "error")).toMatchObject({ message: "fake-model-access" });
+        expect(openModelRuntime).toHaveBeenCalledWith({ owner: LOCAL_OWNER, purpose: "operator" });
+      } finally {
+        session.close();
+      }
     });
   });
 

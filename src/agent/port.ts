@@ -13,7 +13,7 @@ import type { StageMemory } from "../memory/access.js";
 import type { QaExchange } from "../hitl/qaTrail.js";
 import type { StageUsage } from "../types/usage.js";
 import type { SessionPublishBody, SessionPublishSuccess } from "../artifacts/sessionPublish.js";
-
+import type { OwnerScope } from "../owner/ownerScope.js";
 /** Opaque to runtime; adapters interpret. */
 export type StageResumeToken = string;
 
@@ -60,6 +60,8 @@ export type FeedbackLoopContext = {
 
 export type StageRunInput = {
   roots: StageRoots;
+  /** The run's stored owner. Callers without a run omit it and model access uses the local owner. */
+  owner?: OwnerScope;
   /**
    * Catalog project that owns `functions/`. Unbound stages use the run
    * workspace as `roots.cwd`, which does not contain that directory.
