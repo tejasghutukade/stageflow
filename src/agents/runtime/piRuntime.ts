@@ -46,12 +46,17 @@ import { messageReplayText } from "../../genui/replay.js";
 import { htmlSignal, surfaceKey, uiPolicy, type ArtifactStoreAccess, type Surface } from "../../genui/surface.js";
 import type { CardSource } from "../../genui/cards.js";
 import { PRESENT_UI_TOOL_NAME, presentUiSpec, publishArtifactSpec, saveCardSpec } from "../../genui/tools.js";
+import type { BindingCatalog } from "../../artifacts/bindings.js";
+import { createBindingCatalog } from "../../artifacts/bindings.js";
+import { createProgramValidation, type ProgramValidationGate } from "../../artifacts/program.js";
 import { agentSessionIsEval, SessionPublishError, type SessionPublishBody, type SessionPublishSuccess } from "../../artifacts/sessionPublish.js";
+import { createSessionArtifactScope, type SessionArtifactScope } from "../../artifacts/sessionScope.js";
+import { createCardRateLimiter, type CardRateLimiter } from "../../genui/budget.js";
 import { forbiddenWriteTarget } from "../policy.js";
 import { prepareExecutionLaunch, type SandboxRunner } from "../sandbox.js";
 import { grantedStageflowTools, isOperatorOnlyTool, type ToolkitTool } from "../../toolkit/index.js";
 import { grantIdForPiTool, STAGEFLOW_PI_PREFIX, type CompleteInput, type CompleteResult, type ConversationBackend, type TurnHooks } from "./types.js";
-import { resolveFunctionTools, type ResolvedFunctionTool } from "../../functions/toolCall.js";
+import { resolveFunctionTools, type FunctionToolInvoker, type ResolvedFunctionTool } from "../../functions/toolCall.js";
 
 export type PiRuntimeOptions = {
   cwd: string;
@@ -74,6 +79,16 @@ export type PiRuntimeOptions = {
   artifactStore?: () => Promise<ArtifactStoreAccess | undefined>;
   /** The cards a session has shown, read from its stored messages, for save_card. Absent: save_card is not offered. */
   sessionCards?: (input: { sessionId: string; projectRoot: string }) => CardSource;
+  /** Host-owned session artifact rate limit. Created for this runtime when omitted. */
+  sessionArtifacts?: SessionArtifactScope;
+  /** Host-owned program validation gate. Created for this runtime when omitted. */
+  programs?: ProgramValidationGate;
+  /** Host-owned binding catalog. Created for this runtime when omitted. */
+  catalog?: BindingCatalog;
+  /** Host-owned card rate limit. Created for this runtime when omitted. */
+  cardRate?: CardRateLimiter;
+  /** Host function invoker. A stage worker calls the parent instead. */
+  functionInvoker?: FunctionToolInvoker;
   /**
    * How long a session may sit unused before its Pi session and isolated MCP processes are released. A later message
    * reopens it from the stored transcript. Default 30 minutes; 0 keeps sessions until released or disposed.
@@ -448,8 +463,12 @@ function idleReleaseMs(options: PiRuntimeOptions): number {
 }
 
 export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBackend {
+  const cardRate = options.cardRate ?? createCardRateLimiter();
   const bound = new Map<string, Bound>();
   const idleMs = idleReleaseMs(options);
+  const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
+  const programs = options.programs ?? createProgramValidation();
+  const catalog = options.catalog ?? createBindingCatalog();
 
   const disarmIdle = (state: Bound) => {
     if (state.idleTimer) clearTimeout(state.idleTimer);
@@ -507,6 +526,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       const resolved = await resolveFunctionTools({
         projectRoot,
         attachments: attachedFunctions,
+        ...(options.functionInvoker ? { invoker: options.functionInvoker } : {}),
         execution: () => ({ agent: definition.id, session: input.sessionId }),
       });
       if (!resolved.ok) throw new AgentError("agent.invalid", resolved.reason);
@@ -540,6 +560,10 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       budget,
       ...(options.artifactStore ? { artifacts: options.artifactStore } : {}),
       ...(options.sessionCards ? { cards: options.sessionCards({ sessionId: input.sessionId, projectRoot }) } : {}),
+      sessionArtifacts,
+      programs,
+      catalog,
+      cardRate,
       publish: {
         readPath: (rawPath) => readAgentPublishPath(projectRoot, globalStageflowHome(), rawPath),
         publish: (body) => {

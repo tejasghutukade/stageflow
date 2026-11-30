@@ -21,6 +21,7 @@ import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { deleteRunEverywhere } from "../src/runtime/runDeletion.js";
 import { runRetentionSweep } from "../src/runtime/runRetentionSweep.js";
 import { json } from "../src/server/createHttpHost.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
@@ -196,6 +197,7 @@ async function getRecord(store: RunStore, route: string): Promise<{ status: numb
     store,
     res,
     json,
+    createArtifactHostServices(),
   );
   expect(handled).toBe(true);
   return { status, body: payload ? JSON.parse(payload) : undefined };

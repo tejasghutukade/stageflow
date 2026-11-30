@@ -25,9 +25,9 @@ import {
   readArtifact,
 } from "../artifacts/query.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
-import { bindingQueryHttpStatus, queryBinding } from "../artifacts/bindingQuery.js";
+import { bindingQueryHttpStatus, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { refreshHttpStatus } from "../artifacts/refreshPolicy.js";
-import { readArtifactSnapshots, refreshArtifact, type ArtifactRefreshDeps } from "../artifacts/refresh.js";
+import { readArtifactSnapshots, type ArtifactRefreshDeps } from "../artifacts/refresh.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
@@ -425,6 +425,7 @@ export async function handleArtifactRoutes(
   store: RunStore,
   res: ServerResponse,
   json: Json,
+  services: ArtifactHostServices,
 ): Promise<boolean> {
   const list = pathname === "/api/artifacts";
   const versions = /^\/api\/artifacts\/([^/]+)\/([^/]+)\/versions$/.exec(pathname);
@@ -483,7 +484,11 @@ export async function handleArtifactRoutes(
     const roots = await catalogRootsForArtifacts(store);
     if (list && method === "POST") {
       const request = publishRequestFromBody(await readLimitedJson(req), roots);
-      const published = await publishArtifact(db, request);
+      const published = await publishArtifact(db, {
+        ...request,
+        catalog: services.catalog,
+        programs: services.programs,
+      });
       json(res, 200, published);
       return true;
     }
@@ -539,7 +544,7 @@ export async function handleArtifactRoutes(
       return true;
     }
     if (record && method === "DELETE") {
-      const deleted = await deletePublishedArtifact(db, ownerKey, id, projectRoot, roots);
+      const deleted = await deletePublishedArtifact(db, ownerKey, id, projectRoot, roots, services.refresh);
       json(res, 200, deleted);
       return true;
     }
@@ -568,7 +573,7 @@ export async function handleArtifactRoutes(
         const clientGone = () =>
           controller.signal.aborted || res.writableFinished === true || res.destroyed === true;
         try {
-          const result = await queryBinding(
+          const result = await services.queries.queryBinding(
             db,
             {
               projectRoot: root?.path ?? artifact.project.id,
@@ -603,7 +608,7 @@ export async function handleArtifactRoutes(
       const clientGone = () =>
         controller.signal.aborted || res.writableFinished === true || res.destroyed === true;
       try {
-        const result = await refreshArtifact(
+        const result = await services.refresh.refreshArtifact(
           db,
           {
             projectRoot: root?.path ?? artifact.project.id,

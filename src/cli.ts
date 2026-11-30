@@ -77,7 +77,6 @@ import {
 } from "./server/controlToken.js";
 import { warnIfHostUsesOtherHome } from "./cli/hostHomeWarning.js";
 import { readStageflowHomeId } from "./diagnostics/checks.js";
-import { mintConsoleLoginCode } from "./server/consoleLoginCode.js";
 import {
   oldHostRunningMessage,
   otherHostHomeMessage,
@@ -793,7 +792,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log(`MCP endpoint: ${host.mcpUrl}`);
       if (tokenSaved) printGeneratedControlToken(ensuredToken);
       if (!isNoOpenEnabled(parsed.noOpen)) {
-        openBrowser(consoleOpenUrl(host.url, mintConsoleLoginCode()));
+        openBrowser(consoleOpenUrl(host.url, host.consoleLogin.mint()));
       }
       const outcome = await host.shutdown.whenDrained();
       return outcome.exitCode;

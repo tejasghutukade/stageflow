@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadStageflowManifestOutcome } from "../src/config/loadStageflowManifest.js";
 import {
   ensureWorkspaceCatalog,
-  resetWorkspaceProvisionForTests,
   workspaceCatalogPath,
 } from "../src/project/workspaceCatalog.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -21,7 +20,6 @@ describe("workspaceCatalog", () => {
       process.env.STAGEFLOW_HOME = prevHome;
     }
     resetGlobalStageflowHomeForTests();
-    resetWorkspaceProvisionForTests();
   });
 
   it("creates workspace/stageflow.yaml on an empty home", async () => {

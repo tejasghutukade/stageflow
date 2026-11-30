@@ -3,8 +3,11 @@ import type { SessionPublishBody, SessionPublishSuccess } from "../artifacts/ses
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { AgentDefinition } from "../config/loadAgent.js";
 import type { ArtifactOwner } from "../artifacts/owners.js";
+import type { BindingCatalog } from "../artifacts/bindings.js";
+import type { ProgramValidationGate } from "../artifacts/program.js";
+import type { SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { uiKeepsCardsInConversation } from "./kindsList.js";
-import type { TurnBudget } from "./budget.js";
+import type { CardRateLimiter, TurnBudget } from "./budget.js";
 import type { CardSource } from "./cards.js";
 
 /** What a caller lets the model do with generative UI. Every difference between callers is a value here. */
@@ -56,11 +59,19 @@ export type Surface = {
   policy: SurfacePolicy;
   /** The per-reply card count. */
   budget?: TurnBudget;
+  /** Cards per minute for this Host. Shared by every conversation that draws cards. */
+  cardRate?: CardRateLimiter;
   /** The artifact store, for showing saved artifacts and saving one-off programs. Absent or undefined when the Host has none. */
   artifacts?: () => Promise<ArtifactStoreAccess | undefined>;
   publish?: PublishPort;
   /** The cards this conversation has shown, for save_card. */
   cards?: CardSource;
+  /** Host-owned session artifact rate limit. Shared by every conversation on this Host. */
+  sessionArtifacts?: SessionArtifactScope;
+  /** Host-owned program validation gate. */
+  programs?: ProgramValidationGate;
+  /** Host-owned binding catalog memo. */
+  catalog?: BindingCatalog;
 };
 
 /** The one place a surface's rate-limit key is built. `caller` names the kind of surface (agent, guide, stage). */

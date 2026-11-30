@@ -22,7 +22,8 @@ import {
   readArtifact,
   type ArtifactListQuery,
 } from "../artifacts/query.js";
-import { readArtifactSnapshots, refreshArtifact, type ArtifactSnapshotView } from "../artifacts/refresh.js";
+import { createArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { readArtifactSnapshots, type ArtifactSnapshotView } from "../artifacts/refresh.js";
 import { artifactOwnerKey, type ArtifactRecord } from "../artifacts/record.js";
 import { capUtf8 } from "../artifacts/search.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
@@ -220,6 +221,7 @@ function bytesFrom(value: z.infer<typeof saveArtifactSchema>): Buffer {
 }
 
 export function registerArtifactTools(server: McpServer, deps: McpToolDeps): void {
+  const artifacts = deps.artifacts ?? createArtifactHostServices();
   const open = () => {
     const db = sqliteConnectionFromStore(deps.store);
     if (db === undefined) {
@@ -347,6 +349,8 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
           publishSource: "api",
           source: { kind: "mcp" },
           roots,
+          catalog: artifacts.catalog,
+          programs: artifacts.programs,
         });
         return textResult({
           key: published.key,
@@ -392,7 +396,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
           throw new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live");
         }
         const root = roots.find((item) => item.project_root === artifact.project.id);
-        const result = await refreshArtifact(
+        const result = await artifacts.refresh.refreshArtifact(
           db,
           { projectRoot: root?.path ?? artifact.project.id, projectId: artifact.project.id },
           storageKeyFor(artifact),
@@ -433,7 +437,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
         }
         const db = open();
         const roots = await catalogRootsForArtifacts(deps.store);
-        const deleted = await deletePublishedArtifact(db, parts.ownerKey, parts.id, value.project_root, roots);
+        const deleted = await deletePublishedArtifact(db, parts.ownerKey, parts.id, value.project_root, roots, artifacts.refresh);
         return textResult(deleted);
       } catch (error) {
         if (

@@ -6,7 +6,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
-import { resetWorkspaceProvisionForTests, workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
+import { workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
 const exists = (p: string) => access(p).then(() => true, () => false);
@@ -22,14 +22,12 @@ describe("MCP write tools target the Host workspace", () => {
     prevHome = process.env.STAGEFLOW_HOME;
     process.env.STAGEFLOW_HOME = home;
     resetGlobalStageflowHomeForTests();
-    resetWorkspaceProvisionForTests();
   });
 
   afterEach(async () => {
     if (prevHome === undefined) delete process.env.STAGEFLOW_HOME;
     else process.env.STAGEFLOW_HOME = prevHome;
     resetGlobalStageflowHomeForTests();
-    resetWorkspaceProvisionForTests();
     await rm(home, { recursive: true, force: true });
     await rm(unrelated, { recursive: true, force: true });
   });

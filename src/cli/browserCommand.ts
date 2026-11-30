@@ -27,7 +27,7 @@ import {
 import { cliRunLive, createRunLiveness } from "../browser/runLiveness.js";
 import { createProfileCatalog, ProfileCatalogError } from "../browser/profileCatalog.js";
 import { createProfileHostHints, type ProfileHostHints } from "../browser/profileHostHint.js";
-import { defaultProfileMetaStore, type ProfileMetaStore } from "../browser/profileMeta.js";
+import { createProfileMetaStore, type ProfileMetaStore } from "../browser/profileMeta.js";
 import { loadHostConfig } from "../config/hostConfig.js";
 import { BlockedSiteError, hostOf, isBlockedHost } from "../browser/sitePolicy.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -168,6 +168,7 @@ function defaultDeps(): BrowserCommandDeps {
     isRunLive,
     sessionOpen: defaultSessionOpen,
     auditLastUsed: auditLastUsedByProfile,
+    meta: createProfileMetaStore(),
     confirm: defaultConfirm,
     interactive: Boolean(process.stdin.isTTY),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -293,7 +294,7 @@ function catalogFor(deps: BrowserCommandDeps) {
     locks: deps.locks,
     isRunLive: deps.isRunLive,
     hints: deps.hints ?? createProfileHostHints(),
-    meta: deps.meta ?? defaultProfileMetaStore(),
+    meta: deps.meta ?? createProfileMetaStore(),
     auditLastUsed: deps.auditLastUsed,
     pinnedByConfig: deps.pinnedByConfig ?? new Set(Object.keys(loadHostConfig().browserProfileHosts)),
     closeProfileSession: async () => undefined,

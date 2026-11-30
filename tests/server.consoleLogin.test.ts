@@ -1,12 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleConsoleLogin } from "../src/server/consoleLogin.js";
-import {
-  mintConsoleLoginCode,
-  redeemConsoleLoginCode,
-  resetConsoleLoginCodesForTests,
-} from "../src/server/consoleLoginCode.js";
-import { resetConsoleLoginAttemptsForTests } from "../src/server/consoleLogin.js";
+import { createConsoleLogin } from "../src/server/consoleLogin.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,8 +10,6 @@ import { loadControlTokens } from "../src/server/controlToken.js";
 import { startMcpServer } from "../src/server/mcpHost.js";
 
 afterEach(() => {
-  resetConsoleLoginCodesForTests();
-  resetConsoleLoginAttemptsForTests();
   vi.useRealTimers();
 });
 
@@ -53,65 +45,68 @@ function request(remoteAddress: string, body: unknown): IncomingMessage {
 
 describe("console login codes", () => {
   it("works once, expires after 60s, and keeps only 5", () => {
+    const login = createConsoleLogin();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-12T12:00:00.000Z"));
-    const code = mintConsoleLoginCode();
-    expect(redeemConsoleLoginCode(code)).toBe(true);
-    expect(redeemConsoleLoginCode(code)).toBe(false);
+    const code = login.mint();
+    expect(login.redeem(code)).toBe(true);
+    expect(login.redeem(code)).toBe(false);
 
-    const again = mintConsoleLoginCode();
+    const again = login.mint();
     vi.advanceTimersByTime(60_001);
-    expect(redeemConsoleLoginCode(again)).toBe(false);
+    expect(login.redeem(again)).toBe(false);
 
     vi.setSystemTime(new Date("2026-11-12T12:00:00.000Z"));
-    const kept = Array.from({ length: 6 }, () => mintConsoleLoginCode());
-    expect(redeemConsoleLoginCode(kept[0]!)).toBe(false);
-    expect(redeemConsoleLoginCode(kept[5]!)).toBe(true);
+    const kept = Array.from({ length: 6 }, () => login.mint());
+    expect(login.redeem(kept[0]!)).toBe(false);
+    expect(login.redeem(kept[5]!)).toBe(true);
   });
 });
 
 describe("POST /api/console-login", () => {
   it("rejects a non-loopback caller, a bad code, and a reused code", async () => {
+    const login = createConsoleLogin();
     const token = "d".repeat(32);
     const denied = response();
-    await handleConsoleLogin(request("10.1.2.3", { code: "nope" }), denied.res, () => token);
+    await login.handleLogin(request("10.1.2.3", { code: "nope" }), denied.res, () => token);
     expect(denied.status()).toBe(403);
 
-    const code = mintConsoleLoginCode();
+    const code = login.mint();
     const bad = response();
-    await handleConsoleLogin(request("127.0.0.1", { code: "nope" }), bad.res, () => token);
+    await login.handleLogin(request("127.0.0.1", { code: "nope" }), bad.res, () => token);
     expect(bad.status()).toBe(401);
 
     const ok = response();
-    await handleConsoleLogin(request("127.0.0.1", { code }), ok.res, () => token);
+    await login.handleLogin(request("127.0.0.1", { code }), ok.res, () => token);
     expect(ok.status()).toBe(200);
     expect(ok.body()).toEqual({ token });
 
     const reused = response();
-    await handleConsoleLogin(request("127.0.0.1", { code }), reused.res, () => token);
+    await login.handleLogin(request("127.0.0.1", { code }), reused.res, () => token);
     expect(reused.status()).toBe(401);
   });
 });
 
 describe("console login limits", () => {
   it("lets a valid code through after many failed attempts", async () => {
+    const login = createConsoleLogin();
     const token = "d".repeat(32);
     for (let i = 0; i < 12; i++) {
-      await handleConsoleLogin(request("127.0.0.1", { code: `bad-${i}` }), response().res, () => token);
+      await login.handleLogin(request("127.0.0.1", { code: `bad-${i}` }), response().res, () => token);
     }
     const limited = response();
-    await handleConsoleLogin(request("127.0.0.1", { code: "bad-again" }), limited.res, () => token);
+    await login.handleLogin(request("127.0.0.1", { code: "bad-again" }), limited.res, () => token);
     expect(limited.status()).toBe(429);
 
-    const code = mintConsoleLoginCode();
+    const code = login.mint();
     const ok = response();
-    await handleConsoleLogin(request("127.0.0.1", { code }), ok.res, () => token);
+    await login.handleLogin(request("127.0.0.1", { code }), ok.res, () => token);
     expect(ok.status()).toBe(200);
   });
 
   it("refuses a body over 4 KB with 413", async () => {
     const big = response();
-    await handleConsoleLogin(
+    await createConsoleLogin().handleLogin(
       request("127.0.0.1", { code: "x".repeat(1024 * 1024) }),
       big.res,
       () => "d".repeat(32),

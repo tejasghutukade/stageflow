@@ -31,6 +31,8 @@ import {
   openStageAttempt,
   type OperatorCatalog,
 } from "./stageAttemptBootstrap.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import { runWithFunctionChecks, type FunctionCheckScope } from "../envelope/functionVerification.js";
 import { commitFunctionRoute, type FunctionRouteInvoker } from "./functionRoute.js";
 import { stageFunctionCallPlace } from "../functions/stageCall.js";
@@ -90,6 +92,8 @@ export type RunStageOptions = {
   /** Test seam for the Host login check run by a `browser_login` verify item. */
   browser?: Pick<StageBrowserSupport, "runner" | "loginCheck">;
   functionRouteInvoker?: FunctionRouteInvoker;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
   /**
    * Runs after the agent turn and before completion verification records a
    * verdict. Used to copy a sandbox desk back onto the host tree.
@@ -419,6 +423,8 @@ export async function runStage(
       ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
       ...(resumeToken !== undefined ? { resumeToken } : {}),
       ...(stageEnv !== undefined ? { stageEnv } : {}),
+      ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+      ...(options.channelHost ? { channelHost: options.channelHost } : {}),
       onActivity: (event) => {
         enqueueActivity(event);
       },

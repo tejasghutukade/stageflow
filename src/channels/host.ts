@@ -32,8 +32,11 @@ const sendSchema = z.object({
 export class ChannelHost {
   registry: ChannelRegistry;
   readonly sends: ChannelSends;
-  constructor(private readonly cwd: string, private readonly options: Omit<ChannelRegistryOptions, "cwd"> = {}) {
-    this.registry = new ChannelRegistry({ cwd, ...options });
+  readonly cwd: string;
+  private releasing: Promise<void> | undefined;
+  constructor(cwd: string, private readonly options: Omit<ChannelRegistryOptions, "cwd"> = {}) {
+    this.cwd = path.resolve(cwd);
+    this.registry = new ChannelRegistry({ cwd: this.cwd, ...options });
     this.sends = new ChannelSends(this.registry.scope);
   }
 
@@ -41,45 +44,23 @@ export class ChannelHost {
   reload(): void {
     this.registry = new ChannelRegistry({ cwd: this.cwd, ...this.options });
   }
+
+  /** Stops accepting sends and waits for the ones already in flight. */
+  stop(): Promise<void> {
+    this.releasing ??= (async () => {
+      this.sends.setAccepting(false);
+      await this.sends.drain();
+    })();
+    return this.releasing;
+  }
 }
 
-const hosts = new Map<string, { host: ChannelHost; releasing?: Promise<void> }>();
-
-export function channelHostFor(
+/** A new host for `cwd`. Callers that must share a ledger pass the same instance. */
+export function createChannelHost(
   cwd: string,
   options: Omit<ChannelRegistryOptions, "cwd"> = {},
 ): ChannelHost {
-  const key = path.resolve(cwd);
-  let entry = hosts.get(key);
-  if (entry?.releasing) throw new ChannelError("CHANNEL_CONNECTION_FAILED", true);
-  if (!entry) {
-    entry = { host: new ChannelHost(key, options) };
-    hosts.set(key, entry);
-  }
-  return entry.host;
-}
-
-/** Re-reads connections.yaml in every cached host, so an edit made once reaches every project. */
-export function reloadChannelHosts(): void {
-  for (const entry of hosts.values()) {
-    try {
-      entry.host.reload();
-    } catch {
-      /* a host whose file no longer loads keeps its previous registry until the file is fixed */
-    }
-  }
-}
-
-export async function releaseChannelHost(cwd: string): Promise<void> {
-  const key = path.resolve(cwd);
-  const entry = hosts.get(key);
-  if (!entry) return;
-  entry.releasing ??= (async () => {
-    entry.host.sends.setAccepting(false);
-    await entry.host.sends.drain();
-  })();
-  await entry.releasing;
-  if (hosts.get(key) === entry) hosts.delete(key);
+  return new ChannelHost(cwd, options);
 }
 
 /** Fails with the first problem found. Static only: no network, no secret reads. */
@@ -94,11 +75,11 @@ export function validateStageChannelConnections(host: ChannelHost, stage: Pick<S
  * stripped always belong to the file the host actually loaded. A file that cannot be loaded
  * leaves the environment unchanged.
  */
-export function channelsWorkerEnvironment(env: NodeJS.ProcessEnv, cwd: string): NodeJS.ProcessEnv {
+export function channelsWorkerEnvironment(env: NodeJS.ProcessEnv, host: ChannelHost): NodeJS.ProcessEnv {
   const result = { ...env };
   let names: string[];
   try {
-    names = channelHostFor(cwd).registry.envSecretNames();
+    names = host.registry.envSecretNames();
   } catch {
     return result;
   }

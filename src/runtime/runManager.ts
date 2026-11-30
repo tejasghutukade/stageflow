@@ -101,6 +101,8 @@ import {
 import { sweepOrphanBrowserSessions } from "../browser/browserSweep.js";
 import { definitionIdForInstance } from "../runstore/stageInstanceId.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import {
   prepareResumeAttemptHome,
   secretUnavailableMessage,
@@ -571,6 +573,7 @@ export class RunManager {
   private readonly maxActiveStagesPerRun: number;
   private readonly executionMode: StageExecutionMode;
   private readonly stageProcessLauncher: StageProcessLauncher | undefined;
+  private ownedBrowser: StageBrowserSupport | undefined;
   private a2aStore: A2aStore | undefined;
   private readonly hitl: StageHitlController;
   private readonly attachedWaiting = new Set<string>();
@@ -628,6 +631,8 @@ export class RunManager {
       executionMode?: StageExecutionMode;
       stageProcessLauncher?: StageProcessLauncher;
       browser?: StageBrowserSupport;
+      artifacts?: ArtifactHostServices;
+      channelHost?: () => ChannelHost | undefined;
       a2aStore?: A2aStore;
       knownWritableProjectRoots?: () =>
         | Iterable<string>
@@ -1386,7 +1391,7 @@ export class RunManager {
   }
 
   private browserSupport(): StageBrowserSupport {
-    const base = this.options.browser ?? defaultStageBrowserSupport();
+    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport());
     if (this.beforeBrowserTeardownListeners.size === 0) return base;
     return {
       ...base,
@@ -1402,6 +1407,14 @@ export class RunManager {
           }),
         ]);
       },
+    };
+  }
+
+  private hostStageFields(): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost } {
+    const channelHost = this.options.channelHost?.();
+    return {
+      ...(this.options.artifacts ? { artifacts: this.options.artifacts } : {}),
+      ...(channelHost ? { channelHost } : {}),
     };
   }
 
@@ -2171,6 +2184,7 @@ export class RunManager {
           ? { operatorCatalog: this.options.operatorCatalog }
           : {}),
         browser: this.browserSupport(),
+        ...this.hostStageFields(),
       });
       this.registerResumeUntrack(runId, done);
       const outcome = await done;
@@ -2834,6 +2848,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
+          ...this.hostStageFields(),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         executionMode: this.executionMode,
@@ -3023,6 +3038,7 @@ export class RunManager {
               hitl: this.hitl,
               operatorCatalog: this.options.operatorCatalog,
               ...this.browserOption(),
+              ...this.hostStageFields(),
             },
             retryRoots: new Map([[stageId, nextRepairAttempt]]),
             maxActiveStagesPerRun: this.maxActiveStagesPerRun,
@@ -3092,6 +3108,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
+          ...this.hostStageFields(),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         resumeFromStageId: stageId,
@@ -3506,6 +3523,7 @@ export class RunManager {
         dispatchKey,
         submission,
         ...this.browserOption(),
+        ...this.hostStageFields(),
         agent: this.options.agent,
         store: this.options.store,
         taskYaml,
@@ -4095,6 +4113,7 @@ export class RunManager {
       const started = await startPipeline({
         submission,
         ...this.browserOption(),
+        ...this.hostStageFields(),
         agent: this.options.agent,
         store: this.options.store,
         taskYaml,
@@ -4223,6 +4242,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
+          ...this.hostStageFields(),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         executionMode: this.executionMode,

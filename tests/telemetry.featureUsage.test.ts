@@ -10,7 +10,7 @@ import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { createInMemoryProfileStore } from "../src/browser/memoryProfileStore.js";
 import type { StageBrowserSupport } from "../src/browser/browserHost.js";
 import { resolveStageBrowserEnv } from "../src/browser/stageBrowserEnv.js";
-import { channelHostFor, releaseChannelHost, stageChannels } from "../src/channels/host.js";
+import { createChannelHost, stageChannels } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
@@ -220,7 +220,7 @@ connections:
     secrets: { token: env:CH_FEATURE_TOKEN }
 `,
     );
-    const host = channelHostFor(root);
+    const host = createChannelHost(root);
     const stage = {
       id: "notify",
       system_prompt: "x",
@@ -240,7 +240,7 @@ connections:
     expect(JSON.stringify(sink.events)).not.toContain(SECRET);
     expect(JSON.stringify(sink.events)).not.toContain("ops");
     expect(JSON.stringify(sink.events)).not.toContain("#secret-room");
-    await releaseChannelHost(root);
+    await host.stop();
   });
 
   it("counts a stage browser session setup once and omits the stage id", async () => {

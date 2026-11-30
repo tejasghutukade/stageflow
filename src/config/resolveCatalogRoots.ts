@@ -6,6 +6,7 @@ import {
   WORKSPACE_CATALOG_ID,
   lastWorkspaceProvisionResult,
   workspaceCatalogPath,
+  type WorkspaceCatalogState,
 } from "../project/workspaceCatalog.js";
 
 export type CatalogRootKind = "registered" | "seeded" | "workspace";
@@ -28,6 +29,8 @@ export type ResolveCatalogRootsOptions = {
   bootCwd?: string;
   /** Optional seeded roots (U10); default none. */
   seededRoots?: Array<{ id: string; path: string }>;
+  /** Host record of the last workspace provision. Absent means no recorded failure. */
+  workspace?: WorkspaceCatalogState;
 };
 
 function realOrResolve(p: string): string {
@@ -72,7 +75,7 @@ export async function resolveCatalogRoots(
 
   if (!seenPaths.has(workspaceAbs)) {
     seenPaths.add(workspaceAbs);
-    const provision = lastWorkspaceProvisionResult();
+    const provision = options.workspace ? lastWorkspaceProvisionResult(options.workspace) : undefined;
     const available = provision === undefined || provision.ok;
     roots.push({
       project_root: WORKSPACE_CATALOG_ID,

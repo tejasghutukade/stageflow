@@ -19,7 +19,6 @@ import {
   resolveAllowedHosts,
   type AllowedHosts,
 } from "./allowedHosts.js";
-import { handleConsoleLogin, handleConsoleLoginMint } from "./consoleLogin.js";
 import {
   authHintBody,
   DEFAULT_CALLER_ID,
@@ -276,7 +275,7 @@ export async function createHttpHost(
 
     if (pathname === "/api/console-login" && method === "POST") {
       if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
-      await handleConsoleLogin(req, res, () => resolveClientBearerToken("POST"));
+      await boot.consoleLogin.handleLogin(req, res, () => resolveClientBearerToken("POST"));
       return;
     }
     if (pathname === "/api/console-login/mint" && method === "POST") {
@@ -296,7 +295,7 @@ export async function createHttpHost(
         json(res, 403, { error: "main control token required" });
         return;
       }
-      handleConsoleLoginMint(req, res);
+      boot.consoleLogin.handleMint(req, res);
       return;
     }
 

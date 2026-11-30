@@ -16,6 +16,8 @@ import type { MemoryHost } from "../memory/host.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { ToolsetId } from "../toolkit/meta.js";
 import type { ModelCatalog } from "../models/catalog.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { CardRateLimiter } from "../genui/budget.js";
 
 export type McpToolsetSession = {
   loadedToolsetIds: readonly ToolsetId[];
@@ -45,6 +47,10 @@ export type McpToolDeps = {
   memories?: MemoryHost;
   /** Host-owned model catalog. */
   modelCatalog?: ModelCatalog;
+  /** Host-owned artifact refresh, query budgets, catalog, and program validation. */
+  artifacts?: ArtifactHostServices;
+  /** Host-owned card rate limit. */
+  cardRate?: CardRateLimiter;
   /** GitHub issue fetch for `import_task`. Tests inject this. Production uses the default client. */
   issueFetch?: IssueFetch;
   /** Connect-time toolset selection and reconnect base URL for `get_started`. */

@@ -1,4 +1,4 @@
-import { withArtifactValidation } from "./program.js";
+import type { ProgramValidationGate } from "./program.js";
 import {
   cspOriginCovers,
   type HtmlCsp,
@@ -899,8 +899,12 @@ const LIMIT_CODES = new Set([
   "html_scan_timeout",
 ]);
 
-export async function assertHtmlDocumentAtPublish(html: string, csp: HtmlCsp): Promise<ArtifactIssue[]> {
-  return withArtifactValidation(async () => {
+export async function assertHtmlDocumentAtPublish(
+  html: string,
+  csp: HtmlCsp,
+  programs: ProgramValidationGate,
+): Promise<ArtifactIssue[]> {
+  return programs.withArtifactValidation(async () => {
     const scan = scanHtml(html, { csp });
     if (!scan.ok) {
       const limited = scan.issues.some((issue) => issue.code !== undefined && LIMIT_CODES.has(issue.code));

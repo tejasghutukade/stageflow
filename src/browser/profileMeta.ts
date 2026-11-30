@@ -119,19 +119,17 @@ export function createProfileMetaStore(): ProfileMetaStore {
   };
 }
 
-let shared: ProfileMetaStore | undefined;
-
-/** One store for the Host process (stage start, login completion, the API and the CLI all use it). */
-export function defaultProfileMetaStore(): ProfileMetaStore {
-  shared ??= createProfileMetaStore();
-  return shared;
+/** The meta store hanging off a browser support, created once for that support. */
+export function profileMetaFor(support: { profileMeta?: ProfileMetaStore }): ProfileMetaStore {
+  support.profileMeta ??= createProfileMetaStore();
+  return support.profileMeta;
 }
 
 /** Best effort: bookkeeping about a profile must never fail a run. */
 export async function recordProfileSession(
   profile: ProfileHandle,
   patch: Parameters<ProfileMetaStore["record"]>[1],
-  store: ProfileMetaStore = defaultProfileMetaStore(),
+  store: ProfileMetaStore,
 ): Promise<void> {
   await store.record(profile, patch).catch(() => undefined);
 }

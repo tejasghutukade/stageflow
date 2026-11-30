@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createArtifactHostServices, type ArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { artifactStorageKey, stageOwnerKey } from "../src/artifacts/keys.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { deletePublishedArtifact, publishArtifact } from "../src/artifacts/publish.js";
-import { refreshArtifact, refreshShareIdle } from "../src/artifacts/refresh.js";
-import { REFRESH_JOINERS_PER_FLIGHT, refreshJoinerCount } from "../src/artifacts/refreshShare.js";
+import { REFRESH_JOINERS_PER_FLIGHT } from "../src/artifacts/refreshShare.js";
 import { LIVE_REFRESH_MIN_SECONDS } from "../src/artifacts/limits.js";
 import { DEFAULT_LIVE_TTL_SECONDS, REFRESH_RETRY_AFTER_SECONDS, refreshHttpStatus } from "../src/artifacts/refreshPolicy.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
@@ -21,6 +21,11 @@ import { handleArtifactRoutes, setArtifactRouteRefreshInvokeForTests } from "../
 
 const cleanups: Array<() => Promise<void>> = [];
 const previousHome = process.env.STAGEFLOW_HOME;
+let services: ArtifactHostServices;
+
+beforeEach(() => {
+  services = createArtifactHostServices();
+});
 
 afterEach(async () => {
   setArtifactRouteRefreshInvokeForTests(undefined);
@@ -28,7 +33,7 @@ afterEach(async () => {
   if (previousHome === undefined) delete process.env.STAGEFLOW_HOME;
   else process.env.STAGEFLOW_HOME = previousHome;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  expect(refreshShareIdle()).toBe(true);
+  expect(services.refresh.refreshShareIdle()).toBe(true);
 });
 
 function toolSource(body: string): string {
@@ -157,7 +162,7 @@ function refreshPath(project: string): string {
 async function listen(store: RunStore): Promise<{ port: number; close: () => Promise<void> }> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    void handleArtifactRoutes(req, req.method ?? "GET", url.pathname, url, store, res, json).catch((error) => {
+    void handleArtifactRoutes(req, req.method ?? "GET", url.pathname, url, store, res, json, services).catch((error) => {
       if (!res.headersSent) {
         json(res, 500, { error: error instanceof Error ? error.message : String(error), code: "artifact.publish_failed" });
       }
@@ -204,7 +209,7 @@ async function call(store: RunStore, method: string, pathname: string, body?: un
     json(response, status, payload);
     sent.status = status;
     sent.body = payload as Record<string, unknown>;
-  });
+  }, services);
   return sent;
 }
 
@@ -230,14 +235,14 @@ describe("refresh at scale", () => {
       return okView({ fn: input.functionId });
     };
     const deps = { projectRoot: project, invoke, now };
-    const missing = await refreshArtifact(db, deps, key, { ifStale: true });
+    const missing = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true });
     expect(calls).toEqual(["revenue_by_week", "totals"]);
     expect(missing.snapshots.every((snapshot) => snapshot.source === "executed")).toBe(true);
     const stamped = db.prepare(`SELECT last_refreshed_at AS at FROM artifacts WHERE key = ?`).get(key) as { at: string };
     const invocations = () =>
       (db.prepare(`SELECT COUNT(*) AS c FROM function_invocations`).get() as { c: number }).c;
     expect(invocations()).toBe(0);
-    const fresh = await refreshArtifact(db, { projectRoot: project, now }, key, { ifStale: true });
+    const fresh = await services.refresh.refreshArtifact(db, { projectRoot: project, now }, key, { ifStale: true });
     expect(invocations()).toBe(0);
     expect(fresh.snapshots.every((snapshot) => snapshot.source === "cache")).toBe(true);
     expect(db.prepare(`SELECT last_refreshed_at AS at FROM artifacts WHERE key = ?`).get(key)).toEqual(stamped);
@@ -245,13 +250,13 @@ describe("refresh at scale", () => {
 
     nowMs += 30_000;
     calls.length = 0;
-    const exact = await refreshArtifact(db, deps, key, { ifStale: true });
+    const exact = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true });
     expect(calls).toEqual([]);
     expect(exact.snapshots.every((snapshot) => snapshot.source === "cache")).toBe(true);
 
     nowMs += 1_000;
     calls.length = 0;
-    const older = await refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["rows"] });
+    const older = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["rows"] });
     expect(calls).toEqual(["revenue_by_week"]);
     expect(older.snapshots.find((snapshot) => snapshot.binding_id === "rows")?.source).toBe("executed");
     expect(older.snapshots.find((snapshot) => snapshot.binding_id === "totals")?.source).toBeUndefined();
@@ -259,7 +264,7 @@ describe("refresh at scale", () => {
     db.prepare(`UPDATE artifact_snapshots SET status = 'error', error_code = 'exception' WHERE artifact_key = ? AND binding_id = 'totals'`).run(key);
     calls.length = 0;
     nowMs += 1_000;
-    const failed = await refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["totals"] });
+    const failed = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["totals"] });
     expect(calls).toEqual(["totals"]);
     expect(failed.snapshots.find((snapshot) => snapshot.binding_id === "totals")?.source).toBe("executed");
   });
@@ -275,12 +280,12 @@ describe("refresh at scale", () => {
       calls += 1;
       return okView();
     };
-    await refreshArtifact(db, { projectRoot: project, invoke, now }, key);
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke, now }, key);
     nowMs += 300_000;
-    await refreshArtifact(db, { projectRoot: project, invoke, now }, key, { ifStale: true });
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke, now }, key, { ifStale: true });
     expect(calls).toBe(1);
     nowMs += 1;
-    await refreshArtifact(db, { projectRoot: project, invoke, now }, key, { ifStale: true });
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke, now }, key, { ifStale: true });
     expect(calls).toBe(2);
   });
 
@@ -302,7 +307,7 @@ describe("refresh at scale", () => {
       return okView({ fn: input.functionId });
     };
     const deps = { projectRoot: project, invoke };
-    const viewers = Promise.all(Array.from({ length: 12 }, () => refreshArtifact(db, deps, key, { ifStale: true })));
+    const viewers = Promise.all(Array.from({ length: 12 }, () => services.refresh.refreshArtifact(db, deps, key, { ifStale: true })));
     const started = Date.now();
     while (calls.filter((id) => id === "revenue_by_week").length < 1) {
       if (Date.now() - started > 5000) break;
@@ -326,9 +331,9 @@ describe("refresh at scale", () => {
       if (input.functionId === "revenue_by_week") await rowsGate;
       return okView();
     };
-    const rowsOnly = refreshArtifact(db, { projectRoot: project, invoke: second }, key, { bindingIds: ["rows"], ifStale: true });
+    const rowsOnly = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: second }, key, { bindingIds: ["rows"], ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const both = refreshArtifact(db, { projectRoot: project, invoke: second }, key, { bindingIds: ["rows", "totals"], ifStale: true });
+    const both = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: second }, key, { bindingIds: ["rows", "totals"], ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(secondCalls.filter((id) => id === "revenue_by_week")).toHaveLength(1);
     releaseRows();
@@ -352,10 +357,10 @@ describe("refresh at scale", () => {
       await gate;
       return { ...okView(), ok: false, value: undefined, code: "exception", status: "failed" as const };
     };
-    const leader = refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
-    const joined = refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const leader = services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
+    const joined = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     const aborted = new AbortController();
-    const quitting = refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, {
+    const quitting = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, {
       ifStale: true,
       signal: aborted.signal,
     });
@@ -372,7 +377,7 @@ describe("refresh at scale", () => {
     const throwGate = new Promise<void>((resolve) => {
       releaseThrow = resolve;
     });
-    const failing = refreshArtifact(db, {
+    const failing = services.refresh.refreshArtifact(db, {
       projectRoot: project,
       invoke: async () => {
         await throwGate;
@@ -380,7 +385,7 @@ describe("refresh at scale", () => {
         return okView();
       },
     }, key, { ifStale: true });
-    const partner = refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const partner = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
     releaseThrow();
     const outcomes = await Promise.allSettled([failing, partner]);
@@ -397,12 +402,12 @@ describe("refresh at scale", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
     for (let index = 0; index < 20; index += 1) {
-      await refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, `${key}-missing-${index}`).catch((error) => error);
+      await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, `${key}-missing-${index}`).catch((error) => error);
     }
     await expect(
-      refreshArtifact(db, { projectRoot: project, now: () => { throw new Error("clock"); }, invoke: async () => okView() }, key),
+      services.refresh.refreshArtifact(db, { projectRoot: project, now: () => { throw new Error("clock"); }, invoke: async () => okView() }, key),
     ).rejects.toThrow(/clock/);
-    expect(refreshShareIdle()).toBe(true);
+    expect(services.refresh.refreshShareIdle()).toBe(true);
 
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -414,10 +419,10 @@ describe("refresh at scale", () => {
       await gate;
       return okView();
     };
-    const first = refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
+    const first = services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const waiting = Array.from({ length: 40 }, () =>
-      refreshArtifact(db, { projectRoot: project, invoke: async () => { calls += 1; return okView(); } }, key, { ifStale: true }),
+      services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => { calls += 1; return okView(); } }, key, { ifStale: true }),
     );
     release();
     const results = await Promise.all([first, ...waiting]);
@@ -437,7 +442,7 @@ describe("refresh at scale", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const slow = refreshArtifact(db, {
+    const slow = services.refresh.refreshArtifact(db, {
       projectRoot: project,
       invoke: async () => {
         await gate;
@@ -445,9 +450,9 @@ describe("refresh at scale", () => {
       },
     }, key, { bindingIds: ["rows"] });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const other = refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { bindingIds: ["totals"] }).catch((error) => error);
+    const other = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { bindingIds: ["totals"] }).catch((error) => error);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const deleted = deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots);
+    const deleted = deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots, services.refresh);
     release();
     await slow;
     await expect(other).resolves.toMatchObject({ code: "artifact.not_found" });
@@ -459,14 +464,14 @@ describe("refresh at scale", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
     const limited = async () => ({ ...okView(), ok: false, value: undefined, code: "resource_limit", status: "failed" as const });
-    const empty = await refreshArtifact(db, { projectRoot: project, invoke: limited }, key);
+    const empty = await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: limited }, key);
     expect(empty.status).toBe("error");
     expect(empty.last_error_code).toBe("artifact.resource_limit");
     expect(empty.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
     expect(empty.snapshots).toEqual([]);
     expect(refreshHttpStatus(empty)).toBe(503);
-    await refreshArtifact(db, { projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
-    const again = await refreshArtifact(db, { projectRoot: project, invoke: limited }, key);
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
+    const again = await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: limited }, key);
     expect(again.status).toBe("stale");
     expect(again.last_error_code).toBe("artifact.resource_limit");
     expect(again.retry_after_seconds).toBe(30);
@@ -498,10 +503,10 @@ describe("refresh at scale", () => {
       calls += 1;
       return okView({ weeks: 9 });
     };
-    await refreshArtifact(db, { projectRoot: project, invoke }, key);
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key);
     calls = 0;
     const cached = await Promise.all(
-      Array.from({ length: 100 }, () => refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true })),
+      Array.from({ length: 100 }, () => services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true })),
     );
     expect(calls).toBe(0);
     expect(cached.every((result) => result.snapshots[0]?.source === "cache" && result.snapshots[0]?.value)).toBe(true);
@@ -521,11 +526,11 @@ describe("refresh at scale", () => {
     const pathName = refreshPath(project);
     const viewers = Array.from({ length: 100 }, () => startPost(server.port, pathName, { ifStale: true }));
     const started = Date.now();
-    while ((calls < 1 || refreshJoinerCount(key) < 99) && Date.now() - started < 5000) {
+    while ((calls < 1 || services.refresh.share.refreshJoinerCount(key) < 99) && Date.now() - started < 5000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(calls).toBe(1);
-    expect(refreshJoinerCount(key)).toBe(99);
+    expect(services.refresh.share.refreshJoinerCount(key)).toBe(99);
     release();
     const results = await Promise.all(viewers.map((viewer) => viewer.done));
     expect(calls).toBe(1);
@@ -539,7 +544,7 @@ describe("refresh at scale", () => {
     const { store, project } = await setup();
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
-    await refreshArtifact(db, { projectRoot: project, invoke: async () => okView({ weeks: 4 }) }, key);
+    await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView({ weeks: 4 }) }, key);
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -550,10 +555,10 @@ describe("refresh at scale", () => {
       await gate;
       return okView({ weeks: 4 });
     };
-    const running = refreshArtifact(db, { projectRoot: project, invoke }, key);
+    const running = services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key);
     const started = Date.now();
     while (calls < 1 && Date.now() - started < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
-    const flood = Array.from({ length: 100 }, () => refreshArtifact(db, { projectRoot: project, invoke }, key));
+    const flood = Array.from({ length: 100 }, () => services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key));
     const settled: Array<Awaited<ReturnType<typeof refreshArtifact>> | "pending"> = Array.from({ length: 100 }, () => "pending");
     flood.forEach((promise, index) => {
       void promise.then((result) => {
@@ -603,9 +608,9 @@ describe("refresh at scale", () => {
       await gate;
       return okView();
     };
-    const running = refreshArtifact(db, { projectRoot: project, invoke }, key);
+    const running = services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key);
     while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 10));
-    const queued = Array.from({ length: 32 }, () => refreshArtifact(db, { projectRoot: project, invoke }, key));
+    const queued = Array.from({ length: 32 }, () => services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key));
     const pathName = refreshPath(project);
     setArtifactRouteRefreshInvokeForTests(invoke);
     const refused = await call(store, "POST", pathName, {});
@@ -633,18 +638,18 @@ describe("refresh at scale", () => {
       await gate;
       return okView({ weeks: 2 });
     };
-    const leader = refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
+    const leader = services.refresh.refreshArtifact(db, { projectRoot: project, invoke }, key, { ifStale: true });
     while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 10));
     const controllers = Array.from({ length: REFRESH_JOINERS_PER_FLIGHT }, () => new AbortController());
     const joiners = controllers.map((controller) =>
-      refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true, signal: controller.signal }),
+      services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true, signal: controller.signal }),
     );
     const started = Date.now();
-    while (refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - started < 5000) {
+    while (services.refresh.share.refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - started < 5000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    expect(refreshJoinerCount(key)).toBe(REFRESH_JOINERS_PER_FLIGHT);
-    const blocked = await refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    expect(services.refresh.share.refreshJoinerCount(key)).toBe(REFRESH_JOINERS_PER_FLIGHT);
+    const blocked = await services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     expect(blocked.status).toBe("error");
     expect(blocked.snapshots).toEqual([]);
     expect(blocked.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
@@ -652,12 +657,12 @@ describe("refresh at scale", () => {
     expect(refreshHttpStatus(blocked)).toBe(503);
     controllers[0]?.abort();
     await expect(joiners[0]).rejects.toMatchObject({ name: "AbortError" });
-    const admitted = refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const admitted = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     const joinedAt = Date.now();
-    while (refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - joinedAt < 5000) {
+    while (services.refresh.share.refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - joinedAt < 5000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    expect(refreshJoinerCount(key)).toBe(REFRESH_JOINERS_PER_FLIGHT);
+    expect(services.refresh.share.refreshJoinerCount(key)).toBe(REFRESH_JOINERS_PER_FLIGHT);
     release();
     const leaderResult = await leader;
     const admittedResult = await admitted;
@@ -686,13 +691,13 @@ describe("refresh at scale", () => {
     while (calls < 1 && Date.now() - started < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
     const joiner = startPost(server.port, pathName, { ifStale: true });
     const joinedAt = Date.now();
-    while (refreshJoinerCount(key) < 1 && Date.now() - joinedAt < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(refreshJoinerCount(key)).toBe(1);
+    while (services.refresh.share.refreshJoinerCount(key) < 1 && Date.now() - joinedAt < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(services.refresh.share.refreshJoinerCount(key)).toBe(1);
     joiner.destroy();
     await expect(joiner.done).rejects.toThrow();
     const releasedAt = Date.now();
-    while (refreshJoinerCount(key) > 0 && Date.now() - releasedAt < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(refreshJoinerCount(key)).toBe(0);
+    while (services.refresh.share.refreshJoinerCount(key) > 0 && Date.now() - releasedAt < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(services.refresh.share.refreshJoinerCount(key)).toBe(0);
     expect(calls).toBe(1);
     release();
     const leaderResult = await leader.done;

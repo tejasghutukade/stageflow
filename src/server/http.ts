@@ -25,8 +25,6 @@ import {
 } from "../telemetry/client.js";
 import { bindUpdateHandoff } from "../update/hostStop.js";
 import { shutdownHostTelemetry, uninstallHostTelemetry } from "../telemetry/emitter.js";
-import { installStartersWhenConnected } from "../project/starters.js";
-import { lastWorkspaceProvisionResult } from "../project/workspaceCatalog.js";
 import { handleProjectMcpRoutes } from "./projectMcpRoutes.js";
 import type { ChannelService } from "../channels/service.js";
 import type { EvalRunManager } from "../evals/manager.js";
@@ -802,7 +800,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           if (await handleMemoryRoutes(req, method, pathname, boot.memories, res, json)) return true;
         }
         if (pathname === "/api/artifacts" || pathname.startsWith("/api/artifacts/")) {
-          if (await handleArtifactRoutes(req, method, pathname, url, store, res, json)) return true;
+          if (await handleArtifactRoutes(req, method, pathname, url, store, res, json, boot.artifacts)) return true;
         }
         if (pathname.startsWith("/api/a2a/")) {
           if (!boot.a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
@@ -1779,7 +1777,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "GET" && pathname === "/api/catalog/roots") {
-          const roots = await listCatalogRootsForApi({ store, bootCwd: cwd });
+          const roots = await listCatalogRootsForApi({ store, bootCwd: cwd, workspace: boot.workspaceCatalogState });
           json(res, 200, { roots });
           return true;
         }
@@ -3678,9 +3676,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             providerAuthContext,
             oauthSessions: boot.oauthSessions,
             onProviderConnected: () => {
-              const workspace = lastWorkspaceProvisionResult();
+              const workspace = boot.workspaceCatalogState.last();
               if (!workspace?.ok) return;
-              void installStartersWhenConnected({
+              void boot.starters.whenConnected({
                 cwd,
                 workspacePath: workspace.path,
                 catalog: boot.modelCatalog,
@@ -4054,7 +4052,7 @@ async function launchUiServer(
   host: string,
   port: number,
   uiDistDir: string,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
   const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
@@ -4157,12 +4155,12 @@ async function launchUiServer(
     if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
     if ("dispose" in routes) void routes.dispose();
   });
-  return { ...envelope, shutdown };
+  return { ...envelope, shutdown, consoleLogin: boot.consoleLogin };
 }
 
 export async function startUiServer(
   options: UiServerOptions,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
+): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
   const uiDistDir = options.uiDistDir ?? defaultUiDistDir();

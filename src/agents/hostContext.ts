@@ -3,7 +3,7 @@ import type { ChannelService } from "../channels/service.js";
 import { listSkills } from "../config/listSkills.js";
 import { listProjectMcpCatalog } from "../config/resolveStageMcpServers.js";
 import { channelInboundConnections } from "./communications/channelConnections.js";
-import { channelHostFor } from "../channels/host.js";
+import type { ChannelHost } from "../channels/host.js";
 import { channelIdentity } from "./communications/identity.js";
 import { AgentInboundRouter } from "./communications/inbound.js";
 import { ReplyDelivery } from "./communications/delivery.js";
@@ -15,7 +15,8 @@ import type { McpToolDeps } from "../mcp/deps.js";
 import { consoleUrl } from "../mcp/writeTarget.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
-import { queryBinding } from "../artifacts/bindingQuery.js";
+import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { createSessionArtifactScope, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { buildToolkit, type ToolkitTool } from "../toolkit/index.js";
@@ -57,6 +58,7 @@ export function createAgentEnvironment(options: {
   agentDir: string;
   cwd: string;
   channels?: Pick<ChannelService, "list">;
+  channelHost?: () => ChannelHost | undefined;
   modelCatalog?: Pick<ModelCatalog, "snapshot" | "defaultModel">;
 }): AgentEnvironment {
   const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd });
@@ -77,7 +79,9 @@ export function createAgentEnvironment(options: {
     },
     async connectionIdentity(connectionId) {
       try {
-        const connection = channelHostFor(defaultAgentProjectRoot(options.cwd)).registry.resolve(connectionId, false);
+        const host = options.channelHost?.();
+        const connection = host?.registry.resolve(connectionId, false);
+        if (!connection) return undefined;
         return channelIdentity({ id: connection.id, provider: connection.provider, config: connection.config, credential: connection.credential ? { secrets: connection.credential.secrets } : undefined });
       } catch {
         return undefined;
@@ -102,12 +106,18 @@ export function createAgentHostContext(options: {
   cwd: string;
   agentDir: string;
   connection: Database.Database;
-  channels?: Pick<ChannelService, "list">;
+  channels?: Pick<ChannelService, "list" | "host">;
   backend?: ConversationBackend;
   environment?: AgentEnvironment;
   otlpSink?: OtlpSink | undefined;
   /** Host-owned model catalog; agents and the editor share it. */
   modelCatalog?: ModelCatalog;
+  /** Host-owned artifact refresh, query budgets, catalog, and program validation. */
+  artifacts?: ArtifactHostServices;
+  /** Host-owned session artifact rate limit. */
+  sessionArtifacts?: SessionArtifactScope;
+  /** Host-owned card rate limit. */
+  cardRate?: import("../genui/budget.js").CardRateLimiter;
   /** Host services the Stageflow tools need; agent services are added here. Without it agents get no Stageflow tools. */
   /** Hold streams open to AgentMail and iMessage for agents linked to them. Only a running Host does this. */
   listenOnChannels?: boolean;
@@ -126,6 +136,8 @@ export function createAgentHostContext(options: {
     | "evalRunManager"
     | "functionService"
     | "functionInvoker"
+    | "artifacts"
+    | "cardRate"
   >;
 }): AgentHostContext {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
@@ -137,7 +149,7 @@ export function createAgentHostContext(options: {
       createAgentEnvironment({
         agentDir: options.agentDir,
         cwd: options.cwd,
-        ...(options.channels ? { channels: options.channels } : {}),
+        ...(options.channels ? { channels: options.channels, channelHost: () => options.channels?.host() } : {}),
         ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       }),
     getConsumerPublication: () => {
@@ -146,6 +158,8 @@ export function createAgentHostContext(options: {
     },
   });
   service.recoverInterruptedTurns();
+  const artifacts = options.artifacts ?? createArtifactHostServices();
+  const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
   let toolkit: ToolkitTool[] | undefined;
   let chatRef: AgentChatController | undefined;
   const backend =
@@ -155,6 +169,11 @@ export function createAgentHostContext(options: {
       agentDir: options.agentDir,
       ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       htmlCardsAvailable: () => options.sandboxAdvertised?.cardsReachable === true,
+      sessionArtifacts,
+      programs: artifacts.programs,
+      catalog: artifacts.catalog,
+      ...(options.cardRate ? { cardRate: options.cardRate } : {}),
+      ...(options.toolkitDeps?.functionInvoker ? { functionInvoker: options.toolkitDeps.functionInvoker } : {}),
       ...(options.toolkitDeps
         ? {
             toolkit: () =>
@@ -169,7 +188,7 @@ export function createAgentHostContext(options: {
               if (!db) throw new Error("artifact publish is not available");
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
-                { db, roots },
+                { db, roots, catalog: artifacts.catalog, programs: artifacts.programs },
                 { owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );
@@ -202,7 +221,7 @@ export function createAgentHostContext(options: {
     for (const sessionId of sessionIds) void chat.release(sessionId);
   });
   // The send ledger lives under the project root, so use the agents' writable root, not a read-only install dir.
-  const channelConnectionsForAgents = channelInboundConnections(defaultAgentProjectRoot(options.cwd));
+  const channelConnectionsForAgents = channelInboundConnections(() => options.channels?.host());
   const projectRoot = defaultAgentProjectRoot(options.cwd);
   const delivery = new ReplyDelivery({
     service,
@@ -262,7 +281,7 @@ export function createAgentHostContext(options: {
       return loadChatArtifact(options.connection, roots, projectRoot, key);
     },
     query: (artifact, request) =>
-      queryBinding(
+      artifacts.queries.queryBinding(
         options.connection,
         { projectRoot: artifact.projectRoot, projectId: artifact.projectId },
         artifact.storageKey,

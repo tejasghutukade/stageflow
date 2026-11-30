@@ -32,9 +32,10 @@ import {
   type StageWorkerResult,
 } from "./stageWorkerProtocol.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
+import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { createEmailHost, emailWorkerEnvironment, stageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
-import { channelFault, channelHostFor, channelsWorkerEnvironment, stageChannels, validateStageChannelConnections, type ChannelSendInput } from "../channels/host.js";
+import { channelFault, channelsWorkerEnvironment, createChannelHost, stageChannels, validateStageChannelConnections, type ChannelHost, type ChannelSendInput } from "../channels/host.js";
 import { MemoryError, memoryHostFor } from "../memory/host.js";
 import { isMemoryVerb, runMemoryRequest } from "../memory/access.js";
 import { EmailError, type SendEmailInput, type ReplyToEmailInput, type SearchEmailsInput, type EmailMessageRef, type DownloadEmailAttachmentInput } from "../email/port.js";
@@ -43,7 +44,7 @@ import {
   overlayStageBindingEnv,
   type DerivedBindingKind,
 } from "./stageRoots.js";
-import { hostFunctionInvoker } from "../functions/invoke.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
 import {
   handleStageFunctionMessage,
   isStageFunctionMessage,
@@ -64,7 +65,7 @@ import {
   type ArtifactWorkerPublishInput,
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
-import { createRunStore, sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { createRunStore, createRunStoreWithConnection, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
 
 export type StageLaunchInput = {
@@ -130,6 +131,10 @@ export type StageProcessLauncherOptions = {
   emailHost?: EmailHost;
   /** Test seam / override for creating email hosts when none is injected. */
   createEmailHost?: (cwd: string) => EmailHost;
+  /** Host-owned artifact services. Created for this launcher when omitted. */
+  artifacts?: ArtifactHostServices;
+  /** Host channel ledger for the project cwd. Other cwds get a host on this launcher. */
+  channelHost?: () => ChannelHost | undefined;
 };
 
 function defaultStageCliEntry(): string {
@@ -291,9 +296,12 @@ export class StageProcessLauncher {
   private readonly functionCalls = new Map<ChildProcess, Set<string>>();
   private readonly mcpCalls = new Map<ChildProcess, Map<string, AbortController>>();
   private artifactStore: RunStore | undefined;
+  private artifactServices: ArtifactHostServices | undefined;
   private readonly injectedEmailHost: EmailHost | undefined;
   private readonly createEmailHostFn: (cwd: string) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
+  private readonly channelHostSource: (() => ChannelHost | undefined) | undefined;
+  private readonly channelHosts = new Map<string, ChannelHost>();
 
   private artifactHostStore(): RunStore {
     if (!this.artifactStore) {
@@ -347,10 +355,37 @@ export class StageProcessLauncher {
     this.functionInvokerOption = options.functionInvoker;
     this.injectedEmailHost = options.emailHost;
     this.createEmailHostFn = options.createEmailHost ?? createEmailHost;
+    this.artifactServices = options.artifacts;
+    this.channelHostSource = options.channelHost;
+  }
+
+  private channelHostForCwd(cwd: string): ChannelHost {
+    const key = path.resolve(cwd);
+    const shared = this.channelHostSource?.();
+    if (shared && path.resolve(shared.cwd) === key) return shared;
+    let host = this.channelHosts.get(key);
+    if (!host) {
+      host = createChannelHost(key);
+      this.channelHosts.set(key, host);
+    }
+    return host;
+  }
+
+  private artifactHostServices(): ArtifactHostServices {
+    this.artifactServices ??= createArtifactHostServices();
+    return this.artifactServices;
   }
 
   private functionHost(): StageFunctionHost {
-    this.resolvedFunctionInvoker ??= this.functionInvokerOption ?? hostFunctionInvoker();
+    if (!this.resolvedFunctionInvoker) {
+      if (this.functionInvokerOption) {
+        this.resolvedFunctionInvoker = this.functionInvokerOption;
+      } else {
+        const home = globalStageflowHome();
+        const { connection } = createRunStoreWithConnection({ rootDir: home });
+        this.resolvedFunctionInvoker = createFunctionInvoker({ db: connection, stageflowHome: home });
+      }
+    }
     return this.resolvedFunctionInvoker;
   }
 
@@ -387,7 +422,7 @@ export class StageProcessLauncher {
       throw error;
     }
     try {
-      if (input.stage?.channels?.length) validateStageChannelConnections(channelHostFor(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir), input.stage);
+      if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir), input.stage);
     } catch (error) {
       if (error instanceof ChannelError) return { type: "failed", reason: error.code };
       throw error;
@@ -613,7 +648,7 @@ export class StageProcessLauncher {
 
     const child = this.forkFn(this.cliEntry, args, {
       cwd: input.rootDir,
-      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), factoryCwd),
+      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), this.channelHostForCwd(factoryCwd)),
       stdio: ["pipe", "pipe", "pipe", "ipc"],
       detached: true,
       // Explicit: do not inherit Host execArgv; set heap from cgroup budget.
@@ -834,8 +869,9 @@ export class StageProcessLauncher {
               } else {
                 assertWorkerPublishInput(request.input);
                 const wire = request.input as ArtifactWorkerPublishInput;
+                const artifacts = this.artifactHostServices();
                 const result = await publishSessionArtifact(
-                  { db, roots: await catalogRootsForArtifacts(store) },
+                  { db, roots: await catalogRootsForArtifacts(store), catalog: artifacts.catalog, programs: artifacts.programs },
                   context,
                   {
                     id: wire.id,
@@ -866,7 +902,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new ChannelError("CHANNEL_UNAUTHORIZED");
-              response = { receipt: await stageChannels(channelHostFor(factoryCwd), stage, input.runId).send(request.input as ChannelSendInput) };
+              response = { receipt: await stageChannels(this.channelHostForCwd(factoryCwd), stage, input.runId).send(request.input as ChannelSendInput) };
             } catch (error) {
               response = { error: channelFault(error) };
             }

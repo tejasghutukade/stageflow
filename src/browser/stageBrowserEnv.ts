@@ -25,7 +25,7 @@ import { ensureStageLoginCheck, OPEN_COMMAND_TIMEOUT_MS } from "./loginCheck.js"
 import { readPersistedBrowserEnv } from "./persistedEnv.js";
 import { createAttachBrowserHost } from "./attachBrowserHost.js";
 import { createLoginRoutedHost } from "./loginRoutedHost.js";
-import { recordProfileSession, stageSites } from "./profileMeta.js";
+import { profileMetaFor, recordProfileSession, stageSites } from "./profileMeta.js";
 import { createProfileHostHints } from "./profileHostHint.js";
 import { createContainerBrowserHost } from "./containerBrowserHost.js";
 import { createDockerSandboxOrchestrator } from "./dockerSandboxOrchestrator.js";
@@ -44,8 +44,6 @@ export async function readStagePersistedBrowserEnv(
 ): Promise<BrowserEnv | undefined> {
   return readPersistedBrowserEnv(path.join(stageDir(runDir, stageId), BROWSER_ENV_FILENAME));
 }
-
-let defaultSupport: StageBrowserSupport | undefined;
 
 export function hostLaunchOptions(): { launchArgs: string[]; executablePath?: string } {
   const config = loadHostConfig();
@@ -109,17 +107,14 @@ function configuredBrowserSupport(liveView: "relay" | "none"): StageBrowserSuppo
   return support;
 }
 
+/** A new support for a process that does not serve the live view. Callers keep the instance. */
 export function defaultStageBrowserSupport(): StageBrowserSupport {
-  defaultSupport ??= configuredBrowserSupport("none");
-  return defaultSupport;
+  return configuredBrowserSupport("none");
 }
 
-let consoleSupport: StageBrowserSupport | undefined;
-
-/** Browser support for a process that serves the live view routes (`sf ui`, `sf mcp`). */
+/** A new support for a process that serves the live view routes (`sf ui`, `sf mcp`). Callers keep the instance. */
 export function consoleStageBrowserSupport(): StageBrowserSupport {
-  consoleSupport ??= configuredBrowserSupport("relay");
-  return consoleSupport;
+  return configuredBrowserSupport("relay");
 }
 
 /**
@@ -304,7 +299,7 @@ export async function resolveStageBrowserEnv(
         where: anchor?.via === "login" ? "own_chrome" : "host_browser",
         check: browser.check,
         ...(browser.login_url !== undefined ? { login_url: browser.login_url } : {}),
-      });
+      }, profileMetaFor(support));
     }
   }
   return env;

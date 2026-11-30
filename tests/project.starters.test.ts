@@ -8,14 +8,14 @@ import { loadPipeline } from "../src/config/loadPipeline.js";
 import { validateCatalog } from "../src/config/validateCatalog.js";
 import type { ModelCatalogSnapshot } from "../src/models/catalog.js";
 import {
+  createStarterInstalls,
   installPendingStarters,
-  installStartersWhenConnected,
   resolvePackagedStartersPath,
   STARTERS_PENDING_FILE,
   startersPending,
   withPipelineModel,
 } from "../src/project/starters.js";
-import { ensureWorkspaceCatalog, resetWorkspaceProvisionForTests } from "../src/project/workspaceCatalog.js";
+import { ensureWorkspaceCatalog } from "../src/project/workspaceCatalog.js";
 
 const MODEL = "openrouter/test/model";
 const STARTERS = ["draft-with-approval", "parallel-research", "topic-brief", "triage-and-route"];
@@ -43,7 +43,6 @@ function fakeCatalog(connected: boolean) {
 }
 
 afterEach(async () => {
-  resetWorkspaceProvisionForTests();
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
 
@@ -98,14 +97,15 @@ describe("starters", () => {
 
   it("is off under STAGEFLOW_NO_STARTERS and waits for a connected provider", async () => {
     const ws = await freshWorkspace();
-    const off = await installStartersWhenConnected({ cwd: ws, workspacePath: ws, catalog: fakeCatalog(true) });
+    const installs = createStarterInstalls();
+    const off = await installs.whenConnected({ cwd: ws, workspacePath: ws, catalog: fakeCatalog(true) });
     expect(off.installed).toBe(false);
 
-    const notYet = await installStartersWhenConnected({ cwd: ws, workspacePath: ws, catalog: fakeCatalog(false), env: {} });
+    const notYet = await installs.whenConnected({ cwd: ws, workspacePath: ws, catalog: fakeCatalog(false), env: {} });
     expect(notYet.installed).toBe(false);
     expect(startersPending(ws)).toBe(true);
 
-    const done = await installStartersWhenConnected({ cwd: ws, workspacePath: ws, refresh: true, catalog: fakeCatalog(true), env: {} });
+    const done = await installs.whenConnected({ cwd: ws, workspacePath: ws, refresh: true, catalog: fakeCatalog(true), env: {} });
     expect(done.installed).toBe(true);
     expect(startersPending(ws)).toBe(false);
   });

@@ -8,8 +8,11 @@ import {
   surfaceKey,
   toOperatorTool,
   TurnBudgets,
+  createCardRateLimiter,
+  type CardRateLimiter,
   type SurfacePolicy,
 } from "../genui/index.js";
+import { createProgramValidation } from "../artifacts/program.js";
 import type { McpToolDeps } from "../mcp/deps.js";
 import { guideContextOf } from "../operatorAgent/profiles/guideConfirm.js";
 import type { OperatorAgentTool, OperatorAgentToolContext } from "../operatorAgent/types.js";
@@ -48,15 +51,26 @@ export function guidePresentUiPlaybookSection(htmlCardsReachable?: GuideHtmlCard
 
 export function createGuidePresentUiTool(
   deps: McpToolDeps,
-  options: { htmlCardsAvailable?: GuideHtmlCardsSignal } = {},
+  options: { htmlCardsAvailable?: GuideHtmlCardsSignal; cardRate?: CardRateLimiter } = {},
 ): OperatorAgentTool {
   const policy = guideSurfacePolicy(options.htmlCardsAvailable);
   const projectRoot = deps.projectRoot ?? deps.cwd;
   const budgets = new TurnBudgets();
+  const programs = deps.artifacts?.programs ?? createProgramValidation();
+  const cardRate = options.cardRate ?? deps.cardRate ?? createCardRateLimiter();
   return toOperatorTool<OperatorAgentToolContext>(presentUiSpec(policy), (ctx) => {
     const context = guideContextOf(ctx.getContext());
     const threadId = context.threadId?.trim() || "guide";
     const key = surfaceKey("guide", threadId);
-    return { key, id: threadId, owner: { kind: "guide" }, projectRoot, policy, budget: budgets.for(key, context.turn) };
+    return {
+      key,
+      id: threadId,
+      owner: { kind: "guide" },
+      projectRoot,
+      policy,
+      budget: budgets.for(key, context.turn),
+      cardRate,
+      programs,
+    };
   });
 }

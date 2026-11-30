@@ -6,7 +6,7 @@ import { CHANNEL_ERROR_INFO } from "./errorInfo.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { channelProviders } from "./providers.js";
 import { ChannelHealthMonitor, type ChannelHealthOptions } from "./health.js";
-import { channelHostFor, releaseChannelHost, reloadChannelHosts, type ChannelHost } from "./host.js";
+import { createChannelHost, type ChannelHost } from "./host.js";
 import { ChannelRegistry, connectionsFilePath, defaultSecretStore, sealed } from "./registry.js";
 import { STORE_NAME_PATTERN, type ChannelSecretStore } from "./secretStore.js";
 import { stageChannelLimit } from "./stageChannels.js";
@@ -38,6 +38,8 @@ export type ChannelService = {
   update(id: string, input: unknown): Promise<{ health?: ConnectionHealth }>;
   remove(id: string): Promise<void>;
   stop(): Promise<void>;
+  /** The host this service loaded, when connections.yaml loaded. */
+  host(): ChannelHost | undefined;
 };
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/);
@@ -103,7 +105,7 @@ export function startChannelService(
   const load = (): void => {
     error = undefined;
     try {
-      host = channelHostFor(cwd, { secretStore: store });
+      host = createChannelHost(cwd, { secretStore: store });
     } catch (caught) {
       host = undefined;
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
@@ -113,7 +115,6 @@ export function startChannelService(
 
   const reload = async (): Promise<void> => {
     await monitor?.stop();
-    reloadChannelHosts();
     if (host) {
       try {
         host.reload();
@@ -322,8 +323,12 @@ export function startChannelService(
     stop() {
       return serialized(async () => {
         await monitor?.stop();
-        if (host) await releaseChannelHost(cwd);
+        if (host) await host.stop();
       });
+    },
+
+    host() {
+      return host;
     },
   };
 }

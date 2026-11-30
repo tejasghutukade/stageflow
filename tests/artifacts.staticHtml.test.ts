@@ -15,6 +15,7 @@ import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { buildArtifactListedPath } from "../src/runtime/artifactPath.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { startTestService } from "./helpers/testInProcessService.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
@@ -126,7 +127,7 @@ describe("static html response headers", () => {
         "http://127.0.0.1",
       );
       const captured = captureResponse();
-      const handled = await handleArtifactRoutes({} as IncomingMessage, "GET", url.pathname, url, store, captured.res, json);
+      const handled = await handleArtifactRoutes({} as IncomingMessage, "GET", url.pathname, url, store, captured.res, json, createArtifactHostServices());
       expect(handled).toBe(true);
       return captured.read();
     };

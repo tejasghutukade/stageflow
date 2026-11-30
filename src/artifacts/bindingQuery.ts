@@ -15,15 +15,19 @@ import {
   snapshotNeedsRefresh,
   type ArtifactSnapshotSource,
 } from "./refreshPolicy.js";
-import { coordinateRefresh, type RefreshShareOptions } from "./refreshShare.js";
+import type { RefreshShareOptions } from "./refreshShare.js";
 import {
+  createArtifactRefresh,
   executeLiveBinding,
   loadPinnedFunction,
   projectMatches,
-  refreshArtifact,
+  type ArtifactRefresh,
   type ArtifactRefreshDeps,
   type ArtifactRefreshResult,
 } from "./refresh.js";
+import { createBindingCatalog } from "./bindings.js";
+import { createProgramValidation, type ProgramValidationGate } from "./program.js";
+import type { BindingCatalog } from "./bindings.js";
 
 /** Levels 3 (writes) and 4 (ask the agent) are specified and not available. */
 export const ARTIFACT_INTERACTION_DISABLED = "artifact.interaction_disabled";
@@ -96,27 +100,60 @@ type VariantBudget = {
   startedAt: number[];
 };
 
-const budgets = new Map<string, VariantBudget>();
-let viewerInFlight = 0;
-const viewerVariantStartedAt: number[] = [];
+type BindingQueryState = {
+  budgets: Map<string, VariantBudget>;
+  viewerInFlight: number;
+  viewerVariantStartedAt: number[];
+  refresh: ArtifactRefresh;
+};
 
-export function resetBindingQueryForTests(): void {
-  budgets.clear();
-  viewerInFlight = 0;
-  viewerVariantStartedAt.length = 0;
+export type BindingQuery = {
+  queryBinding(
+    db: Database.Database,
+    deps: ArtifactRefreshDeps,
+    storageKey: string,
+    request: BindingQueryRequest,
+  ): Promise<BindingQueryResult>;
+  budgetSize(): number;
+  seedBudget(key: string, startedAtMs: number, inFlight?: number): void;
+  variantExecutionIdle(): boolean;
+};
+
+export function createBindingQuery(refresh: ArtifactRefresh): BindingQuery {
+  const state: BindingQueryState = {
+    budgets: new Map(),
+    viewerInFlight: 0,
+    viewerVariantStartedAt: [],
+    refresh,
+  };
+  return {
+    queryBinding: (db, deps, storageKey, request) => queryBinding(state, db, deps, storageKey, request),
+    budgetSize: () => state.budgets.size,
+    seedBudget(key, startedAtMs, inFlight = 0) {
+      state.budgets.set(key, { inFlight, startedAt: [startedAtMs] });
+    },
+    variantExecutionIdle: () => variantExecutionIdle(state),
+  };
 }
 
-export function bindingQueryBudgetSize(): number {
-  return budgets.size;
+export type ArtifactHostServices = {
+  refresh: ArtifactRefresh;
+  queries: BindingQuery;
+  catalog: BindingCatalog;
+  programs: ProgramValidationGate;
+};
+
+export function createArtifactHostServices(options?: { readFile?: (file: string) => Promise<string> }): ArtifactHostServices {
+  const catalog = createBindingCatalog(options);
+  const refresh = createArtifactRefresh(catalog);
+  const queries = createBindingQuery(refresh);
+  const programs = createProgramValidation();
+  return { refresh, queries, catalog, programs };
 }
 
-export function seedBindingQueryBudgetForTests(key: string, startedAtMs: number, inFlight = 0): void {
-  budgets.set(key, { inFlight, startedAt: [startedAtMs] });
-}
-
-export function variantExecutionIdle(): boolean {
-  if (viewerInFlight > 0) return false;
-  for (const budget of budgets.values()) {
+function variantExecutionIdle(state: BindingQueryState): boolean {
+  if (state.viewerInFlight > 0) return false;
+  for (const budget of state.budgets.values()) {
     if (budget.inFlight > 0) return false;
   }
   return true;
@@ -289,72 +326,72 @@ function fromRefresh(bindingId: string, hash: string, result: ArtifactRefreshRes
   });
 }
 
-function pruneViewerRate(nowMs: number): void {
-  const fresh = viewerVariantStartedAt.filter((started) => nowMs - started < VARIANT_RATE_WINDOW_MS);
-  if (fresh.length !== viewerVariantStartedAt.length) {
-    viewerVariantStartedAt.length = 0;
-    viewerVariantStartedAt.push(...fresh);
+function pruneViewerRate(state: BindingQueryState, nowMs: number): void {
+  const fresh = state.viewerVariantStartedAt.filter((started) => nowMs - started < VARIANT_RATE_WINDOW_MS);
+  if (fresh.length !== state.viewerVariantStartedAt.length) {
+    state.viewerVariantStartedAt.length = 0;
+    state.viewerVariantStartedAt.push(...fresh);
   }
 }
 
-function pruneBudgets(nowMs: number): void {
+function pruneBudgets(state: BindingQueryState, nowMs: number): void {
   let scanned = 0;
-  for (const [key, budget] of budgets) {
+  for (const [key, budget] of state.budgets) {
     if (scanned >= BUDGET_PRUNE_PER_ADMISSION) break;
     scanned += 1;
     const fresh = budget.startedAt.filter((started) => nowMs - started < VARIANT_RATE_WINDOW_MS);
     if (fresh.length !== budget.startedAt.length) budget.startedAt = fresh;
-    if (budget.inFlight === 0 && budget.startedAt.length === 0) budgets.delete(key);
+    if (budget.inFlight === 0 && budget.startedAt.length === 0) state.budgets.delete(key);
   }
 }
 
-function rememberBudget(artifactKey: string, budget: VariantBudget): void {
-  if (budget.inFlight === 0 && budget.startedAt.length === 0) budgets.delete(artifactKey);
-  else budgets.set(artifactKey, budget);
+function rememberBudget(state: BindingQueryState, artifactKey: string, budget: VariantBudget): void {
+  if (budget.inFlight === 0 && budget.startedAt.length === 0) state.budgets.delete(artifactKey);
+  else state.budgets.set(artifactKey, budget);
 }
 
-function tryAcquireVariant(artifactKey: string, nowMs: number): boolean {
-  pruneBudgets(nowMs);
-  pruneViewerRate(nowMs);
-  const budget = budgets.get(artifactKey) ?? { inFlight: 0, startedAt: [] };
+function tryAcquireVariant(state: BindingQueryState, artifactKey: string, nowMs: number): boolean {
+  pruneBudgets(state, nowMs);
+  pruneViewerRate(state, nowMs);
+  const budget = state.budgets.get(artifactKey) ?? { inFlight: 0, startedAt: [] };
   budget.startedAt = budget.startedAt.filter((started) => nowMs - started < VARIANT_RATE_WINDOW_MS);
   if (budget.inFlight >= VARIANT_IN_FLIGHT_PER_ARTIFACT || budget.startedAt.length >= VARIANT_EXECUTIONS_PER_MINUTE) {
-    rememberBudget(artifactKey, budget);
+    rememberBudget(state, artifactKey, budget);
     return false;
   }
   if (
-    viewerInFlight >= VIEWER_EXECUTIONS_GLOBAL ||
-    viewerVariantStartedAt.length >= VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL
+    state.viewerInFlight >= VIEWER_EXECUTIONS_GLOBAL ||
+    state.viewerVariantStartedAt.length >= VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL
   ) {
-    rememberBudget(artifactKey, budget);
+    rememberBudget(state, artifactKey, budget);
     return false;
   }
   budget.inFlight += 1;
   budget.startedAt.push(nowMs);
-  budgets.set(artifactKey, budget);
-  viewerInFlight += 1;
-  viewerVariantStartedAt.push(nowMs);
+  state.budgets.set(artifactKey, budget);
+  state.viewerInFlight += 1;
+  state.viewerVariantStartedAt.push(nowMs);
   return true;
 }
 
-function tryAcquireForcedViewer(nowMs: number): boolean {
-  pruneBudgets(nowMs);
-  pruneViewerRate(nowMs);
-  if (viewerInFlight >= VIEWER_EXECUTIONS_GLOBAL) return false;
-  viewerInFlight += 1;
+function tryAcquireForcedViewer(state: BindingQueryState, nowMs: number): boolean {
+  pruneBudgets(state, nowMs);
+  pruneViewerRate(state, nowMs);
+  if (state.viewerInFlight >= VIEWER_EXECUTIONS_GLOBAL) return false;
+  state.viewerInFlight += 1;
   return true;
 }
 
-function releaseVariant(artifactKey: string): void {
-  viewerInFlight = Math.max(0, viewerInFlight - 1);
-  const budget = budgets.get(artifactKey);
+function releaseVariant(state: BindingQueryState, artifactKey: string): void {
+  state.viewerInFlight = Math.max(0, state.viewerInFlight - 1);
+  const budget = state.budgets.get(artifactKey);
   if (!budget) return;
   budget.inFlight = Math.max(0, budget.inFlight - 1);
-  if (budget.inFlight === 0 && budget.startedAt.length === 0) budgets.delete(artifactKey);
+  if (budget.inFlight === 0 && budget.startedAt.length === 0) state.budgets.delete(artifactKey);
 }
 
-function releaseForcedViewer(): void {
-  viewerInFlight = Math.max(0, viewerInFlight - 1);
+function releaseForcedViewer(state: BindingQueryState): void {
+  state.viewerInFlight = Math.max(0, state.viewerInFlight - 1);
 }
 
 function cacheResult(bindingId: string, hash: string, row: SnapshotRow): BindingQueryResult {
@@ -433,7 +470,8 @@ function storeVariant(
   }).immediate();
 }
 
-export async function queryBinding(
+async function queryBinding(
+  state: BindingQueryState,
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   storageKey: string,
@@ -476,22 +514,23 @@ export async function queryBinding(
     const parsedNow = Date.parse(nowIso);
     const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
     const forced = !ifStale;
-    if (forced && !tryAcquireForcedViewer(nowMs)) return capacityResult(db, storageKey, binding.id, hash);
+    if (forced && !tryAcquireForcedViewer(state, nowMs)) return capacityResult(db, storageKey, binding.id, hash);
     try {
-      const refreshed = await refreshArtifact(db, deps, storageKey, {
+      const refreshed = await state.refresh.refreshArtifact(db, deps, storageKey, {
         bindingIds: [binding.id],
         ...(ifStale ? { ifStale: true } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
       });
       return fromRefresh(binding.id, hash, refreshed);
     } finally {
-      if (forced) releaseForcedViewer();
+      if (forced) releaseForcedViewer(state);
     }
   }
-  return runVariant(db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, request.signal, pinned);
+  return runVariant(state, db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, request.signal, pinned);
 }
 
 async function runVariant(
+  state: BindingQueryState,
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   storageKey: string,
@@ -513,11 +552,11 @@ async function runVariant(
   };
   const now = deps.now ?? (() => new Date().toISOString());
   const ttl = effectiveTtlSeconds(manifest.refresh);
-  return coordinateRefresh(
+  return state.refresh.share.coordinateRefresh(
     variantFlightKey(storageKey, binding.id, hash),
     share,
-    () => executeVariant(db, deps, storageKey, executed, index, hash, argsHash(binding.args), ifStale, ttl, now, pinned),
-    () => runVariant(db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, signal, pinned),
+    () => executeVariant(state, db, deps, storageKey, executed, index, hash, argsHash(binding.args), ifStale, ttl, now, pinned),
+    () => runVariant(state, db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, signal, pinned),
     {
       onCapacity: () => capacityResult(db, storageKey, binding.id, hash),
       freshCache: () => {
@@ -534,6 +573,7 @@ async function runVariant(
 }
 
 async function executeVariant(
+  state: BindingQueryState,
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   storageKey: string,
@@ -554,7 +594,7 @@ async function executeVariant(
     if (stored && !snapshotNeedsRefresh(stored, nowIso, ttl)) return cacheResult(binding.id, hash, stored);
   }
   const nowMs = Date.parse(nowIso);
-  if (!tryAcquireVariant(storageKey, Number.isFinite(nowMs) ? nowMs : Date.now())) {
+  if (!tryAcquireVariant(state, storageKey, Number.isFinite(nowMs) ? nowMs : Date.now())) {
     return capacityResult(db, storageKey, binding.id, hash);
   }
   try {
@@ -567,11 +607,12 @@ async function executeVariant(
       binding,
       index,
       deps.invoke ?? defaultInvoke(db),
+      state.refresh.catalog,
       pinned,
     );
     return settleVariant(db, deps, storageKey, binding, hash, defaultHash, startedVersion, outcome);
   } finally {
-    releaseVariant(storageKey);
+    releaseVariant(state, storageKey);
   }
 }
 

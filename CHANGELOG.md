@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.5] - 2026-11-29
+
+### Changed
+- Internal: per-user state lives in objects the Host owns instead of module-level variables; an architecture test lists the module state that remains.
+
 ## [0.71.4] - 2026-11-29
 
 ### Changed

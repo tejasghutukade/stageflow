@@ -16,7 +16,6 @@ import { createStage } from "../src/config/createStage.js";
 import { publishDraftPackage } from "../src/config/publishDraftPackage.js";
 import {
   ensureWorkspaceCatalog,
-  resetWorkspaceProvisionForTests,
   workspaceCatalogPath,
 } from "../src/project/workspaceCatalog.js";
 import { initTempGitRepo, withIsolatedHome } from "./helpers/projectContext.js";
@@ -708,7 +707,6 @@ describe("open → edit → overwrite (draft/catalog seam)", () => {
 function useStageflowHome(home: string): string {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
-  resetWorkspaceProvisionForTests();
   return home;
 }
 

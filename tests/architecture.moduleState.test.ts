@@ -12,7 +12,6 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const allowlistPath = path.join(repoRoot, "tests/architecture/moduleState.allowlist.json");
 const allowlistFile = "tests/architecture/moduleState.allowlist.json";
 
-/** Temporary `owner-data-todo` is accepted only while owner-data fixes land; remove before the PR is ready. */
 const REASON_CODES = [
   "static-registry",
   "host-constant",
@@ -20,7 +19,6 @@ const REASON_CODES = [
   "module-import",
   "run-keyed",
   "test-only",
-  "owner-data-todo",
 ] as const;
 type ReasonCode = (typeof REASON_CODES)[number];
 

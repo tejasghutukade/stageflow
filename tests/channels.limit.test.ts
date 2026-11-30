@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChannelError } from "../src/channels/errors.js";
-import { channelHostFor, releaseChannelHost, stageChannels, validateStageChannelConnections } from "../src/channels/host.js";
+import { createChannelHost, stageChannels, validateStageChannelConnections } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { MAX_CHANNELS_PER_STAGE, parseChannels, setStageChannelLimitForTests, stageChannelLimit, validateStageChannels } from "../src/channels/stageChannels.js";
 import { loadPipelineFromObjectOutcome } from "../src/config/loadPipeline.js";
@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(async () => {
   unregisterChannelProvider("fake");
   delete process.env.CH_TEST_TOKEN;
-  for (const root of roots.splice(0)) { await releaseChannelHost(root); await rm(root, { recursive: true, force: true }); }
+  for (const root of roots.splice(0)) { await rm(root, { recursive: true, force: true }); }
 });
 const connections = ["ops", "mail"].map(id => `  - id: ${id}\n    provider: fake\n    config: { inbox: ${id}@b.test }\n    secrets: { token: env:CH_TEST_TOKEN }`).join("\n");
 async function project(): Promise<string> {
@@ -99,7 +99,7 @@ describe("one channel per stage", () => {
 
   it("static validation refuses a stage object that skipped parsing", async () => {
     const root = await project();
-    const host = channelHostFor(root);
+    const host = createChannelHost(root);
     const sneaky: StageConfig = { id: "a", system_prompt: "x", channels: [send("ops"), send("mail")] };
     const issues = validateStageChannels(host.registry, sneaky);
     expect(issues[0]).toMatchObject({ code: "CHANNEL_INVALID_INPUT" });
@@ -124,7 +124,7 @@ describe("one channel per stage", () => {
 
   it("the send path refuses to run for a stage that declares two, even if everything upstream was bypassed", async () => {
     const root = await project();
-    const host = channelHostFor(root);
+    const host = createChannelHost(root);
     const channels = stageChannels(host, { id: "a", system_prompt: "x", channels: [send("ops"), send("mail")] }, "run-1");
     for (const channel of ["ops", "mail", undefined]) {
       await expect(channels.send({ channel, text: "hi", operationKey: "k" })).rejects.toBeInstanceOf(ChannelError);

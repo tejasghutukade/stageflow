@@ -12,6 +12,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { buildArtifactListedPath } from "../src/runtime/artifactPath.js";
 import { json } from "../src/server/createHttpHost.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
 import { startTestService } from "./helpers/testInProcessService.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -117,6 +118,7 @@ async function getContent(store: RunStore, route: string) {
     store,
     captured.res,
     json,
+    createArtifactHostServices(),
   );
   expect(handled).toBe(true);
   return captured.read();

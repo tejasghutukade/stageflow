@@ -7,7 +7,7 @@ import { STAGE_ID_PATTERN } from "../config/createStage.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { ArtifactKeyError, artifactStorageKey, assertArtifactId, publicArtifactKey } from "./keys.js";
 import { ownerColumns, ownerFields, type OwnerField } from "./owners.js";
-import { assertBindingsAtPublish } from "./bindings.js";
+import { createBindingCatalog, type BindingCatalog } from "./bindings.js";
 import { declaredOriginCount, deleteOriginApprovals, ORIGIN_APPROVAL_WARNING } from "./originApproval.js";
 import { htmlDbManifest, htmlIdentityHash, type HtmlManifest } from "./htmlManifest.js";
 import { contentTypeForKind, isLiveDeclarativeKind, isLiveHtmlKind } from "./kinds.js";
@@ -34,7 +34,8 @@ import {
   unindexArtifactSearch,
 } from "./search.js";
 import { ArtifactQueryError, readArtifact } from "./query.js";
-import { reconcileLiveSnapshots, withRefreshLock } from "./refresh.js";
+import { createArtifactRefresh, reconcileLiveSnapshots, type ArtifactRefresh } from "./refresh.js";
+import { createProgramValidation, type ProgramValidationGate } from "./program.js";
 import {
   promoteStagedVersionSync,
   removeOrphanVersionSync,
@@ -125,6 +126,10 @@ export type PublishRequest = {
   expiresAt?: string | null;
   roots: readonly CatalogRoot[];
   now?: string;
+  /** Host-owned catalog memo. Omitted calls use a catalog for that publish only. */
+  catalog?: BindingCatalog;
+  /** Host-owned program validation gate. Omitted calls use a gate for that publish only. */
+  programs?: ProgramValidationGate;
 };
 
 export type PublishResult = {
@@ -567,13 +572,16 @@ export async function publishArtifact(
   let programWarnings: ArtifactIssue[] = [];
   const bindings = fields.live?.bindings ?? fields.html?.bindings;
   if (bindings) {
-    await assertBindingsAtPublish(project.path, input.owner, bindings);
+    const catalog = input.catalog ?? createBindingCatalog();
+    const programs = input.programs ?? createProgramValidation();
+    await catalog.assertBindingsAtPublish(project.path, input.owner, bindings);
     programWarnings = await checkGenUiContent({
       kind: fields.kind,
       content: { ...(fields.live ? { live: fields.live } : {}), ...(fields.html ? { html: fields.html } : {}) },
       program: () => input.bytes.toString("utf8"),
       projectRoot: project.path,
       mode: "artifact",
+      programs,
     });
   }
   if (fields.html && declaredOriginCount(fields.html.csp) > 0) {
@@ -915,10 +923,11 @@ export async function deletePublishedArtifact(
   id: string,
   projectRoot: string | undefined,
   roots: readonly CatalogRoot[],
+  refresh: ArtifactRefresh = createArtifactRefresh(),
 ): Promise<{ key: string; project_root: string }> {
   const located = locateDeleteTarget(db, ownerKey, id, projectRoot, roots);
   return withPublishLock(located.storageKey, () =>
-    withRefreshLock(
+    refresh.withRefreshLock(
       located.storageKey,
       async () => {
     try {

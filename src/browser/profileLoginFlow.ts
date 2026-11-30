@@ -5,7 +5,7 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import type { StageBrowserSupport } from "./browserHost.js";
 import { defaultBrowserRunner, teardownRunBrowsers, teardownStageBrowser } from "./browserTeardown.js";
 import { type LoginState, readStageLoginCheck, runLoginCheck } from "./loginCheck.js";
-import { type LoginWhere, type ProfileRecipe, recordProfileSession, stageSites } from "./profileMeta.js";
+import { profileMetaFor, type LoginWhere, type ProfileRecipe, recordProfileSession, stageSites } from "./profileMeta.js";
 import type { ProfileHandle } from "./profileStore.js";
 import { readStagePersistedBrowserEnv, resolveStageBrowserEnv } from "./stageBrowserEnv.js";
 import { readStageHandoff, resolveStageHandoffCapabilities } from "./stageHandoff.js";
@@ -241,7 +241,7 @@ export function createProfileLoginFlow(input: {
         where,
         check,
         ...(flow.recipe.login_url !== undefined ? { login_url: flow.recipe.login_url } : {}),
-      });
+      }, profileMetaFor(support));
       return { ok: true, state, where };
     },
 

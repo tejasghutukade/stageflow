@@ -8,7 +8,7 @@ export {
   validateStageChannels, type ParsedChannels, type StageChannelIssue,
 } from "./stageChannels.js";
 export {
-  ChannelHost, MAX_MESSAGE_TEXT, channelFault, channelHostFor, channelsWorkerEnvironment, releaseChannelHost,
+  ChannelHost, MAX_MESSAGE_TEXT, channelFault, channelsWorkerEnvironment, createChannelHost,
   stageChannels, validateStageChannelConnections, workerStageChannels,
   type ChannelSendInput, type ChannelSendResult, type StageChannels,
 } from "./host.js";

@@ -4,12 +4,9 @@ import type { ProfileLock, ProfileLockOwner, RunLiveness } from "./profileLock.j
 
 const DEFAULT_LOCK_POLL_MS = 250;
 
-let defaultLock: ProfileLock | undefined;
-
 export function stageProfileLock(support: StageBrowserSupport): ProfileLock {
-  if (support.locks !== undefined) return support.locks;
-  defaultLock ??= createLocalProfileLock();
-  return defaultLock;
+  support.locks ??= createLocalProfileLock();
+  return support.locks;
 }
 
 export type ProfileWaitInput = {

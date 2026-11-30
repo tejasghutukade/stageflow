@@ -5,16 +5,6 @@
   "src/agent/providerSupport.ts": {
     "registry": "static-registry"
   },
-  "src/artifacts/bindingQuery.ts": {
-    "budgets": "owner-data-todo",
-    "viewerInFlight": "owner-data-todo",
-    "viewerVariantStartedAt": "owner-data-todo"
-  },
-  "src/artifacts/bindings.ts": {
-    "catalogInflight": "owner-data-todo",
-    "catalogMemos": "owner-data-todo",
-    "catalogReadForTests": "test-only"
-  },
   "src/artifacts/indexDeclared.ts": {
     "hashMaxBytes": "test-only"
   },
@@ -27,10 +17,6 @@
     "promptCache": "static-registry",
     "schemaCache": "static-registry"
   },
-  "src/artifacts/program.ts": {
-    "activeValidations": "owner-data-todo",
-    "validationWaiters": "owner-data-todo"
-  },
   "src/artifacts/projectScope.ts": {
     "extraRootsForTests": "test-only"
   },
@@ -38,14 +24,6 @@
     "failAfterVersionInsert": "test-only",
     "keyOperationTrace": "test-only",
     "publishChains": "path-lock"
-  },
-  "src/artifacts/refresh.ts": {
-    "refreshLeadersPending": "owner-data-todo",
-    "refreshQueues": "owner-data-todo",
-    "refreshRunning": "owner-data-todo"
-  },
-  "src/artifacts/refreshShare.ts": {
-    "flights": "owner-data-todo"
   },
   "src/artifacts/search.ts": {
     "afterUnindex": "test-only",
@@ -58,9 +36,6 @@
     "loggedIndexFailure": "host-constant",
     "repairCursor": "host-constant",
     "repairEpoch": "host-constant"
-  },
-  "src/artifacts/sessionScope.ts": {
-    "limiter": "owner-data-todo"
   },
   "src/artifacts/store.ts": {
     "failAfterRename": "test-only",
@@ -79,19 +54,6 @@
   "src/browser/browserTeardown.ts": {
     "anchorTeardowns": "run-keyed",
     "stageTeardowns": "run-keyed"
-  },
-  "src/browser/profileMeta.ts": {
-    "shared": "owner-data-todo"
-  },
-  "src/browser/stageBrowserEnv.ts": {
-    "consoleSupport": "owner-data-todo",
-    "defaultSupport": "owner-data-todo"
-  },
-  "src/browser/stageProfileLock.ts": {
-    "defaultLock": "owner-data-todo"
-  },
-  "src/channels/host.ts": {
-    "hosts": "owner-data-todo"
   },
   "src/channels/providers.ts": {
     "providers": "static-registry"
@@ -124,16 +86,6 @@
   },
   "src/evals/engine/index.ts": {
     "factories": "static-registry"
-  },
-  "src/functions/hostExecutor.ts": {
-    "executor": "owner-data-todo",
-    "owners": "owner-data-todo"
-  },
-  "src/functions/invoke.ts": {
-    "hostInvokers": "owner-data-todo"
-  },
-  "src/genui/budget.ts": {
-    "cardLimiter": "owner-data-todo"
   },
   "src/git/cache.ts": {
     "mutexTails": "path-lock",
@@ -169,12 +121,6 @@
   "src/project/globalHome.ts": {
     "memoizedCredentialRoot": "host-constant",
     "memoizedHome": "host-constant"
-  },
-  "src/project/starters.ts": {
-    "inflight": "owner-data-todo"
-  },
-  "src/project/workspaceCatalog.ts": {
-    "lastProvisionResult": "owner-data-todo"
   },
   "src/runstore/diskUsage.ts": {
     "freeSpaceReaderOverride": "test-only",
@@ -212,12 +158,6 @@
   },
   "src/server/artifactRoutes.ts": {
     "refreshInvokeForTests": "test-only"
-  },
-  "src/server/consoleLogin.ts": {
-    "failures": "owner-data-todo"
-  },
-  "src/server/consoleLoginCode.ts": {
-    "codes": "owner-data-todo"
   },
   "src/server/hostLock.ts": {
     "exitHookInstalled": "host-constant",

@@ -10,7 +10,7 @@ import {
 } from "../artifacts/limits.js";
 import { declarativePromptSection, htmlCardPromptSection, htmlPromptSection } from "../artifacts/livePrompt.js";
 import { validateLiveManifest, type LiveManifest } from "../artifacts/manifest.js";
-import { assertLiveProgramAtPublish } from "../artifacts/program.js";
+import { createProgramValidation, type ProgramValidationGate } from "../artifacts/program.js";
 import { CARD_PROGRAM_MAX_BYTES } from "../artifacts/uiPartCard.js";
 import { isConversationCardKind, isPresentableArtifactKind } from "./kindsList.js";
 
@@ -40,7 +40,13 @@ export type GenUiParseInput = {
   mode: GenUiMode;
 };
 
-export type GenUiCheckInput = { content: GenUiContent; text: () => string; projectRoot: string; mode: GenUiMode };
+export type GenUiCheckInput = {
+  content: GenUiContent;
+  text: () => string;
+  projectRoot: string;
+  mode: GenUiMode;
+  programs?: ProgramValidationGate;
+};
 
 export type GenUiKind = {
   id: string;
@@ -100,7 +106,9 @@ const liveDeclarative: GenUiKind = {
     return { live: validateLiveManifest({ ...manifest, bindings: [], program }, program) };
   },
   async check(input) {
-    return input.content.live ? assertLiveProgramAtPublish(input.projectRoot, input.content.live) : [];
+    if (!input.content.live) return [];
+    const programs = input.programs ?? createProgramValidation();
+    return programs.assertLiveProgramAtPublish(input.projectRoot, input.content.live);
   },
   toArtifactManifest: (manifest, program) => ({ ...manifest, program, kind: "live.declarative" }),
   promptSection: () => declarativePromptSection(),
@@ -132,7 +140,9 @@ const liveHtml: GenUiKind = {
     return { html };
   },
   async check(input) {
-    return input.content.html ? assertHtmlDocumentAtPublish(input.text(), input.content.html.csp) : [];
+    if (!input.content.html) return [];
+    const programs = input.programs ?? createProgramValidation();
+    return assertHtmlDocumentAtPublish(input.text(), input.content.html.csp, programs);
   },
   toArtifactManifest: (manifest) => {
     const { kind: _kind, program: _program, title: _title, ...rest } = manifest;

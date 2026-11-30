@@ -24,8 +24,7 @@ import type { FunctionDial, FunctionLookup } from "./http.js";
 import type { FunctionFileGrant } from "./files.js";
 import type { FunctionEnvBinding } from "./broker.js";
 import { globalStageflowHome } from "../project/globalHome.js";
-import { createRunStoreWithConnection } from "../runstore/createStore.js";
-import { hostFunctionExecutor } from "./hostExecutor.js";
+import { createHostFunctionRuntime, type HostFunctionRuntime } from "./hostExecutor.js";
 import { agentProjectKey, FunctionStore } from "./store.js";
 import { FunctionService } from "./service.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
@@ -88,28 +87,14 @@ export type FunctionInvokerOptions = {
   lookup?: FunctionLookup;
   dial?: FunctionDial;
   forkFn?: FunctionBrokerOptions["forkFn"];
+  /** Shared executor for this Host. Created for this invoker when omitted and no `forkFn` is set. */
+  hostRuntime?: HostFunctionRuntime;
 };
 
 const BLOCKED_LOOKUP: FunctionLookup = async () => ["0.0.0.0"];
 
 export function createFunctionInvoker(options: FunctionInvokerOptions): FunctionInvoker {
   return new FunctionInvoker(options);
-}
-
-const hostInvokers = new Map<string, FunctionInvoker>();
-
-export function registerHostFunctionInvoker(invoker: FunctionInvoker, home = globalStageflowHome()): void {
-  hostInvokers.set(home, invoker);
-}
-
-export function hostFunctionInvoker(): FunctionInvoker {
-  const home = globalStageflowHome();
-  const existing = hostInvokers.get(home);
-  if (existing) return existing;
-  const { connection } = createRunStoreWithConnection({ rootDir: home });
-  const created = createFunctionInvoker({ db: connection, stageflowHome: home });
-  hostInvokers.set(home, created);
-  return created;
 }
 
 export class FunctionInvoker {
@@ -126,10 +111,12 @@ export class FunctionInvoker {
     this.env = options.env ?? process.env;
     this.lookup = options.lookup;
     this.dial = options.dial;
+    const hostRuntime = options.forkFn ? undefined : (options.hostRuntime ?? createHostFunctionRuntime());
     this.broker = new FunctionBroker({
       env: this.env,
       ...(options.stageflowHome ? { stageflowHome: options.stageflowHome } : {}),
-      ...(options.forkFn ? { forkFn: options.forkFn } : { executor: hostFunctionExecutor() }),
+      ...(options.forkFn ? { forkFn: options.forkFn } : {}),
+      ...(hostRuntime ? { hostRuntime } : {}),
     });
   }
 

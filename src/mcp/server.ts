@@ -89,6 +89,9 @@ function toolDepsFrom(deps: McpHttpDeps): McpToolDeps {
     ...(deps.triage !== undefined ? { triage: deps.triage } : {}),
     ...(deps.channels !== undefined ? { channels: deps.channels } : {}),
     ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
+    ...(deps.modelCatalog !== undefined ? { modelCatalog: deps.modelCatalog } : {}),
+    ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+    ...(deps.cardRate !== undefined ? { cardRate: deps.cardRate } : {}),
     ...(deps.issueFetch !== undefined ? { issueFetch: deps.issueFetch } : {}),
   };
 }

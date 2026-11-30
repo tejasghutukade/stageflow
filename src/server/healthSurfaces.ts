@@ -161,6 +161,7 @@ export async function buildRichHealthPayload(
   const catalogRoots = await resolveCatalogRoots({
     store: boot.store,
     bootCwd: boot.cwd,
+    workspace: boot.workspaceCatalogState,
   });
   const boot_providers = bootProvidersSnapshot(boot.providerBoot);
   const providers_live = await providersLiveSummary(

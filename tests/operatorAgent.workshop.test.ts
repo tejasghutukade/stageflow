@@ -51,7 +51,6 @@ import {
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import {
   ensureWorkspaceCatalog,
-  resetWorkspaceProvisionForTests,
   workspaceCatalogPath,
 } from "../src/project/workspaceCatalog.js";
 import { initTempGitRepo, withIsolatedHome } from "./helpers/projectContext.js";
@@ -199,7 +198,6 @@ describe("Operator Agent Host — Workshop Author", () => {
     await withIsolatedHome(async (home) => {
       process.env.STAGEFLOW_HOME = home;
       resetGlobalStageflowHomeForTests();
-      resetWorkspaceProvisionForTests();
       expect(ensureWorkspaceCatalog(home).ok).toBe(true);
       const ws = workspaceCatalogPath(home);
       const draft: DraftPackage = {

@@ -72,13 +72,33 @@ export async function installPendingStarters(input: {
   return { installed: true, files: written };
 }
 
-const inflight = new Map<string, Promise<InstallStartersResult>>();
+export type StarterInstalls = {
+  whenConnected(input: {
+    cwd: string;
+    workspacePath: string;
+    catalog: Pick<ModelCatalog, "snapshot" | "refresh" | "defaultModel">;
+    refresh?: boolean;
+    env?: NodeJS.ProcessEnv;
+  }): Promise<InstallStartersResult>;
+};
+
+export function createStarterInstalls(): StarterInstalls {
+  const inflight = new Map<string, Promise<InstallStartersResult>>();
+  return {
+    whenConnected(input) {
+      return installStartersWhenConnected(inflight, input);
+    },
+  };
+}
 
 /**
  * Installs pending starters once a provider is connected, with the catalog's default model.
  * `refresh` re-reads connections (use it right after a provider connects).
+ * Concurrent calls for one workspace share `inflight`.
  */
-export function installStartersWhenConnected(input: {
+export function installStartersWhenConnected(
+  inflight: Map<string, Promise<InstallStartersResult>>,
+  input: {
   cwd: string;
   workspacePath: string;
   catalog: Pick<ModelCatalog, "snapshot" | "refresh" | "defaultModel">;

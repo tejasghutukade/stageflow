@@ -4774,8 +4774,8 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: bootCwd,
     });
-    const { lastWorkspaceProvisionResult } = await import("../src/project/workspaceCatalog.js");
-    const workspace = lastWorkspaceProvisionResult()!.path;
+    const { workspaceCatalogPath } = await import("../src/project/workspaceCatalog.js");
+    const workspace = workspaceCatalogPath();
     const dir = path.join(workspace, "starters", "validate-probe");
     try {
       await mkdir(dir, { recursive: true });

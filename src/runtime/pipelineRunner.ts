@@ -27,6 +27,8 @@ import {
   type StageExecutionMode,
 } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { ChannelHost } from "../channels/host.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { PipelineValidationError } from "./pipelineValidationError.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
@@ -152,6 +154,8 @@ export type PreparedPipeline = {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   findings?: ValidationFinding[];
@@ -205,6 +209,8 @@ async function preparePipeline(options: {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   callerId?: string | null;
@@ -425,6 +431,8 @@ async function preparePipeline(options: {
     executionMode,
     stageProcessLauncher,
     browser: options.browser,
+    ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
     ...(warningFindings.length > 0 ? { findings: warningFindings } : {}),
@@ -488,6 +496,8 @@ export async function runPipeline(options: {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   owner: OwnerScope;
@@ -507,6 +517,8 @@ export async function runPipeline(options: {
     executionMode: options.executionMode,
     stageProcessLauncher: options.stageProcessLauncher,
     browser: options.browser,
+    ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
     owner: options.owner,
@@ -545,6 +557,8 @@ export async function startPipeline(options: {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
+  artifacts?: ArtifactHostServices;
+  channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   schedulingHalt?: { halted: boolean };
@@ -580,6 +594,8 @@ export async function startPipeline(options: {
     executionMode: options.executionMode,
     stageProcessLauncher: options.stageProcessLauncher,
     browser: options.browser,
+    ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
     callerId: options.callerId,
