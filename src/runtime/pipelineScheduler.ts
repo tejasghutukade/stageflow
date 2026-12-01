@@ -14,7 +14,6 @@ import {
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { isSiteBlockedReport } from "../browser/siteBlocked.js";
 import type { StageBrowserConfig } from "../types/stage.js";
 import { profileMetaFor, recordProfileSession, stageSites } from "../browser/profileMeta.js";
@@ -793,7 +792,7 @@ export async function runPipelineDag(
     projectRoot,
   } = prepared;
   const factoryCwd = projectRoot ?? cwd ?? process.cwd();
-  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER)));
+  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store)));
   const fallbackDag = buildPipelineDagSnapshotFromLoaded(loaded);
   let {
     states,

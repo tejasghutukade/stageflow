@@ -689,6 +689,7 @@ export async function bootstrapStageflowHost(
     operatorCatalog: { cwd, agentDir },
     a2aStore,
     browser: stageBrowser,
+    entryOwner: LOCAL_OWNER,
     artifacts,
     emailHost,
     channelHost: () => channels.host(),

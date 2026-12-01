@@ -13,7 +13,6 @@ import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { acquireStageProfile } from "../browser/stageProfileLock.js";
@@ -185,7 +184,7 @@ export async function reconstructTimedOutAndContinue(
         await store.updateRunStatus(runId, "failed");
         return { ok: false, reason };
       }
-      const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER)));
+      const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store)));
       let prep;
       try {
         prep = await prepareResumeAttemptHome({

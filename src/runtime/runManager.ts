@@ -84,7 +84,7 @@ import {
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
   defaultStageBrowserSupport,
@@ -633,6 +633,8 @@ export class RunManager {
       executionMode?: StageExecutionMode;
       stageProcessLauncher?: StageProcessLauncher;
       browser?: StageBrowserSupport;
+      /** Owner of the entry point that created this manager; used when no run is involved. */
+      entryOwner?: OwnerScope;
       artifacts?: ArtifactHostServices;
       channelHost?: () => ChannelHost | undefined;
       emailHost?: EmailHost;
@@ -1394,7 +1396,7 @@ export class RunManager {
   }
 
   private browserSupport(): StageBrowserSupport {
-    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport(storedBrowserOwners(this.options.store, LOCAL_OWNER)));
+    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport(storedBrowserOwners(this.options.store, this.options.entryOwner)));
     if (this.beforeBrowserTeardownListeners.size === 0) return base;
     return {
       ...base,
