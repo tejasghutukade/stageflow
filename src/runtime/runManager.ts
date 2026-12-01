@@ -132,6 +132,7 @@ import {
   runPipelinePreflight,
 } from "../preflight/pipelinePreflight.js";
 import { channelFailureSummary } from "../preflight/channelChecks.js";
+import { missingToolSummary } from "../preflight/toolHints.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import {
   INVALID_SLOT_COUNT_MESSAGE,
@@ -3363,7 +3364,9 @@ export class RunManager {
           reason: `Pipeline preflight failed: ${code}${
             code === "channel_check_failed" && channelFailureSummary(preflight.checks)
               ? `: ${channelFailureSummary(preflight.checks)}`
-              : ""
+              : code === "missing_tool" && missingToolSummary(preflight.checks)
+                ? `: ${missingToolSummary(preflight.checks)}`
+                : ""
           }`,
           status: 400,
           code,

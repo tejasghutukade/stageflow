@@ -15,6 +15,7 @@ import {
   SecretUnavailableError,
 } from "../runtime/stageSecrets.js";
 import { isForeverDeniedSecret } from "../runtime/stageEnvironment.js";
+import { missingToolMessage } from "./toolHints.js";
 import { checkStageChannels, type ChannelCheckOptions } from "./channelChecks.js";
 import {
   checkToolchainRequirements,
@@ -79,6 +80,7 @@ function toolchainItems(checks: ToolchainCheck[]): PreflightItem[] {
     required: c.required,
     found: c.found,
     path: c.path,
+    ...(c.status === "missing_tool" && missingToolMessage(c.tool) ? { message: missingToolMessage(c.tool) } : {}),
   }));
 }
 
