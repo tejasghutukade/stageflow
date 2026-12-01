@@ -1,5 +1,12 @@
-import { access, readFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  catalogReadErrorMessage,
+  joinCatalogPath,
+  type CatalogPath,
+  type CatalogPathDisplay,
+  type CatalogSource,
+} from "./catalogSource.js";
+import { fileLoadScope, sourceLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
 import { parse as parseYaml } from "yaml";
 import { parseAgentField } from "../agent/agentBackend.js";
 import type {
@@ -332,9 +339,25 @@ export function parseStageflowManifestOutcome(
 export async function loadStageflowManifestOutcome(
   projectRoot: string,
 ): Promise<LoadOutcome<LoadedManifest>> {
-  const manifestPath = manifestPathForProject(projectRoot);
+  const { scope } = fileLoadScope(projectRoot, projectRoot);
+  return loadStageflowManifestInScope(scope);
+}
+
+export async function loadStageflowManifestFromSourceOutcome(
+  source: CatalogSource,
+  options: { projectDir?: CatalogPath; display?: CatalogPathDisplay } = {},
+): Promise<LoadOutcome<LoadedManifest>> {
+  return loadStageflowManifestInScope(sourceLoadScope(source, options));
+}
+
+export async function loadStageflowManifestInScope(
+  scope: CatalogLoadScope,
+): Promise<LoadOutcome<LoadedManifest>> {
+  const manifestCatalog = joinCatalogPath(scope.projectDir, "stageflow.yaml");
+  const manifestPath = scope.display.toDisplay(manifestCatalog);
+  const projectRoot = scope.display.toDisplay(scope.projectDir);
   try {
-    await access(manifestPath);
+    if (!(await scope.source.exists(manifestCatalog))) throw new Error("missing");
   } catch {
     return loadFailure([
       catalogIssue("catalog.manifest_load_error", `Manifest not found: ${manifestPath}`),
@@ -343,10 +366,11 @@ export async function loadStageflowManifestOutcome(
 
   let yamlText: string;
   try {
-    yamlText = await readFile(manifestPath, "utf8");
+    yamlText = await scope.source.readText(manifestCatalog);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([catalogIssue("catalog.manifest_load_error", message)]);
+    return loadFailure([
+      catalogIssue("catalog.manifest_load_error", catalogReadErrorMessage(err, manifestPath)),
+    ]);
   }
 
   return parseStageflowManifestOutcome(yamlText, manifestPath, projectRoot);

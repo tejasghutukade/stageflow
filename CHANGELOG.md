@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.8] - 2026-12-01
+
+### Changed
+- Internal: pipeline and task loading reads through a catalog source; `include` and `uses` paths must stay inside the project folder.
+
 ## [0.71.7] - 2026-11-30
 
 ### Changed

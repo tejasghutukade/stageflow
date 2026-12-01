@@ -1,9 +1,15 @@
-import { readFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import type { CheckoutDescriptor, TaskFile, TaskGitIdentity } from "../types/task.js";
 import { resolveWorkspaceBinding } from "../runtime/workspaceBinding.js";
 import { loadFailure, loadSuccess, type LoadOutcome } from "./loadOutcome.js";
 import { yamlParsePosition } from "./yamlParsePosition.js";
+import {
+  catalogReadErrorMessage,
+  type CatalogPath,
+  type CatalogPathDisplay,
+  type CatalogSource,
+} from "./catalogSource.js";
+import { folderLoadScope, sourceLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -138,11 +144,28 @@ export function loadTaskFromYamlOutcome(
 }
 
 export async function loadTaskOutcome(filePath: string): Promise<LoadOutcome<TaskFile>> {
+  const { scope, anchor } = folderLoadScope(filePath);
+  return loadTaskInScope(scope, anchor);
+}
+
+export async function loadTaskFromSourceOutcome(
+  source: CatalogSource,
+  taskPath: CatalogPath,
+  options: { display?: CatalogPathDisplay } = {},
+): Promise<LoadOutcome<TaskFile>> {
+  return loadTaskInScope(sourceLoadScope(source, options), taskPath);
+}
+
+async function loadTaskInScope(
+  scope: CatalogLoadScope,
+  taskPath: CatalogPath,
+): Promise<LoadOutcome<TaskFile>> {
+  const filePath = scope.display.toDisplay(taskPath);
   let yamlText: string;
   try {
-    yamlText = await readFile(filePath, "utf8");
+    yamlText = await scope.source.readText(taskPath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = catalogReadErrorMessage(err, filePath);
     return loadFailure([
       {
         code: "task.load_error",

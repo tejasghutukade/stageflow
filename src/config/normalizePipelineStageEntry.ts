@@ -90,7 +90,12 @@ function stringStageRefMessage(
 
 export function normalizePipelineStageEntries(
   rawEntries: RawMergedEntry[],
-  ctx: { pipelineId: string; path: string },
+  ctx: {
+    pipelineId: string;
+    path: string;
+    /** Resolves a `uses:` reference against the file that declares it; defaults to the filesystem. */
+    resolveUses?: (declaringPath: string, uses: string) => LoadOutcome<string>;
+  },
 ): LoadOutcome<NormalizedPipelineStageEntry[]> {
   const normalized: NormalizedPipelineStageEntry[] = [];
 
@@ -438,8 +443,11 @@ export function normalizePipelineStageEntries(
 
     let body: NormalizedPipelineStageEntry["body"];
     if (uses) {
-      const absolutePath = path.resolve(path.dirname(declaringPath), uses);
-      body = { kind: "uses", path: uses, absolutePath };
+      const resolvedUses =
+        ctx.resolveUses?.(declaringPath, uses) ??
+        loadSuccess(path.resolve(path.dirname(declaringPath), uses));
+      if (!resolvedUses.ok) return loadFailure(resolvedUses.issues);
+      body = { kind: "uses", path: uses, absolutePath: resolvedUses.value };
     } else {
       body = { kind: "inline", raw: extractBodyRaw(raw) };
     }

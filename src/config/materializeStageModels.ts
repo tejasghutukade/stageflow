@@ -1,10 +1,10 @@
-import { access } from "node:fs/promises";
 import type { LoadedStageConfig, StageConfig } from "../types/stage.js";
 import { loadFailure, loadSuccess, type LoadOutcome } from "./loadOutcome.js";
 import {
-  loadStageflowManifestOutcome,
-  manifestPathForProject,
+  loadStageflowManifestInScope,
 } from "./loadStageflowManifest.js";
+import { joinCatalogPath } from "./catalogSource.js";
+import { fileLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { globalModelFromManifest, resolveModelOutcome } from "./resolveModel.js";
 import { globalIndependenceFromManifest, resolveIndependence } from "./resolveIndependence.js";
@@ -18,17 +18,29 @@ export async function materializeStageModels(
     projectRoot: string;
   },
 ): Promise<LoadOutcome<LoadedStageConfig[]>> {
+  const { scope } = fileLoadScope(options.projectRoot, options.projectRoot);
+  return materializeStageModelsInScope(stages, scope, options);
+}
+
+export async function materializeStageModelsInScope(
+  stages: StageConfig[],
+  scope: CatalogLoadScope,
+  options: {
+    pipelineModel?: string;
+    pipelineIndependence?: IndependenceLevel;
+    pipelineId: string;
+  },
+): Promise<LoadOutcome<LoadedStageConfig[]>> {
   let globalModel: string | undefined;
   let globalIndependence: IndependenceLevel | undefined;
-  const manifestPath = manifestPathForProject(options.projectRoot);
   let manifestExists = true;
   try {
-    await access(manifestPath);
+    manifestExists = await scope.source.exists(joinCatalogPath(scope.projectDir, "stageflow.yaml"));
   } catch {
     manifestExists = false;
   }
   if (manifestExists) {
-    const manifestOutcome = await loadStageflowManifestOutcome(options.projectRoot);
+    const manifestOutcome = await loadStageflowManifestInScope(scope);
     if (!manifestOutcome.ok) {
       return loadFailure(manifestOutcome.issues);
     }

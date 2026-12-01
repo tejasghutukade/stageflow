@@ -509,7 +509,7 @@ stages:
 
 Fragment files contain a `stages:` array (same entry shapes as the parent pipeline). Paths in `local:` are relative to the pipeline file's directory. Top-level `model` / `agent` / `independence` on a fragment are ignored; only the root pipeline file supplies those defaults (see [Model defaults and precedence](#model-defaults-and-precedence) and [Independence](#independence)). Top-level `checkout_context` on a pipeline or a fragment is not a default; set it on the stage body (see [Checkout context](#checkout-context)).
 
-Nested `include:` is allowed. Cycles and duplicate stage ids across files are rejected. Includes merge before the declaring file's own `stages`.
+Nested `include:` is allowed. Cycles and duplicate stage ids across files are rejected. Includes merge before the declaring file's own `stages`. `local:` and `uses:` paths must stay inside the project folder.
 
 Fixture: [`tests/fixtures/pipeline-owned/include-merge/main.pipeline.yaml`](../tests/fixtures/pipeline-owned/include-merge/main.pipeline.yaml).
 

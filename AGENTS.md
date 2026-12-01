@@ -32,7 +32,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | Directory | Responsibility |
 |-----------|----------------|
 | `cli/` | `sf run`, `sf runs`, `sf validate`, `sf eval`, `sf ui`, `sf providers` |
-| `config/` | YAML load/validate, pipeline DAG resolution; eval and dataset loaders, write path and sample install |
+| `config/` | YAML load/validate, pipeline DAG resolution; pipeline and task loading reads through a `CatalogSource` (`catalogSource.ts`); eval and dataset loaders, write path and sample install |
 | `runtime/` | Pipeline runner, stage worker, HITL, scheduling |
 | `runstore/` | SQLite run state under `$STAGEFLOW_HOME` (default `~/.stageflow/`) |
 | `runread/` | Shared run inspection helpers (`waitRun`, `readArtifact`, `waitingGates`, `tailStreamLog`, checkout views); used by MCP, HTTP, CLI, A2A, eval stage runner, debug bundle |

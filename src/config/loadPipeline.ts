@@ -1,6 +1,5 @@
 import { MAX_STAGE_CHANNELS, channelLimitMessage, mergeChannelDefaults, stageChannelLimit } from "../channels/stageChannels.js";
 import type { StageChannel } from "../types/stage.js";
-import { access } from "node:fs/promises";
 import path from "node:path";
 import type {
   InlinePipelineDefinition,
@@ -21,18 +20,25 @@ import {
 import { loadFailure, loadSuccess, type LoadIssue, type LoadOutcome } from "./loadOutcome.js";
 import {
   mergeInlinePipelineStages,
-  mergePipelineStages,
+  mergePipelineStagesFromSource,
+  outsideRootIssue,
   type RawMergedEntry,
 } from "./mergePipelineIncludes.js";
+import {
+  type CatalogPath,
+  type CatalogPathDisplay,
+  type CatalogSource,
+} from "./catalogSource.js";
+import { fileLoadScope, resolveScopedReference, sourceLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
 import {
   normalizePipelineStageEntries,
   toWiringRefs,
 } from "./normalizePipelineStageEntry.js";
-import { loadStageFromObjectOutcome, loadStageOutcome, afterCompletionForStage } from "./loadStage.js";
-import { materializeStageModels } from "./materializeStageModels.js";
+import { loadStageFromObjectOutcome, loadStageInScope, afterCompletionForStage } from "./loadStage.js";
+import { materializeStageModelsInScope } from "./materializeStageModels.js";
 import { predecessorEdges } from "./pipelineNeeds.js";
 import { resolvePipelineDagFromRefs } from "./resolvePipelineDag.js";
-import { attachmentIssuesFromFiles, type FunctionUse } from "./loadFunction.js";
+import { attachmentIssuesFromSource, type FunctionUse } from "./loadFunction.js";
 import { recoveryRequiresCompletionIssue } from "./parseCompletionContract.js";
 import type { ValidationFindingCode } from "./validateCatalog.js";
 import { validateCompletionContractForStage } from "./validateCompletionContract.js";
@@ -138,14 +144,17 @@ export async function resolvePipelinePath(
   cwd: string,
 ): Promise<string> {
   const resolved = path.normalize(path.resolve(cwd, pipelinePath));
+  const { scope, anchor } = fileLoadScope(path.parse(resolved).root, resolved);
+  let found = false;
   try {
-    await access(resolved);
-    return resolved;
+    found = await scope.source.exists(anchor);
   } catch {
-    throw new Error(
-      `Pipeline file not found: ${resolved}. Pass a filesystem path to --pipeline (e.g. pipelines/hello.pipeline.yaml), not a bare pipeline id.`,
-    );
+    found = false;
   }
+  if (found) return resolved;
+  throw new Error(
+    `Pipeline file not found: ${resolved}. Pass a filesystem path to --pipeline (e.g. pipelines/hello.pipeline.yaml), not a bare pipeline id.`,
+  );
 }
 
 /** Synthetic `pipelinePath` for a `LoadedPipeline` built from an inline object with no backing file. */
@@ -158,16 +167,52 @@ async function loadPipelineFromPath(
   requireIo: boolean = true,
 ): Promise<LoadOutcome<LoadedPipeline>> {
   const normalizedPipelinePath = path.normalize(path.resolve(pipelinePath));
+  const { scope, anchor } = fileLoadScope(projectRoot, normalizedPipelinePath);
+  return loadPipelineInScope(scope, anchor, requireIo);
+}
 
-  const mergeOutcome = await mergePipelineStages(normalizedPipelinePath);
+export async function loadPipelineFromSourceOutcome(
+  source: CatalogSource,
+  pipelinePath: CatalogPath,
+  options: {
+    requireIo?: boolean;
+    projectDir?: CatalogPath;
+    display?: CatalogPathDisplay;
+  } = {},
+): Promise<LoadOutcome<LoadedPipeline>> {
+  const scope = sourceLoadScope(source, options);
+  let present = false;
+  try {
+    present = await source.exists(pipelinePath);
+  } catch {
+    present = false;
+  }
+  if (!present) {
+    return loadFailure([
+      {
+        code: "pipeline.load_error",
+        message: `Pipeline file not found: ${scope.display.toDisplay(pipelinePath)}`,
+        category: "pipeline",
+      },
+    ]);
+  }
+  return loadPipelineInScope(scope, pipelinePath, options.requireIo !== false);
+}
+
+async function loadPipelineInScope(
+  scope: CatalogLoadScope,
+  pipelinePath: CatalogPath,
+  requireIo: boolean,
+): Promise<LoadOutcome<LoadedPipeline>> {
+  const mergeOutcome = await mergePipelineStagesFromSource(scope, pipelinePath);
   if (!mergeOutcome.ok) {
     return loadFailure(mergeOutcome.issues);
   }
 
   return buildLoadedPipelineFromMerge(mergeOutcome.value, {
-    projectRoot,
+    scope,
     requireIo,
-    pipelinePath: normalizedPipelinePath,
+    pipelinePath: scope.display.toDisplay(pipelinePath),
   });
 }
 
@@ -184,7 +229,7 @@ export async function loadPipelineFromObjectOutcome(
   }
 
   return buildLoadedPipelineFromMerge(mergeOutcome.value, {
-    projectRoot,
+    scope: fileLoadScope(projectRoot, projectRoot).scope,
     requireIo,
     pipelinePath: INLINE_PIPELINE_PATH,
   });
@@ -234,9 +279,9 @@ async function buildLoadedPipelineFromMerge(
     memories?: string[];
     warnings: LoadIssue[];
   },
-  options: { projectRoot: string; requireIo: boolean; pipelinePath: string },
+  options: { scope: CatalogLoadScope; requireIo: boolean; pipelinePath: string },
 ): Promise<LoadOutcome<LoadedPipeline>> {
-  const { projectRoot, requireIo, pipelinePath } = options;
+  const { scope, requireIo, pipelinePath } = options;
   const {
     entries: rawEntries,
     pipelineId,
@@ -249,7 +294,15 @@ async function buildLoadedPipelineFromMerge(
     memories: pipelineMemories,
     warnings: mergeWarnings,
   } = merge;
-  const ctx = { pipelineId, path: pipelinePath };
+  const resolveUses = (declaringPath: string, uses: string): LoadOutcome<string> => {
+    try {
+      const resolved = resolveScopedReference(scope, scope.display.toCatalog(declaringPath), uses);
+      return loadSuccess(scope.display.toDisplay(resolved));
+    } catch (err) {
+      return loadFailure([outsideRootIssue(err, `uses in ${declaringPath}`, uses)]);
+    }
+  };
+  const ctx = { pipelineId, path: pipelinePath, resolveUses };
   const warnings = [...mergeWarnings];
 
   const normalizeOutcome = normalizePipelineStageEntries(rawEntries, ctx);
@@ -330,7 +383,7 @@ async function buildLoadedPipelineFromMerge(
       continue;
     }
 
-    const stageOutcome = await loadStageOutcome(entry.body.absolutePath, {
+    const stageOutcome = await loadStageInScope(scope, scope.display.toCatalog(entry.body.absolutePath), {
       deferSchemaRefs: true,
       requireIo,
     });
@@ -445,11 +498,10 @@ async function buildLoadedPipelineFromMerge(
     }
   }
 
-  const materializeOutcome = await materializeStageModels(stages, {
+  const materializeOutcome = await materializeStageModelsInScope(stages, scope, {
     pipelineModel,
     pipelineIndependence,
     pipelineId,
-    projectRoot,
   });
   if (!materializeOutcome.ok) {
     return loadFailure(materializeOutcome.issues);
@@ -514,7 +566,7 @@ async function buildLoadedPipelineFromMerge(
     }
   }
   if (uses.length > 0) {
-    const attachmentIssues = await attachmentIssuesFromFiles(projectRoot, uses);
+    const attachmentIssues = await attachmentIssuesFromSource(scope.source, scope.projectDir, uses);
     if (attachmentIssues.length > 0) {
       return loadFailure(
         attachmentIssues.map((item) => ({
