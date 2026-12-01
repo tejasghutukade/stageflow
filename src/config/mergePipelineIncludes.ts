@@ -1,4 +1,12 @@
 import path from "node:path";
+import { yamlObjectFromSource } from "./readYamlFromSource.js";
+import {
+  CatalogSourceError,
+  catalogBasename,
+  catalogReadErrorMessage,
+  type CatalogPath,
+} from "./catalogSource.js";
+import { fileLoadScope, resolveScopedReference, type CatalogLoadScope } from "./catalogLoadScope.js";
 import { parseAgentField } from "../agent/agentBackend.js";
 import type { PayloadSchemaMap } from "../envelope/payloadSchema.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
@@ -12,7 +20,6 @@ import {
 import { parseIndependenceField } from "./independenceField.js";
 import { parseModelField } from "./modelField.js";
 import type { IndependenceLevel } from "../types/stage.js";
-import { readYamlObject } from "./readYamlObject.js";
 import { yamlParsePosition } from "./yamlParsePosition.js";
 import { parseToolRequires, type ToolRequirement } from "./toolRequires.js";
 import { parseChannels } from "../channels/stageChannels.js";
@@ -33,26 +40,32 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizePath(filePath: string): string {
-  return path.normalize(path.resolve(filePath));
-}
-
-function formatIncludeCycle(stack: string[], nextPath: string): string {
-  const chain = [...stack, nextPath].map((p) => path.basename(p));
+function formatIncludeCycle(stack: CatalogPath[], nextPath: CatalogPath): string {
+  const chain = [...stack, nextPath].map((p) => catalogBasename(p));
   return chain.join(" → ");
 }
 
+function readFailureIssue(err: unknown, shown: string): LoadIssue {
+  return {
+    code: "pipeline.load_error",
+    message: catalogReadErrorMessage(err, shown),
+    category: "pipeline",
+    ...yamlParsePosition(err),
+  };
+}
+
 async function visitPipelineFile(
-  filePath: string,
-  stack: string[],
+  scope: CatalogLoadScope,
+  filePath: CatalogPath,
+  stack: CatalogPath[],
   idLocations: Map<string, string>,
   entries: RawMergedEntry[],
   warnings: LoadIssue[],
 ): Promise<LoadOutcome<void>> {
-  const absPath = normalizePath(filePath);
+  const absPath = scope.display.toDisplay(filePath);
 
-  if (stack.some((p) => normalizePath(p) === absPath)) {
-    const cycleChain = formatIncludeCycle(stack, absPath);
+  if (stack.includes(filePath)) {
+    const cycleChain = formatIncludeCycle(stack, filePath);
     return loadFailure([
       {
         code: "pipeline.include_cycle",
@@ -64,17 +77,9 @@ async function visitPipelineFile(
 
   let raw: Record<string, unknown>;
   try {
-    raw = await readYamlObject(absPath);
+    raw = await yamlObjectFromSource(scope.source, filePath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      {
-        code: "pipeline.load_error",
-        message,
-        category: "pipeline",
-        ...yamlParsePosition(err),
-      },
-    ]);
+    return loadFailure([readFailureIssue(err, absPath)]);
   }
 
   const dialect = classifyYamlDocument(raw);
@@ -103,7 +108,7 @@ async function visitPipelineFile(
     ]);
   }
 
-  const nextStack = [...stack, absPath];
+  const nextStack = [...stack, filePath];
 
   if (raw.include !== undefined) {
     if (!Array.isArray(raw.include)) {
@@ -128,8 +133,14 @@ async function visitPipelineFile(
         ]);
       }
 
-      const includePath = normalizePath(path.resolve(path.dirname(absPath), item.local));
+      let includePath: CatalogPath;
+      try {
+        includePath = resolveScopedReference(scope, filePath, item.local);
+      } catch (err) {
+        return loadFailure([outsideRootIssue(err, `include entry at index ${index} in ${absPath}`, item.local)]);
+      }
       const includeResult = await visitPipelineFile(
+        scope,
         includePath,
         nextStack,
         idLocations,
@@ -166,37 +177,52 @@ async function visitPipelineFile(
   return loadSuccess(undefined);
 }
 
-export async function mergePipelineStages(
-  rootPath: string,
-): Promise<
-  LoadOutcome<{
-    entries: RawMergedEntry[];
-    pipelineId: string;
-    agent?: string;
-    model?: string;
-    independence?: IndependenceLevel;
-    schemas?: PayloadSchemaMap;
-    requires?: ToolRequirement[];
-    channels?: StageChannel[];
-    memories?: string[];
-    warnings: LoadIssue[];
-  }>
-> {
-  const absRoot = normalizePath(rootPath);
+export function outsideRootIssue(err: unknown, where: string, reference: string): LoadIssue {
+  if (err instanceof CatalogSourceError && err.code === "CATALOG_PATH_OUTSIDE_ROOT") {
+    return {
+      code: "pipeline.load_error",
+      message: `Invalid ${where}: "${reference}" must stay inside the project folder`,
+      category: "pipeline",
+    };
+  }
+  return {
+    code: "pipeline.load_error",
+    message: `Invalid ${where}: "${reference}" is not a valid project path`,
+    category: "pipeline",
+  };
+}
+
+export type MergedPipeline = {
+  entries: RawMergedEntry[];
+  pipelineId: string;
+  agent?: string;
+  model?: string;
+  independence?: IndependenceLevel;
+  schemas?: PayloadSchemaMap;
+  requires?: ToolRequirement[];
+  channels?: StageChannel[];
+  memories?: string[];
+  warnings: LoadIssue[];
+};
+
+/** Path-based entry point: reads from the real filesystem with no project boundary. */
+export async function mergePipelineStages(rootPath: string): Promise<LoadOutcome<MergedPipeline>> {
+  const absRoot = path.normalize(path.resolve(rootPath));
+  const { scope, anchor } = fileLoadScope(path.parse(absRoot).root, absRoot);
+  return mergePipelineStagesFromSource(scope, anchor);
+}
+
+export async function mergePipelineStagesFromSource(
+  scope: CatalogLoadScope,
+  rootCatalogPath: CatalogPath,
+): Promise<LoadOutcome<MergedPipeline>> {
+  const absRoot = scope.display.toDisplay(rootCatalogPath);
 
   let raw: Record<string, unknown>;
   try {
-    raw = await readYamlObject(absRoot);
+    raw = await yamlObjectFromSource(scope.source, rootCatalogPath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      {
-        code: "pipeline.load_error",
-        message,
-        category: "pipeline",
-        ...yamlParsePosition(err),
-      },
-    ]);
+    return loadFailure([readFailureIssue(err, absRoot)]);
   }
 
   if (typeof raw.id !== "string" || !raw.id) {
@@ -284,7 +310,7 @@ export async function mergePipelineStages(
   const entries: RawMergedEntry[] = [];
   const warnings: LoadIssue[] = [];
 
-  const mergeResult = await visitPipelineFile(absRoot, [], idLocations, entries, warnings);
+  const mergeResult = await visitPipelineFile(scope, rootCatalogPath, [], idLocations, entries, warnings);
   if (!mergeResult.ok) return mergeResult;
 
   if (entries.length === 0) {

@@ -20,7 +20,14 @@ import {
   presentLegacyKeys,
 } from "./legacyYaml.js";
 import { parsePreEmitChecks } from "./parsePreEmitChecks.js";
-import { readYamlObject } from "./readYamlObject.js";
+import { yamlObjectFromSource } from "./readYamlFromSource.js";
+import {
+  catalogReadErrorMessage,
+  type CatalogPath,
+  type CatalogPathDisplay,
+  type CatalogSource,
+} from "./catalogSource.js";
+import { folderLoadScope, sourceLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
 import { yamlParsePosition } from "./yamlParsePosition.js";
 import { z } from "zod";
 import { parseStageSecrets } from "../runtime/stageSecretDecl.js";
@@ -654,11 +661,29 @@ export async function loadStageOutcome(
   filePath: string,
   options: LoadStageOptions = {},
 ): Promise<LoadOutcome<StageConfig>> {
+  const { scope, anchor } = folderLoadScope(filePath);
+  return loadStageInScope(scope, anchor, options);
+}
+
+export async function loadStageFromSourceOutcome(
+  source: CatalogSource,
+  stagePath: CatalogPath,
+  options: LoadStageOptions & { display?: CatalogPathDisplay } = {},
+): Promise<LoadOutcome<StageConfig>> {
+  return loadStageInScope(sourceLoadScope(source, options), stagePath, options);
+}
+
+export async function loadStageInScope(
+  scope: CatalogLoadScope,
+  stagePath: CatalogPath,
+  options: LoadStageOptions = {},
+): Promise<LoadOutcome<StageConfig>> {
+  const filePath = scope.display.toDisplay(stagePath);
   let raw: Record<string, unknown>;
   try {
-    raw = await readYamlObject(filePath);
+    raw = await yamlObjectFromSource(scope.source, stagePath);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = catalogReadErrorMessage(err, filePath);
     return loadFailure([
       {
         code: "stage.load_error",

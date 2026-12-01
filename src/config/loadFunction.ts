@@ -3,6 +3,15 @@ import { spawnSync } from "node:child_process";
 import { accessSync } from "node:fs";
 import { access, cp, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import {
+  CATALOG_ROOT,
+  CatalogSourceError,
+  catalogBasename,
+  joinCatalogPath,
+  type CatalogPath,
+  type CatalogSource,
+} from "./catalogSource.js";
+import { createFileCatalogSource } from "./fileCatalogSource.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { canonicalJson, sha256Hex } from "../evals/canonical.js";
 import {
@@ -692,26 +701,40 @@ export async function resolveFunctionDefinitionPaths(
   return paths;
 }
 
-export async function readFunctionFile(
-  projectRoot: string,
+export type FunctionFileRead =
+  | { missing: true }
+  | { missing: false; text: string; parsed: FunctionParseResult };
+
+export async function readFunctionFile(projectRoot: string, functionId: string): Promise<FunctionFileRead> {
+  return readFunctionFileFromSource(createFileCatalogSource(projectRoot), CATALOG_ROOT, functionId);
+}
+
+export async function readFunctionFileFromSource(
+  source: CatalogSource,
+  projectDir: CatalogPath,
   functionId: string,
-): Promise<{ missing: true } | { missing: false; text: string; parsed: FunctionParseResult }> {
-  const paths = await resolveFunctionDefinitionPaths(projectRoot, functionId);
-  if (paths.length === 0) return { missing: true };
-  if (paths.length > 1) {
-    const entries = listFunctionDefinitionFileEntries(paths.map((filePath) => path.basename(filePath)));
+): Promise<FunctionFileRead> {
+  const directory = joinCatalogPath(projectDir, "functions");
+  const found: CatalogPath[] = [];
+  for (const suffix of functionDefinitionSuffixes()) {
+    const candidate = joinCatalogPath(directory, `${functionId}${suffix}`);
+    if (await source.exists(candidate)) found.push(candidate);
+  }
+  if (found.length === 0) return { missing: true };
+  if (found.length > 1) {
+    const entries = listFunctionDefinitionFileEntries(found.map((filePath) => catalogBasename(filePath)));
     return {
       missing: false,
       text: "",
       parsed: { ok: false, issues: functionCatalogConflictIssues(functionId, entries) },
     };
   }
-  const filePath = paths[0]!;
+  const filePath = found[0]!;
   try {
-    const text = await readFile(filePath, "utf8");
+    const text = await source.readText(filePath);
     return { missing: false, text, parsed: parseFunctionFile(text, filePath) };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { missing: true };
+    if (error instanceof CatalogSourceError && error.code === "CATALOG_NOT_FOUND") return { missing: true };
     throw error;
   }
 }
@@ -821,9 +844,17 @@ export function parseFunctionAttachment(raw: unknown, field: string): { ok: true
 }
 
 export async function attachmentIssuesFromFiles(projectRoot: string, uses: readonly FunctionUse[]): Promise<FunctionIssue[]> {
+  return attachmentIssuesFromSource(createFileCatalogSource(projectRoot), CATALOG_ROOT, uses);
+}
+
+export async function attachmentIssuesFromSource(
+  source: CatalogSource,
+  projectDir: CatalogPath,
+  uses: readonly FunctionUse[],
+): Promise<FunctionIssue[]> {
   const issues: FunctionIssue[] = [];
   for (const use of uses) {
-    const file = await readFunctionFile(projectRoot, use.id);
+    const file = await readFunctionFileFromSource(source, projectDir, use.id);
     if (file.missing) {
       issues.push(issue(use.id, "function.missing", `Function "${use.id}" was not found`));
       continue;
