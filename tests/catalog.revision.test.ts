@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compilePipelineRevision, pipelineRevisionHash } from "../src/catalog/revision.js";
+import { compilePipelineRevision, pipelineRevisionHash, REVISION_FORMAT_VERSION } from "../src/catalog/revision.js";
+import { sha256Hex } from "../src/util/canonicalJson.js";
 import { catalogPath, type CatalogPath } from "../src/config/catalogSource.js";
 import { createFileCatalogSource } from "../src/config/fileCatalogSource.js";
 import { createMemoryCatalogSource } from "../src/config/memoryCatalogSource.js";
@@ -127,5 +128,24 @@ describe("pipeline revisions", () => {
     if (!base.ok || !changed.ok) throw new Error(JSON.stringify(base.ok ? changed : base));
     expect(base.value.revision.key.files.map((f) => f.path)).toContain(fn as CatalogPath);
     expect(changed.value.revision.hash).not.toBe(base.value.revision.hash);
+  });
+
+  it("matches the worked example in docs/catalog-revisions.md", () => {
+    const key = {
+      revision_format: REVISION_FORMAT_VERSION,
+      kind: "pipeline" as const,
+      pipeline_id: "p",
+      entry: catalogPath("p.pipeline.yaml"),
+      files: [
+        {
+          path: catalogPath("p.pipeline.yaml"),
+          sha256: sha256Hex("id: p\nstages:\n  - id: s\n    uses: s.yaml\n"),
+        },
+        { path: catalogPath("s.yaml"), sha256: sha256Hex("id: s\nsystem_prompt: Say hello.\n") },
+      ],
+    };
+    expect(pipelineRevisionHash(key)).toBe(
+      "sha256:ac07ecd3e467d5453b8965aa7f386119b13eb7ace909606bf783a9766c95a8d0",
+    );
   });
 });
