@@ -17,7 +17,7 @@ import { createLocalProfileLock } from "../browser/localProfileLock.js";
 import { createLocalProfileStore } from "../browser/localProfileStore.js";
 import { matchLoginState, runLoginCheck } from "../browser/loginCheck.js";
 import type { ProfileLock, ProfileLockOwner, RunLiveness } from "../browser/profileLock.js";
-import { localOwnerScope } from "../browser/ownerScope.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   InvalidProfileKeyError,
   type ProfileHandle,
@@ -97,7 +97,7 @@ export type BrowserCommandDeps = {
 };
 
 function scopeOf(deps: { scope?: string }): string {
-  return deps.scope ?? localOwnerScope();
+  return deps.scope ?? LOCAL_OWNER.id;
 }
 
 class CliError extends Error {

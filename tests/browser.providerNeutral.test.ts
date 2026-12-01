@@ -232,6 +232,7 @@ describe("provider_view through the live view route", () => {
     } as unknown as RunStore;
     const tickets = createLiveViewTicketService({ now: () => clock.at });
     const routes = createLiveViewRoutes({
+      resolveScope: () => "local",
       store,
       controlTokens: loadControlTokens({}),
       tickets,

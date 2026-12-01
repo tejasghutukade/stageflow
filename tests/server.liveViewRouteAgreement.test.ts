@@ -44,7 +44,7 @@ function fakeRes() {
 }
 
 describe("live-view route / bearer exemption agreement", () => {
-  const routes = createLiveViewRoutes({ store: {} as never, controlTokens: {} as never });
+  const routes = createLiveViewRoutes({ store: {} as never, controlTokens: {} as never, resolveScope: () => "local" });
 
   it.each(cases)("%s %s", async (method, path) => {
     const pathname = path.split("?")[0]!;

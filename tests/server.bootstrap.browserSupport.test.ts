@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,13 +40,13 @@ describe("Host browser support", () => {
   });
 
   it("an injected browser support wins", async () => {
-    const injected = defaultStageBrowserSupport();
+    const injected = defaultStageBrowserSupport({ entryOwner: LOCAL_OWNER, ownerScope: () => LOCAL_OWNER });
     const result = await boot(injected);
     expect((result.manager as unknown as WithSupport).browserSupport().host).toBe(injected.host);
     await result.mcpHandler.close();
   });
 
   it("the default support used by CLI-only runs reports no live view", () => {
-    expect(resolveBrowserHostCapabilities(defaultStageBrowserSupport().host.capabilities).liveView).toBe("none");
+    expect(resolveBrowserHostCapabilities(defaultStageBrowserSupport({ entryOwner: LOCAL_OWNER, ownerScope: () => LOCAL_OWNER }).host.capabilities).liveView).toBe("none");
   });
 });

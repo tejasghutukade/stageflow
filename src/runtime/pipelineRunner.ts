@@ -43,6 +43,7 @@ import {
   runPipelinePreflight,
 } from "../preflight/pipelinePreflight.js";
 import { channelFailureSummary } from "../preflight/channelChecks.js";
+import { missingToolSummary } from "../preflight/toolHints.js";
 import { networkError } from "../errors/codes.js";
 import { newRunId } from "../runstore/paths.js";
 import {
@@ -67,7 +68,12 @@ export class PipelinePreflightError extends Error {
     code: string,
     preflight: Awaited<ReturnType<typeof runPipelinePreflight>>,
   ) {
-    const detail = code === "channel_check_failed" ? channelFailureSummary(preflight.checks) : undefined;
+    const detail =
+      code === "channel_check_failed"
+        ? channelFailureSummary(preflight.checks)
+        : code === "missing_tool"
+          ? missingToolSummary(preflight.checks)
+          : undefined;
     super(`Pipeline preflight failed: ${code}${detail ? `: ${detail}` : ""}`);
     this.name = "PipelinePreflightError";
     this.code = code;

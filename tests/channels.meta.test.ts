@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ describe("provider meta", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-meta-"));
     roots.push(root);
     await writeFile(path.join(root, "connections.yaml"), `version: 1\n${provider.meta.yamlExample}`);
-    const registry = new ChannelRegistry({ cwd: root, env: {}, providers: [provider] });
+    const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [provider] });
     expect(registry.list().map(entry => entry.provider)).toEqual([provider.id]);
     for (const name of provider.meta.envNames) expect(provider.meta.yamlExample).toContain(`env:${name}`);
   });

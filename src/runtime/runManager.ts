@@ -83,6 +83,7 @@ import {
 } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { storedBrowserOwners } from "./browserOwners.js";
 import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
@@ -131,6 +132,7 @@ import {
   runPipelinePreflight,
 } from "../preflight/pipelinePreflight.js";
 import { channelFailureSummary } from "../preflight/channelChecks.js";
+import { missingToolSummary } from "../preflight/toolHints.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import {
   INVALID_SLOT_COUNT_MESSAGE,
@@ -632,6 +634,8 @@ export class RunManager {
       executionMode?: StageExecutionMode;
       stageProcessLauncher?: StageProcessLauncher;
       browser?: StageBrowserSupport;
+      /** Owner of the entry point that created this manager; used when no run is involved. */
+      entryOwner?: OwnerScope;
       artifacts?: ArtifactHostServices;
       channelHost?: () => ChannelHost | undefined;
       emailHost?: EmailHost;
@@ -1393,7 +1397,7 @@ export class RunManager {
   }
 
   private browserSupport(): StageBrowserSupport {
-    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport());
+    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport(storedBrowserOwners(this.options.store, this.options.entryOwner)));
     if (this.beforeBrowserTeardownListeners.size === 0) return base;
     return {
       ...base,
@@ -2941,7 +2945,7 @@ export class RunManager {
           await acquireStageProfile(
             this.browserSupport(),
             {
-              scope: runOwnerScope(this.browserSupport(), { runId }),
+              scope: await runOwnerScope(this.browserSupport(), { runId }),
               profile: resumedStage.browser.profile,
               owner: { runId, stageId },
               isRunLive: createRunLiveness(store),
@@ -2960,7 +2964,7 @@ export class RunManager {
           {
             runId,
             stageId,
-            scope: runOwnerScope(this.browserSupport(), { runId }),
+            scope: await runOwnerScope(this.browserSupport(), { runId }),
             runDir: workspaceDir,
             browser: resumedStage?.browser,
             attempt,
@@ -3360,7 +3364,9 @@ export class RunManager {
           reason: `Pipeline preflight failed: ${code}${
             code === "channel_check_failed" && channelFailureSummary(preflight.checks)
               ? `: ${channelFailureSummary(preflight.checks)}`
-              : ""
+              : code === "missing_tool" && missingToolSummary(preflight.checks)
+                ? `: ${missingToolSummary(preflight.checks)}`
+                : ""
           }`,
           status: 400,
           code,

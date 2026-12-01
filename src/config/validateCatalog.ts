@@ -40,6 +40,7 @@ import { validateStageChannels } from "../channels/stageChannels.js";
 import type { AnyChannelProvider } from "../channels/types.js";
 import { inspectMemorySync, memoryHome } from "../memory/host.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 
 export type ValidationSeverity = "error" | "warning";
 
@@ -573,7 +574,7 @@ function findingsForStageChannels(
   if (users.length === 0) return [];
   let registry: ChannelRegistry;
   try {
-    registry = new ChannelRegistry({ cwd: projectRoot, providers });
+    registry = new ChannelRegistry({ cwd: projectRoot, owner: LOCAL_OWNER, providers });
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
     const field = error instanceof ChannelError && error.detail?.connectionId

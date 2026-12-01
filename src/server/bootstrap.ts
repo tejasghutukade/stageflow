@@ -43,6 +43,7 @@ import {
 } from "../runstore/sqlite/applyStorePragmas.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { consoleStageBrowserSupport } from "../browser/stageBrowserEnv.js";
+import { storedBrowserOwners } from "../runtime/browserOwners.js";
 import { createHostProfileCatalog, type ProfileCatalog } from "../browser/profileCatalog.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
@@ -385,7 +386,6 @@ export async function bootstrapStageflowHost(
   const workspaceCatalogState = createWorkspaceCatalogState();
   const starters = createStarterInstalls();
   const cardRate = createCardRateLimiter();
-  const stageBrowser = options.browser ?? consoleStageBrowserSupport();
   const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd, modelAccess });
   const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
   const guideChat = options.guideChat ?? createGuideChat();
@@ -618,6 +618,7 @@ export async function bootstrapStageflowHost(
   const runChangeBus =
     options.runChangeBus ?? boundBus ?? createRunChangeBus();
   const store = wrapRunStoreWithChangeBus(rawStore, runChangeBus);
+  const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER));
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
@@ -688,6 +689,7 @@ export async function bootstrapStageflowHost(
     operatorCatalog: { cwd, agentDir },
     a2aStore,
     browser: stageBrowser,
+    entryOwner: LOCAL_OWNER,
     artifacts,
     emailHost,
     channelHost: () => channels.host(),
@@ -996,6 +998,7 @@ export async function bootstrapStageflowHost(
     secrets: channelSecrets,
     browserProfiles: createHostProfileCatalog({
       support: stageBrowser,
+      scope: LOCAL_OWNER.id,
       isRunLive: createRunLiveness(store),
       pinnedByConfig: new Set(Object.keys(hostConfig?.browserProfileHosts ?? {})),
     }),

@@ -27,7 +27,7 @@ import {
   type LiveViewTarget,
   type LiveViewTicketService,
 } from "../browser/liveViewTickets.js";
-import { localOwnerScope } from "../browser/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
 import { readStagePersistedBrowserEnv } from "../browser/stageBrowserEnv.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { RunStore } from "../runstore/port.js";
@@ -202,7 +202,7 @@ function configuredDialogTimeoutMs(): number | undefined {
 export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRoutes {
   const { store, controlTokens } = options;
   const tickets = options.tickets ?? createLiveViewTicketService({ now: options.now });
-  const resolveScope = options.resolveScope ?? (() => localOwnerScope());
+  const resolveScope = options.resolveScope ?? (() => getRequestOwner().id);
   const heartbeatMs = options.heartbeatMs ?? LIVE_VIEW_HEARTBEAT_MS;
   const setHeartbeat =
     options.setHeartbeat ??

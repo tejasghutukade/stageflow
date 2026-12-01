@@ -108,7 +108,7 @@ async function removeSessionFiles(dir: string, session: string): Promise<void> {
  * (bounded) for the daemon to disappear, then removes the leftover socket-dir
  * files. Never signals Chrome: a hard kill loses cookie persistence.
  */
-// TODO(multi-tenant): teardown and the orphan sweep assume a local agent-browser runner and a local socket root.
+// TRACKED(#168): teardown and the orphan sweep assume a local agent-browser runner and a local socket root.
 // A remote BrowserHost (sandbox or provider) needs its own close and sweep path.
 export async function closeBrowserSession(
   env: BrowserEnv,
@@ -254,13 +254,15 @@ async function teardownStageBrowserOnce(
   const { gone } = await closeBrowserSession(env, closeOptions(support));
   const released =
     support.host.releaseStageBrowser === undefined ||
-    (await support.host
-      .releaseStageBrowser({
-        scope: runOwnerScope(support, { runId: input.runId }),
-        runId: input.runId,
-        stageId: input.stageId,
-        shared: env.AGENT_BROWSER_PIN_TAB === "1",
-      })
+    (await runOwnerScope(support, { runId: input.runId })
+      .then((scope) =>
+        support.host.releaseStageBrowser!({
+          scope,
+          runId: input.runId,
+          stageId: input.stageId,
+          shared: env.AGENT_BROWSER_PIN_TAB === "1",
+        }),
+      )
       .then(() => true)
       .catch(() => false));
   if (gone && released) await writeFile(closedMarker, "{}\n").catch(() => undefined);
@@ -302,12 +304,13 @@ async function closeRunAnchorsOnce(
     // Anchors written before the scope was persisted fall back to the run owner's scope.
     const released =
       support.host.releaseProfileBrowser === undefined ||
-      (await support.host
-        .releaseProfileBrowser({
-          scope: anchor.scope ?? runOwnerScope(support, { runId: anchor.runId }),
-          runId: anchor.runId,
-          profile: name,
-        })
+      (await (anchor.scope !== undefined
+        ? Promise.resolve(anchor.scope)
+        : runOwnerScope(support, { runId: anchor.runId })
+      )
+        .then((scope) =>
+          support.host.releaseProfileBrowser!({ scope, runId: anchor.runId, profile: name }),
+        )
         .then(() => true)
         .catch(() => false));
     if (sessionGone && released) {

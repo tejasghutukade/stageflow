@@ -5,7 +5,8 @@ import { createMemoryAuditSink } from "../src/browser/auditSink.js";
 import type { BrowserRunner, StageBrowserSupport } from "../src/browser/browserHost.js";
 import { createContainerBrowserHost } from "../src/browser/containerBrowserHost.js";
 import { createInMemoryProfileLock } from "../src/browser/memoryProfileLock.js";
-import { localOwnerScope, runOwnerScope } from "../src/browser/ownerScope.js";
+import { runOwnerScope, storedRunOwnerResolver } from "../src/browser/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { acquireStageProfile } from "../src/browser/stageProfileLock.js";
 import { resolveStageBrowserEnv } from "../src/browser/stageBrowserEnv.js";
 import { createVolumeProfileStore } from "../src/browser/volumeProfileStore.js";
@@ -45,17 +46,25 @@ function setup() {
     socketRoot: path.join(root, "sock"),
     locks: createInMemoryProfileLock(),
     audit,
-    ownerScope: ({ runId } = { runId: "" }) => (runId.startsWith("b-") ? "tenant-b" : "tenant-a"),
+    ownerScope: ({ runId } = { runId: "" }) => ownerScope(runId.startsWith("b-") ? "tenant-b" : "tenant-a"),
   };
   return { fake, profiles, audit, support };
 }
 
 describe("owner scope plumbing", () => {
-  it("defaults to the local owner and honours a Host resolver", () => {
-    expect(runOwnerScope({}, { runId: "r1" })).toBe(localOwnerScope());
+  it("defaults to the local owner and honours a Host resolver", async () => {
+    expect(await runOwnerScope({}, { runId: "r1" })).toBe(LOCAL_OWNER.id);
     const { support } = setup();
-    expect(runOwnerScope(support, { runId: "b-1" })).toBe("tenant-b");
-    expect(runOwnerScope(support, { runId: "a-1" })).toBe("tenant-a");
+    expect(await runOwnerScope(support, { runId: "b-1" })).toBe("tenant-b");
+    expect(await runOwnerScope(support, { runId: "a-1" })).toBe("tenant-a");
+  });
+
+  it("resolves a run to the owner stored on it, and no run to the entry owner", async () => {
+    const stored = new Map([["r-other", "other"], ["r-local", "local"]]);
+    const resolve = storedRunOwnerResolver(async (id) => stored.get(id) ?? "local", LOCAL_OWNER);
+    expect(await runOwnerScope({ ownerScope: resolve }, { runId: "r-other" })).toBe("other");
+    expect(await runOwnerScope({ ownerScope: resolve }, { runId: "r-local" })).toBe("local");
+    expect((await resolve()).id).toBe("local");
   });
 
   it("opens the profile, container and audit record in the scope it is given", async () => {
@@ -66,7 +75,7 @@ describe("owner scope plumbing", () => {
       await resolveStageBrowserEnv(support, {
         runId,
         stageId: "s",
-        scope: runOwnerScope(support, { runId }),
+        scope: await runOwnerScope(support, { runId }),
         runDir,
         browser: { profile: "acct" },
       });

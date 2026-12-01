@@ -105,7 +105,6 @@
     "src/browser/browserSweep.ts",
     "src/browser/browserTeardown.ts",
     "src/browser/humanLogin.ts",
-    "src/browser/keyProvider.ts",
     "src/browser/localBrowserHost.ts",
     "src/browser/localProfileLock.ts",
     "src/browser/localProfileStore.ts",
