@@ -7,7 +7,9 @@ import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
+import type { SecretSource } from "../secrets/secretSource.js";
 import type {
   AnyChannelProvider, ConnectionEntry, ConnectionSummary, CredentialEntry,
   ResolvedConnection, ResolvedCredential,
@@ -33,31 +35,38 @@ export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = proces
   return hostConnectionsFile(env) ?? project;
 }
 
-export function defaultSecretStore(): ChannelSecretStore {
-  return new ChannelSecretStore(
-    createFileSecretSource({
-      credentialRoot: globalCredentialRoot(),
-      home: globalStageflowHome(),
-    }),
-  );
+export function defaultSecretSource(): SecretSource {
+  return createFileSecretSource({
+    credentialRoot: globalCredentialRoot(),
+    home: globalStageflowHome(),
+  });
+}
+
+export function defaultSecretStore(owner: OwnerScope = LOCAL_OWNER): ChannelSecretStore {
+  return new ChannelSecretStore(defaultSecretSource(), owner);
 }
 
 export type ChannelRegistryOptions = {
   cwd: string;
   providers?: readonly AnyChannelProvider[];
   env?: NodeJS.ProcessEnv;
-  /** Owner scope. TODO(multi-tenant): the local default is the workspace path, like email accounts. */
+  /** Whose secrets this registry reads. Chosen by the entry point. */
+  owner: OwnerScope;
+  /** Workspace path. Locates the send ledger. Not the owner; see `owner`. */
   scope?: string;
   file?: string;
   /** Already parsed content, used to validate an edit before it is written. */
   parsed?: ConnectionsFile;
   secretStore?: SecretReader;
+  /** Where `store:` references are read when no `secretStore` is given. Defaults to the credential files. */
+  secretSource?: SecretSource;
 };
 
 type LoadedConnection = ConnectionEntry & { config: unknown; displayName: string };
 
 /** Host-owned, read-only view of `connections.yaml`. Reads return copies. */
 export class ChannelRegistry {
+  readonly owner: OwnerScope;
   readonly scope: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly secretStore: SecretReader;
@@ -66,10 +75,11 @@ export class ChannelRegistry {
   private readonly connections = new Map<string, LoadedConnection>();
 
   constructor(options: ChannelRegistryOptions) {
+    this.owner = options.owner;
     this.scope = options.scope ?? path.resolve(options.cwd);
     this.env = options.env ?? process.env;
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
-    this.secretStore = options.secretStore ?? defaultSecretStore();
+    this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? defaultSecretSource(), this.owner);
     const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, this.env));
     for (const credential of file.credentials) this.addCredential(credential);
     for (const entry of file.connections) this.addConnection(entry);

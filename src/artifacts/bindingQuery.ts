@@ -404,7 +404,7 @@ function cacheResult(bindingId: string, hash: string, row: SnapshotRow): Binding
 }
 
 /**
- * TODO(multi-tenant): viewer scope is not part of this key, the snapshot row, or the
+ * TRACKED(#150): viewer scope is not part of this key, the snapshot row, or the
  * per-artifact rate limit. A variant is shared by every viewer because the call uses
  * the function's own access. That is safe only in the single-user control-token model (D13).
  */

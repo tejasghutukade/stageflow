@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -235,7 +236,7 @@ describe("agentmail through the host", () => {
 
   it("rejects an invalid recipient at validation time", async () => {
     const root = await workspace();
-    const registry = new ChannelRegistry({ cwd: root, providers: [make()] });
+    const registry = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, providers: [make()] });
     expect(() => registry.validateTarget("mail", { to: "not-an-email" })).toThrowError(expect.objectContaining({ code: "CHANNEL_TARGET_INVALID" }));
   });
 });

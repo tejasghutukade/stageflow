@@ -11,7 +11,7 @@ import { createLocalProfileStore } from "../src/browser/localProfileStore.js";
 import { createInMemoryProfileLock } from "../src/browser/memoryProfileLock.js";
 import { createProfileHostHints } from "../src/browser/profileHostHint.js";
 import { createProfileMetaStore } from "../src/browser/profileMeta.js";
-import { LOCAL_BROWSER_SCOPE } from "../src/browser/profileStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   BROWSER_EXIT,
   BROWSER_USAGE,
@@ -85,7 +85,7 @@ function deps(over: Partial<BrowserCommandDeps> = {}): Partial<BrowserCommandDep
 }
 
 async function mkProfile(name: string, d: Partial<BrowserCommandDeps>) {
-  await d.store!.open({ scope: LOCAL_BROWSER_SCOPE, name });
+  await d.store!.open({ scope: LOCAL_OWNER.id, name });
 }
 
 const CHECK = ["--url", "https://site.test/feed", "--logged-in", "https://site.test/home*", "--logged-out", "*/login*"];
@@ -114,7 +114,7 @@ describe("sf browser profiles: sites, pin and unpin", () => {
     const meta = createProfileMetaStore();
     const d = deps({ hints, meta, pinnedByConfig: new Set<string>() });
     await mkProfile("work", d);
-    const handle = await d.store!.open({ scope: LOCAL_BROWSER_SCOPE, name: "work" });
+    const handle = await d.store!.open({ scope: LOCAL_OWNER.id, name: "work" });
     await meta.record(handle, { sites: ["site.test"], login_at: "2030-01-02T00:00:00.000Z", where: "own_chrome" });
     await hints.set(handle, { mode: "attach", reason: "blocked" });
     expect(await runBrowserCommand(["profiles"], d)).toBe(0);
@@ -163,7 +163,7 @@ describe("sf browser status", () => {
   it("reports the lock holder and an open session", async () => {
     const d = deps();
     await mkProfile("work", d);
-    await d.locks!.acquire({ scope: LOCAL_BROWSER_SCOPE, name: "work" }, { runId: "run-9", stageId: "scrape" });
+    await d.locks!.acquire({ scope: LOCAL_OWNER.id, name: "work" }, { runId: "run-9", stageId: "scrape" });
     await runBrowserCommand(["status", "work", "--json"], d);
     expect(JSON.parse(out.join("\n"))).toMatchObject({
       locked: true,
@@ -208,13 +208,13 @@ describe("sf browser check", () => {
   it("refuses while a live run holds the profile, and releases its own lock", async () => {
     const d = deps();
     await mkProfile("work", d);
-    await d.locks!.acquire({ scope: LOCAL_BROWSER_SCOPE, name: "work" }, { runId: "run-1", stageId: "s" });
+    await d.locks!.acquire({ scope: LOCAL_OWNER.id, name: "work" }, { runId: "run-1", stageId: "s" });
     expect(await runBrowserCommand(["check", "work", ...CHECK], d)).toBe(BROWSER_EXIT.busy);
     expect(err.join("\n")).toMatch(/in use by run run-1/);
     expect(calls).toEqual([]);
     await d.locks!.releaseOwner({ runId: "run-1" });
     expect(await runBrowserCommand(["check", "work", ...CHECK], d)).toBe(0);
-    expect(await d.locks!.holder({ scope: LOCAL_BROWSER_SCOPE, name: "work" })).toBeUndefined();
+    expect(await d.locks!.holder({ scope: LOCAL_OWNER.id, name: "work" })).toBeUndefined();
   });
 
   it("fails clearly for a missing profile and a missing flag, JSON error shape", async () => {
@@ -275,7 +275,7 @@ describe("sf browser login", () => {
     expect(calls[0]).toEqual(["open", "https://site.test/login"]);
     expect(calls.at(-1)).toEqual(["close"]);
     expect(envs[0]!.AGENT_BROWSER_HEADED).toBe("1");
-    expect(await d.locks!.holder({ scope: LOCAL_BROWSER_SCOPE, name: "work" })).toBeUndefined();
+    expect(await d.locks!.holder({ scope: LOCAL_OWNER.id, name: "work" })).toBeUndefined();
     expect(audit.records.some((r) => r.event === "profile_created")).toBe(true);
   });
 
@@ -309,7 +309,7 @@ describe("sf browser login", () => {
 describe("sf browser clear", () => {
   async function onDisk(d: Partial<BrowserCommandDeps>) {
     await mkProfile("work", d);
-    const handle = await d.store!.open({ scope: LOCAL_BROWSER_SCOPE, name: "work" });
+    const handle = await d.store!.open({ scope: LOCAL_OWNER.id, name: "work" });
     await mkdir(handle.profileDir, { recursive: true });
     await writeFile(path.join(handle.profileDir, "Cookies"), "secret");
   }
@@ -319,7 +319,7 @@ describe("sf browser clear", () => {
     await onDisk(d);
     expect(await runBrowserCommand(["clear", "work"], d)).toBe(1);
     expect(err.join("\n")).toMatch(/--yes/);
-    expect(await d.store!.list(LOCAL_BROWSER_SCOPE)).toEqual(["work"]);
+    expect(await d.store!.list(LOCAL_OWNER.id)).toEqual(["work"]);
   });
 
   it("asks on a terminal and honours a no", async () => {
@@ -328,10 +328,10 @@ describe("sf browser clear", () => {
     await onDisk(d);
     expect(await runBrowserCommand(["clear", "work"], d)).toBe(1);
     expect(asked).toHaveLength(1);
-    expect(await d.store!.list(LOCAL_BROWSER_SCOPE)).toEqual(["work"]);
+    expect(await d.store!.list(LOCAL_OWNER.id)).toEqual(["work"]);
     const yes = deps({ ...d, confirm: async () => true });
     expect(await runBrowserCommand(["clear", "work"], yes)).toBe(0);
-    expect(await d.store!.list(LOCAL_BROWSER_SCOPE)).toEqual([]);
+    expect(await d.store!.list(LOCAL_OWNER.id)).toEqual([]);
   });
 
   it("--yes closes the session, deletes, and records the audit event", async () => {
@@ -340,16 +340,16 @@ describe("sf browser clear", () => {
     expect(await runBrowserCommand(["clear", "work", "--yes", "--json"], d)).toBe(0);
     expect(JSON.parse(out.join("\n"))).toEqual({ cleared: true, name: "work" });
     expect(calls).toContainEqual(["close"]);
-    expect(await d.store!.list(LOCAL_BROWSER_SCOPE)).toEqual([]);
-    expect(audit.records).toContainEqual({ event: "profile_deleted", scope: LOCAL_BROWSER_SCOPE, profile: "work" });
+    expect(await d.store!.list(LOCAL_OWNER.id)).toEqual([]);
+    expect(audit.records).toContainEqual({ event: "profile_deleted", scope: LOCAL_OWNER.id, profile: "work" });
   });
 
   it("refuses when a live run holds the profile", async () => {
     const d = deps();
     await onDisk(d);
-    await d.locks!.acquire({ scope: LOCAL_BROWSER_SCOPE, name: "work" }, { runId: "run-2", stageId: "s" });
+    await d.locks!.acquire({ scope: LOCAL_OWNER.id, name: "work" }, { runId: "run-2", stageId: "s" });
     expect(await runBrowserCommand(["clear", "work", "--yes"], d)).toBe(BROWSER_EXIT.busy);
-    expect(await d.store!.list(LOCAL_BROWSER_SCOPE)).toEqual(["work"]);
+    expect(await d.store!.list(LOCAL_OWNER.id)).toEqual(["work"]);
     expect(calls).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -127,8 +128,8 @@ describe("owner state isolation", () => {
   });
 
   it("does not share browser profile meta or locks across supports", async () => {
-    const left = defaultStageBrowserSupport();
-    const right = defaultStageBrowserSupport();
+    const left = defaultStageBrowserSupport({ entryOwner: LOCAL_OWNER, ownerScope: () => LOCAL_OWNER });
+    const right = defaultStageBrowserSupport({ entryOwner: LOCAL_OWNER, ownerScope: () => LOCAL_OWNER });
     expect(stageProfileLock(left)).not.toBe(stageProfileLock(right));
     expect(stageProfileLock(left)).toBe(stageProfileLock(left));
     const profile = { key: { scope: "local", name: "shared-name" } };

@@ -33,7 +33,8 @@ import { createVolumeProfileStore } from "./volumeProfileStore.js";
 import { createLocalBrowserHost } from "./localBrowserHost.js";
 import { PLATFORM_TOKEN_ENV, PLATFORM_URL_ENV, platformBrowserSupportFromEnv } from "./platformBrowserHost.js";
 import { createLocalProfileStore } from "./localProfileStore.js";
-import { localOwnerScope } from "./ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScopeResolver } from "./ownerScope.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 
 export { BROWSER_ENV_FILENAME };
@@ -55,9 +56,18 @@ export function hostLaunchOptions(): { launchArgs: string[]; executablePath?: st
   };
 }
 
-function configuredBrowserSupport(liveView: "relay" | "none"): StageBrowserSupport {
+/** `entryOwner` picks the host kind; per-run scopes come from `ownerScope`. */
+export type StageBrowserOwners = { entryOwner: OwnerScope; ownerScope: OwnerScopeResolver };
+
+function configuredBrowserSupport(liveView: "relay" | "none", owners: StageBrowserOwners): StageBrowserSupport {
+  const withOwners = (support: StageBrowserSupport): StageBrowserSupport => ({ ...support, ownerScope: owners.ownerScope });
+  const inner = configuredHost(liveView, owners.entryOwner);
+  return withOwners(inner);
+}
+
+function configuredHost(liveView: "relay" | "none", entryOwner: OwnerScope): StageBrowserSupport {
   const config = loadHostConfig();
-  const kind = browserHostForOwner(config, localOwnerScope());
+  const kind = browserHostForOwner(config, entryOwner.id);
   const attached =
     config.browserAttach !== undefined
       ? createAttachBrowserHost({ cdpUrl: config.browserAttach.cdpUrl, liveView, local: hostLaunchOptions() })
@@ -108,13 +118,13 @@ function configuredBrowserSupport(liveView: "relay" | "none"): StageBrowserSuppo
 }
 
 /** A new support for a process that does not serve the live view. Callers keep the instance. */
-export function defaultStageBrowserSupport(): StageBrowserSupport {
-  return configuredBrowserSupport("none");
+export function defaultStageBrowserSupport(owners: StageBrowserOwners): StageBrowserSupport {
+  return configuredBrowserSupport("none", owners);
 }
 
 /** A new support for a process that serves the live view routes (`sf ui`, `sf mcp`). Callers keep the instance. */
-export function consoleStageBrowserSupport(): StageBrowserSupport {
-  return configuredBrowserSupport("relay");
+export function consoleStageBrowserSupport(owners: StageBrowserOwners): StageBrowserSupport {
+  return configuredBrowserSupport("relay", owners);
 }
 
 /**

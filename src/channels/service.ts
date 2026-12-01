@@ -141,7 +141,7 @@ export function startChannelService(
   /** Validates the edit against the real provider rules before anything is written. */
   const validate = (text: string): void => {
     const parsed = parseConnectionsYaml(text);
-    new ChannelRegistry({ cwd, parsed, secretStore: store, providers: requireHost().registry.providerList() });
+    new ChannelRegistry({ cwd, owner: requireHost().registry.owner, parsed, secretStore: store, providers: requireHost().registry.providerList() });
   };
 
   const edits = new ConnectionEdits({ file, store, validate });

@@ -15,7 +15,7 @@ import {
 import { resolveStageBrowserEnv } from "../src/browser/stageBrowserEnv.js";
 import { ensureRunProfileBrowser } from "../src/browser/anchor.js";
 import type { BrowserEnv, StageBrowserSupport } from "../src/browser/browserHost.js";
-import { LOCAL_BROWSER_SCOPE } from "../src/browser/profileStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createFixtureServer } from "../examples/browser-session/fixture-server.mjs";
 
@@ -89,7 +89,7 @@ describe.skipIf(!enabled)("real Chrome smoke (STAGEFLOW_BROWSER_SMOKE=1)", () =>
     const env = await resolveStageBrowserEnv(support, {
       runId: run.runId,
       stageId,
-      scope: LOCAL_BROWSER_SCOPE,
+      scope: LOCAL_OWNER.id,
       runDir,
       browser: { profile: "smoke", headed: false },
     });
@@ -98,7 +98,7 @@ describe.skipIf(!enabled)("real Chrome smoke (STAGEFLOW_BROWSER_SMOKE=1)", () =>
   }
 
   it("shares one Chrome across parallel stage tabs and tears down per stage and per run", async () => {
-    const handle = await support.profiles.open({ scope: LOCAL_BROWSER_SCOPE, name: "smoke" });
+    const handle = await support.profiles.open({ scope: LOCAL_OWNER.id, name: "smoke" });
 
     const env1 = await stageEnv("stage-1");
     expect(env1.AGENT_BROWSER_CDP).toMatch(/^ws:\/\/127\.0\.0\.1:/);

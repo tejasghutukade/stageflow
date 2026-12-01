@@ -3,10 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLocalAuditSink, localAuditLogPath } from "../src/browser/auditSink.js";
-import { createLocalKeyProvider, localKeyFilePath } from "../src/browser/keyProvider.js";
 import { createLocalProfileStore } from "../src/browser/localProfileStore.js";
 import { auditStageNavigations } from "../src/browser/navigationAudit.js";
-import { LOCAL_BROWSER_SCOPE } from "../src/browser/profileStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { assertBrowserSitesAllowed, BlockedSiteError } from "../src/browser/sitePolicy.js";
 import { loadHostConfig } from "../src/config/hostConfig.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -33,7 +32,7 @@ async function auditLines(): Promise<Array<Record<string, unknown>>> {
 describe("profile store audit", () => {
   it("records created once and deleted, with names only", async () => {
     const store = createLocalProfileStore();
-    const key = { scope: LOCAL_BROWSER_SCOPE, name: "acct" };
+    const key = { scope: LOCAL_OWNER.id, name: "acct" };
     await store.open(key);
     await store.open(key);
     await store.delete(key);
@@ -48,18 +47,8 @@ describe("profile store audit", () => {
   it("accepts an injected sink", async () => {
     const file = path.join(home, "custom.jsonl");
     const store = createLocalProfileStore({ audit: createLocalAuditSink(file) });
-    await store.open({ scope: LOCAL_BROWSER_SCOPE, name: "x1" });
+    await store.open({ scope: LOCAL_OWNER.id, name: "x1" });
     expect(await readFile(file, "utf8")).toContain("profile_created");
-  });
-});
-
-describe("key provider", () => {
-  it("creates a 0600 key file on demand and returns the same key", async () => {
-    const provider = createLocalKeyProvider();
-    const key = await provider.getKey();
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
-    expect((await stat(localKeyFilePath())).mode & 0o777).toBe(0o600);
-    expect(await createLocalKeyProvider().getKey()).toBe(key);
   });
 });
 

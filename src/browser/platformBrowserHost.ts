@@ -138,7 +138,7 @@ export function createPlatformBrowserHost(options: PlatformBrowserHostOptions): 
       if (request.humanLogin === true) {
         throw new PlatformBrowserError("platform_no_human_login", "Logging in by hand is not available on this host yet. Log in from a local Stageflow and use the profile there.");
       }
-      // TODO(multi-tenant): the platform keys profiles by name within the Host's workspace; pass the owner scope when one Host serves several.
+      // TRACKED(#168): the platform keys profiles by name within the Host's workspace; pass the owner scope when one Host serves several.
       const profile = request.profile.key.name;
       if (request.previous !== undefined) {
         if (await client.alive({ runId: request.runId, profile })) return { ...request.previous, restarted: false };
@@ -212,7 +212,7 @@ export function createPlatformBrowserHost(options: PlatformBrowserHostOptions): 
 
 /**
  * Saved logins kept by the platform: listing and deleting go to the platform, so clearing a profile removes its cookies there.
- * TODO(multi-tenant): the platform has one profile list per Host; the scope is not sent.
+ * TRACKED(#168): the platform has one profile list per Host; the scope is not sent.
  */
 export function createPlatformProfileStore(client: Pick<PlatformBrowserClient, "profiles" | "deleteProfile">): ProfileStore {
   const handles = createVolumeProfileStore();

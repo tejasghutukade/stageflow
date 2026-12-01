@@ -1,16 +1,28 @@
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 export type RunOwnerRef = { runId: string };
 
-/** Maps a run to the owner scope its profiles, leases, audit records, sandboxes and live view belong to. */
-export type OwnerScopeResolver = (run?: RunOwnerRef) => string;
+/** Maps a run to the owner its profiles, leases, audit records, sandboxes and live view belong to. */
+export type OwnerScopeResolver = (run?: RunOwnerRef) => OwnerScope | Promise<OwnerScope>;
 
-/** The only resolver today: every run belongs to the single local owner. */
-export const localOwnerScope: OwnerScopeResolver = () => LOCAL_OWNER.id;
+/**
+ * Resolves a run to the owner stored on it. With no run it answers the entry point's owner.
+ * The lookup is injected so browser code never imports the run store.
+ */
+export function storedRunOwnerResolver(
+  lookup: (runId: string) => Promise<string>,
+  entryOwner: OwnerScope,
+): OwnerScopeResolver {
+  return async (run) => (run ? ownerScope(await lookup(run.runId)) : entryOwner);
+}
 
-export function runOwnerScope(
+/**
+ * The scope string browser modules take. A support the Host did not wire with a resolver (tests,
+ * library use) belongs to the local owner.
+ */
+export async function runOwnerScope(
   support: { ownerScope?: OwnerScopeResolver },
   run?: RunOwnerRef,
-): string {
-  return (support.ownerScope ?? localOwnerScope)(run);
+): Promise<string> {
+  return (await (support.ownerScope ?? (() => LOCAL_OWNER))(run)).id;
 }

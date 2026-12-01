@@ -12,6 +12,8 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { storedBrowserOwners } from "./browserOwners.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { acquireStageProfile } from "../browser/stageProfileLock.js";
@@ -183,7 +185,7 @@ export async function reconstructTimedOutAndContinue(
         await store.updateRunStatus(runId, "failed");
         return { ok: false, reason };
       }
-      const browser = (ctx.browser ??= defaultStageBrowserSupport());
+      const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER)));
       let prep;
       try {
         prep = await prepareResumeAttemptHome({
@@ -216,7 +218,7 @@ export async function reconstructTimedOutAndContinue(
       try {
         if (stage.browser?.profile !== undefined) {
           const acquired = await acquireStageProfile(browser, {
-            scope: runOwnerScope(browser, { runId }),
+            scope: await runOwnerScope(browser, { runId }),
             profile: stage.browser.profile,
             owner: { runId, stageId },
             isRunLive: createRunLiveness(store),
@@ -233,7 +235,7 @@ export async function reconstructTimedOutAndContinue(
           browserEnv = await resolveStageBrowserEnv(browser, {
             runId,
             stageId,
-            scope: runOwnerScope(browser, { runId }),
+            scope: await runOwnerScope(browser, { runId }),
             runDir: workspaceDir,
             browser: stage.browser,
             attempt,

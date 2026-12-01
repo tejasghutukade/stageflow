@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.7] - 2026-11-30
+
+### Changed
+- Internal: browser profiles and channel secrets use the run's or caller's owner; remaining hosted gaps are tracked in code.
+
 ## [0.71.6] - 2026-11-30
 
 ### Changed

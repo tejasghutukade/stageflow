@@ -2,11 +2,11 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createInMemoryProfileStore } from "../src/browser/memoryProfileStore.js";
 import { createLocalProfileStore } from "../src/browser/localProfileStore.js";
 import {
   InvalidProfileKeyError,
-  LOCAL_BROWSER_SCOPE,
   type ProfileStore,
 } from "../src/browser/profileStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -53,10 +53,10 @@ describe.each(implementations)("ProfileStore contract: $name", ({ make, onDisk }
 
   it.each(badNames)("rejects profile name %j", async (name) => {
     const store = make();
-    await expect(store.open({ scope: LOCAL_BROWSER_SCOPE, name })).rejects.toBeInstanceOf(
+    await expect(store.open({ scope: LOCAL_OWNER.id, name })).rejects.toBeInstanceOf(
       InvalidProfileKeyError,
     );
-    await expect(store.delete({ scope: LOCAL_BROWSER_SCOPE, name })).rejects.toBeInstanceOf(
+    await expect(store.delete({ scope: LOCAL_OWNER.id, name })).rejects.toBeInstanceOf(
       InvalidProfileKeyError,
     );
   });
@@ -74,17 +74,17 @@ describe.each(implementations)("ProfileStore contract: $name", ({ make, onDisk }
 
   it("accepts a normal name and returns distinct profile and state dirs", async () => {
     const store = make();
-    const handle = await store.open({ scope: LOCAL_BROWSER_SCOPE, name: "my-login_1.v2" });
-    expect(handle.key).toEqual({ scope: LOCAL_BROWSER_SCOPE, name: "my-login_1.v2" });
+    const handle = await store.open({ scope: LOCAL_OWNER.id, name: "my-login_1.v2" });
+    expect(handle.key).toEqual({ scope: LOCAL_OWNER.id, name: "my-login_1.v2" });
     expect(handle.profileDir).not.toBe(handle.stateDir);
   });
 
   it("open is idempotent", async () => {
     const store = make();
-    const a = await store.open({ scope: LOCAL_BROWSER_SCOPE, name: "p" });
-    const b = await store.open({ scope: LOCAL_BROWSER_SCOPE, name: "p" });
+    const a = await store.open({ scope: LOCAL_OWNER.id, name: "p" });
+    const b = await store.open({ scope: LOCAL_OWNER.id, name: "p" });
     expect(b.profileDir).toBe(a.profileDir);
-    expect(await store.list(LOCAL_BROWSER_SCOPE)).toEqual(["p"]);
+    expect(await store.list(LOCAL_OWNER.id)).toEqual(["p"]);
   });
 
   it("lists and deletes per scope", async () => {
@@ -139,7 +139,7 @@ describe.each(implementations)("ProfileStore contract: $name", ({ make, onDisk }
   if (onDisk) {
     it("creates profiles under the stageflow home with owner-only permissions", async () => {
       const store = make();
-      const handle = await store.open({ scope: LOCAL_BROWSER_SCOPE, name: "p" });
+      const handle = await store.open({ scope: LOCAL_OWNER.id, name: "p" });
       const root = path.join(await import("node:fs/promises").then((m) => m.realpath(home)), "browser");
       for (const dir of [handle.profileDir, handle.stateDir]) {
         const real = await import("node:fs/promises").then((m) => m.realpath(dir));

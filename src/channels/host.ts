@@ -8,6 +8,7 @@ import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { ChannelSends } from "./ledger.js";
 import { channelKey, channelTarget, stageChannelLimit, validateStageChannels } from "./stageChannels.js";
 import type { OutboundMessage, SendReceipt } from "./types.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 
 export type ChannelSendInput = { channel?: string; text: string; subject?: string; operationKey: string };
 export type ChannelSendResult = {
@@ -29,20 +30,23 @@ const sendSchema = z.object({
   operationKey: z.string().min(1).max(120),
 }).strict();
 
+/** Registry options; the owner defaults to the local owner at this entry point. */
+export type ChannelHostOptions = Omit<ChannelRegistryOptions, "cwd" | "owner"> & { owner?: OwnerScope };
+
 export class ChannelHost {
   registry: ChannelRegistry;
   readonly sends: ChannelSends;
   readonly cwd: string;
   private releasing: Promise<void> | undefined;
-  constructor(cwd: string, private readonly options: Omit<ChannelRegistryOptions, "cwd"> = {}) {
+  constructor(cwd: string, private readonly options: ChannelHostOptions = {}) {
     this.cwd = path.resolve(cwd);
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...options });
+    this.registry = new ChannelRegistry({ cwd: this.cwd, owner: LOCAL_OWNER, ...options });
     this.sends = new ChannelSends(this.registry.scope);
   }
 
   /** Re-reads connections.yaml after an edit. A file that no longer loads keeps the old registry. */
   reload(): void {
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...this.options });
+    this.registry = new ChannelRegistry({ cwd: this.cwd, owner: LOCAL_OWNER, ...this.options });
   }
 
   /** Stops accepting sends and waits for the ones already in flight. */
@@ -58,7 +62,7 @@ export class ChannelHost {
 /** A new host for `cwd`. Callers that must share a ledger pass the same instance. */
 export function createChannelHost(
   cwd: string,
-  options: Omit<ChannelRegistryOptions, "cwd"> = {},
+  options: ChannelHostOptions = {},
 ): ChannelHost {
   return new ChannelHost(cwd, options);
 }

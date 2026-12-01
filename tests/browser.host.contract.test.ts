@@ -2,6 +2,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   type BrowserHost,
   type BrowserRunner,
@@ -19,7 +20,6 @@ import { createLocalBrowserHost } from "../src/browser/localBrowserHost.js";
 import { createLocalProfileStore } from "../src/browser/localProfileStore.js";
 import { createInMemoryProfileStore } from "../src/browser/memoryProfileStore.js";
 import {
-  LOCAL_BROWSER_SCOPE,
   type ProfileHandle,
   type ProfileStore,
 } from "../src/browser/profileStore.js";
@@ -128,7 +128,7 @@ async function request(
   const { profileName, ...rest } = overrides;
   const profile: ProfileHandle | undefined =
     profileName !== undefined
-      ? await profiles.open({ scope: LOCAL_BROWSER_SCOPE, name: profileName })
+      ? await profiles.open({ scope: LOCAL_OWNER.id, name: profileName })
       : undefined;
   return {
     runId: "run-1",

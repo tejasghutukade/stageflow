@@ -6,7 +6,7 @@ import { ensureRunProfileBrowser, readPersistedAnchor } from "../src/browser/anc
 import type { BrowserRunner, StageBrowserSupport } from "../src/browser/browserHost.js";
 import { createLocalBrowserHost } from "../src/browser/localBrowserHost.js";
 import { createInMemoryProfileStore } from "../src/browser/memoryProfileStore.js";
-import { LOCAL_BROWSER_SCOPE } from "../src/browser/profileStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 
 let root: string;
@@ -41,7 +41,7 @@ function setup() {
     runId: "run-1",
     runDir: path.join(root, "run"),
     browser: { profile: "acct" },
-    profile: await profiles.open({ scope: LOCAL_BROWSER_SCOPE, name: "acct" }),
+    profile: await profiles.open({ scope: LOCAL_OWNER.id, name: "acct" }),
   });
   return { calls, support, input, setCdp: (v: string) => (cdp = v) };
 }

@@ -108,7 +108,7 @@ async function removeSessionFiles(dir: string, session: string): Promise<void> {
  * (bounded) for the daemon to disappear, then removes the leftover socket-dir
  * files. Never signals Chrome: a hard kill loses cookie persistence.
  */
-// TODO(multi-tenant): teardown and the orphan sweep assume a local agent-browser runner and a local socket root.
+// TRACKED(#168): teardown and the orphan sweep assume a local agent-browser runner and a local socket root.
 // A remote BrowserHost (sandbox or provider) needs its own close and sweep path.
 export async function closeBrowserSession(
   env: BrowserEnv,
@@ -256,7 +256,7 @@ async function teardownStageBrowserOnce(
     support.host.releaseStageBrowser === undefined ||
     (await support.host
       .releaseStageBrowser({
-        scope: runOwnerScope(support, { runId: input.runId }),
+        scope: await runOwnerScope(support, { runId: input.runId }),
         runId: input.runId,
         stageId: input.stageId,
         shared: env.AGENT_BROWSER_PIN_TAB === "1",
@@ -304,7 +304,7 @@ async function closeRunAnchorsOnce(
       support.host.releaseProfileBrowser === undefined ||
       (await support.host
         .releaseProfileBrowser({
-          scope: anchor.scope ?? runOwnerScope(support, { runId: anchor.runId }),
+          scope: anchor.scope ?? await runOwnerScope(support, { runId: anchor.runId }),
           runId: anchor.runId,
           profile: name,
         })

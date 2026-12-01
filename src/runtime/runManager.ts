@@ -83,7 +83,8 @@ import {
 } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
-import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { storedBrowserOwners } from "./browserOwners.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
   defaultStageBrowserSupport,
@@ -1393,7 +1394,7 @@ export class RunManager {
   }
 
   private browserSupport(): StageBrowserSupport {
-    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport());
+    const base = this.options.browser ?? (this.ownedBrowser ??= defaultStageBrowserSupport(storedBrowserOwners(this.options.store, LOCAL_OWNER)));
     if (this.beforeBrowserTeardownListeners.size === 0) return base;
     return {
       ...base,
@@ -2941,7 +2942,7 @@ export class RunManager {
           await acquireStageProfile(
             this.browserSupport(),
             {
-              scope: runOwnerScope(this.browserSupport(), { runId }),
+              scope: await runOwnerScope(this.browserSupport(), { runId }),
               profile: resumedStage.browser.profile,
               owner: { runId, stageId },
               isRunLive: createRunLiveness(store),
@@ -2960,7 +2961,7 @@ export class RunManager {
           {
             runId,
             stageId,
-            scope: runOwnerScope(this.browserSupport(), { runId }),
+            scope: await runOwnerScope(this.browserSupport(), { runId }),
             runDir: workspaceDir,
             browser: resumedStage?.browser,
             attempt,

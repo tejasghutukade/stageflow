@@ -3,7 +3,6 @@ import { stat } from "node:fs/promises";
 import { auditLastUsedByProfile } from "./auditSink.js";
 import type { StageBrowserSupport } from "./browserHost.js";
 import { closeBrowserSession } from "./browserTeardown.js";
-import { localOwnerScope } from "./ownerScope.js";
 import { createProfileHostHints, type ProfileHostHints } from "./profileHostHint.js";
 import { profileMetaFor } from "./profileMeta.js";
 import { stageProfileLock } from "./stageProfileLock.js";
@@ -221,11 +220,11 @@ export function createHostProfileCatalog(input: {
   support: StageBrowserSupport;
   isRunLive: RunLiveness;
   pinnedByConfig: ReadonlySet<string>;
-  scope?: string;
+  scope: string;
 }): ProfileCatalog {
   const { support } = input;
   return createProfileCatalog({
-    scope: input.scope ?? localOwnerScope(),
+    scope: input.scope,
     profiles: support.profiles,
     locks: stageProfileLock(support),
     isRunLive: input.isRunLive,
@@ -233,7 +232,7 @@ export function createHostProfileCatalog(input: {
     meta: profileMetaFor(support),
     auditLastUsed: auditLastUsedByProfile,
     pinnedByConfig: input.pinnedByConfig,
-    flow: createProfileLoginFlow({ support, scope: input.scope ?? localOwnerScope() }),
+    flow: createProfileLoginFlow({ support, scope: input.scope }),
     async closeProfileSession(profile) {
       const env = await support.host.profileBrowserEnv({
         runId: `cli-${process.pid}-profiles`,

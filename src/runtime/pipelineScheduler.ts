@@ -13,6 +13,8 @@ import {
 } from "../browser/stageBrowserEnv.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { storedBrowserOwners } from "./browserOwners.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { isSiteBlockedReport } from "../browser/siteBlocked.js";
 import type { StageBrowserConfig } from "../types/stage.js";
 import { profileMetaFor, recordProfileSession, stageSites } from "../browser/profileMeta.js";
@@ -791,7 +793,7 @@ export async function runPipelineDag(
     projectRoot,
   } = prepared;
   const factoryCwd = projectRoot ?? cwd ?? process.cwd();
-  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport());
+  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER)));
   const fallbackDag = buildPipelineDagSnapshotFromLoaded(loaded);
   let {
     states,
@@ -1089,7 +1091,7 @@ export async function runPipelineDag(
     const support = browserOf();
     const outcome = await support.host
       .noteSiteBlocked?.({
-        scope: runOwnerScope(support, { runId: run.runId }),
+        scope: await runOwnerScope(support, { runId: run.runId }),
         profile,
         reason: "a stage reported that the site blocked this browser",
       })
@@ -1106,7 +1108,7 @@ export async function runPipelineDag(
     if (name === undefined || !isHumanLoginStage(dag, stage.id, stage.browser)) return;
     const support = browserOf();
     const handle = await support.profiles
-      .open({ scope: runOwnerScope(support, { runId: run.runId }), name })
+      .open({ scope: await runOwnerScope(support, { runId: run.runId }), name })
       .catch(() => undefined);
     if (handle === undefined) return;
     const handoff = await readStageHandoff({ runDir: run.workspaceDir, stageId }).catch(() => undefined);
@@ -1509,7 +1511,7 @@ export async function runPipelineDag(
         acquired = await acquireStageProfile(
           browserOf(),
           {
-            scope: runOwnerScope(browserOf(), { runId: run.runId }),
+            scope: await runOwnerScope(browserOf(), { runId: run.runId }),
             profile,
             owner: { runId: run.runId, stageId },
             isRunLive: createRunLiveness(store),
@@ -1589,7 +1591,7 @@ export async function runPipelineDag(
         {
           runId: run.runId,
           stageId,
-          scope: runOwnerScope(browserOf(), { runId: run.runId }),
+          scope: await runOwnerScope(browserOf(), { runId: run.runId }),
           runDir: run.workspaceDir,
           browser: stage.browser,
           attempt,

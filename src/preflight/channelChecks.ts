@@ -5,6 +5,7 @@ import { channelTarget } from "../channels/stageChannels.js";
 import type { AnyChannelProvider, ConnectionHealth } from "../channels/types.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
 import type { PreflightItem } from "./pipelinePreflight.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 
 export type ChannelCheckOptions = {
   projectRoot: string;
@@ -79,7 +80,7 @@ export async function checkStageChannels(loaded: LoadedPipeline, options: Channe
 
   let registry: ChannelRegistry;
   try {
-    registry = new ChannelRegistry({ cwd: options.projectRoot, env: options.hostEnv, providers: options.providers });
+    registry = new ChannelRegistry({ cwd: options.projectRoot, owner: LOCAL_OWNER, env: options.hostEnv, providers: options.providers });
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
     return [...targetsByConnection.keys()].map(connection => item(connection, failed(code, false)));
