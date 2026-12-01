@@ -66,7 +66,10 @@
     "verify:pack": "tsx scripts/verify-pack.ts",
     "validate:examples": "npm run build && tsx scripts/validate-examples.ts",
     "prepublishOnly": "npm run build && npm run ui:build && npm run copy:ui-dist",
-    "providers:list-login-capable": "tsx scripts/list-login-capable-providers.ts"
+    "providers:list-login-capable": "tsx scripts/list-login-capable-providers.ts",
+    "docker:up": "bash scripts/docker-local-up.sh",
+    "docker:down": "bash scripts/docker-local-up.sh --down",
+    "docker:token": "bash scripts/docker-control-token.sh"
   },
   "engines": {
     "node": ">=20"
