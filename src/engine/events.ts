@@ -1,0 +1,118 @@
+import { z } from "zod";
+import type { StageEnvelope } from "../types/envelope.js";
+import { STAGE_GATE_KINDS } from "../types/stage.js";
+import type { RunPipelineDagSnapshot } from "../runstore/port.js";
+
+export const RUN_EVENT_VERSION = 1 as const;
+
+const nonEmpty = z.string().min(1);
+const attempt = z.number().int().min(1);
+
+const dagSchema = z.custom<RunPipelineDagSnapshot>(
+  (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+  "dag must be an object",
+);
+
+const envelopeSchema = z.custom<StageEnvelope>((value) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const e = value as Record<string, unknown>;
+  return (
+    (e.status === "success" || e.status === "failure") &&
+    typeof e.summary === "string" &&
+    Array.isArray(e.artifacts) &&
+    e.artifacts.every((a) => typeof a === "string")
+  );
+}, "envelope must be a stage envelope");
+
+const gateKind = z.enum(STAGE_GATE_KINDS);
+
+export const runEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("RunStarted"),
+    pipelineId: nonEmpty,
+    revision: z.string().min(1).nullable(),
+    dag: dagSchema,
+  }),
+  z.object({ type: z.literal("StageScheduled"), stageInstanceId: nonEmpty, attempt }),
+  z.object({ type: z.literal("AttemptStarted"), stageInstanceId: nonEmpty, attempt }),
+  z.object({
+    type: z.literal("AttemptSucceeded"),
+    stageInstanceId: nonEmpty,
+    attempt,
+    envelope: envelopeSchema,
+  }),
+  z.object({
+    type: z.literal("AttemptFailed"),
+    stageInstanceId: nonEmpty,
+    attempt,
+    reason: z.string(),
+    code: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("StageSkipped"),
+    stageInstanceId: nonEmpty,
+    reason: z.enum(["route_not_taken", "join_stalled", "upstream_failed", "operator"]),
+  }),
+  z.object({
+    type: z.literal("VerifyFailed"),
+    stageInstanceId: nonEmpty,
+    attempt,
+    reason: z.string(),
+  }),
+  z.object({
+    type: z.literal("RetryRequested"),
+    stageInstanceId: nonEmpty,
+    requestedBy: z.enum(["operator", "api"]),
+  }),
+  z.object({
+    type: z.literal("GateOpened"),
+    stageInstanceId: nonEmpty,
+    attempt,
+    gateId: nonEmpty,
+    kind: gateKind,
+  }),
+  z.object({ type: z.literal("GateAnswered"), gateId: nonEmpty, answer: z.unknown() }),
+  z.object({
+    type: z.literal("LoopSendBackAccepted"),
+    sourceId: nonEmpty,
+    targetId: nonEmpty,
+    pass: z.number().int().min(1),
+  }),
+  z.object({ type: z.literal("LoopContinued"), sourceId: nonEmpty }),
+  z.object({
+    type: z.literal("InstancesMinted"),
+    emitterId: nonEmpty,
+    catalogChildId: nonEmpty,
+    instanceIds: z.array(nonEmpty),
+  }),
+  z.object({
+    type: z.literal("FunctionRouteSelected"),
+    stageInstanceId: nonEmpty,
+    nextStageIds: z.array(nonEmpty),
+  }),
+  z.object({ type: z.literal("TimerFired"), timerId: nonEmpty }),
+  z.object({ type: z.literal("RunCancelled"), reason: z.string().optional() }),
+  z.object({
+    type: z.literal("RunFinished"),
+    status: z.enum(["succeeded", "failed", "cancelled"]),
+  }),
+]);
+
+export type RunEvent = z.infer<typeof runEventSchema>;
+export type RunEventType = RunEvent["type"];
+
+export type StoredRunEvent = {
+  runId: string;
+  seq: number;
+  at: string;
+  v: typeof RUN_EVENT_VERSION;
+  event: RunEvent;
+};
+
+export type NewRunEvent = { at: string; event: RunEvent };
+
+const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+export function isIsoUtc(value: string): boolean {
+  return isoUtc.test(value) && !Number.isNaN(Date.parse(value));
+}

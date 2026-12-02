@@ -1,0 +1,71 @@
+# Run events
+
+> **The new engine is not used yet.** These types and the store exist so the event-sourced engine can be built on a reviewed schema. No run writes to them today, and nothing in the console, CLI, MCP or run JSON reads them.
+
+The next engine keeps no run state in process memory. A run is an append-only log of events, and a pure function (`decide`, later) reads the pipeline and the events and returns what happens next. This page covers the events and the store that holds them. Code: `src/engine/events.ts`, `src/engine/eventStore.ts`, `src/engine/memoryRunEventStore.ts`, `src/runstore/sqlite/runEventStore.ts`.
+
+## Envelope
+
+```ts
+type StoredRunEvent = {
+  runId: string;
+  seq: number;   // 1, 2, 3 … per run, no gaps
+  at: string;    // ISO-8601 UTC, supplied by the caller; the store never reads the clock
+  v: 1;          // RUN_EVENT_VERSION
+  event: RunEvent;
+};
+type NewRunEvent = { at: string; event: RunEvent };
+```
+
+Only version 1 exists; there is no upcasting.
+
+## Events
+
+`stageInstanceId` is the existing instance id: a stage definition id, or a clone instance id minted by `src/runstore/stageInstanceId.ts`. Attempts start at 1.
+
+| Type | Payload | Notes |
+|------|---------|-------|
+| `RunStarted` | `pipelineId`, `revision` (string or `null`), `dag` | Always `seq` 1. `revision` is the catalog revision hash; `null` for inline pipelines |
+| `StageScheduled` | `stageInstanceId`, `attempt` | A decision asked for the stage |
+| `AttemptStarted` | `stageInstanceId`, `attempt` | Execution began |
+| `AttemptSucceeded` | `stageInstanceId`, `attempt`, `envelope` | The emitted stage envelope |
+| `AttemptFailed` | `stageInstanceId`, `attempt`, `reason`, `code?` | `reason` is a message for people: never a secret, never a provider response body |
+| `StageSkipped` | `stageInstanceId`, `reason` | `route_not_taken`, `join_stalled`, `upstream_failed` or `operator` |
+| `VerifyFailed` | `stageInstanceId`, `attempt`, `reason` | A success envelope whose after-phase `verify` failed; drives repair attempts |
+| `RetryRequested` | `stageInstanceId`, `requestedBy` | `operator` or `api` |
+| `GateOpened` | `stageInstanceId`, `attempt`, `gateId`, `kind` | `kind` is a stage gate kind (see [HITL](hitl.md)) |
+| `GateAnswered` | `gateId`, `answer` | The operator's answer |
+| `LoopSendBackAccepted` | `sourceId`, `targetId`, `pass` | A feedback-loop send-back |
+| `LoopContinued` | `sourceId` | Releases stages held after a loop |
+| `InstancesMinted` | `emitterId`, `catalogChildId`, `instanceIds` | Clone ids, so the DAG can be rebuilt without memory |
+| `FunctionRouteSelected` | `stageInstanceId`, `nextStageIds` | A durable function-route choice |
+| `TimerFired` | `timerId` | |
+| `RunCancelled` | `reason?` | |
+| `RunFinished` | `status` | `succeeded`, `failed` or `cancelled`. Always last |
+
+Each type has a zod schema (`runEventSchema`); `RunEvent` is the inferred union.
+
+## Store
+
+`RunEventStore` has three async methods, all scoped by owner:
+
+- `append(owner, runId, expectedLastSeq, events)`: all events or none. `expectedLastSeq` is `0` for an empty log.
+- `read(owner, runId, { afterSeq?, limit? })`: ascending by `seq`; `afterSeq` is exclusive.
+- `lastSeq(owner, runId)`: `0` for an empty log.
+
+Rules every implementation keeps:
+
+- Every event is validated with its schema; an invalid one fails the whole batch (`EVENT_INVALID`, nothing written). So do an empty batch and a timestamp that is not ISO-8601 UTC.
+- A stale `expectedLastSeq` is `EVENT_SEQ_CONFLICT`. Of two appends with the same `expectedLastSeq`, exactly one succeeds.
+- The first event of a run is `RunStarted`; `RunStarted` anywhere else is `EVENT_INVALID`.
+- Nothing after `RunFinished`: `EVENT_RUN_FINISHED`.
+- The run must exist and belong to the owner, for reads and appends: otherwise `EVENT_RUN_NOT_FOUND`.
+- Errors carry the code and the run id, never payload content.
+
+The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
+
+`src/engine/` imports only types from `src/runtime/`, and no `fs`, `child_process` or SQLite.
+
+## Not an event
+
+Stage activity lines (what the console shows as stage events) stay in `stage_events`. That table is separate and unchanged.

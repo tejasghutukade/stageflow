@@ -85,6 +85,12 @@ Stages are **author-defined and domain-agnostic**. Release automation, research 
 | [A2A](a2a.md) | Publish pipelines for other agents to invoke over JSON-RPC, plus `start_run` with `stage` when that caller has `allow_run_stage` (off by default) |
 | [CI / headless](ci.md) | `--json`, exit codes, `sf eval run` in CI, GitHub Actions, PR diagram dogfood |
 
+## Internals
+
+| Doc | What you'll learn |
+|-----|-------------------|
+| [Run events](engine-events.md) | The append-only run event log and event store of the next engine (not used by runs yet) |
+
 ## Featured example
 
 **[Archify on PR](../examples/archify-on-pr/)** — pull-request diagram automation dogfooding Stageflow in GitHub Actions: unused-path skip, pipeline skill binding, `sf envelope get --format handoff`, and deterministic Archify deliver outside the agent. See [CI: PR diagrams (Archify)](ci.md#pr-diagrams-archify) and [examples/archify-on-pr/README.md](../examples/archify-on-pr/README.md).
