@@ -193,6 +193,63 @@ export class FunctionStore {
       .run(projectKey, functionId, fileHash, JSON.stringify(issues), now, now);
   }
 
+  findRevisionByYaml(projectKey: string, functionId: string, yaml: string): FunctionRevision | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM function_revisions
+           WHERE project_key = ? AND function_id = ? AND yaml_text = ? ORDER BY revision DESC LIMIT 1`,
+      )
+      .get(projectKey, functionId, yaml) as Row | undefined;
+    return row ? toRevision(row) : undefined;
+  }
+
+  /**
+   * Adds a revision to the history without making it the definition's current one.
+   * Reuses a revision with the same text, and takes the write lock first so two
+   * processes pinning the same new text cannot both pick one revision number.
+   */
+  appendHistoricRevision(
+    projectKey: string,
+    input: {
+      definition: FunctionDefinition;
+      yaml: string;
+      sourceHash: string;
+      contractVersion: number;
+      source: FunctionRevisionSource;
+      summary?: string | null;
+      now: string;
+    },
+  ): number {
+    const write = this.db.transaction((): number => {
+      const same = this.findRevisionByYaml(projectKey, input.definition.id, input.yaml);
+      if (same) return same.revision;
+      const latest = this.db
+        .prepare(`SELECT MAX(revision) AS latest FROM function_revisions WHERE project_key = ? AND function_id = ?`)
+        .get(projectKey, input.definition.id) as { latest: number | null };
+      const revision = (latest.latest ?? 0) + 1;
+      this.db
+        .prepare(
+          `INSERT INTO function_revisions
+             (project_key, function_id, revision, definition_json, yaml_text, source_hash, contract_version, source, author, summary, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+        )
+        .run(
+          projectKey,
+          input.definition.id,
+          revision,
+          JSON.stringify(input.definition),
+          input.yaml,
+          input.sourceHash,
+          input.contractVersion,
+          input.source,
+          input.summary ?? null,
+          input.now,
+        );
+      return revision;
+    });
+    return write.immediate();
+  }
+
   getRevision(projectKey: string, functionId: string, revision: number): FunctionRevision | undefined {
     const row = this.db
       .prepare(`SELECT * FROM function_revisions WHERE project_key = ? AND function_id = ? AND revision = ?`)

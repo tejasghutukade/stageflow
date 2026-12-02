@@ -1,3 +1,5 @@
+import { pinPipelineRevision } from "./pinCatalogRevision.js";
+import { readPinnedRevision } from "./runRevision.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { RunSubmission } from "../runstore/submission.js";
@@ -219,17 +221,33 @@ async function preparePipeline(options: {
   skills?: SkillsPayload;
   owner: OwnerScope;
 }): Promise<PreparedPipeline> {
-  const loadResult = await loadPipelineValidated(options.pipeline, {
-    cwd: options.cwd,
-    projectRoot: options.projectRoot ?? options.cwd,
-    validateStages: true,
-  });
-  if (!loadResult.ok) {
-    throw new PipelineValidationError(
-      buildValidationResult("pipeline", loadResult.findings, false),
-    );
+  // A queued run was validated and pinned when it was enqueued; activating it
+  // must run that revision, not whatever the files say now.
+  const pinnedForQueuedRun =
+    options.reuseExistingRun === true && options.runId !== undefined
+      ? await readPinnedRevision(
+          options.store,
+          await options.store.readRunMeta(options.runId),
+        )
+      : undefined;
+  let loaded: LoadedPipeline;
+  let validationFindings: ValidationFinding[] = [];
+  if (pinnedForQueuedRun) {
+    loaded = pinnedForQueuedRun.revision.compiled.loaded;
+  } else {
+    const loadResult = await loadPipelineValidated(options.pipeline, {
+      cwd: options.cwd,
+      projectRoot: options.projectRoot ?? options.cwd,
+      validateStages: true,
+    });
+    if (!loadResult.ok) {
+      throw new PipelineValidationError(
+        buildValidationResult("pipeline", loadResult.findings, false),
+      );
+    }
+    loaded = loadResult.loaded;
+    validationFindings = loadResult.findings;
   }
-  const loaded = loadResult.loaded;
 
   const preflight = await runPipelinePreflight(loaded, {
     projectRoot: options.projectRoot ?? options.cwd,
@@ -261,7 +279,7 @@ async function preparePipeline(options: {
     );
   }
   const warningFindings = [
-    ...loadResult.findings.filter((finding) => finding.severity === "warning"),
+    ...validationFindings.filter((finding) => finding.severity === "warning"),
     ...pairing.filter((finding) => finding.severity === "warning"),
   ];
   for (const finding of warningFindings) {
@@ -376,6 +394,15 @@ async function preparePipeline(options: {
       toolchain: preflight.toolchain.checks,
       namedSecrets,
     });
+    const pinned =
+      pipelinePath !== undefined
+        ? await pinPipelineRevision({
+            store: options.store,
+            owner: options.owner,
+            projectRoot,
+            pipelineFile: pipelinePath,
+          })
+        : undefined;
     run = await options.store.createRun({
       dispatchKey: options.dispatchKey,
       submission: options.submission,
@@ -387,7 +414,8 @@ async function preparePipeline(options: {
       gitSha: options.gitSha,
       ciPrUrl: options.ciPrUrl,
       ciJobUrl: options.ciJobUrl,
-      pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
+      pipelineDag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
+      catalogRevision: pinned?.hash ?? null,
       pipelinePath,
       taskPath,
       projectRoot,

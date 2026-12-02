@@ -2,7 +2,7 @@
 
 A **pipeline revision** is the compiled, immutable form of one pipeline and the catalog files it was built from, named by a content hash. The same files always give the same hash, on any Stageflow version. Code: `src/catalog/revision.ts`.
 
-Revisions are internal for now: nothing stores them and runs do not use them yet.
+A run pins the revision it starts on, and every later read of that run's pipeline comes from the stored revision. See [How runs use revisions](#how-runs-use-revisions).
 
 ## What a revision is
 
@@ -72,3 +72,29 @@ It does not change when a file that was not read changes, or when Stageflow is u
 Only reads are hashed; `exists` and `list` probes are not. Adding a file the compile only probes for, such as a higher-precedence function file or a `stageflow.yaml` with model defaults, does not change the hash until something it reads changes.
 
 `requireIo` is not part of the key: the same files compiled with different `requireIo` values give the same hash.
+
+## How runs use revisions
+
+**Pinning.** When a run starts on a pipeline file (from the console, MCP, `sf run` or a trigger), Stageflow validates the pipeline as before, then compiles it into a revision, stores it and records its hash on the run (`catalog_revision`). Starting the same unchanged files twice stores one revision; both runs record the same hash. Revisions are stored per owner in the run store database (`catalog_revisions`), so backup and restore of the database include them.
+
+**Resume and retry.** Answering a gate, resuming, retrying a stage and every stage worker read the pipeline from the stored revision. They do not read the pipeline, `uses:` or `include:` files again. Editing a stage prompt, deleting a stage file or changing a function while a run waits does not change that run. A new run picks up the edits and gets a new hash.
+
+**Queued runs.** A run that waits in the admission queue is pinned when it is queued. When it starts, it runs that revision, even if the files changed while it waited.
+
+**Task.** The task is always the text stored on the run when it started, for pinned and older runs alike. `task_path` is kept only for display.
+
+**Functions.** Function checks and function routes use the function definitions stored in the revision. When a run first needs a function, it is pinned to the definition from the revision's files, even if the file on disk has changed since. A function the revision does not contain fails the check with `function.missing`; the disk is not read. The project's function history gains a revision when the pinned text was never seen before, but its current revision does not move.
+
+**Missing revision.** If a pinned run's revision is not in the store, the run fails with `RUN_REVISION_MISSING` (a failed stage event with that reason, including when the Host recovers a stalled run at startup). It never falls back to the files.
+
+**Inline pipelines** (a pipeline body sent with the request instead of a catalog file) are not pinned. They already reload from the body stored on the run and record `catalog_revision: null`.
+
+**Older runs.** A run started before this version has no revision. It keeps reloading its pipeline from `pipeline_path`, as before. A pipeline file outside the project folder cannot be named by a catalog path, so a run on one is not pinned and behaves the same way.
+
+**Where it shows.** `sf runs show` prints a `Revision:` line (first 12 hex characters, or `none`), `sf runs show --json` and run detail carry `catalog_revision`, and the console run header shows the short hash with the full hash as a tooltip. Run lists do not change.
+
+### Limits
+
+- Revisions are kept forever. `sf runs gc` and deleting a run do not remove them yet.
+- Only pipelines are pinned. Agents and triggers do not reference revisions yet.
+- Skills, models, MCP servers and credentials are resolved per run, not from the revision (see above).

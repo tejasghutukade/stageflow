@@ -102,6 +102,9 @@ import {
   stampIndexedExpiresAt,
 } from "../artifactRetention.js";
 
+import { SqliteRevisionStore } from "./revisionStore.js";
+import type { RevisionStore } from "../../catalog/revisionStore.js";
+
 type SqliteRunStoreOpenerMode = "assert" | "migrate";
 
 type RunRow = {
@@ -139,6 +142,7 @@ type RunRow = {
   run_manifest: string | null;
   skip_gates: number | null;
   owner_scope: string;
+  catalog_revision: string | null;
 };
 
 type StageRow = {
@@ -407,6 +411,7 @@ function forkGenerationFromRow(row: ForkGenerationRow): ForkGenerationRecord {
 
 export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
+  readonly revisions: RevisionStore;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
   private onRunTerminal?: RunTerminalHook;
@@ -431,12 +436,14 @@ export class SqliteRunStore implements RunStore {
       this.db = new Database(dbPath);
       applyStorePragmas(this.db);
       assertSchemaVersion(this.db);
+      this.revisions = new SqliteRevisionStore(this.db);
       this.migratePromise = Promise.resolve();
       return;
     }
     this.db = new Database(dbPath);
     applyStorePragmas(this.db);
     applyPendingMigrations(this.db);
+    this.revisions = new SqliteRevisionStore(this.db);
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
   }
 
@@ -516,9 +523,9 @@ export class SqliteRunStore implements RunStore {
       const inserted = this.db
       .prepare(
         `INSERT INTO runs
-          (run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, dispatch_key, owner_scope)
+          (run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, dispatch_key, owner_scope, catalog_revision)
          VALUES
-          (@run_id, @pipeline_id, @task_id, @task_yaml, @status, @created_at, @updated_at, @checkout_root, @pipeline_dag_json, @git_sha, @ci_pr_url, @ci_job_url, @pipeline_path, @task_path, @project_root, @repository, @ref, @resolved_sha, @run_branch, @git_author_name, @git_author_email, @pipeline_source, @pipeline_body, @caller_id, @origin, @run_manifest, @skip_gates, @dispatch_key, @owner_scope)
+          (@run_id, @pipeline_id, @task_id, @task_yaml, @status, @created_at, @updated_at, @checkout_root, @pipeline_dag_json, @git_sha, @ci_pr_url, @ci_job_url, @pipeline_path, @task_path, @project_root, @repository, @ref, @resolved_sha, @run_branch, @git_author_name, @git_author_email, @pipeline_source, @pipeline_body, @caller_id, @origin, @run_manifest, @skip_gates, @dispatch_key, @owner_scope, @catalog_revision)
           ON CONFLICT(dispatch_key) DO NOTHING`,
       )
       .run({
@@ -557,6 +564,7 @@ export class SqliteRunStore implements RunStore {
         skip_gates:
           input.skipGates === undefined ? null : input.skipGates ? 1 : 0,
         owner_scope: input.owner.id,
+        catalog_revision: input.catalogRevision ?? null,
       });
       if (!inserted.changes) return;
       if (input.submission) {
@@ -1419,7 +1427,7 @@ export class SqliteRunStore implements RunStore {
       clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
       .prepare(
-        `SELECT run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, cancel_reason, finished_at, slimmed_at, disk_bytes, disk_measured_at, config_origins_json, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, owner_scope
+        `SELECT run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, cancel_reason, finished_at, slimmed_at, disk_bytes, disk_measured_at, config_origins_json, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, owner_scope, catalog_revision
          FROM runs ${where} ORDER BY created_at DESC`,
       )
       .all(...params) as RunRow[];
@@ -2359,6 +2367,7 @@ export class SqliteRunStore implements RunStore {
         : {}),
       ...(row.skip_gates != null ? { skip_gates: row.skip_gates !== 0 } : {}),
       ownerScope: row.owner_scope,
+      ...(row.catalog_revision != null ? { catalog_revision: row.catalog_revision } : {}),
       ...(pipeline_dag ? { pipeline_dag } : {}),
       ...(row.pipeline_body
         ? {
@@ -2373,7 +2382,7 @@ export class SqliteRunStore implements RunStore {
   private getRunRow(runId: string): RunRow {
     const row = this.db
       .prepare(
-        `SELECT run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, cancel_reason, finished_at, slimmed_at, disk_bytes, disk_measured_at, config_origins_json, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, owner_scope
+        `SELECT run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, cancel_reason, finished_at, slimmed_at, disk_bytes, disk_measured_at, config_origins_json, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, owner_scope, catalog_revision
          FROM runs WHERE run_id = ?`,
       )
       .get(runId) as RunRow | undefined;

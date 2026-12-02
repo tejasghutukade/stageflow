@@ -289,7 +289,9 @@ Without `--json`, each run is one line: status, when it started, pipeline, and r
 | `--from` | Read `runId` from a prior `sf run --json` output file |
 | `--json` | Pretty-printed `projectRun` |
 
-Without `--json`, `sf runs show` prints a snapshot of the same timeline as `sf run`: the run id and status, the pipeline, task, binding, start and finish time, duration, and cost, then each stage with its elapsed time and one result line. A failed stage keeps its reason. A stage waiting on a person keeps the question. The last lines are the console URL and, when there is one action to take, `sf runs answer`, `sf runs retry`, or `sf runs feedback-decide`. `--json` is unchanged.
+Without `--json`, `sf runs show` prints a snapshot of the same timeline as `sf run`: the run id and status, the pipeline, the pinned catalog revision, task, binding, start and finish time, duration, and cost, then each stage with its elapsed time and one result line. A failed stage keeps its reason. A stage waiting on a person keeps the question. The last lines are the console URL and, when there is one action to take, `sf runs answer`, `sf runs retry`, or `sf runs feedback-decide`.
+
+The pipeline line is followed by a `Revision:` line: the first 12 hex characters of the run's [catalog revision](catalog-revisions.md#how-runs-use-revisions) hash (without the `sha256:` prefix), or `none` for an inline pipeline, a pipeline outside the project folder, or a run started before revisions. `--json` gains one key, `catalog_revision` (the full `sha256:…` hash, or `null`); no existing key changes.
 
 Works for in-progress and parked runs. `sf export-run` writes the same `projectRun` object (including `pipeline_track`; diamond joins show both inbound edges) and does not take a separate `--json` flag. `--include stages` on `sf run --json` stays a flat `stages[]` list and does not carry that graph.
 

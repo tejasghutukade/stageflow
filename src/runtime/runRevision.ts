@@ -1,0 +1,25 @@
+import type { PipelineRevision, RevisionSources } from "../catalog/revision.js";
+import { ownerScope } from "../owner/ownerScope.js";
+import type { RunMeta, RunStore } from "../runstore/port.js";
+
+export const RUN_REVISION_MISSING = "RUN_REVISION_MISSING";
+
+export class RunRevisionMissingError extends Error {
+  readonly code = RUN_REVISION_MISSING;
+
+  constructor(runId: string, hash: string) {
+    super(`${RUN_REVISION_MISSING}: run ${runId} is pinned to catalog revision ${hash}, which is not in the store`);
+    this.name = "RunRevisionMissingError";
+  }
+}
+
+/** The revision a run is pinned to, or undefined for a run that has none. Never reads the catalog files. */
+export async function readPinnedRevision(
+  store: RunStore,
+  meta: Pick<RunMeta, "run_id" | "catalog_revision" | "ownerScope">,
+): Promise<{ revision: PipelineRevision; sources: RevisionSources } | undefined> {
+  if (meta.catalog_revision === undefined) return undefined;
+  const found = await store.revisions.getPipelineRevision(ownerScope(meta.ownerScope), meta.catalog_revision);
+  if (!found) throw new RunRevisionMissingError(meta.run_id, meta.catalog_revision);
+  return found;
+}

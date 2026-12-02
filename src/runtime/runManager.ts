@@ -19,6 +19,8 @@ import {
 } from "../runstore/diskUsage.js";
 import { newRunId } from "../runstore/paths.js";
 import { loadRunContext } from "./resumeReconstruct.js";
+import { pinPipelineRevision } from "./pinCatalogRevision.js";
+import { RunRevisionMissingError } from "./runRevision.js";
 import {
   assertResumableStage,
   reconstructTimedOutAndContinue,
@@ -3436,6 +3438,15 @@ export class RunManager {
         toolchain: toolchainChecks,
         namedSecrets,
       });
+      const revisionPin =
+        pipelinePath !== undefined
+          ? await pinPipelineRevision({
+              store: this.options.store,
+              owner,
+              projectRoot: resolvedProjectRoot,
+              pipelineFile: pipelinePath,
+            })
+          : undefined;
       const created = await this.options.store.createRun({
         dispatchKey,
         submission,
@@ -3443,7 +3454,8 @@ export class RunManager {
         pipelineId,
         taskYaml,
         taskId: task.id,
-        pipelineDag,
+        pipelineDag: revisionPin?.dag ?? pipelineDag,
+        catalogRevision: revisionPin?.hash ?? null,
         pipelinePath,
         taskPath: taskPath
           ? normalizeCatalogPath(path.resolve(cwd, taskPath))
@@ -4262,7 +4274,36 @@ export class RunManager {
       return true;
     } catch (err) {
       this.removeActiveEntry(runId, false);
+      if (err instanceof RunRevisionMissingError) {
+        await this.failRunForMissingRevision(runId, detail.stages, err.message);
+      }
       throw err;
+    }
+  }
+
+  private async failRunForMissingRevision(
+    runId: string,
+    stages: readonly { stage_id: string; status: string }[],
+    reason: string,
+  ): Promise<void> {
+    const target =
+      stages.find((s) => s.status !== "succeeded" && s.status !== "skipped") ??
+      stages[stages.length - 1];
+    if (target === undefined) return;
+    try {
+      const latest = await this.options.store.getLatestStageExecution(
+        runId,
+        target.stage_id,
+      );
+      await this.options.store.appendStageEvent(
+        runId,
+        target.stage_id,
+        { event: "failed", reason },
+        attemptContext(latest?.attempt ?? 1).eventOptions(),
+      );
+      await this.options.store.updateRunStatus(runId, "failed");
+    } catch {
+      // the original error is rethrown by the caller
     }
   }
 

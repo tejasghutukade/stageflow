@@ -225,6 +225,8 @@ describe("run owner_scope", () => {
       "tenant-x",
       queued.runId,
     );
+    // The run's pinned revision is stored under the owner that started it.
+    db.prepare(`UPDATE catalog_revisions SET owner_scope = ?`).run("tenant-x");
     db.close();
 
     expect((await store.readRunMeta(queued.runId)).ownerScope).toBe("tenant-x");

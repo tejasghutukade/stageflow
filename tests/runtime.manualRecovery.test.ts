@@ -303,7 +303,7 @@ describe("manual completion recovery", () => {
     });
   });
 
-  it("resume keeps snapshot after-checks and reloads emit-checks from new-dialect YAML", async () => {
+  it("resume keeps snapshot after-checks and emit-checks from the pinned revision, ignoring new-dialect edits", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-resume-snapshot-"));
     await writeFile(
       path.join(root, "implement.yaml"),
@@ -433,7 +433,7 @@ describe("manual completion recovery", () => {
       "snap-after",
     ]);
     expect(inputs[0]?.stage.pre_emit_checks).toEqual([
-      { id: "reloaded-emit", type: "artifact_declared", basename: "reloaded-emit.txt" },
+      { id: "snapshot-emit", type: "artifact_declared", basename: "snapshot-emit.txt" },
     ]);
     const afterMeta = await store.readRunMeta(initial.runId);
     expect(afterMeta.pipeline_dag?.nodes[0]?.completion).toEqual(frozen?.nodes[0]?.completion);

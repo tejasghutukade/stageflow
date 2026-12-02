@@ -185,6 +185,8 @@ On success the document adds `stages[]` alongside the usual root keys (`ok`, `ou
 
 If the run store cannot be read after completion (for example, a locked database), the command exits non-zero and prints an error to stderr instead of emitting JSON without `stages[]`.
 
+**Added key.** Every run projection gains `catalog_revision` (`sf runs show --json`, `sf export-run`, `sf export-all`, MCP `get_run`, `wait_run` and the run resource) and so does the HTTP run detail. The value is the `sha256:…` hash of the [catalog revision](catalog-revisions.md#how-runs-use-revisions) the run is pinned to, or `null` for inline pipelines, pipelines outside the project folder, and runs started before revisions. No existing key changes.
+
 Run records store optional **`pipeline_path`** and **`task_path`** catalog locators (for resume and triage). These appear on MCP `get_run` and console run detail — not in CLI `--json` stdout.
 
 ### Handoff envelope extraction {#handoff-envelope-extraction}

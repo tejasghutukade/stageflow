@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.10] - 2026-12-02
+
+### Changed
+- Runs pin a catalog revision: editing pipeline, stage, function or task files during a run no longer changes it. `sf runs show` and run detail show the revision.
+
 ## [0.71.9] - 2026-12-01
 
 ### Changed

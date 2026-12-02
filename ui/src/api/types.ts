@@ -381,6 +381,8 @@ export type StageVerificationHistory = {
 export type RunDetail = Omit<RunSummary, "stages" | "binding"> & {
   binding?: RunBindingDetail;
   task_yaml: string;
+  /** Pinned catalog revision hash; null for inline pipelines and runs from before revisions. */
+  catalog_revision?: string | null;
   stages: StageSnapshot[];
   pipeline_track: PipelineTrackProjection;
   feedback_loops: FeedbackLoopHistory[];
