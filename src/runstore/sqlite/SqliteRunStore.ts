@@ -103,6 +103,8 @@ import {
 } from "../artifactRetention.js";
 
 import { SqliteRevisionStore } from "./revisionStore.js";
+import { SqliteRunEventStore } from "./runEventStore.js";
+import type { RunEventStore } from "../../engine/eventStore.js";
 import type { RevisionStore } from "../../catalog/revisionStore.js";
 
 type SqliteRunStoreOpenerMode = "assert" | "migrate";
@@ -412,6 +414,7 @@ function forkGenerationFromRow(row: ForkGenerationRow): ForkGenerationRecord {
 export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
   readonly revisions: RevisionStore;
+  readonly runEvents: RunEventStore;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
   private onRunTerminal?: RunTerminalHook;
@@ -437,6 +440,7 @@ export class SqliteRunStore implements RunStore {
       applyStorePragmas(this.db);
       assertSchemaVersion(this.db);
       this.revisions = new SqliteRevisionStore(this.db);
+      this.runEvents = new SqliteRunEventStore(this.db);
       this.migratePromise = Promise.resolve();
       return;
     }
@@ -444,6 +448,7 @@ export class SqliteRunStore implements RunStore {
     applyStorePragmas(this.db);
     applyPendingMigrations(this.db);
     this.revisions = new SqliteRevisionStore(this.db);
+    this.runEvents = new SqliteRunEventStore(this.db);
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
   }
 
@@ -868,6 +873,7 @@ export class SqliteRunStore implements RunStore {
         throw new Error(`Run not found: ${runId}`);
       }
       this.db.prepare(`DELETE FROM stage_events WHERE run_id = ?`).run(runId);
+      this.db.prepare(`DELETE FROM run_events WHERE run_id = ?`).run(runId);
       this.db
         .prepare(`DELETE FROM verification_check_results WHERE run_id = ?`)
         .run(runId);
