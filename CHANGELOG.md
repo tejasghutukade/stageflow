@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.9] - 2026-12-01
+
+### Changed
+- Internal: pipelines compile into content-hashed catalog revisions (not used by runs yet).
+
 ## [0.71.8] - 2026-12-01
 
 ### Changed
