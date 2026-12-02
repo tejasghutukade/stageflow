@@ -27,6 +27,11 @@ function field(label: string, value: string): string {
   return `${label.padEnd(10)}${value}`;
 }
 
+export function shortRevision(hash: string | null | undefined): string {
+  if (!hash) return "none";
+  return hash.replace(/^sha256:/, "").slice(0, 12);
+}
+
 function formatMoney(amount: number): string {
   return `$${amount.toFixed(4)}`;
 }
@@ -195,6 +200,7 @@ export function formatRunShow(
     `${detail.run_id}  ${paintTone(`${status.marker} ${status.word}`, status.tone, color)}`,
     "",
     field("pipeline", detail.pipeline_id),
+    `Revision: ${shortRevision(detail.catalog_revision)}`,
   ];
   const pipelinePath = displayPath(detail.pipeline_path, detail.project_root);
   if (pipelinePath) lines.push(field("path", pipelinePath));

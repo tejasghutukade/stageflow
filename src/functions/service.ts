@@ -11,6 +11,7 @@ import {
   functionOnDiskFormatFromFileName,
   functionSourceHash,
   groupFunctionDefinitionFiles,
+  listFunctionDefinitionFileEntries,
   hashText,
   parseFunctionDefinition,
   parseFunctionFile,
@@ -527,6 +528,81 @@ export class FunctionService {
         const pin: FunctionPin = {
           scope,
           scopeId,
+          functionId,
+          revision: revision.revision,
+          sourceHash: revision.sourceHash,
+          contractVersion: revision.contractVersion,
+          pinnedAt: this.iso(),
+        };
+        this.store.upsertPin(projectKey, pin, pin.pinnedAt);
+        pins.push(pin);
+      }
+      return pins;
+    });
+  }
+
+  /**
+   * Pins a run to the function definitions stored in its catalog revision. Reads only
+   * `sources`; the project registry's current revisions are not changed.
+   */
+  async pinRunFromSources(
+    projectRoot: string,
+    runId: string,
+    functionIds: readonly string[],
+    sources: Readonly<Record<string, string>>,
+  ): Promise<FunctionPin[]> {
+    return this.exclusive(projectRoot, async () => {
+      const projectKey = agentProjectKey(projectRoot);
+      const pins: FunctionPin[] = [];
+      for (const functionId of functionIds) {
+        const names = functionDefinitionSuffixes()
+          .map((suffix) => `functions/${functionId}${suffix}`)
+          .filter((name) => Object.hasOwn(sources, name));
+        if (names.length === 0) {
+          throw new FunctionError("function.not_found", `Function "${functionId}" was not found`, {
+            issues: [{ path: functionId, code: "function.missing", message: `Function "${functionId}" was not found` }],
+          });
+        }
+        if (names.length > 1) {
+          throw new FunctionError("function.invalid", `Function "${functionId}" cannot be pinned`, {
+            issues: functionCatalogConflictIssues(
+              functionId,
+              listFunctionDefinitionFileEntries(names.map((name) => name.slice("functions/".length))),
+            ),
+          });
+        }
+        const name = names[0]!;
+        const text = sources[name]!;
+        const parsed = parseFunctionFile(text, name);
+        if (!parsed.ok || parsed.value.id !== functionId) {
+          throw new FunctionError("function.invalid", `Function "${functionId}" cannot be pinned`, {
+            issues: parsed.ok
+              ? [{ path: "id", code: "function.id_mismatch", message: `id must match the file name (${functionId})` }]
+              : parsed.issues,
+          });
+        }
+        let revision = this.store.findRevisionByYaml(projectKey, functionId, text);
+        if (!revision) {
+          const row = this.store.getDefinition(projectKey, functionId);
+          const input = {
+            definition: parsed.value,
+            yaml: text,
+            sourceHash: functionSourceHash(parsed.value.source),
+            contractVersion: FUNCTION_CONTRACT_VERSION,
+            source: "file" as const,
+            summary: "Pinned from a run's catalog revision",
+            now: this.iso(),
+          };
+          const number =
+            row && row.currentRevision > 0
+              ? this.store.appendHistoricRevision(projectKey, input)
+              : this.store.appendRevision(projectKey, { ...input, fileHash: hashText(text) });
+          revision = this.store.getRevision(projectKey, functionId, number);
+        }
+        if (!revision) throw new FunctionError("function.revision_not_found");
+        const pin: FunctionPin = {
+          scope: "run",
+          scopeId: runId,
           functionId,
           revision: revision.revision,
           sourceHash: revision.sourceHash,

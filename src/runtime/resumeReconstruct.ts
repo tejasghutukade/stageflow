@@ -1,13 +1,10 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import type { StagePort, OpaqueAnswer } from "../agent/port.js";
 import { fakeHitlResumePath } from "../agent/fakeAgent.js";
 import { loadTaskFromYaml } from "../config/loadTask.js";
 import { normalizeCatalogPath } from "../runstore/normalizeCatalogPath.js";
-import {
-  reloadPipelineForRun,
-  reloadTaskForRun,
-} from "./reloadRunCatalog.js";
+import { reloadPipelineForRun } from "./reloadRunCatalog.js";
+import { readPinnedRevision } from "./runRevision.js";
 import type { RunStore, RunMeta } from "../runstore/port.js";
 import { definitionIdForInstance } from "../runstore/stageInstanceId.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
@@ -58,20 +55,21 @@ export async function loadRunContext(
   cwd: string,
 ): Promise<LoadedRunContext> {
   const meta = await store.readRunMeta(runId);
-  const reloadMeta: RunMeta = {
-    ...meta,
-    project_root: meta.project_root ?? normalizeCatalogPath(cwd),
-  };
-  const loaded = await reloadPipelineForRun(reloadMeta);
-  let taskYaml: string;
-  let task: TaskFile;
-  if (meta.task_path) {
-    task = await reloadTaskForRun(meta);
-    taskYaml = await readFile(normalizeCatalogPath(meta.task_path), "utf8");
+  const pinned = await readPinnedRevision(store, meta);
+  let loaded: LoadedPipeline;
+  if (pinned) {
+    loaded = pinned.revision.compiled.loaded;
   } else {
-    taskYaml = await store.readTaskYaml(runId);
-    task = loadTaskFromYaml(taskYaml, `run ${runId} task`);
+    // Runs created before the catalog_revision column existed, and runs started on a
+    // pipeline outside the project root, have no stored revision: reload from the files.
+    // Inline-pipeline runs reload from their stored body.
+    loaded = await reloadPipelineForRun({
+      ...meta,
+      project_root: meta.project_root ?? normalizeCatalogPath(cwd),
+    });
   }
+  const taskYaml = await store.readTaskYaml(runId);
+  const task = loadTaskFromYaml(taskYaml, `run ${runId} task`);
   const workspaceDir = store.getWorkspaceDir(runId);
   return { meta, taskYaml, task, loaded, workspaceDir };
 }

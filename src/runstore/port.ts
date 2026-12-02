@@ -37,6 +37,7 @@ import type { SuggestionStatus } from "../evals/triage/constants.js";
 import type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { RevisionStore } from "../catalog/revisionStore.js";
 
 export type { ConfigOriginRecord };
 
@@ -114,6 +115,8 @@ export type RunMeta = {
   pipeline_path?: string;
   task_path?: string;
   project_root?: string;
+  /** Hash of the catalog revision the run is pinned to; absent for inline pipelines and runs from before revisions. */
+  catalog_revision?: string;
   repository?: string;
   ref?: string;
   resolved_sha?: string;
@@ -488,6 +491,8 @@ export type RunDetail = Omit<RunSummary, "stages" | "binding"> & {
   config_origins?: ConfigOriginRecord[];
   caller_id?: string;
   run_manifest?: unknown;
+  /** Pinned catalog revision hash; null for inline pipelines and runs started before revisions. */
+  catalog_revision: string | null;
 };
 
 export type FeedbackLoopHistory = {
@@ -516,6 +521,8 @@ export type CreateRunInput = {
   pipelinePath?: string;
   taskPath?: string;
   projectRoot?: string;
+  /** Hash of the stored catalog revision this run pins; null for inline pipelines. */
+  catalogRevision: string | null;
   repository?: string;
   ref?: string;
   resolvedSha?: string;
@@ -576,6 +583,8 @@ export type ListRunStatsFilter = {
  * run id is all you have (catalog / rehydrate).
  */
 export interface RunStore {
+  /** Pipeline revisions that runs pin. */
+  readonly revisions: RevisionStore;
   /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
   setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */

@@ -274,5 +274,6 @@ export function projectRunDetail(
     ...(meta.run_manifest !== undefined
       ? { run_manifest: meta.run_manifest }
       : {}),
+    catalog_revision: meta.catalog_revision ?? null,
   };
 }

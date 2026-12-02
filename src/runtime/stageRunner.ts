@@ -1,3 +1,4 @@
+import { readPinnedRevision } from "./runRevision.js";
 import type {
   StagePort,
   FeedbackLoopContext,
@@ -339,7 +340,17 @@ export async function runStage(
       return { ok: false, reason };
     }
     try {
-      await pinMissingRunFunctions(db, factoryCwd, runId, functionIds);
+      const pinnedRevision = await readPinnedRevision(
+        store,
+        await store.readRunMeta(runId),
+      );
+      await pinMissingRunFunctions(
+        db,
+        factoryCwd,
+        runId,
+        functionIds,
+        pinnedRevision?.sources,
+      );
       functionScope = createFunctionCheckScope({
         db,
         projectRoot: factoryCwd,

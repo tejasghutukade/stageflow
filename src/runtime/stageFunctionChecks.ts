@@ -106,6 +106,8 @@ export async function pinMissingRunFunctions(
   projectRoot: string,
   runId: string,
   functionIds: readonly string[],
+  /** The run's pinned revision sources. When given, definitions come from here, never from the disk. */
+  sources?: Readonly<Record<string, string>>,
 ): Promise<void> {
   if (functionIds.length === 0) return;
   const service = new FunctionService({ store: new FunctionStore(db) });
@@ -114,7 +116,9 @@ export async function pinMissingRunFunctions(
     const pin = await service.getPin(projectRoot, "run", runId, functionId);
     if (!pin) missing.push(functionId);
   }
-  if (missing.length > 0) await service.pinRun(projectRoot, runId, missing);
+  if (missing.length === 0) return;
+  if (sources !== undefined) await service.pinRunFromSources(projectRoot, runId, missing, sources);
+  else await service.pinRun(projectRoot, runId, missing);
 }
 
 function envelopeSnapshot(envelope: StageEnvelope): JsonValue {

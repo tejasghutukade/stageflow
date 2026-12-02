@@ -33,6 +33,7 @@ import { useHotkeys } from "../keys";
 import { RunDetailViewToggle } from "./RunDetailViewToggle";
 import { runsPipelineDisplayId } from "./runsRowHelpers";
 import { runGoalFromTaskYaml } from "./runTaskGoal";
+import { shortRevision } from "./shortRevision";
 import { runUsageSummary } from "./runUsageSummary";
 
 const KBD =
@@ -400,8 +401,15 @@ export function RunDetailHeader({
   const usage = runUsageSummary(run.stages);
   const elapsed = duration && duration !== "—" ? duration : null;
   const costLabel = cost && cost !== "—" ? cost : null;
-  const meta: Array<{ text: string; tone: "lead" | "rest" }> = [];
+  const meta: Array<{ text: string; tone: "lead" | "rest"; title?: string }> = [];
   if (showPipeline) meta.push({ text: showPipeline, tone: "lead" });
+  if (run.catalog_revision) {
+    meta.push({
+      text: shortRevision(run.catalog_revision),
+      tone: "rest",
+      title: run.catalog_revision,
+    });
+  }
   if (started) meta.push({ text: started, tone: "rest" });
   if (elapsed) meta.push({ text: elapsed, tone: "rest" });
   if (usage) meta.push({ text: `${usage.tokensLabel} tok`, tone: "rest" });
@@ -462,6 +470,7 @@ export function RunDetailHeader({
               const item = (
                 <span
                   key={`${part.text}-${index}`}
+                  title={part.title}
                   className={
                     part.tone === "lead"
                       ? "shrink-0 whitespace-nowrap text-[#ecedee]"

@@ -37,6 +37,7 @@ export type RunProjection = {
   pipeline_path?: string;
   task_path?: string;
   project_root?: string;
+  catalog_revision: string | null;
   status: RunDetail["status"];
   created_at: string;
   updated_at?: string;
@@ -69,6 +70,7 @@ export function projectRun(detail: RunDetail): RunProjection {
     ...(detail.project_root !== undefined
       ? { project_root: detail.project_root }
       : {}),
+    catalog_revision: detail.catalog_revision ?? null,
     status: detail.status,
     created_at: detail.created_at,
     updated_at: detail.updated_at,

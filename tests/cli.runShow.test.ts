@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatRunListLine, formatRunShow, formatWaitingEntry } from "../src/cli/runShow.js";
+import { projectRun } from "../src/projection/projectRun.js";
 import { formatTriggerListLine, formatTriggerShow } from "../src/cli/triggerCommand.js";
 import type { RunDetail, RunSummary, StageLogEvent, StageSnapshot } from "../src/runstore/port.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
@@ -49,9 +50,30 @@ function detail(overrides: Partial<RunDetail> = {}): RunDetail {
     pipeline_track: { nodes: [], edges: [] },
     feedback_loops: [],
     total_cost_usd: 0,
+    catalog_revision: null,
     ...overrides,
   };
 }
+
+describe("formatRunShow revision line", () => {
+  const hash = "sha256:ac07ecd3e467d5453b8965aa7f386119b13eb7ace909606bf783a9766c95a8d0";
+
+  it("prints the first 12 hex characters right after the pipeline line", () => {
+    const lines = formatRunShow(detail({ catalog_revision: hash }), { now: t0 + 70_000 }).split("\n");
+    const pipeline = lines.findIndex((line) => line.startsWith("pipeline"));
+    expect(lines[pipeline + 1]).toBe("Revision: ac07ecd3e467");
+  });
+
+  it("prints none for older and inline runs", () => {
+    const lines = formatRunShow(detail(), { now: t0 + 70_000 }).split("\n");
+    expect(lines.find((line) => line.startsWith("Revision:"))).toBe("Revision: none");
+  });
+
+  it("adds catalog_revision to the projection", () => {
+    expect(projectRun(detail({ catalog_revision: hash })).catalog_revision).toBe(hash);
+    expect(projectRun(detail()).catalog_revision).toBeNull();
+  });
+});
 
 describe("formatRunShow", () => {
   it("shows a succeeded run as a timeline with a console link", () => {

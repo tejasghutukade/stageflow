@@ -3,14 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   reloadPipelineForRun,
-  reloadTaskForRun,
 } from "../src/runtime/reloadRunCatalog.js";
 import type { RunMeta } from "../src/runstore/port.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const owned = path.join(fixtures, "pipeline-owned", "inline-leaf");
 const pipelinePath = path.join(owned, "inline.pipeline.yaml");
-const taskPath = path.join(fixtures, "tasks", "sample.task.yaml");
 
 function meta(extra: Partial<RunMeta> = {}): RunMeta {
   return {
@@ -49,19 +47,5 @@ describe("reloadRunCatalog", () => {
     await expect(
       reloadPipelineForRun(meta({ pipeline_path: pipelinePath })),
     ).rejects.toThrow(/project_root/i);
-  });
-
-  it("loads task from stored path", async () => {
-    const task = await reloadTaskForRun(
-      meta({ task_path: taskPath, project_root: fixtures }),
-    );
-    expect(task.id).toBe("sample");
-  });
-
-  it("throws when stored task path is missing", async () => {
-    const missing = path.join(fixtures, "tasks", "missing.task.yaml");
-    await expect(
-      reloadTaskForRun(meta({ task_path: missing, project_root: fixtures })),
-    ).rejects.toThrow(`Task not found at stored path: ${missing}`);
   });
 });
