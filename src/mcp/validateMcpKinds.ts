@@ -1,5 +1,10 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { CatalogSourceError } from "../config/catalogSource.js";
+import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
+import { PipelinePreflightError } from "../runtime/pipelineRunner.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import type { AgentService } from "../agents/service.js";
 import type { ChannelService } from "../channels/service.js";
@@ -29,6 +34,22 @@ import { validateFlatSchema } from "../toolkit/catalogToolModes.js";
 
 type ValidateInput = z.infer<typeof validateFlatSchema>;
 
+function validateDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof PipelineValidationError ||
+        cause instanceof PipelinePreflightError ||
+        cause instanceof CatalogSourceError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 function optDatasetCases(value: unknown[] | undefined) {
   if (value === undefined) return undefined;
   return value;
@@ -36,7 +57,7 @@ function optDatasetCases(value: unknown[] | undefined) {
 
 async function projectRootForEval(deps: McpToolDeps, project_root?: string): Promise<string> {
   if (project_root) {
-    const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+    const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
     const match = roots.find((r) => r.project_root === project_root);
     if (match) return match.path;
   }
@@ -69,16 +90,18 @@ export async function runValidateKind(deps: McpToolDeps, input: ValidateInput) {
 
 async function runValidateCatalog(deps: McpToolDeps, strict?: boolean) {
   try {
-    const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+    const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
     const results: ValidationResult[] = [];
     for (const root of roots) {
       try {
         results.push(
-          await validateCatalog({
-            cwd: root.path,
-            scope: "full",
-            strict: strict ?? false,
-          }),
+          await validateDep(() =>
+            validateCatalog({
+              cwd: root.path,
+              scope: "full",
+              strict: strict ?? false,
+            }),
+          ),
         );
       } catch {
         /* skip unreadable root */
@@ -104,29 +127,33 @@ async function runValidatePipeline(deps: McpToolDeps, input: ValidateInput) {
   const pipeline = input.pipeline!;
   if (typeof pipeline === "string") {
     try {
-      const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+      const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
       const resolved = resolveCatalogRelativePath({
         inputPath: pipeline.trim(),
         projectRoot: input.project_root,
         roots,
         fieldName: "pipeline",
       });
-      const result = await validateCatalog({
-        cwd: resolved.root.path,
-        scope: "pipeline",
-        projectRoot: resolved.root.path,
-        pipeline: resolved.absolutePath,
-        strict: input.strict ?? false,
-      });
+      const result = await validateDep(() =>
+        validateCatalog({
+          cwd: resolved.root.path,
+          scope: "pipeline",
+          projectRoot: resolved.root.path,
+          pipeline: resolved.absolutePath,
+          strict: input.strict ?? false,
+        }),
+      );
       return textResult(result);
     } catch (err) {
       if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
       throw err;
     }
   }
-  const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+  const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
   const projectRoot = selectCatalogRootForStart(roots, input.project_root).path;
-  const outcome = await loadPipelineFromObjectOutcome(pipeline, { cwd: deps.cwd, projectRoot });
+  const outcome = await validateDep(() =>
+    loadPipelineFromObjectOutcome(pipeline, { cwd: deps.cwd, projectRoot }),
+  );
   if (!outcome.ok) {
     return textResult(
       {
@@ -137,33 +164,37 @@ async function runValidatePipeline(deps: McpToolDeps, input: ValidateInput) {
       true,
     );
   }
-  const result = await validateCatalog({
-    cwd: projectRoot,
-    scope: "pipeline",
-    projectRoot,
-    pipeline: outcome.value.pipelinePath,
-    strict: input.strict ?? false,
-  });
+  const result = await validateDep(() =>
+    validateCatalog({
+      cwd: projectRoot,
+      scope: "pipeline",
+      projectRoot,
+      pipeline: outcome.value.pipelinePath,
+      strict: input.strict ?? false,
+    }),
+  );
   return textResult(result);
 }
 
 async function runValidateTask(deps: McpToolDeps, input: ValidateInput) {
   const task = input.task!.trim();
   try {
-    const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+    const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
     const resolved = resolveCatalogRelativePath({
       inputPath: task,
       projectRoot: input.project_root,
       roots,
       fieldName: "task",
     });
-    const result = await validateCatalog({
-      cwd: resolved.root.path,
-      scope: "task",
-      projectRoot: resolved.root.path,
-      task: resolved.absolutePath,
-      strict: input.strict ?? false,
-    });
+    const result = await validateDep(() =>
+      validateCatalog({
+        cwd: resolved.root.path,
+        scope: "task",
+        projectRoot: resolved.root.path,
+        task: resolved.absolutePath,
+        strict: input.strict ?? false,
+      }),
+    );
     return textResult(result);
   } catch (err) {
     if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
@@ -186,7 +217,9 @@ async function runValidateDraft(deps: McpToolDeps, input: ValidateInput) {
     return textResult({ error: parsed.error, status: parsed.status }, true);
   }
   const root = input.project_root ?? deps.projectRoot ?? deps.cwd;
-  const result = await validateDraftPackage(parsed, { cwd: root, projectRoot: root, strict: true });
+  const result = await validateDep(() =>
+    validateDraftPackage(parsed, { cwd: root, projectRoot: root, strict: true }),
+  );
   return textResult(result);
 }
 
@@ -194,7 +227,7 @@ async function runValidateAgent(deps: McpToolDeps, input: ValidateInput) {
   const service = deps.agentService as AgentService | undefined;
   if (!service) return textResult({ error: "agentService unavailable", status: 503 }, true);
   const root = defaultAgentProjectRoot(deps.cwd);
-  return textResult(await service.validate(root, input.definition!));
+  return textResult(await validateDep(() => service.validate(root, input.definition!)));
 }
 
 async function runValidateEval(deps: McpToolDeps, input: ValidateInput) {
@@ -202,7 +235,10 @@ async function runValidateEval(deps: McpToolDeps, input: ValidateInput) {
     const { eval_id, yaml, path: evalPath, dataset_cases, project_root } = input;
     const rootOptions = { store: deps.store, bootCwd: deps.cwd };
     const datasetCases = optDatasetCases(dataset_cases as unknown[] | undefined);
-    const located = eval_id !== undefined ? await locateEval(rootOptions, project_root, eval_id) : undefined;
+    const located =
+      eval_id !== undefined
+        ? await validateDep(() => locateEval(rootOptions, project_root, eval_id))
+        : undefined;
     const projectRoot = located?.projectRoot ?? (await projectRootForEval(deps, project_root));
     let evalAbs: string;
     if (evalPath !== undefined) {
@@ -211,8 +247,8 @@ async function runValidateEval(deps: McpToolDeps, input: ValidateInput) {
     } else if (located !== undefined) {
       evalAbs = located.ref.absPath;
     } else {
-      const manifest = await manifestForWrite(projectRoot);
-      const dir = await resolveWriteDir(projectRoot, manifest, "evals");
+      const manifest = await validateDep(() => manifestForWrite(projectRoot));
+      const dir = await validateDep(() => resolveWriteDir(projectRoot, manifest, "evals"));
       const rawId = /^id:\s*["']?([A-Za-z0-9][A-Za-z0-9._-]{0,63})["']?\s*$/m.exec(yaml as string)?.[1];
       evalAbs = path.join(dir.absDir, `${rawId ?? "new"}.eval.yaml`);
       assertInsideProject(projectRoot, evalAbs, "eval path");
@@ -222,14 +258,16 @@ async function runValidateEval(deps: McpToolDeps, input: ValidateInput) {
         ? yaml.endsWith("\n")
           ? yaml
           : `${yaml}\n`
-        : await readFile(located!.ref.absPath, "utf8");
-    const { findings } = await validateEvalText({
-      projectRoot,
-      evalAbs,
-      derived,
-      ...(datasetCases !== undefined ? { datasetCases } : {}),
-      ...(deps.agentService ? { agents: deps.agentService } : {}),
-    });
+        : await validateDep(() => readFile(located!.ref.absPath, "utf8"));
+    const { findings } = await validateDep(() =>
+      validateEvalText({
+        projectRoot,
+        evalAbs,
+        derived,
+        ...(datasetCases !== undefined ? { datasetCases } : {}),
+        ...(deps.agentService ? { agents: deps.agentService } : {}),
+      }),
+    );
     return textResult({ findings });
   } catch (err) {
     if (err instanceof EvalApiError) {
@@ -249,12 +287,17 @@ async function runValidateConnectionRecipient(deps: McpToolDeps, input: Validate
     ...(cc !== undefined ? { cc } : {}),
     ...(template !== undefined ? { template } : {}),
   };
-  return textResult(await channels.validateTarget(id!, Object.fromEntries(Object.entries(target).filter((e) => e[1] !== undefined))));
+  return textResult(
+    channels.validateTarget(
+      id!,
+      Object.fromEntries(Object.entries(target).filter((e) => e[1] !== undefined)),
+    ),
+  );
 }
 
 async function runValidatePreflight(deps: McpToolDeps, input: ValidateInput) {
   const { pipeline, project_root, strict } = input;
-  const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+  const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
   let loaded;
   let projectRoot: string;
   try {
@@ -268,10 +311,12 @@ async function runValidatePreflight(deps: McpToolDeps, input: ValidateInput) {
         fieldName: "pipeline",
       });
       projectRoot = resolved.root.project_root;
-      const outcome = await loadPipelineOutcome(resolved.absolutePath, {
-        cwd: deps.cwd,
-        projectRoot,
-      });
+      const outcome = await validateDep(() =>
+        loadPipelineOutcome(resolved.absolutePath, {
+          cwd: deps.cwd,
+          projectRoot,
+        }),
+      );
       if (!outcome.ok) {
         return textResult(
           {
@@ -285,10 +330,12 @@ async function runValidatePreflight(deps: McpToolDeps, input: ValidateInput) {
       }
       loaded = outcome.value;
     } else {
-      const outcome = await loadPipelineFromObjectOutcome(pipeline!, {
-        cwd: deps.cwd,
-        projectRoot: wireRoot.path,
-      });
+      const outcome = await validateDep(() =>
+        loadPipelineFromObjectOutcome(pipeline!, {
+          cwd: deps.cwd,
+          projectRoot: wireRoot.path,
+        }),
+      );
       if (!outcome.ok) {
         return textResult(
           {
@@ -307,10 +354,12 @@ async function runValidatePreflight(deps: McpToolDeps, input: ValidateInput) {
     if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
     throw err;
   }
-  const result = await runPipelinePreflight(loaded, {
-    projectRoot,
-    strict: strict === true,
-  });
+  const result = await validateDep(() =>
+    runPipelinePreflight(loaded, {
+      projectRoot,
+      strict: strict === true,
+    }),
+  );
   const code = preflightFailureCode(result, { strict: strict === true });
   return textResult({
     ok: result.ok,
@@ -324,16 +373,18 @@ export async function runReadPipelineDag(deps: McpToolDeps, pipeline: string, pr
     return textResult({ error: "path is required", status: 400 }, true);
   }
   try {
-    const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+    const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
     const resolved = resolveCatalogRelativePath({
       inputPath: pipeline.trim(),
       projectRoot: project_root,
       roots,
       fieldName: "path",
     });
-    const loaded = await loadPipeline(resolved.absolutePath, {
-      projectRoot: resolved.root.path,
-    });
+    const loaded = await validateDep(() =>
+      loadPipeline(resolved.absolutePath, {
+        projectRoot: resolved.root.path,
+      }),
+    );
     return textResult(describePipeline(loaded));
   } catch (err) {
     if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);

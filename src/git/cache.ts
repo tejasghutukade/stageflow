@@ -17,6 +17,7 @@ import {
   pruneNonStageflowLocalHeads,
   remoteUpdate,
 } from "./operations.js";
+import { gitAwait } from "./gitEffect.js";
 
 const FETCH_TIMEOUT_MS = 300_000;
 const LOCK_POLL_MS = 50;
@@ -161,7 +162,15 @@ export type EnsureBareCacheOptions = {
   signal?: AbortSignal;
 };
 
-export async function ensureBareCache(
+export function ensureBareCache(
+  repository: string,
+  ref: string,
+  options?: EnsureBareCacheOptions,
+): Promise<EnsureBareCacheResult> {
+  return gitAwait(() => ensureBareCacheWork(repository, ref, options));
+}
+
+async function ensureBareCacheWork(
   repository: string,
   ref: string,
   options?: EnsureBareCacheOptions,

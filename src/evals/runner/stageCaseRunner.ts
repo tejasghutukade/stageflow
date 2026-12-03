@@ -1,4 +1,5 @@
 import path from "node:path";
+import { Effect } from "effect";
 import { isStageTimeoutReason } from "../../agent/stageTimeout.js";
 import { loadPipelineOutcome } from "../../config/loadPipeline.js";
 import { readYamlObject } from "../../config/readYamlObject.js";
@@ -13,6 +14,7 @@ import type { InlinePipelineDefinition } from "../../types/pipeline.js";
 import type { StageUsage } from "../../types/usage.js";
 import { caseToTask } from "../caseTask.js";
 import type { CaseOutput, EvalPlan, RunCaseFailureCode, RunCaseRequest, RunCaseResult } from "../types.js";
+import { runEffect } from "../../effect/runEffect.js";
 
 export const EVAL_STAGE_TIMEOUT_GRACE_MS = 60_000;
 export const EVAL_STAGE_DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -51,6 +53,16 @@ type StageBody = { body: Record<string, unknown>; stageId: string };
 
 class EngineError extends Error {}
 
+function runnerAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) {
@@ -75,18 +87,21 @@ async function readStageBody(plan: EvalPlan): Promise<StageBody> {
   let stageId: string | undefined;
 
   if (target.file !== undefined) {
-    body = await readYamlObject(abs(target.file));
+    const stageFile = target.file;
+    body = await runnerAwait(() => readYamlObject(abs(stageFile)));
     stageId = typeof body.id === "string" ? body.id : undefined;
   } else if (target.pipelinePath !== undefined && target.stageId !== undefined) {
     stageId = target.stageId;
     const pipelineAbs = abs(target.pipelinePath);
-    const loaded = await loadPipelineOutcome(pipelineAbs, { cwd: projectRoot, projectRoot, requireIo: false });
+    const loaded = await runnerAwait(() =>
+      loadPipelineOutcome(pipelineAbs, { cwd: projectRoot, projectRoot, requireIo: false }),
+    );
     if (!loaded.ok) throw new EngineError(`Target pipeline ${target.pipelinePath} does not load`);
     const source = loaded.value.stageSources?.[stageId];
     if (source?.kind === "file") {
-      body = await readYamlObject(source.path);
+      body = await runnerAwait(() => readYamlObject(source.path));
     } else {
-      const raw = await readYamlObject(pipelineAbs);
+      const raw = await runnerAwait(() => readYamlObject(pipelineAbs));
       const entries = Array.isArray(raw.stages) ? (raw.stages as unknown[]) : [];
       const entry = entries.find(
         (e): e is Record<string, unknown> =>
@@ -142,11 +157,13 @@ async function omitUnconfirmedHostLogin(
   if (plan.hostLoginConfirmed === true) return body;
   const names = mcpNames(body.mcp);
   if (names.length === 0) return body;
-  const hostLogin = await classifyParentHostLogin({
-    stage: { mcp: names, secrets: secretDecls(body.secrets) },
-    factoryCwd: plan.projectRoot,
-    rootDir: plan.projectRoot,
-  });
+  const hostLogin = await runnerAwait(() =>
+    classifyParentHostLogin({
+      stage: { mcp: names, secrets: secretDecls(body.secrets) },
+      factoryCwd: plan.projectRoot,
+      rootDir: plan.projectRoot,
+    }),
+  );
   if (hostLogin.length === 0) return body;
   const skip = new Set(hostLogin.map((server) => server.name));
   const next: Record<string, unknown> = { ...body, mcp: omitNamed(body.mcp, skip) };
@@ -198,7 +215,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
 
   async function cancelStageRun(state: EvalRunState, runId: string, reason: StopReason): Promise<void> {
     if (!state.stops.has(runId)) state.stops.set(runId, reason);
-    await manager.cancelRun(runId, `eval_${reason}`).catch(() => undefined);
+    await runnerAwait(() => manager.cancelRun(runId, `eval_${reason}`)).catch(() => undefined);
   }
 
   async function startWithRetry(
@@ -207,7 +224,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
   ): Promise<Awaited<ReturnType<RunManager["startRun"]>>> {
     let delay = backoff.initial;
     for (;;) {
-      const started = await manager.startRun(input);
+      const started = await runnerAwait(() => manager.startRun(input));
       if (started.ok || started.code !== "busy_capacity" || state.cancelled) return started;
       await sleep(delay, state.abort.signal);
       if (state.cancelled) return started;
@@ -236,7 +253,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
         await sleep(pollMs, wakeUp.signal);
         if (stop) break;
         try {
-          const detail = await store.readRun(runId);
+          const detail = await runnerAwait(() => store.readRun(runId));
           if (detail.status === "running" && isWaitingProjection(projectRun(detail))) return "waiting";
         } catch {
           /* run row not readable yet; retry on next tick */
@@ -249,7 +266,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
       const wake = await Promise.race([settled, timedOut, waiting]);
       if (wake === "waiting") await cancelStageRun(state, runId, "needs_input");
       else if (wake === "timeout") await cancelStageRun(state, runId, "timeout");
-      await settled;
+      await runnerAwait(() => settled);
     } finally {
       stop = true;
       wakeUp.abort();
@@ -263,12 +280,12 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
     stageId: string,
     fallbackLatencyMs: number,
   ): Promise<RunCaseResult> {
-    const detail = await store.readRun(runId);
+    const detail = await runnerAwait(() => store.readRun(runId));
     const stage: StageSnapshot | undefined = detail.stages.find((s) => s.stage_id === stageId) ?? detail.stages[0];
     const costUsd = stage?.cost_usd ?? stage?.usage?.costUsd ?? detail.total_cost_usd ?? 0;
     let latencyMs = fallbackLatencyMs;
     try {
-      const executions = await store.listStageExecutions(runId, stage?.stage_id ?? stageId);
+      const executions = await runnerAwait(() => store.listStageExecutions(runId, stage?.stage_id ?? stageId));
       const latest = executions[executions.length - 1];
       if (latest?.started_at !== undefined && latest.finished_at !== undefined) {
         latencyMs = Math.max(0, Date.parse(latest.finished_at) - Date.parse(latest.started_at));
@@ -380,7 +397,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
       await Promise.all(
         [...state.active.entries()].map(async ([runId, entry]) => {
           await cancelStageRun(state, runId, "cancelled");
-          await Promise.resolve(entry.done).catch(() => undefined);
+          await runnerAwait(() => Promise.resolve(entry.done)).catch(() => undefined);
         }),
       );
     },

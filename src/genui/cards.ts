@@ -1,4 +1,5 @@
 import type { UiPartCard } from "../artifacts/uiPartCard.js";
+import { runGenUiPort } from "./portAwait.js";
 
 export type FoundCard = { id: string; card: UiPartCard };
 
@@ -29,5 +30,5 @@ export function pickCard(cards: readonly FoundCard[], ref?: string): FoundCard |
 }
 
 export async function findCard(source: CardSource, ref?: string): Promise<FoundCard | null> {
-  return pickCard(await source.list(), ref);
+  return pickCard(await runGenUiPort(() => Promise.resolve(source.list())), ref);
 }

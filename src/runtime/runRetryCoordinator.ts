@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort } from "../agent/port.js";
 import type {
   RunPipelineDagSnapshot,
@@ -391,12 +394,22 @@ export class RunRetryCoordinator {
         insertedForResume = tracked.insertedForResume === true;
 
         if (resumesRunOnStageRetry(priorRunStatus)) {
-          await store.updateRunStatus(runId, "running");
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "running");
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
           bumpedRunning = true;
         }
       }
 
-      const existingAttempts = await store.countStageAttempts(runId, stageId);
+      const existingAttempts = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.countStageAttempts(runId, stageId);
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       if (existingAttempts === 0) {
         const snap = detail.stages.find((s) => s.stage_id === stageId);
         if (

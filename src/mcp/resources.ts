@@ -1,8 +1,10 @@
+import { Effect } from "effect";
 import {
   McpServer,
   ResourceNotFoundError,
   ResourceTemplate,
 } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import { projectRun } from "../projection/projectRun.js";
 import type { McpToolDeps } from "./deps.js";
 
@@ -10,6 +12,15 @@ export const RUN_RESOURCE_URI_TEMPLATE = "stageflow://runs/{runId}";
 
 export function runResourceUri(runId: string): string {
   return `stageflow://runs/${runId}`;
+}
+
+function storeDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
 }
 
 export function registerRunResources(
@@ -22,7 +33,7 @@ export function registerRunResources(
     "run",
     new ResourceTemplate(RUN_RESOURCE_URI_TEMPLATE, {
       list: async () => {
-        const runs = await store.listRuns();
+        const runs = await storeDep(() => store.listRuns());
         return {
           resources: runs.map((run) => ({
             uri: runResourceUri(run.run_id),
@@ -43,7 +54,7 @@ export function registerRunResources(
         throw new ResourceNotFoundError(uri.href);
       }
       try {
-        const detail = await store.readRun(runId);
+        const detail = await storeDep(() => store.readRun(runId));
         const projected = projectRun(detail);
         return {
           contents: [

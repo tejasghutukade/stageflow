@@ -6,6 +6,19 @@ import { loadPublicationRegistry } from "../a2a/registry.js";
 import { a2aConfigPathFor, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureGlobalService, hostBaseUrl, type EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
 import { httpRequestJson } from "./hostClient.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function a2aCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const A2A_USAGE = `sf a2a status [--json]
 sf a2a enable [--public-url <url>] [--json]
@@ -82,7 +95,7 @@ async function addCaller(
 ): Promise<{ tokenEnv: string; token: string; created: boolean }> {
   let raw: string | undefined;
   try {
-    raw = await readFile(configPath, "utf8");
+    raw = await a2aCall(() => readFile(configPath, "utf8"));
   } catch {
     raw = undefined;
   }
@@ -102,8 +115,8 @@ async function addCaller(
   }
   const tokenEnv = tokenEnvOverride ?? deriveTokenEnvName(callerId);
   callers.push({ id: callerId, token_env: tokenEnv });
-  await mkdir(path.dirname(configPath), { recursive: true });
-  await writeFile(configPath, stringify(config));
+  await a2aCall(() => mkdir(path.dirname(configPath), { recursive: true }));
+  await a2aCall(() => writeFile(configPath, stringify(config)));
   const token = randomBytes(24).toString("hex");
   return { tokenEnv, token, created: raw === undefined };
 }
@@ -116,7 +129,7 @@ function apiError(result: ApiResult): string {
 }
 
 async function readBodyFile(file: string, cwd: string): Promise<unknown> {
-  const parsed: unknown = parse(await readFile(path.resolve(cwd, file), "utf8"));
+  const parsed: unknown = parse(await a2aCall(() => readFile(path.resolve(cwd, file), "utf8")));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(file + " does not contain an object");
   return parsed;
 }
@@ -185,10 +198,10 @@ async function runManageCommand(
       request = { method: "GET", path: "/api/a2a/publications" };
       render = (body) => body.publications.forEach((p: { id: string; allowed_callers: string[] }) => log(p.id + "\t" + p.allowed_callers.join(",")));
     } else if (action === "create" && rest.length === 1) {
-      request = { method: "POST", path: "/api/a2a/publications", body: await readBodyFile(rest[0], options.cwd) };
+      request = { method: "POST", path: "/api/a2a/publications", body: await a2aCall(() => readBodyFile(rest[0], options.cwd))};
       render = (body) => log('Published "' + body.id + '"');
     } else if (action === "edit" && rest.length === 2) {
-      request = { method: "PATCH", path: idPath("/api/a2a/publications/", rest[0])!, body: await readBodyFile(rest[1], options.cwd) };
+      request = { method: "PATCH", path: idPath("/api/a2a/publications/", rest[0])!, body: await a2aCall(() => readBodyFile(rest[1], options.cwd))};
       render = (body) => log('Updated "' + body.id + '"');
     } else if (action === "remove" && rest.length === 1) {
       request = { method: "DELETE", path: idPath("/api/a2a/publications/", rest[0])! };
@@ -197,12 +210,12 @@ async function runManageCommand(
   }
   if (!request) return bad();
 
-  const ensured = await (options.ensureService ?? (() => ensureGlobalService()))();
+  const ensured = await a2aCall(() => (options.ensureService ?? (() => ensureGlobalService()))());
   if (!ensured.ok) {
     error(ensured.message);
     return 1;
   }
-  const result = await httpRequestJson(options.hostBaseUrl ?? hostBaseUrl(), request.method, request.path, request.body);
+  const result = await a2aCall(() => httpRequestJson(options.hostBaseUrl ?? hostBaseUrl(), request.method, request.path, request.body));
   if (result.status < 200 || result.status >= 300) {
     error(apiError(result));
     return 1;
@@ -237,7 +250,7 @@ export async function runA2aCommand(
   const sub = args[0];
   if (MANAGE_COMMANDS.has(sub)) {
     try {
-      return await runManageCommand(sub, args.slice(1), parseFlags(args.slice(1)), { ...options, log, error });
+      return await a2aCall(() => runManageCommand(sub, args.slice(1), parseFlags(args.slice(1)), { ...options, log, error }));
     } catch (err) {
       error(err instanceof Error ? err.message : String(err));
       return 1;
@@ -261,7 +274,7 @@ export async function runA2aCommand(
     const configPath = config ? path.resolve(options.cwd, config)
       : (resolveA2aConfigPath(projectRoot, env) ?? a2aConfigPathFor(projectRoot));
     try {
-      const result = await addCaller(configPath, positionals[0], tokenEnv);
+      const result = await a2aCall(() => addCaller(configPath, positionals[0], tokenEnv));
       log(JSON.stringify({ ok: true, configPath, callerId: positionals[0], tokenEnv: result.tokenEnv, created: result.created }));
       log('Generated a token for caller "' + positionals[0] + '". Export it before starting the host (or store it in your secrets manager):');
       log("  export " + result.tokenEnv + "=" + result.token);
@@ -286,7 +299,7 @@ export async function runA2aCommand(
     return 1;
   }
   try {
-    const registry = await loadPublicationRegistry(configPath, env);
+    const registry = await a2aCall(() => loadPublicationRegistry(configPath, env));
     log(JSON.stringify({ ok: true, configPath: registry.configPath, publicUrl: registry.publicUrl, mode: "discovery", publications: registry.summaries() }));
     if (sub === "list") {
       log("Configuration validated locally. Run `sf a2a reload` to make a running host load changes.");

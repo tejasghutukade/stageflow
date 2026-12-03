@@ -36,12 +36,25 @@ import { isInProgressUpdateJournal } from "../update/journalTerminal.js";
 import { probeInstallEnvironmentFromProcess } from "../update/liveInstallProbe.js";
 import type { InstallDescriptor } from "../update/types.js";
 import { updateCheckExitCode, UpdateService } from "../update/updateService.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 
 export const UPDATE_EXIT_NOT_AUTO = 12;
 export const UPDATE_EXIT_ROLLED_BACK = 13;
 export const UPDATE_EXIT_FAILED_MANUAL = 14;
 export const UPDATE_EXIT_CANCELLED = 15;
 export const UPDATE_EXIT_FAILED = 16;
+
+
+function updateCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const UPDATE_USAGE = `Usage:
   sf update --check [--json]
@@ -188,8 +201,9 @@ async function confirmed(
   if (parsed.yes) return "yes";
   const tty = options.stdinIsTTY ?? process.stdin.isTTY === true;
   if (!tty) return "notty";
-  if (options.confirm) return (await options.confirm(question)) ? "yes" : "no";
-  return (await promptYes(question)) ? "yes" : "no";
+  const confirm = options.confirm;
+  if (confirm) return (await updateCall(() => confirm(question))) ? "yes" : "no";
+  return (await updateCall(() => promptYes(question))) ? "yes" : "no";
 }
 
 function applyExitCode(outcome: string): number {
@@ -269,14 +283,14 @@ async function fetchStatusFromHost(
   if (token === undefined) {
     throw new Error("Host is running but no control token is available for sf update");
   }
-  const res = await fetchImpl(`${baseUrl}/api/update/check`, {
+  const res = await updateCall(() => fetchImpl(`${baseUrl}/api/update/check`, {
     method: "POST",
     headers: {
       ...clientAuthorizationHeaders("POST"),
       "Content-Type": "application/json",
     },
-  });
-  const body = (await res.json()) as UpdateStatus & { status?: UpdateStatus; code?: string };
+  }));
+  const body = (await updateCall(() => res.json())) as UpdateStatus & { status?: UpdateStatus; code?: string };
   if (res.status === 429 && body.status) return body.status;
   if (!res.ok) {
     throw new Error(`Host update check failed (${res.status})`);
@@ -295,17 +309,17 @@ async function hostRequest(
   if (token === undefined) {
     throw new Error("Host is running but no control token is available for sf update");
   }
-  const res = await fetchImpl(`${baseUrl}${pathname}`, {
+  const res = await updateCall(() => fetchImpl(`${baseUrl}${pathname}`, {
     method,
     headers: {
       ...clientAuthorizationHeaders(method),
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
+  }));
   let parsed: unknown = null;
   try {
-    parsed = await res.json();
+    parsed = await updateCall(() => res.json());
   } catch {
     parsed = null;
   }
@@ -368,16 +382,16 @@ async function followHostApply(
     else out.log(line);
   };
   while (Date.now() < deadline) {
-    let status = await readUpdateStatus(baseUrl, fetchImpl);
+    let status = await updateCall(() => readUpdateStatus(baseUrl, fetchImpl));
     if (status === "down") {
       if (!announcedRestart) {
         say("Host is restarting; waiting for /livez");
         announcedRestart = true;
       }
-      const live = await readLivez(baseUrl, fetchImpl);
+      const live = await updateCall(() => readLivez(baseUrl, fetchImpl));
       if (live) {
         say(`Host answered /livez${live.version ? ` (${live.version})` : ""}`);
-        status = await readUpdateStatus(baseUrl, fetchImpl);
+        status = await updateCall(() => readUpdateStatus(baseUrl, fetchImpl));
       }
     }
     if (status !== "down") {
@@ -391,7 +405,7 @@ async function followHostApply(
         return last;
       }
     }
-    await sleep(pollMs);
+    await updateCall(() => sleep(pollMs));
   }
   throw new Error(
     `Timed out waiting for the update to finish (target ${targetVersion})`,
@@ -403,7 +417,7 @@ async function readUpdateStatus(
   fetchImpl: typeof fetch,
 ): Promise<UpdateStatus | "down"> {
   try {
-    const res = await hostRequest(baseUrl, fetchImpl, "GET", "/api/update");
+    const res = await updateCall(() => hostRequest(baseUrl, fetchImpl, "GET", "/api/update"));
     if (res.status === 401 || res.status === 403) {
       throw new Error(`Host update status failed (${res.status})`);
     }
@@ -423,9 +437,9 @@ async function readLivez(
   fetchImpl: typeof fetch,
 ): Promise<{ version?: string } | null> {
   try {
-    const res = await fetchImpl(`${baseUrl}/livez`);
+    const res = await updateCall(() => fetchImpl(`${baseUrl}/livez`));
     if (!res.ok) return null;
-    const body = (await res.json()) as { version?: unknown; service?: unknown };
+    const body = (await updateCall(() => res.json())) as { version?: unknown; service?: unknown };
     if (body?.service !== "stageflow") return null;
     return { ...(typeof body.version === "string" ? { version: body.version } : {}) };
   } catch {
@@ -471,7 +485,7 @@ async function runCopiedUpdater(
     if (out.json) out.error(line);
     else out.log(line);
   });
-  await runUpdaterScript(directory, { onOutput: lines.push });
+  await updateCall(() => runUpdaterScript(directory, { onOutput: lines.push }));
   lines.flush();
   return readUpdateJournal(home, journal.updateId);
 }
@@ -511,13 +525,11 @@ async function runCheck(
   options: UpdateCommandOptions,
 ): Promise<number> {
   const base = options.hostBaseUrl ?? hostBaseUrl();
-  const probe = await probeHost(options, base);
+  const probe = await updateCall(() => probeHost(options, base));
   const fetchImpl = options.fetch ?? fetch;
   const status = hostIsThisDirectory(probe)
-    ? await fetchStatusFromHost(base, fetchImpl)
-    : (
-        await directService(options).checkNow()
-      ).status;
+    ? await updateCall(() => fetchStatusFromHost(base, fetchImpl))
+    : (await updateCall(() => directService(options).checkNow())).status;
 
   if (parsed.json) out.log(JSON.stringify(status));
   else for (const line of formatStatusLines(status)) out.log(line);
@@ -539,7 +551,7 @@ function directService(options: UpdateCommandOptions): UpdateService {
 async function loadDirectStatus(options: UpdateCommandOptions): Promise<UpdateStatus> {
   const service = directService(options);
   try {
-    return (await service.checkNow()).status;
+    return (await updateCall(() => service.checkNow())).status;
   } finally {
     service.dispose();
   }
@@ -551,7 +563,7 @@ async function runApply(
   options: UpdateCommandOptions,
 ): Promise<number> {
   const base = options.hostBaseUrl ?? hostBaseUrl();
-  const probe = await probeHost(options, base);
+  const probe = await updateCall(() => probeHost(options, base));
   const fetchImpl = options.fetch ?? fetch;
   if (hostIsThisDirectory(probe)) {
     return applyThroughHost(parsed, out, options, base, fetchImpl);
@@ -568,21 +580,21 @@ async function applyThroughHost(
 ): Promise<number> {
   let status: UpdateStatus;
   try {
-    status = await fetchStatusFromHost(base, fetchImpl);
+    status = await updateCall(() => fetchStatusFromHost(base, fetchImpl));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return report(out, 1, { ok: false, code: "update_check_failed", message }, [message]);
   }
-  const early = await gateOnStatus(status, out);
+  const early = await updateCall(() => gateOnStatus(status, out));
   if (early !== null) return early;
 
   const version = status.latest as string;
-  const preflight = await hostRequest(
+  const preflight = await updateCall(() => hostRequest(
     base,
     fetchImpl,
     "GET",
     `/api/update/preflight?version=${encodeURIComponent(version)}`,
-  );
+  ));
   if (preflight.status !== 200 || !isPreflight(preflight.body)) {
     const code = codeOf(preflight.body) ?? "update_preflight_failed";
     return report(out, 1, { ok: false, code, status: preflight.status }, [
@@ -606,19 +618,19 @@ async function applyThroughHost(
     );
   }
 
-  const decision = await confirmed(
+  const decision = await updateCall(() => confirmed(
     `Update Stageflow from ${status.current} to ${version}? The Host will restart.`,
     parsed,
     options,
-  );
+  ));
   if (decision !== "yes") {
     return refuseConfirmation(out, decision, "update");
   }
 
-  const applied = await hostRequest(base, fetchImpl, "POST", "/api/update/apply", {
+  const applied = await updateCall(() => hostRequest(base, fetchImpl, "POST", "/api/update/apply", {
     version,
     confirm: version,
-  });
+  }));
   if (applied.status !== 202) {
     const code = codeOf(applied.body) ?? "update_install_failed";
     const blockers = blockersOf(applied.body);
@@ -632,7 +644,7 @@ async function applyThroughHost(
 
   let outcome: UpdateLastOutcome;
   try {
-    outcome = await followHostApply(base, fetchImpl, out, options, version);
+    outcome = await updateCall(() => followHostApply(base, fetchImpl, out, options, version));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return report(out, UPDATE_EXIT_FAILED, { ok: false, code: "update_health_timeout", message }, [message]);
@@ -664,8 +676,8 @@ async function applyDirect(
   out: Report,
   options: UpdateCommandOptions,
 ): Promise<number> {
-  const status = await loadDirectStatus(options);
-  const early = await gateOnStatus(status, out);
+  const status = await updateCall(() => loadDirectStatus(options));
+  const early = await updateCall(() => gateOnStatus(status, out));
   if (early !== null) return early;
   if (status.nodeOk === false) {
     return report(out, 1, { ok: false, code: "node_engine_unsupported", enginesNode: status.enginesNode }, [
@@ -679,11 +691,11 @@ async function applyDirect(
   );
   if (othersBlocked !== null) return othersBlocked;
   const version = status.latest as string;
-  const decision = await confirmed(
+  const decision = await updateCall(() => confirmed(
     `Update Stageflow from ${status.current} to ${version}? The Host is not running, so this backs up, installs and verifies without starting it.`,
     parsed,
     options,
-  );
+  ));
   if (decision !== "yes") return refuseConfirmation(out, decision, "update");
 
   const home = globalStageflowHome();
@@ -727,16 +739,17 @@ async function applyDirect(
 
   let store: ReturnType<typeof createRunStore> | undefined;
   try {
-    store = createRunStore({ rootDir: home });
-    const backup = await createBackup({
-      store,
+    const openedStore = createRunStore({ rootDir: home });
+    store = openedStore;
+    const backup = await updateCall(() => createBackup({
+      store: openedStore,
       homeDir: home,
       outPath: path.join(updateDir(home, updateId), "backup.tar.gz"),
       noCredentials: true,
       noArtifacts: true,
       includeMigratedDatabases: true,
       ...(options.now ? { now: options.now } : {}),
-    });
+    }));
     journal.backupPath = backup.path;
     journal.step = "handing_off";
     journal.updatedAt = (options.now?.() ?? new Date()).toISOString();
@@ -753,12 +766,15 @@ async function applyDirect(
     releaseUpdateLock(home, updateId);
     return report(out, UPDATE_EXIT_FAILED, { ok: false, code, updateId, message }, [message]);
   } finally {
-    await store?.close();
+    if (store !== undefined) {
+      const closeStore = store;
+      await updateCall(() => closeStore.close());
+    }
   }
 
   let finished: UpdateJournal | null = null;
   try {
-    finished = await runCopiedUpdater(home, journal, out);
+    finished = await updateCall(() => runCopiedUpdater(home, journal, out));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     releaseUpdateLock(home, updateId);
@@ -867,7 +883,7 @@ async function runRollback(
   options: UpdateCommandOptions,
 ): Promise<number> {
   const base = options.hostBaseUrl ?? hostBaseUrl();
-  const probe = await probeHost(options, base);
+  const probe = await updateCall(() => probeHost(options, base));
   if (hostIsThisDirectory(probe)) {
     const message = "A Host is running for this data directory. Stop it, then run sf update --rollback.";
     return report(out, 1, { ok: false, code: "host_running", message }, [message]);
@@ -908,7 +924,7 @@ async function runRollback(
     `Runs and changes since the update to ${source.toVersion} will be lost.`;
   if (out.json) out.error(warning);
   else out.log(warning);
-  const decision = await confirmed("Continue with rollback?", parsed, options);
+  const decision = await updateCall(() => confirmed("Continue with rollback?", parsed, options));
   if (decision !== "yes") return refuseConfirmation(out, decision, "rollback");
 
   const updateId = newUpdateId();
@@ -938,7 +954,7 @@ async function runRollback(
 
   let finished: UpdateJournal | null = null;
   try {
-    finished = await runCopiedUpdater(home, journal, out);
+    finished = await updateCall(() => runCopiedUpdater(home, journal, out));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     releaseUpdateLock(home, updateId);

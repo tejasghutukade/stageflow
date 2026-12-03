@@ -1,5 +1,7 @@
 import { statfs } from "node:fs";
 import { promisify } from "node:util";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { AgentAuthorChat } from "../agents/authorChat.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
 import type { GuideChat } from "../guide/chat.js";
@@ -18,7 +20,12 @@ const statfsAsync = promisify(statfs);
 
 async function readFreeBytes(homeDir: string): Promise<number> {
   try {
-    const stats = await statfsAsync(homeDir);
+    const stats = await runEffect(
+      Effect.tryPromise({
+        try: () => statfsAsync(homeDir),
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    );
     return Number(stats.bavail) * Number(stats.bsize);
   } catch {
     return 0;

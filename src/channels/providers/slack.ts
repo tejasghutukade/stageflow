@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../../effect/runEffect.js";
 import { ChannelError } from "../errors.js";
 import { httpCall, parseJson, statusFailure } from "../http.js";
 import { healthOf, receiptFor, zodValidator } from "./kit.js";
@@ -53,7 +55,6 @@ const RECIPIENT_ERRORS = new Set([
 ]);
 const TRANSIENT_ERRORS = new Set(["internal_error", "fatal_error", "service_unavailable", "request_timeout"]);
 
-/** Maps a Slack `ok: false` error name. Names are mapped, never echoed. */
 export function slackFailure(name: unknown, mode: HttpMode, connectionId: string): ChannelError {
   const detail = { connectionId };
   if (typeof name !== "string") return new ChannelError(mode === "send" ? "CHANNEL_SEND_OUTCOME_UNKNOWN" : "CHANNEL_CONNECTION_FAILED", mode !== "send", detail);
@@ -67,11 +68,13 @@ export function slackFailure(name: unknown, mode: HttpMode, connectionId: string
   return new ChannelError("CHANNEL_INVALID_INPUT", false, detail);
 }
 
-/**
- * Posts as a Slack bot through `chat.postMessage`. The bot needs `chat:write`; posting to a
- * public channel it has not joined also needs `chat:write.public`, and a direct message to a
- * user id needs `im:write`. Receiving is not part of this phase.
- */
+function networkCatch(cause: unknown, mode: HttpMode, connectionId: string): ChannelError {
+  if (cause instanceof ChannelError) return cause;
+  return mode === "send"
+    ? new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId })
+    : new ChannelError("CHANNEL_CONNECTION_FAILED", true, { connectionId });
+}
+
 export function createSlackProvider(options: SlackOptions = {}): ChannelProvider<SlackConfig, SlackTarget> {
   const doFetch = options.fetch ?? fetch;
   const base = options.baseUrl ?? SLACK_BASE_URL;
@@ -86,30 +89,38 @@ export function createSlackProvider(options: SlackOptions = {}): ChannelProvider
     validateConfig,
     validateTarget,
     describe: config => (config.teamId ? { identity: config.teamId } : {}),
-    check: (connection, signal) => healthOf(async () => {
-      const result = await httpCall({
-        fetch: doFetch, url: `${base}/auth.test`, method: "POST", headers: headers(connection),
-        timeoutMs: options.checkTimeoutMs ?? 10000, signal, mode: "check", connectionId: connection.id,
+    check: (connection, signal) => healthOf(() => runEffect(Effect.gen(function* () {
+      const result = yield* Effect.tryPromise({
+        try: () => httpCall({
+          fetch: doFetch, url: `${base}/auth.test`, method: "POST", headers: headers(connection),
+          timeoutMs: options.checkTimeoutMs ?? 10000, signal, mode: "check", connectionId: connection.id,
+        }),
+        catch: cause => networkCatch(cause, "check", connection.id),
       });
-      if (result.status < 200 || result.status >= 300) throw statusFailure(result.status, "check", connection.id);
+      if (result.status < 200 || result.status >= 300) return yield* Effect.fail(statusFailure(result.status, "check", connection.id));
       const body = parseJson(result.text) as { ok?: unknown; error?: unknown; team_id?: unknown } | undefined;
-      if (body?.ok !== true) throw slackFailure(body?.error, "check", connection.id);
+      if (body?.ok !== true) return yield* Effect.fail(slackFailure(body?.error, "check", connection.id));
       if (connection.config.teamId !== undefined && body.team_id !== connection.config.teamId) {
-        throw new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "teamId" });
+        return yield* Effect.fail(new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "teamId" }));
       }
-    }),
-    async send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
+    }))),
+    send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
       const text = message.subject ? `*${message.subject}*\n${message.text}` : message.text;
-      const result = await httpCall({
-        fetch: doFetch, url: `${base}/chat.postMessage`, method: "POST", headers: headers(connection),
-        body: { channel: target.channel, text, link_names: false, unfurl_links: false, unfurl_media: false },
-        timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
-      });
-      if (result.status < 200 || result.status >= 300) throw statusFailure(result.status, "send", connection.id);
-      const body = parseJson(result.text) as { ok?: unknown; error?: unknown; ts?: unknown } | undefined;
-      if (body === undefined) throw new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId: connection.id });
-      if (body.ok !== true) throw slackFailure(body.error, "send", connection.id);
-      return receiptFor(typeof body.ts === "string" ? body.ts : undefined);
+      return runEffect(Effect.gen(function* () {
+        const result = yield* Effect.tryPromise({
+          try: () => httpCall({
+            fetch: doFetch, url: `${base}/chat.postMessage`, method: "POST", headers: headers(connection),
+            body: { channel: target.channel, text, link_names: false, unfurl_links: false, unfurl_media: false },
+            timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+          }),
+          catch: cause => networkCatch(cause, "send", connection.id),
+        });
+        if (result.status < 200 || result.status >= 300) return yield* Effect.fail(statusFailure(result.status, "send", connection.id));
+        const body = parseJson(result.text) as { ok?: unknown; error?: unknown; ts?: unknown } | undefined;
+        if (body === undefined) return yield* Effect.fail(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId: connection.id }));
+        if (body.ok !== true) return yield* Effect.fail(slackFailure(body.error, "send", connection.id));
+        return receiptFor(typeof body.ts === "string" ? body.ts : undefined);
+      }));
     },
   };
 }

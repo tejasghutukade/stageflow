@@ -1,5 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { Effect, Exit, Scope } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   type BrowserEnv,
   type BrowserHost,
@@ -15,7 +17,7 @@ import {
 } from "./containerBrowserEndpoint.js";
 import type { BrowserHostCapabilityRecord } from "./hostCapabilities.js";
 import { createLocalBrowserHost, type LocalBrowserHostOptions } from "./localBrowserHost.js";
-import type { BrowserSandboxOrchestrator, SandboxInfo } from "./sandboxOrchestrator.js";
+import type { BrowserSandboxOrchestrator, SandboxInfo, SandboxStartRequest } from "./sandboxOrchestrator.js";
 
 export type ContainerBrowserHostOptions = {
   orchestrator: BrowserSandboxOrchestrator;
@@ -42,6 +44,15 @@ const DEFAULT_POLL_MS = 250;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+const attachable = (info: SandboxInfo) =>
+  info.status === "running" && info.attachAddress !== undefined;
+
+function preferAttachable(current: SandboxInfo, next: SandboxInfo): SandboxInfo {
+  if (attachable(next) && !attachable(current)) return next;
+  if (attachable(next)) return next;
+  return current;
+}
+
 async function defaultResolveHost(hostname: string): Promise<string> {
   return (await lookup(hostname)).address;
 }
@@ -54,6 +65,7 @@ export function createContainerBrowserHost(options: ContainerBrowserHostOptions)
   const closeWaitMs = options.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS;
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const resolveHost = options.resolveHost ?? defaultResolveHost;
+  const sessions = new Map<string, { scope: Scope.Closeable; latest: { value: SandboxInfo } }>();
 
   async function ipEndpoint(attachAddress: string): Promise<string> {
     const url = new URL(attachAddress);
@@ -87,6 +99,84 @@ export function createContainerBrowserHost(options: ContainerBrowserHostOptions)
       if (!gone) await orchestrator.stopGracefully(info.ref).catch(() => undefined);
     }
     await orchestrator.release(info.ref);
+  }
+
+  function releaseHeld(latest: { value: SandboxInfo }, exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> {
+    return Effect.promise(async () => {
+      try {
+        await closeAndRelease(latest.value);
+      } catch (cause) {
+        if (Exit.isFailure(exit)) return;
+        throw cause;
+      }
+    });
+  }
+
+  function openSession(request: SandboxStartRequest): Effect.Effect<string, Error> {
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        let keepOpen = false;
+        yield* Effect.addFinalizer((exit) => (keepOpen ? Effect.void : Scope.close(scope, exit)));
+        const latest = { value: null as SandboxInfo | null };
+        const info = yield* Scope.provide(
+          Effect.acquireRelease(
+            Effect.tryPromise({
+              try: () => orchestrator.start(request),
+              catch: (cause) =>
+                cause instanceof Error ? cause : new Error("container browser start failed"),
+            }),
+            (_, exit) => (latest.value === null ? Effect.void : releaseHeld(latest as { value: SandboxInfo }, exit)),
+          ),
+          scope,
+        );
+        latest.value = info;
+        const address = yield* waitForAddress(latest as { value: SandboxInfo });
+        if (address === undefined) {
+          return yield* Effect.fail(
+            new Error("the container browser did not answer on its debugging port in time"),
+          );
+        }
+        sessions.set(info.ref.id, { scope, latest: latest as { value: SandboxInfo } });
+        keepOpen = true;
+        return address;
+      }),
+    );
+  }
+
+  function waitForAddress(latest: { value: SandboxInfo }): Effect.Effect<string | undefined, Error> {
+    return Effect.gen(function* () {
+      const deadline = Date.now() + startTimeoutMs;
+      for (;;) {
+        let current = latest.value;
+        if (current.attachAddress === undefined) {
+          const inspected = yield* Effect.tryPromise({
+            try: () => orchestrator.inspect(current.ref),
+            catch: (cause) =>
+              cause instanceof Error ? cause : new Error("container browser start failed"),
+          });
+          if (inspected !== undefined) {
+            latest.value = preferAttachable(latest.value, inspected);
+            current = latest.value;
+          }
+        }
+        const address = yield* Effect.promise(() => reach(current).catch(() => undefined));
+        if (address !== undefined) return address;
+        if (Date.now() >= deadline) return undefined;
+        yield* Effect.sleep(pollMs);
+      }
+    });
+  }
+
+  async function releaseSession(info: SandboxInfo): Promise<void> {
+    const held = sessions.get(info.ref.id);
+    if (held === undefined) {
+      await closeAndRelease(info);
+      return;
+    }
+    held.latest.value = preferAttachable(held.latest.value, info);
+    sessions.delete(info.ref.id);
+    await runEffect(Scope.close(held.scope, Exit.void));
   }
 
   async function anchorEnvFor(
@@ -131,28 +221,19 @@ export function createContainerBrowserHost(options: ContainerBrowserHostOptions)
       for (const info of await orchestrator.listByLabel(labels)) {
         const address = adopted === undefined ? await reach(info).catch(() => undefined) : undefined;
         if (address !== undefined) adopted = { address, info };
-        else await closeAndRelease(info).catch(() => undefined);
+        else await releaseSession(info).catch(() => undefined);
       }
 
       let cdpAddress: string;
       if (adopted !== undefined) {
         cdpAddress = adopted.address;
       } else {
-        const info = await orchestrator.start({
-          labels,
-          profile: { scope: profile.key.scope, name: profile.key.name },
-        });
-        let ready: string | undefined;
-        await waitFor(async () => {
-          const current = info.attachAddress !== undefined ? info : await orchestrator.inspect(info.ref);
-          ready = current !== undefined ? await reach(current).catch(() => undefined) : undefined;
-          return ready !== undefined;
-        }, startTimeoutMs);
-        if (ready === undefined) {
-          await orchestrator.release(info.ref).catch(() => undefined);
-          throw new Error("the container browser did not answer on its debugging port in time");
-        }
-        cdpAddress = ready;
+        cdpAddress = await runEffect(
+          openSession({
+            labels,
+            profile: { scope: profile.key.scope, name: profile.key.name },
+          }),
+        );
       }
 
       return {
@@ -168,14 +249,14 @@ export function createContainerBrowserHost(options: ContainerBrowserHostOptions)
         runId: request.runId,
         profile: request.profile,
       });
-      for (const info of found) await closeAndRelease(info);
+      for (const info of found) await releaseSession(info);
     },
 
     async sweepOrphans(input): Promise<{ released: string[] }> {
       const released: string[] = [];
       for (const info of await orchestrator.listByLabel({})) {
         if (await input.isRunLive(info.labels.runId).catch(() => true)) continue;
-        await closeAndRelease(info);
+        await releaseSession(info);
         released.push(info.ref.id);
       }
       return { released };

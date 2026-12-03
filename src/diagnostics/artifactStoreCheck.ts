@@ -1,5 +1,7 @@
 import path from "node:path";
 import type Database from "better-sqlite3";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { artifactSearchPendingCount } from "../artifacts/search.js";
 import {
   readPublishedArtifactStoreReport,
@@ -54,11 +56,15 @@ function countPhrase(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-export async function publishedArtifactStoreDoctorCheck(
+function publishedArtifactStoreDoctorCheckEffect(
   connection: Database.Database,
   homeDir: string,
-): Promise<ArtifactStoreDoctorLine> {
-  const report = await readPublishedArtifactStoreReport(connection, homeDir);
+): Effect.Effect<ArtifactStoreDoctorLine, Error> {
+  return Effect.gen(function* () {
+  const report = yield* Effect.tryPromise({
+    try: () => readPublishedArtifactStoreReport(connection, homeDir),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
   const id = "published_artifact_store";
   const base = `${report.artifact_count} artifacts, ${report.version_count} versions, ${formatByteSize(report.bytes)} under ${path.join(homeDir, "artifacts")}`;
 
@@ -92,6 +98,14 @@ export async function publishedArtifactStoreDoctorCheck(
     issues: classes.map(({ code, count, examples }) => ({ code, count, examples })),
     message: `${base}; ${detail}`,
   };
+  });
+}
+
+export async function publishedArtifactStoreDoctorCheck(
+  connection: Database.Database,
+  homeDir: string,
+): Promise<ArtifactStoreDoctorLine> {
+  return runEffect(publishedArtifactStoreDoctorCheckEffect(connection, homeDir));
 }
 
 export function artifactSearchDoctorCheck(connection: Database.Database): ArtifactStoreDoctorLine {
@@ -107,5 +121,10 @@ export function publishedArtifactStoreReportForApi(
   connection: Database.Database,
   homeDir: string,
 ): Promise<PublishedArtifactStoreReport> {
-  return readPublishedArtifactStoreReport(connection, homeDir);
+  return runEffect(
+    Effect.tryPromise({
+      try: () => readPublishedArtifactStoreReport(connection, homeDir),
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
 }

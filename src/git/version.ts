@@ -1,6 +1,11 @@
 import { runGit } from "./exec.js";
+import { gitAwait } from "./gitEffect.js";
 
-export async function gitVersion(gitBin = "git"): Promise<string> {
+export function gitVersion(gitBin = "git"): Promise<string> {
+  return gitAwait(() => gitVersionWork(gitBin));
+}
+
+async function gitVersionWork(gitBin = "git"): Promise<string> {
   const result = await runGit({
     gitBin,
     args: ["version"],

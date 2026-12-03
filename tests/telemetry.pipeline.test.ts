@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runEffect } from "../src/effect/runEffect.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { PACKAGE_VERSION } from "../src/package-meta.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -21,6 +23,7 @@ import {
 import { MAX_BATCH_EVENTS } from "../infra/telemetry-relay/src/relay.js";
 import { createTelemetryConsent } from "../src/telemetry/consent.js";
 import { createFakeTelemetrySink } from "../src/telemetry/fakeSink.js";
+import { TelemetrySinkService, telemetrySinkFromInstance } from "../src/telemetry/sinkEffect.js";
 import { hostStartedProperties } from "../src/telemetry/hostFacts.js";
 import {
   TELEMETRY_EVENT_NAMES,
@@ -167,6 +170,38 @@ describe("telemetry registry", () => {
       new AbortController().signal,
     )).rejects.toThrow(/rejected/);
     expect(sink.events).toEqual([]);
+
+    await expect(runEffect(
+      Effect.gen(function* () {
+        const telemetry = yield* TelemetrySinkService;
+        yield* telemetry.send([
+          { name: "host_started", properties: { hostname: "operator-laptop" } },
+        ]);
+      }).pipe(Effect.provide(telemetrySinkFromInstance(sink))),
+    )).rejects.toThrow(/rejected/);
+    expect(sink.events).toEqual([]);
+
+    await runEffect(
+      Effect.gen(function* () {
+        const telemetry = yield* TelemetrySinkService;
+        yield* telemetry.send([{ name: "heartbeat", properties: {} }]);
+      }).pipe(Effect.provide(telemetrySinkFromInstance(sink))),
+    );
+    expect(sink.batches).toHaveLength(1);
+    expect(sink.events).toEqual([{ name: "heartbeat", properties: {} }]);
+
+    sink.hang();
+    await runEffect(
+      Effect.gen(function* () {
+        const telemetry = yield* TelemetrySinkService;
+        const fiber = yield* Effect.forkChild(
+          telemetry.send([{ name: "heartbeat", properties: {} }]),
+        );
+        yield* Fiber.interrupt(fiber);
+      }).pipe(Effect.provide(telemetrySinkFromInstance(sink))),
+    );
+    expect(sink.batches).toHaveLength(1);
+    expect(sink.events).toEqual([{ name: "heartbeat", properties: {} }]);
   });
 });
 

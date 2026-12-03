@@ -11,6 +11,7 @@ import { replyMessage, validateReply } from "./replies.js";
 import { attachmentIdentity, prepareAttachments, saveSelectedAttachment } from "./attachments.js";
 import { decodeRef, decodeCursor, EMAIL_SOURCE_LIMIT, EMAIL_SEARCH_FIELDS, envelopeSummary, matchesSearch, parseMessage, searchCursor, searchQuery, summarize, type MailRecord, type MailQuery } from "./messages.js";
 import { EmailAccounts, resolveEmailSecret, type EmailAccount, type EmailConnection } from "./accounts.js";
+import { emailAwait } from "./emailEffect.js";
 import {
   EmailError, type EmailMailbox, type EmailEventSource, type EmailAccountStatus,
   type EmailConnectionStatus, type EmailMessageRef, type EmailMessage, type SendEmailInput,
@@ -46,7 +47,8 @@ async function receiveOutcome(uid: number, normalize: () => Promise<EmailMessage
   }
 }
 
-async function submittedMime(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[]): Promise<Buffer> {
+function submittedMime(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[]): Promise<Buffer> {
+  return emailAwait(async () => {
   const message = new MailComposer({ from: input.from, to: input.to, cc: input.cc, subject: input.subject,
     text: input.text, html: input.html, inReplyTo: input.inReplyTo, references: input.references,
     attachments, headers: automaticMessageHeaders, messageId: `<${operationId}@stageflow>`, date: new Date(), disableFileAccess: true, disableUrlAccess: true }).compile();
@@ -60,6 +62,7 @@ async function submittedMime(account: EmailAccount, input: SendEmailInput, opera
     chunks.push(bytes);
   }
   return Buffer.concat(chunks, size);
+  });
 }
 
 /** Both adapters validate account scope before any operation, including unsupported operations. */
@@ -73,26 +76,29 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
     this.events = new EmailEvents(accounts, (account, folder, signal) => this.openReceiver(account, folder, signal));
   }
   abstract testAccount(accountId: string, protocol?: "imap" | "smtp" | "both"): Promise<EmailAccountStatus>;
-  async getReceivedEvent(ref: EmailMessageRef): Promise<EmailReceivedEvent> {
-    const account = this.account(ref?.accountId);
-    // getMessage checks the current provider generation and message existence.
-    const message = summarize(await this.getMessage(ref));
-    if (JSON.stringify(account) !== JSON.stringify(this.account(account.accountId))) throw new EmailError("EMAIL_OPERATION_CONFLICT");
-    const identity = decodeRef(account, message.ref);
-    const eventId = receivedEventId(this.accounts.scope, account.accountId, identity.mailbox, identity.generation, identity.uid);
-    delete message.preview;
-    return { type: "email.received", version: 1, eventId, accountId: account.accountId, message,
-      receivedAt: message.receivedAt, detectedAt: new Date().toISOString() };
+  getReceivedEvent(ref: EmailMessageRef): Promise<EmailReceivedEvent> {
+    return emailAwait(async () => {
+      const account = this.account(ref?.accountId);
+      const message = summarize(await this.getMessage(ref));
+      if (JSON.stringify(account) !== JSON.stringify(this.account(account.accountId))) throw new EmailError("EMAIL_OPERATION_CONFLICT");
+      const identity = decodeRef(account, message.ref);
+      const eventId = receivedEventId(this.accounts.scope, account.accountId, identity.mailbox, identity.generation, identity.uid);
+      delete message.preview;
+      return { type: "email.received", version: 1, eventId, accountId: account.accountId, message,
+        receivedAt: message.receivedAt, detectedAt: new Date().toISOString() };
+    });
   }
   protected account(accountId: string): EmailAccount {
     if (this.stopped) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
     return this.accounts.get(accountId);
   }
 
-  async send(input: SendEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
-    const account = this.account(input?.accountId);
-    const validated = validateSend(input, account);
-    return this.sendValidated(account, validated, context);
+  send(input: SendEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
+    return emailAwait(async () => {
+      const account = this.account(input?.accountId);
+      const validated = validateSend(input, account);
+      return this.sendValidated(account, validated, context);
+    });
   }
   private async sendValidated(account: EmailAccount, validated: SendEmailInput, context?: EmailArtifactContext, identity?: unknown): Promise<SendEmailResult> {
     const attachments = await prepareAttachments(account, validated.attachments, context);
@@ -119,30 +125,38 @@ export abstract class AccountEmailAdapter implements EmailMailbox, EmailEventSou
   }
   protected abstract submit(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[], mime?: Buffer): Promise<SendEmailResult>;
   protected abstract appendSent(account: EmailAccount, mime: Buffer): Promise<void>;
-  async reply(input: ReplyToEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
-    const account = this.account(input?.ref?.accountId);
-    const validated = validateReply(input);
-    const original = await this.getMessage(validated.ref);
-    const message = validateSend(replyMessage(account, original, validated), account);
-    return this.sendValidated(account, message, context, { operation: "reply", ref: original.ref, replyAll: validated.replyAll });
+  reply(input: ReplyToEmailInput, context?: EmailArtifactContext): Promise<SendEmailResult> {
+    return emailAwait(async () => {
+      const account = this.account(input?.ref?.accountId);
+      const validated = validateReply(input);
+      const original = await this.getMessage(validated.ref);
+      const message = validateSend(replyMessage(account, original, validated), account);
+      return this.sendValidated(account, message, context, { operation: "reply", ref: original.ref, replyAll: validated.replyAll });
+    });
   }
-  async downloadAttachment(input: DownloadEmailAttachmentInput, context?: EmailArtifactContext): Promise<DownloadEmailAttachmentResult> {
-    const account = this.account(input?.ref?.accountId);
-    if (!context) throw new EmailError("EMAIL_UNAUTHORIZED");
-    if (!input || Object.keys(input).some(key => !["ref", "attachmentId"].includes(key)) || typeof input.attachmentId !== "string" || !/^(0|[1-9]\d{0,2})$/.test(input.attachmentId)) throw new EmailError("EMAIL_INVALID_INPUT");
-    const source = await this.attachmentSource(account, input.ref);
-    const validateAccount = (): void => {
-      if (JSON.stringify(this.accounts.get(account.accountId)) !== JSON.stringify(account)) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
-    };
-    validateAccount();
-    return saveSelectedAttachment(account, source, input.attachmentId, context, validateAccount);
+  downloadAttachment(input: DownloadEmailAttachmentInput, context?: EmailArtifactContext): Promise<DownloadEmailAttachmentResult> {
+    return emailAwait(async () => {
+      const account = this.account(input?.ref?.accountId);
+      if (!context) throw new EmailError("EMAIL_UNAUTHORIZED");
+      if (!input || Object.keys(input).some(key => !["ref", "attachmentId"].includes(key)) || typeof input.attachmentId !== "string" || !/^(0|[1-9]\d{0,2})$/.test(input.attachmentId)) throw new EmailError("EMAIL_INVALID_INPUT");
+      const source = await this.attachmentSource(account, input.ref);
+      const validateAccount = (): void => {
+        if (JSON.stringify(this.accounts.get(account.accountId)) !== JSON.stringify(account)) throw new EmailError("EMAIL_CONNECTION_FAILED", true);
+      };
+      validateAccount();
+      return saveSelectedAttachment(account, source, input.attachmentId, context, validateAccount);
+    });
   }
   protected abstract attachmentSource(account: EmailAccount, ref: EmailMessageRef): Promise<Buffer>;
   abstract getMessage(ref: EmailMessageRef): Promise<EmailMessage>;
   abstract search(input: SearchEmailsInput): Promise<SearchEmailsResult>;
   protected abstract openReceiver(account: EmailAccount, folder: string, signal: () => void): Promise<ReceiveMailbox>;
-  async start(emit: (event: EmailReceivedEvent) => Promise<void>): Promise<void> { this.stopped = false; this.submissions.setAccepting(true); await this.events.start(emit); }
-  async stop(): Promise<void> { this.stopped = true; this.submissions.setAccepting(false); await this.events.stop(); await this.submissions.drain(); }
+  start(emit: (event: EmailReceivedEvent) => Promise<void>): Promise<void> {
+    return emailAwait(async () => { this.stopped = false; this.submissions.setAccepting(true); await this.events.start(emit); });
+  }
+  stop(): Promise<void> {
+    return emailAwait(async () => { this.stopped = true; this.submissions.setAccepting(false); await this.events.stop(); await this.submissions.drain(); });
+  }
 
   protected searchPosition(uid: number, high: number, last: number | undefined, query: MailQuery): boolean {
     return uid <= high && (last === undefined || (query.sort === "newest" ? uid < last : uid > last));
@@ -269,9 +283,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     super(accounts);
     this.unsubscribe = accounts.onChange(accountId => this.cancel(accountId));
   }
-  override async start(emit: (event: EmailReceivedEvent) => Promise<void>): Promise<void> {
-    this.unsubscribe ??= this.accounts.onChange(accountId => this.cancel(accountId));
-    await super.start(emit);
+  override start(emit: (event: EmailReceivedEvent) => Promise<void>): Promise<void> {
+    return emailAwait(async () => {
+      this.unsubscribe ??= this.accounts.onChange(accountId => this.cancel(accountId));
+      await super.start(emit);
+    });
   }
   protected async openReceiver(account: EmailAccount, folder: string, signal: () => void): Promise<ReceiveMailbox> {
     const config = account.imap;
@@ -364,7 +380,8 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     }
     if (candidate !== undefined && candidate >= lower && candidate <= upper) return candidate;
   }
-  async search(input: SearchEmailsInput): Promise<SearchEmailsResult> {
+  search(input: SearchEmailsInput): Promise<SearchEmailsResult> {
+    return emailAwait(async () => {
     const account = this.account(input?.accountId);
     const query = searchQuery(input);
     const { mailbox } = query;
@@ -399,17 +416,21 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
       }
       return { messages };
     });
+    });
   }
-  async getMessage(ref: EmailMessageRef): Promise<EmailMessage> {
+  getMessage(ref: EmailMessageRef): Promise<EmailMessage> {
+    return emailAwait(async () => {
     const account = this.account(ref?.accountId);
     const decoded = decodeRef(account, ref);
     return this.readMailbox(account, decoded.mailbox, async (client, generation) => {
       if (generation !== decoded.generation) throw new EmailError("EMAIL_STALE_REFERENCE");
       return this.readMessage(client, account, decoded.mailbox, generation, decoded.uid, true);
     });
+    });
   }
 
-  protected async attachmentSource(account: EmailAccount, ref: EmailMessageRef): Promise<Buffer> {
+  protected attachmentSource(account: EmailAccount, ref: EmailMessageRef): Promise<Buffer> {
+    return emailAwait(async () => {
     const decoded = decodeRef(account, ref);
     return this.readMailbox(account, decoded.mailbox, async (client, generation) => {
       if (generation !== decoded.generation) throw new EmailError("EMAIL_STALE_REFERENCE");
@@ -422,9 +443,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
       if (!fetched.source || (fetched.size ?? 0) > limit || fetched.source.length > limit) throw new EmailError("EMAIL_RESOURCE_LIMIT");
       return fetched.source;
     });
+    });
   }
 
-  protected async appendSent(account: EmailAccount, mime: Buffer): Promise<void> {
+  protected appendSent(account: EmailAccount, mime: Buffer): Promise<void> {
+    return emailAwait(async () => {
     const config = account.imap;
     const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     const client = new ImapFlow({ host: config.host, port: config.port, secure: config.tls === "implicit", doSTARTTLS: config.tls === "starttls", logger: false,
@@ -443,9 +466,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
         throw error;
       }
     });
+    });
   }
 
-  protected async submit(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[], mime?: Buffer): Promise<SendEmailResult> {
+  protected submit(account: EmailAccount, input: SendEmailInput, operationId: string, attachments: PreparedEmailAttachment[], mime?: Buffer): Promise<SendEmailResult> {
+    return emailAwait(async () => {
     const config = account.smtp;
     const secret = resolveEmailSecret(config, this.accounts.secrets, this.env);
     let socket: Socket | undefined;
@@ -481,9 +506,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
       if (["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(fault.code ?? "")) throw normalizedConnectionError(error);
       throw new EmailError("EMAIL_SEND_OUTCOME_UNKNOWN");
     } finally { socket?.destroy(); transport.close(); }
+    });
   }
 
-  async testAccount(accountId: string, protocol: "imap" | "smtp" | "both" = "both"): Promise<EmailAccountStatus> {
+  testAccount(accountId: string, protocol: "imap" | "smtp" | "both" = "both"): Promise<EmailAccountStatus> {
+    return emailAwait(async () => {
     if (!["imap", "smtp", "both"].includes(protocol)) throw new EmailError("EMAIL_INVALID_INPUT");
     const account = this.account(accountId);
     const status = this.status(accountId);
@@ -494,19 +521,21 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     }));
     if (protocol !== "imap") tests.push(this.testSmtp(account).then(result => { status.smtp = result; }));
     await Promise.all(tests);
-    // Updates cancel tests. Never publish an old result for a new account configuration.
     if (JSON.stringify(this.account(accountId)) !== JSON.stringify(account)) {
       throw new EmailError("EMAIL_CONNECTION_FAILED", true);
     }
     this.accounts.recordHealth(status);
     return status;
+    });
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    return emailAwait(async () => {
     for (const accountId of this.active.keys()) this.cancel(accountId);
     await super.stop();
     this.unsubscribe?.(); this.unsubscribe = undefined;
     await this.submissions.drain();
+    });
   }
 
   private cancel(accountId: string): void {
@@ -522,11 +551,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     });
     const active = this.active.get(account.accountId) ?? new Set();
     this.active.set(account.accountId, active); active.add(cancel);
-    try { return await Promise.race([work(), cancelled]); }
+    try { return await emailAwait(() => Promise.race([work(), cancelled])); }
     finally { clearTimeout(timer); active.delete(cancel); if (!active.size) this.active.delete(account.accountId); }
   }
 
-  private async bounded<T>(account: EmailAccount, close: () => void, work: () => Promise<T>): Promise<T> {
+  private bounded<T>(account: EmailAccount, close: () => void, work: () => Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancel: () => void = () => {};
     const cancelled = new Promise<never>((_resolve, reject) => {
@@ -542,6 +571,7 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     const active = this.active.get(account.accountId) ?? new Set();
     this.active.set(account.accountId, active);
     active.add(cancel);
+    return emailAwait(async () => {
     try {
       return await Promise.race([work(), cancelled]);
     } finally {
@@ -550,9 +580,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
       active.delete(cancel);
       if (active.size === 0) this.active.delete(account.accountId);
     }
+    });
   }
 
-  private async testImap(account: EmailAccount): Promise<{ status: EmailConnectionStatus; idle: boolean }> {
+  private testImap(account: EmailAccount): Promise<{ status: EmailConnectionStatus; idle: boolean }> {
+    return emailAwait(async () => {
     let client: ImapFlow | undefined;
     try {
       const config = account.imap;
@@ -571,9 +603,11 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
     } catch (error) {
       return { status: connectionStatus(error), idle: false };
     }
+    });
   }
 
-  private async testSmtp(account: EmailAccount): Promise<EmailConnectionStatus> {
+  private testSmtp(account: EmailAccount): Promise<EmailConnectionStatus> {
+    return emailAwait(async () => {
     let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
     let socket: Socket | undefined;
     try {
@@ -622,5 +656,6 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
       socket?.destroy();
       transport?.close();
     }
+    });
   }
 }

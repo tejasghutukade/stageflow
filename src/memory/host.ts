@@ -1,7 +1,9 @@
 import { copyFile, link, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { Effect } from "effect";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { runEffect } from "../effect/runEffect.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   MEMORY_CARD_MAX,
@@ -15,6 +17,19 @@ import {
 const MEMORY_SEARCH_MAX = 20;
 const CARD_FILE = /^[0-9a-f]{64}$/;
 const COVER_PREVIOUS = ".body.md.prev";
+
+function memoryAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error => {
+        if (cause instanceof MemoryError) return cause;
+        if (cause instanceof Error) return cause;
+        return new Error(String(cause));
+      },
+    }),
+  );
+}
 
 export const MEMORY_ERROR_CODES = [
   "MEMORY_INVALID_ID",
@@ -136,20 +151,22 @@ function inspectYaml(id: string, text: string): InspectResult {
   return { ok: true, meta: { id, description: doc.description.trim() } };
 }
 
-async function readMetaAt(home: string, id: string): Promise<MemoryMeta> {
-  checkId(id);
-  const file = path.join(memoryDir(home, id), "memory.yaml");
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") throw new MemoryError("MEMORY_NOT_FOUND");
-    throw new MemoryError("MEMORY_UNREADABLE");
-  }
-  const inspected = inspectYaml(id, text);
-  if (!inspected.ok) throw new MemoryError(inspected.code);
-  return inspected.meta;
+function readMetaAt(home: string, id: string): Promise<MemoryMeta> {
+  return memoryAwait(async () => {
+    checkId(id);
+    const file = path.join(memoryDir(home, id), "memory.yaml");
+    let text: string;
+    try {
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") throw new MemoryError("MEMORY_NOT_FOUND");
+      throw new MemoryError("MEMORY_UNREADABLE");
+    }
+    const inspected = inspectYaml(id, text);
+    if (!inspected.ok) throw new MemoryError(inspected.code);
+    return inspected.meta;
+  });
 }
 
 type CardFile = { key: string; body: string };
@@ -173,19 +190,23 @@ function decodeCard(text: string): CardFile {
 }
 
 /** A kept copy is either the text or absent. Cover and card files share this. */
-async function readKept(file: string): Promise<string | null> {
-  try {
-    return await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new MemoryError("MEMORY_UNREADABLE");
-  }
+function readKept(file: string): Promise<string | null> {
+  return memoryAwait(async () => {
+    try {
+      return await readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new MemoryError("MEMORY_UNREADABLE");
+    }
+  });
 }
 
-async function readCardFile(file: string): Promise<CardFile | undefined> {
-  const text = await readKept(file);
-  if (text === null) return undefined;
-  return decodeCard(text);
+function readCardFile(file: string): Promise<CardFile | undefined> {
+  return memoryAwait(async () => {
+    const text = await readKept(file);
+    if (text === null) return undefined;
+    return decodeCard(text);
+  });
 }
 
 function cardPaths(dir: string, key: string): { current: string; previous: string; name: string } {
@@ -201,59 +222,65 @@ function tempPath(dir: string, name: string): string {
   return path.join(dir, `.${name}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
 }
 
-async function commitNew(dir: string, name: string, content: string): Promise<void> {
-  const tmp = tempPath(dir, name);
-  const dest = path.join(dir, name);
-  try {
-    await writeFile(tmp, content, "utf8");
+function commitNew(dir: string, name: string, content: string): Promise<void> {
+  return memoryAwait(async () => {
+    const tmp = tempPath(dir, name);
+    const dest = path.join(dir, name);
     try {
-      await link(tmp, dest);
-      await rm(tmp, { force: true });
-    } catch (linkError) {
-      if ((linkError as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_CARD_EXISTS");
-      await copyFile(tmp, dest);
-      await rm(tmp, { force: true });
-    }
-  } catch (error) {
-    await rm(tmp, { force: true });
-    if (error instanceof MemoryError) throw error;
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_CARD_EXISTS");
-    throw new MemoryError("MEMORY_UNREADABLE");
-  }
-}
-
-async function commitReplacing(dir: string, name: string, previousName: string, content: string): Promise<void> {
-  const tmp = tempPath(dir, name);
-  try {
-    await writeFile(tmp, content, "utf8");
-    try {
-      await copyFile(path.join(dir, name), path.join(dir, previousName));
+      await writeFile(tmp, content, "utf8");
+      try {
+        await link(tmp, dest);
+        await rm(tmp, { force: true });
+      } catch (linkError) {
+        if ((linkError as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_CARD_EXISTS");
+        await copyFile(tmp, dest);
+        await rm(tmp, { force: true });
+      }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await rm(tmp, { force: true });
+      if (error instanceof MemoryError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_CARD_EXISTS");
+      throw new MemoryError("MEMORY_UNREADABLE");
     }
-    await rename(tmp, path.join(dir, name));
-  } catch (error) {
-    await rm(tmp, { force: true });
-    if (error instanceof MemoryError) throw error;
-    throw new MemoryError("MEMORY_UNREADABLE");
-  }
+  });
 }
 
-async function currentCards(dir: string): Promise<CardFile[]> {
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new MemoryError("MEMORY_NOT_FOUND");
-    throw new MemoryError("MEMORY_UNREADABLE");
-  }
-  const cards: CardFile[] = [];
-  for (const name of names) {
-    if (!CARD_FILE.test(name)) continue;
-    const card = await readCardFile(path.join(dir, name));
-    if (card) cards.push(card);
-  }
-  return cards;
+function commitReplacing(dir: string, name: string, previousName: string, content: string): Promise<void> {
+  return memoryAwait(async () => {
+    const tmp = tempPath(dir, name);
+    try {
+      await writeFile(tmp, content, "utf8");
+      try {
+        await copyFile(path.join(dir, name), path.join(dir, previousName));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      await rename(tmp, path.join(dir, name));
+    } catch (error) {
+      await rm(tmp, { force: true });
+      if (error instanceof MemoryError) throw error;
+      throw new MemoryError("MEMORY_UNREADABLE");
+    }
+  });
+}
+
+function currentCards(dir: string): Promise<CardFile[]> {
+  return memoryAwait(async () => {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new MemoryError("MEMORY_NOT_FOUND");
+      throw new MemoryError("MEMORY_UNREADABLE");
+    }
+    const cards: CardFile[] = [];
+    for (const name of names) {
+      if (!CARD_FILE.test(name)) continue;
+      const card = await readCardFile(path.join(dir, name));
+      if (card) cards.push(card);
+    }
+    return cards;
+  });
 }
 
 function snippetFor(key: string, body: string, query: string): string {
@@ -269,148 +296,172 @@ function snippetFor(key: string, body: string, query: string): string {
 
 export function createMemoryHost(home: string): MemoryHost {
   return {
-    async create(input) {
-      checkId(input.id);
-      const description = checkDescription(input.description);
-      const dir = memoryDir(home, input.id);
-      await mkdir(path.join(home, "memories"), { recursive: true });
-      try {
-        await mkdir(dir);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_EXISTS");
-        throw error;
-      }
-      const yaml = stringifyYaml(
-        { id: input.id, version: 1, description },
-        { lineWidth: 0 },
-      );
-      try {
-        await writeFile(path.join(dir, "memory.yaml"), yaml, "utf8");
-        await writeFile(path.join(dir, "body.md"), "", "utf8");
-      } catch (error) {
-        await rm(dir, { recursive: true, force: true });
-        throw error;
-      }
-      return { id: input.id, description, body: "" };
+    create(input) {
+      return memoryAwait(async () => {
+        checkId(input.id);
+        const description = checkDescription(input.description);
+        const dir = memoryDir(home, input.id);
+        await mkdir(path.join(home, "memories"), { recursive: true });
+        try {
+          await mkdir(dir);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new MemoryError("MEMORY_EXISTS");
+          throw error;
+        }
+        const yaml = stringifyYaml(
+          { id: input.id, version: 1, description },
+          { lineWidth: 0 },
+        );
+        try {
+          await writeFile(path.join(dir, "memory.yaml"), yaml, "utf8");
+          await writeFile(path.join(dir, "body.md"), "", "utf8");
+        } catch (error) {
+          await rm(dir, { recursive: true, force: true });
+          throw error;
+        }
+        return { id: input.id, description, body: "" };
+      });
     },
 
-    async list() {
-      let names: string[];
-      try {
-        names = await readdir(path.join(home, "memories"));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw error;
-      }
-      const metas: MemoryListItem[] = [];
-      for (const name of names) {
-        const inspected = inspectMemorySync(home, name);
-        if (!inspected.ok) continue;
-        const cards = await currentCards(memoryDir(home, name));
-        metas.push({ id: inspected.meta.id, description: inspected.meta.description, cardCount: cards.length });
-      }
-      metas.sort((a, b) => a.id.localeCompare(b.id));
-      return metas;
+    list() {
+      return memoryAwait(async () => {
+        let names: string[];
+        try {
+          names = await readdir(path.join(home, "memories"));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+          throw error;
+        }
+        const metas: MemoryListItem[] = [];
+        for (const name of names) {
+          const inspected = inspectMemorySync(home, name);
+          if (!inspected.ok) continue;
+          const cards = await currentCards(memoryDir(home, name));
+          metas.push({ id: inspected.meta.id, description: inspected.meta.description, cardCount: cards.length });
+        }
+        metas.sort((a, b) => a.id.localeCompare(b.id));
+        return metas;
+      });
     },
 
-    async read(id) {
-      await readMetaAt(home, id);
-      try {
-        return await readFile(path.join(memoryDir(home, id), "body.md"), "utf8");
-      } catch {
-        throw new MemoryError("MEMORY_UNREADABLE");
-      }
+    read(id) {
+      return memoryAwait(async () => {
+        await readMetaAt(home, id);
+        try {
+          return await readFile(path.join(memoryDir(home, id), "body.md"), "utf8");
+        } catch {
+          throw new MemoryError("MEMORY_UNREADABLE");
+        }
+      });
     },
 
     readMeta(id) {
       return readMetaAt(home, id);
     },
 
-    async replace(id, body) {
-      await readMetaAt(home, id);
-      checkBody(body);
-      const dir = memoryDir(home, id);
-      await commitReplacing(dir, "body.md", COVER_PREVIOUS, body);
+    replace(id, body) {
+      return memoryAwait(async () => {
+        await readMetaAt(home, id);
+        checkBody(body);
+        const dir = memoryDir(home, id);
+        await commitReplacing(dir, "body.md", COVER_PREVIOUS, body);
+      });
     },
 
-    async readPreviousCover(id) {
-      await readMetaAt(home, id);
-      const text = await readKept(path.join(memoryDir(home, id), COVER_PREVIOUS));
-      if (text === null) throw new MemoryError("MEMORY_NO_PREVIOUS");
-      return text;
+    readPreviousCover(id) {
+      return memoryAwait(async () => {
+        await readMetaAt(home, id);
+        const text = await readKept(path.join(memoryDir(home, id), COVER_PREVIOUS));
+        if (text === null) throw new MemoryError("MEMORY_NO_PREVIOUS");
+        return text;
+      });
     },
 
-    async addCard(id, key, body) {
-      const dir = memoryDir(home, id);
-      await readMetaAt(home, id);
-      const trimmed = checkKey(key);
-      checkBody(body);
-      const paths = cardPaths(dir, trimmed);
-      if (await readCardFile(paths.current)) throw new MemoryError("MEMORY_CARD_EXISTS");
-      if ((await currentCards(dir)).length >= MEMORY_CARD_MAX) throw new MemoryError("MEMORY_TOO_MANY_CARDS");
-      await commitNew(dir, paths.name, encodeCard(trimmed, body));
+    addCard(id, key, body) {
+      return memoryAwait(async () => {
+        const dir = memoryDir(home, id);
+        await readMetaAt(home, id);
+        const trimmed = checkKey(key);
+        checkBody(body);
+        const paths = cardPaths(dir, trimmed);
+        if (await readCardFile(paths.current)) throw new MemoryError("MEMORY_CARD_EXISTS");
+        if ((await currentCards(dir)).length >= MEMORY_CARD_MAX) throw new MemoryError("MEMORY_TOO_MANY_CARDS");
+        await commitNew(dir, paths.name, encodeCard(trimmed, body));
+      });
     },
 
-    async updateCard(id, key, body) {
-      const dir = memoryDir(home, id);
-      await readMetaAt(home, id);
-      const trimmed = checkKey(key);
-      checkBody(body);
-      const paths = cardPaths(dir, trimmed);
-      if (!(await readCardFile(paths.current))) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
-      await commitReplacing(dir, paths.name, `.${paths.name}.prev`, encodeCard(trimmed, body));
+    updateCard(id, key, body) {
+      return memoryAwait(async () => {
+        const dir = memoryDir(home, id);
+        await readMetaAt(home, id);
+        const trimmed = checkKey(key);
+        checkBody(body);
+        const paths = cardPaths(dir, trimmed);
+        if (!(await readCardFile(paths.current))) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
+        await commitReplacing(dir, paths.name, `.${paths.name}.prev`, encodeCard(trimmed, body));
+      });
     },
 
-    async readCard(id, key) {
-      await readMetaAt(home, id);
-      const trimmed = checkKey(key);
-      const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).current);
-      if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
-      return card.body;
+    readCard(id, key) {
+      return memoryAwait(async () => {
+        await readMetaAt(home, id);
+        const trimmed = checkKey(key);
+        const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).current);
+        if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
+        return card.body;
+      });
     },
 
-    async readPreviousCard(id, key) {
-      await readMetaAt(home, id);
-      const trimmed = checkKey(key);
-      const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).previous);
-      if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
-      return card.body;
+    readPreviousCard(id, key) {
+      return memoryAwait(async () => {
+        await readMetaAt(home, id);
+        const trimmed = checkKey(key);
+        const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).previous);
+        if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
+        return card.body;
+      });
     },
 
-    async listCards(id) {
-      const dir = memoryDir(home, id);
-      await readMetaAt(home, id);
-      const keys = (await currentCards(dir)).map((card) => card.key);
-      keys.sort((a, b) => a.localeCompare(b));
-      return keys;
+    listCards(id) {
+      return memoryAwait(async () => {
+        const dir = memoryDir(home, id);
+        await readMetaAt(home, id);
+        const keys = (await currentCards(dir)).map((card) => card.key);
+        keys.sort((a, b) => a.localeCompare(b));
+        return keys;
+      });
     },
 
-    async searchCards(id, query) {
-      const dir = memoryDir(home, id);
-      await readMetaAt(home, id);
-      if (typeof query !== "string" || query.length === 0) return [];
-      const needle = query.toLowerCase();
-      const hits: MemoryCardHit[] = [];
-      for (const card of await currentCards(dir)) {
-        if (!card.key.toLowerCase().includes(needle) && !card.body.toLowerCase().includes(needle)) continue;
-        hits.push({ key: card.key, snippet: snippetFor(card.key, card.body, query) });
-      }
-      hits.sort((a, b) => a.key.localeCompare(b.key));
-      return hits.slice(0, MEMORY_SEARCH_MAX);
+    searchCards(id, query) {
+      return memoryAwait(async () => {
+        const dir = memoryDir(home, id);
+        await readMetaAt(home, id);
+        if (typeof query !== "string" || query.length === 0) return [];
+        const needle = query.toLowerCase();
+        const hits: MemoryCardHit[] = [];
+        for (const card of await currentCards(dir)) {
+          if (!card.key.toLowerCase().includes(needle) && !card.body.toLowerCase().includes(needle)) continue;
+          hits.push({ key: card.key, snippet: snippetFor(card.key, card.body, query) });
+        }
+        hits.sort((a, b) => a.key.localeCompare(b.key));
+        return hits.slice(0, MEMORY_SEARCH_MAX);
+      });
     },
 
-    async deleteCard(id, key) {
-      const dir = memoryDir(home, id);
-      await readMetaAt(home, id);
-      const trimmed = checkKey(key);
-      const paths = cardPaths(dir, trimmed);
-      if (!(await readCardFile(paths.current))) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
-      try {
-        await rm(paths.current, { force: true });
-        await rm(paths.previous, { force: true });
-      } catch {
-        throw new MemoryError("MEMORY_UNREADABLE");
-      }
+    deleteCard(id, key) {
+      return memoryAwait(async () => {
+        const dir = memoryDir(home, id);
+        await readMetaAt(home, id);
+        const trimmed = checkKey(key);
+        const paths = cardPaths(dir, trimmed);
+        if (!(await readCardFile(paths.current))) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
+        try {
+          await rm(paths.current, { force: true });
+          await rm(paths.previous, { force: true });
+        } catch {
+          throw new MemoryError("MEMORY_UNREADABLE");
+        }
+      });
     },
   };
 }

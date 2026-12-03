@@ -2,6 +2,9 @@ import { pinPipelineRevision } from "./pinCatalogRevision.js";
 import { readPinnedRevision } from "./runRevision.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Cause, Effect, Exit } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { RunSubmission } from "../runstore/submission.js";
 import type { StagePort } from "../agent/port.js";
 import {
@@ -182,6 +185,40 @@ function resolveStageProcessLauncher(
   return new StageProcessLauncher();
 }
 
+export function startPreflightEffect(loaded: LoadedPipeline, projectRoot: string) {
+  return Effect.gen(function* () {
+    const result = yield* Effect.tryPromise({
+      try: () =>
+        runPipelinePreflight(loaded, {
+          projectRoot,
+          forStart: true,
+        }),
+      catch: (cause) =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    });
+    if (!result.ok) {
+      const code =
+        preflightFailureCode(result, { forStart: true }) ?? "missing_tool";
+      return yield* Effect.fail(new PipelinePreflightError(code, result));
+    }
+    return result;
+  });
+}
+
+export function runStartPreflight(loaded: LoadedPipeline, projectRoot: string) {
+  return Effect.runPromiseExit(startPreflightEffect(loaded, projectRoot));
+}
+
+function errorFromPreflightExit(squashed: unknown): Error {
+  if (squashed instanceof Error) {
+    return squashed;
+  }
+  if (typeof squashed === "string") {
+    return new Error(squashed);
+  }
+  return new Error("Effect failed");
+}
+
 async function preparePipeline(options: {
   dispatchKey?: string;
   submission?: RunSubmission;
@@ -227,7 +264,12 @@ async function preparePipeline(options: {
     options.reuseExistingRun === true && options.runId !== undefined
       ? await readPinnedRevision(
           options.store,
-          await options.store.readRunMeta(options.runId),
+          await runEffect(
+            Effect.gen(function* () {
+              const store = yield* RunStoreService;
+              return yield* store.readRunMeta(options.runId!);
+            }).pipe(Effect.provide(runStoreFromInstance(options.store))),
+          ),
         )
       : undefined;
   let loaded: LoadedPipeline;
@@ -249,15 +291,14 @@ async function preparePipeline(options: {
     validationFindings = loadResult.findings;
   }
 
-  const preflight = await runPipelinePreflight(loaded, {
-    projectRoot: options.projectRoot ?? options.cwd,
-    forStart: true,
-  });
-  if (!preflight.ok) {
-    const code =
-      preflightFailureCode(preflight, { forStart: true }) ?? "missing_tool";
-    throw new PipelinePreflightError(code, preflight);
+  const preflightExit = await runStartPreflight(
+    loaded,
+    options.projectRoot ?? options.cwd,
+  );
+  if (Exit.isFailure(preflightExit)) {
+    throw errorFromPreflightExit(Cause.squash(preflightExit.cause));
   }
+  const preflight = preflightExit.value;
 
   const taskYaml =
     options.taskYaml ??
@@ -339,15 +380,23 @@ async function preparePipeline(options: {
         ? { runBranch: options.runBranch }
         : {}),
     });
-    const activated = await options.store.tryUpdateRunStatus(
-      runId,
-      "running",
-      "queued",
+    const activated = await runEffect(
+      Effect.gen(function* () {
+        const store = yield* RunStoreService;
+        return yield* store.tryUpdateRunStatus(runId, "running", "queued");
+      }).pipe(Effect.provide(runStoreFromInstance(options.store))),
     );
     if (!activated) {
       let currentStatus: string | undefined;
       try {
-        currentStatus = (await options.store.readRunMeta(runId)).status;
+        currentStatus = (
+          await runEffect(
+            Effect.gen(function* () {
+              const store = yield* RunStoreService;
+              return yield* store.readRunMeta(runId);
+            }).pipe(Effect.provide(runStoreFromInstance(options.store))),
+          )
+        ).status;
       } catch {
         currentStatus = undefined;
       }
@@ -396,45 +445,56 @@ async function preparePipeline(options: {
     });
     const pinned =
       pipelinePath !== undefined
-        ? await pinPipelineRevision({
-            store: options.store,
-            owner: options.owner,
-            projectRoot,
-            pipelineFile: pipelinePath,
-          })
+        ? await runEffect(
+            Effect.tryPromise({
+              try: () =>
+                pinPipelineRevision({
+                  store: options.store,
+                  owner: options.owner,
+                  projectRoot,
+                  pipelineFile: pipelinePath,
+                }),
+              catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+            }),
+          )
         : undefined;
-    run = await options.store.createRun({
-      dispatchKey: options.dispatchKey,
-      submission: options.submission,
-      runId,
-      pipelineId: loaded.pipeline.id,
-      taskYaml,
-      taskId: task.id,
-      checkoutRoot,
-      gitSha: options.gitSha,
-      ciPrUrl: options.ciPrUrl,
-      ciJobUrl: options.ciJobUrl,
-      pipelineDag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
-      catalogRevision: pinned?.hash ?? null,
-      pipelinePath,
-      taskPath,
-      projectRoot,
-      repository: options.repository,
-      ref: options.ref,
-      resolvedSha: options.resolvedSha,
-      runBranch: options.runBranch,
-      gitAuthorName: gitIdentity.name,
-      gitAuthorEmail: gitIdentity.email,
-      pipelineSource: persistence.fields.pipelineSource,
-      ...(persistence.fields.pipelineBody !== undefined
-        ? { pipelineBody: persistence.fields.pipelineBody }
-        : {}),
-      ...(callerId !== null ? { callerId } : {}),
-      ...(options.origin !== undefined ? { origin: options.origin } : {}),
-      runManifest,
-      skipGates: options.skipGates,
-      owner: options.owner,
-    });
+    run = await runEffect(
+      Effect.gen(function* () {
+        const store = yield* RunStoreService;
+        return yield* store.createRun({
+          dispatchKey: options.dispatchKey,
+          submission: options.submission,
+          runId,
+          pipelineId: loaded.pipeline.id,
+          taskYaml,
+          taskId: task.id,
+          checkoutRoot,
+          gitSha: options.gitSha,
+          ciPrUrl: options.ciPrUrl,
+          ciJobUrl: options.ciJobUrl,
+          pipelineDag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
+          catalogRevision: pinned?.hash ?? null,
+          pipelinePath,
+          taskPath,
+          projectRoot,
+          repository: options.repository,
+          ref: options.ref,
+          resolvedSha: options.resolvedSha,
+          runBranch: options.runBranch,
+          gitAuthorName: gitIdentity.name,
+          gitAuthorEmail: gitIdentity.email,
+          pipelineSource: persistence.fields.pipelineSource,
+          ...(persistence.fields.pipelineBody !== undefined
+            ? { pipelineBody: persistence.fields.pipelineBody }
+            : {}),
+          ...(callerId !== null ? { callerId } : {}),
+          ...(options.origin !== undefined ? { origin: options.origin } : {}),
+          runManifest,
+          skipGates: options.skipGates,
+          owner: options.owner,
+        });
+      }).pipe(Effect.provide(runStoreFromInstance(options.store))),
+    );
   }
   if (options.skills !== undefined && Object.keys(options.skills).length > 0) {
     await materializeRunSkills(run.workspaceDir, options.skills);
@@ -647,7 +707,12 @@ export async function startPipeline(options: {
     stageProcessLauncher: prepared.stageProcessLauncher,
     schedulingHalt: options.schedulingHalt,
   }).catch(async (err) => {
-    await prepared.store.updateRunStatus(prepared.run.runId, "failed").catch(() => undefined);
+    await runEffect(
+      Effect.gen(function* () {
+        const store = yield* RunStoreService;
+        yield* store.updateRunStatus(prepared.run.runId, "failed");
+      }).pipe(Effect.provide(runStoreFromInstance(prepared.store))),
+    ).catch(() => undefined);
     await finaliseStoredRunManifest(prepared.store, prepared.run.runId).catch(
       () => undefined,
     );

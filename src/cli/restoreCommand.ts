@@ -6,6 +6,19 @@ import {
 import { StoreSchemaError } from "../runstore/sqlite/storeSchemaError.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { probeGlobalServiceDetailed } from "../server/ensureGlobalService.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function restoreCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const RESTORE_USAGE = `Usage:
   sf restore <file> [--force] [--json]
@@ -85,14 +98,15 @@ export async function runRestoreCommand(
     out.error(RESTORE_USAGE);
     return 1;
   }
+  const archiveFile = parsed.file;
 
   try {
-    const result = await applyRestoreArchive({
-      archivePath: path.resolve(parsed.file),
+    const result = await restoreCall(() => applyRestoreArchive({
+      archivePath: path.resolve(archiveFile),
       homeDir: globalStageflowHome(),
       force: parsed.force,
       probe: options.probe,
-    });
+    }));
     if (parsed.json) {
       out.log(JSON.stringify({ ok: true, ...result }));
     } else {

@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { AgentError, isAgentError } from "../agents/errors.js";
+import { runEffect } from "../effect/runEffect.js";
 import { HostNotAcceptingError } from "../runtime/hostWorkGate.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
 import { describeToolkit } from "../toolkit/index.js";
@@ -22,6 +24,20 @@ type Route = { method: string; pattern: RegExp; handle: (ctx: Ctx) => Promise<vo
 
 const MAX_BODY_BYTES = 256 * 1024;
 const CONSOLE_ACTOR = { source: "console" as const };
+
+function agentCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof AgentError || cause instanceof HostNotAcceptingError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   try {
@@ -68,7 +84,7 @@ function sessionQuery(url: URL): SessionQuery {
 
 /** A session must belong to the agent named in the path, or the request is a 404. */
 async function sessionFor(ctx: Ctx, agentId: string, sessionId: string) {
-  const detail = await ctx.host.service.getSession(ctx.projectRoot, sessionId);
+  const detail = await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId));
   if (detail.session.agentId !== agentId) throw new AgentError("agent.session_not_found");
   return detail;
 }
@@ -95,7 +111,7 @@ async function chat(ctx: Ctx, agentId: string): Promise<void> {
     });
 
   if (!wantsStream) {
-    ctx.json(ctx.res, 200, await send());
+    ctx.json(ctx.res, 200, await agentCall(() => send()));
     return;
   }
 
@@ -109,23 +125,25 @@ async function chat(ctx: Ctx, agentId: string): Promise<void> {
     else ctx.host.chat.stopOpening(agentId);
   });
   try {
-    const detail = await send(
-      (text) => {
-        writes = writes.then(() => writeFrame(ctx.res, { type: "delta", text }));
-      },
-      (preview) => {
-        writes = writes.then(() =>
-          writeFrame(ctx.res, {
-            type: "ui_preview",
-            phase: preview.phase,
-            ...(preview.phase === "error" ? { message: preview.message } : {}),
-          }),
-        );
-      },
-      (id) => {
-        openedId = id;
-        writes = writes.then(() => writeFrame(ctx.res, { type: "session", sessionId: id }));
-      },
+    const detail = await agentCall(() =>
+      send(
+        (text) => {
+          writes = writes.then(() => writeFrame(ctx.res, { type: "delta", text }));
+        },
+        (preview) => {
+          writes = writes.then(() =>
+            writeFrame(ctx.res, {
+              type: "ui_preview",
+              phase: preview.phase,
+              ...(preview.phase === "error" ? { message: preview.message } : {}),
+            }),
+          );
+        },
+        (id) => {
+          openedId = id;
+          writes = writes.then(() => writeFrame(ctx.res, { type: "session", sessionId: id }));
+        },
+      ),
     );
     finished = true;
     await writes;
@@ -147,14 +165,14 @@ const routes: Route[] = [
   {
     method: "GET",
     pattern: /^\/api\/agents$/,
-    handle: async (ctx) => ctx.json(ctx.res, 200, { agents: await ctx.host.service.list(ctx.projectRoot) }),
+    handle: async (ctx) => ctx.json(ctx.res, 200, { agents: await agentCall(() => ctx.host.service.list(ctx.projectRoot)) }),
   },
   {
     method: "POST",
     pattern: /^\/api\/agents$/,
     handle: async (ctx) => {
       const body = await readBody(ctx.req);
-      ctx.json(ctx.res, 201, await ctx.host.service.create(ctx.projectRoot, body.definition, CONSOLE_ACTOR));
+      ctx.json(ctx.res, 201, await agentCall(() => ctx.host.service.create(ctx.projectRoot, body.definition, CONSOLE_ACTOR)));
     },
   },
   {
@@ -162,7 +180,7 @@ const routes: Route[] = [
     pattern: /^\/api\/agents\/validate$/,
     handle: async (ctx) => {
       const body = await readBody(ctx.req);
-      ctx.json(ctx.res, 200, await ctx.host.service.validate(ctx.projectRoot, body.definition));
+      ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.validate(ctx.projectRoot, body.definition)));
     },
   },
   {
@@ -174,7 +192,7 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/channel$/,
     handle: async (ctx) => {
-      const detail = await ctx.host.service.get(ctx.projectRoot, ctx.params[0]!);
+      const detail = await agentCall(() => ctx.host.service.get(ctx.projectRoot, ctx.params[0]!));
       const connectionId = detail.definition?.channel?.connection_id ?? null;
       // `listener` is absent for webhook providers and for agents that are disabled.
       const listener = connectionId ? ctx.host.channelListeners?.status(connectionId) : undefined;
@@ -191,20 +209,20 @@ const routes: Route[] = [
     pattern: /^\/api\/agents\/([^/]+)\/sessions\/([^/]+)\/turns\/([^/]+)\/delivery\/(resend|delivered)$/,
     handle: async (ctx) => {
       const [agentId, sessionId, turnId, action] = ctx.params as [string, string, string, string];
-      const session = await ctx.host.service.getSession(ctx.projectRoot, sessionId);
+      const session = await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId));
       if (session.session.agentId !== agentId || !session.turns.some((turn) => turn.id === turnId)) throw new AgentError("agent.session_not_found");
-      if (action === "resend") await ctx.host.delivery.resend(turnId);
+      if (action === "resend") await agentCall(() => ctx.host.delivery.resend(turnId));
       else ctx.host.delivery.markDelivered(turnId);
-      ctx.json(ctx.res, 200, await ctx.host.service.getSession(ctx.projectRoot, sessionId));
+      ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId)));
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/channel\/contact$/,
     handle: async (ctx) => {
-      const detail = await ctx.host.service.get(ctx.projectRoot, ctx.params[0]!);
+      const detail = await agentCall(() => ctx.host.service.get(ctx.projectRoot, ctx.params[0]!));
       const connectionId = detail.definition?.channel?.connection_id;
-      const found = connectionId ? await ctx.host.channelContact(connectionId) : undefined;
+      const found = connectionId ? await agentCall(() => ctx.host.channelContact(connectionId)) : undefined;
       ctx.json(ctx.res, 200, { connectionId: connectionId ?? null, ...(found ?? {}) });
     },
   },
@@ -215,19 +233,21 @@ const routes: Route[] = [
       ctx.json(
         ctx.res,
         200,
-        await ctx.host.service.listAllSessions(ctx.projectRoot, sessionQuery(ctx.url), ctx.url.searchParams.get("agent") || undefined),
+        await agentCall(() =>
+          ctx.host.service.listAllSessions(ctx.projectRoot, sessionQuery(ctx.url), ctx.url.searchParams.get("agent") || undefined),
+        ),
       ),
   },
   {
     method: "GET",
     pattern: /^\/api\/agents\/approvals$/,
     handle: async (ctx) =>
-      ctx.json(ctx.res, 200, { approvals: await ctx.host.service.pendingApprovals(ctx.projectRoot) }),
+      ctx.json(ctx.res, 200, { approvals: await agentCall(() => ctx.host.service.pendingApprovals(ctx.projectRoot)) }),
   },
   {
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)$/,
-    handle: async (ctx) => ctx.json(ctx.res, 200, await ctx.host.service.get(ctx.projectRoot, ctx.params[0]!)),
+    handle: async (ctx) => ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.get(ctx.projectRoot, ctx.params[0]!))),
   },
   {
     method: "POST",
@@ -237,15 +257,17 @@ const routes: Route[] = [
       ctx.json(
         ctx.res,
         200,
-        await ctx.host.service.save(
-          ctx.projectRoot,
-          ctx.params[0]!,
-          {
-            baseRevision: requireInt(body.baseRevision, "baseRevision"),
-            definition: body.definition,
-            summary: optionalText(body.summary) ?? null,
-          },
-          CONSOLE_ACTOR,
+        await agentCall(() =>
+          ctx.host.service.save(
+            ctx.projectRoot,
+            ctx.params[0]!,
+            {
+              baseRevision: requireInt(body.baseRevision, "baseRevision"),
+              definition: body.definition,
+              summary: optionalText(body.summary) ?? null,
+            },
+            CONSOLE_ACTOR,
+          ),
         ),
       );
     },
@@ -257,14 +279,14 @@ const routes: Route[] = [
       ctx.json(
         ctx.res,
         200,
-        await ctx.host.service.setEnabled(ctx.projectRoot, ctx.params[0]!, ctx.params[1] === "enable", CONSOLE_ACTOR),
+        await agentCall(() => ctx.host.service.setEnabled(ctx.projectRoot, ctx.params[0]!, ctx.params[1] === "enable", CONSOLE_ACTOR)),
       ),
   },
   {
     method: "POST",
     pattern: /^\/api\/agents\/([^/]+)\/archive$/,
     handle: async (ctx) => {
-      await ctx.host.service.archive(ctx.projectRoot, ctx.params[0]!);
+      await agentCall(() => ctx.host.service.archive(ctx.projectRoot, ctx.params[0]!));
       ctx.json(ctx.res, 200, { archived: true });
     },
   },
@@ -272,24 +294,21 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/revisions$/,
     handle: async (ctx) =>
-      ctx.json(ctx.res, 200, { revisions: await ctx.host.service.listRevisions(ctx.projectRoot, ctx.params[0]!) }),
+      ctx.json(ctx.res, 200, { revisions: await agentCall(() => ctx.host.service.listRevisions(ctx.projectRoot, ctx.params[0]!)) }),
   },
   {
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/revisions\/(\d+)$/,
     handle: async (ctx) =>
-      ctx.json(ctx.res, 200, await ctx.host.service.getRevision(ctx.projectRoot, ctx.params[0]!, Number(ctx.params[1]))),
+      ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.getRevision(ctx.projectRoot, ctx.params[0]!, Number(ctx.params[1])))),
   },
   {
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/revisions\/(\d+)\/diff\/(\d+)$/,
     handle: async (ctx) =>
       ctx.json(ctx.res, 200, {
-        lines: await ctx.host.service.diffRevisions(
-          ctx.projectRoot,
-          ctx.params[0]!,
-          Number(ctx.params[1]),
-          Number(ctx.params[2]),
+        lines: await agentCall(() =>
+          ctx.host.service.diffRevisions(ctx.projectRoot, ctx.params[0]!, Number(ctx.params[1]), Number(ctx.params[2])),
         ),
       }),
   },
@@ -301,11 +320,13 @@ const routes: Route[] = [
       ctx.json(
         ctx.res,
         200,
-        await ctx.host.service.restore(
-          ctx.projectRoot,
-          ctx.params[0]!,
-          { revision: Number(ctx.params[1]), baseRevision: requireInt(body.baseRevision, "baseRevision") },
-          CONSOLE_ACTOR,
+        await agentCall(() =>
+          ctx.host.service.restore(
+            ctx.projectRoot,
+            ctx.params[0]!,
+            { revision: Number(ctx.params[1]), baseRevision: requireInt(body.baseRevision, "baseRevision") },
+            CONSOLE_ACTOR,
+          ),
         ),
       );
     },
@@ -314,7 +335,7 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/api\/agents\/([^/]+)\/sessions$/,
     handle: async (ctx) =>
-      ctx.json(ctx.res, 200, await ctx.host.service.listSessions(ctx.projectRoot, ctx.params[0]!, sessionQuery(ctx.url))),
+      ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.listSessions(ctx.projectRoot, ctx.params[0]!, sessionQuery(ctx.url)))),
   },
   {
     method: "GET",
@@ -326,12 +347,14 @@ const routes: Route[] = [
     pattern: /^\/api\/agents\/([^/]+)\/sessions\/([^/]+)\/ui-events$/,
     handle: async (ctx) => {
       const body = await readBody(ctx.req);
-      const result = await ctx.host.uiEvents({
-        projectRoot: ctx.projectRoot,
-        agentId: ctx.params[0]!,
-        sessionId: ctx.params[1]!,
-        body,
-      });
+      const result = await agentCall(() =>
+        ctx.host.uiEvents({
+          projectRoot: ctx.projectRoot,
+          agentId: ctx.params[0]!,
+          sessionId: ctx.params[1]!,
+          body,
+        }),
+      );
       ctx.json(ctx.res, result.status, result.body);
     },
   },
@@ -349,11 +372,13 @@ const routes: Route[] = [
     pattern: /^\/api\/agents\/([^/]+)\/sessions\/([^/]+)\/approval\/(approve|deny)$/,
     handle: async (ctx) => {
       await sessionFor(ctx, ctx.params[0]!, ctx.params[1]!);
-      const approval = await ctx.host.service.decideApproval(
-        ctx.projectRoot,
-        ctx.params[1]!,
-        ctx.params[2] === "approve" ? "approve" : "deny",
-        { kind: "operator" },
+      const approval = await agentCall(() =>
+        ctx.host.service.decideApproval(
+          ctx.projectRoot,
+          ctx.params[1]!,
+          ctx.params[2] === "approve" ? "approve" : "deny",
+          { kind: "operator" },
+        ),
       );
       ctx.json(ctx.res, 200, { approval, session: await sessionFor(ctx, ctx.params[0]!, ctx.params[1]!) });
     },

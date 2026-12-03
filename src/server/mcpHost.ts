@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { StagePort } from "../agent/port.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
@@ -26,6 +28,16 @@ import {
   makeDrainableHostFromOptional,
   type ShutdownController,
 } from "./shutdown.js";
+
+function hostMcpCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export type McpServerOptions = {
   agent: StagePort;
@@ -65,7 +77,7 @@ export async function startMcpServer(
 ): Promise<HttpHostEnvelope & { shutdown: ShutdownController }> {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
-  const boot = await bootstrapStageflowHost({
+  const boot = await hostMcpCall(() => bootstrapStageflowHost({
     ...(options as StageflowHostOptions),
     listen: { host, port },
     ...(options.updateFetch ? { updateFetch: options.updateFetch } : {}),
@@ -77,9 +89,9 @@ export async function startMcpServer(
     ...(options.updateExecutor ? { updateExecutor: options.updateExecutor } : {}),
     ...(options.updateDrain ? { updateDrain: options.updateDrain } : {}),
     ...(options.updateDrainDeadlineMs !== undefined ? { updateDrainDeadlineMs: options.updateDrainDeadlineMs } : {}),
-  });
+  }));
   try {
-    return await launchMcpServer(boot, options, host, port);
+    return await hostMcpCall(() => launchMcpServer(boot, options, host, port));
   } catch (error) {
     boot.updateService?.dispose();
     boot.telemetry.dispose();
@@ -135,7 +147,7 @@ async function launchMcpServer(
           guideChat: boot.guideChat,
           workshopPin: boot.workshopPin,
         });
-  const envelope = await createHttpHost({
+  const envelope = await hostMcpCall(() => createHttpHost({
     boot,
     host,
     port,
@@ -145,7 +157,7 @@ async function launchMcpServer(
     maxConnections: options.maxConnections,
     routes,
     ...(boot.boundPort !== undefined ? { bound: boot.boundPort } : {}),
-  });
+  }));
   boot.setEvalCallbackBase?.(envelope.url);
   shutdown = installShutdownController({
     server: envelope.server,
@@ -167,7 +179,9 @@ async function launchMcpServer(
         callback?.(error);
         return;
       }
-      void shutdownHostTelemetry(boot.telemetry).finally(() => callback?.(error));
+      void hostMcpCall(() => shutdownHostTelemetry(boot.telemetry)).finally(() =>
+        callback?.(error),
+      );
     });
   }) as typeof envelope.server.close;
   envelope.server.on("close", () => {

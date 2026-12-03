@@ -1,6 +1,19 @@
 import type { LoadedPipeline } from "../types/pipeline.js";
 import { loadPipeline } from "../config/loadPipeline.js";
 import { renderGraph } from "./graphRender.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function graphCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const GRAPH_USAGE = `Usage:
   sf graph --pipeline <path> [--json]
@@ -85,8 +98,9 @@ export async function runGraphCommand(
     if (parsed.pipeline === undefined) {
       throw new Error("Missing value for --pipeline");
     }
+    const pipeline = parsed.pipeline;
 
-    const loaded = await loadPipelineFn(parsed.pipeline, { cwd, projectRoot });
+    const loaded = await graphCall(() => loadPipelineFn(pipeline, { cwd, projectRoot }));
 
     if (parsed.json) {
       out.log(JSON.stringify(loaded.dag, null, 2));

@@ -1,7 +1,8 @@
+import { Effect, Result } from "effect";
 import { parse as parseYaml } from "yaml";
 import type { CheckoutDescriptor, TaskFile, TaskGitIdentity } from "../types/task.js";
 import { resolveWorkspaceBinding } from "../runtime/workspaceBinding.js";
-import { loadFailure, loadSuccess, type LoadOutcome } from "./loadOutcome.js";
+import { loadFailure, loadSuccess, type LoadIssue, type LoadOutcome } from "./loadOutcome.js";
 import { yamlParsePosition } from "./yamlParsePosition.js";
 import {
   catalogReadErrorMessage,
@@ -10,6 +11,8 @@ import {
   type CatalogSource,
 } from "./catalogSource.js";
 import { folderLoadScope, sourceLoadScope, type CatalogLoadScope } from "./catalogLoadScope.js";
+import { runEffect } from "../effect/runEffect.js";
+import { CatalogSourceService, catalogSourceFromInstance } from "./catalogSourceEffect.js";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,7 +36,6 @@ function parseGitIdentity(raw: unknown): TaskGitIdentity | undefined {
   return identity;
 }
 
-/** Structural TaskFile shape only — does not enforce workspace binding XOR. */
 export function coerceTaskFile(raw: unknown): TaskFile | undefined {
   const record = raw as Record<string, unknown> | null | undefined;
   if (typeof record?.id !== "string" || typeof record?.goal !== "string") {
@@ -61,91 +63,135 @@ export function coerceTaskFile(raw: unknown): TaskFile | undefined {
   };
 }
 
+function toLoadOutcome<A>(effect: Effect.Effect<A, readonly LoadIssue[]>): LoadOutcome<A> {
+  const result = Effect.runSync(Effect.result(effect));
+  if (Result.isFailure(result)) {
+    return loadFailure([...result.failure]);
+  }
+  return loadSuccess(result.success);
+}
+
+function parseTaskFileEffect(raw: unknown, source = "task"): Effect.Effect<TaskFile, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const record = raw as Record<string, unknown> | null | undefined;
+    const task = coerceTaskFile(raw);
+    if (task === undefined) {
+      if (typeof record?.id === "string" && typeof record?.goal === "string") {
+        return yield* Effect.fail([
+          {
+            code: "task.invalid_shape",
+            message: `Invalid ${source}: input must be an object`,
+            category: "task",
+            taskId: record.id,
+          },
+        ] satisfies readonly LoadIssue[]);
+      }
+      return yield* Effect.fail([
+        {
+          code: "task.invalid_shape",
+          message: `Invalid ${source}: id and goal are required strings`,
+          category: "task",
+          taskId: typeof record?.id === "string" ? record.id : undefined,
+        },
+      ] satisfies readonly LoadIssue[]);
+    }
+
+    const binding = resolveWorkspaceBinding(task);
+    if (!binding.ok) {
+      return yield* Effect.fail(
+        binding.issues.map((issue) => {
+          if (issue.category !== "task") return issue;
+          return { ...issue, taskId: task.id };
+        }),
+      );
+    }
+
+    if (isPlainObject(record?.checkout)) {
+      const { branch, base } = record.checkout;
+      if (branch !== undefined && typeof branch !== "string") {
+        return yield* Effect.fail([
+          {
+            code: "task.invalid_shape",
+            message: `Invalid ${source}: checkout.branch must be a string`,
+            category: "task",
+            taskId: task.id,
+          },
+        ] satisfies readonly LoadIssue[]);
+      }
+      if (base !== undefined && typeof base !== "string") {
+        return yield* Effect.fail([
+          {
+            code: "task.invalid_shape",
+            message: `Invalid ${source}: checkout.base must be a string`,
+            category: "task",
+            taskId: task.id,
+          },
+        ] satisfies readonly LoadIssue[]);
+      }
+    }
+
+    return yield* Effect.succeed(task);
+  });
+}
+
 export function parseTaskFile(raw: unknown, source = "task"): LoadOutcome<TaskFile> {
-  const record = raw as Record<string, unknown> | null | undefined;
-  const task = coerceTaskFile(raw);
-  if (task === undefined) {
-    if (typeof record?.id === "string" && typeof record?.goal === "string") {
-      return loadFailure([
-        {
-          code: "task.invalid_shape",
-          message: `Invalid ${source}: input must be an object`,
-          category: "task",
-          taskId: record.id,
-        },
-      ]);
-    }
-    return loadFailure([
-      {
-        code: "task.invalid_shape",
-        message: `Invalid ${source}: id and goal are required strings`,
-        category: "task",
-        taskId: typeof record?.id === "string" ? record.id : undefined,
-      },
-    ]);
-  }
+  return toLoadOutcome(parseTaskFileEffect(raw, source));
+}
 
-  const binding = resolveWorkspaceBinding(task);
-  if (!binding.ok) {
-    return loadFailure(
-      binding.issues.map((issue) => {
-        if (issue.category !== "task") return issue;
-        return { ...issue, taskId: task.id };
-      }),
-    );
-  }
-
-  if (isPlainObject(record?.checkout)) {
-    const { branch, base } = record.checkout;
-    if (branch !== undefined && typeof branch !== "string") {
-      return loadFailure([
+function loadTaskFromYamlOutcomeEffect(
+  yamlText: string,
+  source = "task yaml",
+): Effect.Effect<TaskFile, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const raw = yield* Effect.try({
+      try: () => parseYaml(yamlText),
+      catch: (err): readonly LoadIssue[] => [
         {
-          code: "task.invalid_shape",
-          message: `Invalid ${source}: checkout.branch must be a string`,
+          code: "task.load_error",
+          message: err instanceof Error ? err.message : String(err),
           category: "task",
-          taskId: task.id,
+          ...yamlParsePosition(err),
         },
-      ]);
-    }
-    if (base !== undefined && typeof base !== "string") {
-      return loadFailure([
-        {
-          code: "task.invalid_shape",
-          message: `Invalid ${source}: checkout.base must be a string`,
-          category: "task",
-          taskId: task.id,
-        },
-      ]);
-    }
-  }
-
-  return loadSuccess(task);
+      ],
+    });
+    return yield* parseTaskFileEffect(raw, source);
+  });
 }
 
 export function loadTaskFromYamlOutcome(
   yamlText: string,
   source = "task yaml",
 ): LoadOutcome<TaskFile> {
-  let raw: unknown;
-  try {
-    raw = parseYaml(yamlText);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      {
-        code: "task.load_error",
-        message,
-        category: "task",
-        ...yamlParsePosition(err),
-      },
-    ]);
-  }
-  return parseTaskFile(raw, source);
+  return toLoadOutcome(loadTaskFromYamlOutcomeEffect(yamlText, source));
+}
+
+function loadTaskInScopeEffect(
+  scope: CatalogLoadScope,
+  taskPath: CatalogPath,
+): Effect.Effect<LoadOutcome<TaskFile>, never, CatalogSourceService> {
+  return Effect.gen(function* () {
+    const filePath = scope.display.toDisplay(taskPath);
+    const catalogSource = yield* CatalogSourceService;
+    const readResult = yield* Effect.result(catalogSource.readText(taskPath));
+    if (Result.isFailure(readResult)) {
+      const message = catalogReadErrorMessage(readResult.failure, filePath);
+      return loadFailure([
+        {
+          code: "task.load_error",
+          message,
+          category: "task",
+        },
+      ]);
+    }
+    return loadTaskFromYamlOutcome(readResult.success, `task file ${filePath}`);
+  });
 }
 
 export async function loadTaskOutcome(filePath: string): Promise<LoadOutcome<TaskFile>> {
   const { scope, anchor } = folderLoadScope(filePath);
-  return loadTaskInScope(scope, anchor);
+  return runEffect(
+    loadTaskInScopeEffect(scope, anchor).pipe(Effect.provide(catalogSourceFromInstance(scope.source))),
+  );
 }
 
 export async function loadTaskFromSourceOutcome(
@@ -153,28 +199,10 @@ export async function loadTaskFromSourceOutcome(
   taskPath: CatalogPath,
   options: { display?: CatalogPathDisplay } = {},
 ): Promise<LoadOutcome<TaskFile>> {
-  return loadTaskInScope(sourceLoadScope(source, options), taskPath);
-}
-
-async function loadTaskInScope(
-  scope: CatalogLoadScope,
-  taskPath: CatalogPath,
-): Promise<LoadOutcome<TaskFile>> {
-  const filePath = scope.display.toDisplay(taskPath);
-  let yamlText: string;
-  try {
-    yamlText = await scope.source.readText(taskPath);
-  } catch (err) {
-    const message = catalogReadErrorMessage(err, filePath);
-    return loadFailure([
-      {
-        code: "task.load_error",
-        message,
-        category: "task",
-      },
-    ]);
-  }
-  return loadTaskFromYamlOutcome(yamlText, `task file ${filePath}`);
+  const scope = sourceLoadScope(source, options);
+  return runEffect(
+    loadTaskInScopeEffect(scope, taskPath).pipe(Effect.provide(catalogSourceFromInstance(source))),
+  );
 }
 
 export function loadTaskFromYaml(

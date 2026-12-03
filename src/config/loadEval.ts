@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Effect, Result } from "effect";
 import { parse as parseYaml } from "yaml";
+import { runEffect } from "../effect/runEffect.js";
 import { AGENT_ID_PATTERN, isReservedAgentId } from "../agents/agentId.js";
 import { canonicalJson, hash6, sha256Hex } from "../evals/canonical.js";
 import { EVAL_LIMITS } from "../evals/constants.js";
@@ -1180,27 +1182,34 @@ export function graderHashShort(grader: Pick<ResolvedGrader, "hash">): string {
   return hash6(grader.hash);
 }
 
-export function parseEvalOutcome(
+function toLoadOutcome<A>(effect: Effect.Effect<A, readonly LoadIssue[]>): LoadOutcome<A> {
+  const result = Effect.runSync(Effect.result(effect));
+  if (Result.isFailure(result)) {
+    return loadFailure([...result.failure]);
+  }
+  return loadSuccess(result.success);
+}
+
+function parseEvalOutcomeEffect(
   yamlText: string,
   filePath: string,
   projectRoot: string,
-): LoadOutcome<LoadedEval> {
-  let raw: unknown;
-  try {
-    raw = parseYaml(yamlText);
-  } catch (err) {
-    return loadFailure([
-      {
-        ...evalIssue("eval.load_error", err instanceof Error ? err.message : String(err)),
-        ...yamlParsePosition(err),
-      },
-    ]);
-  }
-  if (!isPlainObject(raw)) {
-    return loadFailure([evalIssue("eval.not_object", "Eval file must be a YAML mapping")]);
-  }
+): Effect.Effect<LoadedEval, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const raw = yield* Effect.try({
+      try: () => parseYaml(yamlText),
+      catch: (err): readonly LoadIssue[] => [
+        {
+          ...evalIssue("eval.load_error", err instanceof Error ? err.message : String(err)),
+          ...yamlParsePosition(err),
+        },
+      ],
+    });
+    if (!isPlainObject(raw)) {
+      return yield* Effect.fail([evalIssue("eval.not_object", "Eval file must be a YAML mapping")]);
+    }
 
-  const c = new Collector();
+    const c = new Collector();
   c.unknownKeys(raw, TOP_KEYS, "the eval file");
 
   if (raw.version !== 1) {
@@ -1281,34 +1290,67 @@ export function parseEvalOutcome(
     });
   }
 
-  if (c.issues.length > 0 || !target || dataset === undefined || typeof id !== "string") {
-    return loadFailure(c.issues);
-  }
+    if (c.issues.length > 0 || !target || dataset === undefined || typeof id !== "string") {
+      return yield* Effect.fail(c.issues);
+    }
 
-  const file: EvalFile = {
-    version: 1,
-    id,
-    ...(name !== undefined ? { name } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(type !== undefined ? { type } : {}),
-    target,
-    dataset,
-    ...(task !== undefined ? { task } : {}),
-    ...(defaults !== undefined ? { defaults } : {}),
-    ...(conversation !== undefined ? { conversation } : {}),
-    graders: parsedGraders.map((g) => g.config),
-    ...(budget !== undefined ? { budget } : {}),
-  };
-  const graders = parsedGraders.map(
-    (g) => ({ ...g.resolved, hash: graderHash(g.resolved) }) as ResolvedGrader,
-  );
-  return loadSuccess({
-    path: absPath,
-    relPath: path.relative(root, absPath).split(path.sep).join("/"),
-    id,
-    fileHash: sha256Hex(Buffer.from(yamlText, "utf8")),
-    file,
-    graders,
+    const file: EvalFile = {
+      version: 1,
+      id,
+      ...(name !== undefined ? { name } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(type !== undefined ? { type } : {}),
+      target,
+      dataset,
+      ...(task !== undefined ? { task } : {}),
+      ...(defaults !== undefined ? { defaults } : {}),
+      ...(conversation !== undefined ? { conversation } : {}),
+      graders: parsedGraders.map((g) => g.config),
+      ...(budget !== undefined ? { budget } : {}),
+    };
+    const graders = parsedGraders.map(
+      (g) => ({ ...g.resolved, hash: graderHash(g.resolved) }) as ResolvedGrader,
+    );
+    return yield* Effect.succeed({
+      path: absPath,
+      relPath: path.relative(root, absPath).split(path.sep).join("/"),
+      id,
+      fileHash: sha256Hex(Buffer.from(yamlText, "utf8")),
+      file,
+      graders,
+    });
+  });
+}
+
+export function parseEvalOutcome(
+  yamlText: string,
+  filePath: string,
+  projectRoot: string,
+): LoadOutcome<LoadedEval> {
+  return toLoadOutcome(parseEvalOutcomeEffect(yamlText, filePath, projectRoot));
+}
+
+function loadEvalOutcomeEffect(
+  absPath: string,
+  projectRoot: string,
+): Effect.Effect<LoadOutcome<LoadedEval>> {
+  return Effect.gen(function* () {
+    const readResult = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => readFile(absPath),
+        catch: (err): Error => (err instanceof Error ? err : new Error(String(err))),
+      }),
+    );
+    if (Result.isFailure(readResult)) {
+      const err = readResult.failure;
+      return loadFailure([
+        evalIssue("eval.load_error", err instanceof Error ? err.message : String(err)),
+      ]);
+    }
+    const bytes = readResult.success;
+    const outcome = parseEvalOutcome(bytes.toString("utf8"), absPath, projectRoot);
+    if (!outcome.ok) return outcome;
+    return loadSuccess({ ...outcome.value, fileHash: sha256Hex(bytes) });
   });
 }
 
@@ -1316,15 +1358,5 @@ export async function loadEvalOutcome(
   absPath: string,
   projectRoot: string,
 ): Promise<LoadOutcome<LoadedEval>> {
-  let bytes: Buffer;
-  try {
-    bytes = await readFile(absPath);
-  } catch (err) {
-    return loadFailure([
-      evalIssue("eval.load_error", err instanceof Error ? err.message : String(err)),
-    ]);
-  }
-  const outcome = parseEvalOutcome(bytes.toString("utf8"), absPath, projectRoot);
-  if (!outcome.ok) return outcome;
-  return loadSuccess({ ...outcome.value, fileHash: sha256Hex(bytes) });
+  return runEffect(loadEvalOutcomeEffect(absPath, projectRoot));
 }

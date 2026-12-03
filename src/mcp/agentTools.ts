@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { AGENT_ID_PATTERN } from "../config/loadAgent.js";
 import type { AgentChatController } from "../agents/chatTurn.js";
@@ -24,9 +26,18 @@ function required<T>(value: T | undefined, what: string): T {
   return value;
 }
 
+function agentDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error => (isAgentError(cause) ? cause : cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
+}
+
 async function call(work: () => Promise<unknown>) {
   try {
-    return textResult(await work());
+    return textResult(await agentDep(work));
   } catch (error) {
     if (isAgentError(error)) {
       return textResult(
@@ -51,11 +62,12 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
   const service = (): AgentService => required(deps.agentService, "agentService");
   const chat = (): AgentChatController => required(deps.agentChat, "agentChat");
   const root = () => defaultAgentProjectRoot(deps.cwd);
-  const sessionFor = async (id: string, sessionId: string) => {
-    const detail = await service().getSession(root(), sessionId);
-    if (detail.session.agentId !== id) throw new AgentError("agent.session_not_found");
-    return detail;
-  };
+  const sessionFor = (id: string, sessionId: string) =>
+    agentDep(async () => {
+      const detail = await service().getSession(root(), sessionId);
+      if (detail.session.agentId !== id) throw new AgentError("agent.session_not_found");
+      return detail;
+    });
 
   server.registerTool(
     "get_agent",
@@ -122,7 +134,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       const parsed = saveAgentFlatSchema.safeParse(args);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
-      const target = await targetForPath(deps, root());
+      const target = await agentDep(() => targetForPath(deps, root()));
       const link = (id: unknown) =>
         typeof id === "string" ? { console_url: consoleUrl(deps, `/agents/${encodeURIComponent(id)}`) } : {};
       if (value.mode === "create") {

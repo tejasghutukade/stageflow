@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { acceptWebhook } from "../runtime/webhookAccept.js";
@@ -51,12 +53,26 @@ import type { TaskFile } from "../types/task.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
 
+function triggerCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof CatalogPathError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 async function enrichTriggerListItem(
   item: TriggerListItem,
   store: RunStore,
   secrets: SecretReader,
 ): Promise<TriggerListItem & { adapter_status: TriggerAdapterStatus; secret_set: boolean }> {
-  const adapter_status = await readTriggerAdapterStatus(item, store);
+  const adapter_status = await triggerCall(() => readTriggerAdapterStatus(item, store));
   return { ...item, adapter_status, secret_set: triggerSecretIsSet(item, secrets) };
 }
 
@@ -130,9 +146,8 @@ export async function handleTriggerRoutes(
         : undefined;
     let triggerWriteRoot: string;
     try {
-      const { wireRoot: selected } = await resolveWritableCatalogRoot(
-        { store, bootCwd: cwd },
-        writeRoot,
+      const { wireRoot: selected } = await triggerCall(() =>
+        resolveWritableCatalogRoot({ store, bootCwd: cwd }, writeRoot),
       );
       triggerWriteRoot = selected.path;
     } catch (err) {
@@ -161,7 +176,7 @@ export async function handleTriggerRoutes(
       parsed = { ...parsed, event: withRef.event };
     }
     const createInput = parsed;
-    const stageflowCtx = await resolveStageflowContext(triggerWriteRoot);
+    const stageflowCtx = await triggerCall(() => resolveStageflowContext(triggerWriteRoot));
     if (stageflowCtx.manifestStatus !== "ok") {
       json(res, 400, {
         error: "Project root not found; initialize stageflow.yaml",
@@ -169,8 +184,10 @@ export async function handleTriggerRoutes(
       return true;
     }
     const callerId = callerIdFromRequestAuth();
-    const result = await applyTriggerSecret(secrets, createInput.id, secretReq, () =>
-      createTrigger(stageflowCtx.projectRoot, createInput),
+    const result = await triggerCall(() =>
+      applyTriggerSecret(secrets, createInput.id, secretReq, () =>
+        createTrigger(stageflowCtx.projectRoot, createInput),
+      ),
     );
     if (!result.ok) {
       writeAudit(auditLog, {
@@ -193,7 +210,7 @@ export async function handleTriggerRoutes(
   }
 
   if (method === "GET" && pathname === "/api/triggers") {
-    const items = await loadCatalogTriggers({ store, bootCwd: cwd });
+    const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
     const triggers = await Promise.all(items.map((item) => enrichTriggerListItem(item, store, secrets)));
     json(res, 200, { triggers });
     return true;
@@ -223,12 +240,14 @@ export async function handleTriggerRoutes(
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
     const callerId = callerIdFromRequestAuth();
-    const result = await fireTrigger(id, store, manager, {
-      cwd,
-      task,
-      ...(projectRootWire ? { project_root: projectRootWire } : {}),
-      owner: LOCAL_OWNER,
-    });
+    const result = await triggerCall(() =>
+      fireTrigger(id, store, manager, {
+        cwd,
+        task,
+        ...(projectRootWire ? { project_root: projectRootWire } : {}),
+        owner: LOCAL_OWNER,
+      }),
+    );
     if (!result.ok) {
       writeAudit(auditLog, {
         caller_id: callerId,
@@ -269,12 +288,14 @@ export async function handleTriggerRoutes(
 
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
-    const located = await findCatalogTrigger({
-      store,
-      bootCwd: cwd,
-      triggerId: id,
-      ...(projectRootWire ? { projectRootFilter: projectRootWire } : {}),
-    });
+    const located = await triggerCall(() =>
+      findCatalogTrigger({
+        store,
+        bootCwd: cwd,
+        triggerId: id,
+        ...(projectRootWire ? { projectRootFilter: projectRootWire } : {}),
+      }),
+    );
     if (!located.ok) {
       if (located.status === 409 && located.code === "ambiguous_trigger") {
         json(res, located.status, {
@@ -324,12 +345,14 @@ export async function handleTriggerRoutes(
       return true;
     }
 
-    const result = await fireTrigger(id, store, manager, {
-      cwd,
-      task: accepted.task,
-      project_root: located.match.project_root,
-      owner: LOCAL_OWNER,
-    });
+    const result = await triggerCall(() =>
+      fireTrigger(id, store, manager, {
+        cwd,
+        task: accepted.task,
+        project_root: located.match.project_root,
+        owner: LOCAL_OWNER,
+      }),
+    );
     if (!result.ok) {
       writeAudit(auditLog, {
         caller_id: callerId,
@@ -369,13 +392,13 @@ export async function handleTriggerRoutes(
     const id = decodeURIComponent(statusMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
-    const items = await loadCatalogTriggers({ store, bootCwd: cwd });
+    const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
     const found = resolveListedTrigger(items, id, projectRootWire);
     if ("error" in found) {
       json(res, found.status, { error: found.error, ...(found.project_roots ? { project_roots: found.project_roots } : {}) });
       return true;
     }
-    const adapter_status = await readTriggerAdapterStatus(found, store);
+    const adapter_status = await triggerCall(() => readTriggerAdapterStatus(found, store));
     json(res, 200, adapter_status);
     return true;
   }
@@ -385,15 +408,14 @@ export async function handleTriggerRoutes(
     const id = decodeURIComponent(firesMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
-    const items = await loadCatalogTriggers({ store, bootCwd: cwd });
+    const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
     const found = resolveListedTrigger(items, id, projectRootWire);
     if ("error" in found) {
       json(res, found.status, { error: found.error, ...(found.project_roots ? { project_roots: found.project_roots } : {}) });
       return true;
     }
-    const fires = await store.listTriggerFires(
-      triggerStoreId(found.project_root, found.id),
-      20,
+    const fires = await triggerCall(() =>
+      store.listTriggerFires(triggerStoreId(found.project_root, found.id), 20),
     );
     json(res, 200, { fires });
     return true;
@@ -430,8 +452,10 @@ export async function handleTriggerRoutes(
     const putInput = parsed;
     const projectRootFilter = projectRootFilterFromBody(body);
     const callerId = callerIdFromRequestAuth();
-    const result = await applyTriggerSecret(secrets, id, secretReq, () =>
-      updateTriggerDefinition(cwd, store, id, putInput, { projectRootFilter }),
+    const result = await triggerCall(() =>
+      applyTriggerSecret(secrets, id, secretReq, () =>
+        updateTriggerDefinition(cwd, store, id, putInput, { projectRootFilter }),
+      ),
     );
     if (!result.ok) {
       writeAudit(auditLog, {
@@ -471,9 +495,9 @@ export async function handleTriggerRoutes(
     const id = decodeURIComponent(patchMatch[1] ?? "");
     const projectRootFilter = projectRootFilterFromBody(body);
     const callerId = callerIdFromRequestAuth();
-    const result = await updateTriggerEnabled(cwd, store, id, parsed.enabled, {
-      projectRootFilter,
-    });
+    const result = await triggerCall(() =>
+      updateTriggerEnabled(cwd, store, id, parsed.enabled, { projectRootFilter }),
+    );
     if (!result.ok) {
       writeAudit(auditLog, {
         caller_id: callerId,
@@ -500,7 +524,7 @@ export async function handleTriggerRoutes(
     const id = decodeURIComponent(idMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
-    const items = await loadCatalogTriggers({ store, bootCwd: cwd });
+    const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
     const found = resolveListedTrigger(items, id, projectRootWire);
     if ("error" in found) {
       json(res, found.status, { error: found.error, ...(found.project_roots ? { project_roots: found.project_roots } : {}) });

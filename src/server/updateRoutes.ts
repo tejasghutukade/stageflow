@@ -1,6 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { UpdateService } from "../update/updateService.js";
+
+function updateCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -42,7 +54,7 @@ export async function handleUpdateRoutes(
     return true;
   }
   if (pathname === "/api/update/check" && method === "POST") {
-    const result = await service.checkNow();
+    const result = await updateCall(() => service.checkNow());
     if (result.rateLimited) {
       json(res, 429, { code: "update_check_rate_limited", status: result.status });
       return true;
@@ -56,7 +68,7 @@ export async function handleUpdateRoutes(
       json(res, 400, { code: "update_version_mismatch" });
       return true;
     }
-    const outcome = await service.preflight(version);
+    const outcome = await updateCall(() => service.preflight(version));
     if (outcome.status === 409) {
       json(res, 409, { code: outcome.code });
       return true;
@@ -72,7 +84,7 @@ export async function handleUpdateRoutes(
       json(res, 400, { code: "update_version_mismatch" });
       return true;
     }
-    const result = await service.apply(body);
+    const result = await updateCall(() => service.apply(body));
     if (result.status === 202) {
       json(res, 202, result.apply);
       return true;
@@ -81,7 +93,7 @@ export async function handleUpdateRoutes(
     return true;
   }
   if (pathname === "/api/update/cancel" && method === "POST") {
-    const result = await service.cancelApply();
+    const result = await updateCall(() => service.cancelApply());
     if (result.status === 200) {
       json(res, 200, { apply: result.apply, lastOutcome: result.lastOutcome });
       return true;

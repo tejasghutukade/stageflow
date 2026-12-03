@@ -1,4 +1,7 @@
+import { Effect } from "effect";
 import { Octokit } from "octokit";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import {
   listCatalogTriggerMatches,
   triggerStoreId,
@@ -237,6 +240,13 @@ function firstSecretRef(matches: Array<{ definition: TriggerFile }>): string | u
   return undefined;
 }
 
+function runWithStore<A>(
+  store: RunStore,
+  effect: Effect.Effect<A, Error, RunStoreService>,
+): Promise<A> {
+  return runEffect(effect.pipe(Effect.provide(runStoreFromInstance(store))));
+}
+
 export type GithubPollSourceOptions = {
   store: RunStore;
   cwd?: string;
@@ -322,11 +332,17 @@ export class GithubPollSource implements TriggerSourcePort {
 
     for (const [repo, matches] of groups) {
       for (const match of matches) {
-        await this.store.upsertTrigger({
-          id: triggerStoreId(match.project_root, match.definition.id),
-          definitionRef: match.definition_ref,
-          enabled: true,
-        });
+        await runWithStore(
+          this.store,
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.upsertTrigger({
+              id: triggerStoreId(match.project_root, match.definition.id),
+              definitionRef: match.definition_ref,
+              enabled: true,
+            });
+          }),
+        );
       }
       await this.pollRepo(repo, matches, onFire);
     }
@@ -383,9 +399,29 @@ export class GithubPollSource implements TriggerSourcePort {
     }
 
     const adapterId = `github:${repo}`;
-    const etag = await this.store.getTriggerAdapterState(adapterId, "etag");
-    const cursor = parseCursor(await this.store.getTriggerAdapterState(adapterId, "cursor"));
-    const headsRaw = await this.store.getTriggerAdapterState(adapterId, "heads");
+    const etag = await runWithStore(
+      this.store,
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.getTriggerAdapterState(adapterId, "etag");
+      }),
+    );
+    const cursor = parseCursor(
+      await runWithStore(
+        this.store,
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.getTriggerAdapterState(adapterId, "cursor");
+        }),
+      ),
+    );
+    const headsRaw = await runWithStore(
+      this.store,
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.getTriggerAdapterState(adapterId, "heads");
+      }),
+    );
     let heads = parseHeads(headsRaw);
 
     const [owner, repoName] = repo.split("/");
@@ -409,7 +445,13 @@ export class GithubPollSource implements TriggerSourcePort {
     if (response.status === 304) return;
 
     if (response.etag !== undefined) {
-      await this.store.setTriggerAdapterState(adapterId, "etag", response.etag);
+      await runWithStore(
+        this.store,
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.setTriggerAdapterState(adapterId, "etag", response.etag!);
+        }),
+      );
     }
 
     if (response.items.length === 0) return;
@@ -420,11 +462,17 @@ export class GithubPollSource implements TriggerSourcePort {
     // baseline without firing so aged PRs are not misclassified as opened.
     if (cursor === null || headsRaw === null) {
       heads = seedHeadsFromItems(response.items);
-      await this.store.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
-      await this.store.setTriggerAdapterState(
-        adapterId,
-        "cursor",
-        JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),
+      await runWithStore(
+        this.store,
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
+          yield* runStore.setTriggerAdapterState(
+            adapterId,
+            "cursor",
+            JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),
+          );
+        }),
       );
       return;
     }
@@ -447,11 +495,17 @@ export class GithubPollSource implements TriggerSourcePort {
     }
 
     heads = boundHeads(heads, response.items);
-    await this.store.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
-    await this.store.setTriggerAdapterState(
-      adapterId,
-      "cursor",
-      JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),
+    await runWithStore(
+      this.store,
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
+        yield* runStore.setTriggerAdapterState(
+          adapterId,
+          "cursor",
+          JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),
+        );
+      }),
     );
   }
 

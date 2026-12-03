@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { BodyError, readJsonBody } from "../agents/ndjson.js";
+import { runEffect } from "../effect/runEffect.js";
 import { FUNCTION_INVOCATION_LIST_DEFAULT, FUNCTION_INVOCATION_LIST_MAX } from "../functions/history.js";
 import type { FunctionInvoker, FunctionTestInput, FunctionTestMocks } from "../functions/invoke.js";
 import { FunctionError, isFunctionError, type FunctionService } from "../functions/service.js";
@@ -18,6 +20,16 @@ type Ctx = {
 
 const MAX_BODY_BYTES = 256 * 1024;
 const ACTOR = { source: "console" as const, author: "console" };
+
+function functionCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof FunctionError ? cause : cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   try {
@@ -62,7 +74,7 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
   {
     method: "GET",
     pattern: /^\/api\/functions$/,
-    handle: async (ctx) => ctx.json(ctx.res, 200, { functions: await ctx.service.list(ctx.projectRoot) }),
+    handle: async (ctx) => ctx.json(ctx.res, 200, { functions: await functionCall(() => ctx.service.list(ctx.projectRoot)) }),
   },
   {
     method: "POST",
@@ -73,7 +85,7 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
       ctx.json(
         ctx.res,
         201,
-        await ctx.service.create(ctx.projectRoot, body.definition, ACTOR, format ? { format } : {}),
+        await functionCall(() => ctx.service.create(ctx.projectRoot, body.definition, ACTOR, format ? { format } : {})),
       );
     },
   },
@@ -83,35 +95,37 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
     handle: async (ctx) => {
       const revision = Number(ctx.params[1]);
       if (!Number.isInteger(revision)) throw new FunctionError("function.invalid", "revision must be an integer");
-      ctx.json(ctx.res, 200, await ctx.service.getRevision(ctx.projectRoot, ctx.params[0]!, revision));
+      ctx.json(ctx.res, 200, await functionCall(() => ctx.service.getRevision(ctx.projectRoot, ctx.params[0]!, revision)));
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/functions\/([^/]+)\/revisions$/,
     handle: async (ctx) => {
-      ctx.json(ctx.res, 200, { revisions: await ctx.service.listRevisions(ctx.projectRoot, ctx.params[0]!) });
+      ctx.json(ctx.res, 200, { revisions: await functionCall(() => ctx.service.listRevisions(ctx.projectRoot, ctx.params[0]!)) });
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/functions\/([^/]+)$/,
-    handle: async (ctx) => ctx.json(ctx.res, 200, await ctx.service.get(ctx.projectRoot, ctx.params[0]!)),
+    handle: async (ctx) => ctx.json(ctx.res, 200, await functionCall(() => ctx.service.get(ctx.projectRoot, ctx.params[0]!))),
   },
   {
     method: "PUT",
     pattern: /^\/api\/functions\/([^/]+)$/,
     handle: async (ctx) => {
       const body = await readBody(ctx.req);
-      const saved = await ctx.service.save(
-        ctx.projectRoot,
-        ctx.params[0]!,
-        {
-          baseRevision: requireInt(body.baseRevision, "baseRevision"),
-          definition: body.definition,
-          summary: typeof body.summary === "string" ? body.summary : null,
-        },
-        ACTOR,
+      const saved = await functionCall(() =>
+        ctx.service.save(
+          ctx.projectRoot,
+          ctx.params[0]!,
+          {
+            baseRevision: requireInt(body.baseRevision, "baseRevision"),
+            definition: body.definition,
+            summary: typeof body.summary === "string" ? body.summary : null,
+          },
+          ACTOR,
+        ),
       );
       ctx.json(ctx.res, 200, saved);
     },
@@ -125,11 +139,13 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
       ctx.json(
         ctx.res,
         201,
-        await ctx.service.duplicate(
-          ctx.projectRoot,
-          ctx.params[0]!,
-          { id: requireText(body.id, "id"), ...(format ? { format } : {}) },
-          ACTOR,
+        await functionCall(() =>
+          ctx.service.duplicate(
+            ctx.projectRoot,
+            ctx.params[0]!,
+            { id: requireText(body.id, "id"), ...(format ? { format } : {}) },
+            ACTOR,
+          ),
         ),
       );
     },
@@ -137,7 +153,7 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
   {
     method: "DELETE",
     pattern: /^\/api\/functions\/([^/]+)$/,
-    handle: async (ctx) => ctx.json(ctx.res, 200, await ctx.service.delete(ctx.projectRoot, ctx.params[0]!)),
+    handle: async (ctx) => ctx.json(ctx.res, 200, await functionCall(() => ctx.service.delete(ctx.projectRoot, ctx.params[0]!))),
   },
   {
     method: "POST",
@@ -149,7 +165,7 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
         return;
       }
       const body = await readBody(ctx.req);
-      ctx.json(ctx.res, 200, await invoker.test(ctx.projectRoot, ctx.params[0]!, testInput(body)));
+      ctx.json(ctx.res, 200, await functionCall(() => invoker.test(ctx.projectRoot, ctx.params[0]!, testInput(body))));
     },
   },
   {

@@ -1,9 +1,15 @@
 import type { Server } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   logger as rootLogger,
   type Logger,
 } from "../logging/logger.js";
 import type { RunStore } from "../runstore/port.js";
+import {
+  RunStoreService,
+  runStoreFromInstance,
+} from "../runstore/runStoreEffect.js";
 import type { RunManager } from "../runtime/runManager.js";
 
 
@@ -17,7 +23,13 @@ export function makeDrainableHost(manager: RunManager, store: RunStore): Drainab
   return {
     stopAcceptingWork: () => manager.stopAcceptingWork(),
     drainActiveStages: (opts) => manager.drainActiveStages(opts),
-    closeStore: () => store.close(),
+    closeStore: () =>
+      runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.close();
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      ),
   };
 }
 

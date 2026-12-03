@@ -5,6 +5,8 @@
  * provides narrow guards, append helpers, and pure pending/history derivation.
  */
 
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type {
   OperatorAnswerActivityEvent,
   OperatorPromptActivityEvent,
@@ -67,6 +69,13 @@ export function operatorAnswerEvent(
   };
 }
 
+function storeIo(run: () => Promise<void>): Effect.Effect<void, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
 export async function appendOperatorPrompt(
   store: RunStore,
   runId: string,
@@ -74,11 +83,10 @@ export async function appendOperatorPrompt(
   prompt: AskOperatorPrompt,
   options?: { attempt?: number },
 ): Promise<void> {
-  await store.appendStageEvent(
-    runId,
-    stageId,
-    operatorPromptEvent(prompt),
-    options,
+  await runEffect(
+    storeIo(() =>
+      store.appendStageEvent(runId, stageId, operatorPromptEvent(prompt), options),
+    ),
   );
 }
 
@@ -89,11 +97,10 @@ export async function appendOperatorAnswer(
   answer: AskOperatorAnswer,
   options?: { attempt?: number },
 ): Promise<void> {
-  await store.appendStageEvent(
-    runId,
-    stageId,
-    operatorAnswerEvent(answer),
-    options,
+  await runEffect(
+    storeIo(() =>
+      store.appendStageEvent(runId, stageId, operatorAnswerEvent(answer), options),
+    ),
   );
 }
 
@@ -149,7 +156,12 @@ export function createAttemptQaTrailReader(
   attempt: number,
 ): () => Promise<QaExchange[]> {
   return async () => {
-    const events = await store.listStageEvents(runId, stageId, attempt);
+    const events = await runEffect(
+      Effect.tryPromise({
+        try: () => store.listStageEvents(runId, stageId, attempt),
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    );
     return listQaExchanges(events);
   };
 }

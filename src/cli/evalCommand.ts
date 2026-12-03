@@ -1,5 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   buildValidationResult,
   type ValidationFinding,
@@ -149,6 +151,16 @@ type Parsed = {
 };
 
 class UsageError extends Error {}
+
+function evalCmdCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 function parseArgs(command: string, rest: string[]): Parsed {
   const specs = { ...COMMON_FLAGS, ...FLAGS[command] };
@@ -398,15 +410,15 @@ export async function runEvalCommand(
     if (looksLikePath(ref)) {
       const absPath = path.resolve(cwd, ref);
       try {
-        if (!(await stat(absPath)).isFile()) return `Not a file: ${ref}`;
+        if (!(await evalCmdCall(() => stat(absPath))).isFile()) return `Not a file: ${ref}`;
       } catch {
         return `Eval file not found: ${ref}`;
       }
-      const outcome = await loadEvalOutcome(absPath, projectRoot);
+      const outcome = await evalCmdCall(() => loadEvalOutcome(absPath, projectRoot));
       return { id: outcome.ok ? outcome.value.id : evalStem(path.basename(absPath)), absPath };
     }
     if (!local) return { id: ref };
-    const found = await findEvalFile(projectRoot, ref);
+    const found = await evalCmdCall(() => findEvalFile(projectRoot, ref));
     if (found === undefined) return `Eval not found: ${ref}`;
     return { id: ref, absPath: found.absPath };
   };
@@ -442,11 +454,13 @@ export async function runEvalCommand(
       if (extra) return usageError(extra);
       if (json) return usageError("Unknown flag: --json");
       try {
-        const result = await installPromptfoo({
-          home,
-          ...(options.runNpm !== undefined ? { runNpm: options.runNpm } : {}),
-          log: (line) => out.error(line),
-        });
+        const result = await evalCmdCall(() =>
+          installPromptfoo({
+            home,
+            ...(options.runNpm !== undefined ? { runNpm: options.runNpm } : {}),
+            log: (line) => out.error(line),
+          }),
+        );
         out.log(
           result.status === "installed"
             ? `Installed promptfoo ${result.version}`
@@ -470,10 +484,12 @@ export async function runEvalCommand(
     if (extra) return usageError(extra);
     let findings: ValidationFinding[];
     try {
-      const manifest = await manifestForWrite(projectRoot);
-      const entries = await loadEvalCatalog(manifest, {
-        catalog: new ModelCatalog({ cwd: projectRoot }),
-      });
+      const manifest = await evalCmdCall(() => manifestForWrite(projectRoot));
+      const entries = await evalCmdCall(() =>
+        loadEvalCatalog(manifest, {
+          catalog: new ModelCatalog({ cwd: projectRoot }),
+        }),
+      );
       if (positionals.length === 1) {
         const target = await resolveEvalFile(positionals[0], true);
         if (typeof target === "string") {
@@ -529,14 +545,14 @@ export async function runEvalCommand(
     if (json && (runsSub === "cancel" || runsSub === "delete")) return usageError("Unknown flag: --json");
   }
 
-  const ensured = await ensureService();
+  const ensured = await evalCmdCall(() => ensureService());
   if (!ensured.ok) {
     if (json) printJson({ error: ensured.message, reason: ensured.reason });
     else out.error(ensured.message);
     return 1;
   }
 
-  const project = await httpEnsureProject(base, projectRoot);
+  const project = await evalCmdCall(() => httpEnsureProject(base, projectRoot));
   if (!project.ok) return fail(project);
   const wireRoot = project.project_root;
 
@@ -549,7 +565,7 @@ export async function runEvalCommand(
 
   switch (command) {
     case "list":
-      return show(await httpListEvals(base, wireRoot), (body) => {
+      return show(await evalCmdCall(() => httpListEvals(base, wireRoot)), (body) => {
         const items = (body.items ?? []) as Array<Record<string, any>>;
         for (const item of items) {
           out.log(
@@ -567,7 +583,7 @@ export async function runEvalCommand(
     case "show": {
       const target = await resolveEvalFile(positionals[0]);
       if (typeof target === "string") return fail({ reason: target, code: "EVAL_NOT_FOUND" });
-      return show(await httpGetEval(base, target.id, wireRoot), (body) => {
+      return show(await evalCmdCall(() => httpGetEval(base, target.id, wireRoot)), (body) => {
         const detail = body as { yaml?: unknown; agent?: Record<string, any> | null; definition?: Record<string, any> | null };
         if (detail.definition?.target?.kind === "agent") {
           const live = detail.agent;
@@ -590,20 +606,22 @@ export async function runEvalCommand(
     }
 
     case "datasets":
-      return show(await httpListDatasets(base, wireRoot), (body) => {
+      return show(await evalCmdCall(() => httpListDatasets(base, wireRoot)), (body) => {
         for (const item of body.items as Array<Record<string, any>>) {
           out.log([item.id, item.format, item.cases, item.path].join("\t"));
         }
       });
 
     case "compare":
-      return show(await httpCompareEvalRuns(base, positionals[0], positionals[1]), (body) => {
+      return show(
+        await evalCmdCall(() => httpCompareEvalRuns(base, positionals[0], positionals[1])),
+        (body) => {
         out.log(JSON.stringify(body, null, 2));
       });
 
     case "runs": {
       if (runsSub === "show") {
-        return show(await httpGetEvalRun(base, positionals[0]), (d) => {
+        return show(await evalCmdCall(() => httpGetEvalRun(base, positionals[0])), (d) => {
           out.log(`${d.eval_id} run #${d.run_number}\t${d.status}\t${d.eval_run_id}`);
           if (d.status_reason) out.log(`reason: ${d.status_reason}`);
           out.log(
@@ -621,22 +639,24 @@ export async function runEvalCommand(
         });
       }
       if (runsSub === "cancel") {
-        const result = await httpCancelEvalRun(base, positionals[0]);
+        const result = await evalCmdCall(() => httpCancelEvalRun(base, positionals[0]));
         if (!result.ok) return fail(result);
         out.log(`Eval run ${result.body.eval_run_id} ${result.body.status}`);
         return 0;
       }
       if (runsSub === "delete") {
-        const result = await httpDeleteEvalRun(base, positionals[0]);
+        const result = await evalCmdCall(() => httpDeleteEvalRun(base, positionals[0]));
         if (!result.ok) return fail(result);
         out.log(`Deleted eval run ${positionals[0]}`);
         return 0;
       }
       return show(
-        await httpListEvalRuns(base, {
-          project_root: wireRoot,
-          ...(positionals[0] !== undefined ? { eval_id: positionals[0] } : {}),
-        }),
+        await evalCmdCall(() =>
+          httpListEvalRuns(base, {
+            project_root: wireRoot,
+            ...(positionals[0] !== undefined ? { eval_id: positionals[0] } : {}),
+          }),
+        ),
         (body) => {
           for (const item of body.items as Array<Record<string, any>>) {
             out.log(
@@ -658,11 +678,13 @@ export async function runEvalCommand(
       return runEval();
 
     case "sort": {
-      const result = await httpSortEvalFailures(base, positionals[0], {
-        classifier: parsed.classifier ?? "auto",
-        ...(parsed.resort ? { only_unsorted: false } : {}),
-        ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
-      });
+      const result = await evalCmdCall(() =>
+        httpSortEvalFailures(base, positionals[0], {
+          classifier: parsed.classifier ?? "auto",
+          ...(parsed.resort ? { only_unsorted: false } : {}),
+          ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+        }),
+      );
       return show(result, (b) => {
         out.log(
           `Sorted ${b.sorted}, skipped ${b.skipped}, failed ${b.failed} with ${b.classifier} (${b.model}); sorting cost ${usd(b.triage_cost_usd)}`,
@@ -673,12 +695,14 @@ export async function runEvalCommand(
     }
 
     case "calibrate": {
-      const result = await httpCalibrateEvalGrader(base, positionals[0], positionals[1], {
-        project_root: wireRoot,
-        ...(parsed.split !== undefined ? { split: parsed.split } : {}),
-        ...(parsed.maxCost !== undefined ? { max_cost_usd: parsed.maxCost } : {}),
-        ...(parsed.stability ? { stability: true } : {}),
-      });
+      const result = await evalCmdCall(() =>
+        httpCalibrateEvalGrader(base, positionals[0], positionals[1], {
+          project_root: wireRoot,
+          ...(parsed.split !== undefined ? { split: parsed.split } : {}),
+          ...(parsed.maxCost !== undefined ? { max_cost_usd: parsed.maxCost } : {}),
+          ...(parsed.stability ? { stability: true } : {}),
+        }),
+      );
       return show(result, (b) => {
         const st = b.stats as Record<string, any>;
         const num = (v: unknown): string => (typeof v === "number" ? v.toFixed(2) : "n/a");
@@ -700,7 +724,9 @@ export async function runEvalCommand(
     }
 
     case "suggestions":
-      return show(await httpListEvalSuggestions(base, positionals[0], parsed.status), (b) => {
+      return show(
+        await evalCmdCall(() => httpListEvalSuggestions(base, positionals[0], parsed.status)),
+        (b) => {
         for (const s of b.items) out.log(suggestionLine(s));
         const sum = b.summary;
         out.log(
@@ -732,13 +758,13 @@ export async function runEvalCommand(
       ...(parsed.label !== undefined ? { label: parsed.label } : {}),
     };
     if (parsed.allowRealTools) {
-      const detail = await httpGetEval(base, target.id, wireRoot);
+      const detail = await evalCmdCall(() => httpGetEval(base, target.id, wireRoot));
       const definition = detail.ok ? (detail.body as { definition?: Record<string, any> | null }).definition : null;
       if (definition?.target?.kind === "agent" && definition.conversation?.tools === "real") {
         out.error(REAL_TOOLS_WARNING);
       }
     }
-    const started = await httpStartEvalRun(base, target.id, input);
+    const started = await evalCmdCall(() => httpStartEvalRun(base, target.id, input));
     if (!started.ok) {
       if (started.code === "EVAL_REAL_TOOLS_NOT_CONFIRMED") {
         if (json) printJson({ ok: false, code: started.code, message: started.reason });
@@ -783,7 +809,7 @@ export async function runEvalCommand(
     try {
       for (;;) {
         if (interrupted) {
-          const cancelled = await httpCancelEvalRun(base, evalRunId);
+          const cancelled = await evalCmdCall(() => httpCancelEvalRun(base, evalRunId));
           if (!cancelled.ok) {
             fail(cancelled);
             return 1;
@@ -791,7 +817,7 @@ export async function runEvalCommand(
           detail = cancelled.body;
           break;
         }
-        const polled = await httpGetEvalRun(base, evalRunId);
+        const polled = await evalCmdCall(() => httpGetEvalRun(base, evalRunId));
         if (!polled.ok) return fail(polled);
         detail = polled.body;
         if (TERMINAL.has(detail.status)) break;

@@ -1,6 +1,33 @@
+import { Effect } from "effect";
 import type { z } from "zod";
+import { runEffect } from "../../effect/runEffect.js";
 import { ChannelError } from "../errors.js";
 import type { ConnectionHealth, SendReceipt, ValidationResult } from "../types.js";
+
+function providerFailure(cause: unknown): Error {
+  if (cause instanceof ChannelError) return cause;
+  if (cause instanceof Error) return cause;
+  if (cause && typeof cause === "object") return Object.assign(new Error("channel provider failed"), cause);
+  return new Error(String(cause));
+}
+
+export function providerAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: providerFailure,
+    }),
+  );
+}
+
+export function providerSecret<T>(run: () => T): Promise<T> {
+  return runEffect(
+    Effect.try({
+      try: run,
+      catch: providerFailure,
+    }),
+  );
+}
 
 /**
  * Adapter helpers that every provider shares. Each one owns a rule that used to be copied into
@@ -29,7 +56,7 @@ export function zodValidator<S extends z.ZodType, V = z.infer<S>>(
 export async function healthOf(run: () => Promise<void>): Promise<ConnectionHealth> {
   const checkedAt = new Date().toISOString();
   try {
-    await run();
+    await providerAwait(run);
     return { state: "ok", checkedAt };
   } catch (error) {
     const failure = error instanceof ChannelError ? error : new ChannelError("CHANNEL_CONNECTION_FAILED", true);
@@ -47,16 +74,18 @@ export function receiptFor(messageId: string | undefined): SendReceipt {
 }
 
 /** Bounds a send that has no timeout of its own. Expiry is an unknown outcome: the send may have gone out. */
-export async function withSendTimeout<T>(ms: number, connectionId: string, work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId })), ms);
+export function withSendTimeout<T>(ms: number, connectionId: string, work: Promise<T>): Promise<T> {
+  return providerAwait(async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId })), ms);
+    });
+    try {
+      return await Promise.race([work, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   });
-  try {
-    return await Promise.race([work, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export type SpectrumImporter = (specifier: string) => Promise<any>;
@@ -75,25 +104,27 @@ export type SpectrumPlatformRef = {
  * stop the app. Nothing stays connected between sends. A missing package is
  * `CHANNEL_PROVIDER_UNSUPPORTED`; a failure to stop never hides the send's own result.
  */
-export async function withSpectrumApp<T>(
+export function withSpectrumApp<T>(
   importer: SpectrumImporter,
   credentials: { projectId: string; projectSecret: string },
   platform: SpectrumPlatformRef,
   run: (app: { platform: any; module: any }) => Promise<T>,
 ): Promise<T> {
-  let core: any;
-  let module: any;
-  try {
-    core = await importer("@spectrum-ts/core");
-    module = await importer(platform.pkg);
-  } catch {
-    throw new ChannelError("CHANNEL_PROVIDER_UNSUPPORTED");
-  }
-  const exported = module[platform.exportName];
-  const app = await core.Spectrum({ projectId: credentials.projectId, projectSecret: credentials.projectSecret, providers: [exported.config()] });
-  try {
-    return await run({ platform: exported(app), module });
-  } finally {
-    await app.stop().catch(() => undefined);
-  }
+  return providerAwait(async () => {
+    let core: any;
+    let module: any;
+    try {
+      core = await importer("@spectrum-ts/core");
+      module = await importer(platform.pkg);
+    } catch {
+      throw new ChannelError("CHANNEL_PROVIDER_UNSUPPORTED");
+    }
+    const exported = module[platform.exportName];
+    const app = await core.Spectrum({ projectId: credentials.projectId, projectSecret: credentials.projectSecret, providers: [exported.config()] });
+    try {
+      return await run({ platform: exported(app), module });
+    } finally {
+      await app.stop().catch(() => undefined);
+    }
+  });
 }

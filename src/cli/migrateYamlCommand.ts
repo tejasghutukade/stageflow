@@ -1,10 +1,23 @@
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   applyMigrateYamlPlan,
   fileDirtyVsHead,
   planMigrateYaml,
   type MigrateYamlPlan,
 } from "../config/migrateYaml.js";
+
+
+function migrateYamlCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const MIGRATE_YAML_USAGE = `Usage:
   sf migrate-yaml [path] [--root <path>] [--write] [--json] [--force]
@@ -152,7 +165,7 @@ export async function runMigrateYamlCommand(
     }
 
     const target = path.resolve(cwd, parsed.target ?? ".");
-    const plan = await planMigrateYaml(target, { cwd, projectRoot });
+    const plan = await migrateYamlCall(() => planMigrateYaml(target, { cwd, projectRoot }));
     const extraErrors: string[] = [];
 
     if (plan.errors.length > 0) {
@@ -196,7 +209,7 @@ export async function runMigrateYamlCommand(
 
     let written: string[] = [];
     if (parsed.write) {
-      await applyMigrateYamlPlan(plan);
+      await migrateYamlCall(() => applyMigrateYamlPlan(plan));
       written = plan.writes.map((item) => item.file);
     }
 

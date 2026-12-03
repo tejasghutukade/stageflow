@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type {
   FeedbackLoopRecord,
   RunStore,
@@ -395,7 +398,12 @@ export async function resolveFeedbackLoopDecision(options: {
     schedule.states.set(loop.source_stage_id, "failed");
     releaseHold({ feedback: schedule.feedback });
   }
-  await store.updateRunStatus(runId, "failed");
+  await runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      yield* runStore.updateRunStatus(runId, "failed");
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
   const updated = await store.getFeedbackLoop(runId, loop.loop_id);
   return {
     ok: true,

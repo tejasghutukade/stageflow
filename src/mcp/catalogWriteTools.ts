@@ -1,5 +1,8 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { CatalogPathError } from "../config/catalogRelativePath.js";
+import { runEffect } from "../effect/runEffect.js";
 import {
   importTaskFromIssue,
   parseImportTaskBody,
@@ -19,6 +22,20 @@ const projectRootField = z
   .describe(
     "Catalog project root. When omitted, the Host workspace is used.",
   );
+
+function catalogWriteDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof CatalogPathError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 function rejected(result: {
   error: string;
@@ -52,8 +69,8 @@ export function registerCatalogWriteTools(server: McpServer, deps: CatalogWriteD
       catching(async () => {
         const parsed = parseImportTaskBody(body);
         if ("ok" in parsed) return rejected(parsed);
-        const target = await resolveWriteTarget(deps, project_root);
-        const result = await importTaskFromIssue(target.path, parsed, deps.issueFetch);
+        const target = await catalogWriteDep(() => resolveWriteTarget(deps, project_root));
+        const result = await catalogWriteDep(() => importTaskFromIssue(target.path, parsed, deps.issueFetch));
         if (!result.ok) return rejected(result);
         return textResult({ task: result.task, ...projectFields(target) });
       }),

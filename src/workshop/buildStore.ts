@@ -13,6 +13,7 @@ import {
   type DraftPackage,
 } from "../config/draftPackage.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { workshopAwait } from "./workshopEffect.js";
 
 export type WorkshopBuildRecord = {
   version: 1;
@@ -378,7 +379,14 @@ export function listWorkshopPickerRows(
   return rows;
 }
 
-export async function focusUnboundWorkshopBuild(
+export function focusUnboundWorkshopBuild(
+  storeRoot: string,
+  input: FocusUnboundWorkshopBuildInput,
+): Promise<FocusUnboundWorkshopBuildResult> {
+  return workshopAwait(() => focusUnboundWorkshopBuildWork(storeRoot, input));
+}
+
+async function focusUnboundWorkshopBuildWork(
   storeRoot: string,
   input: FocusUnboundWorkshopBuildInput,
 ): Promise<FocusUnboundWorkshopBuildResult> {

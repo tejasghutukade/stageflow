@@ -11,6 +11,8 @@ import {
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { Effect, Result } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import type { RunStore } from "../runstore/port.js";
@@ -124,28 +126,30 @@ export function livezBody(): {
   };
 }
 
-async function checkGitPresent(): Promise<boolean> {
-  try {
-    await execFileAsync("git", ["--version"], {
-      timeout: 5_000,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+function checkGitPresentEffect(): Effect.Effect<boolean> {
+  return Effect.tryPromise({
+    try: () =>
+      execFileAsync("git", ["--version"], {
+        timeout: 5_000,
+        windowsHide: true,
+      }).then(() => true),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  }).pipe(Effect.catch(() => Effect.succeed(false)));
+}
+
+function probeGitVersionEffect(): Effect.Effect<string | undefined> {
+  return Effect.tryPromise({
+    try: () =>
+      execFileAsync("git", ["--version"], {
+        timeout: 5_000,
+        windowsHide: true,
+      }).then(({ stdout }) => stdout.trim()),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  }).pipe(Effect.catch(() => Effect.succeed(undefined)));
 }
 
 export async function probeGitVersion(): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync("git", ["--version"], {
-      timeout: 5_000,
-      windowsHide: true,
-    });
-    return stdout.trim();
-  } catch {
-    return undefined;
-  }
+  return runEffect(probeGitVersionEffect());
 }
 
 function checkHomeWritable(home: string): boolean {
@@ -182,42 +186,61 @@ function checkMigrationsComplete(store: RunStore): boolean {
   }
 }
 
+function runReadyzChecksEffect(options: {
+  store: RunStore;
+  homeDir?: string;
+  now?: number;
+  bypassCache?: boolean;
+}): Effect.Effect<ReadyzResult> {
+  return Effect.gen(function* () {
+    const now = options.now ?? Date.now();
+    if (
+      !options.bypassCache &&
+      readyzCache !== undefined &&
+      readyzCache.expiresAt > now
+    ) {
+      return readyzCache.result;
+    }
+
+    const home = options.homeDir ?? globalStageflowHome();
+    const storeResult = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => checkStoreOpenable(options.store),
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    );
+    const store_openable = Result.isFailure(storeResult) ? false : storeResult.success;
+    const git_present = yield* checkGitPresentEffect();
+    const checks: ReadyzChecks = {
+      store_openable,
+      home_writable: checkHomeWritable(home),
+      migrations_complete: checkMigrationsComplete(options.store),
+      git_present,
+    };
+
+    let code: string | undefined;
+    if (!checks.store_openable) code = "store_not_openable";
+    else if (!checks.home_writable) code = "home_not_writable";
+    else if (!checks.migrations_complete) code = "migrations_incomplete";
+    else if (!checks.git_present) code = "git_not_present";
+
+    const result: ReadyzResult = {
+      ready: code === undefined,
+      checks,
+      ...(code !== undefined ? { code } : {}),
+    };
+    readyzCache = { expiresAt: now + READYZ_TTL_MS, result };
+    return result;
+  });
+}
+
 export async function runReadyzChecks(options: {
   store: RunStore;
   homeDir?: string;
   now?: number;
   bypassCache?: boolean;
 }): Promise<ReadyzResult> {
-  const now = options.now ?? Date.now();
-  if (
-    !options.bypassCache &&
-    readyzCache !== undefined &&
-    readyzCache.expiresAt > now
-  ) {
-    return readyzCache.result;
-  }
-
-  const home = options.homeDir ?? globalStageflowHome();
-  const checks: ReadyzChecks = {
-    store_openable: await checkStoreOpenable(options.store),
-    home_writable: checkHomeWritable(home),
-    migrations_complete: checkMigrationsComplete(options.store),
-    git_present: await checkGitPresent(),
-  };
-
-  let code: string | undefined;
-  if (!checks.store_openable) code = "store_not_openable";
-  else if (!checks.home_writable) code = "home_not_writable";
-  else if (!checks.migrations_complete) code = "migrations_incomplete";
-  else if (!checks.git_present) code = "git_not_present";
-
-  const result: ReadyzResult = {
-    ready: code === undefined,
-    checks,
-    ...(code !== undefined ? { code } : {}),
-  };
-  readyzCache = { expiresAt: now + READYZ_TTL_MS, result };
-  return result;
+  return runEffect(runReadyzChecksEffect(options));
 }
 
 export type SchemaHealthStub = {

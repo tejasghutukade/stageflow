@@ -1,4 +1,6 @@
 import { access } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import { EvalsWriteError, FileChangedError, writeFileAtomic } from "./atomicWrite.js";
 import { ensureCatalogScanRoot } from "./ensureCatalogScanRoot.js";
@@ -35,6 +37,13 @@ export type DatasetWriteResult = {
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const CASE_KEY_ORDER = ["id", "title", "input", "expected", "tags", "goal", "metadata"] as const;
+
+function configIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
 
 function orderedCase(c: NewDatasetCase): Record<string, unknown> {
   const source = c as Record<string, unknown>;
@@ -87,15 +96,19 @@ function relOf(projectRoot: string, abs: string): string {
 }
 
 async function exists(abs: string): Promise<boolean> {
-  try {
-    await access(abs);
-    return true;
-  } catch {
-    return false;
-  }
+  return runEffect(
+    configIo(async () => {
+      try {
+        await access(abs);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
 }
 
-export async function createDatasetFile(input: {
+async function createDatasetFileWork(input: {
   projectRoot: string;
   name: string;
   cases: readonly NewDatasetCase[];
@@ -124,6 +137,15 @@ export async function createDatasetFile(input: {
     await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
   }
   return { id: name, path: absPath, relPath, text, ...checked };
+}
+
+export async function createDatasetFile(input: {
+  projectRoot: string;
+  name: string;
+  cases: readonly NewDatasetCase[];
+  directory?: string;
+}): Promise<DatasetWriteResult> {
+  return runEffect(configIo(() => createDatasetFileWork(input)));
 }
 
 async function loadEditable(
@@ -209,10 +231,14 @@ export async function applyCaseOps(input: {
   baseHash: string;
   ops: readonly CaseOp[];
 }): Promise<DatasetWriteResult> {
-  const { projectRoot, id, baseHash } = input;
-  const current = await loadEditable(projectRoot, id, baseHash, true);
-  const next = applyOps(current.cases, input.ops);
-  return commit(projectRoot, { ...current, id }, next, baseHash);
+  return runEffect(
+    configIo(async () => {
+      const { projectRoot, id, baseHash } = input;
+      const current = await loadEditable(projectRoot, id, baseHash, true);
+      const next = applyOps(current.cases, input.ops);
+      return commit(projectRoot, { ...current, id }, next, baseHash);
+    }),
+  );
 }
 
 export async function appendOrReplaceCases(input: {
@@ -222,11 +248,15 @@ export async function appendOrReplaceCases(input: {
   mode: "append" | "replace";
   cases: readonly NewDatasetCase[];
 }): Promise<DatasetWriteResult> {
-  const { projectRoot, id, baseHash, mode } = input;
-  const current = await loadEditable(projectRoot, id, baseHash, true);
-  const kept = mode === "append" ? current.cases : [];
-  const added = assignIds(input.cases, kept.map((c) => c.id));
-  return commit(projectRoot, { ...current, id }, [...kept, ...added], baseHash);
+  return runEffect(
+    configIo(async () => {
+      const { projectRoot, id, baseHash, mode } = input;
+      const current = await loadEditable(projectRoot, id, baseHash, true);
+      const kept = mode === "append" ? current.cases : [];
+      const added = assignIds(input.cases, kept.map((c) => c.id));
+      return commit(projectRoot, { ...current, id }, [...kept, ...added], baseHash);
+    }),
+  );
 }
 
 export async function convertDatasetToJsonl(input: {
@@ -234,18 +264,25 @@ export async function convertDatasetToJsonl(input: {
   id: string;
   baseHash: string;
 }): Promise<DatasetWriteResult> {
-  const { projectRoot, id, baseHash } = input;
-  const current = await loadEditable(projectRoot, id, baseHash, false);
-  if (current.format === "jsonl") {
-    throw new EvalsWriteError("DATASET_INVALID", `Dataset "${id}" is already .dataset.jsonl`);
-  }
-  const absPath = path.join(path.dirname(current.absPath), `${datasetStem(path.basename(current.absPath))}.dataset.jsonl`);
-  if (await exists(absPath)) {
-    throw new EvalsWriteError("DATASET_EXISTS", `${path.basename(absPath)} already exists`);
-  }
-  const relPath = relOf(projectRoot, absPath);
-  const text = renderDatasetJsonl(current.cases);
-  const checked = checkedCases(text, relPath);
-  await writeFileAtomic(absPath, text);
-  return { id: datasetStem(path.basename(absPath)), path: absPath, relPath, text, ...checked };
+  return runEffect(
+    configIo(async () => {
+      const { projectRoot, id, baseHash } = input;
+      const current = await loadEditable(projectRoot, id, baseHash, false);
+      if (current.format === "jsonl") {
+        throw new EvalsWriteError("DATASET_INVALID", `Dataset "${id}" is already .dataset.jsonl`);
+      }
+      const absPath = path.join(
+        path.dirname(current.absPath),
+        `${datasetStem(path.basename(current.absPath))}.dataset.jsonl`,
+      );
+      if (await exists(absPath)) {
+        throw new EvalsWriteError("DATASET_EXISTS", `${path.basename(absPath)} already exists`);
+      }
+      const relPath = relOf(projectRoot, absPath);
+      const text = renderDatasetJsonl(current.cases);
+      const checked = checkedCases(text, relPath);
+      await writeFileAtomic(absPath, text);
+      return { id: datasetStem(path.basename(absPath)), path: absPath, relPath, text, ...checked };
+    }),
+  );
 }

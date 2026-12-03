@@ -1,4 +1,6 @@
 import * as fs from "node:fs";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { inspectArtifactUnderRoot } from "../runtime/artifactDiskInspect.js";
 import { acceptArtifactListedPath } from "../runtime/artifactPath.js";
 import { PATH_DENIED_MESSAGE } from "../runread/readArtifact.js";
@@ -57,41 +59,53 @@ async function readArtifactPath(
   options: PublishArtifactToolOptions,
   rawPath: string,
 ): Promise<Buffer> {
-  const accepted = acceptArtifactListedPath(rawPath, {
-    kind: "current_attempt",
-    stageId: options.stageId,
-    attempt: options.attempt,
-  });
-  if (!accepted || accepted.stageId !== options.stageId || accepted.attempt !== options.attempt) {
-    throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
-      { path: "path", message: PATH_DENIED_MESSAGE },
-    ]);
-  }
-  if (accepted.relative.split(/[/\\]/).some((segment) => segment === ".." || segment === ".")) {
-    throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
-      { path: "path", message: PATH_DENIED_MESSAGE },
-    ]);
-  }
-  const artifactsDir = attemptArtifactsDir(options.runWorkspaceDir, options.stageId, options.attempt);
-  const presence = await inspectArtifactUnderRoot(artifactsDir, accepted.relative);
-  if (presence.file_type === "missing") {
-    const message = ARTIFACT_MESSAGES.notFound(accepted.relative);
-    throw new ArtifactPublishError(404, "artifact.not_found", message, [{ path: "path", message }]);
-  }
-  if (presence.file_type !== "file" || presence.absolutePath === undefined) {
-    throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
-      { path: "path", message: PATH_DENIED_MESSAGE },
-    ]);
-  }
-  if ((presence.size_bytes ?? 0) > STATIC_CONTENT_MAX_BYTES) {
-    throw new ArtifactPublishError(
-      413,
-      "artifact.too_large",
-      `content is larger than ${STATIC_CONTENT_MAX_BYTES} bytes`,
-      [{ path: "path", message: `content is larger than ${STATIC_CONTENT_MAX_BYTES} bytes` }],
-    );
-  }
-  return readCappedPublishFile(presence.absolutePath, STATIC_CONTENT_MAX_BYTES);
+  return runEffect(
+    Effect.tryPromise({
+      try: async () => {
+        const accepted = acceptArtifactListedPath(rawPath, {
+          kind: "current_attempt",
+          stageId: options.stageId,
+          attempt: options.attempt,
+        });
+        if (!accepted || accepted.stageId !== options.stageId || accepted.attempt !== options.attempt) {
+          throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
+            { path: "path", message: PATH_DENIED_MESSAGE },
+          ]);
+        }
+        if (accepted.relative.split(/[/\\]/).some((segment) => segment === ".." || segment === ".")) {
+          throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
+            { path: "path", message: PATH_DENIED_MESSAGE },
+          ]);
+        }
+        const artifactsDir = attemptArtifactsDir(options.runWorkspaceDir, options.stageId, options.attempt);
+        const presence = await inspectArtifactUnderRoot(artifactsDir, accepted.relative);
+        if (presence.file_type === "missing") {
+          const message = ARTIFACT_MESSAGES.notFound(accepted.relative);
+          throw new ArtifactPublishError(404, "artifact.not_found", message, [{ path: "path", message }]);
+        }
+        if (presence.file_type !== "file" || presence.absolutePath === undefined) {
+          throw new ArtifactPublishError(403, "artifact.invalid_shape", PATH_DENIED_MESSAGE, [
+            { path: "path", message: PATH_DENIED_MESSAGE },
+          ]);
+        }
+        if ((presence.size_bytes ?? 0) > STATIC_CONTENT_MAX_BYTES) {
+          throw new ArtifactPublishError(
+            413,
+            "artifact.too_large",
+            `content is larger than ${STATIC_CONTENT_MAX_BYTES} bytes`,
+            [{ path: "path", message: `content is larger than ${STATIC_CONTENT_MAX_BYTES} bytes` }],
+          );
+        }
+        return readCappedPublishFile(presence.absolutePath, STATIC_CONTENT_MAX_BYTES);
+      },
+      catch: (cause) =>
+        cause instanceof ArtifactPublishError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
 }
 
 function denyPublishPath(): never {

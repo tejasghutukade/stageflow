@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
 import { parse as parseYaml } from "yaml";
+import { runEffect } from "../effect/runEffect.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { clientAuthorizationHeaders } from "../server/controlToken.js";
 import { ensureGlobalService, hostBaseUrl, type EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
@@ -48,6 +50,16 @@ type Parsed = {
 };
 
 const FLAGS_WITH_VALUE = new Set(["--message", "--session", "--status", "--base"]);
+
+function agentsCmdCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 function parseArgs(args: string[]): Parsed {
   const parsed: Parsed = { help: false, json: false, positional: [] };
@@ -172,8 +184,9 @@ export async function runAgentsCommand(
 
   try {
     const cwd = options.cwd ?? process.cwd();
-    const projectRoot = options.projectRoot ?? (await resolveStageflowContext(cwd)).projectRoot;
-    const ensured = await (options.ensureService ?? (() => ensureGlobalService()))();
+    const projectRoot =
+      options.projectRoot ?? (await agentsCmdCall(() => resolveStageflowContext(cwd))).projectRoot;
+    const ensured = await agentsCmdCall(() => (options.ensureService ?? (() => ensureGlobalService()))());
     if (!ensured.ok) throw new HostError("host.unavailable", ensured.message);
     const client = hostClient(options.hostBaseUrl ?? hostBaseUrl(), projectRoot);
     const agentPath = (id: string, tail = "") => `/api/agents/${encodeURIComponent(id)}${tail}`;
@@ -181,7 +194,7 @@ export async function runAgentsCommand(
     switch (parsed.subcommand) {
       case "list": {
         need(0, "no arguments");
-        const { agents } = await client.get<{ agents: AgentRow[] }>("/api/agents");
+        const { agents } = await agentsCmdCall(() => client.get<{ agents: AgentRow[] }>("/api/agents"));
         print({ agents }, () => {
           for (const agent of agents) {
             const state = agent.issues.length > 0 ? "invalid" : agent.enabled ? "enabled" : "disabled";
@@ -192,17 +205,21 @@ export async function runAgentsCommand(
       }
       case "get": {
         const [id] = need(1, "<id>");
-        const detail = await client.get<{ yaml: string | null }>(agentPath(id!));
+        const detail = await agentsCmdCall(() => client.get<{ yaml: string | null }>(agentPath(id!)));
         print(detail, () => io.log(detail.yaml ?? "(no valid revision)"));
         return 0;
       }
       case "validate": {
         const [file] = need(1, "<file.agent.yaml>");
-        const definition = parseYaml(await readFile(path.resolve(cwd, file!), "utf8")) as unknown;
-        const result = await client.post<{
-          issues: Array<{ path: string; message: string }>;
-          warnings: Array<{ path: string; message: string }>;
-        }>("/api/agents/validate", { definition });
+        const definition = parseYaml(
+          await agentsCmdCall(() => readFile(path.resolve(cwd, file!), "utf8")),
+        ) as unknown;
+        const result = await agentsCmdCall(() =>
+          client.post<{
+            issues: Array<{ path: string; message: string }>;
+            warnings: Array<{ path: string; message: string }>;
+          }>("/api/agents/validate", { definition }),
+        );
         print(result, () => {
           for (const issue of result.issues) io.error(`error   ${issue.path || "(file)"}: ${issue.message}`);
           for (const warning of result.warnings) io.error(`warning ${warning.path}: ${warning.message}`);
@@ -213,13 +230,17 @@ export async function runAgentsCommand(
       case "enable":
       case "disable": {
         const [id] = need(1, "<id>");
-        const detail = await client.post<{ agent: AgentRow }>(agentPath(id!, `/${parsed.subcommand}`));
+        const detail = await agentsCmdCall(() =>
+          client.post<{ agent: AgentRow }>(agentPath(id!, `/${parsed.subcommand}`)),
+        );
         print(detail, () => io.log(`${id} ${parsed.subcommand}d (v${detail.agent.revision})`));
         return 0;
       }
       case "history": {
         const [id] = need(1, "<id>");
-        const { revisions } = await client.get<{ revisions: RevisionRow[] }>(agentPath(id!, "/revisions"));
+        const { revisions } = await agentsCmdCall(() =>
+          client.get<{ revisions: RevisionRow[] }>(agentPath(id!, "/revisions")),
+        );
         print({ revisions }, () => {
           for (const row of revisions) io.log(`v${row.revision}\t${row.createdAt}\t${row.source}\t${row.summary ?? ""}`);
         });
@@ -231,19 +252,23 @@ export async function runAgentsCommand(
         if (!Number.isInteger(revision) || revision < 1) throw new HostError("usage", "revision must be a positive integer");
         if (parsed.base === undefined) {
           // The lock only means something if the caller names the revision they saw; reading it here and echoing it back would not.
-          const current = await client.get<{ agent: AgentRow }>(agentPath(id!));
+          const current = await agentsCmdCall(() => client.get<{ agent: AgentRow }>(agentPath(id!)));
           throw new HostError("usage", `restore needs --base: ${id} is at v${current.agent.revision}. Pass --base ${current.agent.revision} to restore v${revision} over it`);
         }
         const baseRevision = Number(parsed.base);
         if (!Number.isInteger(baseRevision) || baseRevision < 1) throw new HostError("usage", "--base must be a positive integer");
-        const detail = await client.post<{ agent: AgentRow }>(agentPath(id!, `/revisions/${revision}/restore`), { baseRevision });
+        const detail = await agentsCmdCall(() =>
+          client.post<{ agent: AgentRow }>(agentPath(id!, `/revisions/${revision}/restore`), { baseRevision }),
+        );
         print(detail, () => io.log(`${id} restored v${revision} as v${detail.agent.revision}`));
         return 0;
       }
       case "sessions": {
         const [id] = need(1, "<id>");
         const query = parsed.status ? `?status=${encodeURIComponent(parsed.status)}` : "";
-        const page = await client.get<{ sessions: SessionRow[] }>(agentPath(id!, `/sessions${query}`));
+        const page = await agentsCmdCall(() =>
+          client.get<{ sessions: SessionRow[] }>(agentPath(id!, `/sessions${query}`)),
+        );
         print(page, () => {
           for (const row of page.sessions) io.log(`${row.id}\t${row.status}\t${row.source}\t${row.updatedAt}\t${row.title ?? ""}`);
         });
@@ -251,8 +276,10 @@ export async function runAgentsCommand(
       }
       case "session": {
         const [id, sessionId] = need(2, "<id> <sessionId>");
-        const detail = await client.get<{ messages: Array<{ role: string; author: string | null; text: string }> }>(
-          agentPath(id!, `/sessions/${encodeURIComponent(sessionId!)}`),
+        const detail = await agentsCmdCall(() =>
+          client.get<{ messages: Array<{ role: string; author: string | null; text: string }> }>(
+            agentPath(id!, `/sessions/${encodeURIComponent(sessionId!)}`),
+          ),
         );
         print(detail, () => {
           for (const message of detail.messages) io.log(`${message.author ?? message.role}: ${message.text}\n`);
@@ -264,15 +291,17 @@ export async function runAgentsCommand(
         if (!parsed.message) throw new HostError("usage", "chat needs --message");
         let failure: HostError | undefined;
         let done: unknown;
-        await client.stream(
-          agentPath(id!, "/chat"),
-          { message: parsed.message, ...(parsed.session ? { sessionId: parsed.session } : {}) },
-          (frame) => {
-            if (frame.type === "delta" && !parsed.json) io.write(String(frame.text));
-            else if (frame.type === "session" && !parsed.json) io.error(`session ${String(frame.sessionId)}`);
-            else if (frame.type === "done") done = frame.session;
-            else if (frame.type === "error") failure = new HostError(String(frame.code), String(frame.message ?? frame.code));
-          },
+        await agentsCmdCall(() =>
+          client.stream(
+            agentPath(id!, "/chat"),
+            { message: parsed.message, ...(parsed.session ? { sessionId: parsed.session } : {}) },
+            (frame) => {
+              if (frame.type === "delta" && !parsed.json) io.write(String(frame.text));
+              else if (frame.type === "session" && !parsed.json) io.error(`session ${String(frame.sessionId)}`);
+              else if (frame.type === "done") done = frame.session;
+              else if (frame.type === "error") failure = new HostError(String(frame.code), String(frame.message ?? frame.code));
+            },
+          ),
         );
         if (failure) throw failure;
         // A stream that ends with neither a result nor an error was cut off: not a success.
@@ -284,8 +313,10 @@ export async function runAgentsCommand(
       case "approve":
       case "deny": {
         const [id, sessionId] = need(2, "<id> <sessionId>");
-        const result = await client.post<{ approval: { tool: string } }>(
-          agentPath(id!, `/sessions/${encodeURIComponent(sessionId!)}/approval/${parsed.subcommand}`),
+        const result = await agentsCmdCall(() =>
+          client.post<{ approval: { tool: string } }>(
+            agentPath(id!, `/sessions/${encodeURIComponent(sessionId!)}/approval/${parsed.subcommand}`),
+          ),
         );
         print(result, () => io.log(`${parsed.subcommand === "approve" ? "Approved" : "Denied"} ${result.approval.tool}`));
         return 0;

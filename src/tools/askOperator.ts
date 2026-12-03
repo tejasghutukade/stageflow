@@ -9,7 +9,9 @@
  */
 import { ASK_OPERATOR_TOOL_NAME } from "./stageToolNames.js";
 import { randomUUID } from "node:crypto";
+import { Effect } from "effect";
 import { Type } from "typebox";
+import { runEffect } from "../effect/runEffect.js";
 import type { HostGateContext } from "../browser/gateHandoff.js";
 import { prepareAskOperatorArguments } from "./prepareToolArguments.js";
 
@@ -692,7 +694,12 @@ export function createAskOperatorTool(options: AskOperatorToolOptions) {
         }, { isError: true });
       }
 
-      const rawAnswer = await requestWait(prompt);
+      const rawAnswer = await runEffect(
+        Effect.tryPromise({
+          try: () => requestWait(prompt),
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
 
       let answer: AskOperatorAnswer;
       try {

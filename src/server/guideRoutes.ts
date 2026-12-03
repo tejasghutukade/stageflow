@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import {
   GuideError,
   guideAgentInfo,
   type GuideChat,
 } from "../guide/chat.js";
+import { runEffect } from "../effect/runEffect.js";
 import {
   createGuideThread,
   listGuideThreads,
@@ -13,6 +15,20 @@ import {
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function guideCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof GuideError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -146,23 +162,25 @@ export async function handleGuideRoutes(
     const text = typeof body.text === "string" ? body.text : "";
     let started = false;
     try {
-      for await (const frame of guideChat.streamTurn({
-        host,
-        threadId,
-        text,
-        attachments: body.attachments,
-        model: typeof body.model === "string" ? body.model : undefined,
-      })) {
-        if (!canWrite(res)) continue;
-        if (!started) {
-          started = true;
-          res.writeHead(200, {
-            "Content-Type": "application/x-ndjson; charset=utf-8",
-            "Cache-Control": "no-store",
-          });
+      await guideCall(async () => {
+        for await (const frame of guideChat.streamTurn({
+          host,
+          threadId,
+          text,
+          attachments: body.attachments,
+          model: typeof body.model === "string" ? body.model : undefined,
+        })) {
+          if (!canWrite(res)) continue;
+          if (!started) {
+            started = true;
+            res.writeHead(200, {
+              "Content-Type": "application/x-ndjson; charset=utf-8",
+              "Cache-Control": "no-store",
+            });
+          }
+          res.write(`${JSON.stringify(frame)}\n`);
         }
-        res.write(`${JSON.stringify(frame)}\n`);
-      }
+      });
     } catch (err) {
       const code = err instanceof GuideError ? err.code : "guide.failed";
       const status = err instanceof GuideError ? err.status : 500;

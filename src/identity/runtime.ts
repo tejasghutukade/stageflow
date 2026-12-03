@@ -13,6 +13,7 @@ import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerAp
 import { DEFAULT_RESOURCE_TYPES, parseResourceTypes, type ResourceTypeDefinition } from "./resourceContract.js";
 import { createScopeAuthorizationEngine, previewAuthority } from "./scope.js";
 import { ConsumerIdentityStore } from "./store.js";
+import { identityAwait } from "./identityEffect.js";
 import { ConsumerAccessError, type AuthorizationEngine, type OwnedResource } from "./types.js";
 
 export const POLICY_REVISION = "consumer_v1";
@@ -184,7 +185,11 @@ export class ConsumerIdentityRuntime {
     return this.status();
   }
 
-  async testEngine(): Promise<EngineTestResult> {
+  testEngine(): Promise<EngineTestResult> {
+    return identityAwait(() => this.testEngineWork());
+  }
+
+  private async testEngineWork(): Promise<EngineTestResult> {
     this.requireEnabled();
     const now = Date.now();
     const signal = AbortSignal.timeout(3_000);
@@ -202,7 +207,11 @@ export class ConsumerIdentityRuntime {
     return { ok: true, allowsOwn, deniesOther: true, reason: "ok" };
   }
 
-  async setOrders(input: OrdersSetupInput): Promise<IdentitySetupStatus> {
+  setOrders(input: OrdersSetupInput): Promise<IdentitySetupStatus> {
+    return identityAwait(() => this.setOrdersWork(input));
+  }
+
+  private async setOrdersWork(input: OrdersSetupInput): Promise<IdentitySetupStatus> {
     this.requireEnabled();
     const endpoint = input.endpoint.trim();
     const audience = input.audience.trim();
@@ -238,13 +247,21 @@ export class ConsumerIdentityRuntime {
     return this.status();
   }
 
-  async rotateSigningKey(): Promise<IdentitySetupStatus> {
+  rotateSigningKey(): Promise<IdentitySetupStatus> {
+    return identityAwait(() => this.rotateSigningKeyWork());
+  }
+
+  private async rotateSigningKeyWork(): Promise<IdentitySetupStatus> {
     this.requireEnabled();
     await this.generateSigningKey();
     return this.status();
   }
 
-  async testOrders(orderId: string): Promise<OrdersTestResult> {
+  testOrders(orderId: string): Promise<OrdersTestResult> {
+    return identityAwait(() => this.testOrdersWork(orderId));
+  }
+
+  private async testOrdersWork(orderId: string): Promise<OrdersTestResult> {
     this.requireEnabled();
     const orders = this.settings.orders;
     if (!orders || !this.orders) return { ok: false, reason: "not_configured" };

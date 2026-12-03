@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunTokenRegistry } from "../evals/engine/promptfoo/runTokens.js";
 import type { StageCaseRunner } from "../evals/runner/stageCaseRunner.js";
 import type { RunCaseRequest } from "../evals/types.js";
@@ -16,6 +18,16 @@ export type EvalInternalServices = {
 export type EvalServices = EvalInternalServices | (() => EvalInternalServices | undefined);
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function evalInternalCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export function isEvalInternalPath(pathname: string): boolean {
   return pathname === EVAL_INTERNAL_RUN_CASE_PATH;
@@ -92,9 +104,9 @@ export async function handleEvalInternalRoutes(
   try {
     const { binding } = entry;
     const result = binding.runCase
-      ? await binding.runCase(request)
+      ? await evalInternalCall(() => binding.runCase!(request))
       : binding.plan
-        ? await deps.runner.runCase(binding.plan, request)
+        ? await evalInternalCall(() => deps.runner.runCase(binding.plan!, request))
         : undefined;
     if (result === undefined) {
       json(res, 500, { code: "EVAL_ENGINE_ERROR" });

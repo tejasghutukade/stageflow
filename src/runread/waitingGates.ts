@@ -1,9 +1,12 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type {
   RunDetail,
   RunStore,
   RunSummary,
   StageSnapshot,
 } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 
 type WaitingSummarySource = Pick<
   RunSummary,
@@ -108,9 +111,15 @@ export async function projectWaitingGates(
   opts?: { runId?: string; projectRoot?: string },
 ): Promise<Array<Record<string, unknown>>> {
   if (opts?.runId !== undefined) {
+    const runId = opts.runId;
     let detail;
     try {
-      detail = await store.readRun(opts.runId);
+      detail = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.readRun(runId);
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
     } catch {
       return [];
     }
@@ -129,7 +138,12 @@ export async function projectWaitingGates(
     waiting.map(async (summary) => {
       let detail;
       try {
-        detail = await store.readRun(summary.run_id);
+        detail = await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            return yield* runStore.readRun(summary.run_id);
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
       } catch {
         return [] as Array<Record<string, unknown>>;
       }

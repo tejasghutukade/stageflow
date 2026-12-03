@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../effect/runEffect.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   CatalogPathError,
@@ -31,6 +33,20 @@ import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 
 const auditLog = rootLogger.child({ component: "audit" });
+
+function triggerDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof CatalogPathError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 function schemaError(message: string) {
   return textResult({ code: "invalid_arguments", message, status: 400 }, true);
@@ -79,12 +95,12 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
     async (args) => {
       const parsed = getTriggerFlatSchema.safeParse(args);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
-      const items = await loadCatalogTriggers({ store, bootCwd: cwd });
+      const items = await triggerDep(() => loadCatalogTriggers({ store, bootCwd: cwd }));
       if (parsed.data.id === undefined) {
         const triggers = await Promise.all(
           items.map(async (item) => ({
             ...item,
-            adapter_status: await readTriggerAdapterStatus(item, store),
+            adapter_status: await triggerDep(() => readTriggerAdapterStatus(item, store)),
           })),
         );
         return textResult({ triggers });
@@ -103,7 +119,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       }
       return textResult({
         ...found,
-        adapter_status: await readTriggerAdapterStatus(found, store),
+        adapter_status: await triggerDep(() => readTriggerAdapterStatus(found, store)),
       });
     },
   );
@@ -128,12 +144,14 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ id, task, project_root }) => {
       const callerId = callerIdFromRequestAuth();
-      const result = await fireTrigger(id, store, manager, {
-        cwd,
-        task,
-        ...(project_root ? { project_root } : {}),
-        owner: LOCAL_OWNER,
-      });
+      const result = await triggerDep(() =>
+        fireTrigger(id, store, manager, {
+          cwd,
+          task,
+          ...(project_root ? { project_root } : {}),
+          owner: LOCAL_OWNER,
+        }),
+      );
       if (!result.ok) {
         writeAudit(auditLog, {
           caller_id: callerId,
@@ -190,7 +208,9 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         const callerId = callerIdFromRequestAuth();
         let wireRoot;
         try {
-          ({ wireRoot } = await resolveWritableCatalogRoot({ store, bootCwd: cwd }, project_root));
+          ({ wireRoot } = await triggerDep(() =>
+            resolveWritableCatalogRoot({ store, bootCwd: cwd }, project_root),
+          ));
         } catch (err) {
           if (err instanceof CatalogPathError) {
             return textResult(catalogPathErrorBody(err), true);
@@ -206,7 +226,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           return textResult({ error: createParsed.error, status: createParsed.status }, true);
         }
 
-        const stageflowCtx = await resolveStageflowContext(wireRoot.path);
+        const stageflowCtx = await triggerDep(() => resolveStageflowContext(wireRoot.path));
         if (stageflowCtx.manifestStatus !== "ok") {
           return textResult(
             {
@@ -217,7 +237,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           );
         }
 
-        const result = await createTrigger(stageflowCtx.projectRoot, createParsed);
+        const result = await triggerDep(() => createTrigger(stageflowCtx.projectRoot, createParsed));
         if (!result.ok) {
           writeAudit(auditLog, {
             caller_id: callerId,
@@ -249,9 +269,11 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         const { id, enabled, project_root } = patchBody.data;
         const patchParsed = parsePatchTriggerBody({ enabled });
         if ("ok" in patchParsed) return textResult({ error: patchParsed.error, status: patchParsed.status }, true);
-        const result = await updateTriggerEnabled(cwd, store, id, patchParsed.enabled, {
-          projectRootFilter: project_root,
-        });
+        const result = await triggerDep(() =>
+          updateTriggerEnabled(cwd, store, id, patchParsed.enabled, {
+            projectRootFilter: project_root,
+          }),
+        );
         writeAudit(auditLog, {
           caller_id: callerIdFromRequestAuth(),
           surface: getRequestAuth()?.surface ?? "mcp",
@@ -268,7 +290,9 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       const { id, project_root, ...putBody } = updateBody.data;
       const putParsed = parsePutTriggerBody(putBody, id);
       if ("ok" in putParsed) return textResult({ error: putParsed.error, status: putParsed.status }, true);
-      const result = await updateTriggerDefinition(cwd, store, id, putParsed, { projectRootFilter: project_root });
+      const result = await triggerDep(() =>
+        updateTriggerDefinition(cwd, store, id, putParsed, { projectRootFilter: project_root }),
+      );
       writeAudit(auditLog, {
         caller_id: callerIdFromRequestAuth(),
         surface: getRequestAuth()?.surface ?? "mcp",

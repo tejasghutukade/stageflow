@@ -1,3 +1,5 @@
+import { Cause, Effect, Exit } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { StageEnvelope, TerminalEnvelope } from "../types/envelope.js";
 import type { CompletionContract } from "../types/completion.js";
 import type { CloneEmitContext, ForkEmitContext } from "../types/forkChoice.js";
@@ -14,6 +16,12 @@ import type { QaExchange } from "../hitl/qaTrail.js";
 import type { StageUsage } from "../types/usage.js";
 import type { SessionPublishBody, SessionPublishSuccess } from "../artifacts/sessionPublish.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import {
+  StagePortService,
+  stageHandleLayer,
+  stagePortFromInstance,
+} from "./stagePortEffect.js";
+
 /** Opaque to runtime; adapters interpret. */
 export type StageResumeToken = string;
 
@@ -164,9 +172,23 @@ export async function runStageViaOpen(
   port: Pick<StagePort, "openStage">,
   input: StageRunInput,
 ): Promise<StageRunResult> {
-  const handle = port.openStage(input);
+  const opened = Effect.runSyncExit(
+    Effect.gen(function* () {
+      const stagePort = yield* StagePortService;
+      return yield* stagePort.open(input);
+    }).pipe(Effect.provide(stagePortFromInstance(port))),
+  );
+  if (Exit.isFailure(opened)) {
+    throw Cause.squash(opened.cause);
+  }
+  const handle = opened.value;
   try {
-    const event = await handle.next();
+    const event = await runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        return yield* stagePort.next(handle);
+      }).pipe(Effect.provide(stageHandleLayer(handle))),
+    );
     if (event.status === "waiting_for_input") {
       return {
         ok: false,
@@ -175,7 +197,12 @@ export async function runStageViaOpen(
     }
     return event.result;
   } finally {
-    await handle.close();
+    await runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        yield* stagePort.close(handle);
+      }).pipe(Effect.provide(stagePortFromInstance(port))),
+    );
   }
 }
 

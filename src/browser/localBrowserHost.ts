@@ -2,6 +2,8 @@ import { accessSync, constants } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   type BrowserEnv,
@@ -78,6 +80,15 @@ function sessionNameForProfileStage(
 
 const OPEN_ANCHOR_TIMEOUT_MS = 60_000;
 
+function ioPromise<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
+}
+
 function displayKind(
   platform: NodeJS.Platform,
   hostEnv: Record<string, string | undefined>,
@@ -121,13 +132,13 @@ export function createLocalBrowserHost(
         `browser socket path is ${socketPathBytes} bytes (limit ${MAX_SOCKET_PATH_BYTES})`,
       );
     }
-    await mkdir(socketDir, { recursive: true, mode: 0o700 });
+    await ioPromise(() => mkdir(socketDir, { recursive: true, mode: 0o700 }));
 
     const emptyConfigPath =
       options.emptyConfigPath ??
       path.join(globalStageflowHome(), "browser", "agent-browser.empty.json");
-    await mkdir(path.dirname(emptyConfigPath), { recursive: true, mode: 0o700 });
-    await writeFile(emptyConfigPath, "{}\n", { mode: 0o600 });
+    await ioPromise(() => mkdir(path.dirname(emptyConfigPath), { recursive: true, mode: 0o700 }));
+    await ioPromise(() => writeFile(emptyConfigPath, "{}\n", { mode: 0o600 }));
 
     const env: BrowserEnv = {
       AGENT_BROWSER_SESSION: input.session,

@@ -59,6 +59,7 @@ import {
   type WorkshopAuthorProfileOptions,
 } from "./profiles/workshopAuthor.js";
 import { readDraftFromContext } from "./draftContext.js";
+import { operatorAwait } from "./operatorEffect.js";
 import type {
   OperatorAgentHost,
   OperatorAgentProfile,
@@ -384,6 +385,13 @@ async function openDefaultPiSession(
   input: PiOperatorOpenSessionInput,
   modelAccess: ModelAccess,
 ): Promise<PiOperatorSessionHandle> {
+  return operatorAwait(() => openDefaultPiSessionWork(input, modelAccess));
+}
+
+async function openDefaultPiSessionWork(
+  input: PiOperatorOpenSessionInput,
+  modelAccess: ModelAccess,
+): Promise<PiOperatorSessionHandle> {
   const provider = findProviderSupport(input.modelId);
   if (!provider && !isUsableAuthFile(input.authPath)) {
     throw authNotConfiguredError(input.authPath);
@@ -582,12 +590,15 @@ export function createPiOperatorAgentModel(
       if (!reload) {
         existing.profile = profile;
         existing.tools = tools;
-        if (modelId) await existing.handle.applyModel?.(modelId);
+        if (modelId && existing.handle.applyModel) {
+          const applyModel = existing.handle.applyModel;
+          await operatorAwait(() => applyModel(modelId));
+        }
         return existing;
       }
     }
     if (existing) {
-      await existing.handle.shutdown();
+      await operatorAwait(() => existing.handle.shutdown());
       bindings.delete(tools);
     }
 
@@ -623,17 +634,19 @@ export function createPiOperatorAgentModel(
       },
     );
 
-    const handle = await openPiSession({
-      cwd,
-      agentDir,
-      systemPrompt: profile.resolvePlaybook?.() ?? profile.playbook,
-      toolNames,
-      customTools,
-      modelId: modelId ?? resolveModelId(),
-      authPath: resolveAuthPath(),
-      ...(options.authPath ? { binding: { authPath: options.authPath } } : {}),
-      ...(options.piSessionDir ? { piSessionDir: options.piSessionDir } : {}),
-    });
+    const handle = await operatorAwait(() =>
+      openPiSession({
+        cwd,
+        agentDir,
+        systemPrompt: profile.resolvePlaybook?.() ?? profile.playbook,
+        toolNames,
+        customTools,
+        modelId: modelId ?? resolveModelId(),
+        authPath: resolveAuthPath(),
+        ...(options.authPath ? { binding: { authPath: options.authPath } } : {}),
+        ...(options.piSessionDir ? { piSessionDir: options.piSessionDir } : {}),
+      }),
+    );
 
     const binding: BoundPiState = {
       handle,
@@ -660,7 +673,7 @@ export function createPiOperatorAgentModel(
 
   const model: PiOperatorAgentModel = {
     async prepareRestart({ tools, profile, transcript }) {
-      const state = await ensureBound(profile, tools);
+      const state = await operatorAwait(() => ensureBound(profile, tools));
       if (state.replayed || transcript.length === 0) return;
       state.handle.sessionManager.appendCustomMessageEntry(
         "stageflow.workshop_transcript_replay",
@@ -675,7 +688,7 @@ export function createPiOperatorAgentModel(
     async complete({ profile, message, contextSnapshot, tools, onDelta, onActivity, modelId }) {
       let state: BoundPiState;
       try {
-        state = await ensureBound(profile, tools, modelId);
+        state = await operatorAwait(() => ensureBound(profile, tools, modelId));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {

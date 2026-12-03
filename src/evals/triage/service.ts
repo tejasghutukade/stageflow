@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { Effect } from "effect";
 import { newAgentDefinition } from "../../config/loadAgent.js";
 import type { ConversationBackend } from "../../agents/runtime/types.js";
+import { runEffect } from "../../effect/runEffect.js";
 import type { RunStore } from "../../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../../runstore/runStoreEffect.js";
 import { EvalApiError } from "../read/api.js";
 import {
   buildSuggestionSummary,
@@ -99,6 +102,10 @@ async function pool<T>(items: readonly T[], size: number, work: (item: T) => Pro
 export class TriageService {
   constructor(private readonly deps: TriageDeps) {}
 
+  private runStoreLayer() {
+    return runStoreFromInstance(this.deps.store);
+  }
+
   private keyLookup(projectRoot: string) {
     return (this.deps.resolveKey ?? ((root) => resolveTypesafeKey(root)))(projectRoot);
   }
@@ -186,10 +193,16 @@ export class TriageService {
     const onlyUnsorted = options.onlyUnsorted ?? true;
     const limit = Math.min(Math.max(1, options.limit ?? TRIAGE_DEFAULT_LIMIT), TRIAGE_MAX_LIMIT);
     const { store } = this.deps;
+    const storeLayer = this.runStoreLayer();
     const [results, cases, existing] = await Promise.all([
       store.listEvalResults(run.evalRunId),
       store.getEvalCases(run.evalRunId),
-      store.listEvalSuggestions(run.evalRunId),
+      runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.listEvalSuggestions(run.evalRunId);
+        }).pipe(Effect.provide(storeLayer)),
+      ),
     ]);
     const caseById = new Map(cases.map((c) => [c.caseId, c]));
     const have = new Map(
@@ -249,7 +262,12 @@ export class TriageService {
       }
     });
     inputs.sort((a, b) => a.caseId.localeCompare(b.caseId) || a.repeatIndex - b.repeatIndex);
-    const written = await store.upsertEvalSuggestions(run.evalRunId, inputs);
+    const written = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.upsertEvalSuggestions(run.evalRunId, inputs);
+      }).pipe(Effect.provide(storeLayer)),
+    );
     return {
       batch_id: batchId,
       classifier: classifier.source,
@@ -263,7 +281,12 @@ export class TriageService {
   }
 
   async list(run: EvalRunRow, status?: SuggestionStatus): Promise<{ items: WireSuggestion[]; summary: SuggestionSummary }> {
-    const all = await this.deps.store.listEvalSuggestions(run.evalRunId);
+    const all = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.listEvalSuggestions(run.evalRunId);
+      }).pipe(Effect.provide(this.runStoreLayer())),
+    );
     return {
       items: all.filter((s) => status === undefined || s.status === status).map(suggestionToWire),
       summary: buildSuggestionSummary(all),
@@ -274,7 +297,12 @@ export class TriageService {
     let ids = request.ids;
     if (ids === undefined) {
       const min = request.minConfidence ?? LOW_CONFIDENCE_THRESHOLD;
-      const pending = await this.deps.store.listEvalSuggestions(run.evalRunId, "pending");
+      const pending = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.listEvalSuggestions(run.evalRunId, "pending");
+        }).pipe(Effect.provide(this.runStoreLayer())),
+      );
       ids = pending
         .filter(
           (s) =>
@@ -284,11 +312,22 @@ export class TriageService {
         )
         .map((s) => s.id);
     }
-    return this.deps.store.acceptEvalSuggestions(run.evalRunId, ids);
+    return runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.acceptEvalSuggestions(run.evalRunId, ids);
+      }).pipe(Effect.provide(this.runStoreLayer())),
+    );
   }
 
   async dismiss(run: EvalRunRow, ids: string[]): Promise<{ dismissed: number }> {
-    return { dismissed: await this.deps.store.dismissEvalSuggestions(run.evalRunId, ids) };
+    const dismissed = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.dismissEvalSuggestions(run.evalRunId, ids);
+      }).pipe(Effect.provide(this.runStoreLayer())),
+    );
+    return { dismissed };
   }
 }
 

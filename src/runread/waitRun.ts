@@ -1,5 +1,8 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunProjection } from "../projection/projectRun.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { mapStoreLookupError } from "../server/operatorResults.js";
 import { projectRun } from "../projection/projectRun.js";
 
@@ -150,7 +153,12 @@ export async function waitRun(opts: WaitRunOpts): Promise<WaitRunResult> {
 
     let detail;
     try {
-      detail = await opts.store.readRun(opts.runId);
+      detail = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.readRun(opts.runId);
+        }).pipe(Effect.provide(runStoreFromInstance(opts.store as RunStore))),
+      );
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
       return {

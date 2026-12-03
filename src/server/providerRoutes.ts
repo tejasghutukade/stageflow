@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import {
   defaultContext,
   detectPiHome,
@@ -6,11 +7,27 @@ import {
   listProviders,
   loginWithApiKey,
   logoutProvider,
+  ProviderAuthError,
   type ProviderAuthContext,
 } from "../agent/providerAuth.js";
+import { runEffect } from "../effect/runEffect.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
 import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
+
+function providerCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ProviderAuthError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 export type ProviderRoutesCtx = {
   cwd: string;
@@ -45,7 +62,7 @@ export async function handleProviderRoutes(
 
   if (method === "GET" && pathname === "/api/providers") {
     try {
-      json(res, 200, await listProviders(cwd, authCtx));
+      json(res, 200, await providerCall(() => listProviders(cwd, authCtx)));
     } catch (err) {
       const mapped = mapProviderAuthError(err);
       json(res, mapped.status, mapped.body);
@@ -58,7 +75,7 @@ export async function handleProviderRoutes(
     const providerId = decodeURIComponent(providerAuthMatch[1] ?? "");
     try {
       json(res, 200, {
-        provider: await getAuthStatus(cwd, providerId, authCtx),
+        provider: await providerCall(() => getAuthStatus(cwd, providerId, authCtx)),
       });
     } catch (err) {
       const mapped = mapProviderAuthError(err);
@@ -86,9 +103,11 @@ export async function handleProviderRoutes(
     const authType = record.authType;
     if (authType === "oauth") {
       try {
-        const session = await oauthSessions.start(cwd, providerId, authCtx, {
-          hosted: isHostedConsole(),
-        });
+        const session = await providerCall(() =>
+          oauthSessions.start(cwd, providerId, authCtx, {
+            hosted: isHostedConsole(),
+          }),
+        );
         json(res, 200, { ok: true, session });
       } catch (err) {
         const mapped = mapProviderAuthError(err);
@@ -106,7 +125,9 @@ export async function handleProviderRoutes(
       return true;
     }
     try {
-      const provider = await loginWithApiKey(cwd, providerId, apiKey, authCtx);
+      const provider = await providerCall(() =>
+        loginWithApiKey(cwd, providerId, apiKey, authCtx),
+      );
       ctx.onProviderConnected?.();
       json(res, 200, { ok: true, provider });
     } catch (err) {
@@ -200,7 +221,9 @@ export async function handleProviderRoutes(
       // empty body ok
     }
     try {
-      const provider = await logoutProvider(cwd, providerId, authCtx);
+      const provider = await providerCall(() =>
+        logoutProvider(cwd, providerId, authCtx),
+      );
       json(res, 200, { ok: true, provider });
     } catch (err) {
       const mapped = mapProviderAuthError(err);

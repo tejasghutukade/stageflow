@@ -5,6 +5,7 @@ import { SessionPublishError, type SessionPublishSuccess } from "../artifacts/se
 import { PRESENT_UI_TOOL_NAME, PUBLISH_ARTIFACT_TOOL_NAME, SAVE_CARD_TOOL_NAME } from "./names.js";
 import { presentArtifact, presentCard, presentInline, type PresentArtifactResult } from "./present.js";
 import { publishArtifactParameterSchema, publishBodyFromToolParams } from "./publishParams.js";
+import { runGenUiPort } from "./portAwait.js";
 import { saveCard } from "./save.js";
 import { PUBLISH_KINDS } from "./kindsList.js";
 import { inlineKinds, type Surface, type SurfacePolicy } from "./surface.js";
@@ -85,7 +86,7 @@ async function presentProgram(surface: Surface, input: { title?: string; program
       ...(surface.cardRate ? { cardRate: surface.cardRate } : {}),
     });
   }
-  const store = await surface.artifacts?.();
+  const store = await runGenUiPort(() => surface.artifacts?.() ?? Promise.resolve(undefined));
   if (!store) return { ok: false, code: "ui.unavailable", message: "present_ui is not available" };
   return presentInline({
     ...store,
@@ -103,7 +104,7 @@ async function presentProgram(surface: Surface, input: { title?: string; program
 }
 
 async function presentSaved(surface: Surface, input: { key: string; version?: number; title?: string }): Promise<PresentArtifactResult> {
-  const store = await surface.artifacts?.();
+  const store = await runGenUiPort(() => surface.artifacts?.() ?? Promise.resolve(undefined));
   if (!store) return { ok: false, code: "ui.unavailable", message: "present_ui is not available" };
   return presentArtifact({ ...store, projectRoot: surface.projectRoot, ...input, allowedKinds: surface.policy.kinds });
 }
@@ -206,8 +207,8 @@ async function handlePublish(args: unknown, surface: Surface): Promise<GenUiTool
     if (surface.owner) rejectForeignOwner(surface.owner, args);
     const port = surface.publish;
     if (!port) throw new SessionPublishError("artifact.invalid_shape", "artifact publish is not available");
-    const body = await publishBodyFromToolParams(args, port.readPath);
-    return { ok: true, value: publishedPayload(await port.publish(body)) };
+    const body = await runGenUiPort(() => publishBodyFromToolParams(args, port.readPath));
+    return { ok: true, value: publishedPayload(await runGenUiPort(() => port.publish(body))) };
   } catch (error) {
     if (error instanceof ArtifactPublishError || error instanceof SessionPublishError) {
       return scrubbedFailure(error.code, error.message, error.issues);

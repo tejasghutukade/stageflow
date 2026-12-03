@@ -32,6 +32,7 @@ import {
 } from "./contracts.js";
 import type Database from "better-sqlite3";
 import { A2aStore, type A2aTaskRow, type PinnedPublication, type TaskState } from "./store.js";
+import { a2aAwait } from "./a2aEffect.js";
 import { MAX_NONTERMINAL_TASKS_PER_CALLER, RateLimiter } from "./limits.js";
 
 export type Caller = { id: string; allow_run_stage?: boolean };
@@ -102,8 +103,8 @@ export class A2aInvocations {
   }
 
   /** Deletes terminal tasks and message tombstones past their retention window. Call periodically; the core logic takes an explicit clock so it stays deterministic to test. */
-  async pruneExpired(now: Date = new Date()): Promise<{ removedTasks: number; removedMessages: number }> {
-    return this.store.pruneExpired(now);
+  pruneExpired(now: Date = new Date()): Promise<{ removedTasks: number; removedMessages: number }> {
+    return a2aAwait(() => this.store.pruneExpired(now));
   }
 
   private checkRate(caller: Caller): void {
@@ -112,45 +113,53 @@ export class A2aInvocations {
     }
   }
 
-  async send(caller: Caller, raw: IncomingMessage): Promise<PublicTask> {
-    this.checkRate(caller);
-    const message = parseIncomingMessage(raw);
-    if (message.kind === "invoke") {
-      return this.invoke(caller, message.messageId, message.contextId, message.capability, message.input);
-    }
-    if (message.kind === "run_stage") {
-      if (caller.allow_run_stage !== true) {
-        throw new A2aApplicationError("forbidden", RUN_STAGE_OPT_IN_ERROR);
+  send(caller: Caller, raw: IncomingMessage): Promise<PublicTask> {
+    return a2aAwait(async () => {
+      this.checkRate(caller);
+      const message = parseIncomingMessage(raw);
+      if (message.kind === "invoke") {
+        return this.invoke(caller, message.messageId, message.contextId, message.capability, message.input);
       }
-      return this.runStandalone(caller, message);
-    }
-    return this.answer(caller, message.messageId, message.taskId, message.handle, message.answer);
+      if (message.kind === "run_stage") {
+        if (caller.allow_run_stage !== true) {
+          throw new A2aApplicationError("forbidden", RUN_STAGE_OPT_IN_ERROR);
+        }
+        return this.runStandalone(caller, message);
+      }
+      return this.answer(caller, message.messageId, message.taskId, message.handle, message.answer);
+    });
   }
 
-  async get(caller: Caller, taskId: string): Promise<PublicTask> {
-    this.checkRate(caller);
-    return this.projectTask(caller, taskId);
+  get(caller: Caller, taskId: string): Promise<PublicTask> {
+    return a2aAwait(async () => {
+      this.checkRate(caller);
+      return this.projectTask(caller, taskId);
+    });
   }
 
-  async list(caller: Caller, contextId: string | undefined): Promise<PublicTask[]> {
-    this.checkRate(caller);
-    const rows = this.store.listTasksForCaller(caller.id, contextId);
-    const tasks: PublicTask[] = [];
-    for (const row of rows) {
-      tasks.push(await this.projectTask(caller, row.task_id));
-    }
-    return tasks;
+  list(caller: Caller, contextId: string | undefined): Promise<PublicTask[]> {
+    return a2aAwait(async () => {
+      this.checkRate(caller);
+      const rows = this.store.listTasksForCaller(caller.id, contextId);
+      const tasks: PublicTask[] = [];
+      for (const row of rows) {
+        tasks.push(await this.projectTask(caller, row.task_id));
+      }
+      return tasks;
+    });
   }
 
-  async readArtifact(caller: Caller, taskId: string, artifactId: string): Promise<ArtifactRead> {
-    this.checkRate(caller);
-    const row = this.requireOwnedTask(caller, taskId);
-    if (row.state !== "completed") throw new A2aApplicationError("not-found", "Artifact not found");
-    const artifact = this.store.getArtifact(taskId, artifactId);
-    if (!artifact) throw new A2aApplicationError("not-found", "Artifact not found");
-    const { readFile } = await import("node:fs/promises");
-    const bytes = await readFile(artifact.content_path);
-    return { bytes, name: artifact.name, mediaType: artifact.media_type ?? undefined };
+  readArtifact(caller: Caller, taskId: string, artifactId: string): Promise<ArtifactRead> {
+    return a2aAwait(async () => {
+      this.checkRate(caller);
+      const row = this.requireOwnedTask(caller, taskId);
+      if (row.state !== "completed") throw new A2aApplicationError("not-found", "Artifact not found");
+      const artifact = this.store.getArtifact(taskId, artifactId);
+      if (!artifact) throw new A2aApplicationError("not-found", "Artifact not found");
+      const { readFile } = await import("node:fs/promises");
+      const bytes = await readFile(artifact.content_path);
+      return { bytes, name: artifact.name, mediaType: artifact.media_type ?? undefined };
+    });
   }
 
   private requireOwnedTask(caller: Caller, taskId: string): A2aTaskRow {

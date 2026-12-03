@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { Effect, Result } from "effect";
 import { parse as parseYaml } from "yaml";
 import type { TriggerEvent, TriggerFile, TriggerSchedule } from "../types/trigger.js";
-import { loadFailure, loadSuccess, type LoadOutcome } from "./loadOutcome.js";
+import { runEffect } from "../effect/runEffect.js";
+import { loadFailure, loadSuccess, type LoadIssue, type LoadOutcome } from "./loadOutcome.js";
 import { yamlParsePosition } from "./yamlParsePosition.js";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -25,7 +27,6 @@ function parseEvent(raw: unknown): TriggerEvent | undefined {
   };
 }
 
-/** Structural TriggerFile shape only. */
 export function coerceTriggerFile(raw: unknown): TriggerFile | undefined {
   const record = raw as Record<string, unknown> | null | undefined;
   if (
@@ -65,59 +66,93 @@ export function coerceTriggerFile(raw: unknown): TriggerFile | undefined {
   };
 }
 
-export function parseTriggerFile(raw: unknown, source = "trigger"): LoadOutcome<TriggerFile> {
-  const record = raw as Record<string, unknown> | null | undefined;
-  const trigger = coerceTriggerFile(raw);
-  if (trigger === undefined) {
-    return loadFailure([
-      {
-        code: "trigger.invalid_shape",
-        message: `Invalid ${source}: id, pipeline, kind, and enabled are required`,
-        category: "trigger",
-        triggerId: typeof record?.id === "string" ? record.id : undefined,
-      },
-    ]);
+function toLoadOutcome<A>(effect: Effect.Effect<A, readonly LoadIssue[]>): LoadOutcome<A> {
+  const result = Effect.runSync(Effect.result(effect));
+  if (Result.isFailure(result)) {
+    return loadFailure([...result.failure]);
   }
+  return loadSuccess(result.success);
+}
 
-  return loadSuccess(trigger);
+function parseTriggerFileEffect(
+  raw: unknown,
+  source = "trigger",
+): Effect.Effect<TriggerFile, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const record = raw as Record<string, unknown> | null | undefined;
+    const trigger = coerceTriggerFile(raw);
+    if (trigger === undefined) {
+      return yield* Effect.fail([
+        {
+          code: "trigger.invalid_shape",
+          message: `Invalid ${source}: id, pipeline, kind, and enabled are required`,
+          category: "trigger",
+          triggerId: typeof record?.id === "string" ? record.id : undefined,
+        },
+      ] satisfies readonly LoadIssue[]);
+    }
+    return yield* Effect.succeed(trigger);
+  });
+}
+
+export function parseTriggerFile(raw: unknown, source = "trigger"): LoadOutcome<TriggerFile> {
+  return toLoadOutcome(parseTriggerFileEffect(raw, source));
+}
+
+function loadTriggerFromYamlOutcomeEffect(
+  yamlText: string,
+  source = "trigger yaml",
+): Effect.Effect<TriggerFile, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const raw = yield* Effect.try({
+      try: () => parseYaml(yamlText),
+      catch: (err): readonly LoadIssue[] => [
+        {
+          code: "trigger.load_error",
+          message: err instanceof Error ? err.message : String(err),
+          category: "trigger",
+          ...yamlParsePosition(err),
+        },
+      ],
+    });
+    return yield* parseTriggerFileEffect(raw, source);
+  });
 }
 
 export function loadTriggerFromYamlOutcome(
   yamlText: string,
   source = "trigger yaml",
 ): LoadOutcome<TriggerFile> {
-  let raw: unknown;
-  try {
-    raw = parseYaml(yamlText);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      {
-        code: "trigger.load_error",
-        message,
-        category: "trigger",
-        ...yamlParsePosition(err),
-      },
-    ]);
-  }
-  return parseTriggerFile(raw, source);
+  return toLoadOutcome(loadTriggerFromYamlOutcomeEffect(yamlText, source));
+}
+
+function loadTriggerOutcomeEffect(
+  filePath: string,
+): Effect.Effect<LoadOutcome<TriggerFile>, never, never> {
+  return Effect.gen(function* () {
+    const readResult = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => readFile(filePath, "utf8"),
+        catch: (err) => (err instanceof Error ? err : new Error(String(err))),
+      }),
+    );
+    if (Result.isFailure(readResult)) {
+      const message =
+        readResult.failure instanceof Error ? readResult.failure.message : String(readResult.failure);
+      return loadFailure([
+        {
+          code: "trigger.load_error",
+          message,
+          category: "trigger",
+        },
+      ]);
+    }
+    return loadTriggerFromYamlOutcome(readResult.success, `trigger file ${filePath}`);
+  });
 }
 
 export async function loadTriggerOutcome(filePath: string): Promise<LoadOutcome<TriggerFile>> {
-  let yamlText: string;
-  try {
-    yamlText = await readFile(filePath, "utf8");
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      {
-        code: "trigger.load_error",
-        message,
-        category: "trigger",
-      },
-    ]);
-  }
-  return loadTriggerFromYamlOutcome(yamlText, `trigger file ${filePath}`);
+  return runEffect(loadTriggerOutcomeEffect(filePath));
 }
 
 export function loadTriggerFromYaml(

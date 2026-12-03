@@ -27,6 +27,7 @@ import {
   type FunctionUse,
 } from "../config/loadFunction.js";
 import { writeFileAtomic } from "../config/atomicWrite.js";
+import { functionAwait } from "./functionEffect.js";
 import {
   agentProjectKey,
   FunctionStore,
@@ -139,7 +140,7 @@ export class FunctionService {
         () => undefined,
       ),
     );
-    return run;
+    return functionAwait(() => run);
   }
 
   private async sync(projectRoot: string): Promise<void> {

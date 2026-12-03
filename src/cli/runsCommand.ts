@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { projectRun } from "../projection/projectRun.js";
 import { waitRun, type WaitUntil } from "../runread/waitRun.js";
 import { projectWaitingGates } from "../runread/waitingGates.js";
@@ -72,6 +74,16 @@ const defaultIo: RunsCommandIo = {
   log: (line) => console.log(line),
   error: (line) => console.error(line),
 };
+
+function runsCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 const RUN_STATUSES: readonly RunStatus[] = [
   "created",
@@ -442,7 +454,7 @@ export async function runRunsCommand(
   const mutatingIo: CliRunReportIo = out;
 
   if (MUTATING_SUBCOMMANDS.has(parsed.subcommand)) {
-    const ensured = await ensureService();
+    const ensured = await runsCall(() => ensureService());
     if (!ensured.ok) {
       if (parsed.json) {
         printJson(out, { error: ensured.message, reason: ensured.reason });
@@ -458,7 +470,7 @@ export async function runRunsCommand(
     resolvedStore === undefined
   ) {
     if (storeNeedsHostMigration(globalStageflowHome())) {
-      const ensured = await ensureService();
+      const ensured = await runsCall(() => ensureService());
       if (!ensured.ok) {
         if (parsed.json) {
           printJson(out, { error: ensured.message, reason: ensured.reason });
@@ -492,8 +504,10 @@ export async function runRunsCommand(
       if (parsed.status !== undefined) filter.status = parsed.status;
       if (parsed.since !== undefined) filter.since = parsed.since;
       if (parsed.pipeline !== undefined) filter.pipeline = parsed.pipeline;
-      const runs = await getStore().listRuns(
-        Object.keys(filter).length > 0 ? filter : undefined,
+      const runs = await runsCall(() =>
+        getStore().listRuns(
+          Object.keys(filter).length > 0 ? filter : undefined,
+        ),
       );
       if (parsed.json) {
         printJson(out, { runs });
@@ -518,7 +532,7 @@ export async function runRunsCommand(
         return usageError(out, "Missing --run (or --from <sf-run.json>)");
       }
       try {
-        const detail = await getStore().readRun(runId);
+        const detail = await runsCall(() => getStore().readRun(runId));
         const projection = projectRun(detail);
         if (parsed.json) {
           printJson(out, {
@@ -546,11 +560,15 @@ export async function runRunsCommand(
     case "verify": {
       if (!parsed.runId) return usageError(out, "Missing --run");
       if (!parsed.stageId) return usageError(out, "Missing --stage");
+      const verifyRunId = parsed.runId;
+      const verifyStageId = parsed.stageId;
       try {
-        const history = await readStageVerificationHistory(
-          getStore(),
-          parsed.runId,
-          parsed.stageId,
+        const history = await runsCall(() =>
+          readStageVerificationHistory(
+            getStore(),
+            verifyRunId,
+            verifyStageId,
+          ),
         );
         if (parsed.json) {
           printJson(out, history);
@@ -571,9 +589,11 @@ export async function runRunsCommand(
     }
 
     case "waiting": {
-      const waiting = await projectWaitingGates(getStore(), {
-        runId: parsed.runId,
-      });
+      const waiting = await runsCall(() =>
+        projectWaitingGates(getStore(), {
+          runId: parsed.runId,
+        }),
+      );
       if (parsed.json) {
         printJson(out, { waiting });
       } else if (waiting.length === 0) {
@@ -614,13 +634,15 @@ export async function runRunsCommand(
       }
 
       try {
-        const result = await waitRun({
-          store: getStore(),
-          runId,
-          timeoutMs: parsed.timeoutMs,
-          until: untilRaw,
-          signal,
-        });
+        const result = await runsCall(() =>
+          waitRun({
+            store: getStore(),
+            runId,
+            timeoutMs: parsed.timeoutMs,
+            until: untilRaw,
+            signal,
+          }),
+        );
         if (!result.ok) {
           if (result.code === "aborted") {
             if (parsed.json) {
@@ -651,7 +673,9 @@ export async function runRunsCommand(
                   ? "The run was already in that state."
                   : "The run finished.";
           try {
-            const detail = await getStore().readRun(result.run.run_id);
+            const detail = await runsCall(() =>
+              getStore().readRun(result.run.run_id),
+            );
             out.log(
               `${headline}\n\n${formatRunShow(detail, {
                 color: cliProgressColor(
@@ -679,6 +703,8 @@ export async function runRunsCommand(
       if (!parsed.stageId) {
         return usageError(out, "Missing --stage");
       }
+      const answerRunId = parsed.runId;
+      const answerStageId = parsed.stageId;
       let answerRaw = parsed.answer;
       let prompted: { ack: string } | undefined;
       const canPrompt =
@@ -689,7 +715,7 @@ export async function runRunsCommand(
       if (answerRaw === undefined && canPrompt) {
         let detail;
         try {
-          detail = await httpReadRun(base, parsed.runId);
+          detail = await runsCall(() => httpReadRun(base, answerRunId));
         } catch (err) {
           out.error(err instanceof Error ? err.message : String(err));
           return 1;
@@ -758,11 +784,8 @@ export async function runRunsCommand(
         out.error(message);
         return 1;
       }
-      const result = await httpDeliverAnswer(
-        base,
-        parsed.runId,
-        parsed.stageId,
-        parsedJson,
+      const result = await runsCall(() =>
+        httpDeliverAnswer(base, answerRunId, answerStageId, parsedJson),
       );
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
@@ -821,15 +844,15 @@ export async function runRunsCommand(
         }
         return 1;
       }
-      const result = await httpDecideFeedbackLoop(
-        base,
-        parsed.runId,
-        parsed.stageId,
-        {
-          decision: parsed.decision,
+      const feedbackRunId = parsed.runId;
+      const feedbackStageId = parsed.stageId;
+      const feedbackDecision = parsed.decision;
+      const result = await runsCall(() =>
+        httpDecideFeedbackLoop(base, feedbackRunId, feedbackStageId, {
+          decision: feedbackDecision,
           ...(parsed.loopId !== undefined ? { loopId: parsed.loopId } : {}),
           ...(parsed.reason !== undefined ? { reason: parsed.reason } : {}),
-        },
+        }),
       );
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
@@ -857,10 +880,10 @@ export async function runRunsCommand(
       if (!parsed.runId || !parsed.stageId) {
         return usageError(out, "Missing --run and/or --stage");
       }
-      const result = await httpRetryStageUntilStop(
-        base,
-        parsed.runId,
-        parsed.stageId,
+      const retryRunId = parsed.runId;
+      const retryStageId = parsed.stageId;
+      const result = await runsCall(() =>
+        httpRetryStageUntilStop(base, retryRunId, retryStageId),
       );
       if (!result.ok) {
         if (parsed.json) {
@@ -883,10 +906,10 @@ export async function runRunsCommand(
       if (!parsed.runId || !parsed.stageId) {
         return usageError(out, "Missing --run and/or --stage");
       }
-      const result = await httpResumeTimedOutStage(
-        base,
-        parsed.runId,
-        parsed.stageId,
+      const resumeRunId = parsed.runId;
+      const resumeStageId = parsed.stageId;
+      const result = await runsCall(() =>
+        httpResumeTimedOutStage(base, resumeRunId, resumeStageId),
       );
       if (!result.ok) {
         if (parsed.json) {
@@ -918,14 +941,14 @@ export async function runRunsCommand(
       if (!parsed.runId || !parsed.stageId) {
         return usageError(out, "Missing --run and/or --stage");
       }
+      const recoverRunId = parsed.runId;
+      const recoverStageId = parsed.stageId;
       if (parsed.stop) {
         if (parsed.guidance !== undefined) {
           return usageError(out, "--guidance cannot be used with --stop");
         }
-        const result = await httpStopManualRecovery(
-          base,
-          parsed.runId,
-          parsed.stageId,
+        const result = await runsCall(() =>
+          httpStopManualRecovery(base, recoverRunId, recoverStageId),
         );
         if (!result.ok) {
           if (parsed.json) {
@@ -942,11 +965,13 @@ export async function runRunsCommand(
         }
         return 0;
       }
-      const result = await httpRecoverManualStageUntilStop(
-        base,
-        parsed.runId,
-        parsed.stageId,
-        parsed.guidance,
+      const result = await runsCall(() =>
+        httpRecoverManualStageUntilStop(
+          base,
+          recoverRunId,
+          recoverStageId,
+          parsed.guidance,
+        ),
       );
       if (!result.ok) {
         if (parsed.json) {
@@ -966,7 +991,11 @@ export async function runRunsCommand(
       if (!parsed.runId || !parsed.stageId) {
         return usageError(out, "Missing --run and/or --stage");
       }
-      const result = await httpAbandonStage(base, parsed.runId, parsed.stageId);
+      const abandonRunId = parsed.runId;
+      const abandonStageId = parsed.stageId;
+      const result = await runsCall(() =>
+        httpAbandonStage(base, abandonRunId, abandonStageId),
+      );
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -993,7 +1022,11 @@ export async function runRunsCommand(
       if (!parsed.runId || !parsed.reason) {
         return usageError(out, "Missing --run and/or --reason");
       }
-      const result = await httpCancelRun(base, parsed.runId, parsed.reason);
+      const cancelRunId = parsed.runId;
+      const cancelReason = parsed.reason;
+      const result = await runsCall(() =>
+        httpCancelRun(base, cancelRunId, cancelReason),
+      );
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -1019,9 +1052,12 @@ export async function runRunsCommand(
       if (!parsed.runId) {
         return usageError(out, "Missing --run");
       }
-      const result = await httpDeleteRun(base, parsed.runId, {
-        force: parsed.force === true,
-      });
+      const deleteRunId = parsed.runId;
+      const result = await runsCall(() =>
+        httpDeleteRun(base, deleteRunId, {
+          force: parsed.force === true,
+        }),
+      );
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -1045,7 +1081,7 @@ export async function runRunsCommand(
 
     case "gc": {
       const execute = parsed.dryRun !== true;
-      const result = await httpGcRuns(base, { execute });
+      const result = await runsCall(() => httpGcRuns(base, { execute }));
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -1082,10 +1118,13 @@ export async function runRunsCommand(
       if (!parsed.runId) {
         return usageError(out, "Missing --run");
       }
-      const started = await httpRerun(
-        base,
-        parsed.runId,
-        parsed.pinned ? { pinned: true } : undefined,
+      const rerunRunId = parsed.runId;
+      const started = await runsCall(() =>
+        httpRerun(
+          base,
+          rerunRunId,
+          parsed.pinned ? { pinned: true } : undefined,
+        ),
       );
       if (!started.ok) {
         return reportCliRun(
@@ -1094,10 +1133,12 @@ export async function runRunsCommand(
         );
       }
       writeQueuedAdmissionLine(started, mutatingIo);
-      return completeCliRun(started, mutatingIo, {
-        json: parsed.json,
-        store: getStore(),
-      });
+      return runsCall(() =>
+        completeCliRun(started, mutatingIo, {
+          json: parsed.json,
+          store: getStore(),
+        }),
+      );
     }
 
     default:

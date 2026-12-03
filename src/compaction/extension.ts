@@ -3,6 +3,8 @@ import {
   type ExtensionFactory,
   type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { applyClearing, planClearing, type ClearingPolicy } from "./mask.js";
 import {
@@ -61,56 +63,67 @@ export function createCompactionExtension(options: CompactionExtensionOptions = 
       const model = ctx.model;
       if (!model) return undefined;
       try {
-        const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model as never);
-        if (!auth.ok) return undefined;
-        const { preparation } = event;
-        const previousDetails = lastCompactionDetails(event.branchEntries);
-        const historyCount = preparation.messagesToSummarize.length;
-        const composed = await composeCompactionSummary({
-          messages: [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages] as LooseMessage[],
-          ...(preparation.previousSummary !== undefined ? { previousSummary: preparation.previousSummary } : {}),
-          ...(previousDetails ? { previousDetails } : {}),
-          ...(options.independence !== undefined ? { independence: options.independence } : {}),
-          state: getWorkingStateSections(ctx.sessionManager.getEntries() as never),
-          ...(policy.clearInSummary ? { clearInSummary: policy.clearInSummary } : {}),
-          summarize: ({ messages, previousSummary }) => {
-            const nextPreparation: CompactionPreparation = {
-              ...preparation,
-              messagesToSummarize: messages.slice(0, historyCount) as CompactionPreparation["messagesToSummarize"],
-              turnPrefixMessages: messages.slice(historyCount) as CompactionPreparation["turnPrefixMessages"],
+        return await runEffect(
+          Effect.gen(function* () {
+            const auth = yield* Effect.tryPromise({
+              try: () => ctx.modelRegistry.getApiKeyAndHeaders(model as never),
+              catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+            });
+            if (!auth.ok) return undefined;
+            const { preparation } = event;
+            const previousDetails = lastCompactionDetails(event.branchEntries);
+            const historyCount = preparation.messagesToSummarize.length;
+            const composed = yield* Effect.tryPromise({
+              try: () =>
+                composeCompactionSummary({
+                  messages: [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages] as LooseMessage[],
+                  ...(preparation.previousSummary !== undefined ? { previousSummary: preparation.previousSummary } : {}),
+                  ...(previousDetails ? { previousDetails } : {}),
+                  ...(options.independence !== undefined ? { independence: options.independence } : {}),
+                  state: getWorkingStateSections(ctx.sessionManager.getEntries() as never),
+                  ...(policy.clearInSummary ? { clearInSummary: policy.clearInSummary } : {}),
+                  summarize: ({ messages, previousSummary }) => {
+                    const nextPreparation: CompactionPreparation = {
+                      ...preparation,
+                      messagesToSummarize: messages.slice(0, historyCount) as CompactionPreparation["messagesToSummarize"],
+                      turnPrefixMessages: messages.slice(historyCount) as CompactionPreparation["turnPrefixMessages"],
+                    };
+                    if (previousSummary !== undefined) nextPreparation.previousSummary = previousSummary;
+                    else delete nextPreparation.previousSummary;
+                    return compact(
+                      nextPreparation,
+                      model as never,
+                      auth.apiKey,
+                      auth.headers,
+                      compactionFocus(options.independence),
+                      event.signal,
+                      ctx.thinkingLevel as never,
+                      undefined,
+                      auth.env,
+                    );
+                  },
+                }),
+              catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+            });
+            const { result, prepared } = composed;
+            return {
+              compaction: {
+                summary: composed.summary,
+                firstKeptEntryId: result.firstKeptEntryId,
+                tokensBefore: result.tokensBefore,
+                ...(result.usage ? { usage: result.usage } : {}),
+                details: stageflowDetails(
+                  result.details as never,
+                  previousDetails,
+                  prepared.pinned,
+                  prepared.cleared,
+                  prepared.directives,
+                  options.independence,
+                ),
+              },
             };
-            if (previousSummary !== undefined) nextPreparation.previousSummary = previousSummary;
-            else delete nextPreparation.previousSummary;
-            return compact(
-              nextPreparation,
-              model as never,
-              auth.apiKey,
-              auth.headers,
-              compactionFocus(options.independence),
-              event.signal,
-              ctx.thinkingLevel as never,
-              undefined,
-              auth.env,
-            );
-          },
-        });
-        const { result, prepared } = composed;
-        return {
-          compaction: {
-            summary: composed.summary,
-            firstKeptEntryId: result.firstKeptEntryId,
-            tokensBefore: result.tokensBefore,
-            ...(result.usage ? { usage: result.usage } : {}),
-            details: stageflowDetails(
-              result.details as never,
-              previousDetails,
-              prepared.pinned,
-              prepared.cleared,
-              prepared.directives,
-              options.independence,
-            ),
-          },
-        };
+          }),
+        );
       } catch (err) {
         if (event.signal.aborted) throw err;
         warn(`stageflow compaction fell back to Pi default: ${err instanceof Error ? err.message : String(err)}`);

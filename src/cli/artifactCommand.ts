@@ -40,6 +40,19 @@ import {
   parseArtifactShowKey,
 } from "./artifactListFormat.js";
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function artifactCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const ARTIFACT_USAGE = `Usage:
   sf artifact list [--q <text>] [--kind <kind>] [--owner <pipeline:stage|agent:id>] [--tag <tag>] [--status <available|expired>] [--live] [--scope <project|session>] [--sort <updated|title|size>] [--order <asc|desc>] [--project-root <wire id or path>] [--limit <n>] [--json]
@@ -544,7 +557,7 @@ async function fetchArtifactList(
   if (db === undefined) {
     throw new ArtifactQueryError(503, "artifact.store_unavailable", "Artifact index is unavailable");
   }
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await artifactCall(() => catalogRootsForArtifacts(store));
   return listArtifacts(db, { ...serverListQuery(parsed), limit: parsed.limit }, roots);
 }
 
@@ -554,7 +567,7 @@ async function runListSubcommand(
   out: ArtifactCommandIo,
 ): Promise<number> {
   try {
-    const page = await fetchArtifactList(store, parsed);
+    const page = await artifactCall(() => fetchArtifactList(store, parsed));
     if (parsed.json) {
       out.log(JSON.stringify(page));
     } else if (page.artifacts.length === 0) {
@@ -600,7 +613,7 @@ async function runPromoteSubcommand(
     );
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const ownerKey = artifactOwnerKey(record.owner);
     promoteSessionArtifact(db, artifactStorageKey(record.project.id, ownerKey, record.id));
@@ -643,7 +656,7 @@ async function runShowSubcommand(
   }
 
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     if (parsed.json) {
       out.log(JSON.stringify(record));
@@ -676,9 +689,11 @@ async function runReadSubcommand(
     out.error(ARTIFACT_USAGE);
     return 1;
   }
+  const readRunId = parsed.runId;
+  const readArtifactPath = parsed.artifactPath;
 
   try {
-    const contents = await readRunArtifact(store, parsed.runId, parsed.artifactPath);
+    const contents = await artifactCall(() => readRunArtifact(store, readRunId, readArtifactPath));
 
     if (parsed.outPath !== undefined) {
       const target = resolveSafeOutPath(parsed.outPath, cwd);
@@ -746,10 +761,17 @@ async function runPublishSubcommand(
     );
   }
   try {
-    const bytes = parsed.file ? await readFile(path.resolve(cwd, parsed.file)) : await readStdin();
+    let bytes: Buffer;
+    if (parsed.file) {
+      const file = parsed.file;
+      bytes = await artifactCall(() => readFile(path.resolve(cwd, file)));
+    } else {
+      bytes = await artifactCall(() => readStdin());
+    }
     let manifest: unknown;
     if (parsed.manifest) {
-      const raw = await readFile(path.resolve(cwd, parsed.manifest), "utf8");
+      const manifestPath = parsed.manifest;
+      const raw = await artifactCall(() => readFile(path.resolve(cwd, manifestPath), "utf8"));
       try {
         manifest = JSON.parse(raw) as unknown;
       } catch {
@@ -757,22 +779,25 @@ async function runPublishSubcommand(
       }
     }
     const artifacts = createArtifactHostServices();
-    const result = await publishArtifact(db, {
-      owner: parsePublishOwner(parsed.owner ?? ""),
-      projectRoot: parsed.projectRoot,
-      id: parsed.id ?? "",
-      kind: parsed.kind ?? "",
-      title: parsed.title ?? "",
-      description: parsed.description,
-      tags: parsed.tags,
-      summary: parsed.summary,
-      bytes,
-      ...(manifest !== undefined ? { manifest } : {}),
-      publishSource: "console",
-      roots: await catalogRootsForArtifacts(store),
-      catalog: artifacts.catalog,
-      programs: artifacts.programs,
-    });
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
+    const result = await artifactCall(() =>
+      publishArtifact(db, {
+        owner: parsePublishOwner(parsed.owner ?? ""),
+        projectRoot: parsed.projectRoot,
+        id: parsed.id ?? "",
+        kind: parsed.kind ?? "",
+        title: parsed.title ?? "",
+        description: parsed.description,
+        tags: parsed.tags,
+        summary: parsed.summary,
+        bytes,
+        ...(manifest !== undefined ? { manifest } : {}),
+        publishSource: "console",
+        roots,
+        catalog: artifacts.catalog,
+        programs: artifacts.programs,
+      }),
+    );
     if (parsed.json) out.log(JSON.stringify(result));
     else out.log(`${result.unchanged ? "Unchanged" : "Published"} ${result.key} version ${result.version}`);
     return 0;
@@ -804,14 +829,14 @@ async function runRefreshSubcommand(
     );
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     if (!isLiveKind(record.kind)) {
       return reportQueryError(new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live"), parsed.json, out);
     }
     const root = roots.find((item) => item.project_root === record.project.id);
     const artifacts = createArtifactHostServices();
-    const result = await artifacts.refresh.refreshArtifact(
+    const result = await artifactCall(() => artifacts.refresh.refreshArtifact(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
@@ -819,7 +844,7 @@ async function runRefreshSubcommand(
         ...(parsed.bindings.length > 0 ? { bindingIds: parsed.bindings } : {}),
         ...(parsed.ifStale ? { ifStale: true } : {}),
       },
-    );
+    ));
     if (parsed.json) out.log(JSON.stringify(result));
     else out.log(formatArtifactRefresh(result));
     return result.errors.length > 0 ? 1 : 0;
@@ -865,12 +890,12 @@ async function runQuerySubcommand(
     );
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const root = roots.find((item) => item.project_root === record.project.id);
     const args = parseQueryArgsJson(parsed.args);
     const artifacts = createArtifactHostServices();
-    const result = await artifacts.queries.queryBinding(
+    const result = await artifactCall(() => artifacts.queries.queryBinding(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
@@ -879,7 +904,7 @@ async function runQuerySubcommand(
         ...(args !== undefined ? { args } : {}),
         ifStale: parsed.ifStale,
       },
-    );
+    ));
     if (parsed.json) out.log(JSON.stringify(result));
     else out.log(formatArtifactQuery(result));
     return result.errors.length > 0 ? 1 : 0;
@@ -902,8 +927,9 @@ async function runDeleteSubcommand(
   if (!parsed.yes) {
     const prompt = `Delete published artifact ${parsed.key} and all of its versions? This cannot be undone. [y/N] `;
     let confirmed = false;
-    if (options.confirm) confirmed = await options.confirm(prompt);
-    else if (options.stdinIsTTY === true) confirmed = await promptYes(prompt);
+    const confirmDelete = options.confirm;
+    if (confirmDelete) confirmed = await artifactCall(() => confirmDelete(prompt));
+    else if (options.stdinIsTTY === true) confirmed = await artifactCall(() => promptYes(prompt));
     else {
       return reportCommandError(
         "Refusing to delete without --yes because stdin is not a terminal.",
@@ -925,9 +951,9 @@ async function runDeleteSubcommand(
     );
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const artifacts = createArtifactHostServices();
-    const deleted = await deletePublishedArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh);
+    const deleted = await artifactCall(() => deletePublishedArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh));
     if (parsed.json) out.log(JSON.stringify(deleted));
     else out.log(`Deleted ${deleted.key}`);
     return 0;
@@ -981,7 +1007,7 @@ async function runOriginsSubcommand(
     );
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const record = readArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const origins = record.live?.origins;
     if (!origins || record.kind !== "live.html") {
@@ -1013,8 +1039,9 @@ async function runOriginsSubcommand(
         out.error(originLines(record).join("\n"));
         const prompt = `Approve these origins for ${record.key}? An approved connect origin can receive any data the artifact can read. [y/N] `;
         let confirmed = false;
-        if (options.confirm) confirmed = await options.confirm(prompt);
-        else if (options.stdinIsTTY === true) confirmed = await promptYes(prompt);
+        const confirmOrigins = options.confirm;
+        if (confirmOrigins) confirmed = await artifactCall(() => confirmOrigins(prompt));
+        else if (options.stdinIsTTY === true) confirmed = await artifactCall(() => promptYes(prompt));
         else {
           return reportCommandError(
             "Refusing to approve origins without --yes because stdin is not a terminal.",
@@ -1086,10 +1113,10 @@ export async function runArtifactCommand(
     return 0;
   }
 
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await artifactCall(() => createRunStoreAfterHostEnsure(
     { rootDir: globalStageflowHome() },
     ensureService,
-  );
+  ));
   if (!opened.ok) {
     const json =
       ("json" in parsed && parsed.json === true) || false;

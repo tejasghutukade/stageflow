@@ -1,5 +1,7 @@
 import { formatId, nextIdNumber } from "../config/datasetImport.js";
 import { readFile, stat } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
@@ -117,6 +119,7 @@ import type { EvalFile, EvalPlan, JudgeSettings, RubricExample } from "../evals/
 import { writeAudit } from "../logging/audit.js";
 import type { Logger } from "../logging/logger.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { RunManager } from "../runtime/runManager.js";
 import {
   audit,
@@ -137,6 +140,43 @@ export type { EvalRoutesDeps };
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CANCEL_WAIT_MS = 5000;
+
+function evalCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof HostNotAcceptingError ||
+        cause instanceof EvalApiError ||
+        cause instanceof CatalogPathError ||
+        cause instanceof FileChangedError ||
+        cause instanceof EvalsWriteError ||
+        cause instanceof EvalRunError ||
+        cause instanceof EvalStoreError ||
+        cause instanceof CompareMismatchError ||
+        cause instanceof SessionCaseError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
+type EvalRunStore = RunStoreService["Service"];
+
+function evalStoreCall<A>(
+  store: RunStore,
+  use: (runStore: EvalRunStore) => Effect.Effect<A, Error>,
+): () => Promise<A> {
+  return () =>
+    runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* use(runStore);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
+}
 
 const WRITE_ERROR_STATUS: Record<string, number> = {
   EVAL_EXISTS: 409,
@@ -208,16 +248,16 @@ function listParam(url: URL, name: string): string[] | undefined {
 
 async function projectRootFor(c: Ctx, wire: string | undefined, write = false): Promise<string> {
   const options = { store: c.store, bootCwd: c.cwd };
-  if (write) return (await resolveWritableCatalogRoot(options, wire)).wireRoot.path;
+  if (write) return (await evalCall(() => resolveWritableCatalogRoot(options, wire))).wireRoot.path;
   if (wire === undefined) {
     try {
-      return (await resolveCatalogStartInput(options, wire)).wireRoot.path;
+      return (await evalCall(() => resolveCatalogStartInput(options, wire))).wireRoot.path;
     } catch (err) {
       if (!(err instanceof CatalogPathError)) throw err;
-      return (await resolveWritableCatalogRoot(options)).wireRoot.path;
+      return (await evalCall(() => resolveWritableCatalogRoot(options))).wireRoot.path;
     }
   }
-  return (await resolveCatalogStartInput(options, wire)).wireRoot.path;
+  return (await evalCall(() => resolveCatalogStartInput(options, wire))).wireRoot.path;
 }
 
 function rootOptions(c: Ctx) {
@@ -239,7 +279,7 @@ function wireFromBody(body: Record<string, unknown>): string | undefined {
 
 async function exists(abs: string): Promise<boolean> {
   try {
-    await stat(abs);
+    await evalCall(() => stat(abs));
     return true;
   } catch {
     return false;
@@ -308,23 +348,23 @@ function targetLabelFilter(items: EvalListItem[], projectRoot: string, url: URL)
 }
 
 async function writeRoots(c: Ctx) {
-  const projectRoot = await projectRootFor(c, wireFromQuery(c), true);
-  const manifest = await manifestForWrite(projectRoot);
-  const [evals, datasets] = await Promise.all([
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromQuery(c), true));
+  const manifest = await evalCall(() => manifestForWrite(projectRoot));
+  const [evals, datasets] = await evalCall(() => Promise.all([
     resolveWriteDir(projectRoot, manifest, "evals"),
     resolveWriteDir(projectRoot, manifest, "datasets"),
-  ]);
+  ]));
   return { project_root: projectRoot, evals_dir: evals.relDir, datasets_dir: datasets.relDir };
 }
 
 async function handleEvalList(c: Ctx): Promise<void> {
-  const aggregated = await loadAggregatedEvalList({
+  const aggregated = await evalCall(() => loadAggregatedEvalList({
     options: rootOptions(c),
     wire: wireFromQuery(c),
     now: c.now?.() ?? new Date(),
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
     ...agentsInput(c),
-  });
+  }));
   const q = c.url.searchParams.get("q")?.trim().toLowerCase();
   const filtered = aggregated.groups
     .flatMap((g) => targetLabelFilter(g.items, g.root.path, c.url))
@@ -337,7 +377,7 @@ async function handleEvalList(c: Ctx): Promise<void> {
     items: filtered,
     next_cursor: null,
     banner: aggregated.banner,
-    ...(await writeRoots(c).then(
+    ...(await evalCall(() => writeRoots(c)).then(
       (roots) => ({ write_roots: roots }),
       () => ({}),
     )),
@@ -390,7 +430,7 @@ async function existingEvalFile(
   id: string,
 ): Promise<{ projectRoot: string; absPath: string } | undefined> {
   try {
-    const located = await evalRootFor(c, wire, id);
+    const located = await evalCall(() => evalRootFor(c, wire, id));
     return { projectRoot: located.projectRoot, absPath: located.ref.absPath };
   } catch (err) {
     if (err instanceof EvalApiError && err.status === 404) return undefined;
@@ -402,7 +442,7 @@ async function handleEvalValidate(c: Ctx): Promise<void> {
   const body = await readBody(c);
   const input = parseDefinitionOrYaml(body);
   const wire = wireFromBody(body);
-  let projectRoot = await projectRootFor(c, wire);
+  let projectRoot = await evalCall(() => projectRootFor(c, wire));
   const suppliedPath = optString(body, "path");
   const datasetCases = optDatasetCases(body);
 
@@ -412,13 +452,13 @@ async function handleEvalValidate(c: Ctx): Promise<void> {
     assertInsideProject(projectRoot, evalAbs, "eval path");
   } else {
     const rawId = validateEvalId(input);
-    const located = rawId !== undefined && ID_RE.test(rawId) ? await existingEvalFile(c, wire, rawId) : undefined;
+    const located = rawId !== undefined && ID_RE.test(rawId) ? await evalCall(() => existingEvalFile(c, wire, rawId)) : undefined;
     if (located) {
       projectRoot = located.projectRoot;
       evalAbs = located.absPath;
     } else {
-      const manifest = await manifestForWrite(projectRoot);
-      const dir = await resolveWriteDir(projectRoot, manifest, "evals");
+      const manifest = await evalCall(() => manifestForWrite(projectRoot));
+      const dir = await evalCall(() => resolveWriteDir(projectRoot, manifest, "evals"));
       const fileName = rawId !== undefined && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml";
       evalAbs = path.join(dir.absDir, fileName);
     }
@@ -427,20 +467,20 @@ async function handleEvalValidate(c: Ctx): Promise<void> {
   let derived: string;
   if (input.yaml !== undefined) {
     derived = input.yaml.endsWith("\n") ? input.yaml : `${input.yaml}\n`;
-  } else if (await exists(evalAbs)) {
-    derived = previewEvalUpdate(await readFile(evalAbs, "utf8"), input.definition);
+  } else if (await evalCall(() => exists(evalAbs))) {
+    derived = previewEvalUpdate(await evalCall(() => readFile(evalAbs, "utf8")), input.definition);
   } else {
     derived = renderEvalCreateYaml(input.definition as EvalFile);
   }
 
-  const { findings, parsed } = await validateEvalText({
+  const { findings, parsed } = await evalCall(() => validateEvalText({
     projectRoot,
     evalAbs,
     derived,
     ...(datasetCases !== undefined ? { datasetCases } : {}),
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
     ...agentsInput(c),
-  });
+  }));
   c.json(c.res, 200, {
     findings,
     derived_yaml: derived,
@@ -453,31 +493,31 @@ async function handleEvalCreate(c: Ctx): Promise<void> {
   if (!isRecord(body.definition)) throw bad(`"definition" must be an object`);
   const definition = body.definition as unknown as EvalFile;
   const directory = optString(body, "directory");
-  const projectRoot = await projectRootFor(c, wireFromBody(body), true);
-  const manifest = await manifestForWrite(projectRoot);
-  const dir = await resolveWriteDir(projectRoot, manifest, "evals", directory);
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromBody(body), true));
+  const manifest = await evalCall(() => manifestForWrite(projectRoot));
+  const dir = await evalCall(() => resolveWriteDir(projectRoot, manifest, "evals", directory));
   const rawId = (definition as { id?: unknown }).id;
   const fileName = typeof rawId === "string" && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml";
   const absPath = path.join(dir.absDir, fileName);
   assertInsideProject(projectRoot, absPath, "eval path");
 
-  if (typeof rawId === "string" && (await findEvalFile(projectRoot, rawId, manifest)) !== undefined) {
+  if (typeof rawId === "string" && (await evalCall(() => findEvalFile(projectRoot, rawId, manifest))) !== undefined) {
     throw new EvalsWriteError("EVAL_EXISTS", `Eval "${rawId}" already exists`);
   }
   const text = renderEvalCreateYaml(definition);
-  const checked = await planFindings(c, projectRoot, absPath, text);
+  const checked = await evalCall(() => planFindings(c, projectRoot, absPath, text));
   if (!checked.ok) {
     audit(c, "eval_create", "error", undefined, "EVAL_INVALID");
     throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
   }
-  const written = await createEvalFile({ projectRoot, definition, ...(directory !== undefined ? { directory } : {}) });
+  const written = await evalCall(() => createEvalFile({ projectRoot, definition, ...(directory !== undefined ? { directory } : {}) }));
   audit(c, "eval_create", "ok");
-  c.json(c.res, 201, await evalDetail(c, projectRoot, written.path));
+  c.json(c.res, 201, await evalCall(() => evalDetail(c, projectRoot, written.path)));
 }
 
 async function handleEvalGet(c: Ctx, id: string): Promise<void> {
-  const { projectRoot, ref } = await evalRootFor(c, wireFromQuery(c), id);
-  c.json(c.res, 200, await evalDetail(c, projectRoot, ref.absPath));
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromQuery(c), id));
+  c.json(c.res, 200, await evalCall(() => evalDetail(c, projectRoot, ref.absPath)));
 }
 
 async function handleEvalUpdate(c: Ctx, id: string): Promise<void> {
@@ -485,8 +525,8 @@ async function handleEvalUpdate(c: Ctx, id: string): Promise<void> {
   const input = parseDefinitionOrYaml(body);
   const baseHash = body.base_hash;
   if (typeof baseHash !== "string" || baseHash === "") throw bad(`"base_hash" is required`);
-  const { projectRoot, ref } = await evalRootFor(c, wireFromBody(body), id, true);
-  const current = await readFile(ref.absPath);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromBody(body), id, true));
+  const current = await evalCall(() => readFile(ref.absPath));
   const currentHash = contentHash(current);
   if (currentHash !== baseHash) throw new FileChangedError(currentHash);
   const text =
@@ -495,24 +535,24 @@ async function handleEvalUpdate(c: Ctx, id: string): Promise<void> {
         ? input.yaml
         : `${input.yaml}\n`
       : previewEvalUpdate(current.toString("utf8"), input.definition);
-  const checked = await planFindings(c, projectRoot, ref.absPath, text);
+  const checked = await evalCall(() => planFindings(c, projectRoot, ref.absPath, text));
   if (!checked.ok) {
     audit(c, "eval_update", "error", undefined, "EVAL_INVALID");
     throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
   }
-  await updateEvalFile({
+  await evalCall(() => updateEvalFile({
     projectRoot,
     id,
     baseHash,
     ...(input.yaml !== undefined ? { yaml: input.yaml } : { definition: input.definition }),
-  });
+  }));
   audit(c, "eval_update", "ok");
-  c.json(c.res, 200, await evalDetail(c, projectRoot, ref.absPath));
+  c.json(c.res, 200, await evalCall(() => evalDetail(c, projectRoot, ref.absPath)));
 }
 
 async function handleSampleInstall(c: Ctx): Promise<void> {
   const body = await readOptionalBody(c);
-  const projectRoot = await projectRootFor(c, wireFromBody(body), true);
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromBody(body), true));
   try {
     const kind = body.kind;
     if (kind !== undefined && kind !== "stage" && kind !== "agent") throw bad(`"kind" must be "stage" or "agent"`);
@@ -525,13 +565,13 @@ async function handleSampleInstall(c: Ctx): Promise<void> {
             setEnabled: agents.setEnabled.bind(agents),
           }
         : undefined;
-    const result = await installEvalSample({
+    const result = await evalCall(() => installEvalSample({
       projectRoot,
       ...(kind === "agent" ? { kind } : {}),
       ...(samplePort ? { agents: samplePort } : {}),
       ...(c.sampleSourceDir !== undefined ? { sourceDir: c.sampleSourceDir } : {}),
       ...(c.modelCatalog ? { catalog: c.modelCatalog } : {}),
-    });
+    }));
     audit(c, "eval_sample_install", "ok");
     c.json(c.res, 201, { eval_id: result.evalId });
   } catch (err) {
@@ -598,9 +638,9 @@ async function handleTry(c: Ctx): Promise<void> {
   const datasetCases = optDatasetCases(body);
   const hasCase = body.case !== undefined;
   if ((caseId === undefined) === !hasCase) throw bad("Provide exactly one of case_id or case");
-  const located = evalId !== undefined ? await evalRootFor(c, wireFromBody(body), evalId) : undefined;
-  const projectRoot = located?.projectRoot ?? (await projectRootFor(c, wireFromBody(body)));
-  const manifest = await manifestForWrite(projectRoot);
+  const located = evalId !== undefined ? await evalCall(() => evalRootFor(c, wireFromBody(body), evalId)) : undefined;
+  const projectRoot = located?.projectRoot ?? (await evalCall(() => projectRootFor(c, wireFromBody(body))));
+  const manifest = await evalCall(() => manifestForWrite(projectRoot));
 
   let evalPath: string;
   let definition: EvalFile | undefined;
@@ -610,7 +650,7 @@ async function handleTry(c: Ctx): Promise<void> {
     if (!isRecord(body.definition)) throw bad(`"definition" must be an object`);
     definition = body.definition as unknown as EvalFile;
     const rawId = (definition as { id?: unknown }).id;
-    const dir = await resolveWriteDir(projectRoot, manifest, "evals");
+    const dir = await evalCall(() => resolveWriteDir(projectRoot, manifest, "evals"));
     evalPath = path.join(dir.absDir, typeof rawId === "string" && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml");
   }
   if (body.allow_real_tools !== undefined && typeof body.allow_real_tools !== "boolean") {
@@ -620,7 +660,7 @@ async function handleTry(c: Ctx): Promise<void> {
     throw bad(`"allow_host_login" must be a boolean`);
   }
   engineCheck(c);
-  const tried = await c.evalRunManager.tryOne({
+  const tried = await evalCall(() => c.evalRunManager.tryOne({
     projectRoot,
     evalPath,
     ...(definition !== undefined ? { definition } : {}),
@@ -628,7 +668,7 @@ async function handleTry(c: Ctx): Promise<void> {
     ...(caseId !== undefined ? { caseId } : { case: tryCaseFrom(body.case) }),
     ...(body.allow_real_tools === true ? { allowRealTools: true } : {}),
     ...(body.allow_host_login === true ? { allowHostLogin: true } : {}),
-  });
+  }));
   audit(c, "eval_try", "ok");
   c.json(c.res, 200, tryResultToWire(tried));
 }
@@ -696,10 +736,10 @@ function queryOverrides(url: URL): EvalOverrides {
 }
 
 async function failedCaseIdsOf(c: Ctx, projectRoot: string, evalPath: string, evalRunId: string) {
-  const run = await c.store.getEvalRun(evalRunId);
+  const run = await evalCall(evalStoreCall(c.store, (s) => s.getEvalRun(evalRunId)));
   if (run === null || run.projectRoot !== projectRoot) return undefined;
   if (run.evalPath !== rel(projectRoot, path.resolve(projectRoot, evalPath))) return undefined;
-  const results = await c.store.listEvalResults(evalRunId);
+  const results = await evalCall(evalStoreCall(c.store, (s) => s.listEvalResults(evalRunId)));
   const failed = results.filter(
     (r) => ["completed", "stage_failed", "needs_input", "error"].includes(r.status) && !r.passed,
   );
@@ -717,7 +757,7 @@ async function handleRunStart(c: Ctx, id: string): Promise<void> {
   if (typeof startedVia !== "string" || !(EVAL_STARTED_VIA as readonly string[]).includes(startedVia)) {
     throw bad(`"started_via" must be one of ${EVAL_STARTED_VIA.join(", ")}`);
   }
-  const { projectRoot, ref } = await evalRootFor(c, wireFromBody(body), id);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromBody(body), id));
   const startInput = {
     projectRoot,
     evalPath: ref.absPath,
@@ -727,9 +767,9 @@ async function handleRunStart(c: Ctx, id: string): Promise<void> {
     ...(callerIdFromRequestAuth() !== null ? { callerId: callerIdFromRequestAuth() as string } : {}),
   };
   try {
-    await c.evalRunManager.preflightAgentStart(startInput);
+    await evalCall(() => c.evalRunManager.preflightAgentStart(startInput));
     engineCheck(c);
-    const started = await c.evalRunManager.start(startInput);
+    const started = await evalCall(() => c.evalRunManager.start(startInput));
     audit(c, "eval_run_start", "ok", started.evalRunId);
     c.json(c.res, 202, { eval_run_id: started.evalRunId, status: "queued", run_number: started.runNumber });
   } catch (err) {
@@ -742,7 +782,7 @@ async function recentStageCosts(c: Ctx, target: { pipelinePath?: string; stageId
   if (target.stageId === undefined) return [];
   const pipelines = [`standalone-${target.stageId}`];
   if (target.pipelinePath !== undefined) pipelines.push(target.pipelinePath);
-  const summaries = (await Promise.all(pipelines.map((pipeline) => c.store.listRuns({ pipeline })))).flat();
+  const summaries = (await evalCall(() => Promise.all(pipelines.map((pipeline) => c.store.listRuns({ pipeline }))))).flat();
   summaries.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
   const costs: number[] = [];
   for (const summary of summaries) {
@@ -755,9 +795,9 @@ async function recentStageCosts(c: Ctx, target: { pipelinePath?: string; stageId
 }
 
 async function handleRunEstimate(c: Ctx, id: string): Promise<void> {
-  const { projectRoot, ref } = await evalRootFor(c, wireFromQuery(c), id);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromQuery(c), id));
   const overrides = queryOverrides(c.url);
-  const built = await buildEvalPlan({
+  const built = await evalCall(() => buildEvalPlan({
     projectRoot,
     evalPath: ref.absPath,
     overrides,
@@ -766,13 +806,13 @@ async function handleRunEstimate(c: Ctx, id: string): Promise<void> {
     failedCaseIdsOf: (runId) => failedCaseIdsOf(c, projectRoot, ref.absPath, runId),
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
     ...agentsInput(c),
-  });
+  }));
   if (!built.ok) throw new EvalApiError(422, "EVAL_INVALID", "Eval is invalid", { findings: built.findings });
   const { plan } = built;
-  const last = (await completedRunsNewestFirst(c.store, projectRoot, plan.evalId, 1))[0];
+  const last = (await evalCall(() => completedRunsNewestFirst(c.store, projectRoot, plan.evalId, 1)))[0];
   let previous: EstimatePreviousRun | null = null;
   if (last) {
-    const results = await c.store.listEvalResults(last.evalRunId);
+    const results = await evalCall(evalStoreCall(c.store, (s) => s.listEvalResults(last.evalRunId)));
     const stats = statsOfRun(last, results);
     previous = {
       runNumber: last.runNumber,
@@ -788,7 +828,7 @@ async function handleRunEstimate(c: Ctx, id: string): Promise<void> {
           : null,
     };
   }
-  await sendEstimate(c, plan, previous);
+  await evalCall(() => sendEstimate(c, plan, previous));
 }
 
 async function agentEstimateBlock(c: Ctx, plan: EvalPlan): Promise<AgentEstimateBlock> {
@@ -812,7 +852,12 @@ async function agentEstimateBlock(c: Ctx, plan: EvalPlan): Promise<AgentEstimate
   const wanted = [plan.stageModel, plan.userModel ?? undefined, judgeModel].filter(
     (id): id is string => typeof id === "string" && id !== "",
   );
-  const prices = (await c.loadPrices?.([...new Set(wanted)], plan.projectRoot).catch(() => undefined)) ?? new Map<string, TokenPrice>();
+  const loadPrices = c.loadPrices;
+  const prices =
+    loadPrices === undefined
+      ? new Map<string, TokenPrice>()
+      : ((await evalCall(() => loadPrices([...new Set(wanted)], plan.projectRoot).catch(() => undefined))) ??
+          new Map<string, TokenPrice>());
   return {
     turnsPerCase: turns / count,
     simulatorCallsPerCase: simulatorCalls / count,
@@ -824,7 +869,7 @@ async function agentEstimateBlock(c: Ctx, plan: EvalPlan): Promise<AgentEstimate
 }
 
 async function sendEstimate(c: Ctx, plan: EvalPlan, previous: EstimatePreviousRun | null): Promise<void> {
-  const agent = plan.target.kind === "agent" ? await agentEstimateBlock(c, plan) : undefined;
+  const agent = plan.target.kind === "agent" ? await evalCall(() => agentEstimateBlock(c, plan)) : undefined;
   const estimate = estimateRun({
     resultsTotal: plan.cases.length * plan.repeats,
     rubricGraderCount: plan.graders.reduce(
@@ -832,10 +877,10 @@ async function sendEstimate(c: Ctx, plan: EvalPlan, previous: EstimatePreviousRu
       0,
     ),
     previous,
-    recentStageCosts: await recentStageCosts(c, {
+    recentStageCosts: await evalCall(() => recentStageCosts(c, {
       ...(plan.target.kind === "stage" && plan.target.pipelinePath !== undefined ? { pipelinePath: plan.target.pipelinePath } : {}),
       ...(plan.target.kind === "stage" && plan.target.stageId !== undefined ? { stageId: plan.target.stageId } : {}),
-    }),
+    })),
     ...(agent !== undefined ? { agent } : {}),
   });
   c.json(c.res, 200, {
@@ -867,13 +912,13 @@ async function handleDraftEstimate(c: Ctx): Promise<void> {
     ...(body.tools !== undefined ? { tools: body.tools } : {}),
     ...(body.approvals !== undefined ? { approvals: body.approvals } : {}),
   });
-  const projectRoot = await projectRootFor(c, wireFromBody(body));
-  const manifest = await manifestForWrite(projectRoot);
-  const dir = await resolveWriteDir(projectRoot, manifest, "evals");
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromBody(body)));
+  const manifest = await evalCall(() => manifestForWrite(projectRoot));
+  const dir = await evalCall(() => resolveWriteDir(projectRoot, manifest, "evals"));
   const rawId = (definition as { id?: unknown }).id;
   const evalPath = path.join(dir.absDir, typeof rawId === "string" && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml");
   assertInsideProject(projectRoot, evalPath, "eval path");
-  const built = await buildEvalPlan({
+  const built = await evalCall(() => buildEvalPlan({
     projectRoot,
     evalPath,
     evalText: renderEvalCreateYaml(definition),
@@ -883,9 +928,9 @@ async function handleDraftEstimate(c: Ctx): Promise<void> {
     engine: { name: ENGINE_NAME, version: PINNED_PROMPTFOO_VERSION, nodeVersion: process.versions.node },
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
     ...agentsInput(c),
-  });
+  }));
   if (!built.ok) throw new EvalApiError(422, "EVAL_INVALID", "Eval is invalid", { findings: built.findings });
-  await sendEstimate(c, built.plan, null);
+  await evalCall(() => sendEstimate(c, built.plan, null));
 }
 
 async function runDetailResponse(c: Ctx, row: EvalRunRow) {
@@ -901,8 +946,8 @@ async function handleRunByNumber(c: Ctx, id: string, runNumber: number): Promise
   const notFound = () => new EvalApiError(404, "EVAL_RUN_NOT_FOUND", `Eval run not found: ${id} #${runNumber}`);
   const wire = wireFromQuery(c);
   const found: Array<{ root: CatalogRoot; row: EvalRunRow }> = [];
-  for (const root of await evalScopeRoots(rootOptions(c), wire)) {
-    const row = await c.store.getEvalRunByNumber(root.path, id, runNumber);
+  for (const root of await evalCall(() => evalScopeRoots(rootOptions(c), wire))) {
+    const row = await evalCall(() => c.store.getEvalRunByNumber(root.path, id, runNumber));
     if (row !== null) found.push({ root, row });
   }
   if (found.length > 1) {
@@ -911,13 +956,13 @@ async function handleRunByNumber(c: Ctx, id: string, runNumber: number): Promise
     });
   }
   if (found[0] === undefined) throw notFound();
-  c.json(c.res, 200, await runDetailResponse(c, found[0].row));
+  c.json(c.res, 200, await evalCall(() => runDetailResponse(c, found[0].row)));
 }
 
 async function handleRunList(c: Ctx): Promise<void> {
   const wire = wireFromQuery(c);
-  const projectRoot = wire !== undefined ? await projectRootFor(c, wire) : undefined;
-  const wireRootOfPath = await wireRootOf(rootOptions(c));
+  const projectRoot = wire !== undefined ? await evalCall(() => projectRootFor(c, wire)) : undefined;
+  const wireRootOfPath = await evalCall(() => wireRootOf(rootOptions(c)));
   const evalId = c.url.searchParams.get("eval_id") ?? undefined;
   const status = c.url.searchParams.get("status") ?? undefined;
   const stageRunId = c.url.searchParams.get("stage_run_id") ?? undefined;
@@ -927,7 +972,7 @@ async function handleRunList(c: Ctx): Promise<void> {
   c.json(
     c.res,
     200,
-    await listEvalRunsPage(c.store, {
+    await evalCall(() => listEvalRunsPage(c.store, {
       ...(projectRoot !== undefined ? { projectRoot } : {}),
       wireRootOf: wireRootOfPath,
       ...(evalId !== undefined ? { evalId } : {}),
@@ -936,12 +981,12 @@ async function handleRunList(c: Ctx): Promise<void> {
       ...(subjectRef !== undefined ? { subjectRef } : {}),
       limit,
       ...(cursor !== undefined ? { cursor } : {}),
-    }),
+    })),
   );
 }
 
 async function handleRunGet(c: Ctx, id: string): Promise<void> {
-  c.json(c.res, 200, await runDetailResponse(c, await runByIdOr404(c, id)));
+  c.json(c.res, 200, await evalCall(async () => runDetailResponse(c, await runByIdOr404(c, id))));
 }
 
 async function handleResultsList(c: Ctx, id: string): Promise<void> {
@@ -952,29 +997,29 @@ async function handleResultsList(c: Ctx, id: string): Promise<void> {
   c.json(
     c.res,
     200,
-    await buildResultsPage(c.store, id, {
+    await evalCall(() => buildResultsPage(c.store, id, {
       ...(status !== undefined ? { status } : {}),
       ...(grader !== undefined ? { grader } : {}),
       ...(q !== undefined ? { q } : {}),
       ...(tag !== undefined ? { tag } : {}),
       limit: intParam(c.url, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT),
       cursor: c.url.searchParams.get("cursor"),
-    }),
+    })),
   );
 }
 
 async function handleResultDetail(c: Ctx, id: string, caseId: string): Promise<void> {
-  c.json(c.res, 200, await buildResultDetail(c.store, id, caseId));
+  c.json(c.res, 200, await evalCall(() => buildResultDetail(c.store, id, caseId)));
 }
 
 async function handleLabelQueue(c: Ctx, id: string, graderId: string): Promise<void> {
   const summary = c.url.searchParams.get("summary") === "true";
-  c.json(c.res, 200, summary ? await buildLabelSummary(c.store, id, graderId) : await buildLabelQueue(c.store, id, graderId));
+  c.json(c.res, 200, summary ? await evalCall(() => buildLabelSummary(c.store, id, graderId)) : await evalCall(() => buildLabelQueue(c.store, id, graderId)));
 }
 
 async function handleReviewPut(c: Ctx, id: string, caseId: string, repeat: number): Promise<void> {
   const body = await readBody(c);
-  await runByIdOr404(c, id);
+  await evalCall(() => runByIdOr404(c, id));
   const patch: { label?: "pass" | "fail"; note?: string | null; tags?: string[] } = {};
   if (body.label !== undefined) {
     if (typeof body.label !== "string" || !(EVAL_REVIEW_LABELS as readonly string[]).includes(body.label)) {
@@ -996,7 +1041,7 @@ async function handleReviewPut(c: Ctx, id: string, caseId: string, repeat: numbe
     patch.tags = tags;
   }
   try {
-    const review = await c.store.putEvalReview(id, caseId, repeat, patch);
+    const review = await evalCall(evalStoreCall(c.store, (s) => s.putEvalReview(id, caseId, repeat, patch)));
     audit(c, "eval_review", "ok", id);
     c.json(c.res, 200, { label: review.label, note: review.note, tags: review.tags });
   } catch (err) {
@@ -1061,7 +1106,7 @@ function candidateFrom(raw: unknown): CandidateInput | undefined {
 
 async function handleGraderLabelPut(c: Ctx, id: string, caseId: string, repeat: number, graderId: string): Promise<void> {
   const body = await readBody(c);
-  await runByIdOr404(c, id);
+  await evalCall(() => runByIdOr404(c, id));
   let label: "pass" | "fail" | null;
   if (body.label === null) label = null;
   else if (typeof body.label === "string" && (EVAL_REVIEW_LABELS as readonly string[]).includes(body.label)) {
@@ -1072,17 +1117,17 @@ async function handleGraderLabelPut(c: Ctx, id: string, caseId: string, repeat: 
       throw bad(`"note" must be a string of at most ${EVAL_LIMITS.reviewNoteMaxChars} characters or null`);
     }
   }
-  const results = await c.store.getEvalResultsForCase(id, caseId);
+  const results = await evalCall(() => c.store.getEvalResultsForCase(id, caseId));
   const result = results.find((r) => r.repeatIndex === repeat);
   if (!result) throw new EvalStoreError("EVAL_RUN_NOT_FOUND", `No result for ${caseId}#${repeat} in ${id}`);
   const grade = result.grades.find((g) => g.graderId === graderId);
   if (!grade || !isJudgedType(grade.graderType)) {
     throw bad(`Grader ${graderId} is not a judged grader on this result`);
   }
-  const row = await c.store.putEvalGraderLabel(id, caseId, repeat, graderId, {
+  const row = await evalCall(() => c.store.putEvalGraderLabel(id, caseId, repeat, graderId, {
     label,
     ...(body.note !== undefined ? { note: body.note as string | null } : {}),
-  });
+  }));
   audit(c, "eval_grader_label", "ok", id);
   c.json(c.res, 200, row === null ? { label: null, note: null } : { label: row.label, note: row.note });
 }
@@ -1111,9 +1156,9 @@ function calibrationToWire(r: EvalCalibrationRow): Record<string, unknown> {
 }
 
 async function handleCalibrationList(c: Ctx, id: string, graderId: string): Promise<void> {
-  const root = await locateEvalRoot(rootOptions(c), wireFromQuery(c), id);
+  const root = await evalCall(() => locateEvalRoot(rootOptions(c), wireFromQuery(c), id));
   const candidates = c.url.searchParams.get("include_candidates") === "true";
-  const items = await c.store.listEvalCalibrations(root.path, id, graderId, candidates);
+  const items = await evalCall(() => c.store.listEvalCalibrations(root.path, id, graderId, candidates));
   c.json(c.res, 200, { items: items.map(calibrationToWire), next_cursor: null });
 }
 
@@ -1122,14 +1167,14 @@ async function handleSuggestExamples(c: Ctx, id: string, graderId: string): Prom
   if (body.calibration_id !== undefined && typeof body.calibration_id !== "string") {
     throw bad(`"calibration_id" must be a string`);
   }
-  const { projectRoot, ref } = await evalRootFor(c, wireFromBody(body), id);
-  const outcome = await loadEvalOutcome(ref.absPath, projectRoot);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromBody(body), id));
+  const outcome = await evalCall(() => loadEvalOutcome(ref.absPath, projectRoot));
   if (!outcome.ok) throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid");
   const grader = outcome.value.graders.find((g) => g.id === graderId);
   if (!grader || grader.type !== "rubric") {
     throw new EvalApiError(422, "EVAL_INVALID", `Grader ${graderId} is not a rubric grader of this eval`);
   }
-  const calibrations = await c.store.listEvalCalibrations(projectRoot, id, graderId, true, 50);
+  const calibrations = await evalCall(() => c.store.listEvalCalibrations(projectRoot, id, graderId, true, 50));
   const calibration =
     body.calibration_id !== undefined
       ? calibrations.find((x) => x.id === body.calibration_id)
@@ -1137,13 +1182,13 @@ async function handleSuggestExamples(c: Ctx, id: string, graderId: string): Prom
   if (!calibration) {
     throw new EvalApiError(404, "EVAL_RUN_NOT_FOUND", "No calibration to suggest examples from; check the judge against your labels first");
   }
-  const items = await suggestExamples(c.store, {
+  const items = await evalCall(() => suggestExamples(c.store, {
     projectRoot,
     evalId: id,
     graderId,
     scale: grader.scale,
     calibration,
-  });
+  }));
   c.json(c.res, 200, { calibration_id: calibration.id, items });
 }
 
@@ -1158,13 +1203,13 @@ async function handleCalibrate(c: Ctx, id: string, graderId: string): Promise<vo
   }
   const candidate = candidateFrom(body.candidate);
   if (body.stability !== undefined && typeof body.stability !== "boolean") throw bad(`"stability" must be a boolean`);
-  const { projectRoot, ref } = await evalRootFor(c, wireFromBody(body), id);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromBody(body), id));
   engineCheck(c);
   const closed = new AbortController();
   const onClose = () => closed.abort();
   c.res.once("close", onClose);
   try {
-    const out = await c.evalRunManager.calibrate({
+    const out = await evalCall(() => c.evalRunManager.calibrate({
       signal: closed.signal,
       projectRoot,
       evalPath: ref.absPath,
@@ -1173,7 +1218,7 @@ async function handleCalibrate(c: Ctx, id: string, graderId: string): Promise<vo
       ...(candidate !== undefined ? { candidate } : {}),
       ...(body.max_cost_usd !== undefined ? { maxCostUsd: body.max_cost_usd as number } : {}),
       ...(body.stability === true ? { stability: true } : {}),
-    });
+    }));
     audit(c, "eval_calibrate", "ok");
     c.json(c.res, 200, calibrationToWire(out.calibration));
   } catch (err) {
@@ -1185,30 +1230,33 @@ async function handleCalibrate(c: Ctx, id: string, graderId: string): Promise<vo
 }
 
 async function handleFailureTypes(c: Ctx, id: string): Promise<void> {
-  const root = await locateEvalRoot(rootOptions(c), wireFromQuery(c), id);
-  c.json(c.res, 200, { items: await c.store.listFailureTypes(root.path, id), next_cursor: null });
+  const root = await evalCall(() => locateEvalRoot(rootOptions(c), wireFromQuery(c), id));
+  c.json(c.res, 200, { items: await evalCall(() => c.store.listFailureTypes(root.path, id)), next_cursor: null });
 }
 
 async function handleCancel(c: Ctx, id: string): Promise<void> {
-  await runByIdOr404(c, id);
-  await c.evalRunManager.cancel(id);
-  const { run } = await c.evalRunManager.awaitFinished(id, CANCEL_WAIT_MS);
+  await evalCall(() => runByIdOr404(c, id));
+  await evalCall(() => c.evalRunManager.cancel(id));
+  const { run } = await evalCall(() => c.evalRunManager.awaitFinished(id, CANCEL_WAIT_MS));
   audit(c, "eval_run_cancel", "ok", id);
-  c.json(c.res, 200, await runDetailResponse(c, run));
+  c.json(c.res, 200, await evalCall(() => runDetailResponse(c, run)));
 }
 
 async function handleDelete(c: Ctx, id: string): Promise<void> {
-  const row = await runByIdOr404(c, id);
+  const row = await evalCall(() => runByIdOr404(c, id));
   if (row.status === "queued" || row.status === "running") {
     throw new EvalApiError(409, "EVAL_RUN_ACTIVE", "Eval run is still running; cancel it first");
   }
-  const sessionIds = row.targetKind === "agent" ? await c.store.listEvalSubjectRefs(id, "agent") : [];
-  const stageRunIds = await c.store.deleteEvalRun(id);
+  const sessionIds = row.targetKind === "agent" ? await evalCall(() => c.store.listEvalSubjectRefs(id, "agent")) : [];
+  const stageRunIds = await evalCall(() => c.store.deleteEvalRun(id));
   for (const runId of stageRunIds) {
-    await c.manager.deleteRun(runId, { channel: "rest" }).catch(() => undefined);
+    await evalCall(() => c.manager.deleteRun(runId, { channel: "rest" })).catch(() => undefined);
   }
   if (sessionIds.length > 0) {
-    await agentsOf(c)?.deleteEvalSessions(row.projectRoot, sessionIds).catch(() => undefined);
+    const agents = agentsOf(c);
+    if (agents) {
+      await evalCall(() => agents.deleteEvalSessions(row.projectRoot, sessionIds).catch(() => undefined));
+    }
   }
   audit(c, "eval_run_delete", "ok", id);
   c.res.writeHead(204);
@@ -1219,15 +1267,15 @@ async function handleCompare(c: Ctx): Promise<void> {
   const a = c.url.searchParams.get("a");
   const b = c.url.searchParams.get("b");
   if (!a || !b) throw bad(`"a" and "b" eval run ids are required`);
-  const [left, right] = [await runByIdOr404(c, a), await runByIdOr404(c, b)];
-  c.json(c.res, 200, await buildCompare(c.store, left, right));
+  const [left, right] = [await evalCall(() => runByIdOr404(c, a)), await evalCall(() => runByIdOr404(c, b))];
+  c.json(c.res, 200, await evalCall(() => buildCompare(c.store, left, right)));
 }
 
 async function handleExport(c: Ctx, id: string): Promise<void> {
-  const row = await runByIdOr404(c, id);
+  const row = await evalCall(() => runByIdOr404(c, id));
   const what = c.url.searchParams.get("what") ?? "results";
   if (what !== "results" && what !== "config") throw bad(`"what" must be results or config`);
-  const { filename, body } = await buildExport({ store: c.store, row, what });
+  const { filename, body } = await evalCall(() => buildExport({ store: c.store, row, what }));
   c.res.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Disposition": `attachment; filename=${filename}`,
@@ -1250,12 +1298,12 @@ function handleEngine(c: Ctx): void {
 type EvalUse = { id: string; loaded: LoadedEval };
 
 async function loadEvalUses(projectRoot: string): Promise<{ uses: Map<string, EvalUse[]>; byId: Map<string, EvalUse> }> {
-  const manifest = await manifestForWrite(projectRoot);
-  const refs = await listEvalFiles(manifest);
+  const manifest = await evalCall(() => manifestForWrite(projectRoot));
+  const refs = await evalCall(() => listEvalFiles(manifest));
   const uses = new Map<string, EvalUse[]>();
   const byId = new Map<string, EvalUse>();
   for (const ref of refs) {
-    const outcome = await loadEvalOutcome(ref.absPath, projectRoot);
+    const outcome = await evalCall(() => loadEvalOutcome(ref.absPath, projectRoot));
     if (!outcome.ok) continue;
     const use: EvalUse = { id: outcome.value.id, loaded: outcome.value };
     const { datasetPath } = resolveEvalPaths(outcome.value.file, outcome.value.path);
@@ -1268,14 +1316,14 @@ async function loadEvalUses(projectRoot: string): Promise<{ uses: Map<string, Ev
 
 async function handleDatasetList(c: Ctx): Promise<void> {
   const items: DatasetListItem[] = [];
-  for (const root of await evalScopeRoots(rootOptions(c), wireFromQuery(c))) {
+  for (const root of await evalCall(() => evalScopeRoots(rootOptions(c), wireFromQuery(c)))) {
     const projectRoot = root.path;
-    const manifest = await manifestForWrite(projectRoot);
-    const { uses } = await loadEvalUses(projectRoot);
-    const files = await listDatasetFiles(manifest);
+    const manifest = await evalCall(() => manifestForWrite(projectRoot));
+    const { uses } = await evalCall(() => loadEvalUses(projectRoot));
+    const files = await evalCall(() => listDatasetFiles(manifest));
     const ids = datasetIdsFor(files);
     for (const file of files) {
-      const loaded = await loadDatasetFile(file.absPath, { root: projectRoot });
+      const loaded = await evalCall(() => loadDatasetFile(file.absPath, { root: projectRoot }));
       items.push({
         project_root: root.project_root,
         id: ids.get(file.absPath) ?? datasetStem(path.basename(file.absPath)),
@@ -1300,8 +1348,8 @@ async function datasetDetailFor(
   evalId: string | undefined,
   query: { offset: number; limit: number; tag?: string; q?: string; filter: "all" | "invalid" | "tagged" },
 ): Promise<DatasetDetail> {
-  const loaded = await loadDatasetFile(absPath, { root: projectRoot });
-  const { uses, byId } = await loadEvalUses(projectRoot);
+  const loaded = await evalCall(() => loadDatasetFile(absPath, { root: projectRoot }));
+  const { uses, byId } = await evalCall(() => loadEvalUses(projectRoot));
   const usedBy = (uses.get(path.resolve(absPath)) ?? []).map((u) => u.id);
   const useEval = evalId !== undefined ? byId.get(evalId) : byId.get(usedBy[0] ?? "");
   if (evalId !== undefined && useEval === undefined) {
@@ -1313,7 +1361,7 @@ async function datasetDetailFor(
     if (useEval.loaded.file.target.kind === "agent" || useEval.loaded.file.target.kind === "internal_agent") {
       agent = { mode: resolveConversation(useEval.loaded.file.conversation).mode };
     } else {
-      const target = await resolveEvalTarget(useEval.loaded.file, useEval.loaded.path, projectRoot);
+      const target = await evalCall(() => resolveEvalTarget(useEval.loaded.file, useEval.loaded.path, projectRoot));
       if (target.ok) inputSchema = target.value.inputSchema;
     }
   }
@@ -1345,9 +1393,9 @@ function datasetQuery(url: URL): { offset: number; limit: number; tag?: string; 
 }
 
 async function handleDatasetGet(c: Ctx, id: string): Promise<void> {
-  const { projectRoot, ref } = await locateDataset(rootOptions(c), wireFromQuery(c), id, { write: false, missing: "throw" });
+  const { projectRoot, ref } = await evalCall(() => locateDataset(rootOptions(c), wireFromQuery(c), id, { write: false, missing: "throw" }));
   const evalId = c.url.searchParams.get("eval_id") ?? undefined;
-  c.json(c.res, 200, await datasetDetailFor(c, projectRoot, id, (ref as NonNullable<typeof ref>).absPath, evalId, datasetQuery(c.url)));
+  c.json(c.res, 200, await evalCall(() => datasetDetailFor(c, projectRoot, id, (ref as NonNullable<typeof ref>).absPath, evalId, datasetQuery(c.url))));
 }
 
 function targetFrom(value: unknown): DatasetTarget {
@@ -1366,8 +1414,8 @@ function targetFrom(value: unknown): DatasetTarget {
 async function conversationModeOf(c: Ctx, body: Record<string, unknown>) {
   const evalId = optString(body, "eval_id");
   if (evalId === undefined) return undefined;
-  const { projectRoot, ref } = await evalRootFor(c, wireFromBody(body), evalId);
-  const outcome = await loadEvalOutcome(ref.absPath, projectRoot);
+  const { projectRoot, ref } = await evalCall(() => evalRootFor(c, wireFromBody(body), evalId));
+  const outcome = await evalCall(() => loadEvalOutcome(ref.absPath, projectRoot));
   const kind = outcome.ok ? outcome.value.file.target.kind : undefined;
   return outcome.ok && (kind === "agent" || kind === "internal_agent")
     ? resolveConversation(outcome.value.file.conversation).mode
@@ -1388,15 +1436,15 @@ async function handleDatasetPreview(c: Ctx): Promise<void> {
     if (!isRecord(body.mapping)) throw bad(`"mapping" must be an object`);
     mapping = body.mapping as Record<string, { column: string; split?: string } | null>;
   }
-  const projectRoot = await projectRootFor(c, wireFromBody(body));
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromBody(body)));
   let inputSchema: unknown;
   let agent: AgentDatasetUse | undefined;
   if (body.target !== undefined) {
-    const resolved = await resolveDatasetTarget(projectRoot, targetFrom(body.target), agentsOf(c));
+    const resolved = await evalCall(() => resolveDatasetTarget(projectRoot, targetFrom(body.target), agentsOf(c)));
     if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
     inputSchema = resolved.value.inputSchema;
     if (resolved.value.agentId !== undefined) {
-      agent = { mode: (await conversationModeOf(c, body)) ?? "simulated" };
+      agent = { mode: (await evalCall(() => conversationModeOf(c, body))) ?? "simulated" };
     }
   }
   const preview = previewUpload({
@@ -1419,7 +1467,7 @@ async function sampleCases(c: Ctx): Promise<DatasetCase[]> {
   if (dir === undefined) throw new EvalsWriteError("SAMPLE_SOURCE_MISSING", "The packaged sample files were not found");
   let text: string;
   try {
-    text = await readFile(path.join(dir, EVAL_SAMPLE_FILES.dataset), "utf8");
+    text = await evalCall(() => readFile(path.join(dir, EVAL_SAMPLE_FILES.dataset), "utf8"));
   } catch {
     throw new EvalsWriteError("SAMPLE_SOURCE_MISSING", "The packaged sample dataset was not found");
   }
@@ -1427,7 +1475,7 @@ async function sampleCases(c: Ctx): Promise<DatasetCase[]> {
 }
 
 async function casesFromSessionsBody(c: Ctx, projectRoot: string, body: Record<string, unknown>): Promise<NewDatasetCase[]> {
-  const resolved = await resolveDatasetTarget(projectRoot, targetFrom(body.target), agentsOf(c));
+  const resolved = await evalCall(() => resolveDatasetTarget(projectRoot, targetFrom(body.target), agentsOf(c)));
   if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
   const agentId = resolved.value.agentId;
   if (agentId === undefined) throw bad(`source "sessions" needs target.agent_id`);
@@ -1436,7 +1484,7 @@ async function casesFromSessionsBody(c: Ctx, projectRoot: string, body: Record<s
   const agents = agentsOf(c);
   if (!agents) throw new EvalApiError(503, "EVAL_ENGINE_UNAVAILABLE", "Agents are not available on this Host");
   try {
-    return await casesFromSessions({ sessions: agents, projectRoot, agentId, sessionIds });
+    return await evalCall(() => casesFromSessions({ sessions: agents, projectRoot, agentId, sessionIds }));
   } catch (err) {
     if (err instanceof SessionCaseError) throw bad(err.message);
     throw err;
@@ -1444,7 +1492,7 @@ async function casesFromSessionsBody(c: Ctx, projectRoot: string, body: Record<s
 }
 
 async function casesFromRunsBody(c: Ctx, projectRoot: string, body: Record<string, unknown>): Promise<NewDatasetCase[]> {
-  const resolved = await resolveDatasetTarget(projectRoot, targetFrom(body.target));
+  const resolved = await evalCall(() => resolveDatasetTarget(projectRoot, targetFrom(body.target)));
   if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
   const runIds = optStringArray(body, "run_ids");
   if (!runIds || runIds.length === 0) throw bad(`"run_ids" must be a non-empty array`);
@@ -1461,10 +1509,12 @@ async function casesFromRunsBody(c: Ctx, projectRoot: string, body: Record<strin
 
 async function handleDatasetCreate(c: Ctx): Promise<void> {
   const body = await readBody(c);
+  const datasetId =
+    typeof body.dataset_id === "string" && body.dataset_id !== "" ? body.dataset_id : undefined;
   const projectRoot =
-    typeof body.dataset_id === "string" && body.dataset_id !== ""
-      ? (await locateDataset(rootOptions(c), wireFromBody(body), body.dataset_id, { write: true, missing: "default" })).projectRoot
-      : await projectRootFor(c, wireFromBody(body), true);
+    datasetId !== undefined
+      ? (await evalCall(() => locateDataset(rootOptions(c), wireFromBody(body), datasetId, { write: true, missing: "default" }))).projectRoot
+      : await evalCall(() => projectRootFor(c, wireFromBody(body), true));
   const directory = optString(body, "directory");
   let absPath: string;
   let id: string;
@@ -1474,24 +1524,25 @@ async function handleDatasetCreate(c: Ctx): Promise<void> {
     const mode = body.mode;
     if (mode !== "append" && mode !== "replace") throw bad(`"mode" must be append or replace`);
     if (typeof body.base_hash !== "string" || body.base_hash === "") throw bad(`"base_hash" is required`);
+    const baseHash = body.base_hash;
     let newCases: NewDatasetCase[];
     if (body.source === "runs") {
       if (mode !== "append") throw bad(`source "runs" requires mode "append"`);
-      newCases = await casesFromRunsBody(c, projectRoot, body);
+      newCases = await evalCall(() => casesFromRunsBody(c, projectRoot, body));
     } else if (body.source === "sessions") {
       if (mode !== "append") throw bad(`source "sessions" requires mode "append"`);
-      newCases = await casesFromSessionsBody(c, projectRoot, body);
+      newCases = await evalCall(() => casesFromSessionsBody(c, projectRoot, body));
     } else {
       if (!Array.isArray(body.cases)) throw bad(`"cases" must be an array`);
       newCases = body.cases as NewDatasetCase[];
     }
-    const written = await appendOrReplaceCases({
+    const written = await evalCall(() => appendOrReplaceCases({
       projectRoot,
       id,
-      baseHash: body.base_hash,
+      baseHash,
       mode,
       cases: newCases,
-    });
+    }));
     absPath = written.path;
   } else {
     const name = optString(body, "name");
@@ -1499,36 +1550,36 @@ async function handleDatasetCreate(c: Ctx): Promise<void> {
     id = name;
     let cases: NewDatasetCase[];
     if (body.source === "sessions") {
-      cases = await casesFromSessionsBody(c, projectRoot, body);
+      cases = await evalCall(() => casesFromSessionsBody(c, projectRoot, body));
     } else if (body.source === "sample" || body.source === "runs") {
       const target = targetFrom(body.target);
-      const resolved = await resolveDatasetTarget(projectRoot, target, agentsOf(c));
+      const resolved = await evalCall(() => resolveDatasetTarget(projectRoot, target, agentsOf(c)));
       if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
       if (resolved.value.agentId !== undefined) throw bad(`source "${body.source}" is not available for an agent target`);
       if (body.source === "sample") {
-        const sample = await sampleCases(c);
+        const sample = await evalCall(() => sampleCases(c));
         cases = sample;
         const failing = checkDatasetAgainstStage(sample, resolved.value.inputSchema).find((r) => !r.valid);
         if (failing) {
           throw new EvalsWriteError("DATASET_INVALID", "The sample cases do not match this stage's input");
         }
       } else {
-        cases = await casesFromRunsBody(c, projectRoot, body);
+        cases = await evalCall(() => casesFromRunsBody(c, projectRoot, body));
       }
     } else {
       if (!Array.isArray(body.cases)) throw bad(`"cases" must be an array`);
       cases = body.cases as NewDatasetCase[];
     }
-    const written = await createDatasetFile({
+    const written = await evalCall(() => createDatasetFile({
       projectRoot,
       name,
       cases,
       ...(directory !== undefined ? { directory } : {}),
-    });
+    }));
     absPath = written.path;
   }
   audit(c, "dataset_write", "ok");
-  c.json(c.res, 201, await datasetDetailFor(c, projectRoot, id, absPath, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" }));
+  c.json(c.res, 201, await evalCall(() => datasetDetailFor(c, projectRoot, id, absPath, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" })));
 }
 
 const CASE_OPS = new Set(["add", "update", "delete", "set_tags"]);
@@ -1536,46 +1587,48 @@ const CASE_OPS = new Set(["add", "update", "delete", "set_tags"]);
 async function handleDatasetPatch(c: Ctx, id: string): Promise<void> {
   const body = await readBody(c);
   if (typeof body.base_hash !== "string" || body.base_hash === "") throw bad(`"base_hash" is required`);
+  const baseHash = body.base_hash;
   if (!Array.isArray(body.ops) || body.ops.some((op) => !isRecord(op) || !CASE_OPS.has(String(op.op)))) {
     throw bad(`"ops" must be an array of add, update, delete or set_tags operations`);
   }
-  const { projectRoot } = await locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" });
-  const written = await applyCaseOps({
+  const { projectRoot } = await evalCall(() => locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" }));
+  const written = await evalCall(() => applyCaseOps({
     projectRoot,
     id,
-    baseHash: body.base_hash,
+    baseHash,
     ops: body.ops as CaseOp[],
-  });
+  }));
   audit(c, "dataset_write", "ok");
-  c.json(c.res, 200, await datasetDetailFor(c, projectRoot, id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" }));
+  c.json(c.res, 200, await evalCall(() => datasetDetailFor(c, projectRoot, id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" })));
 }
 
 async function handleDatasetConvert(c: Ctx, id: string): Promise<void> {
   const body = await readBody(c);
   if (typeof body.base_hash !== "string" || body.base_hash === "") throw bad(`"base_hash" is required`);
-  const { projectRoot } = await locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" });
-  const written = await convertDatasetToJsonl({ projectRoot, id, baseHash: body.base_hash });
+  const baseHash = body.base_hash;
+  const { projectRoot } = await evalCall(() => locateDataset(rootOptions(c), wireFromBody(body), id, { write: true, missing: "default" }));
+  const written = await evalCall(() => convertDatasetToJsonl({ projectRoot, id, baseHash }));
   audit(c, "dataset_write", "ok");
-  c.json(c.res, 201, await datasetDetailFor(c, projectRoot, written.id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" }));
+  c.json(c.res, 201, await evalCall(() => datasetDetailFor(c, projectRoot, written.id, written.path, undefined, { offset: 0, limit: MAX_LIMIT, filter: "all" })));
 }
 
 async function handleAgentTargets(c: Ctx): Promise<void> {
   const agents = agentsOf(c);
-  const projectRoot = await projectRootFor(c, wireFromQuery(c));
-  c.json(c.res, 200, { items: agents ? await listAgentTargets(agents, projectRoot) : [] });
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromQuery(c)));
+  c.json(c.res, 200, { items: agents ? await evalCall(() => listAgentTargets(agents, projectRoot)) : [] });
 }
 
 async function handleSessionCandidates(c: Ctx, agentId: string): Promise<void> {
-  const projectRoot = await projectRootFor(c, wireFromQuery(c));
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromQuery(c)));
   const agents = agentsOf(c);
   if (!agents) throw new EvalApiError(503, "EVAL_ENGINE_UNAVAILABLE", "Agents are not available on this Host");
   try {
-    const items = await listSessionCandidates({
+    const items = await evalCall(() => listSessionCandidates({
       sessions: agents,
       projectRoot,
       agentId,
       limit: intParam(c.url, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT),
-    });
+    }));
     c.json(c.res, 200, { items, next_cursor: null });
   } catch (err) {
     if (err instanceof SessionCaseError) throw new EvalApiError(404, "AGENT_NOT_FOUND", err.message);
@@ -1586,23 +1639,24 @@ async function handleSessionCandidates(c: Ctx, agentId: string): Promise<void> {
 async function handleCandidates(c: Ctx): Promise<void> {
   const agent = c.url.searchParams.get("agent");
   if (agent !== null && agent !== "") return handleSessionCandidates(c, agent);
-  const projectRoot = await projectRootFor(c, wireFromQuery(c));
+  const projectRoot = await evalCall(() => projectRootFor(c, wireFromQuery(c)));
   const target: DatasetTarget = {};
   for (const key of ["pipeline_path", "stage_id", "file"] as const) {
     const v = c.url.searchParams.get(key);
     if (v !== null && v !== "") target[key] = v;
   }
-  const resolved = await resolveDatasetTarget(projectRoot, target);
+  const resolved = await evalCall(() => resolveDatasetTarget(projectRoot, target));
   if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
-  if (resolved.value.stageId === undefined) throw bad("target does not name a stage");
-  const items = await listDatasetCandidates({
+  const stageId = resolved.value.stageId;
+  if (stageId === undefined) throw bad("target does not name a stage");
+  const items = await evalCall(() => listDatasetCandidates({
     store: c.store,
     target: {
-      stageId: resolved.value.stageId,
+      stageId,
       ...(resolved.value.pipelineAbsPath !== undefined ? { pipelinePath: resolved.value.pipelineAbsPath } : {}),
     },
     limit: intParam(c.url, "limit", DEFAULT_LIMIT, 1, MAX_LIMIT),
-  });
+  }));
   c.json(c.res, 200, {
     items: items.map((i) => ({ run_id: i.runId, finished_at: i.finishedAt, preview: i.preview })),
     next_cursor: null,

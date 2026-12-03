@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StageLogLine } from "../agent/activity.js";
 import type {
   CreateRunInput,
@@ -82,7 +85,12 @@ export function wrapRunStoreWithChangeBus(
     runId: string,
     status: RunStatus,
   ): Promise<void> => {
-    await store.updateRunStatus(runId, status);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateRunStatus(runId, status);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
     bus.emit({ runId, kind: "status" });
   };
 
