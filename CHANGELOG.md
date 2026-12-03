@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.12] - 2026-12-02
+
+### Changed
+- Internal: the next engine schedules linear and DAG pipelines from its event log (not used by runs yet).
+
 ## [0.71.11] - 2026-12-02
 
 ### Changed

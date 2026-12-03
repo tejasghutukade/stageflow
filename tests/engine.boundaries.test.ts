@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const engineDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/engine");
 const IMPORT = /(?:^|\n)\s*(import|export)\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']+)["']/g;
+const PURE_RUNTIME_HELPERS = new Set(["../runtime/joinReadiness.js", "../runtime/dagTraversal.js"]);
 const FORBIDDEN = /^(node:)?(fs|fs\/promises|child_process)$|better-sqlite3|node:sqlite/;
 
 function files(dir: string): string[] {
@@ -14,7 +15,7 @@ function files(dir: string): string[] {
 }
 
 describe("src/engine boundaries", () => {
-  it("imports only types from src/runtime and no fs, child_process or SQLite", () => {
+  it("imports only types from src/runtime (besides the pure join and traversal helpers) and no fs, child_process or SQLite", () => {
     const violations: string[] = [];
     for (const file of files(engineDir)) {
       const text = readFileSync(file, "utf8");
@@ -22,7 +23,7 @@ describe("src/engine boundaries", () => {
         const typeOnly = m[2] !== undefined || /^\{\s*(type\s+[^,}]+,?\s*)+\}$/.test(m[3] ?? "");
         const spec = m[4] ?? "";
         if (FORBIDDEN.test(spec)) violations.push(`${path.basename(file)} imports ${spec}`);
-        if (/(^|\/)runtime\//.test(spec) && !typeOnly) {
+        if (/(^|\/)runtime\//.test(spec) && !typeOnly && !PURE_RUNTIME_HELPERS.has(spec)) {
           violations.push(`${path.basename(file)} value-imports ${spec}`);
         }
       }
