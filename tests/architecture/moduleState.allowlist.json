@@ -91,7 +91,6 @@
     "runtimesByConnection": "path-lock"
   },
   "src/git/cache.ts": {
-    "mutexTails": "path-lock",
     "remoteUrlOverride": "test-only"
   },
   "src/identity/assurance.ts": {

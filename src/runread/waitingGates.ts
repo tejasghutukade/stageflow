@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type {
   RunDetail,
@@ -6,6 +6,7 @@ import type {
   RunSummary,
   StageSnapshot,
 } from "../runstore/port.js";
+import { getRunChangeBusFromWrappedStore } from "../runtime/runChangeBus.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 
 type WaitingSummarySource = Pick<
@@ -151,4 +152,33 @@ export async function projectWaitingGates(
     }),
   );
   return perRun.flat();
+}
+
+export function waitingGatesStream(
+  store: RunStore,
+  runId: string,
+): Stream.Stream<Array<Record<string, unknown>>> {
+  const project = Effect.promise(() => projectWaitingGates(store, { runId }));
+  const bus = getRunChangeBusFromWrappedStore(store);
+  const changes: Stream.Stream<void> =
+    bus === undefined
+      ? Stream.empty
+      : Stream.callback<void>(
+          (queue) =>
+            Effect.acquireRelease(
+              Effect.sync(() =>
+                bus.on((event) => {
+                  if (event.runId === runId && event.kind === "waiting") {
+                    Queue.offerUnsafe(queue, undefined);
+                  }
+                }),
+              ),
+              (unsubscribe) => Effect.sync(unsubscribe),
+            ),
+          { bufferSize: 1, strategy: "sliding" },
+        );
+  return Stream.make<void[]>(undefined).pipe(
+    Stream.concat(changes),
+    Stream.mapEffect(() => project),
+  );
 }

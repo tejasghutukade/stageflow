@@ -18,6 +18,7 @@ import { artifactStorageKey } from "./keys.js";
 import { readArtifact } from "./query.js";
 import { readStoredArtifactFile } from "./store.js";
 import { artifactVersionKind, readArtifactVersionRow, type ArtifactVersionRow } from "./versions.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 /** Text and table bodies larger than this are not sent on the content route. Images are exempt. */
 export const ARTIFACT_CONTENT_MAX_BYTES = 5 * 1024 * 1024;
@@ -40,6 +41,7 @@ const PATH_MESSAGES: ContainedPathMessages = {
 };
 
 export class ArtifactContentError extends Error {
+  declare readonly _tag: "ArtifactContentError";
   constructor(
     readonly status: number,
     readonly code: string,
@@ -49,6 +51,8 @@ export class ArtifactContentError extends Error {
     this.name = "ArtifactContentError";
   }
 }
+
+defineErrorTag(ArtifactContentError, "ArtifactContentError");
 
 export type ArtifactContentBody = {
   bytes: Buffer;

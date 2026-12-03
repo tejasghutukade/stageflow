@@ -12,6 +12,7 @@ import {
   parseWorkshopSessionMutationSnapshot,
   type WorkshopSessionMutationSnapshot,
 } from "./sessionMutations.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export const WORKSHOP_SESSION_TITLE_MAX_LENGTH = 80;
 
@@ -63,6 +64,7 @@ export type WorkshopSessionAppendMessage = {
 export type WorkshopSessionStoreErrorCode = "workshop_session_not_found";
 
 export class WorkshopSessionStoreError extends Error {
+  declare readonly _tag: "WorkshopSessionStoreError";
   readonly code: WorkshopSessionStoreErrorCode;
   readonly sessionId?: string;
 
@@ -77,6 +79,8 @@ export class WorkshopSessionStoreError extends Error {
     if (sessionId !== undefined) this.sessionId = sessionId;
   }
 }
+
+defineErrorTag(WorkshopSessionStoreError, "WorkshopSessionStoreError");
 
 export function resolveWorkshopSessionStoreRoot(): string {
   return globalStageflowHome();

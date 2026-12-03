@@ -2,6 +2,7 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import type { CatalogRoot, ResolveCatalogRootsOptions } from "./resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "./resolveCatalogRoots.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type CatalogPathErrorCode =
   | "absolute_path_not_allowed"
@@ -10,6 +11,7 @@ export type CatalogPathErrorCode =
   | "catalog_root_read_only";
 
 export class CatalogPathError extends Error {
+  declare readonly _tag: "CatalogPathError";
   readonly code: CatalogPathErrorCode;
   readonly registered_roots: string[];
 
@@ -24,6 +26,8 @@ export class CatalogPathError extends Error {
     this.registered_roots = registered_roots;
   }
 }
+
+defineErrorTag(CatalogPathError, "CatalogPathError");
 
 function realOrResolve(p: string): string {
   try {

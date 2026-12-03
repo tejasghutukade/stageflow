@@ -828,7 +828,7 @@ export async function runEvalCommand(
             out.error(line);
           }
         }
-        await Promise.race([new Promise<void>((resolve) => setTimeout(resolve, interval)), woken]);
+        await runEffect(Effect.raceFirst(Effect.sleep(interval), Effect.promise(() => woken)));
       }
     } finally {
       unsubscribe();

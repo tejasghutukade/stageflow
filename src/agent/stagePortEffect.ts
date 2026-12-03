@@ -1,4 +1,7 @@
 import { Context, Effect, Layer } from "effect";
+import { toUntypedFailure, UntypedFailure } from "../effect/errorTag.js";
+import type { ModelAccessError } from "../models/modelAccess.js";
+import type { ProviderAuthError } from "./providerAuth.js";
 import type {
   StageHandle,
   StageHandleCloseOptions,
@@ -7,20 +10,19 @@ import type {
   StageRunInput,
 } from "./port.js";
 
-function asCloseError(cause: unknown): Error {
-  if (cause instanceof Error) return cause;
-  return new Error(String(cause));
-}
+export type StagePortFailure = ModelAccessError | ProviderAuthError | UntypedFailure;
+
+const asCloseError = toUntypedFailure;
 
 export class StagePortService extends Context.Service<
   StagePortService,
   {
-    readonly open: (input: StageRunInput) => Effect.Effect<StageHandle, Error>;
+    readonly open: (input: StageRunInput) => Effect.Effect<StageHandle, StagePortFailure>;
     readonly close: (
       handle: StageHandle,
       options?: StageHandleCloseOptions,
-    ) => Effect.Effect<void, Error>;
-    readonly next: (handle: StageHandle) => Effect.Effect<StageHandleEvent, Error>;
+    ) => Effect.Effect<void, StagePortFailure>;
+    readonly next: (handle: StageHandle) => Effect.Effect<StageHandleEvent, StagePortFailure>;
   }
 >()("stageflow/StagePort") {}
 
@@ -46,7 +48,7 @@ export function stagePortFromInstance(port: Pick<StagePort, "openStage">) {
 
 export function stageHandleLayer(_handle: StageHandle) {
   return Layer.succeed(StagePortService, {
-    open: () => Effect.fail(new Error("stageHandleLayer does not open")),
+    open: () => Effect.fail(new UntypedFailure({ message: "stageHandleLayer does not open" })),
     close: (handle, options) =>
       Effect.tryPromise({
         try: () => handle.close(options),

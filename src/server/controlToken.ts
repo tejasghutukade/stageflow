@@ -22,6 +22,7 @@ import { SF_STAGE_WORKER } from "../runtime/stageWorkerProtocol.js";
 import { isLoopbackHostname, isLoopbackRemoteAddress } from "./allowedHosts.js";
 import { isEvalInternalPath } from "./evalInternalRoutes.js";
 import { matchLiveViewRoute } from "./liveViewPath.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type ControlScope = "read" | "drive";
 
@@ -610,12 +611,15 @@ export function assertBindAllowed(
 }
 
 export class BindRefusedError extends Error {
+  declare readonly _tag: "BindRefusedError";
   readonly exitCode = 1;
   constructor(message: string) {
     super(message);
     this.name = "BindRefusedError";
   }
 }
+
+defineErrorTag(BindRefusedError, "BindRefusedError");
 
 /**
  * `POST /api/triggers/:id/webhook` is exempt from bearer auth: an external

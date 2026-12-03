@@ -13,6 +13,7 @@ import {
   isMemoryId,
   memoryCardFileName,
 } from "./ids.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 const MEMORY_SEARCH_MAX = 20;
 const CARD_FILE = /^[0-9a-f]{64}$/;
@@ -50,6 +51,7 @@ export const MEMORY_ERROR_CODES = [
 export type MemoryErrorCode = (typeof MEMORY_ERROR_CODES)[number];
 
 export class MemoryError extends Error {
+  declare readonly _tag: "MemoryError";
   readonly code: MemoryErrorCode;
 
   constructor(code: MemoryErrorCode) {
@@ -58,6 +60,8 @@ export class MemoryError extends Error {
     this.code = code;
   }
 }
+
+defineErrorTag(MemoryError, "MemoryError");
 
 export type MemoryMeta = { id: string; description: string };
 

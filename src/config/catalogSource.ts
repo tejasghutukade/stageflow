@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 /** Project-relative POSIX path: no leading "/", no "..", no backslashes, no empty segments. "." is the root. */
 export type CatalogPath = string & { readonly __catalogPath: true };
 
@@ -18,6 +19,7 @@ export type CatalogSourceErrorCode =
   | "CATALOG_READ_FAILED";
 
 export class CatalogSourceError extends Error {
+  declare readonly _tag: "CatalogSourceError";
   constructor(
     readonly code: CatalogSourceErrorCode,
     readonly path: CatalogPath | string,
@@ -27,6 +29,8 @@ export class CatalogSourceError extends Error {
     this.name = "CatalogSourceError";
   }
 }
+
+defineErrorTag(CatalogSourceError, "CatalogSourceError");
 
 export const CATALOG_ROOT = "." as CatalogPath;
 

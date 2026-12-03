@@ -32,7 +32,7 @@ export type JevClassifierOptions = {
 type Answer = { choice?: unknown; confidence?: unknown; probabilities?: unknown; noul?: unknown };
 type SystemOneResponse = { model?: unknown; answers?: Record<string, Answer>; usage?: { input_tokens?: unknown } };
 
-const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const defaultSleep = (ms: number): Promise<void> => runEffect(Effect.sleep(ms));
 
 export function classifierAwait<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(

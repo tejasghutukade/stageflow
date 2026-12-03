@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../../effect/runEffect.js";
 import { caseGoal, goalRubricText, gradeDeterministic, isDeterministicGrader } from "../graders/index.js";
 import type { GraderContext, Subject } from "../graders/types.js";
 import { combineVotes } from "../votes.js";
@@ -55,7 +57,7 @@ function mulberry32(seed: number): () => number {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 function toSubject(output: CaseOutput): Subject {

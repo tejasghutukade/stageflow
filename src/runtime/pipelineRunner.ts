@@ -62,10 +62,12 @@ import {
 } from "../server/requestAuthContext.js";
 import { registerNamedSecrets } from "../logging/namedSecrets.js";
 import { shouldRegisterValue } from "../logging/redact.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export { PipelineValidationError } from "./pipelineValidationError.js";
 
 export class PipelinePreflightError extends Error {
+  declare readonly _tag: "PipelinePreflightError";
   readonly code: string;
   readonly preflight: Awaited<ReturnType<typeof runPipelinePreflight>>;
 
@@ -92,9 +94,12 @@ export class PipelinePreflightError extends Error {
   }
 }
 
+defineErrorTag(PipelinePreflightError, "PipelinePreflightError");
+
 export type PipelineRunOutcome = "succeeded" | "failed" | "waiting" | "cancelled";
 
 export class InlinePipelineTooLargeError extends Error {
+  declare readonly _tag: "InlinePipelineTooLargeError";
   readonly code = "inline_pipeline_too_large" as const;
   readonly bytes: number;
   readonly maxBytes: number;
@@ -109,8 +114,11 @@ export class InlinePipelineTooLargeError extends Error {
   }
 }
 
+defineErrorTag(InlinePipelineTooLargeError, "InlinePipelineTooLargeError");
+
 /** Thrown when queued→running CAS fails (e.g. cancel won the race). */
 export class QueuedRunActivationAborted extends Error {
+  declare readonly _tag: "QueuedRunActivationAborted";
   readonly runId: string;
   readonly currentStatus?: string;
 
@@ -125,6 +133,8 @@ export class QueuedRunActivationAborted extends Error {
     this.currentStatus = currentStatus;
   }
 }
+
+defineErrorTag(QueuedRunActivationAborted, "QueuedRunActivationAborted");
 
 export type PipelineRunResult = {
   ok: boolean;

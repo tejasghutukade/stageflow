@@ -1,4 +1,5 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 /** Named groups of secrets. One group = one of today's files. */
 export type SecretNamespace = "channels" | "mcp" | "identity" | "cursor";
@@ -11,6 +12,7 @@ export type SecretSourceErrorCode =
 
 /** The message is always the code, never a value or a path. */
 export class SecretSourceError extends Error {
+  declare readonly _tag: "SecretSourceError";
   readonly code: SecretSourceErrorCode;
 
   constructor(code: SecretSourceErrorCode) {
@@ -19,6 +21,8 @@ export class SecretSourceError extends Error {
     this.code = code;
   }
 }
+
+defineErrorTag(SecretSourceError, "SecretSourceError");
 
 export interface SecretSource {
   get(owner: OwnerScope, ns: SecretNamespace, name: string): Promise<string | undefined>;

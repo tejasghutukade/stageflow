@@ -1,5 +1,6 @@
 import type { UiPartCard } from "../artifacts/uiPartCard.js";
 import { runGenUiPort } from "./portAwait.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type FoundCard = { id: string; card: UiPartCard };
 
@@ -12,11 +13,14 @@ export type CardSource = {
 };
 
 export class CardsUnavailableError extends Error {
+  declare readonly _tag: "CardsUnavailableError";
   constructor(message: string) {
     super(message);
     this.name = "CardsUnavailableError";
   }
 }
+
+defineErrorTag(CardsUnavailableError, "CardsUnavailableError");
 
 /**
  * The card to save, from cards newest first: the one with that id, else the one with that title (case-insensitive),

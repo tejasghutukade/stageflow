@@ -1,5 +1,6 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { isIsoUtc, runEventSchema, type NewRunEvent, type RunEvent, type StoredRunEvent } from "./events.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type RunEventStoreErrorCode =
   | "EVENT_SEQ_CONFLICT"
@@ -9,6 +10,7 @@ export type RunEventStoreErrorCode =
   | "EVENT_STORAGE_FAILED";
 
 export class RunEventStoreError extends Error {
+  declare readonly _tag: "RunEventStoreError";
   constructor(
     readonly code: RunEventStoreErrorCode,
     readonly runId?: string,
@@ -17,6 +19,8 @@ export class RunEventStoreError extends Error {
     this.name = "RunEventStoreError";
   }
 }
+
+defineErrorTag(RunEventStoreError, "RunEventStoreError");
 
 export interface RunEventStore {
   /** Atomic: all events or none. Throws EVENT_SEQ_CONFLICT if the run's last seq isn't expectedLastSeq (0 for an empty log). */

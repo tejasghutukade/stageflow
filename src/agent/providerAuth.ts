@@ -36,6 +36,7 @@ import {
   withTypesafeProvider,
 } from "./typesafeProvider.js";
 import { emitProviderConnected } from "../telemetry/productEvents.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type ProviderSummary = {
   id: string;
@@ -128,6 +129,7 @@ export function makeMutationLock(): MutationLock {
 }
 
 export class ProviderAuthError extends Error {
+  declare readonly _tag: "ProviderAuthError";
   readonly status: number;
 
   constructor(message: string, status: number) {
@@ -136,6 +138,8 @@ export class ProviderAuthError extends Error {
     this.status = status;
   }
 }
+
+defineErrorTag(ProviderAuthError, "ProviderAuthError");
 
 function authAttempt<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
   return Effect.tryPromise({

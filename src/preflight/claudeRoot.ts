@@ -1,6 +1,8 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type ClaudeRootErrorCode = "claude_as_root";
 
 export class ClaudeRootError extends Error {
+  declare readonly _tag: "ClaudeRootError";
   readonly code: ClaudeRootErrorCode = "claude_as_root";
   readonly euid: number;
 
@@ -12,6 +14,8 @@ export class ClaudeRootError extends Error {
     this.euid = euid;
   }
 }
+
+defineErrorTag(ClaudeRootError, "ClaudeRootError");
 
 export function isEffectiveRoot(
   geteuid: (() => number) | undefined = process.geteuid,

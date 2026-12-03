@@ -16,6 +16,7 @@ import {
 } from "./stageSecretDecl.js";
 import type { ResolvedStageGrants } from "./stageEnvironment.js";
 import { isForeverDeniedSecret } from "./stageEnvironment.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type SecretRegistryEntry =
   | { kind: "env"; name: string }
@@ -26,6 +27,7 @@ export type SecretRegistryEntry =
 export type SecretRegistry = Map<string, SecretRegistryEntry>;
 
 export class SecretUnavailableError extends Error {
+  declare readonly _tag: "SecretUnavailableError";
   readonly code = "secret_unavailable" as const;
   readonly secretName: string;
 
@@ -35,6 +37,8 @@ export class SecretUnavailableError extends Error {
     this.secretName = secretName;
   }
 }
+
+defineErrorTag(SecretUnavailableError, "SecretUnavailableError");
 
 function readEnvSecretValue(
   name: string,

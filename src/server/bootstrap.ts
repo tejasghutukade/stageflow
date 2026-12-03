@@ -121,6 +121,8 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
+import { createHostRuntime, type HostRuntime } from "./hostRuntime.js";
+import { createStartupUnwind } from "./startupUnwind.js";
 import { createTelemetryConsent, telemetryForcedOn } from "../telemetry/consent.js";
 import {
   createTelemetryEmitter,
@@ -220,6 +222,8 @@ export type StageflowHostBootstrap = {
   /** Set once the HTTP host is listening so the promptfoo provider knows where to call back. */
   setEvalCallbackBase?: (baseUrl: string) => void;
   runChangeBus: RunChangeBus;
+  /** One runtime per Host over the Host layer. Absent when `serveBlocked`. */
+  runtime?: HostRuntime;
   mcpStateless: boolean;
   providerAuthContext: ProviderAuthContext | undefined;
   mcpHandler: McpHttpHandler;
@@ -415,6 +419,7 @@ export async function bootstrapStageflowHost(
   });
 
   const bootLog = rootLogger.child({ component: "bootstrap" });
+  const startup = createStartupUnwind();
 
   // One Host per data directory, whatever port or address it binds: take the lock before a restore, a migration
   // or run reconciliation can touch the store. Then own the port. If another Host already has it, listen throws
@@ -443,6 +448,8 @@ export async function bootstrapStageflowHost(
     }
     boundPort?.server.once("close", () => hostLock.release());
   }
+  startup.add(() => hostLock?.release());
+  startup.add(() => boundPort?.server.close(() => undefined));
 
   let serveBlocked: { code: string; reason: string } | undefined;
   let restoreOutcome: BootRestoreOutcome = { status: "none" };
@@ -505,6 +512,10 @@ export async function bootstrapStageflowHost(
     heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
   });
   installHostTelemetry(telemetry);
+  startup.add(() => {
+    telemetry.dispose();
+    uninstallHostTelemetry(telemetry);
+  });
 
   const updateServiceDeps: UpdateServiceDeps = {
     homeDir: ctx.globalHome,
@@ -519,6 +530,7 @@ export async function bootstrapStageflowHost(
   };
   const updateService =
     options.updateService ?? new UpdateService(updateServiceDeps);
+  startup.add(() => updateService.dispose());
 
   if (serveBlocked !== undefined) {
     telemetry.emit("host_started", hostStartedProperties());
@@ -637,6 +649,8 @@ export async function bootstrapStageflowHost(
   const runChangeBus =
     options.runChangeBus ?? boundBus ?? createRunChangeBus();
   const store = wrapRunStoreWithChangeBus(rawStore, runChangeBus);
+  const hostRuntime = createHostRuntime({ telemetry, store });
+  startup.add(() => hostRuntime.dispose());
   const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER));
   if (sqliteConnection !== undefined) {
     try {
@@ -720,6 +734,7 @@ export async function bootstrapStageflowHost(
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
   });
+  startup.add(() => stopArtifactSearchRepair());
   await hostBootCall(() => manager.attachWaitingStages());
   await hostBootCall(() => manager.reconcileOrphanedStages());
   await hostBootCall(() => manager.sweepBrowserSessions().catch(() => undefined));
@@ -785,6 +800,7 @@ export async function bootstrapStageflowHost(
   stopGcInterval = () => {
     if (gcInterval !== undefined) clearInterval(gcInterval);
   };
+  startup.add(() => stopGcInterval());
 
   const scheduleSource = new ScheduleSource({
     store,
@@ -832,6 +848,7 @@ export async function bootstrapStageflowHost(
   stopScheduleSource = () => {
     void scheduleSource.stop();
   };
+  startup.add(() => stopScheduleSource());
 
   const triggerSecrets = new ChannelSecretStore(secretSource);
   const githubPollSource = new GithubPollSource({
@@ -845,6 +862,7 @@ export async function bootstrapStageflowHost(
   stopGithubPollSource = () => {
     void githubPollSource.stop();
   };
+  startup.add(() => stopGithubPollSource());
 
   const emailSource = new EmailSource({
     store,
@@ -924,6 +942,7 @@ export async function bootstrapStageflowHost(
     void stopAccountEmail();
     void channels.stop();
   };
+  startup.add(() => stopEmailSource());
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
   const preflightHost = {
     homeDir: ctx.globalHome,
@@ -1011,6 +1030,7 @@ export async function bootstrapStageflowHost(
     evalServices,
     setEvalCallbackBase,
     runChangeBus,
+    runtime: hostRuntime,
     mcpStateless,
     providerAuthContext,
     mcpHandler,
@@ -1060,16 +1080,7 @@ export async function bootstrapStageflowHost(
   telemetry.emit("host_started", hostStartedProperties());
   return started;
   } catch (err) {
-    updateService.dispose();
-    telemetry.dispose();
-    uninstallHostTelemetry(telemetry);
-    stopArtifactSearchRepair();
-    stopGcInterval();
-    stopScheduleSource();
-    stopGithubPollSource();
-    stopEmailSource();
-    boundPort?.server.close(() => undefined);
-    hostLock?.release();
+    startup.unwind(err);
     throw err;
   }
 }

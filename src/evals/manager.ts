@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { stringify as stringifyYaml } from "yaml";
 import { loadEvalOutcome } from "../config/loadEval.js";
 import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
@@ -862,16 +862,14 @@ export class EvalRunManager {
   async awaitFinished(evalRunId: string, timeoutMs: number): Promise<AwaitFinishedResult> {
     const live = this.live;
     if (live !== undefined && live.evalRunId === evalRunId) {
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), Math.max(0, timeoutMs));
-      });
-      try {
-        const winner = await Promise.race([live.finished, timeout]);
-        if (winner !== "timeout") return { finished: true, run: winner };
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
+      const exit = await Effect.runPromiseExit(
+        Effect.raceFirst(
+          Effect.tryPromise({ try: () => live.finished, catch: (cause) => cause }),
+          Effect.sleep(Math.max(0, timeoutMs)).pipe(Effect.as("timeout" as const)),
+        ),
+      );
+      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+      if (exit.value !== "timeout") return { finished: true, run: exit.value };
     }
     const run = await this.store.getEvalRun(evalRunId);
     if (run === null) throw new EvalRunError("EVAL_RUN_NOT_FOUND", `Eval run not found: ${evalRunId}`);

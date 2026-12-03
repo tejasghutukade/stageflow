@@ -331,7 +331,7 @@ function defaultStartRun(
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 function hitlPromptEnabled(

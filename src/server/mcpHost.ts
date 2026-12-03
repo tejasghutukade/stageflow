@@ -93,6 +93,7 @@ export async function startMcpServer(
   try {
     return await hostMcpCall(() => launchMcpServer(boot, options, host, port));
   } catch (error) {
+    void boot.runtime?.dispose();
     boot.updateService?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);
@@ -161,8 +162,14 @@ async function launchMcpServer(
   boot.setEvalCallbackBase?.(envelope.url);
   shutdown = installShutdownController({
     server: envelope.server,
-    host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
-    afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+    host: makeDrainableHostFromOptional(envelope.manager, envelope.store, boot.runtime),
+    afterStageDrain: async () => {
+      try {
+        await shutdownHostTelemetry(boot.telemetry);
+      } finally {
+        await boot.runtime?.dispose();
+      }
+    },
   });
   bindUpdateHandoff({
     updateService: boot.updateService,
@@ -186,7 +193,10 @@ async function launchMcpServer(
   }) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
-    if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
+    if (!shutdown?.isDraining()) {
+      uninstallHostTelemetry(boot.telemetry);
+      void boot.runtime?.dispose();
+    }
     boot.updateService?.dispose();
     if ("dispose" in routes) void routes.dispose();
   });

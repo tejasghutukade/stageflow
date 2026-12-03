@@ -34,16 +34,18 @@ import type {
 } from "../evals/storeTypes.js";
 import type { SuggestionStatus } from "../evals/triage/constants.js";
 import type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
+import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import { StoreOpenError } from "./sqlite/storeOpenError.js";
 import { StoreSchemaError } from "./sqlite/storeSchemaError.js";
 
-function asStoreReadError(cause: unknown): Error {
+export type RunStoreFailure = StoreOpenError | StoreSchemaError | UntypedFailure;
+
+function asStoreReadError(cause: unknown): RunStoreFailure {
   if (cause instanceof StoreOpenError || cause instanceof StoreSchemaError) return cause;
-  if (cause instanceof Error) return cause;
-  return new Error(String(cause));
+  return toUntypedFailure(cause);
 }
 
-function attempt<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+function attempt<A>(run: () => Promise<A>): Effect.Effect<A, RunStoreFailure> {
   return Effect.tryPromise({
     try: run,
     catch: asStoreReadError,
@@ -55,68 +57,68 @@ export class RunStoreService extends Context.Service<
   {
     readonly createRun: (
       input: CreateRunInput,
-    ) => Effect.Effect<CreatedRun, Error>;
-    readonly readRunMeta: (runId: string) => Effect.Effect<RunMeta, Error>;
-    readonly readRun: (runId: string) => Effect.Effect<RunDetail, Error>;
-    readonly readRunOrigin: (runId: string) => Effect.Effect<string | null, Error>;
-    readonly readTaskYaml: (runId: string) => Effect.Effect<string, Error>;
+    ) => Effect.Effect<CreatedRun, RunStoreFailure>;
+    readonly readRunMeta: (runId: string) => Effect.Effect<RunMeta, RunStoreFailure>;
+    readonly readRun: (runId: string) => Effect.Effect<RunDetail, RunStoreFailure>;
+    readonly readRunOrigin: (runId: string) => Effect.Effect<string | null, RunStoreFailure>;
+    readonly readTaskYaml: (runId: string) => Effect.Effect<string, RunStoreFailure>;
     readonly readPipelineBody: (
       runId: string,
-    ) => Effect.Effect<string | null, Error>;
-    readonly getWorkspaceDir: (runId: string) => Effect.Effect<string, Error>;
+    ) => Effect.Effect<string | null, RunStoreFailure>;
+    readonly getWorkspaceDir: (runId: string) => Effect.Effect<string, RunStoreFailure>;
     readonly tryUpdateRunStatus: (
       runId: string,
       status: RunStatus,
       expectedStatus: RunStatus,
-    ) => Effect.Effect<boolean, Error>;
+    ) => Effect.Effect<boolean, RunStoreFailure>;
     readonly updateRunStatus: (
       runId: string,
       status: RunStatus,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly appendStageEvent: (
       runId: string,
       stageId: string,
       event: StageLogLine,
       options?: { attempt?: number },
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly listRuns: (
       filter?: ListRunsFilter,
-    ) => Effect.Effect<RunSummary[], Error>;
+    ) => Effect.Effect<RunSummary[], RunStoreFailure>;
     readonly listRunStatRows: (
       filter: ListRunStatsFilter,
-    ) => Effect.Effect<RunStatRow[], Error>;
+    ) => Effect.Effect<RunStatRow[], RunStoreFailure>;
     readonly listRunOverviewRows: (
       since: string,
-    ) => Effect.Effect<OverviewRunRow[], Error>;
+    ) => Effect.Effect<OverviewRunRow[], RunStoreFailure>;
     readonly getRunBySubmission: (
       key: string,
-    ) => Effect.Effect<RunSubmissionRecord | null, Error>;
+    ) => Effect.Effect<RunSubmissionRecord | null, RunStoreFailure>;
     readonly findRunByDispatchKey: (
       dispatchKey: string,
-    ) => Effect.Effect<CreatedRun | undefined, Error>;
+    ) => Effect.Effect<CreatedRun | undefined, RunStoreFailure>;
     readonly createStageExecution: (
       runId: string,
       stageId: string,
-    ) => Effect.Effect<StageExecution, Error>;
+    ) => Effect.Effect<StageExecution, RunStoreFailure>;
     readonly getStageExecution: (
       runId: string,
       stageId: string,
       attempt: number,
-    ) => Effect.Effect<StageExecution, Error>;
+    ) => Effect.Effect<StageExecution, RunStoreFailure>;
     readonly updateStageExecution: (
       runId: string,
       stageId: string,
       attempt: number,
       patch: StageExecutionPatch,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly listStageExecutions: (
       runId: string,
       stageId: string,
-    ) => Effect.Effect<StageExecution[], Error>;
+    ) => Effect.Effect<StageExecution[], RunStoreFailure>;
     readonly countStageAttempts: (
       runId: string,
       stageId: string,
-    ) => Effect.Effect<number, Error>;
+    ) => Effect.Effect<number, RunStoreFailure>;
     readonly listInterruptedStageExecutions: () => Effect.Effect<
       StageExecution[],
       Error
@@ -124,92 +126,92 @@ export class RunStoreService extends Context.Service<
     readonly setCancelReason: (
       runId: string,
       reason: string,
-    ) => Effect.Effect<void, Error>;
-    readonly deleteRun: (runId: string) => Effect.Effect<void, Error>;
-    readonly close: () => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
+    readonly deleteRun: (runId: string) => Effect.Effect<void, RunStoreFailure>;
+    readonly close: () => Effect.Effect<void, RunStoreFailure>;
     readonly createEvalRun: (
       input: CreateEvalRunInput,
-    ) => Effect.Effect<EvalRunRow, Error>;
+    ) => Effect.Effect<EvalRunRow, RunStoreFailure>;
     readonly insertEvalCases: (
       evalRunId: string,
       cases: EvalCaseInput[],
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly upsertEvalResult: (
       result: EvalResultInput,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly updateEvalRunProgress: (
       evalRunId: string,
       progress: EvalRunProgress,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly finishEvalRun: (
       evalRunId: string,
       input: FinishEvalRunInput,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly getEvalRun: (
       evalRunId: string,
-    ) => Effect.Effect<EvalRunRow | null, Error>;
+    ) => Effect.Effect<EvalRunRow | null, RunStoreFailure>;
     readonly listEvalRuns: (
       query: ListEvalRunsQuery,
-    ) => Effect.Effect<EvalRunPage, Error>;
+    ) => Effect.Effect<EvalRunPage, RunStoreFailure>;
     readonly listEvalResults: (
       evalRunId: string,
-    ) => Effect.Effect<EvalResultWithGrades[], Error>;
+    ) => Effect.Effect<EvalResultWithGrades[], RunStoreFailure>;
     readonly getEvalCases: (
       evalRunId: string,
-    ) => Effect.Effect<EvalCaseRow[], Error>;
+    ) => Effect.Effect<EvalCaseRow[], RunStoreFailure>;
     readonly putEvalReview: (
       evalRunId: string,
       caseId: string,
       repeatIndex: number,
       patch: EvalReviewPatch,
-    ) => Effect.Effect<EvalReviewRow, Error>;
+    ) => Effect.Effect<EvalReviewRow, RunStoreFailure>;
     readonly getEvalReviews: (
       evalRunId: string,
-    ) => Effect.Effect<EvalReviewRow[], Error>;
+    ) => Effect.Effect<EvalReviewRow[], RunStoreFailure>;
     readonly upsertEvalSuggestions: (
       evalRunId: string,
       inputs: SuggestionInput[],
-    ) => Effect.Effect<SuggestionRow[], Error>;
+    ) => Effect.Effect<SuggestionRow[], RunStoreFailure>;
     readonly listEvalSuggestions: (
       evalRunId: string,
       status?: SuggestionStatus,
-    ) => Effect.Effect<SuggestionRow[], Error>;
+    ) => Effect.Effect<SuggestionRow[], RunStoreFailure>;
     readonly dismissEvalSuggestions: (
       evalRunId: string,
       ids: string[],
-    ) => Effect.Effect<number, Error>;
+    ) => Effect.Effect<number, RunStoreFailure>;
     readonly acceptEvalSuggestions: (
       evalRunId: string,
       ids: string[],
-    ) => Effect.Effect<{ accepted: number; tagged: number }, Error>;
+    ) => Effect.Effect<{ accepted: number; tagged: number }, RunStoreFailure>;
     readonly upsertTrigger: (
       input: UpsertTriggerInput,
-    ) => Effect.Effect<TriggerRecord, Error>;
+    ) => Effect.Effect<TriggerRecord, RunStoreFailure>;
     readonly getTrigger: (
       id: string,
-    ) => Effect.Effect<TriggerRecord | null, Error>;
-    readonly listTriggers: () => Effect.Effect<TriggerRecord[], Error>;
+    ) => Effect.Effect<TriggerRecord | null, RunStoreFailure>;
+    readonly listTriggers: () => Effect.Effect<TriggerRecord[], RunStoreFailure>;
     readonly recordTriggerFired: (
       id: string,
       runId: string,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly setTriggerNextRun: (
       id: string,
       nextRunAt: string,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly getTriggerAdapterState: (
       triggerId: string,
       key: string,
-    ) => Effect.Effect<string | null, Error>;
+    ) => Effect.Effect<string | null, RunStoreFailure>;
     readonly setTriggerAdapterState: (
       triggerId: string,
       key: string,
       value: string,
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, RunStoreFailure>;
     readonly ensureProject: (
       absPath: string,
-    ) => Effect.Effect<string, Error>;
-    readonly listRegisteredProjects: () => Effect.Effect<string[], Error>;
+    ) => Effect.Effect<string, RunStoreFailure>;
+    readonly listRegisteredProjects: () => Effect.Effect<string[], RunStoreFailure>;
   }
 >()("stageflow/RunStore") {}
 

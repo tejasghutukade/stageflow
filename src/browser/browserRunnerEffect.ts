@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect";
+import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import type { BrowserEnv, BrowserRunner } from "./browserHost.js";
 
 type BrowserRunResult = Awaited<ReturnType<BrowserRunner>>;
@@ -10,7 +11,7 @@ export class BrowserRunnerService extends Context.Service<
       args: string[],
       env: BrowserEnv,
       options?: { timeoutMs?: number },
-    ) => Effect.Effect<BrowserRunResult, Error>;
+    ) => Effect.Effect<BrowserRunResult, UntypedFailure>;
   }
 >()("stageflow/BrowserRunner") {}
 
@@ -19,6 +20,6 @@ export const browserRunnerFromInstance = (runner: BrowserRunner) =>
     run: (args, env, options) =>
       Effect.tryPromise({
         try: () => runner(args, env, options),
-        catch: (cause) => (cause instanceof Error ? cause : new Error("browser runner failed")),
+        catch: (cause) => toUntypedFailure(cause, "browser runner failed"),
       }),
   });

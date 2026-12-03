@@ -63,20 +63,9 @@ function runnerAwait<A>(run: () => Promise<A>): Promise<A> {
   );
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const finish = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", finish, { once: true });
-  });
+async function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await Effect.runPromiseExit(Effect.sleep(ms), { signal });
 }
 
 async function readStageBody(plan: EvalPlan): Promise<StageBody> {

@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export interface ProfileKey {
   scope: string;
   name: string;
@@ -20,6 +21,7 @@ export interface ProfileStore {
 }
 
 export class InvalidProfileKeyError extends Error {
+  declare readonly _tag: "InvalidProfileKeyError";
   readonly code = "invalid_profile_key";
 
   constructor(message: string) {
@@ -27,6 +29,8 @@ export class InvalidProfileKeyError extends Error {
     this.name = "InvalidProfileKeyError";
   }
 }
+
+defineErrorTag(InvalidProfileKeyError, "InvalidProfileKeyError");
 
 const MAX_SEGMENT_LENGTH = 64;
 const SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

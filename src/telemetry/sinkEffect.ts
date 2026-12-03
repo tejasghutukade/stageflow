@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect";
+import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import type { TelemetryEventRecord, TelemetrySink } from "./sink.js";
 
 export class TelemetrySinkService extends Context.Service<
@@ -6,7 +7,7 @@ export class TelemetrySinkService extends Context.Service<
   {
     readonly send: (
       events: readonly TelemetryEventRecord[],
-    ) => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, UntypedFailure>;
   }
 >()("stageflow/TelemetrySink") {}
 
@@ -15,6 +16,6 @@ export const telemetrySinkFromInstance = (sink: TelemetrySink) =>
     send: (events) =>
       Effect.tryPromise({
         try: (signal) => sink.send(events, signal),
-        catch: (cause) => (cause instanceof Error ? cause : new Error("telemetry send failed")),
+        catch: (cause) => toUntypedFailure(cause, "telemetry send failed"),
       }),
   });

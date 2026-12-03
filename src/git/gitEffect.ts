@@ -1,16 +1,14 @@
 import { Effect } from "effect";
+import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import { runEffect } from "../effect/runEffect.js";
-import { GitError } from "./errors.js";
+import type { GitError } from "./errors.js";
+export type GitFailure = GitError | UntypedFailure;
 
 export function gitAwait<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
       try: run,
-      catch: (cause): Error => {
-        if (cause instanceof GitError) return cause;
-        if (cause instanceof Error) return cause;
-        return new Error(String(cause));
-      },
+      catch: (cause): GitFailure => toUntypedFailure(cause),
     }),
   );
 }

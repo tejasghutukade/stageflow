@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -81,7 +83,7 @@ async function withFileLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
         continue;
       }
       if (Date.now() >= deadline) throw new Error("timed out waiting for the shared browser lock");
-      await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
+      await runEffect(Effect.sleep(LOCK_POLL_MS));
     }
   }
   try {

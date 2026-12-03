@@ -20,6 +20,7 @@ import { publishedArtifactArchiveSkip } from "../artifacts/storeInventory.js";
 import { ARCHIVE_RULES, isDeniedRunPath, ruleFor, ruleMentions, type ArchiveRule } from "./inventory.js";
 import { redactModelsJson } from "./redactModels.js";
 import { TarStream } from "./tarStream.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export const ARCHIVE_VERSION = 1;
 /** First member of every archive: lets a restore recognise one from its first header, without reading the whole file. */
@@ -28,11 +29,14 @@ export const ARCHIVE_MARKER = ".stageflow-archive";
 export type ArchiveErrorCode = "archive_insufficient_space" | "archive_out_denied" | "archive_verify_failed";
 
 export class ArchiveError extends Error {
+  declare readonly _tag: "ArchiveError";
   constructor(message: string, readonly code: ArchiveErrorCode, readonly detail?: Record<string, unknown>) {
     super(message);
     this.name = "ArchiveError";
   }
 }
+
+defineErrorTag(ArchiveError, "ArchiveError");
 
 export type ArchiveFileEntry = { path: string; kind: "file" | "symlink" | "directory"; size: number; sha256?: string; link?: string; note?: string };
 export type ArchiveLeftOut = { path: string; reason: string };

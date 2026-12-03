@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { withDeadline } from "../effect/time.js";
 import { ChannelError, type ChannelErrorCode } from "../channels/errors.js";
 import { ChannelRegistry } from "../channels/registry.js";
 import { channelErrorReason } from "../channels/errorInfo.js";
@@ -29,29 +30,16 @@ function attemptEffect(
   run: (signal: AbortSignal) => Promise<ConnectionHealth>,
   timeoutMs: number,
 ): Effect.Effect<ConnectionHealth, Error> {
-  return Effect.tryPromise({
-    try: async () => {
-      const controller = new AbortController();
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<ConnectionHealth>((resolve) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          resolve(failed("CHANNEL_TIMEOUT", true));
-        }, timeoutMs);
-      });
-      try {
-        return await Promise.race([run(controller.signal), timeout]);
-      } catch (error) {
-        return error instanceof ChannelError
+  return withDeadline(
+    Effect.tryPromise({
+      try: (signal) => run(signal),
+      catch: (error) =>
+        error instanceof ChannelError
           ? failed(error.code, error.retryable)
-          : failed("CHANNEL_CONNECTION_FAILED", false);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-  }).pipe(
-    Effect.catch(() => Effect.succeed(failed("CHANNEL_CONNECTION_FAILED", false))),
+          : failed("CHANNEL_CONNECTION_FAILED", false),
+    }).pipe(Effect.catch((health) => Effect.succeed(health))),
+    timeoutMs,
+    () => failed("CHANNEL_TIMEOUT", true),
   );
 }
 
@@ -67,10 +55,7 @@ function withRetryEffect(
     let result = yield* attemptEffect(run, options.timeoutMs);
     for (const delay of options.delays) {
       if (result.state === "ok" || result.error?.retryable !== true) break;
-      yield* Effect.tryPromise({
-        try: () => new Promise<void>((resolve) => setTimeout(resolve, delay)),
-        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-      });
+      yield* Effect.sleep(delay);
       result = yield* attemptEffect(run, options.timeoutMs);
     }
     return result;

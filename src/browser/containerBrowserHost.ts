@@ -42,7 +42,6 @@ const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_CLOSE_WAIT_MS = 10_000;
 const DEFAULT_POLL_MS = 250;
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const attachable = (info: SandboxInfo) =>
   info.status === "running" && info.attachAddress !== undefined;
@@ -87,7 +86,7 @@ export function createContainerBrowserHost(options: ContainerBrowserHostOptions)
     for (;;) {
       if (await done()) return true;
       if (Date.now() >= deadline) return false;
-      await sleep(pollMs);
+      await runEffect(Effect.sleep(pollMs));
     }
   }
 

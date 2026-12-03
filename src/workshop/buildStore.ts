@@ -14,6 +14,7 @@ import {
 } from "../config/draftPackage.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { workshopAwait } from "./workshopEffect.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type WorkshopBuildRecord = {
   version: 1;
@@ -50,6 +51,7 @@ export type WorkshopBuildUpdate = {
 export type WorkshopBuildStoreErrorCode = "workshop_build_not_found";
 
 export class WorkshopBuildStoreError extends Error {
+  declare readonly _tag: "WorkshopBuildStoreError";
   readonly code: WorkshopBuildStoreErrorCode;
   readonly buildId?: string;
 
@@ -64,6 +66,8 @@ export class WorkshopBuildStoreError extends Error {
     if (buildId !== undefined) this.buildId = buildId;
   }
 }
+
+defineErrorTag(WorkshopBuildStoreError, "WorkshopBuildStoreError");
 
 export function resolveWorkshopBuildStoreRoot(): string {
   return globalStageflowHome();

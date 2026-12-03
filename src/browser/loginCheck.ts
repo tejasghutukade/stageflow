@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stageDir } from "../runstore/paths.js";
@@ -101,7 +103,7 @@ export async function runLoginCheck(
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
   let url = await readUrl(env, runner);
   for (let i = 1; i < MAX_URL_READS; i++) {
-    if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
+    if (settleMs > 0) await runEffect(Effect.sleep(settleMs));
     const next = await readUrl(env, runner);
     if (next === url) break;
     url = next;

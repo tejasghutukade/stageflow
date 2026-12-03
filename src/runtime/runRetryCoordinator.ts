@@ -24,6 +24,7 @@ import {
   assertStageRetryEligible,
   resumesRunOnStageRetry,
 } from "./runActionEligibility.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export {
   assertStageRetryEligible,
@@ -32,20 +33,27 @@ export {
 } from "./runActionEligibility.js";
 
 export class DuplicateRetryRootError extends Error {
+  declare readonly _tag: "DuplicateRetryRootError";
   constructor(runId: string, stageId: string) {
     super(`Retry already in progress for run ${runId} stage ${stageId}`);
     this.name = "DuplicateRetryRootError";
   }
 }
 
+defineErrorTag(DuplicateRetryRootError, "DuplicateRetryRootError");
+
 export class RetryCoordinatorInactiveError extends Error {
+  declare readonly _tag: "RetryCoordinatorInactiveError";
   constructor(runId: string) {
     super(`Retry coordinator is not active for run ${runId}`);
     this.name = "RetryCoordinatorInactiveError";
   }
 }
 
+defineErrorTag(RetryCoordinatorInactiveError, "RetryCoordinatorInactiveError");
+
 export class RetryRootWaitTimeoutError extends Error {
+  declare readonly _tag: "RetryRootWaitTimeoutError";
   constructor(runId: string, stageId: string, attempt: number) {
     super(
       `Retry root wait timed out for run ${runId} stage ${stageId} attempt ${attempt}`,
@@ -53,6 +61,8 @@ export class RetryRootWaitTimeoutError extends Error {
     this.name = "RetryRootWaitTimeoutError";
   }
 }
+
+defineErrorTag(RetryRootWaitTimeoutError, "RetryRootWaitTimeoutError");
 
 type RootWaiter = {
   resolve: () => void;

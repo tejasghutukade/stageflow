@@ -806,7 +806,7 @@ export class RunManager {
       Date.now() < options.deadlineMs &&
       !(options.isEscalated?.() ?? false)
     ) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await runEffect(Effect.sleep(25));
     }
 
     const remaining = launcher.getActiveStageProcesses();
@@ -817,7 +817,7 @@ export class RunManager {
     launcher.signalAllActive("SIGKILL");
     const killWaitUntil = Date.now() + 500;
     while (launcher.activeCount() > 0 && Date.now() < killWaitUntil) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await runEffect(Effect.sleep(25));
     }
 
     return { forced: true };
@@ -1854,26 +1854,23 @@ export class RunManager {
     promise: Promise<unknown>,
     timeoutMs: number,
   ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        promise.then(
-          () => undefined,
-          () => undefined,
+    await runEffect(
+      Effect.raceFirst(
+        Effect.promise(() =>
+          promise.then(
+            () => undefined,
+            () => undefined,
+          ),
         ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              new Error(
-                `Timed out waiting for run to settle after force cancel`,
-              ),
-            );
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+        Effect.sleep(timeoutMs).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new Error(`Timed out waiting for run to settle after force cancel`),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   async startRunOnce(

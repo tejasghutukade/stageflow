@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect";
+import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
 
 export class TriggerSourceService extends Context.Service<
@@ -6,13 +7,13 @@ export class TriggerSourceService extends Context.Service<
   {
     readonly start: (
       onFire: (event: TriggerFireEvent) => Promise<void>,
-    ) => Effect.Effect<void, Error>;
-    readonly stop: () => Effect.Effect<void, Error>;
+    ) => Effect.Effect<void, UntypedFailure>;
+    readonly stop: () => Effect.Effect<void, UntypedFailure>;
   }
 >()("stageflow/TriggerSource") {}
 
-function asError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error("trigger source failed");
+function asError(cause: unknown): UntypedFailure {
+  return toUntypedFailure(cause, "trigger source failed");
 }
 
 export const triggerSourceFromInstance = (source: TriggerSourcePort) =>

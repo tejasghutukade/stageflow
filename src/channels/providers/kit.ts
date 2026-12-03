@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import type { z } from "zod";
 import { runEffect } from "../../effect/runEffect.js";
 import { ChannelError } from "../errors.js";
@@ -76,15 +76,16 @@ export function receiptFor(messageId: string | undefined): SendReceipt {
 /** Bounds a send that has no timeout of its own. Expiry is an unknown outcome: the send may have gone out. */
 export function withSendTimeout<T>(ms: number, connectionId: string, work: Promise<T>): Promise<T> {
   return providerAwait(async () => {
-    let timer: NodeJS.Timeout | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId })), ms);
-    });
-    try {
-      return await Promise.race([work, expired]);
-    } finally {
-      clearTimeout(timer);
-    }
+    const exit = await Effect.runPromiseExit(
+      Effect.raceFirst(
+        Effect.tryPromise({ try: () => work, catch: cause => cause }),
+        Effect.sleep(ms).pipe(
+          Effect.andThen(Effect.fail(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId }))),
+        ),
+      ),
+    );
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw Cause.squash(exit.cause);
   });
 }
 

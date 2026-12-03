@@ -177,9 +177,7 @@ function hostIsThisDirectory(probe: ServiceProbeResult): boolean {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
+  return runEffect(Effect.sleep(ms));
 }
 
 function promptYes(question: string): Promise<boolean> {

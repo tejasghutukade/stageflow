@@ -1,3 +1,4 @@
+import { Cause, Effect, Exit } from "effect";
 import { ImapFlow } from "imapflow";
 import { EmailEvents, receivedEventId, type ReceiveMailbox, type ReceiveOutcome } from "./events.js";
 import { randomBytes } from "node:crypto";
@@ -21,6 +22,23 @@ import {
 } from "./port.js";
 
 const automaticMessageHeaders = { "Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All" };
+
+async function raceDeadline<T>(work: Promise<T>, cancelled: Promise<never>, ms: number, close: () => void): Promise<T> {
+  const exit = await Effect.runPromiseExit(
+    Effect.raceFirst(
+      Effect.raceFirst(
+        Effect.tryPromise({ try: () => work, catch: (cause) => cause }),
+        Effect.tryPromise({ try: () => cancelled, catch: (cause) => cause }),
+      ),
+      Effect.sleep(ms).pipe(
+        Effect.andThen(Effect.sync(close)),
+        Effect.andThen(Effect.fail(new EmailError("EMAIL_TIMEOUT", true))),
+      ),
+    ),
+  );
+  if (Exit.isSuccess(exit)) return exit.value;
+  throw Cause.squash(exit.cause);
+}
 
 function normalizedConnectionError(error: unknown): EmailError {
   if (error instanceof EmailError) return error;
@@ -544,38 +562,32 @@ export class LocalEmailAdapter extends AccountEmailAdapter {
 
   private async receiveWork<T>(account: EmailAccount, close: () => void, work: () => Promise<T>): Promise<T> {
     let cancel!: () => void;
-    let timer!: ReturnType<typeof setTimeout>;
     const cancelled = new Promise<never>((_resolve, reject) => {
       cancel = () => { close(); reject(new EmailError("EMAIL_CONNECTION_FAILED", true)); };
-      timer = setTimeout(() => { close(); reject(new EmailError("EMAIL_TIMEOUT", true)); }, account.connectionTimeoutMs);
     });
+    cancelled.catch(() => undefined);
     const active = this.active.get(account.accountId) ?? new Set();
     this.active.set(account.accountId, active); active.add(cancel);
-    try { return await emailAwait(() => Promise.race([work(), cancelled])); }
-    finally { clearTimeout(timer); active.delete(cancel); if (!active.size) this.active.delete(account.accountId); }
+    try { return await emailAwait(() => raceDeadline(work(), cancelled, account.connectionTimeoutMs, close)); }
+    finally { active.delete(cancel); if (!active.size) this.active.delete(account.accountId); }
   }
 
   private bounded<T>(account: EmailAccount, close: () => void, work: () => Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let cancel: () => void = () => {};
     const cancelled = new Promise<never>((_resolve, reject) => {
       cancel = () => {
         close();
         reject(new EmailError("EMAIL_CONNECTION_FAILED", true));
       };
-      timer = setTimeout(() => {
-        close();
-        reject(new EmailError("EMAIL_TIMEOUT", true));
-      }, account.connectionTimeoutMs);
     });
+    cancelled.catch(() => undefined);
     const active = this.active.get(account.accountId) ?? new Set();
     this.active.set(account.accountId, active);
     active.add(cancel);
     return emailAwait(async () => {
     try {
-      return await Promise.race([work(), cancelled]);
+      return await raceDeadline(work(), cancelled, account.connectionTimeoutMs, close);
     } finally {
-      clearTimeout(timer);
       close();
       active.delete(cancel);
       if (active.size === 0) this.active.delete(account.accountId);

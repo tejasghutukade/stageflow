@@ -4218,8 +4218,14 @@ async function launchUiServer(
   attachSandboxShutdown(envelope.server, sandbox);
   shutdown = installShutdownController({
     server: envelope.server,
-    host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
-    afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+    host: makeDrainableHostFromOptional(envelope.manager, envelope.store, boot.runtime),
+    afterStageDrain: async () => {
+      try {
+        await shutdownHostTelemetry(boot.telemetry);
+      } finally {
+        await boot.runtime?.dispose();
+      }
+    },
   });
   bindUpdateHandoff({
     updateService: boot.updateService,
@@ -4240,7 +4246,10 @@ async function launchUiServer(
   })) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
-    if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
+    if (!shutdown?.isDraining()) {
+      uninstallHostTelemetry(boot.telemetry);
+      void boot.runtime?.dispose();
+    }
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown, consoleLogin: boot.consoleLogin };
@@ -4263,6 +4272,7 @@ export async function startUiServer(
       launchUiServer(boot, options, host, port, uiDistDir),
     );
   } catch (error) {
+    void boot.runtime?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);
     throw error;
