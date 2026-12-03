@@ -84,6 +84,18 @@ It returns `[]` while stages are running. The join rules are Core's own helpers 
 
 Supported so far: stages joined by `needs` edges, including plain `route:` lists, parallel fan-out and fan-in, and the `free_text` gate permission. `unsupportedEngineFeatures(pipeline)` lists what is not: `conditional_edge`, `gate` (any kind besides `free_text`), `verify`, `on_verify_fail`, `feedback_loop`, `function_route`, `fork` and `clone`. `runEngine` throws `EngineError("ENGINE_UNSUPPORTED_FEATURE")` with that list before it appends anything.
 
+## Dual-engine harness
+
+The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in `tests/fixtures/pipelines/` (except names containing `illegal`) on both engines with the same scripted stage results, and compares what happened. Code: `tests/dualEngine/` (`script.ts`, `scenarios.ts`, `runners.ts`, `compare.ts`, `divergences.json`).
+
+**Add a scenario.** A script is `Record<stageId, ScriptedAttempt[]>`: one entry per attempt, `succeeded` with an envelope or `failed` with a reason. A stage with no entry succeeds with `okEnvelope(id)`. Every fixture gets "all succeed", each stage failing once, and one that keeps a distinct payload per stage. Fixture-specific scenarios go in `FIXTURE_SCENARIOS` in `scenarios.ts`, keyed by fixture name. A later feature (gates, retries) adds a script variant and its fixtures; a fixture starts running on both engines as soon as `unsupportedEngineFeatures` stops listing its features.
+
+**What is compared.** Both runs are normalised to `NormalisedRun`: run status; per stage `final` (`succeeded`, `failed`, `skipped`, `not_started`), attempt count and envelope payload; and `happensBefore`, the DAG edges a to b where both ran and a finished before b was scheduled, compared as a set. Interleavings of parallel stages are never compared. Artifacts are not compared yet. The current engine runs in `inprocess` mode against a temp SQLite store and is read from `stage_executions` and the stage snapshots; the new engine's log is folded with `foldRunState`.
+
+**Read the report.** The test prints one line per fixture and writes `test-results/dual-engine.json` (gitignored): a row per fixture and scenario with `agree`, `diverge(listed)`, `diverge` (a failure) or `unsupported(...)`. A fixture the current engine refuses to start with the sample task is also `unsupported`.
+
+**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. An entry with `"nondeterministic": true` is for cases where the current engine's own result varies between runs (its scheduler polls): the differing fields only have to be among the listed ones, and agreeing is not stale. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
+
 ## Not an event
 
 Stage activity lines (what the console shows as stage events) stay in `stage_events`. That table is separate and unchanged.
