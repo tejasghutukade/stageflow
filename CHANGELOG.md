@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.13] - 2026-12-03
+
+### Changed
+- Internal: a test harness runs every pipeline fixture on both engines and compares the results.
+
 ## [0.71.12] - 2026-12-02
 
 ### Changed
