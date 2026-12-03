@@ -2,7 +2,7 @@
 
 > **The new engine is not used yet.** These types and the store exist so the event-sourced engine can be built on a reviewed schema. No run writes to them today, and nothing in the console, CLI, MCP or run JSON reads them.
 
-The next engine keeps no run state in process memory. A run is an append-only log of events, and a pure function (`decide`, later) reads the pipeline and the events and returns what happens next. This page covers the events and the store that holds them. Code: `src/engine/events.ts`, `src/engine/eventStore.ts`, `src/engine/memoryRunEventStore.ts`, `src/runstore/sqlite/runEventStore.ts`.
+The next engine keeps no run state in process memory. A run is an append-only log of events, and a pure function (`decide`) reads the pipeline and the events and returns what happens next. This page covers the events and the store that holds them. Code: `src/engine/events.ts`, `src/engine/eventStore.ts`, `src/engine/memoryRunEventStore.ts`, `src/runstore/sqlite/runEventStore.ts`.
 
 ## Envelope
 
@@ -64,7 +64,25 @@ Rules every implementation keeps:
 
 The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
 
-`src/engine/` imports only types from `src/runtime/`, and no `fs`, `child_process` or SQLite.
+`src/engine/` imports only types from `src/runtime/` (plus the pure `joinReadiness.ts` helper; `dagTraversal.ts` is allowed too), and no `fs`, `child_process` or SQLite.
+
+## decide and the engine loop
+
+Code: `src/engine/decide.ts`, `support.ts`, `engineLoop.ts`, `errors.ts`. Still not wired to real runs: nothing reads `SF_ENGINE`, and no real stage executor exists yet.
+
+`decide(pipeline, events)` is pure. `pipeline` is `{ dag }` (a `RunPipelineDagSnapshot`); `events` is the stored log. It folds the log into a state per stage instance (`pending`, `scheduled`, `running`, `succeeded`, `failed`, `skipped`) and returns commands ordered by `stageIndex`, then `stageInstanceId`:
+
+| Command | Meaning |
+|---------|---------|
+| `ScheduleStage { stageInstanceId, attempt }` | The stage is ready. Every ready stage is returned; there is no concurrency limit here. It comes back again until a `StageScheduled` event exists |
+| `SkipStage { stageInstanceId, reason }` | A multi-parent join that can no longer run (`join_stalled`: every parent skipped) |
+| `FinishRun { status }` | Nothing is running and nothing can start. Returned alone, and never after `RunFinished` |
+
+It returns `[]` while stages are running. The join rules are Core's own helpers (`joinAllowsRun`, `pickStalledJoinSkips`), so a join runs once every parent is terminal, none failed and at least one succeeded. A failed stage stops new scheduling (running stages finish; the rest are never started) unless a live stage lists `failed` in `on`. Either way a failed parent keeps its join from running, and the run ends `failed`. A cancelled run finishes `cancelled` once its attempts have ended.
+
+`runEngine(...)` is the loop: it reads the log, calls `decide`, applies the commands and records each attempt's outcome. It applies `maxActiveStages`, appends with `expectedLastSeq` and retries on `EVENT_SEQ_CONFLICT`. An empty log gets `RunStarted`; a non-empty log is continued from its events, so there is no other resume state. An attempt that started but never recorded an outcome is run again with the same attempt number, so a `StageExecutorPort` must tolerate that repeat. An executor that throws is recorded as `AttemptFailed` with `code: "EXECUTOR_ERROR"`. Aborting the signal appends `RunCancelled`, aborts running attempts, waits for them and appends `RunFinished`. Run at most one `runEngine` per run at a time.
+
+Supported so far: stages joined by `needs` edges, including plain `route:` lists, parallel fan-out and fan-in, and the `free_text` gate permission. `unsupportedEngineFeatures(pipeline)` lists what is not: `conditional_edge`, `gate` (any kind besides `free_text`), `verify`, `on_verify_fail`, `feedback_loop`, `function_route`, `fork` and `clone`. `runEngine` throws `EngineError("ENGINE_UNSUPPORTED_FEATURE")` with that list before it appends anything.
 
 ## Not an event
 

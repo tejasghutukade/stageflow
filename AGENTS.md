@@ -35,7 +35,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `catalog/` | Catalog revisions: compile a pipeline and its catalog files into an immutable, content-hashed revision; `RevisionStore` (`revisionStore.ts`) keeps them and every run pins one (`docs/catalog-revisions.md`) |
 | `config/` | YAML load/validate, pipeline DAG resolution; pipeline and task loading reads through a `CatalogSource` (`catalogSource.ts`); eval and dataset loaders, write path and sample install |
 | `runtime/` | Pipeline runner, stage worker, HITL, scheduling |
-| `engine/` | Event-sourced run engine (not the default yet): run event types, the event store interface, and later `decide()` and the engine loop |
+| `engine/` | Event-sourced run engine (not the default yet): run event types, the event store interface, `decide()` and the engine loop (linear and DAG pipelines only) |
 | `runstore/` | SQLite run state under `$STAGEFLOW_HOME` (default `~/.stageflow/`) |
 | `runread/` | Shared run inspection helpers (`waitRun`, `readArtifact`, `waitingGates`, `tailStreamLog`, checkout views); used by MCP, HTTP, CLI, A2A, eval stage runner, debug bundle |
 | `agent/` | Pi coding agent adapter |
