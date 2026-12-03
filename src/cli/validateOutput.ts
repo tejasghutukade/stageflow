@@ -1,5 +1,17 @@
+import { Effect } from "effect";
 import type { ValidationFinding, ValidationResult } from "../config/validateCatalog.js";
 import { effectiveSeverity } from "../config/validateCatalog.js";
+import { runEffect } from "../effect/runEffect.js";
+
+export function runValidateCliCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const VALIDATION_SCOPE_LINE =
   "Scope: catalog YAML (pipelines, stages, tasks, and evals as selected by flags). Provider auth and checkout paths are not checked.";

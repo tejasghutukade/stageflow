@@ -11,6 +11,7 @@ import { readStagePersistedBrowserEnv, resolveStageBrowserEnv } from "./stageBro
 import { readStageHandoff, resolveStageHandoffCapabilities } from "./stageHandoff.js";
 import { stageProfileLock } from "./stageProfileLock.js";
 import { hostOf } from "./sitePolicy.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type LoginFlowErrorCode =
   | "no_recipe"
@@ -21,6 +22,7 @@ export type LoginFlowErrorCode =
   | "login_failed";
 
 export class LoginFlowError extends Error {
+  declare readonly _tag: "LoginFlowError";
   constructor(
     message: string,
     readonly code: LoginFlowErrorCode,
@@ -30,6 +32,8 @@ export class LoginFlowError extends Error {
     this.name = "LoginFlowError";
   }
 }
+
+defineErrorTag(LoginFlowError, "LoginFlowError");
 
 export type CheckOutcome = { state: LoginState; site: string | null };
 export type LoginStart = { where: "own_chrome" | "host_window"; site: string | null };

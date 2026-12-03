@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveWorkshopCatalogRoot } from "../operatorAgent/docsRetrieval.js";
+import { workshopAwait } from "./workshopEffect.js";
 
 export const WORKSHOP_CHAT_ATTACHMENT_MAX_FILES = 5;
 export const WORKSHOP_CHAT_ATTACHMENT_MAX_BYTES = 256 * 1024;
@@ -100,7 +101,13 @@ function fencedBlock(heading: string, content: string): string {
   return `${heading}\n${fence}\n${body}${fence}`;
 }
 
-export async function readWorkshopDocsReference(
+export function readWorkshopDocsReference(
+  rootDir?: string,
+): Promise<WorkshopDocsReference | null> {
+  return workshopAwait(() => readWorkshopDocsReferenceWork(rootDir));
+}
+
+async function readWorkshopDocsReferenceWork(
   rootDir?: string,
 ): Promise<WorkshopDocsReference | null> {
   const root = resolveWorkshopCatalogRoot(rootDir);

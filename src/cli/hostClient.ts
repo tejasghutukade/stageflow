@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import type { ValidationResult } from "../config/validateCatalog.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -150,7 +152,7 @@ function isRunTerminal(detail: RunDetail): boolean {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 export async function pollRunUntilTerminal(

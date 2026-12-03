@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   createTelemetryConsent,
@@ -17,6 +19,20 @@ const CONSENT_STATUS: Record<TelemetryConsentErrorCode, number> = {
   TELEMETRY_LOCKED: 409,
   TELEMETRY_STORAGE_FAILED: 500,
 };
+
+function telemetryCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof TelemetryConsentError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 class TelemetryRequestError extends Error {
   readonly code = "TELEMETRY_INVALID" as const;
@@ -87,22 +103,28 @@ export async function handleTelemetryRoutes(
 
   try {
     if (statePath && method === "GET") {
-      json(res, 200, {
-        ...consent().getState(),
-        recent: getHostTelemetry().recent(),
-        registry: telemetryRegistryListing(),
-      });
+      json(
+        res,
+        200,
+        await telemetryCall(async () => ({
+          ...consent().getState(),
+          recent: getHostTelemetry().recent(),
+          registry: telemetryRegistryListing(),
+        })),
+      );
       return true;
     }
     if (statePath && method === "PUT") {
       const parsed = parsePut(await readBody(req));
-      const state = consent().setEnabled(parsed.enabled, parsed.promptedVersion);
+      const state = await telemetryCall(async () =>
+        consent().setEnabled(parsed.enabled, parsed.promptedVersion),
+      );
       if (!state.enabled) getHostTelemetry().clearQueue();
       json(res, 200, state);
       return true;
     }
     if (resetPath && method === "POST") {
-      json(res, 200, consent().resetInstallId());
+      json(res, 200, await telemetryCall(async () => consent().resetInstallId()));
       return true;
     }
     json(res, 405, { code: "TELEMETRY_INVALID", error: "Method not allowed" });

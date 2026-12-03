@@ -4,6 +4,19 @@ import { STARTERS_DIR } from "../project/starters.js";
 import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { provisionStartersFromCli } from "./provisionStarters.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function startersCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const STARTERS_USAGE = `Usage:
   sf starters list [--json]
@@ -35,7 +48,7 @@ function parseStartersArgs(args: string[]): ParsedStartersArgs {
 async function listStarterNames(workspacePath: string): Promise<string[]> {
   const root = path.join(workspacePath, STARTERS_DIR);
   try {
-    const entries = await readdir(root, { withFileTypes: true });
+    const entries = await startersCall(() => readdir(root, { withFileTypes: true }));
     return entries
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
@@ -69,7 +82,7 @@ export async function runStartersCommand(
     }
     const workspacePath = workspaceCatalogPath();
     if (parsed.subcommand === "list") {
-      const names = await listStarterNames(workspacePath);
+      const names = await startersCall(() => listStarterNames(workspacePath));
       if (parsed.json) {
         out.log(
           JSON.stringify(
@@ -88,7 +101,7 @@ export async function runStartersCommand(
       return 0;
     }
     if (parsed.subcommand === "install") {
-      const result = await provisionStartersFromCli(cwd);
+      const result = await startersCall(() => provisionStartersFromCli(cwd));
       if (parsed.json) {
         out.log(JSON.stringify(result, null, 2));
       } else if (result.installed) {

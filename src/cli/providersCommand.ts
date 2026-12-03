@@ -18,6 +18,19 @@ import { createTerminalAuthInteraction } from "./terminalAuthInteraction.js";
 import { promptSecret, readApiKeyFromEnv } from "./terminalSecret.js";
 
 import { provisionStartersFromCli } from "./provisionStarters.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function providersCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const PROVIDERS_USAGE = `Usage:
   sf providers list [--json]
@@ -182,7 +195,7 @@ export async function runProvidersCommand(
 
     switch (parsed.subcommand) {
       case "list": {
-        const listed = await listProviders(cwd, ctx);
+        const listed = await providersCall(() => listProviders(cwd, ctx));
         if (parsed.json) {
           out.log(JSON.stringify(listed, null, 2));
         } else {
@@ -194,7 +207,7 @@ export async function runProvidersCommand(
       }
       case "status": {
         try {
-          const status = await getAuthStatus(cwd, parsed.providerFlag, ctx);
+          const status = await providersCall(() => getAuthStatus(cwd, parsed.providerFlag, ctx));
           if (parsed.json) {
             out.log(JSON.stringify(status, null, 2));
           } else if (Array.isArray(status)) {
@@ -263,7 +276,7 @@ export async function runProvidersCommand(
           out.error(PROVIDERS_USAGE);
           return 1;
         }
-        const listed = await listProviders(cwd, ctx);
+        const listed = await providersCall(() => listProviders(cwd, ctx));
         const provider = listed.providers.find((p) => p.id === providerId);
         if (!provider) {
           out.error("Provider not found");
@@ -275,16 +288,16 @@ export async function runProvidersCommand(
           if (parsed.apiKeyEnv !== undefined) {
             apiKey = readApiKeyFromEnv(out.env, parsed.apiKeyEnv);
           } else {
-            apiKey = await out.readSecret(`API key for ${providerId}`);
+            apiKey = await providersCall(() => out.readSecret(`API key for ${providerId}`));
           }
           secrets = [apiKey];
           if (apiKey.trim().length === 0) {
             out.error("API key is required");
             return 1;
           }
-          const status = await loginWithApiKey(cwd, providerId, apiKey, ctx);
+          const status = await providersCall(() => loginWithApiKey(cwd, providerId, apiKey, ctx));
           out.log(formatStatus(status));
-          const starters = await provisionStartersFromCli(cwd);
+          const starters = await providersCall(() => provisionStartersFromCli(cwd));
           if (starters.installed) {
             out.log(
               `Installed starter pipelines under ${starters.workspacePath}/starters (${starters.files.length} file(s))`,
@@ -297,12 +310,12 @@ export async function runProvidersCommand(
         process.once("SIGINT", onSigInt);
         try {
           const interaction = out.createAuthInteraction(abort.signal);
-          const result = await loginWithOauth(cwd, providerId, interaction, ctx);
+          const result = await providersCall(() => loginWithOauth(cwd, providerId, interaction, ctx));
           if (result.warning) {
             out.error(result.warning);
           }
           out.log(formatStatus(result.provider));
-          const starters = await provisionStartersFromCli(cwd);
+          const starters = await providersCall(() => provisionStartersFromCli(cwd));
           if (starters.installed) {
             out.log(
               `Installed starter pipelines under ${starters.workspacePath}/starters (${starters.files.length} file(s))`,
@@ -320,7 +333,7 @@ export async function runProvidersCommand(
           out.error(PROVIDERS_USAGE);
           return 1;
         }
-        const status = await logoutProvider(cwd, providerId, ctx);
+        const status = await providersCall(() => logoutProvider(cwd, providerId, ctx));
         out.log(formatStatus(status));
         return 0;
       }

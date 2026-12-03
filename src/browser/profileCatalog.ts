@@ -10,10 +10,12 @@ import { createProfileLoginFlow, type CheckOutcome, type LoginFinish, type Login
 import type { ProfileLock, RunLiveness } from "./profileLock.js";
 import type { LoginWhere, ProfileMetaStore } from "./profileMeta.js";
 import { type ProfileHandle, type ProfileStore, validateProfileName } from "./profileStore.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type ProfileCatalogErrorCode = "not_found" | "profile_busy" | "pinned_by_config" | "not_pinned" | "unsupported";
 
 export class ProfileCatalogError extends Error {
+  declare readonly _tag: "ProfileCatalogError";
   constructor(
     message: string,
     readonly code: ProfileCatalogErrorCode,
@@ -23,6 +25,8 @@ export class ProfileCatalogError extends Error {
     this.name = "ProfileCatalogError";
   }
 }
+
+defineErrorTag(ProfileCatalogError, "ProfileCatalogError");
 
 /** Why a profile's stages use the operator's own Chrome. */
 export type ProfilePin = { by: "learned" | "config"; reason: string; at: string | null };

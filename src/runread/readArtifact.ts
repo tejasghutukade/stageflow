@@ -1,8 +1,15 @@
 import { isUtf8 } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { classifyRealPathContainment } from "../runstore/workspaceLayout.js";
+
+function existingError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
 
 export function assertSafeRunId(runId: string): void {
   if (typeof runId !== "string" || runId.trim().length === 0) {
@@ -117,15 +124,21 @@ export function classifyArtifactContent(
   return { kind: "binary" };
 }
 
-async function resolveRunArtifactFile(
-  store: RunStore,
-  runId: string,
-  relativePath: string,
-): Promise<string> {
-  assertSafeRunId(runId);
-  await store.readRunMeta(runId);
-  const workspaceDir = store.getWorkspaceDir(runId);
-  return resolveContainedRelativePath(workspaceDir, relativePath, ARTIFACT_MESSAGES);
+function resolveRunArtifactFile(runId: string, relativePath: string) {
+  return Effect.gen(function* () {
+    yield* Effect.try({
+      try: () => assertSafeRunId(runId),
+      catch: existingError,
+    });
+    const runStore = yield* RunStoreService;
+    yield* runStore.readRunMeta(runId);
+    const workspaceDir = yield* runStore.getWorkspaceDir(runId);
+    return yield* Effect.tryPromise({
+      try: () =>
+        resolveContainedRelativePath(workspaceDir, relativePath, ARTIFACT_MESSAGES),
+      catch: existingError,
+    });
+  });
 }
 
 export async function readRunArtifact(
@@ -133,8 +146,15 @@ export async function readRunArtifact(
   runId: string,
   relativePath: string,
 ): Promise<string> {
-  const fileReal = await resolveRunArtifactFile(store, runId, relativePath);
-  return readFile(fileReal, "utf8");
+  return runEffect(
+    Effect.gen(function* () {
+      const fileReal = yield* resolveRunArtifactFile(runId, relativePath);
+      return yield* Effect.tryPromise({
+        try: () => readFile(fileReal, "utf8"),
+        catch: existingError,
+      });
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
 }
 
 export async function readRunArtifactBytes(
@@ -142,6 +162,13 @@ export async function readRunArtifactBytes(
   runId: string,
   relativePath: string,
 ): Promise<Buffer> {
-  const fileReal = await resolveRunArtifactFile(store, runId, relativePath);
-  return readFile(fileReal);
+  return runEffect(
+    Effect.gen(function* () {
+      const fileReal = yield* resolveRunArtifactFile(runId, relativePath);
+      return yield* Effect.tryPromise({
+        try: () => readFile(fileReal),
+        catch: existingError,
+      });
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
 }

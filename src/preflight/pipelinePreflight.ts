@@ -1,3 +1,5 @@
+import { Effect, Result } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
 import {
   collectEffectiveRequires,
@@ -16,7 +18,7 @@ import {
 } from "../runtime/stageSecrets.js";
 import { isForeverDeniedSecret } from "../runtime/stageEnvironment.js";
 import { missingToolMessage } from "./toolHints.js";
-import { checkStageChannels, type ChannelCheckOptions } from "./channelChecks.js";
+import { checkStageChannels, checkStageChannelsEffect, type ChannelCheckOptions } from "./channelChecks.js";
 import {
   checkToolchainRequirements,
   curatedStageEnv,
@@ -145,66 +147,93 @@ export function checkStageSecretsPresence(
   return items;
 }
 
-export async function checkStageMcpResolution(
+function checkStageMcpResolutionEffect(
   loaded: LoadedPipeline,
   options: {
     projectRoot: string;
     hostEnv?: NodeJS.ProcessEnv;
   },
-): Promise<PreflightItem[]> {
-  const hostEnv = options.hostEnv ?? process.env;
-  const stageEnv: NodeJS.ProcessEnv = { ...curatedStageEnv(hostEnv) };
-  const registry = loadSecretRegistry(hostEnv);
+): Effect.Effect<PreflightItem[], Error> {
+  return Effect.gen(function* () {
+    const hostEnv = options.hostEnv ?? process.env;
+    const stageEnv: NodeJS.ProcessEnv = { ...curatedStageEnv(hostEnv) };
+    const registry = loadSecretRegistry(hostEnv);
 
-  for (const stage of loaded.stages) {
-    for (const decl of stage.secrets ?? []) {
-      try {
-        assertSecretPresent(decl.name, registry, hostEnv);
-        const entry = registry.get(decl.name);
-        if (entry?.kind === "env") {
-          const plain = hostEnv[decl.name];
-          const fileKey = `${decl.name}_FILE`;
-          const filePath = hostEnv[fileKey];
-          if (plain !== undefined && plain.length > 0) {
-            stageEnv[decl.name] = plain;
-          } else if (filePath !== undefined && filePath.length > 0) {
-            try {
-              const { readFileSync } = await import("node:fs");
-              stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(
-                /\r?\n$/,
-                "",
-              );
-            } catch {
-              /* presence already checked */
+    for (const stage of loaded.stages) {
+      for (const decl of stage.secrets ?? []) {
+        try {
+          assertSecretPresent(decl.name, registry, hostEnv);
+          const entry = registry.get(decl.name);
+          if (entry?.kind === "env") {
+            const plain = hostEnv[decl.name];
+            const fileKey = `${decl.name}_FILE`;
+            const filePath = hostEnv[fileKey];
+            if (plain !== undefined && plain.length > 0) {
+              stageEnv[decl.name] = plain;
+            } else if (filePath !== undefined && filePath.length > 0) {
+              yield* Effect.tryPromise({
+                try: async () => {
+                  const { readFileSync } = await import("node:fs");
+                  stageEnv[decl.name] = readFileSync(filePath, "utf8").replace(/\r?\n$/, "");
+                },
+                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              }).pipe(Effect.catch(() => Effect.void));
             }
           }
+        } catch {
+          /* secret presence reported separately */
         }
-      } catch {
-        /* secret presence reported separately */
       }
     }
-  }
 
-  const items: PreflightItem[] = [];
+    const items: PreflightItem[] = [];
 
-  for (const stage of loaded.stages) {
-    const allowlist = stage.mcp ?? [];
-    if (allowlist.length === 0) continue;
-    try {
-      const resolution = await resolveStageMcpServersDetailed({
-        projectRoot: options.projectRoot,
-        allowlist,
-        env: stageEnv,
-        stageId: stage.id,
-        scope: { kind: "stage", secrets: (stage.secrets ?? []).map((d) => d.name) },
-      });
+    for (const stage of loaded.stages) {
+      const allowlist = stage.mcp ?? [];
+      if (allowlist.length === 0) continue;
+      const resolutionResult = yield* Effect.result(
+        Effect.tryPromise({
+          try: () =>
+            resolveStageMcpServersDetailed({
+              projectRoot: options.projectRoot,
+              allowlist,
+              env: stageEnv,
+              stageId: stage.id,
+              scope: { kind: "stage", secrets: (stage.secrets ?? []).map((d) => d.name) },
+            }),
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
+      if (Result.isFailure(resolutionResult)) {
+        const err = resolutionResult.failure;
+        if (err instanceof StageMcpError) {
+          items.push({
+            kind: "mcp",
+            status: err.code as PreflightItem["status"],
+            stageId: stage.id,
+            message: err.message,
+          });
+        } else {
+          items.push({
+            kind: "mcp",
+            status: "invalid_config",
+            stageId: stage.id,
+            message: err.message,
+          });
+        }
+        continue;
+      }
+      const resolution = resolutionResult.success;
       const hostLogin = new Set(partitionHostLogin(resolution).hostLogin.map((server) => server.name));
       for (const server of allowlist) {
         if (!hostLogin.has(server)) {
           items.push({ kind: "mcp", status: "ok", server, stageId: stage.id });
           continue;
         }
-        const stored = await mcpStoredGrantStatus(server);
+        const stored = yield* Effect.tryPromise({
+          try: () => mcpStoredGrantStatus(server),
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        });
         const status = stored === "unavailable"
           ? "connect_failed"
           : stored === "authenticated"
@@ -218,26 +247,79 @@ export async function checkStageMcpResolution(
           ...(status === "ok" ? {} : { message: status }),
         });
       }
-    } catch (err) {
-      if (err instanceof StageMcpError) {
-        items.push({
-          kind: "mcp",
-          status: err.code as PreflightItem["status"],
-          stageId: stage.id,
-          message: err.message,
-        });
-        continue;
-      }
-      items.push({
-        kind: "mcp",
-        status: "invalid_config",
-        stageId: stage.id,
-        message: err instanceof Error ? err.message : String(err),
-      });
     }
-  }
 
-  return items;
+    return items;
+  });
+}
+
+export async function checkStageMcpResolution(
+  loaded: LoadedPipeline,
+  options: {
+    projectRoot: string;
+    hostEnv?: NodeJS.ProcessEnv;
+  },
+): Promise<PreflightItem[]> {
+  return runEffect(checkStageMcpResolutionEffect(loaded, options));
+}
+
+function runPipelinePreflightEffect(
+  loaded: LoadedPipeline,
+  options: {
+    projectRoot: string;
+    hostEnv?: NodeJS.ProcessEnv;
+    toolchain?: CheckToolchainOptions;
+    strict?: boolean;
+    forStart?: boolean;
+    channels?: Pick<ChannelCheckOptions, "providers" | "retryDelaysMs" | "attemptTimeoutMs">;
+  },
+): Effect.Effect<PipelinePreflightResult, Error> {
+  return Effect.gen(function* () {
+    const hostEnv = options.hostEnv ?? process.env;
+    const strict = options.strict === true;
+    const forStart = options.forStart === true;
+
+    const reqOutcome = collectEffectiveRequires({
+      pipelineRequires: loaded.pipeline.requires,
+      stageRequires: loaded.stages.map((s) => s.requires),
+      pipelineId: loaded.pipeline.id,
+    });
+    const requirements = reqOutcome.ok ? reqOutcome.value : [];
+
+    const toolchain = checkToolchainRequirements(requirements, {
+      ...options.toolchain,
+      env: hostEnv,
+      strict: forStart ? false : strict,
+      failOnUnknownVersion: forStart ? false : strict,
+    });
+
+    const secretChecks = checkStageSecretsPresence(loaded, hostEnv);
+    const mcpChecks = yield* checkStageMcpResolutionEffect(loaded, {
+      projectRoot: options.projectRoot,
+      hostEnv,
+    });
+
+    const channelChecks = yield* checkStageChannelsEffect(loaded, {
+      projectRoot: options.projectRoot,
+      hostEnv,
+      ...options.channels,
+    });
+
+    const checks: PreflightItem[] = [
+      ...toolchainItems(toolchain.checks),
+      ...secretChecks,
+      ...mcpChecks,
+      ...channelChecks,
+    ];
+
+    const ok =
+      toolchain.ok &&
+      !secretChecks.some((c) => c.status !== "ok") &&
+      !mcpChecks.some((c) => c.status !== "ok") &&
+      !channelChecks.some((c) => c.status !== "ok");
+
+    return { ok, checks, requirements, toolchain };
+  });
 }
 
 export async function runPipelinePreflight(
@@ -253,50 +335,7 @@ export async function runPipelinePreflight(
     channels?: Pick<ChannelCheckOptions, "providers" | "retryDelaysMs" | "attemptTimeoutMs">;
   },
 ): Promise<PipelinePreflightResult> {
-  const hostEnv = options.hostEnv ?? process.env;
-  const strict = options.strict === true;
-  const forStart = options.forStart === true;
-
-  const reqOutcome = collectEffectiveRequires({
-    pipelineRequires: loaded.pipeline.requires,
-    stageRequires: loaded.stages.map((s) => s.requires),
-    pipelineId: loaded.pipeline.id,
-  });
-  const requirements = reqOutcome.ok ? reqOutcome.value : [];
-
-  const toolchain = checkToolchainRequirements(requirements, {
-    ...options.toolchain,
-    env: hostEnv,
-    strict: forStart ? false : strict,
-    failOnUnknownVersion: forStart ? false : strict,
-  });
-
-  const secretChecks = checkStageSecretsPresence(loaded, hostEnv);
-  const mcpChecks = await checkStageMcpResolution(loaded, {
-    projectRoot: options.projectRoot,
-    hostEnv,
-  });
-
-  const channelChecks = await checkStageChannels(loaded, {
-    projectRoot: options.projectRoot,
-    hostEnv,
-    ...options.channels,
-  });
-
-  const checks: PreflightItem[] = [
-    ...toolchainItems(toolchain.checks),
-    ...secretChecks,
-    ...mcpChecks,
-    ...channelChecks,
-  ];
-
-  const ok =
-    toolchain.ok &&
-    !secretChecks.some((c) => c.status !== "ok") &&
-    !mcpChecks.some((c) => c.status !== "ok") &&
-    !channelChecks.some((c) => c.status !== "ok");
-
-  return { ok, checks, requirements, toolchain };
+  return runEffect(runPipelinePreflightEffect(loaded, options));
 }
 
 export function preflightFailureCode(

@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { ArtifactContentError, readArtifactContent, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
@@ -31,6 +33,20 @@ import { readArtifactSnapshots, type ArtifactRefreshDeps } from "../artifacts/re
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function artifactCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ArtifactQueryError || cause instanceof ArtifactContentError || cause instanceof ArtifactPublishError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 const MAX_PUBLISH_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_LIVE_POST_BODY_BYTES = 64 * 1024;
@@ -481,14 +497,16 @@ export async function handleArtifactRoutes(
     return true;
   }
   try {
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     if (list && method === "POST") {
       const request = publishRequestFromBody(await readLimitedJson(req), roots);
-      const published = await publishArtifact(db, {
-        ...request,
-        catalog: services.catalog,
-        programs: services.programs,
-      });
+      const published = await artifactCall(() =>
+        publishArtifact(db, {
+          ...request,
+          catalog: services.catalog,
+          programs: services.programs,
+        }),
+      );
       json(res, 200, published);
       return true;
     }
@@ -544,7 +562,9 @@ export async function handleArtifactRoutes(
       return true;
     }
     if (record && method === "DELETE") {
-      const deleted = await deletePublishedArtifact(db, ownerKey, id, projectRoot, roots, services.refresh);
+      const deleted = await artifactCall(() =>
+        deletePublishedArtifact(db, ownerKey, id, projectRoot, roots, services.refresh),
+      );
       json(res, 200, deleted);
       return true;
     }
@@ -573,20 +593,22 @@ export async function handleArtifactRoutes(
         const clientGone = () =>
           controller.signal.aborted || res.writableFinished === true || res.destroyed === true;
         try {
-          const result = await services.queries.queryBinding(
-            db,
-            {
-              projectRoot: root?.path ?? artifact.project.id,
-              projectId: artifact.project.id,
-              ...(refreshInvokeForTests ? { invoke: refreshInvokeForTests } : {}),
-            },
-            storageKey,
-            {
-              bindingId: request.bindingId,
-              ...(request.args !== undefined ? { args: request.args } : {}),
-              ...(request.ifStale !== undefined ? { ifStale: request.ifStale } : {}),
-              signal: controller.signal,
-            },
+          const result = await artifactCall(() =>
+            services.queries.queryBinding(
+              db,
+              {
+                projectRoot: root?.path ?? artifact.project.id,
+                projectId: artifact.project.id,
+                ...(refreshInvokeForTests ? { invoke: refreshInvokeForTests } : {}),
+              },
+              storageKey,
+              {
+                bindingId: request.bindingId,
+                ...(request.args !== undefined ? { args: request.args } : {}),
+                ...(request.ifStale !== undefined ? { ifStale: request.ifStale } : {}),
+                signal: controller.signal,
+              },
+            ),
           );
           if (clientGone()) return true;
           json(res, bindingQueryHttpStatus(result), result);
@@ -608,19 +630,21 @@ export async function handleArtifactRoutes(
       const clientGone = () =>
         controller.signal.aborted || res.writableFinished === true || res.destroyed === true;
       try {
-        const result = await services.refresh.refreshArtifact(
-          db,
-          {
-            projectRoot: root?.path ?? artifact.project.id,
-            projectId: artifact.project.id,
-            ...(refreshInvokeForTests ? { invoke: refreshInvokeForTests } : {}),
-          },
-          storageKey,
-          {
-            ...(request.bindingIds !== undefined ? { bindingIds: request.bindingIds } : {}),
-            ...(request.ifStale !== undefined ? { ifStale: request.ifStale } : {}),
-            signal: controller.signal,
-          },
+        const result = await artifactCall(() =>
+          services.refresh.refreshArtifact(
+            db,
+            {
+              projectRoot: root?.path ?? artifact.project.id,
+              projectId: artifact.project.id,
+              ...(refreshInvokeForTests ? { invoke: refreshInvokeForTests } : {}),
+            },
+            storageKey,
+            {
+              ...(request.bindingIds !== undefined ? { bindingIds: request.bindingIds } : {}),
+              ...(request.ifStale !== undefined ? { ifStale: request.ifStale } : {}),
+              signal: controller.signal,
+            },
+          ),
         );
         if (clientGone()) return true;
         json(res, refreshHttpStatus(result), result);
@@ -633,7 +657,9 @@ export async function handleArtifactRoutes(
       return true;
     }
     if (content) {
-      const body = await readArtifactContent(db, store, ownerKey, id, projectRoot, roots, version);
+      const body = await artifactCall(() =>
+        readArtifactContent(db, store, ownerKey, id, projectRoot, roots, version),
+      );
       sendContent(res, body.bytes, body.contentType, body.contentHash, body.kind);
       return true;
     }

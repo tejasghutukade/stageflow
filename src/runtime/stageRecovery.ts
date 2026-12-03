@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { RunStore, StageLogEvent } from "../runstore/port.js";
 import { deriveStatusFromStages } from "../runstore/port.js";
 import { refreshRunDiskUsage } from "../runstore/diskUsage.js";
@@ -64,7 +67,12 @@ export async function syncRunStatusFromStages(
   const derived = deriveStatusFromStages(run.stages, meta.pipeline_dag, meta.status);
   if (meta.status === "succeeded" && derived !== "running") return;
   if ((meta.status ?? "created") !== derived) {
-    await store.updateRunStatus(runId, derived);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateRunStatus(runId, derived);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
     if (
       derived === "succeeded" ||
       derived === "failed" ||

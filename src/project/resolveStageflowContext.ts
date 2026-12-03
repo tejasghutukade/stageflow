@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { projectAwait } from "./projectEffect.js";
 import type { LoadedManifest } from "../types/stageflowManifest.js";
 import type { LoadIssue } from "../config/loadOutcome.js";
 import {
@@ -36,47 +37,49 @@ export function projectContextFromStageflow(ctx: StageflowContext): ProjectConte
  * that need it for execution (checkout/worktrees), not as a precondition
  * for finding or reading the catalog.
  */
-export async function resolveStageflowContext(
+export function resolveStageflowContext(
   invocationCwd: string,
 ): Promise<StageflowContext> {
-  const resolvedInvocation = path.resolve(invocationCwd);
-  const globalHome = globalStageflowHome();
+  return projectAwait(async () => {
+    const resolvedInvocation = path.resolve(invocationCwd);
+    const globalHome = globalStageflowHome();
 
-  const manifestRoot = findManifestRoot(resolvedInvocation);
-  if (manifestRoot !== null) {
-    const isGitProject = findProjectRoot(manifestRoot) !== null;
-    const manifestPath = manifestPathForProject(manifestRoot);
-    try {
-      await access(manifestPath);
-    } catch {
-      return resolveWithoutManifest(resolvedInvocation, globalHome);
-    }
+    const manifestRoot = findManifestRoot(resolvedInvocation);
+    if (manifestRoot !== null) {
+      const isGitProject = findProjectRoot(manifestRoot) !== null;
+      const manifestPath = manifestPathForProject(manifestRoot);
+      try {
+        await access(manifestPath);
+      } catch {
+        return resolveWithoutManifest(resolvedInvocation, globalHome);
+      }
 
-    const outcome = await loadStageflowManifestOutcome(manifestRoot);
-    if (!outcome.ok) {
+      const outcome = await loadStageflowManifestOutcome(manifestRoot);
+      if (!outcome.ok) {
+        return {
+          invocationCwd: resolvedInvocation,
+          projectRoot: manifestRoot,
+          globalHome,
+          isGitProject,
+          manifest: null,
+          manifestStatus: "invalid",
+          manifestIssues: outcome.issues,
+        };
+      }
+
       return {
         invocationCwd: resolvedInvocation,
         projectRoot: manifestRoot,
         globalHome,
         isGitProject,
-        manifest: null,
-        manifestStatus: "invalid",
-        manifestIssues: outcome.issues,
+        manifest: outcome.value,
+        manifestStatus: "ok",
+        manifestIssues: [],
       };
     }
 
-    return {
-      invocationCwd: resolvedInvocation,
-      projectRoot: manifestRoot,
-      globalHome,
-      isGitProject,
-      manifest: outcome.value,
-      manifestStatus: "ok",
-      manifestIssues: [],
-    };
-  }
-
-  return resolveWithoutManifest(resolvedInvocation, globalHome);
+    return resolveWithoutManifest(resolvedInvocation, globalHome);
+  });
 }
 
 function resolveWithoutManifest(

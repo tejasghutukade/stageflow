@@ -1,6 +1,7 @@
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export const HOST_LOCK_FILENAME = "host.lock";
 
@@ -10,6 +11,7 @@ const BOOTING_GRACE_MS = 120_000;
 type LockBody = { pid: number; hostname: string; startedAt: string; url?: string };
 
 export class HostLockError extends Error {
+  declare readonly _tag: "HostLockError";
   readonly code = "host_locked";
   constructor(
     readonly lockPath: string,
@@ -21,6 +23,8 @@ export class HostLockError extends Error {
     this.name = "HostLockError";
   }
 }
+
+defineErrorTag(HostLockError, "HostLockError");
 
 export type HostLock = {
   readonly path: string;

@@ -10,6 +10,8 @@ import {
   type FetchLike,
 } from "@modelcontextprotocol/client";
 import { formatToolName } from "pi-mcp-adapter/types";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   type FrozenHostLoginServer,
 } from "../config/hostLoginMcp.js";
@@ -124,6 +126,17 @@ function isTimeout(error: unknown): boolean {
   return codes.some((code) => code === "TimeoutError" || code === "ETIMEDOUT" || code.startsWith("UND_ERR_"));
 }
 
+function stageMcpIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+function stageMcpAttempt<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(stageMcpIo(run));
+}
+
 function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
   return async (input, init) => {
     const posted = refreshTokenFromBody(init?.body);
@@ -138,7 +151,7 @@ function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
       } catch (err) {
         if (init?.signal?.aborted) throw err;
         if (timeout.aborted || isTimeout(err)) {
-          const current = await readMcpGrantTokens(server.name, server.url);
+          const current = await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url));
           if (current?.refreshToken !== undefined && current.refreshToken !== posted) return tokenResponse(current);
           throw needsAuthSentinel();
         }
@@ -146,11 +159,11 @@ function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
       }
     };
     try {
-      return await send();
+      return await stageMcpAttempt(() => send());
     } catch (err) {
       if (!isConnRefused(err)) throw err;
       try {
-        return await send();
+        return await stageMcpAttempt(() => send());
       } catch (again) {
         if (isConnRefused(again)) throw connectFailedSentinel();
         throw again;
@@ -160,15 +173,16 @@ function createGrantFetch(server: FrozenHostLoginServer): FetchLike {
 }
 
 async function refreshHostGrant(server: FrozenHostLoginServer, fetchFn: FetchLike): Promise<void> {
-  const rejected = (await readMcpGrantTokens(server.name, server.url))?.accessToken;
-  await withMcpGrantLock(server.name, async () => {
+  const rejected = (await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url)))?.accessToken;
+  await stageMcpAttempt(() =>
+    withMcpGrantLock(server.name, async () => {
     const epoch = readMcpGrantEpoch(server.name);
-    const current = await readMcpGrantTokens(server.name, server.url);
+    const current = await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url));
     if (current?.refreshToken === undefined) throw new StageMcpGrantError("needs_auth");
     if (rejected !== undefined && current.accessToken !== rejected) return;
-    const allowed = await mcpGrantRefreshAllowed(server.name, server.url);
+    const allowed = await stageMcpAttempt(() => mcpGrantRefreshAllowed(server.name, server.url));
     if (allowed !== "ok") throw new StageMcpGrantError(allowed);
-    const bundle = await loadMcpOAuthAdapter();
+    const bundle = await stageMcpAttempt(() => loadMcpOAuthAdapter());
     const provider = new bundle.McpOAuthProvider(
       server.name,
       server.url,
@@ -177,7 +191,7 @@ async function refreshHostGrant(server: FrozenHostLoginServer, fetchFn: FetchLik
       { credentialStore: "encrypted-file" },
     );
     try {
-      const result = await auth(provider, { serverUrl: server.url, fetchFn });
+      const result = await stageMcpAttempt(() => auth(provider, { serverUrl: server.url, fetchFn }));
       if (result !== "AUTHORIZED") throw new StageMcpGrantError("needs_auth");
     } catch (err) {
       if (err instanceof StageMcpGrantError) throw err;
@@ -193,10 +207,11 @@ async function refreshHostGrant(server: FrozenHostLoginServer, fetchFn: FetchLik
       provider.deactivate();
       discardMcpGrantIfRevoked(server.name, epoch);
     }
-    if ((await readMcpGrantTokens(server.name, server.url))?.refreshToken === undefined) {
+    if ((await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url)))?.refreshToken === undefined) {
       throw new StageMcpGrantError("needs_auth");
     }
-  });
+  }),
+  );
 }
 
 function findGrantError(error: unknown): StageMcpGrantError | undefined {
@@ -275,7 +290,7 @@ export function refusalForStoredGrant(
 }
 
 async function requireStoredGrant(name: string): Promise<{ ok: false; code: string; message: string } | undefined> {
-  return refusalForStoredGrant(await mcpStoredGrantStatus(name));
+  return refusalForStoredGrant(await stageMcpAttempt(() => mcpStoredGrantStatus(name)));
 }
 
 async function withHostClient<T>(
@@ -287,7 +302,8 @@ async function withHostClient<T>(
   const client = new Client({ name: "stageflow", version: "0.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), {
     authProvider: {
-      token: async () => (await readMcpGrantTokens(server.name, server.url))?.accessToken,
+      token: async () =>
+        (await stageMcpAttempt(() => readMcpGrantTokens(server.name, server.url)))?.accessToken,
       onUnauthorized: async () => {
         await refreshHostGrant(server, fetchFn);
       },
@@ -296,10 +312,10 @@ async function withHostClient<T>(
     onInsufficientScope: "throw",
   });
   try {
-    await client.connect(transport, { signal });
-    return await run(client);
+    await stageMcpAttempt(() => client.connect(transport, { signal }));
+    return await stageMcpAttempt(() => run(client));
   } finally {
-    await client.close().catch(() => undefined);
+    await stageMcpAttempt(() => client.close().catch(() => undefined));
   }
 }
 
@@ -308,10 +324,11 @@ async function hostLoginList(
   signal: AbortSignal,
 ): Promise<{ ok: true; tools: StageMcpUpstreamTool[] } | { ok: false; code: string; message: string }> {
   if (signal.aborted) return cancelled();
-  const blocked = await requireStoredGrant(server.name);
+  const blocked = await stageMcpAttempt(() => requireStoredGrant(server.name));
   if (blocked) return blocked;
   try {
-    return await withHostClient(server, signal, async (client) => {
+    return await stageMcpAttempt(() =>
+      withHostClient(server, signal, async (client) => {
       const listed = await client.listTools(undefined, { signal });
       return {
         ok: true as const,
@@ -321,7 +338,8 @@ async function hostLoginList(
           ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema as Record<string, unknown> } : {}),
         })),
       };
-    });
+    }),
+    );
   } catch (err) {
     if (signal.aborted) return cancelled();
     return failureFrom(err);
@@ -335,10 +353,11 @@ async function hostLoginCall(
   signal: AbortSignal,
 ): Promise<StageMcpCallView> {
   if (signal.aborted) return cancelled();
-  const blocked = await requireStoredGrant(server.name);
+  const blocked = await stageMcpAttempt(() => requireStoredGrant(server.name));
   if (blocked) return blocked;
   try {
-    return await withHostClient(server, signal, async (client) => {
+    return await stageMcpAttempt(() =>
+      withHostClient(server, signal, async (client) => {
       const result = await client.callTool(
         { name: tool, arguments: args !== null && typeof args === "object" ? args as Record<string, unknown> : {} },
         { signal },
@@ -352,7 +371,8 @@ async function hostLoginCall(
           .join("\n")
         : "";
       return { ok: true as const, text };
-    });
+    }),
+    );
   } catch (err) {
     if (signal.aborted) return cancelled();
     return failureFrom(err);
@@ -435,7 +455,7 @@ function missingNamedTool(
 
 async function grantSecrets(server: FrozenHostLoginServer): Promise<string[]> {
   try {
-    return await mcpGrantSecretValues(server.name, server.url);
+    return await stageMcpAttempt(() => mcpGrantSecretValues(server.name, server.url));
   } catch {
     const key = (process.env[OAUTH_FILE_KEY_ENV] ?? "").trim();
     return key.length >= 8 ? [key] : [];
@@ -487,15 +507,26 @@ export async function classifyParentHostLogin(input: {
   const names = input.stage?.mcp ?? [];
   if (names.length === 0) return [];
   const repository = input.bindingKind === "repository";
-  const resolution = await resolveStageMcpServersDetailed({
-    projectRoot: input.factoryCwd ?? input.rootDir,
-    allowlist: [...names],
-    env: input.env ?? {},
-    bindingKind: repository ? "repository" : input.bindingKind === "checkout" ? "checkout" : "none",
-    ...(repository
-      ? {}
-      : { scope: { kind: "stage" as const, secrets: (input.stage?.secrets ?? []).map((secret) => secret.name) } }),
-  });
+  const resolution = await runEffect(
+    Effect.tryPromise({
+      try: () =>
+        resolveStageMcpServersDetailed({
+          projectRoot: input.factoryCwd ?? input.rootDir,
+          allowlist: [...names],
+          env: input.env ?? {},
+          bindingKind: repository ? "repository" : input.bindingKind === "checkout" ? "checkout" : "none",
+          ...(repository
+            ? {}
+            : {
+                scope: {
+                  kind: "stage" as const,
+                  secrets: (input.stage?.secrets ?? []).map((secret) => secret.name),
+                },
+              }),
+        }),
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
   return partitionHostLogin(resolution, {
     bindingKind: repository ? "repository" : input.bindingKind === "checkout" ? "checkout" : "none",
   }).hostLogin;
@@ -518,7 +549,7 @@ export async function serveStageMcpList(input: {
     }
     let listed: Awaited<ReturnType<StageMcpUpstream["list"]>>;
     try {
-      listed = await upstream.list(server, input.signal);
+      listed = await stageMcpAttempt(() => upstream.list(server, input.signal));
     } catch {
       if (input.signal.aborted) return cancelled();
       return failed("connect_failed", "connect_failed");
@@ -560,7 +591,9 @@ export async function serveStageMcpCall(input: {
   if (input.signal.aborted) return cancelled();
   const secrets = [...await grantSecrets(server)];
   try {
-    const result = await upstream.call(server, input.tool, input.arguments, input.signal);
+    const result = await stageMcpAttempt(() =>
+      upstream.call(server, input.tool, input.arguments, input.signal),
+    );
     if (result.ok) {
       secrets.push(...await grantSecrets(server));
       return { ok: true, text: stripText(result.text, secrets) };

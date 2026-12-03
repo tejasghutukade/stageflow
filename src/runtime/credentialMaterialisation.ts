@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { ensureGlobalHome, globalStageflowHome } from "../project/globalHome.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type MaterialiseCopyResult = {
   destPath: string;
@@ -18,6 +19,7 @@ export type MaterialiseCopyResult = {
 };
 
 export class CredentialMaterialisationError extends Error {
+  declare readonly _tag: "CredentialMaterialisationError";
   readonly code:
     | "symlink_rejected"
     | "escape_rejected"
@@ -33,6 +35,8 @@ export class CredentialMaterialisationError extends Error {
     this.code = code;
   }
 }
+
+defineErrorTag(CredentialMaterialisationError, "CredentialMaterialisationError");
 
 export function attemptCredentialsDir(
   attemptDir: string,

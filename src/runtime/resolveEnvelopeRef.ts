@@ -2,6 +2,7 @@ import { mapStoreLookupError, type StoreLookupKind } from "../server/operatorRes
 import type { RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { TaskFile } from "../types/task.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type EnvelopeRefInput = {
   runId: string;
@@ -13,6 +14,7 @@ type EnvelopeRefStore = Pick<RunStore, "readRunMeta" | "readRun" | "readEnvelope
 
 /** Carries enough to map onto either MCP's textResult shape or an A2aApplicationError. */
 export class EnvelopeRefError extends Error {
+  declare readonly _tag: "EnvelopeRefError";
   constructor(
     message: string,
     public readonly status: number,
@@ -21,6 +23,8 @@ export class EnvelopeRefError extends Error {
     super(message);
   }
 }
+
+defineErrorTag(EnvelopeRefError, "EnvelopeRefError");
 
 async function resolveOne(
   store: EnvelopeRefStore,

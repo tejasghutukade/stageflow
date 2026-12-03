@@ -98,6 +98,8 @@ Related docs: [evals.md](docs/evals.md), [envelopes.md](docs/envelopes.md), [hit
 3. No comments unless logic is non-obvious
 4. Do not commit secrets or `.env` files
 
+Effect adoption follows **[docs/effect-migration.md](docs/effect-migration.md)** and the inventory in **[docs/effect-migration-remaining.md](docs/effect-migration-remaining.md)**. Waves 0–23 are implemented. A new I/O module needs a wave 24 document before it is migrated. Public CLI, HTTP, MCP, YAML, and `src/index.ts` signatures stay at the Promise boundary.
+
 ### Architecture boundaries
 
 Feature code reaches the database, child processes and the filesystem only through interfaces. `tests/architecture.boundaries.test.ts` enforces this with an allowlist (`tests/architecture/boundaries.allowlist.json`) of the files that still import `better-sqlite3`, `child_process` or `fs` directly.

@@ -1,7 +1,23 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { A2aManagementError, type A2aManagement } from "../a2a/management.js";
+import { runEffect } from "../effect/runEffect.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function a2aCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof A2aManagementError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 const MAX_BODY_BYTES = 65536;
 
@@ -48,19 +64,19 @@ export async function handleA2aRoutes(
     if (pathname === "/api/a2a/enable" && method === "POST") {
       const publicUrl = field(await readBody(req), "public_url");
       if (publicUrl !== undefined && typeof publicUrl !== "string") throw new A2aManagementError("a2a_invalid_request", "public_url must be a string", 400);
-      json(res, 200, await management.enable({ public_url: publicUrl }));
+      json(res, 200, await a2aCall(() => management.enable({ public_url: publicUrl })));
       return true;
     }
-    if (pathname === "/api/a2a/disable" && method === "POST") { json(res, 200, await management.disable()); return true; }
+    if (pathname === "/api/a2a/disable" && method === "POST") { json(res, 200, await a2aCall(() => management.disable())); return true; }
     if (pathname === "/api/a2a/pipeline-stages" && method === "GET") {
       const query = new URL(req.url ?? "", "http://localhost").searchParams;
       const projectRoot = query.get("project_root");
       const pipeline = query.get("pipeline");
       if (!projectRoot || !pipeline) throw new A2aManagementError("a2a_invalid_request", "project_root and pipeline are required", 400);
-      json(res, 200, { stages: await management.pipelineStages(projectRoot, pipeline) });
+      json(res, 200, { stages: await a2aCall(() => management.pipelineStages(projectRoot, pipeline)) });
       return true;
     }
-    if (pathname === "/api/a2a/reload" && method === "POST") { json(res, 200, await management.reload()); return true; }
+    if (pathname === "/api/a2a/reload" && method === "POST") { json(res, 200, await a2aCall(() => management.reload())); return true; }
     if (pathname === "/api/a2a/callers" && method === "GET") { json(res, 200, { callers: management.listCallers() }); return true; }
     if (pathname === "/api/a2a/callers" && method === "POST") {
       const body = await readBody(req);
@@ -68,22 +84,34 @@ export async function handleA2aRoutes(
       if (typeof callerId !== "string") throw new A2aManagementError("a2a_invalid_request", "id is required", 400);
       const allow = field(body, "allow_run_stage");
       if (allow !== undefined && typeof allow !== "boolean") throw new A2aManagementError("a2a_invalid_request", "allow_run_stage must be a boolean", 400);
-      json(res, 201, await management.createCaller(callerId, allow === true));
+      json(res, 201, await a2aCall(() => management.createCaller(callerId, allow === true)));
       return true;
     }
     if (caller && method === "PATCH") {
       const allow = field(await readBody(req), "allow_run_stage");
       if (typeof allow !== "boolean") throw new A2aManagementError("a2a_invalid_request", "allow_run_stage must be a boolean", 400);
-      json(res, 200, await management.updateCaller(id, allow));
+      json(res, 200, await a2aCall(() => management.updateCaller(id, allow)));
       return true;
     }
-    if (caller && method === "DELETE") { json(res, 200, await management.revokeCaller(id)); return true; }
-    if (pathname === "/api/a2a/publications" && method === "GET") { json(res, 200, { publications: await management.listPublications() }); return true; }
-    if (pathname === "/api/a2a/publications" && method === "POST") { json(res, 201, await management.createPublication(await readBody(req))); return true; }
-    if (pathname === "/api/a2a/publications/preview" && method === "POST") { json(res, 200, await management.previewPublication(await readBody(req))); return true; }
-    if (publication && method === "GET") { json(res, 200, await management.getPublication(id)); return true; }
-    if (publication && method === "PATCH") { json(res, 200, await management.updatePublication(id, await readBody(req))); return true; }
-    if (publication && method === "DELETE") { json(res, 200, await management.removePublication(id)); return true; }
+    if (caller && method === "DELETE") { json(res, 200, await a2aCall(() => management.revokeCaller(id))); return true; }
+    if (pathname === "/api/a2a/publications" && method === "GET") { json(res, 200, { publications: await a2aCall(() => management.listPublications()) }); return true; }
+    if (pathname === "/api/a2a/publications" && method === "POST") {
+      const body = await readBody(req);
+      json(res, 201, await a2aCall(() => management.createPublication(body)));
+      return true;
+    }
+    if (pathname === "/api/a2a/publications/preview" && method === "POST") {
+      const body = await readBody(req);
+      json(res, 200, await a2aCall(() => management.previewPublication(body)));
+      return true;
+    }
+    if (publication && method === "GET") { json(res, 200, await a2aCall(() => management.getPublication(id))); return true; }
+    if (publication && method === "PATCH") {
+      const body = await readBody(req);
+      json(res, 200, await a2aCall(() => management.updatePublication(id, body)));
+      return true;
+    }
+    if (publication && method === "DELETE") { json(res, 200, await a2aCall(() => management.removePublication(id))); return true; }
   } catch (error) {
     if (error instanceof A2aManagementError) {
       json(res, error.status, { error: error.message, code: error.code });

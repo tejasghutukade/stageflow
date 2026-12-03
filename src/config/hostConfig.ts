@@ -4,8 +4,10 @@ import { parse as parseYaml } from "yaml";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { validateProfileName, validateProfileScope } from "../browser/profileStore.js";
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export class HostConfigError extends Error {
+  declare readonly _tag: "HostConfigError";
   readonly code: "config_unknown_key" | "config_invalid";
   readonly key?: string;
 
@@ -20,6 +22,8 @@ export class HostConfigError extends Error {
     this.key = key;
   }
 }
+
+defineErrorTag(HostConfigError, "HostConfigError");
 
 /** Env keys that are known STAGEFLOW_* (or dynamic families) so unknown-key check accepts them. */
 export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([

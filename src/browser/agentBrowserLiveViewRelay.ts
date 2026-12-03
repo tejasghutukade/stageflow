@@ -17,6 +17,7 @@ import type {
   LiveViewSessionRequest,
   LiveViewSubscriber,
 } from "./liveViewRelay.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export const DEFAULT_MAX_INPUT_BATCH = 64;
 export const DEFAULT_MAX_INPUT_EVENTS_PER_SECOND = 500;
@@ -45,11 +46,14 @@ type Replayed = (typeof REPLAYED)[number];
 export type LiveViewRelayErrorCode = "stream_port_unavailable" | "stream_connect_failed";
 
 export class LiveViewRelayError extends Error {
+  declare readonly _tag: "LiveViewRelayError";
   constructor(readonly code: LiveViewRelayErrorCode, message: string) {
     super(message);
     this.name = "LiveViewRelayError";
   }
 }
+
+defineErrorTag(LiveViewRelayError, "LiveViewRelayError");
 
 export type WebSocketLike = {
   readonly readyState: number;

@@ -39,6 +39,7 @@ import {
   probeGlobalServiceDetailed,
   type ServiceProbeResult,
 } from "../server/ensureGlobalService.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type RestoreErrorCode =
   | "restore_host_live"
@@ -53,6 +54,7 @@ export type RestoreErrorCode =
   | "restore_insufficient_space";
 
 export class RestoreError extends Error {
+  declare readonly _tag: "RestoreError";
   readonly code: RestoreErrorCode;
   readonly detail?: Record<string, unknown>;
 
@@ -67,6 +69,8 @@ export class RestoreError extends Error {
     if (detail !== undefined) this.detail = detail;
   }
 }
+
+defineErrorTag(RestoreError, "RestoreError");
 
 export type RestoreManifest = {
   created_at?: string;

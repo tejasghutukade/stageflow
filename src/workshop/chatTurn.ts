@@ -15,6 +15,7 @@ import {
   type WorkshopToolActivityUpdate,
 } from "../operatorAgent/index.js";
 import { resolveWorkshopModel } from "./modelSettings.js";
+import { workshopAwait } from "./workshopEffect.js";
 import { getWorkshopBuild, updateWorkshopBuild } from "./buildStore.js";
 import {
   buildWorkshopChatPrompt,
@@ -198,7 +199,7 @@ export class WorkshopChatSessionRegistry {
         () => undefined,
       ),
     );
-    return run;
+    return workshopAwait(() => run);
   }
 
   bindTurn(
@@ -260,7 +261,11 @@ export class WorkshopChatSessionRegistry {
    * Interrupt the open host session's in-flight prompt.
    * Returns false when this session has no turn running.
    */
-  async abortTurn(sessionId: string): Promise<boolean> {
+  abortTurn(sessionId: string): Promise<boolean> {
+    return workshopAwait(() => this.abortTurnWork(sessionId));
+  }
+
+  private async abortTurnWork(sessionId: string): Promise<boolean> {
     if (!this.turnsInFlight.has(sessionId)) return false;
     const session = this.sessions.get(sessionId)?.agentSession;
     if (!session) return false;
@@ -409,7 +414,13 @@ export function toWorkshopChatWireEvent(
  * still binds the client draft, and draft tools fail until a build is pinned.
  * A second turn for the same session waits until this one finishes.
  */
-export async function runWorkshopChatTurn(
+export function runWorkshopChatTurn(
+  input: WorkshopChatTurnInput,
+): Promise<WorkshopChatTurnResult> {
+  return workshopAwait(() => runWorkshopChatTurnWork(input));
+}
+
+async function runWorkshopChatTurnWork(
   input: WorkshopChatTurnInput,
 ): Promise<WorkshopChatTurnResult> {
   const sessionId =
@@ -551,7 +562,19 @@ export async function runWorkshopChatTurn(
 }
 
 /** Stop the in-flight Author prompt and return the draft it left behind. */
-export async function stopWorkshopChatTurn(
+export function stopWorkshopChatTurn(
+  registry: WorkshopChatSessionRegistry,
+  sessionId: string,
+): Promise<{
+  stopped: boolean;
+  draft: DraftPackage | null;
+  pending: WorkshopChatProposalPayload | null;
+  buildId: string | null;
+}> {
+  return workshopAwait(() => stopWorkshopChatTurnWork(registry, sessionId));
+}
+
+async function stopWorkshopChatTurnWork(
   registry: WorkshopChatSessionRegistry,
   sessionId: string,
 ): Promise<{
@@ -698,7 +721,13 @@ function snapshotLiveSession(
  * Rebinds the client draft first (R9), then undoes when fingerprint matches.
  * Fail-closed during an in-flight chat turn: no rebind, conflict.
  */
-export async function undoWorkshopSessionMutation(
+export function undoWorkshopSessionMutation(
+  input: WorkshopSessionUndoInput,
+): Promise<WorkshopSessionUndoResult> {
+  return workshopAwait(() => undoWorkshopSessionMutationWork(input));
+}
+
+async function undoWorkshopSessionMutationWork(
   input: WorkshopSessionUndoInput,
 ): Promise<WorkshopSessionUndoResult> {
   const sessionId =
@@ -749,7 +778,13 @@ export async function undoWorkshopSessionMutation(
 }
 
 /** Accept acknowledges a mutation card; draft is already applied. */
-export async function acceptWorkshopSessionMutation(
+export function acceptWorkshopSessionMutation(
+  input: WorkshopSessionAcceptInput,
+): Promise<WorkshopSessionAcceptResult> {
+  return workshopAwait(() => acceptWorkshopSessionMutationWork(input));
+}
+
+async function acceptWorkshopSessionMutationWork(
   input: WorkshopSessionAcceptInput,
 ): Promise<WorkshopSessionAcceptResult> {
   const sessionId =

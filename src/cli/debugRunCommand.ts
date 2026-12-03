@@ -6,6 +6,19 @@ import { buildDebugBundle } from "../runstore/debugBundle.js";
 import type { RunStatus } from "../runstore/port.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function debugRunCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const DEBUG_RUN_USAGE = `Usage:
   sf debug-run <runId> [--out <file>]`;
@@ -107,11 +120,12 @@ export async function runDebugRunCommand(
     out.error(DEBUG_RUN_USAGE);
     return 1;
   }
+  const runId = parsed.runId;
 
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await debugRunCall(() => createRunStoreAfterHostEnsure(
     { rootDir: globalStageflowHome() },
     () => ensureGlobalService(),
-  );
+  ));
   if (!opened.ok) {
     out.error(opened.message);
     return 1;
@@ -119,9 +133,9 @@ export async function runDebugRunCommand(
   const store = opened.store;
 
   try {
-    const detail = await store.readRun(parsed.runId);
-    assertRunDebugable(detail.status, parsed.runId);
-    const bundle = await buildDebugBundle(store, parsed.runId);
+    const detail = await debugRunCall(() => store.readRun(runId));
+    assertRunDebugable(detail.status, runId);
+    const bundle = await debugRunCall(() => buildDebugBundle(store, runId));
     const json = JSON.stringify(bundle, null, 2);
 
     if (parsed.outPath !== undefined) {

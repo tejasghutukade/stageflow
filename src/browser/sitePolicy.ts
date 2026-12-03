@@ -1,6 +1,8 @@
 import type { StageBrowserConfig } from "../types/stage.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export class BlockedSiteError extends Error {
+  declare readonly _tag: "BlockedSiteError";
   readonly code = "browser_site_blocked";
 
   constructor(message: string) {
@@ -8,6 +10,8 @@ export class BlockedSiteError extends Error {
     this.name = "BlockedSiteError";
   }
 }
+
+defineErrorTag(BlockedSiteError, "BlockedSiteError");
 
 export function normalizeDomain(raw: string): string {
   return raw

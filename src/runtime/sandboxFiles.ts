@@ -1,4 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -76,7 +78,14 @@ async function requireExec(result: SandboxExecResult, fallback: string): Promise
   throw new Error(detail || fallback);
 }
 
-export async function readSandboxFile(
+function sandboxIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+async function readSandboxFileWork(
   target: SandboxFileTarget,
   inputPath: string,
 ): Promise<string> {
@@ -92,7 +101,14 @@ export async function readSandboxFile(
   return Buffer.from(result.stdout, "base64").toString("utf8");
 }
 
-export async function writeSandboxFile(
+export async function readSandboxFile(
+  target: SandboxFileTarget,
+  inputPath: string,
+): Promise<string> {
+  return runEffect(sandboxIo(() => readSandboxFileWork(target, inputPath)));
+}
+
+async function writeSandboxFileWork(
   target: SandboxFileTarget,
   inputPath: string,
   content: string,
@@ -121,7 +137,15 @@ export async function writeSandboxFile(
   }
 }
 
-export async function editSandboxFile(
+export async function writeSandboxFile(
+  target: SandboxFileTarget,
+  inputPath: string,
+  content: string,
+): Promise<void> {
+  return runEffect(sandboxIo(() => writeSandboxFileWork(target, inputPath, content)));
+}
+
+async function editSandboxFileWork(
   target: SandboxFileTarget,
   inputPath: string,
   edits: readonly { oldText: string; newText: string }[],
@@ -156,7 +180,15 @@ export async function editSandboxFile(
   for (const range of ranges) {
     next = next.slice(0, range.start) + range.newText + next.slice(range.end);
   }
-  await writeSandboxFile(target, inputPath, next);
+  await writeSandboxFileWork(target, inputPath, next);
+}
+
+export async function editSandboxFile(
+  target: SandboxFileTarget,
+  inputPath: string,
+  edits: readonly { oldText: string; newText: string }[],
+): Promise<void> {
+  return runEffect(sandboxIo(() => editSandboxFileWork(target, inputPath, edits)));
 }
 
 export function sliceSandboxLines(text: string, offset?: number, limit?: number): string {
@@ -177,7 +209,7 @@ export function formatSandboxBashResult(result: SandboxExecResult): string {
   return parts.join("\n");
 }
 
-export async function runSandboxBash(
+async function runSandboxBashWork(
   target: SandboxFileTarget,
   command: string,
   timeoutMs?: number,
@@ -190,6 +222,14 @@ export async function runSandboxBash(
     ...(target.shellEnv !== undefined ? { env: target.shellEnv } : {}),
   });
   return formatSandboxBashResult(result);
+}
+
+export async function runSandboxBash(
+  target: SandboxFileTarget,
+  command: string,
+  timeoutMs?: number,
+): Promise<string> {
+  return runEffect(sandboxIo(() => runSandboxBashWork(target, command, timeoutMs)));
 }
 
 function countOccurrences(haystack: string, needle: string): number {

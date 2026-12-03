@@ -6,6 +6,19 @@ import {
   type EnsureGlobalServiceResult,
 } from "../server/ensureGlobalService.js";
 import { httpEnsureProject } from "./hostClient.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function runStageCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const RUN_STAGE_USAGE = `Usage:
   sf run-stage (--stage <path> | --stage-inline '<json>') (--task <path> | --task-inline '<json>' | --envelope-ref <runId>:<stageId>[:<attempt>] [--envelope-ref ...]) [--checkout <path>] [--model <id>] [--blocking] [--timeout-ms <n>] [--json]
@@ -223,7 +236,7 @@ function parseJsonFlag(raw: string, flagName: string): Record<string, unknown> {
  * service (started/ensured by the caller), then close the session.
  */
 async function mcpInitializeSession(base: string): Promise<string> {
-  const res = await fetch(`${base}/mcp`, {
+  const res = await runStageCall(() => fetch(`${base}/mcp`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -239,15 +252,15 @@ async function mcpInitializeSession(base: string): Promise<string> {
         clientInfo: { name: "sf-cli", version: PACKAGE_VERSION },
       },
     }),
-  });
+  }));
   const sessionId = res.headers.get("mcp-session-id");
-  await res.text().catch(() => undefined);
+  await runStageCall(() => res.text().catch(() => undefined));
   if (!sessionId) {
     throw new Error(
       `Failed to initialize MCP session against ${base}/mcp (status ${res.status})`,
     );
   }
-  await fetch(`${base}/mcp`, {
+  await runStageCall(() => fetch(`${base}/mcp`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -258,15 +271,15 @@ async function mcpInitializeSession(base: string): Promise<string> {
       jsonrpc: "2.0",
       method: "notifications/initialized",
     }),
-  }).catch(() => undefined);
+  }).catch(() => undefined));
   return sessionId;
 }
 
 async function mcpCloseSession(base: string, sessionId: string): Promise<void> {
-  await fetch(`${base}/mcp`, {
+  await runStageCall(() => fetch(`${base}/mcp`, {
     method: "DELETE",
     headers: { "mcp-session-id": sessionId },
-  }).catch(() => undefined);
+  }).catch(() => undefined));
 }
 
 async function mcpToolCall(
@@ -275,7 +288,7 @@ async function mcpToolCall(
   name: string,
   args: Record<string, unknown>,
 ): Promise<RunStageToolResult> {
-  const res = await fetch(`${base}/mcp`, {
+  const res = await runStageCall(() => fetch(`${base}/mcp`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -288,8 +301,8 @@ async function mcpToolCall(
       method: "tools/call",
       params: { name, arguments: args },
     }),
-  });
-  const text = await res.text();
+  }));
+  const text = await runStageCall(() => res.text());
   const dataLine = text.split("\n").find((line) => line.startsWith("data: "));
   if (!dataLine) {
     throw new Error(
@@ -332,19 +345,20 @@ function defaultCallTool(
   ensureService: () => Promise<EnsureGlobalServiceResult>,
 ): RunStageCallFn {
   return async (args) => {
-    const ensured = await ensureService();
+    const ensured = await runStageCall(() => ensureService());
     if (!ensured.ok) {
       throw new Error(ensured.message);
     }
     let toolArgs: RunStageToolArgs = args;
     if (args.project_root !== undefined) {
-      const ensuredProject = await httpEnsureProject(base, args.project_root);
+      const projectRoot = args.project_root;
+      const ensuredProject = await runStageCall(() => httpEnsureProject(base, projectRoot));
       if (!ensuredProject.ok) {
         throw new Error(ensuredProject.reason);
       }
       toolArgs = { ...args, project_root: ensuredProject.project_root };
     }
-    const sessionId = await mcpInitializeSession(base);
+    const sessionId = await runStageCall(() => mcpInitializeSession(base));
     try {
       return await mcpToolCall(
         base,
@@ -353,7 +367,7 @@ function defaultCallTool(
         toolArgs as unknown as Record<string, unknown>,
       );
     } finally {
-      await mcpCloseSession(base, sessionId);
+      await runStageCall(() => mcpCloseSession(base, sessionId));
     }
   };
 }
@@ -529,7 +543,7 @@ export async function runRunStageCommand(
 
   let result: RunStageToolResult;
   try {
-    result = await callTool(toolArgs);
+    result = await runStageCall(() => callTool(toolArgs));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (parsed.json) {

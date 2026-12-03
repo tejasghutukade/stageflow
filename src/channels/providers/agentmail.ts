@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChannelError } from "../errors.js";
 import { httpCall, parseJson, statusFailure } from "../http.js";
-import { healthOf, receiptFor, zodValidator } from "./kit.js";
+import { healthOf, providerAwait, receiptFor, zodValidator } from "./kit.js";
 import type { ChannelProvider, OutboundMessage, ProviderMeta, ResolvedConnection, SendContext, SendReceipt } from "../types.js";
 
 export type AgentMailConfig = { inbox: string; region: "us" | "eu" };
@@ -83,32 +83,36 @@ export function createAgentMailProvider(options: AgentMailOptions = {}): Channel
       if (result.status >= 200 && result.status < 300) return;
       throw result.status === 404 ? new ChannelError("CHANNEL_INVALID_INPUT") : statusFailure(result.status, "check", connection.id);
     }),
-    async reply(connection, replyTo, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
-      const result = await httpCall({
-        fetch: doFetch, url: `${inboxUrl(connection)}/messages/${encodeURIComponent(replyTo)}/reply`, method: "POST", headers: auth(connection),
-        body: { text: message.text },
-        timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+    reply(connection, replyTo, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
+      return providerAwait(async () => {
+        const result = await httpCall({
+          fetch: doFetch, url: `${inboxUrl(connection)}/messages/${encodeURIComponent(replyTo)}/reply`, method: "POST", headers: auth(connection),
+          body: { text: message.text },
+          timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+        });
+        if (result.status < 200 || result.status >= 300) {
+          throw result.status === 404 ? new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id }) : statusFailure(result.status, "send", connection.id);
+        }
+        const body = parseJson(result.text) as { message_id?: unknown } | undefined;
+        return receiptFor(typeof body?.message_id === "string" ? body.message_id : undefined);
       });
-      if (result.status < 200 || result.status >= 300) {
-        throw result.status === 404 ? new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id }) : statusFailure(result.status, "send", connection.id);
-      }
-      const body = parseJson(result.text) as { message_id?: unknown } | undefined;
-      return receiptFor(typeof body?.message_id === "string" ? body.message_id : undefined);
     },
-    async send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
-      const result = await httpCall({
-        fetch: doFetch, url: `${inboxUrl(connection)}/messages/send`, method: "POST", headers: auth(connection),
-        body: {
-          to: target.to, ...(target.cc !== undefined ? { cc: target.cc } : {}),
-          subject: message.subject ?? AGENTMAIL_DEFAULT_SUBJECT, text: message.text,
-        },
-        timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+    send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
+      return providerAwait(async () => {
+        const result = await httpCall({
+          fetch: doFetch, url: `${inboxUrl(connection)}/messages/send`, method: "POST", headers: auth(connection),
+          body: {
+            to: target.to, ...(target.cc !== undefined ? { cc: target.cc } : {}),
+            subject: message.subject ?? AGENTMAIL_DEFAULT_SUBJECT, text: message.text,
+          },
+          timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+        });
+        if (result.status < 200 || result.status >= 300) {
+          throw result.status === 404 ? new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id }) : statusFailure(result.status, "send", connection.id);
+        }
+        const body = parseJson(result.text) as { message_id?: unknown } | undefined;
+        return receiptFor(typeof body?.message_id === "string" ? body.message_id : undefined);
       });
-      if (result.status < 200 || result.status >= 300) {
-        throw result.status === 404 ? new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id }) : statusFailure(result.status, "send", connection.id);
-      }
-      const body = parseJson(result.text) as { message_id?: unknown } | undefined;
-      return receiptFor(typeof body?.message_id === "string" ? body.message_id : undefined);
     },
   };
 }

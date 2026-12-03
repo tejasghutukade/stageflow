@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { withDeadline } from "../effect/time.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import type { ChannelRegistry } from "./registry.js";
 import type { ConnectionHealth } from "./types.js";
@@ -99,18 +102,19 @@ export class ChannelHealthMonitor {
   }
 
   private async runCheck(id: string): Promise<ConnectionHealth> {
-    let timer: NodeJS.Timeout | undefined;
     try {
       const provider = this.registry.providerFor(id);
       const connection = this.registry.resolve(id);
-      const timeout = new Promise<ConnectionHealth>(resolve => {
-        timer = setTimeout(() => resolve(failed("CHANNEL_TIMEOUT", true)), this.timeoutMs);
-      });
-      return await Promise.race([provider.check(connection, this.controller.signal), timeout]);
+      const signal = this.controller.signal;
+      return await runEffect(
+        withDeadline(
+          Effect.tryPromise({ try: () => provider.check(connection, signal), catch: cause => cause }),
+          this.timeoutMs,
+          () => failed("CHANNEL_TIMEOUT", true),
+        ),
+      );
     } catch (error) {
       return error instanceof ChannelError ? failed(error.code, error.retryable) : failed("CHANNEL_CONNECTION_FAILED", false);
-    } finally {
-      clearTimeout(timer);
     }
   }
 }

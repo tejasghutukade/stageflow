@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { applyClearing, planClearing, renderClearedIndex, type ClearingPolicy } from "./mask.js";
 import { extractDirectives, mergeDirectives, renderDirectives, type Directive } from "./directives.js";
@@ -237,6 +239,41 @@ export type ComposedSummary<R> = {
  * scrub it, then append the deterministic sections. The Pi hook and the evaluation harness both call this,
  * so what the harness measures is what ships.
  */
+function composeCompactionSummaryEffect<R extends { summary: string }>(input: {
+  messages: readonly LooseMessage[];
+  previousSummary?: string;
+  previousDetails?: StageflowCompactionDetails;
+  independence?: IndependenceLevel;
+  state: readonly WorkingStateEntry[];
+  clearInSummary?: ClearingPolicy;
+  summarize: (call: SummarizeCall) => Promise<R>;
+}): Effect.Effect<ComposedSummary<R>, Error> {
+  return Effect.gen(function* () {
+    const prepared = prepareSummaryInputs({
+      messages: input.messages,
+      ...(input.previousDetails ? { previousDetails: input.previousDetails } : {}),
+      ...(input.clearInSummary ? { clearInSummary: input.clearInSummary } : {}),
+    });
+    const reusable =
+      input.previousSummary !== undefined && previousCompactionMatches(input.previousDetails, input.independence)
+        ? splitSummary(input.previousSummary).core
+        : undefined;
+    const result = yield* Effect.tryPromise({
+      try: () =>
+        input.summarize({
+          messages: prepared.messagesForSummarizer,
+          previousSummary: reusable,
+        }),
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    });
+    const core = scrubSecrets(result.summary).split(SECTIONS_MARKER).join("").trimEnd();
+    const sections = scrubSecrets(
+      renderSections({ pinned: prepared.pinned, cleared: prepared.cleared, state: input.state, directives: prepared.directives }),
+    );
+    return { summary: sections ? `${core}\n\n${sections}` : core, result, prepared };
+  });
+}
+
 export async function composeCompactionSummary<R extends { summary: string }>(input: {
   messages: readonly LooseMessage[];
   previousSummary?: string;
@@ -246,20 +283,5 @@ export async function composeCompactionSummary<R extends { summary: string }>(in
   clearInSummary?: ClearingPolicy;
   summarize: (call: SummarizeCall) => Promise<R>;
 }): Promise<ComposedSummary<R>> {
-  const prepared = prepareSummaryInputs({
-    messages: input.messages,
-    ...(input.previousDetails ? { previousDetails: input.previousDetails } : {}),
-    ...(input.clearInSummary ? { clearInSummary: input.clearInSummary } : {}),
-  });
-  const reusable =
-    input.previousSummary !== undefined && previousCompactionMatches(input.previousDetails, input.independence)
-      ? splitSummary(input.previousSummary).core
-      : undefined;
-  const result = await input.summarize({
-    messages: prepared.messagesForSummarizer,
-    previousSummary: reusable,
-  });
-  const core = scrubSecrets(result.summary).split(SECTIONS_MARKER).join("").trimEnd();
-  const sections = scrubSecrets(renderSections({ pinned: prepared.pinned, cleared: prepared.cleared, state: input.state, directives: prepared.directives }));
-  return { summary: sections ? `${core}\n\n${sections}` : core, result, prepared };
+  return runEffect(composeCompactionSummaryEffect(input));
 }

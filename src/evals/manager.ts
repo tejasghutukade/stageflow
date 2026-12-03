@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
+import { Cause, Effect, Exit } from "effect";
 import { stringify as stringifyYaml } from "yaml";
 import { loadEvalOutcome } from "../config/loadEval.js";
 import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
 import { getHostTelemetry } from "../telemetry/emitter.js";
 import { isCoarseErrorCode, type TelemetryEvalStatus, type TelemetryEventProperties } from "../telemetry/registry.js";
@@ -387,46 +390,56 @@ export class EvalRunManager {
       this.requireRealToolsConsent(draft, input.overrides);
       const stageTarget = snapshot.target.kind === "stage" ? snapshot.target : null;
       const agentTarget = snapshot.target.kind === "agent" ? snapshot.target : null;
-      const row = await this.store.createEvalRun({
-        projectRoot: input.projectRoot,
-        evalId: draft.evalId,
-        evalPath: snapshot.eval.path,
-        evalHash: snapshot.eval.hash,
-        targetKind: agentTarget !== null ? "agent" : "stage",
-        targetRef:
-          agentTarget !== null
-            ? { agent_id: agentTarget.agent_id, revision: agentTarget.revision }
-            : {
-                ...(stageTarget?.pipeline_path != null ? { pipeline_path: stageTarget.pipeline_path } : {}),
-                ...(stageTarget?.stage_id != null ? { stage_id: stageTarget.stage_id } : {}),
-                ...(stageTarget?.file != null ? { file: stageTarget.file } : {}),
-              },
-        targetVersionHash: draft.targetVersionHash,
-        datasetPath: snapshot.dataset.path,
-        datasetHash: snapshot.dataset.hash,
-        config: snapshot as unknown as EvalJson,
-        configFingerprint: fingerprint,
-        configComponents: components as unknown as EvalJson,
-        status: "queued",
-        repeats: draft.repeats,
-        passThreshold: draft.passThreshold,
-        maxCostUsd: draft.maxCostUsd,
-        casesTotal: draft.cases.length,
-        resultsTotal: draft.cases.length * draft.repeats,
-        engineName: engineInfo.name,
-        engineVersion: engineInfo.version,
-        stageflowVersion: this.deps.stageflowVersion,
-        startedVia: input.startedVia,
-        ...(input.label !== undefined ? { label: input.label } : {}),
-        ...(input.callerId !== undefined ? { callerId: input.callerId } : {}),
-      });
+      const storeLayer = runStoreFromInstance(this.store as RunStore);
+      const stageflowVersion = this.deps.stageflowVersion;
+      const row = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.createEvalRun({
+            projectRoot: input.projectRoot,
+            evalId: draft.evalId,
+            evalPath: snapshot.eval.path,
+            evalHash: snapshot.eval.hash,
+            targetKind: agentTarget !== null ? "agent" : "stage",
+            targetRef:
+              agentTarget !== null
+                ? { agent_id: agentTarget.agent_id, revision: agentTarget.revision }
+                : {
+                    ...(stageTarget?.pipeline_path != null ? { pipeline_path: stageTarget.pipeline_path } : {}),
+                    ...(stageTarget?.stage_id != null ? { stage_id: stageTarget.stage_id } : {}),
+                    ...(stageTarget?.file != null ? { file: stageTarget.file } : {}),
+                  },
+            targetVersionHash: draft.targetVersionHash,
+            datasetPath: snapshot.dataset.path,
+            datasetHash: snapshot.dataset.hash,
+            config: snapshot as unknown as EvalJson,
+            configFingerprint: fingerprint,
+            configComponents: components as unknown as EvalJson,
+            status: "queued",
+            repeats: draft.repeats,
+            passThreshold: draft.passThreshold,
+            maxCostUsd: draft.maxCostUsd,
+            casesTotal: draft.cases.length,
+            resultsTotal: draft.cases.length * draft.repeats,
+            engineName: engineInfo.name,
+            engineVersion: engineInfo.version,
+            stageflowVersion,
+            startedVia: input.startedVia,
+            ...(input.label !== undefined ? { label: input.label } : {}),
+            ...(input.callerId !== undefined ? { callerId: input.callerId } : {}),
+          });
+        }).pipe(Effect.provide(storeLayer)),
+      );
       const plan: EvalPlan = { ...draft, evalRunId: row.evalRunId };
-      await this.store.insertEvalCases(
-        row.evalRunId,
-        plan.cases.map((c) => {
-          const { position, ...rest } = c;
-          return { caseId: c.id, position, case: rest as unknown as EvalJson };
-        }),
+      const caseInputs = plan.cases.map((c) => {
+        const { position, ...rest } = c;
+        return { caseId: c.id, position, case: rest as unknown as EvalJson };
+      });
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.insertEvalCases(row.evalRunId, caseInputs);
+        }).pipe(Effect.provide(storeLayer)),
       );
 
       const live: Live = {
@@ -497,10 +510,14 @@ export class EvalRunManager {
   private async execute(live: Live, engine: EvalEngine): Promise<EvalRunRow> {
     const { plan, evalRunId } = live;
     try {
-      await this.store.updateEvalRunProgress(evalRunId, {
-        status: "running",
-        startedAt: this.now().toISOString(),
-      });
+      const startedAt = this.now().toISOString();
+      const storeLayer = runStoreFromInstance(this.store as RunStore);
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateEvalRunProgress(evalRunId, { status: "running", startedAt });
+        }).pipe(Effect.provide(storeLayer)),
+      );
       const io = this.makeIo(
         plan,
         (result) => this.enqueuePersist(live, result),
@@ -558,15 +575,21 @@ export class EvalRunManager {
       live.abort.abort();
       void this.runner.cancelAll(live.evalRunId).catch(() => undefined);
     }
+    const storeLayer = runStoreFromInstance(this.store as RunStore);
+    const evalRunId = live.evalRunId;
     live.writes = live.writes.then(async () => {
       if (live.persistError !== undefined) return;
       try {
-        await this.store.upsertEvalResult(input);
-        live.resultsDone += 1;
-        await this.store.updateEvalRunProgress(live.evalRunId, {
-          resultsDone: live.resultsDone,
-          costUsd: this.runner.spend(live.evalRunId),
-        });
+        const resultsDoneAfter = live.resultsDone + 1;
+        const costUsd = this.runner.spend(evalRunId);
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.upsertEvalResult(input);
+            yield* runStore.updateEvalRunProgress(evalRunId, { resultsDone: resultsDoneAfter, costUsd });
+          }).pipe(Effect.provide(storeLayer)),
+        );
+        live.resultsDone = resultsDoneAfter;
       } catch (err) {
         live.persistError = err;
         live.abort.abort();
@@ -702,16 +725,21 @@ export class EvalRunManager {
         const k = key(c.id, repeatIndex);
         if (live.emitted.has(k)) continue;
         live.emitted.add(k);
-        await this.store.upsertEvalResult({
-          evalRunId: plan.evalRunId,
-          caseId: c.id,
-          repeatIndex,
-          status: kind,
-          ...detail,
-          score: null,
-          passed: false,
-          finishedAt,
-        });
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.upsertEvalResult({
+              evalRunId: plan.evalRunId,
+              caseId: c.id,
+              repeatIndex,
+              status: kind,
+              ...detail,
+              score: null,
+              passed: false,
+              finishedAt,
+            });
+          }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+        );
         live.resultsDone += 1;
       }
     }
@@ -747,14 +775,24 @@ export class EvalRunManager {
     const stats = this.statsFor(plan, results);
     const passed =
       status === "completed" && stats.pass_rate !== null && stats.pass_rate + 1e-9 >= plan.passThreshold;
-    await this.store.updateEvalRunProgress(evalRunId, { resultsDone: live.resultsDone, costUsd: stats.cost_total });
-    await this.store.finishEvalRun(evalRunId, {
+    const finishedAt = this.now().toISOString();
+    const finishInput = {
       status,
       statusReason: reason,
       passed,
       summary: this.summaryOf(stats),
-      finishedAt: this.now().toISOString(),
-    });
+      finishedAt,
+    };
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateEvalRunProgress(evalRunId, {
+          resultsDone: live.resultsDone,
+          costUsd: stats.cost_total,
+        });
+        yield* runStore.finishEvalRun(evalRunId, finishInput);
+      }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+    );
     const row = await this.store.getEvalRun(evalRunId);
     if (row) emitEvalRunFinished(status, this.evalFailureCode(status, live, crashed, crash));
     return row!;
@@ -775,13 +813,19 @@ export class EvalRunManager {
 
   private async finishFailed(live: Live, reason: string, error?: unknown): Promise<EvalRunRow> {
     const results = await this.store.listEvalResults(live.evalRunId);
-    await this.store.finishEvalRun(live.evalRunId, {
-      status: "failed",
+    const finishInput = {
+      status: "failed" as const,
       statusReason: reason,
       passed: false,
       summary: this.summaryOf(this.statsFor(live.plan, results)),
       finishedAt: this.now().toISOString(),
-    });
+    };
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.finishEvalRun(live.evalRunId, finishInput);
+      }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+    );
     const row = await this.store.getEvalRun(live.evalRunId);
     if (row) emitEvalRunFinished("failed", coarseErrorCode(error));
     return row!;
@@ -818,16 +862,14 @@ export class EvalRunManager {
   async awaitFinished(evalRunId: string, timeoutMs: number): Promise<AwaitFinishedResult> {
     const live = this.live;
     if (live !== undefined && live.evalRunId === evalRunId) {
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), Math.max(0, timeoutMs));
-      });
-      try {
-        const winner = await Promise.race([live.finished, timeout]);
-        if (winner !== "timeout") return { finished: true, run: winner };
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
+      const exit = await Effect.runPromiseExit(
+        Effect.raceFirst(
+          Effect.tryPromise({ try: () => live.finished, catch: (cause) => cause }),
+          Effect.sleep(Math.max(0, timeoutMs)).pipe(Effect.as("timeout" as const)),
+        ),
+      );
+      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+      if (exit.value !== "timeout") return { finished: true, run: exit.value };
     }
     const run = await this.store.getEvalRun(evalRunId);
     if (run === null) throw new EvalRunError("EVAL_RUN_NOT_FOUND", `Eval run not found: ${evalRunId}`);
@@ -917,13 +959,19 @@ export class EvalRunManager {
           } catch (err) {
             this.deps.logger?.warn("eval.recover_summary_failed", safeMessage(err));
           }
-          await this.store.finishEvalRun(run.evalRunId, {
-            status: "failed",
+          const recoverFinish = {
+            status: "failed" as const,
             statusReason: EVAL_HOST_STOPPED_REASON,
             passed: false,
             summary,
             finishedAt: this.now().toISOString(),
-          });
+          };
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.finishEvalRun(run.evalRunId, recoverFinish);
+            }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+          );
           emitEvalRunFinished("failed");
           recovered.push(run.evalRunId);
         }

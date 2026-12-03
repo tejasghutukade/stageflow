@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { existsSync } from "node:fs";
 import type { StagePort } from "../agent/port.js";
 import { fakeHitlResumePath } from "../agent/fakeAgent.js";
@@ -106,7 +109,12 @@ export async function reconstructTimedOutAndContinue(
         { event: "failed", reason },
         attemptOpt,
       );
-      await store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       return { ok: false, reason };
     }
     const stage = loaded.stages[stageIndex]!;
@@ -138,7 +146,12 @@ export async function reconstructTimedOutAndContinue(
     } catch {
       // no execution row yet
     }
-    await store.updateRunStatus(runId, "running");
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateRunStatus(runId, "running");
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
 
   async function continueAfterStageSuccess(
     resultEnvelope: StageEnvelope | undefined,
@@ -181,7 +194,12 @@ export async function reconstructTimedOutAndContinue(
           { event: "failed", reason },
           attemptOpt,
         );
-        await store.updateRunStatus(runId, "failed");
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.updateRunStatus(runId, "failed");
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
         return { ok: false, reason };
       }
       const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store)));
@@ -203,7 +221,12 @@ export async function reconstructTimedOutAndContinue(
           { event: "failed", reason },
           attemptOpt,
         );
-        await store.updateRunStatus(runId, "failed");
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.updateRunStatus(runId, "failed");
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
         return { ok: false, reason };
       }
 
@@ -352,7 +375,12 @@ export async function reconstructTimedOutAndContinue(
         { event: "failed", reason: opened.reason },
         attemptOpt,
       );
-      await store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       return { ok: false, reason: opened.reason };
     }
 
@@ -377,7 +405,12 @@ export async function reconstructTimedOutAndContinue(
     });
 
     if (isRunStageWaiting(result)) {
-      await store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       return {
         ok: false,
         reason: WAIT_WITHOUT_WORKER_DISPATCH,
@@ -385,7 +418,12 @@ export async function reconstructTimedOutAndContinue(
     }
 
     if (!result.ok) {
-      await store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       return { ok: false, reason: result.reason };
     }
 
@@ -402,7 +440,12 @@ export async function reconstructTimedOutAndContinue(
         { event: "failed", reason },
         attemptCtx.eventOptions(),
       );
-      await store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
     } catch {
       // ignore secondary failures
     }

@@ -6,6 +6,7 @@ import {
   exitCodeForValidation,
   formatValidationHuman,
   formatValidationJson,
+  runValidateCliCall,
 } from "./validateOutput.js";
 import { resolveCliProjectRootLocal } from "./resolveCliProjectRoot.js";
 
@@ -141,15 +142,17 @@ export async function runValidateCommand(
           ? "trigger"
           : "full";
 
-    const result = await validateCatalogFn({
-      scope,
-      cwd,
-      projectRoot,
-      pipeline: parsed.pipeline,
-      task: parsed.task,
-      trigger: parsed.trigger,
-      strict: parsed.strict,
-    });
+    const result = await runValidateCliCall(() =>
+      validateCatalogFn({
+        scope,
+        cwd,
+        projectRoot,
+        pipeline: parsed.pipeline,
+        task: parsed.task,
+        trigger: parsed.trigger,
+        strict: parsed.strict,
+      }),
+    );
 
     if (parsed.json) {
       out.log(formatValidationJson(result));

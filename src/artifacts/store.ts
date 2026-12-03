@@ -14,6 +14,8 @@ import {
 } from "node:fs";
 import { open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
 import {
@@ -55,6 +57,15 @@ export function artifactKeyHash(storageKey: string): string {
   return createHash("sha256").update(storageKey).digest("hex").slice(0, 32);
 }
 
+function ioPromise<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
+}
+
 export function containedStorePath(root: string, ...segments: string[]): string {
   for (const segment of segments) {
     if (segment.length === 0 || segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\")) {
@@ -78,26 +89,26 @@ export async function readStoredArtifactFile(
   const root = artifactStoreRoot();
   createOwnerOnlyDirectory(root);
   const relative = path.posix.join(artifactKeyHash(storageKey), `v${version}`, fileName);
-  const absolute = await resolveContainedRelativePath(root, relative, STORE_MESSAGES);
-  return readFile(absolute);
+  const absolute = await ioPromise(() => resolveContainedRelativePath(root, relative, STORE_MESSAGES));
+  return ioPromise(() => readFile(absolute));
 }
 
 async function writeAtomicFile(directory: string, name: string, bytes: Buffer): Promise<void> {
   const tmp = path.join(directory, `.${name}.${randomBytes(8).toString("hex")}.tmp`);
-  const handle = await open(tmp, "w", 0o600);
+  const handle = await ioPromise(() => open(tmp, "w", 0o600));
   try {
-    await handle.writeFile(bytes);
-    await handle.sync();
+    await ioPromise(() => handle.writeFile(bytes));
+    await ioPromise(() => handle.sync());
   } finally {
-    await handle.close();
+    await ioPromise(() => handle.close());
   }
   if (failNextWrite) {
     failNextWrite = false;
-    await unlink(tmp).catch(() => undefined);
+    await ioPromise(() => unlink(tmp)).catch(() => undefined);
     throw new Error("injected publish failure");
   }
   const target = containedStorePath(directory, name);
-  await rename(tmp, target);
+  await ioPromise(() => rename(tmp, target));
 }
 
 function writeAtomicFileSync(directory: string, name: string, bytes: Buffer): void {
@@ -132,14 +143,14 @@ export async function stageStoredContent(input: {
   createOwnerOnlyDirectory(stagingDir);
   try {
     await writeAtomicFile(stagingDir, input.fileName, input.bytes);
-    const rootReal = await realpath(root);
-    const written = await realpath(path.join(stagingDir, input.fileName));
+    const rootReal = await ioPromise(() => realpath(root));
+    const written = await ioPromise(() => realpath(path.join(stagingDir, input.fileName)));
     if (!isInsideDir(written, rootReal)) {
       throw new Error("path escapes the artifact store");
     }
     return stagingName;
   } catch (error) {
-    await rm(stagingDir, { recursive: true, force: true });
+    await ioPromise(() => rm(stagingDir, { recursive: true, force: true }));
     await removeIfEmpty(keyDir);
     throw error;
   }

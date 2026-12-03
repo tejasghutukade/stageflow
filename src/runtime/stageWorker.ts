@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { resolveStagePort } from "../agent/resolveStagePort.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import { loadStageflowManifestOutcome } from "../config/loadStageflowManifest.js";
@@ -42,15 +44,26 @@ import {
 
 export type { StageWorkerInput, StageWorkerResult } from "./stageWorkerProtocol.js";
 
+function stageWorkerIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+function stageWorkerAttempt<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(stageWorkerIo(run));
+}
 
 export async function runStageWorker(
   input: StageWorkerInput,
 ): Promise<RunStageOutcome> {
   const store = createRunStore({ rootDir: globalStageflowHome() });
-  const { meta, task, loaded } = await loadRunContext(
-    store,
-    input.runId,
-    input.rootDir,
+  const { meta, task, loaded } = await runEffect(
+    Effect.tryPromise({
+      try: () => loadRunContext(store, input.runId, input.rootDir),
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
   );
   const definitionId = definitionIdForInstance(meta.pipeline_dag, input.stageId);
   const stage = loaded.stages.find((s) => s.id === definitionId);
@@ -63,7 +76,7 @@ export async function runStageWorker(
 
   const dag = meta.pipeline_dag ?? loaded.dag;
 
-  const manifestOutcome = await loadStageflowManifestOutcome(input.rootDir);
+  const manifestOutcome = await stageWorkerAttempt(() => loadStageflowManifestOutcome(input.rootDir));
   const agent = resolveStagePort({
     global: manifestOutcome.ok
       ? asAgentBackendId(manifestOutcome.value.manifest.agent)
@@ -120,11 +133,8 @@ export async function runStageWorker(
   );
   const unbindAgentDir = bindPiAgentDirEnv(roots.agentDir);
 
-  const completedEnvelopes = await buildCompletedEnvelopesFromRun(
-    store,
-    input.runId,
-    undefined,
-    dag,
+  const completedEnvelopes = await stageWorkerAttempt(() =>
+    buildCompletedEnvelopesFromRun(store, input.runId, undefined, dag),
   );
   const assigned = assignment(
     dag,
@@ -134,18 +144,21 @@ export async function runStageWorker(
   );
   const priorResult =
     assigned ??
-    (await resolvePriorEnvelope({
-      dag,
-      stageId: input.stageId,
-      completedEnvelopes,
-      store,
-      runId: input.runId,
-    }));
+    (await stageWorkerAttempt(() =>
+      resolvePriorEnvelope({
+        dag,
+        stageId: input.stageId,
+        completedEnvelopes,
+        store,
+        runId: input.runId,
+      }),
+    ));
   const artifactGrants = priorResult.ok
-    ? await artifactGrantsFromPriors(workspaceDir, priorResult)
+    ? await stageWorkerAttempt(() => artifactGrantsFromPriors(workspaceDir, priorResult))
     : [];
 
-  const sandbox = await openStageSandbox({
+  const sandbox = await stageWorkerAttempt(() =>
+    openStageSandbox({
     env: process.env,
     roots,
     runId: input.runId,
@@ -154,7 +167,8 @@ export async function runStageWorker(
     attemptDir,
     ...(checkoutRoot !== undefined ? { checkoutRoot } : {}),
     ...(artifactGrants.length > 0 ? { grants: artifactGrants } : {}),
-  });
+  }),
+  );
   roots = sandbox.roots;
   if (artifactGrants.length > 0) {
     roots = { ...roots, artifactGrants };
@@ -170,7 +184,8 @@ export async function runStageWorker(
     }
 
     if (mode === "resume") {
-      const opened = await openStageAttempt({
+      const opened = await stageWorkerAttempt(() =>
+        openStageAttempt({
         agent,
         store,
         runId: input.runId,
@@ -195,12 +210,14 @@ export async function runStageWorker(
             eventOptions,
           );
         },
-      });
+      }),
+      );
       if (!opened.ok) {
         return { ok: false, reason: opened.reason };
       }
       opened.handle.deliverAnswer(input.resumeAnswer);
-      const outcome = await runStage({
+      const outcome = await stageWorkerAttempt(() =>
+        runStage({
         agent,
         store,
         runId: input.runId,
@@ -220,7 +237,8 @@ export async function runStageWorker(
         skipGates: input.skipGates,
         stageEnv,
         beforeVerify,
-      });
+      }),
+      );
       return outcome;
     }
 
@@ -231,7 +249,8 @@ export async function runStageWorker(
           reason: "timeout_resume requires --session-file",
         };
       }
-      const opened = await openStageAttempt({
+      const opened = await stageWorkerAttempt(() =>
+        openStageAttempt({
         agent,
         store,
         runId: input.runId,
@@ -256,11 +275,13 @@ export async function runStageWorker(
             eventOptions,
           );
         },
-      });
+      }),
+      );
       if (!opened.ok) {
         return { ok: false, reason: opened.reason };
       }
-      return runStage({
+      return stageWorkerAttempt(() =>
+        runStage({
         agent,
         store,
         runId: input.runId,
@@ -282,14 +303,13 @@ export async function runStageWorker(
         resumeToken: input.sessionFilePath,
         stageEnv,
         beforeVerify,
-      });
+      }),
+      );
     }
 
     if (mode === "feedback_resume" || mode === "new_session") {
-      const feedbackLoopContext = await loadActiveFeedbackLoopContext(
-        store,
-        input.runId,
-        input.stageId,
+      const feedbackLoopContext = await stageWorkerAttempt(() =>
+        loadActiveFeedbackLoopContext(store, input.runId, input.stageId),
       );
       if (mode === "feedback_resume" && feedbackLoopContext === undefined) {
         return {
@@ -303,7 +323,8 @@ export async function runStageWorker(
         (mode === "feedback_resume" && priorAttempt !== undefined
           ? attemptContext(priorAttempt).sessionPath(workspaceDir, input.stageId)
           : undefined);
-      const opened = await openStageAttempt({
+      const opened = await stageWorkerAttempt(() =>
+        openStageAttempt({
         agent,
         store,
         runId: input.runId,
@@ -329,11 +350,13 @@ export async function runStageWorker(
             eventOptions,
           );
         },
-      });
+      }),
+      );
       if (!opened.ok) {
         return { ok: false, reason: opened.reason };
       }
-      return runStage({
+      return stageWorkerAttempt(() =>
+        runStage({
         agent,
         store,
         runId: input.runId,
@@ -352,10 +375,12 @@ export async function runStageWorker(
         skipGates: input.skipGates,
         stageEnv,
         beforeVerify,
-      });
+      }),
+      );
     }
 
-    return runStage({
+    return stageWorkerAttempt(() =>
+      runStage({
       agent,
       store,
       runId: input.runId,
@@ -373,13 +398,14 @@ export async function runStageWorker(
       skipGates: input.skipGates,
       stageEnv,
       beforeVerify,
-    });
+    }),
+    );
     })();
   } catch (err) {
     thrown = err;
   } finally {
     unbindAgentDir();
-    await sandbox.close();
+    await stageWorkerAttempt(() => sandbox.close());
   }
 
   if (thrown !== undefined) throw thrown;
@@ -420,6 +446,6 @@ export function exitCodeForOutcome(outcome: RunStageOutcome): number {
 
 export async function exitForOutcome(outcome: RunStageOutcome): Promise<number> {
   const message = outcomeToWorkerResult(outcome);
-  await sendWorkerResult(message);
+  await stageWorkerAttempt(() => sendWorkerResult(message));
   return exitCodeForOutcome(outcome);
 }

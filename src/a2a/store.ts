@@ -3,6 +3,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { resolveStoreRoot } from "../runstore/paths.js";
+import { a2aAwait } from "./a2aEffect.js";
 import { MESSAGE_TOMBSTONE_RETENTION_MS, TERMINAL_RETENTION_MS } from "./limits.js";
 
 
@@ -231,12 +232,11 @@ export class A2aStore {
 
   /** Freezes a successful outcome exactly once; a second call for an already-terminal task is a no-op. */
   async freezeCompleted(taskId: string, result: FrozenResult): Promise<void> {
-    return this.freeze(taskId, "completed", result);
+    return a2aAwait(() => this.freeze(taskId, "completed", result));
   }
 
-  /** Freezes a failure exactly once; a second call for an already-terminal task is a no-op. */
   async freezeFailed(taskId: string): Promise<void> {
-    return this.freeze(taskId, "failed", undefined);
+    return a2aAwait(() => this.freeze(taskId, "failed", undefined));
   }
 
   private async freeze(taskId: string, state: "completed" | "failed", result: FrozenResult | undefined): Promise<void> {
@@ -248,9 +248,9 @@ export class A2aStore {
         const artifactId = randomUUID();
         const hash = createHash("sha256").update(artifact.bytes).digest("hex");
         const dir = path.join(this.artifactsRoot, taskId);
-        await mkdir(dir, { recursive: true });
+        await a2aAwait(() => mkdir(dir, { recursive: true }));
         const contentPath = path.join(dir, artifactId);
-        await writeFile(contentPath, artifact.bytes);
+        await a2aAwait(() => writeFile(contentPath, artifact.bytes));
         artifactRows.push({
           artifact_id: artifactId,
           task_id: taskId,
@@ -292,10 +292,18 @@ export class A2aStore {
   }
 
   /** Deletes terminal tasks (and their frozen artifact files) and message tombstones older than the retention window. */
-  async pruneExpired(
+  pruneExpired(
     now: Date,
     terminalRetentionMs: number = TERMINAL_RETENTION_MS,
     messageRetentionMs: number = MESSAGE_TOMBSTONE_RETENTION_MS,
+  ): Promise<{ removedTasks: number; removedMessages: number }> {
+    return a2aAwait(() => this.pruneExpiredWork(now, terminalRetentionMs, messageRetentionMs));
+  }
+
+  private async pruneExpiredWork(
+    now: Date,
+    terminalRetentionMs: number,
+    messageRetentionMs: number,
   ): Promise<{ removedTasks: number; removedMessages: number }> {
     const terminalCutoff = new Date(now.getTime() - terminalRetentionMs).toISOString();
     const messageCutoff = new Date(now.getTime() - messageRetentionMs).toISOString();
@@ -304,7 +312,7 @@ export class A2aStore {
       .all(terminalCutoff) as Array<{ task_id: string }>;
     for (const { task_id: taskId } of expiredTasks) {
       for (const artifact of this.listArtifacts(taskId)) {
-        await unlink(artifact.content_path).catch(() => undefined);
+        await a2aAwait(() => unlink(artifact.content_path).catch(() => undefined));
       }
       this.db.transaction(() => {
         this.db.prepare("DELETE FROM a2a_artifacts WHERE task_id = ?").run(taskId);
@@ -315,14 +323,18 @@ export class A2aStore {
     const removedMessages = this.db.prepare("DELETE FROM a2a_messages WHERE created_at < ?").run(messageCutoff).changes;
     return { removedTasks: expiredTasks.length, removedMessages };
   }
-  /** Deletes every A2A task (and frozen artifact files) bound to a Stageflow run. */
-  async deleteByRunId(runId: string): Promise<{ removedTasks: number }> {
+
+  deleteByRunId(runId: string): Promise<{ removedTasks: number }> {
+    return a2aAwait(() => this.deleteByRunIdWork(runId));
+  }
+
+  private async deleteByRunIdWork(runId: string): Promise<{ removedTasks: number }> {
     const tasks = this.db
       .prepare("SELECT task_id FROM a2a_tasks WHERE run_id = ?")
       .all(runId) as Array<{ task_id: string }>;
     for (const { task_id: taskId } of tasks) {
       for (const artifact of this.listArtifacts(taskId)) {
-        await unlink(artifact.content_path).catch(() => undefined);
+        await a2aAwait(() => unlink(artifact.content_path).catch(() => undefined));
       }
       this.db.transaction(() => {
         this.db.prepare("DELETE FROM a2a_artifacts WHERE task_id = ?").run(taskId);

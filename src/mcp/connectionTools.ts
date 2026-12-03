@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ChannelError } from "../channels/errors.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { ChannelService } from "../channels/service.js";
 import {
   getConnectionFlatSchema,
@@ -18,12 +20,26 @@ function jsonBody(value: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] !== undefined));
 }
 
+function connectionDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ChannelError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 export function registerConnectionTools(server: McpServer, deps: McpToolDeps): void {
   const run = async (work: (service: ChannelService) => Promise<unknown> | unknown) => {
     const channels = deps.channels;
     if (channels === undefined) return textResult({ error: "CHANNELS_UNAVAILABLE" }, true);
     try {
-      return textResult(await work(channels));
+      return textResult(await connectionDep(() => Promise.resolve(work(channels))));
     } catch (error) {
       const code = error instanceof ChannelError ? error.code : "CHANNEL_STORAGE_FAILED";
       return textResult({ error: code }, true);
@@ -62,7 +78,7 @@ export function registerConnectionTools(server: McpServer, deps: McpToolDeps): v
         const channels = deps.channels;
         if (channels === undefined) return textResult({ error: "CHANNELS_UNAVAILABLE" }, true);
         try {
-          return textResult(await channels.create(jsonBody(body.data)));
+          return textResult(await connectionDep(() => channels.create(jsonBody(body.data))));
         } catch (error) {
           if (error instanceof ChannelError) {
             if (error.code === "CHANNEL_OPERATION_CONFLICT") {

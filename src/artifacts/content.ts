@@ -1,5 +1,7 @@
 import { isUtf8 } from "node:buffer";
 import { readFile, stat } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type Database from "better-sqlite3";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { ownerMatchSql, ownerWorkspaceContent } from "./owners.js";
@@ -16,6 +18,7 @@ import { artifactStorageKey } from "./keys.js";
 import { readArtifact } from "./query.js";
 import { readStoredArtifactFile } from "./store.js";
 import { artifactVersionKind, readArtifactVersionRow, type ArtifactVersionRow } from "./versions.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 /** Text and table bodies larger than this are not sent on the content route. Images are exempt. */
 export const ARTIFACT_CONTENT_MAX_BYTES = 5 * 1024 * 1024;
@@ -38,6 +41,7 @@ const PATH_MESSAGES: ContainedPathMessages = {
 };
 
 export class ArtifactContentError extends Error {
+  declare readonly _tag: "ArtifactContentError";
   constructor(
     readonly status: number,
     readonly code: string,
@@ -47,6 +51,8 @@ export class ArtifactContentError extends Error {
     this.name = "ArtifactContentError";
   }
 }
+
+defineErrorTag(ArtifactContentError, "ArtifactContentError");
 
 export type ArtifactContentBody = {
   bytes: Buffer;
@@ -120,6 +126,15 @@ function locateContent(
     .get({ id, project: projectId, ...match.params }) as ContentRow | undefined;
 }
 
+function ioPromise<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
+}
+
 function mapPathError(error: unknown): ArtifactContentError {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith("Artifact not found:") || message.startsWith("Run not found:")) {
@@ -171,13 +186,15 @@ export async function readArtifactContent(
   try {
     await store.readRunMeta(runId);
     const artifactsDir = attemptArtifactsDir(store.getWorkspaceDir(runId), stageId, attempt);
-    absolute = await resolveContainedRelativePath(artifactsDir, row.relative_path, PATH_MESSAGES);
+    absolute = await ioPromise(() =>
+      resolveContainedRelativePath(artifactsDir, row.relative_path!, PATH_MESSAGES),
+    );
   } catch (error) {
     throw mapPathError(error);
   }
   let info;
   try {
-    info = await stat(absolute);
+    info = await ioPromise(() => stat(absolute));
   } catch {
     throw unavailable("The artifact file is no longer in the run workspace");
   }
@@ -192,7 +209,7 @@ export async function readArtifactContent(
       `Artifact content is larger than ${ARTIFACT_CONTENT_MAX_BYTES} bytes`,
     );
   }
-  const bytes = await readFile(absolute);
+  const bytes = await ioPromise(() => readFile(absolute));
   if (contentTooLarge(bytes.length, image)) {
     throw new ArtifactContentError(
       413,
@@ -221,7 +238,8 @@ async function readRunVersionContent(
   kind: string,
   row: ArtifactVersionRow,
 ): Promise<ArtifactContentBody> {
-  if (!row.relative_path) throw unavailable("The artifact file is no longer in the run workspace");
+  const relativePath = row.relative_path;
+  if (!relativePath) throw unavailable("The artifact file is no longer in the run workspace");
   const runId = row.source_run_id;
   const stageId = row.source_stage_id;
   const attempt = row.source_attempt;
@@ -232,13 +250,15 @@ async function readRunVersionContent(
   try {
     await store.readRunMeta(runId);
     const artifactsDir = attemptArtifactsDir(store.getWorkspaceDir(runId), stageId, attempt);
-    absolute = await resolveContainedRelativePath(artifactsDir, row.relative_path, PATH_MESSAGES);
+    absolute = await ioPromise(() =>
+      resolveContainedRelativePath(artifactsDir, relativePath, PATH_MESSAGES),
+    );
   } catch (error) {
     throw mapPathError(error);
   }
-  const info = await stat(absolute).catch(() => undefined);
+  const info = await ioPromise(() => stat(absolute)).catch(() => undefined);
   if (!info?.isFile()) throw unavailable("The artifact file is no longer in the run workspace");
-  const image = kind === "static.image" || artifactMediaType(row.relative_path) !== undefined;
+  const image = kind === "static.image" || artifactMediaType(relativePath) !== undefined;
   if (contentTooLarge(info.size, image)) {
     throw new ArtifactContentError(
       413,
@@ -246,10 +266,10 @@ async function readRunVersionContent(
       `Artifact content is larger than ${ARTIFACT_CONTENT_MAX_BYTES} bytes`,
     );
   }
-  const bytes = await readFile(absolute);
+  const bytes = await ioPromise(() => readFile(absolute));
   return {
     bytes,
-    contentType: servedArtifactMediaType(kind, row.relative_path, bytes),
+    contentType: servedArtifactMediaType(kind, relativePath, bytes),
     contentHash: row.content_hash,
     kind,
   };
@@ -276,7 +296,9 @@ export async function readPublishedArtifactContent(
     }
     let bytes: Buffer;
     try {
-      bytes = await readStoredArtifactFile(storageKeyForRecord(record), row.version, row.relative_path);
+      bytes = await ioPromise(() =>
+        readStoredArtifactFile(storageKeyForRecord(record), row.version, row.relative_path!),
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("escapes") || message === "Artifact path denied") throw denied();

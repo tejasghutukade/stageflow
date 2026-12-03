@@ -1,6 +1,8 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { probeProjectMcpServer } from "../agent/piIsolatedMcpProbe.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 
@@ -21,11 +23,17 @@ export function registerProjectMcpTools(
       }),
     },
     async ({ name }, ctx) => {
-      const result = await probeProjectMcpServer({
-        projectRoot: root,
-        name,
-        signal: ctx.mcpReq.signal,
-      });
+      const result = await runEffect(
+        Effect.tryPromise({
+          try: () =>
+            probeProjectMcpServer({
+              projectRoot: root,
+              name,
+              signal: ctx.mcpReq.signal,
+            }),
+          catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
       return textResult(result);
     },
   );

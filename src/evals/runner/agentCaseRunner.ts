@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { isAgentError } from "../../agents/errors.js";
 import { createEvalGate, type EvalGate } from "../../agents/evalGate.js";
 import type { AgentHostContext } from "../../agents/hostContext.js";
@@ -32,6 +33,7 @@ import type {
   RunCaseRequest,
   RunCaseResult,
 } from "../types.js";
+import { runEffect } from "../../effect/runEffect.js";
 
 export const EVAL_CASE_WALL_CLOCK_GRACE_MS = 60_000;
 export const EVAL_TURN_STOP_GRACE_MS = 10_000;
@@ -118,6 +120,15 @@ function errorText(error: unknown): string {
   return "agent.backend_failed";
 }
 
+function runnerAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+    }),
+  );
+}
+
 export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunner {
   const clock = deps.now ?? Date.now;
   const wallGraceMs = deps.wallClockGraceMs ?? EVAL_CASE_WALL_CLOCK_GRACE_MS;
@@ -136,7 +147,10 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
   async function simulatorFor(plan: EvalPlan, host: AgentRunnerHost, definition: AgentDefinition): Promise<SimulatorModel> {
     const modelId = plan.userModel as string;
     if (deps.simulatorModel) return deps.simulatorModel({ projectRoot: plan.projectRoot, definition, modelId, host });
-    const prices = (await deps.loadPrices?.([modelId], plan.projectRoot).catch(() => undefined)) ?? new Map<string, ModelPrice>();
+    const loaded = deps.loadPrices
+      ? await runnerAwait(() => deps.loadPrices!([modelId], plan.projectRoot)).catch(() => undefined)
+      : undefined;
+    const prices = loaded ?? new Map<string, ModelPrice>();
     return createBackendSimulatorModel({
       backend: host.backend,
       projectRoot: plan.projectRoot,
@@ -195,7 +209,8 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
     const sessionMinutes = Math.ceil((conversation.maxTurns * conversation.turnTimeoutMs) / 60_000) + SESSION_OVERHEAD_MINUTES;
     let sessionId: string;
     try {
-      const session = await service.openSession(plan.projectRoot, target.agentId, {
+      const session = await runnerAwait(() =>
+        service.openSession(plan.projectRoot, target.agentId, {
         source: "eval",
         sourceRef: plan.evalRunId,
         title: `eval ${plan.evalId} ${plan.evalRunId} ${req.caseId}.${req.repeatIndex}`,
@@ -205,7 +220,8 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
           limits: { max_turns: conversation.maxTurns + 1, session_minutes: sessionMinutes, cost_usd: null },
           capture: "full",
         },
-      });
+        }),
+      );
       sessionId = session.id;
     } catch (err) {
       const code = isAgentError(err) && (err.code === "agent.archived" || err.code === "agent.revision_not_found") ? "EVAL_AGENT_FAILED" : "EVAL_ENGINE_ERROR";
@@ -279,7 +295,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
         if (wallExpired) return { kind: "failed", code: "EVAL_AGENT_TIMEOUT", message: "Conversation exceeded its time limit", stopReason: "timeout" };
         let step;
         try {
-          step = await driver.next({ turn, transcript, signal: caseCtl.signal });
+          step = await runnerAwait(() => driver.next({ turn, transcript, signal: caseCtl.signal }));
         } catch (err) {
           if (state.cancelled) return { kind: "cancelled" };
           if (wallExpired) return { kind: "failed", code: "EVAL_AGENT_TIMEOUT", message: "Conversation exceeded its time limit", stopReason: "timeout" };
@@ -301,7 +317,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
             (detail) => ({ ok: true as const, detail }),
             (err: unknown) => ({ ok: false as const, err }),
           );
-        const outcome = await Promise.race([sent, stuck]);
+        const outcome = await runnerAwait(() => Promise.race([sent, stuck]));
         clearTimeout(turnTimer);
         turnsDone = turn;
 
@@ -348,7 +364,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
 
     let result: RunCaseResult;
     try {
-      const detail = await service.getSession(plan.projectRoot, sessionId);
+      const detail = await runnerAwait(() => service.getSession(plan.projectRoot, sessionId));
       syncSpend(detail);
       const root = sumTurns(detail);
       let childCost = 0;
@@ -356,7 +372,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
       let childOut = 0;
       let childCalls = 0;
       for (const child of service.listChildSessions(sessionId)) {
-        const childDetail = await service.getSession(plan.projectRoot, child.id);
+        const childDetail = await runnerAwait(() => service.getSession(plan.projectRoot, child.id));
         const sums = sumTurns(childDetail);
         childCost += sums.costUsd;
         childIn += sums.tokensIn;
@@ -413,15 +429,13 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
     } finally {
       try {
         const children = service.listChildSessions(sessionId);
-        await chat.closeEvalSession(plan.projectRoot, sessionId);
+        await runnerAwait(() => chat.closeEvalSession(plan.projectRoot, sessionId));
         for (const child of children) {
-          await chat.release(child.id);
+          await runnerAwait(() => chat.release(child.id));
           service.forgetEvalSession(child.id);
           evalGates.delete(child.id);
         }
-      } catch {
-        /* the runtime session is dropped with the Host at the latest */
-      }
+      } catch {}
       evalGates.delete(sessionId);
       evalConsumers?.delete(sessionId);
       evalConsumer = undefined;
@@ -438,11 +452,13 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
       state.cancelled = true;
       state.abort.abort();
       const host = deps.host();
-      await Promise.all(
-        [...state.active.entries()].map(async ([sessionId, entry]) => {
-          host?.chat.stop(sessionId);
-          await entry.done;
-        }),
+      await runnerAwait(() =>
+        Promise.all(
+          [...state.active.entries()].map(async ([sessionId, entry]) => {
+            host?.chat.stop(sessionId);
+            await entry.done;
+          }),
+        ),
       );
     },
     spend: (evalRunId) => states.get(evalRunId)?.spend ?? 0,

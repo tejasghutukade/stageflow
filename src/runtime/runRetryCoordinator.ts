@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort } from "../agent/port.js";
 import type {
   RunPipelineDagSnapshot,
@@ -21,6 +24,7 @@ import {
   assertStageRetryEligible,
   resumesRunOnStageRetry,
 } from "./runActionEligibility.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export {
   assertStageRetryEligible,
@@ -29,20 +33,27 @@ export {
 } from "./runActionEligibility.js";
 
 export class DuplicateRetryRootError extends Error {
+  declare readonly _tag: "DuplicateRetryRootError";
   constructor(runId: string, stageId: string) {
     super(`Retry already in progress for run ${runId} stage ${stageId}`);
     this.name = "DuplicateRetryRootError";
   }
 }
 
+defineErrorTag(DuplicateRetryRootError, "DuplicateRetryRootError");
+
 export class RetryCoordinatorInactiveError extends Error {
+  declare readonly _tag: "RetryCoordinatorInactiveError";
   constructor(runId: string) {
     super(`Retry coordinator is not active for run ${runId}`);
     this.name = "RetryCoordinatorInactiveError";
   }
 }
 
+defineErrorTag(RetryCoordinatorInactiveError, "RetryCoordinatorInactiveError");
+
 export class RetryRootWaitTimeoutError extends Error {
+  declare readonly _tag: "RetryRootWaitTimeoutError";
   constructor(runId: string, stageId: string, attempt: number) {
     super(
       `Retry root wait timed out for run ${runId} stage ${stageId} attempt ${attempt}`,
@@ -50,6 +61,8 @@ export class RetryRootWaitTimeoutError extends Error {
     this.name = "RetryRootWaitTimeoutError";
   }
 }
+
+defineErrorTag(RetryRootWaitTimeoutError, "RetryRootWaitTimeoutError");
 
 type RootWaiter = {
   resolve: () => void;
@@ -391,12 +404,22 @@ export class RunRetryCoordinator {
         insertedForResume = tracked.insertedForResume === true;
 
         if (resumesRunOnStageRetry(priorRunStatus)) {
-          await store.updateRunStatus(runId, "running");
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "running");
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
           bumpedRunning = true;
         }
       }
 
-      const existingAttempts = await store.countStageAttempts(runId, stageId);
+      const existingAttempts = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.countStageAttempts(runId, stageId);
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
       if (existingAttempts === 0) {
         const snap = detail.stages.find((s) => s.stage_id === stageId);
         if (

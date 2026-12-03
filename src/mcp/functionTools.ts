@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import {
   CatalogPathError,
@@ -29,9 +31,23 @@ function invoker(deps: McpToolDeps): FunctionInvoker {
   return deps.functionInvoker;
 }
 
+function functionDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof CatalogPathError || isFunctionError(cause)
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 async function call(work: () => Promise<unknown>) {
   try {
-    return textResult(await work());
+    return textResult(await functionDep(work));
   } catch (error) {
     if (error instanceof CatalogPathError) {
       return textResult(catalogPathErrorBody(error), true);
@@ -64,7 +80,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     async (wire: string | undefined): Promise<string> => {
       if (wire === undefined) return defaultAgentProjectRoot(deps.cwd);
       const resolve = writable ? resolveWritableCatalogRoot : resolveCatalogStartInput;
-      const { wireRoot } = await resolve(roots, wire);
+      const { wireRoot } = await functionDep(() => resolve(roots, wire));
       return wireRoot.path;
     };
   const readRoot = catalogRoot(false);
@@ -83,7 +99,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
       try {
-        const project = await readRoot(value.project_root);
+        const project = await functionDep(() => readRoot(value.project_root));
         if (value.id === undefined) {
           return call(async () => ({ functions: await service().list(project) }));
         }
@@ -117,8 +133,8 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
       try {
-        const project = await writeRoot(value.project_root);
-        const target = await targetForPath(deps, project);
+        const project = await functionDep(() => writeRoot(value.project_root));
+        const target = await functionDep(() => targetForPath(deps, project));
         if (value.mode === "create") {
           if (value.copy_from !== undefined) {
             return call(async () =>
@@ -195,7 +211,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     },
     async ({ id, source, input, real, mocks, timeoutMs, memoryLimitBytes, project_root }) => {
       try {
-        const project = await writeRoot(project_root);
+        const project = await functionDep(() => writeRoot(project_root));
         return call(async () =>
           invoker(deps).test(project, id!, {
           ...(source !== undefined ? { source } : {}),
@@ -223,7 +239,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     },
     async ({ id, project_root }) => {
       try {
-        return call(async () => service().delete(await writeRoot(project_root), id!));
+        return call(async () => service().delete(await functionDep(() => writeRoot(project_root)), id!));
       } catch (error) {
         if (error instanceof CatalogPathError) {
           return textResult(catalogPathErrorBody(error), true);

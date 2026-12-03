@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export const STATIC_CONTENT_MAX_BYTES = 5 * 1024 * 1024;
 export const LIVE_PROGRAM_MAX_BYTES = 128 * 1024;
 export const LIVE_HTML_MAX_BYTES = 256 * 1024;
@@ -23,6 +24,7 @@ export const ARTIFACT_VERSIONS_KEEP_ENV = "STAGEFLOW_ARTIFACT_VERSIONS_KEEP";
 export type ArtifactIssue = { path: string; message: string; code?: string };
 
 export class ArtifactPublishError extends Error {
+  declare readonly _tag: "ArtifactPublishError";
   constructor(
     readonly status: number,
     readonly code: string,
@@ -35,6 +37,8 @@ export class ArtifactPublishError extends Error {
     this.name = "ArtifactPublishError";
   }
 }
+
+defineErrorTag(ArtifactPublishError, "ArtifactPublishError");
 
 export function artifactVersionsToKeep(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env[ARTIFACT_VERSIONS_KEEP_ENV];

@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import { decide, foldRunState, type EnginePipeline } from "./decide.js";
@@ -40,6 +42,21 @@ function isConflict(error: unknown): boolean {
   return error instanceof RunEventStoreError && error.code === "EVENT_SEQ_CONFLICT";
 }
 
+function preserveEngineError(cause: unknown): Error {
+  if (cause instanceof RunEventStoreError || cause instanceof EngineError) return cause;
+  if (cause instanceof Error) return cause;
+  return new Error(String(cause));
+}
+
+async function engineAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: preserveEngineError,
+    }),
+  );
+}
+
 /**
  * Drives one run from its event log: read events, `decide`, apply commands.
  * A non-empty log is continued as is, which is how a run resumes; attempts
@@ -69,9 +86,9 @@ export async function runEngine(
 
   const appendAtTail = async (events: RunEvent[]): Promise<void> => {
     for (;;) {
-      const last = await store.lastSeq(owner, runId);
+      const last = await engineAwait(() => store.lastSeq(owner, runId));
       try {
-        await store.append(owner, runId, last, events.map(stamp));
+        await engineAwait(() => store.append(owner, runId, last, events.map(stamp)));
         return;
       } catch (error) {
         if (!isConflict(error)) throw error;
@@ -132,18 +149,20 @@ export async function runEngine(
   try {
     for (;;) {
       if (fatal !== undefined) throw fatal;
-      const events: StoredRunEvent[] = await store.read(owner, runId);
+      const events: StoredRunEvent[] = await engineAwait(() => store.read(owner, runId));
 
       if (events.length === 0) {
         try {
-          await store.append(owner, runId, 0, [
+          await engineAwait(() =>
+            store.append(owner, runId, 0, [
             stamp({
               type: "RunStarted",
               pipelineId: input.pipelineId,
               revision: input.revision,
               dag: pipeline.dag,
             }),
-          ]);
+            ]),
+          );
         } catch (error) {
           if (!isConflict(error)) throw error;
         }
@@ -219,7 +238,9 @@ export async function runEngine(
 
       if (batch.length > 0) {
         try {
-          await store.append(owner, runId, events[events.length - 1]!.seq, batch.map(stamp));
+          await engineAwait(() =>
+            store.append(owner, runId, events[events.length - 1]!.seq, batch.map(stamp)),
+          );
         } catch (error) {
           if (isConflict(error)) continue;
           throw error;

@@ -20,6 +20,11 @@ import { registerConnectionTools } from "./connectionTools.js";
 import { registerGetStartedTool } from "./getStartedTool.js";
 import { registerMemoryHostTools } from "./memoryHostTools.js";
 import { withToolDefaults } from "./defineTool.js";
+import { runStartRun } from "./startRunMcpKinds.js";
+import { startRunFlatSchema } from "../toolkit/runToolModes.js";
+import { catalogReadErrorMessage, CatalogSourceError } from "../config/catalogSource.js";
+import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
+import { PipelinePreflightError } from "../runtime/pipelineRunner.js";
 
 export type { McpToolDeps };
 
@@ -68,6 +73,34 @@ export function registerMcpTools(
   registerAgentTools(server, deps);
   registerFunctionTools(server, deps);
   registerArtifactTools(server, deps);
+
+  server.registerTool(
+    "start_run",
+    {
+      description:
+        "Start a pipeline run. pipeline: catalog-relative path or inline { id, stages: [...] } (YAML bodies, no uses: refs). task_path XOR task (inline task may set repository/ref or checkout; repository XOR checkout is task.binding_conflict). project_root, checkout (catalog-relative; prefer this name; absolute is absolute_path_not_allowed), checkout_override (alias of checkout), skip_gates, git_sha, ci_pr_url, ci_job_url, skills (name → { relativePath: utf-8 contents }; requires SKILL.md; under runs/<runId>/skills/, never the worktree). Returns { runId } or { runId, queued: true, queuePosition }. Errors: busy_capacity, busy_checkout, insufficient_disk, start.token_rejected, skills_*, inline_pipeline_too_large, catalog path-contract codes.",
+      inputSchema: startRunFlatSchema,
+    },
+    async (args) => {
+      try {
+        return await runStartRun(deps, args);
+      } catch (err) {
+        if (err instanceof PipelineValidationError) {
+          return textResult({ error: "Pipeline validation failed", validation: err.result }, true);
+        }
+        if (err instanceof PipelinePreflightError) {
+          return textResult(err.toNetworkBody(), true);
+        }
+        if (err instanceof CatalogSourceError) {
+          return textResult(
+            { error: catalogReadErrorMessage(err, String(err.path)), status: 400 },
+            true,
+          );
+        }
+        throw err;
+      }
+    },
+  );
 
   server.registerTool(
     "wait_run",

@@ -1,9 +1,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { ChannelError } from "../channels/errors.js";
 import { channelErrorStatus } from "../channels/errorInfo.js";
 import type { ChannelService } from "../channels/service.js";
+import { runEffect } from "../effect/runEffect.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function channelCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ChannelError ? cause : cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 const MAX_BODY_BYTES = 65536;
 
@@ -40,8 +52,16 @@ export async function handleChannelRoutes(
   try {
     if (isMeta && method === "GET") { json(res, 200, service.meta()); return true; }
     if (isCollection && method === "GET") { json(res, 200, service.list()); return true; }
-    if (isCollection && method === "POST") { json(res, 201, await service.create(await readBody(req))); return true; }
-    if (isTest && method === "POST") { json(res, 200, await service.test(await readBody(req))); return true; }
+    if (isCollection && method === "POST") {
+      const body = await readBody(req);
+      json(res, 201, await channelCall(() => service.create(body)));
+      return true;
+    }
+    if (isTest && method === "POST") {
+      const body = await readBody(req);
+      json(res, 200, await channelCall(() => service.test(body)));
+      return true;
+    }
     if (idMatch) {
       let id: string;
       try {
@@ -50,7 +70,7 @@ export async function handleChannelRoutes(
         throw new ChannelError("CHANNEL_INVALID_INPUT");
       }
       if (idMatch[2] === "check" && method === "POST") {
-        const health = await service.checkNow(id);
+        const health = await channelCall(() => service.checkNow(id));
         if (health) json(res, 200, health); else json(res, 404, { code: "CHANNEL_NOT_FOUND" });
         return true;
       }
@@ -58,8 +78,16 @@ export async function handleChannelRoutes(
         json(res, 200, service.validateTarget(id, await readBody(req)));
         return true;
       }
-      if (!idMatch[2] && method === "PATCH") { json(res, 200, await service.update(id, await readBody(req))); return true; }
-      if (!idMatch[2] && method === "DELETE") { await service.remove(id); json(res, 200, { removed: true }); return true; }
+      if (!idMatch[2] && method === "PATCH") {
+        const body = await readBody(req);
+        json(res, 200, await channelCall(() => service.update(id, body)));
+        return true;
+      }
+      if (!idMatch[2] && method === "DELETE") {
+        await channelCall(() => service.remove(id));
+        json(res, 200, { removed: true });
+        return true;
+      }
     }
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_STORAGE_FAILED";

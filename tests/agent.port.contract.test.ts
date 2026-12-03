@@ -2,9 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeAgent, fakeHitlResumePath } from "../src/agent/fakeAgent.js";
-import type { StagePort, StageRunInput } from "../src/agent/port.js";
+import type { StageHandle, StagePort, StageRunInput } from "../src/agent/port.js";
+import { StagePortService, stagePortFromInstance } from "../src/agent/stagePortEffect.js";
+import { runEffect } from "../src/effect/runEffect.js";
 import { attemptContext } from "../src/runtime/stageAttemptContext.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { createEmitStageEnvelopeTool } from "../src/tools/emitStageEnvelope.js";
@@ -275,6 +278,59 @@ describe("StagePort contract", () => {
     expect(existsSync(fakeHitlResumePath(roots, "work~2"))).toBe(true);
     expect(existsSync(fakeHitlResumePath(roots, "work"))).toBe(false);
     await handle.close({ park: true });
+  });
+
+  it("closes a fake stage handle through the stage port layer", async () => {
+    const runWs = await makeTempDir();
+    const agent = new FakeAgent({
+      type: "wait_then_emit",
+      waitRequests: ["need-input"],
+      envelope: { status: "success", summary: "ok", artifacts: [] },
+    });
+    const handle = agent.openStage({
+      ...baseInput,
+      roots: buildStageRoots(runWs, "clarify"),
+    });
+    const waiting = await handle.next();
+    expect(waiting).toEqual({ status: "waiting_for_input", request: "need-input" });
+
+    await runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        yield* stagePort.close(handle);
+      }).pipe(Effect.provide(stagePortFromInstance(agent))),
+    );
+
+    const closed = await handle.next();
+    expect(closed).toEqual({
+      status: "completed",
+      result: { ok: false, reason: "stage handle closed" },
+    });
+
+    const failed = new Error("close failed");
+    const handleClose: StageHandle = {
+      stageId: "clarify",
+      async next() {
+        return { status: "completed", result: { ok: false, reason: "not used" } };
+      },
+      deliverAnswer() {},
+      async close() {
+        throw failed;
+      },
+    };
+    const rejecting: StagePort = {
+      openStage: () => handleClose,
+      async runStage() {
+        return { ok: false, reason: "not used" };
+      },
+    };
+    const error = await runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        yield* stagePort.close(handleClose);
+      }).pipe(Effect.provide(stagePortFromInstance(rejecting))),
+    ).catch((cause: unknown) => cause);
+    expect(error).toBe(failed);
   });
 });
 

@@ -1,12 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { Effect } from "effect";
 import { probeProjectMcpServer } from "../agent/piIsolatedMcpProbe.js";
 import {
   assertServerName,
   deleteMcpSecret,
   isMcpHostStateError,
+  McpHostStateError,
   mcpEnvAllowNames,
-  listMcpSecretNames,
   parsePastedMcpJson,
   readHostMcpServers,
   removeHostMcpServer,
@@ -31,8 +32,13 @@ import {
   loadMcpCatalog,
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
-import { globalStageflowHome } from "../project/globalHome.js";
+import { runEffect } from "../effect/runEffect.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
+import { createFileSecretSource, mcpSecretsFilePath } from "../secrets/fileSecretSource.js";
+import { SecretSourceError } from "../secrets/secretSource.js";
+import { SecretSourceService, secretSourceFromInstance } from "../secrets/secretSourceEffect.js";
 
 export type ProjectMcpRoutesCtx = {
   projectRoot: string;
@@ -40,6 +46,30 @@ export type ProjectMcpRoutesCtx = {
   json: (res: ServerResponse, status: number, body: unknown) => void;
   secretSource?: import("../secrets/secretSource.js").SecretSource;
 };
+
+async function listedMcpSecretNames(
+  home: string,
+  source: ProjectMcpRoutesCtx["secretSource"],
+): Promise<string[]> {
+  const resolved = source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home });
+  try {
+    const names = await runEffect(
+      Effect.gen(function* () {
+        const secrets = yield* SecretSourceService;
+        return yield* secrets.list(LOCAL_OWNER, "mcp");
+      }).pipe(Effect.provide(secretSourceFromInstance(resolved))),
+    );
+    return names.sort();
+  } catch (err) {
+    if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") {
+      throw new McpHostStateError(
+        mcpSecretsFilePath(home),
+        "is not a JSON object of secret names to values",
+      );
+    }
+    throw err;
+  }
+}
 
 function requestAbortSignal(req: IncomingMessage): AbortSignal {
   const controller = new AbortController();
@@ -160,7 +190,7 @@ async function handleRoutes(
     for (const [server, entry] of Object.entries(servers)) {
       for (const v of requiredVars(entry)) usedBy.set(v, [...(usedBy.get(v) ?? []), server]);
     }
-    const stored = new Set(listMcpSecretNames(home, secretSource));
+    const stored = new Set(await listedMcpSecretNames(home, secretSource));
     const allowed = new Set(mcpEnvAllowNames());
     json(res, 200, {
       secrets: [...stored].map((name) => ({ name, usedBy: usedBy.get(name) ?? [] })),

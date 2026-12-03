@@ -1,8 +1,11 @@
 import { rm } from "node:fs/promises";
+import { Effect } from "effect";
 import type { A2aStore } from "../a2a/store.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
+import { runEffect } from "../effect/runEffect.js";
 import { logArtifactIndexFailure } from "../runstore/artifactRetention.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { reclaimWorkspaceBinding } from "./repositoryMaterialize.js";
 
 /**
@@ -61,5 +64,10 @@ export async function deleteRunEverywhere(
     }
   }
 
-  await store.deleteRun(runId);
+  await runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      yield* runStore.deleteRun(runId);
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
 }

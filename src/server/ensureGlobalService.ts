@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { type ChildProcess, spawn as spawnDefault } from "node:child_process";
 import { chmodSync, openSync } from "node:fs";
 import path from "node:path";
@@ -190,7 +192,7 @@ export interface EnsureGlobalServiceOptions {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 /**

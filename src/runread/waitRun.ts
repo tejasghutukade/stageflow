@@ -1,5 +1,9 @@
+import { Cause, Effect, Exit, type ManagedRuntime, Option, Queue, Stream } from "effect";
+import { sleepWithSignal } from "../effect/time.js";
 import type { RunProjection } from "../projection/projectRun.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
+import { getRunChangeBusFromWrappedStore } from "../runtime/runChangeBus.js";
 import { mapStoreLookupError } from "../server/operatorResults.js";
 import { projectRun } from "../projection/projectRun.js";
 
@@ -40,6 +44,7 @@ export type WaitRunOpts = {
   timeoutMs?: number;
   until?: WaitUntil;
   signal?: AbortSignal;
+  runtime?: ManagedRuntime.ManagedRuntime<RunStoreService, never>;
   onProgress?: (info: WaitRunProgressInfo) => void | Promise<void>;
 };
 
@@ -113,21 +118,7 @@ export function classifyWaitWake(
 }
 
 export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(Object.assign(new Error("aborted"), { code: "aborted" as const }));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(Object.assign(new Error("aborted"), { code: "aborted" as const }));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+  return sleepWithSignal(ms, signal);
 }
 
 export async function waitRun(opts: WaitRunOpts): Promise<WaitRunResult> {
@@ -138,74 +129,112 @@ export async function waitRun(opts: WaitRunOpts): Promise<WaitRunResult> {
   }
 
   const signal = opts.signal;
+  const aborted: WaitRunFailure = { ok: false, error: "wait aborted", code: "aborted" };
+  if (signal?.aborted) {
+    return aborted;
+  }
+
+  const timeoutMs = clamped.value;
   const started = Date.now();
   let hadWaited = false;
   let pollCount = 0;
   let lastProgressAt = 0;
 
-  while (true) {
-    if (signal?.aborted) {
-      return { ok: false, error: "wait aborted", code: "aborted" };
-    }
+  const readOnce = Effect.gen(function* () {
+    const runStore = yield* RunStoreService;
+    return yield* runStore.readRun(opts.runId);
+  }).pipe(
+    Effect.map((detail) => ({ ok: true as const, detail })),
+    Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+  );
 
-    let detail;
-    try {
-      detail = await opts.store.readRun(opts.runId);
-    } catch (err) {
-      const mapped = mapStoreLookupError(err, { policy: "run" });
-      return {
-        ok: false,
-        error: mapped.error,
-        status: mapped.status,
-      };
-    }
-
-    const run = projectRun(detail);
-    const wake = classifyWaitWake(run, untilVal, hadWaited);
-    const elapsed_ms = Date.now() - started;
-    if (wake !== null) {
-      return {
-        ok: true,
-        reason: wake,
-        elapsed_ms,
-        until: untilVal,
-        run,
-      };
-    }
-
-    if (elapsed_ms >= clamped.value) {
-      return {
-        ok: true,
-        reason: "timeout",
-        elapsed_ms,
-        until: untilVal,
-        run,
-      };
-    }
-
-    if (
-      opts.onProgress &&
-      elapsed_ms - lastProgressAt >= PROGRESS_EVERY_MS
-    ) {
-      try {
-        const maybe = opts.onProgress({
-          progress: pollCount,
-          message: `waiting until=${untilVal} elapsed_ms=${elapsed_ms}`,
-        });
-        void Promise.resolve(maybe).catch(() => {});
-      } catch {
+  const step = (): Effect.Effect<WaitStep, never, RunStoreService> =>
+    Effect.gen(function* () {
+      const read = yield* readOnce;
+      if (!read.ok) {
+        const mapped = mapStoreLookupError(read.error, { policy: "run" });
+        return {
+          done: true as const,
+          result: { ok: false as const, error: mapped.error, status: mapped.status },
+        };
       }
-      lastProgressAt = elapsed_ms;
-    }
+      const run = projectRun(read.detail);
+      const wake = classifyWaitWake(run, untilVal, hadWaited);
+      const elapsed_ms = Date.now() - started;
+      if (wake !== null) {
+        return {
+          done: true as const,
+          result: { ok: true as const, reason: wake, elapsed_ms, until: untilVal, run },
+        };
+      }
+      if (elapsed_ms >= timeoutMs) {
+        return {
+          done: true as const,
+          result: { ok: true as const, reason: "timeout" as const, elapsed_ms, until: untilVal, run },
+        };
+      }
+      if (opts.onProgress && elapsed_ms - lastProgressAt >= PROGRESS_EVERY_MS) {
+        try {
+          const maybe = opts.onProgress({
+            progress: pollCount,
+            message: `waiting until=${untilVal} elapsed_ms=${elapsed_ms}`,
+          });
+          void Promise.resolve(maybe).catch(() => {});
+        } catch {
+        }
+        lastProgressAt = elapsed_ms;
+      }
+      hadWaited = true;
+      pollCount += 1;
+      return { done: false as const };
+    });
 
-    const remaining = clamped.value - elapsed_ms;
-    const sleepMs = Math.min(POLL_INTERVAL_MS, remaining);
-    try {
-      await sleepAbortable(sleepMs, signal);
-    } catch {
-      return { ok: false, error: "wait aborted", code: "aborted" };
+  const bus = getRunChangeBusFromWrappedStore(opts.store as RunStore);
+  const busWakes: Stream.Stream<void> =
+    bus === undefined
+      ? Stream.empty
+      : Stream.callback<void>(
+          (queue) =>
+            Effect.acquireRelease(
+              Effect.sync(() =>
+                bus.on((event) => {
+                  if (event.runId === opts.runId) Queue.offerUnsafe(queue, undefined);
+                }),
+              ),
+              (unsubscribe) => Effect.sync(unsubscribe),
+            ),
+          { bufferSize: 1, strategy: "sliding" },
+        );
+  const pollWakes: Stream.Stream<void> = Stream.fromEffectRepeat(Effect.sleep(POLL_INTERVAL_MS));
+  const deadline: Stream.Stream<void> = Stream.fromEffect(Effect.sleep(timeoutMs));
+
+  const program = Stream.make<void[]>(undefined).pipe(
+    Stream.concat(Stream.merge(Stream.merge(pollWakes, busWakes), deadline)),
+    Stream.mapEffect(step),
+    Stream.takeUntil((s) => s.done),
+    Stream.runLast,
+  );
+
+  const runOptions = signal === undefined ? undefined : { signal };
+  const exit = await (opts.runtime !== undefined
+    ? opts.runtime.runPromiseExit(program, runOptions)
+    : Effect.runPromiseExit(
+        program.pipe(Effect.provide(runStoreFromInstance(opts.store as RunStore))),
+        runOptions,
+      ));
+
+  if (Exit.isFailure(exit)) {
+    if (signal?.aborted || Cause.hasInterrupts(exit.cause)) {
+      return aborted;
     }
-    hadWaited = true;
-    pollCount += 1;
+    const mapped = mapStoreLookupError(Cause.squash(exit.cause), { policy: "run" });
+    return { ok: false, error: mapped.error, status: mapped.status };
   }
+  const last = exit.value;
+  if (Option.isSome(last) && last.value.done) {
+    return last.value.result;
+  }
+  return aborted;
 }
+
+type WaitStep = { done: false } | { done: true; result: WaitRunResult };

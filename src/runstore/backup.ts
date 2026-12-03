@@ -25,6 +25,7 @@ import { readFilesystemSize } from "./diskUsage.js";
 import type { RunStore } from "./port.js";
 import { collectPublishedArtifactBackupMembers } from "../artifacts/storeInventory.js";
 import { isInsideDir } from "./workspaceLayout.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type BackupErrorCode =
   | "backup_insufficient_disk"
@@ -34,6 +35,7 @@ export type BackupErrorCode =
   | "backup_fingerprint_skew";
 
 export class BackupError extends Error {
+  declare readonly _tag: "BackupError";
   readonly code: BackupErrorCode;
   readonly detail?: Record<string, unknown>;
 
@@ -48,6 +50,8 @@ export class BackupError extends Error {
     if (detail !== undefined) this.detail = detail;
   }
 }
+
+defineErrorTag(BackupError, "BackupError");
 
 export type BackupContentsFlag =
   | "state.db"

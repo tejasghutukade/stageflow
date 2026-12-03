@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { auditLastUsedByProfile, type AuditSink } from "../browser/auditSink.js";
 import type {
   BrowserEnv,
@@ -100,6 +102,16 @@ function scopeOf(deps: { scope?: string }): string {
   return deps.scope ?? LOCAL_OWNER.id;
 }
 
+function browserCmdCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
+
 class CliError extends Error {
   constructor(
     message: string,
@@ -120,7 +132,7 @@ function defaultIsRunLive(): RunLiveness {
       if (!existsSync(path.join(resolveStoreRoot(home), "state.db"))) return false;
       if (storeNeedsHostMigration(home)) return true;
       inner ??= createRunLiveness(createRunStore({ rootDir: home, openerMode: "assert" }));
-      return await inner(runId);
+      return await browserCmdCall(() => inner!(runId));
     } catch {
       return true;
     }
@@ -240,12 +252,12 @@ async function withProfile(
   fn: (handle: ProfileHandle) => Promise<number>,
   options: { create: boolean },
 ): Promise<number> {
-  const names = await deps.store.list(scopeOf(deps));
+  const names = await browserCmdCall(() => deps.store.list(scopeOf(deps)));
   if (!options.create && !names.includes(name)) {
     throw new CliError(`Profile "${name}" does not exist. Create it with sf browser login.`, "not_found", BROWSER_EXIT.error);
   }
   const owner = newOwner();
-  const got = await deps.locks.acquire({ scope: scopeOf(deps), name }, owner);
+  const got = await browserCmdCall(() => deps.locks.acquire({ scope: scopeOf(deps), name }, owner));
   if (got.status === "queued") {
     throw new CliError(
       `Profile "${name}" is in use by run ${got.holder.runId}${got.holder.stageId !== undefined ? ` stage ${got.holder.stageId}` : ""}. Try again when it finishes.`,
@@ -254,10 +266,10 @@ async function withProfile(
     );
   }
   try {
-    const handle = await deps.store.open({ scope: scopeOf(deps), name });
+    const handle = await browserCmdCall(() => deps.store.open({ scope: scopeOf(deps), name }));
     return await fn(handle);
   } finally {
-    await got.release().catch(() => undefined);
+    await browserCmdCall(() => got.release().catch(() => undefined));
   }
 }
 
@@ -267,12 +279,14 @@ async function envFor(
   browser: StageBrowserConfig,
   humanLogin = false,
 ): Promise<BrowserEnv> {
-  return deps.host.profileBrowserEnv({
-    runId: newOwner().runId,
-    browser,
-    profile: handle,
-    ...(humanLogin ? { humanLogin: true } : {}),
-  });
+  return browserCmdCall(() =>
+    deps.host.profileBrowserEnv({
+      runId: newOwner().runId,
+      browser,
+      profile: handle,
+      ...(humanLogin ? { humanLogin: true } : {}),
+    }),
+  );
 }
 
 function emit(deps: BrowserCommandDeps, json: boolean, doc: unknown, text: string[]): void {
@@ -302,7 +316,7 @@ function catalogFor(deps: BrowserCommandDeps) {
 }
 
 async function profilesCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
-  const summaries = await catalogFor(deps).list();
+  const summaries = await browserCmdCall(() => catalogFor(deps).list());
   const profiles = summaries.map((s) => ({
     name: s.name,
     last_used: s.last_used_at,
@@ -329,26 +343,26 @@ async function profilesCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number>
 
 async function unpinCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
   const name = requireName(p);
-  const summary = await catalogFor(deps).unpin(name);
+  const summary = await browserCmdCall(() => catalogFor(deps).unpin(name));
   emit(deps, p.json, { unpinned: true, name, profile: summary }, [`"${name}" will use the Host's own browser again.`]);
   return BROWSER_EXIT.ok;
 }
 
 async function statusCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
   const name = requireName(p);
-  const exists = (await deps.store.list(scopeOf(deps))).includes(name);
+  const exists = (await browserCmdCall(() => deps.store.list(scopeOf(deps)))).includes(name);
   let lock: { run_id: string; stage_id: string | null; live: boolean } | null = null;
-  const holder = await deps.locks.holder({ scope: scopeOf(deps), name });
+  const holder = await browserCmdCall(() => deps.locks.holder({ scope: scopeOf(deps), name }));
   if (holder !== undefined) {
     lock = {
       run_id: holder.runId,
       stage_id: holder.stageId ?? null,
-      live: await deps.isRunLive(holder.runId).catch(() => true),
+      live: await browserCmdCall(() => deps.isRunLive(holder.runId).catch(() => true)),
     };
   }
   let sessionOpen = false;
   if (exists) {
-    const handle = await deps.store.open({ scope: scopeOf(deps), name });
+    const handle = await browserCmdCall(() => deps.store.open({ scope: scopeOf(deps), name }));
     sessionOpen = deps.sessionOpen(await envFor(deps, handle, { profile: name }));
   }
   const doc = { name, exists, locked: lock !== null, lock, session_open: sessionOpen };
@@ -388,7 +402,7 @@ async function checkCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
   return withProfile(deps, name, async (handle) => {
     const env = await envFor(deps, handle, { profile: name, headed: !p.headless, check });
     try {
-      const result = await runLoginCheck(env, check, deps.runner, deps.loginCheck);
+      const result = await browserCmdCall(() => runLoginCheck(env, check, deps.runner, deps.loginCheck));
       emit(deps, p.json, { logged_in: result.logged_in, url: result.url, state: result.state }, [
         `state: ${result.state}`,
         `logged_in: ${result.logged_in === null ? "unknown" : result.logged_in}`,
@@ -400,7 +414,7 @@ async function checkCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
           ? BROWSER_EXIT.loggedOut
           : BROWSER_EXIT.unknown;
     } finally {
-      await closeBrowserSession(env, closeOpts(deps)).catch(() => undefined);
+      await browserCmdCall(() => closeBrowserSession(env, closeOpts(deps)).catch(() => undefined));
     }
   }, { create: false });
 }
@@ -427,7 +441,7 @@ async function loginCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
     let status: "logged_in" | "timeout" | "closed" | "interrupted" = "timeout";
     let url = "";
     try {
-      const opened = await deps.runner(["open", p.url!], env);
+      const opened = await browserCmdCall(() => deps.runner(["open", p.url!], env));
       if (opened.code !== 0) throw new CliError(`Could not open ${p.url}`, "open_failed", BROWSER_EXIT.error);
       if (!p.json) deps.error("Log in in the browser window. Waiting for the login to finish (Ctrl-C to stop).");
       const deadline = Date.now() + timeoutMs;
@@ -437,7 +451,9 @@ async function loginCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
           status = "interrupted";
           break;
         }
-        const got = await deps.runner(["get", "url"], env).catch(() => ({ code: 1 as number | null, stdout: "" }));
+        const got = await browserCmdCall(() =>
+          deps.runner(["get", "url"], env).catch(() => ({ code: 1 as number | null, stdout: "" })),
+        );
         if (got.code === 0) {
           failedReads = 0;
           url = (got.stdout ?? "").trim();
@@ -453,7 +469,7 @@ async function loginCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
         await deps.sleep(pollMs);
       }
     } finally {
-      await closeBrowserSession(env, closeOpts(deps)).catch(() => undefined);
+      await browserCmdCall(() => closeBrowserSession(env, closeOpts(deps)).catch(() => undefined));
     }
     const doc = { logged_in: status === "logged_in", url, state: status };
     emit(deps, p.json, doc, [
@@ -475,7 +491,7 @@ async function loginCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
 
 async function clearCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
   const name = requireName(p);
-  if (!(await deps.store.list(scopeOf(deps))).includes(name)) {
+  if (!(await browserCmdCall(() => deps.store.list(scopeOf(deps)))).includes(name)) {
     throw new CliError(`Profile "${name}" does not exist.`, "not_found", BROWSER_EXIT.error);
   }
   if (!p.yes) {
@@ -493,8 +509,8 @@ async function clearCmd(deps: BrowserCommandDeps, p: Parsed): Promise<number> {
   }
   return withProfile(deps, name, async (handle) => {
     const env = await envFor(deps, handle, { profile: name });
-    await closeBrowserSession(env, closeOpts(deps)).catch(() => undefined);
-    await deps.store.delete({ scope: scopeOf(deps), name });
+    await browserCmdCall(() => closeBrowserSession(env, closeOpts(deps)).catch(() => undefined));
+    await browserCmdCall(() => deps.store.delete({ scope: scopeOf(deps), name }));
     emit(deps, p.json, { cleared: true, name }, [`Cleared profile "${name}".`]);
     return BROWSER_EXIT.ok;
   }, { create: false });

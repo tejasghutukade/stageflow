@@ -67,6 +67,16 @@ describe("channel preflight", () => {
     expect(items.map(i => [i.connection, i.status])).toEqual([["ops", "ok"], ["mail", "channel_check_failed"]]);
   });
 
+  it("checks connections concurrently rather than one after another", async () => {
+    const { root, loaded, provider } = await setup({ channels: [["ops", "#a"], ["mail", "#b"]] });
+    const delay40 = () => new Promise<ConnectionHealth>((resolve) => setTimeout(() => resolve(ok()), 40));
+    provider.checkQueue.push(delay40, delay40);
+    const start = performance.now();
+    const items = await checkStageChannels(loaded, { projectRoot: root, providers: [provider], retryDelaysMs: [1, 1], attemptTimeoutMs: 200 });
+    expect(performance.now() - start).toBeLessThan(80);
+    expect(items.map((i) => [i.connection, i.status])).toEqual([["ops", "ok"], ["mail", "ok"]]);
+  });
+
   it("retries a transient failure and passes when it recovers", async () => {
     const { root, loaded, provider } = await setup();
     provider.checkQueue.push(fail("CHANNEL_CONNECTION_FAILED", true), fail("CHANNEL_RATE_LIMIT", true), ok);

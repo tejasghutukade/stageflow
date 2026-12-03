@@ -1,4 +1,7 @@
+import { Effect } from "effect";
 import { ImapFlow } from "imapflow";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import {
   listCatalogTriggerMatches,
   triggerStoreId,
@@ -135,6 +138,13 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function runWithStore<A>(
+  store: RunStore,
+  effect: Effect.Effect<A, Error, RunStoreService>,
+): Promise<A> {
+  return runEffect(effect.pipe(Effect.provide(runStoreFromInstance(store))));
+}
+
 type MailboxGroup = {
   config: MailboxConfig;
   matches: CatalogTriggerMatch[];
@@ -208,11 +218,17 @@ export class EmailSource implements TriggerSourcePort {
 
     for (const [mailboxKey, group] of groups) {
       for (const match of group.matches) {
-        await this.store.upsertTrigger({
-          id: triggerStoreId(match.project_root, match.definition.id),
-          definitionRef: match.definition_ref,
-          enabled: true,
-        });
+        await runWithStore(
+          this.store,
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.upsertTrigger({
+              id: triggerStoreId(match.project_root, match.definition.id),
+              definitionRef: match.definition_ref,
+              enabled: true,
+            });
+          }),
+        );
       }
       await this.connectMailbox(mailboxKey, group, onFire);
     }
@@ -314,9 +330,21 @@ export class EmailSource implements TriggerSourcePort {
 
     try {
       const { uidNext } = await client.connect();
-      const existing = await this.store.getTriggerAdapterState(mailboxKey, "uid");
+      const existing = await runWithStore(
+        this.store,
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.getTriggerAdapterState(mailboxKey, "uid");
+        }),
+      );
       if (existing === null) {
-        await this.store.setTriggerAdapterState(mailboxKey, "uid", String(Math.max(uidNext - 1, 0)));
+        await runWithStore(
+          this.store,
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.setTriggerAdapterState(mailboxKey, "uid", String(Math.max(uidNext - 1, 0)));
+          }),
+        );
       }
       client.idle();
       conn.reconnectAttempt = 0;
@@ -341,7 +369,13 @@ export class EmailSource implements TriggerSourcePort {
   private async processNewMail(mailboxKey: string): Promise<void> {
     const conn = this.connections.get(mailboxKey);
     if (!conn?.client) return;
-    const watermarkRaw = await this.store.getTriggerAdapterState(mailboxKey, "uid");
+    const watermarkRaw = await runWithStore(
+      this.store,
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.getTriggerAdapterState(mailboxKey, "uid");
+      }),
+    );
     const sinceUid = watermarkRaw !== null ? Number(watermarkRaw) : 0;
     const messages = await conn.client.fetchNewMessages(sinceUid);
     if (messages.length === 0) return;
@@ -364,7 +398,13 @@ export class EmailSource implements TriggerSourcePort {
     }
 
     if (maxUid > sinceUid) {
-      await this.store.setTriggerAdapterState(mailboxKey, "uid", String(maxUid));
+      await runWithStore(
+        this.store,
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.setTriggerAdapterState(mailboxKey, "uid", String(maxUid));
+        }),
+      );
     }
   }
 

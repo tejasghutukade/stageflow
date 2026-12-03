@@ -31,12 +31,14 @@ import { regressionBanner, type BannerEvalInput } from "../listStatus.js";
 import { buildResultRows, RESULT_ROW_STATUSES, type ResultRowStatus } from "./results.js";
 import { activeRunOf, completedRunsNewestFirst, resultToWire, runHeadline, type ActiveRun } from "./runs.js";
 import { suggestionFor } from "./suggestions.js";
+import { defineErrorTag } from "../../effect/errorTag.js";
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
 export const ENGINE_NAME = "promptfoo";
 
 export class EvalApiError extends Error {
+  declare readonly _tag: "EvalApiError";
   constructor(
     readonly status: number,
     readonly code: string,
@@ -47,6 +49,8 @@ export class EvalApiError extends Error {
     this.name = "EvalApiError";
   }
 }
+
+defineErrorTag(EvalApiError, "EvalApiError");
 
 export type IsKnownModel = (id: string) => Promise<boolean>;
 

@@ -1,3 +1,7 @@
+import { Effect } from "effect";
+import { toUntypedFailure } from "../effect/errorTag.js";
+import { KeyedMutex } from "../effect/keyedMutex.js";
+import { runEffect } from "../effect/runEffect.js";
 import {
   closeSync,
   existsSync,
@@ -17,14 +21,13 @@ import {
   pruneNonStageflowLocalHeads,
   remoteUpdate,
 } from "./operations.js";
+import { gitAwait } from "./gitEffect.js";
 
 const FETCH_TIMEOUT_MS = 300_000;
 const LOCK_POLL_MS = 50;
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
 
-type MutexTail = Promise<unknown>;
-
-const mutexTails = new Map<string, MutexTail>();
+const pathLocks = new KeyedMutex();
 
 let remoteUrlOverride: ((repository: string) => string | undefined) | null = null;
 
@@ -35,7 +38,7 @@ export function setBareCacheRemoteUrlOverrideForTests(
 }
 
 export function resetBareCacheStateForTests(): void {
-  mutexTails.clear();
+  pathLocks.clear();
   remoteUrlOverride = null;
 }
 
@@ -70,27 +73,19 @@ function fetchLockPath(cachePath: string): string {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
-async function withInProcessMutex<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = mutexTails.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = prev.then(() => gate);
-  mutexTails.set(key, tail);
-
-  await prev.catch(() => undefined);
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (mutexTails.get(key) === tail) {
-      mutexTails.delete(key);
-    }
-  }
+function withInProcessMutex<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return runEffect(
+    pathLocks.withLock(
+      key,
+      Effect.tryPromise({
+        try: fn,
+        catch: (cause) => toUntypedFailure(cause),
+      }),
+    ),
+  );
 }
 
 function tryReclaimStaleLock(lockPath: string, staleMs: number): void {
@@ -161,7 +156,15 @@ export type EnsureBareCacheOptions = {
   signal?: AbortSignal;
 };
 
-export async function ensureBareCache(
+export function ensureBareCache(
+  repository: string,
+  ref: string,
+  options?: EnsureBareCacheOptions,
+): Promise<EnsureBareCacheResult> {
+  return gitAwait(() => ensureBareCacheWork(repository, ref, options));
+}
+
+async function ensureBareCacheWork(
   repository: string,
   ref: string,
   options?: EnsureBareCacheOptions,

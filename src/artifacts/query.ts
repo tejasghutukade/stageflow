@@ -21,6 +21,7 @@ import {
   ftsMatchExpression,
   noteArtifactFtsQueryFailed,
 } from "./search.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 const SELECT_COLS = `
   a.key, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.project_root_id,
@@ -65,6 +66,7 @@ export type ArtifactListPage = {
 };
 
 export class ArtifactQueryError extends Error {
+  declare readonly _tag: "ArtifactQueryError";
   constructor(
     readonly status: number,
     readonly code: string,
@@ -75,6 +77,8 @@ export class ArtifactQueryError extends Error {
     this.name = "ArtifactQueryError";
   }
 }
+
+defineErrorTag(ArtifactQueryError, "ArtifactQueryError");
 
 export type ArtifactListCursor = {
   sort: ArtifactListSort;

@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { BodyError, readJsonBody } from "../agents/ndjson.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { ConsumerIdentityRuntime, IdentityEngineChoice } from "../identity/runtime.js";
 import { ConsumerAccessError } from "../identity/types.js";
 
@@ -7,6 +9,20 @@ type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
 const MAX_BODY_BYTES = 16 * 1024;
 const BASE = "/api/identity/setup";
+
+function identitySetupCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ConsumerAccessError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   try {
@@ -55,19 +71,24 @@ export async function handleIdentitySetupRoutes(
     if (method === "POST" && tail === "/enable") json(res, 200, runtime.enable());
     else if (method === "POST" && tail === "/disable") json(res, 200, runtime.disable());
     else if (method === "POST" && tail === "/engine") json(res, 200, runtime.setEngine(engineChoice(await readBody(req))));
-    else if (method === "POST" && tail === "/engine/test") json(res, 200, await runtime.testEngine());
+    else if (method === "POST" && tail === "/engine/test") json(res, 200, await identitySetupCall(() => runtime.testEngine()));
     else if (method === "POST" && tail === "/orders") {
       const body = await readBody(req);
       const credential = body.credential;
       if (credential !== undefined && typeof credential !== "string") throw new ConsumerAccessError("identity.setup_required");
-      json(res, 200, await runtime.setOrders({
-        endpoint: text(body.endpoint),
-        audience: text(body.audience, 256),
-        ...(credential !== undefined ? { credential } : {}),
-      }));
+      json(res, 200, await identitySetupCall(() =>
+        runtime.setOrders({
+          endpoint: text(body.endpoint),
+          audience: text(body.audience, 256),
+          ...(credential !== undefined ? { credential } : {}),
+        }),
+      ));
     } else if (method === "POST" && tail === "/orders/clear") json(res, 200, runtime.clearOrders());
-    else if (method === "POST" && tail === "/orders/signing-key") json(res, 200, await runtime.rotateSigningKey());
-    else if (method === "POST" && tail === "/orders/test") json(res, 200, await runtime.testOrders(text((await readBody(req)).orderId, 128)));
+    else if (method === "POST" && tail === "/orders/signing-key") json(res, 200, await identitySetupCall(() => runtime.rotateSigningKey()));
+    else if (method === "POST" && tail === "/orders/test") {
+      const orderId = text((await readBody(req)).orderId, 128);
+      json(res, 200, await identitySetupCall(() => runtime.testOrders(orderId)));
+    }
     else {
       json(res, 405, { code: "identity.method_not_allowed" });
     }

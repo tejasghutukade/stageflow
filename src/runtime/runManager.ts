@@ -4,6 +4,9 @@ import { constants } from "node:fs";
 import { RunSubmissionExistsError, type RunSubmission, type RunSubmissionRecord } from "../runstore/submission.js";
 import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Cause, Effect, Exit } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort, OpaqueAnswer } from "../agent/port.js";
 import { findProjectRoot } from "../project/findProjectRoot.js";
 import { globalStageflowHome, hostPathForDisplay } from "../project/globalHome.js";
@@ -46,6 +49,7 @@ import {
   PipelinePreflightError,
   PipelineValidationError,
   QueuedRunActivationAborted,
+  runStartPreflight,
   startPipeline,
   type PipelineRunResult,
 } from "./pipelineRunner.js";
@@ -129,12 +133,6 @@ import { proxyHealthFields } from "../net/proxy.js";
 import { getContainerLimits } from "./containerLimits.js";
 import { stageflowCacheRoot } from "./stageCacheEnv.js";
 import { assertClaudeNotRoot, ClaudeRootError } from "../preflight/claudeRoot.js";
-import {
-  preflightFailureCode,
-  runPipelinePreflight,
-} from "../preflight/pipelinePreflight.js";
-import { channelFailureSummary } from "../preflight/channelChecks.js";
-import { missingToolSummary } from "../preflight/toolHints.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import {
   INVALID_SLOT_COUNT_MESSAGE,
@@ -602,7 +600,12 @@ export class RunManager {
       }
       if (state.bumpedRunning) {
         try {
-          await this.options.store.updateRunStatus(runId, state.priorRunStatus);
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, state.priorRunStatus);
+            }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+          );
         } catch {
           // ignore secondary failures
         }
@@ -803,7 +806,7 @@ export class RunManager {
       Date.now() < options.deadlineMs &&
       !(options.isEscalated?.() ?? false)
     ) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await runEffect(Effect.sleep(25));
     }
 
     const remaining = launcher.getActiveStageProcesses();
@@ -814,7 +817,7 @@ export class RunManager {
     launcher.signalAllActive("SIGKILL");
     const killWaitUntil = Date.now() + 500;
     while (launcher.activeCount() > 0 && Date.now() < killWaitUntil) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await runEffect(Effect.sleep(25));
     }
 
     return { forced: true };
@@ -972,7 +975,12 @@ export class RunManager {
     Array<{ runId: string; stageId: string }>
   > {
     const found: Array<{ runId: string; stageId: string }> = [];
-    const runs = await this.options.store.listRuns({ origin: "any" });
+    const runs = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.listRuns({ origin: "any" });
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     for (const summary of runs) {
       if (summary.status !== "running") continue;
       let detail;
@@ -1612,9 +1620,19 @@ export class RunManager {
       };
     }
 
-    await this.options.store.updateRunStatus(runId, "cancelled");
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateRunStatus(runId, "cancelled");
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     this.notifyGateClosed(runId);
-    await this.options.store.setCancelReason(runId, trimmedReason);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.setCancelReason(runId, trimmedReason);
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     await finaliseStoredRunManifest(this.options.store, runId).catch(
       () => undefined,
     );
@@ -1836,26 +1854,23 @@ export class RunManager {
     promise: Promise<unknown>,
     timeoutMs: number,
   ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        promise.then(
-          () => undefined,
-          () => undefined,
+    await runEffect(
+      Effect.raceFirst(
+        Effect.promise(() =>
+          promise.then(
+            () => undefined,
+            () => undefined,
+          ),
         ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              new Error(
-                `Timed out waiting for run to settle after force cancel`,
-              ),
-            );
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+        Effect.sleep(timeoutMs).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new Error(`Timed out waiting for run to settle after force cancel`),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   async startRunOnce(
@@ -1941,7 +1956,12 @@ export class RunManager {
 
     if (input.dispatchKey) {
       if (!this.options.store.findRunByDispatchKey) throw new Error("Run store does not support durable dispatch");
-      const existing = await this.options.store.findRunByDispatchKey(input.dispatchKey);
+      const existing = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.findRunByDispatchKey(input.dispatchKey!);
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
       if (existing) {
         const meta = await this.options.store.readRunMeta(existing.runId);
         return { ok: true, runId: existing.runId, done: Promise.resolve({ ok: meta.status === "succeeded", outcome: meta.status === "succeeded" ? "succeeded" : "failed", runId: existing.runId, runDir: existing.workspaceDir, reason: "Recovered existing dispatch; execution was not restarted" }) };
@@ -3030,7 +3050,12 @@ export class RunManager {
           meta.pipeline_dag,
         );
         if (nextRepairAttempt !== undefined) {
-          await store.updateRunStatus(runId, "running");
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "running");
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
           const repaired = await retryRun({
             prepared: {
               task,
@@ -3142,7 +3167,12 @@ export class RunManager {
           },
           eventOptions,
         );
-        await store.updateRunStatus(runId, "failed");
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.updateRunStatus(runId, "failed");
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
         await teardownRunBrowsers(
           this.browserSupport(),
           {
@@ -3353,28 +3383,35 @@ export class RunManager {
         throw err;
       }
 
-      const preflight = await runPipelinePreflight(loadResult.loaded, {
-        projectRoot: resolvedProjectRoot,
-        forStart: true,
-      });
-      if (!preflight.ok) {
-        const code =
-          (preflightFailureCode(preflight, { forStart: true }) as StartFailureCode) ??
-          "missing_tool";
+      const preflightExit = await runStartPreflight(
+        loadResult.loaded,
+        resolvedProjectRoot,
+      );
+      if (Exit.isSuccess(preflightExit)) {
+        toolchainChecks = preflightExit.value.toolchain.checks;
+      } else {
+        const squashed = Cause.squash(preflightExit.cause);
+        if (squashed instanceof PipelinePreflightError) {
+          return {
+            ok: false,
+            reason: squashed.message,
+            status: 400,
+            code: squashed.code as StartFailureCode,
+          };
+        }
+        if (squashed instanceof Error) {
+          return {
+            ok: false,
+            reason: squashed.message,
+            status: 400,
+          };
+        }
         return {
           ok: false,
-          reason: `Pipeline preflight failed: ${code}${
-            code === "channel_check_failed" && channelFailureSummary(preflight.checks)
-              ? `: ${channelFailureSummary(preflight.checks)}`
-              : code === "missing_tool" && missingToolSummary(preflight.checks)
-                ? `: ${missingToolSummary(preflight.checks)}`
-                : ""
-          }`,
+          reason: String(squashed),
           status: 400,
-          code,
         };
       }
-      toolchainChecks = preflight.toolchain.checks;
     } catch (err) {
       if (err instanceof PipelineValidationError) throw err;
       if (err instanceof PipelinePreflightError) {
@@ -3440,45 +3477,56 @@ export class RunManager {
       });
       const revisionPin =
         pipelinePath !== undefined
-          ? await pinPipelineRevision({
-              store: this.options.store,
-              owner,
-              projectRoot: resolvedProjectRoot,
-              pipelineFile: pipelinePath,
-            })
+          ? await runEffect(
+              Effect.tryPromise({
+                try: () =>
+                  pinPipelineRevision({
+                    store: this.options.store,
+                    owner,
+                    projectRoot: resolvedProjectRoot,
+                    pipelineFile: pipelinePath,
+                  }),
+                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              }),
+            )
           : undefined;
-      const created = await this.options.store.createRun({
-        dispatchKey,
-        submission,
-        runId,
-        pipelineId,
-        taskYaml,
-        taskId: task.id,
-        pipelineDag: revisionPin?.dag ?? pipelineDag,
-        catalogRevision: revisionPin?.hash ?? null,
-        pipelinePath,
-        taskPath: taskPath
-          ? normalizeCatalogPath(path.resolve(cwd, taskPath))
-          : undefined,
-        projectRoot: resolvedProjectRoot,
-        gitSha: ciIdentity?.gitSha,
-        ciPrUrl: ciIdentity?.ciPrUrl,
-        ciJobUrl: ciIdentity?.ciJobUrl,
-        gitAuthorName: gitIdentity.name,
-        gitAuthorEmail: gitIdentity.email,
-        status: "queued",
-        pipelineSource: persistence.fields.pipelineSource,
-        ...(persistence.fields.pipelineBody !== undefined
-          ? { pipelineBody: persistence.fields.pipelineBody }
-          : {}),
-        ...(callerId !== undefined && callerId !== null
-          ? { callerId }
-          : {}),
-        ...(origin !== undefined ? { origin } : {}),
-        runManifest,
-        skipGates,
-        owner,
-      });
+      const created = await runEffect(
+        Effect.gen(function* () {
+          const store = yield* RunStoreService;
+          return yield* store.createRun({
+            dispatchKey,
+            submission,
+            runId,
+            pipelineId,
+            taskYaml,
+            taskId: task.id,
+            pipelineDag: revisionPin?.dag ?? pipelineDag,
+            catalogRevision: revisionPin?.hash ?? null,
+            pipelinePath,
+            taskPath: taskPath
+              ? normalizeCatalogPath(path.resolve(cwd, taskPath))
+              : undefined,
+            projectRoot: resolvedProjectRoot,
+            gitSha: ciIdentity?.gitSha,
+            ciPrUrl: ciIdentity?.ciPrUrl,
+            ciJobUrl: ciIdentity?.ciJobUrl,
+            gitAuthorName: gitIdentity.name,
+            gitAuthorEmail: gitIdentity.email,
+            status: "queued",
+            pipelineSource: persistence.fields.pipelineSource,
+            ...(persistence.fields.pipelineBody !== undefined
+              ? { pipelineBody: persistence.fields.pipelineBody }
+              : {}),
+            ...(callerId !== undefined && callerId !== null
+              ? { callerId }
+              : {}),
+            ...(origin !== undefined ? { origin } : {}),
+            runManifest,
+            skipGates,
+            owner,
+          });
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
       if (created.created === false) {
         const existing = await this.options.store.readRunMeta(created.runId);
         return { ok: true, runId: created.runId, done: Promise.resolve({ ok: existing.status === "succeeded", outcome: existing.status === "succeeded" ? "succeeded" : "failed", runId: created.runId, runDir: created.workspaceDir, reason: "Recovered existing dispatch; execution was not restarted" }) };
@@ -4437,7 +4485,12 @@ export class RunManager {
       }
     }
     try {
-      await this.options.store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
     } catch {
       // ignore secondary failures — still fail-closed in memory
     }

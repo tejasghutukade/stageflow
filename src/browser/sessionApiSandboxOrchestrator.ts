@@ -7,6 +7,7 @@ import {
   type SandboxStartRequest,
   type SandboxStatus,
 } from "./sandboxOrchestrator.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type SessionApiState = "active" | "flushed" | "failed";
 
@@ -21,6 +22,7 @@ export type SessionApiSession = {
 export type SessionApiFailure = "unauthorized" | "quota_exceeded" | "unavailable" | "rejected";
 
 export class SessionApiError extends Error {
+  declare readonly _tag: "SessionApiError";
   constructor(
     readonly failure: SessionApiFailure,
     message: string,
@@ -29,6 +31,8 @@ export class SessionApiError extends Error {
     this.name = "SessionApiError";
   }
 }
+
+defineErrorTag(SessionApiError, "SessionApiError");
 
 /**
  * The HTTP session API a managed browser provider exposes, reduced to the five calls an

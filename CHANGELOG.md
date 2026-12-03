@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.13] - 2026-12-02
+
+### Changed
+- Internal: awaited I/O runs through Effect at the existing Promise boundary. CLI, HTTP, MCP, and YAML behavior is unchanged. Contributor notes are in [Effect migration](docs/effect-migration.md).
+
 ## [0.71.12] - 2026-12-02
 
 ### Changed

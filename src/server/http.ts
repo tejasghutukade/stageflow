@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { runInstalledSkillDoctor } from "../cli/skillsCommand.js";
 import { contentHash } from "../config/atomicWrite.js";
 import {
@@ -175,6 +177,10 @@ import { parseShutdownGraceMs } from "./shutdown.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
+import {
+  RunStoreService,
+  runStoreFromInstance,
+} from "../runstore/runStoreEffect.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
 import { PipelinePreflightError } from "../runtime/pipelineRunner.js";
 import type {
@@ -300,6 +306,17 @@ function draftCatalogRootWire(root: CatalogRoot): {
 }
 
 /** Adds the artifacts each stage published (not the files its envelope lists) so the run page can link them. */
+function runsGetCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
+
+
 function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id: string }> }>(store: RunStore, runId: string, detail: T): T {
   const db = sqliteConnectionFromStore(store);
   if (!db || !Array.isArray(detail.stages)) return detail;
@@ -429,17 +446,17 @@ async function serveStatic(
 
   let filePath = path.join(uiDistDir, rel);
   try {
-    await access(filePath);
+    await runsGetCall(() => access(filePath));
   } catch {
     filePath = path.join(uiDistDir, "index.html");
     try {
-      await access(filePath);
+      await runsGetCall(() => access(filePath));
     } catch {
       return false;
     }
   }
 
-  const data = await readFile(filePath);
+  const data = await runsGetCall(() => readFile(filePath));
   res.writeHead(200, { "Content-Type": contentTypeFor(filePath) });
   res.end(data);
   return true;
@@ -583,12 +600,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       })
     : undefined;
   void agentScheduleSource?.start(async (event) => {
-    await agentHost!.chat.send({
-      projectRoot: defaultAgentProjectRoot(cwd),
-      agentId: event.agentId,
-      text: event.message,
-      source: "schedule",
-    });
+    await runsGetCall(() =>
+      agentHost!.chat.send({
+        projectRoot: defaultAgentProjectRoot(cwd),
+        agentId: event.agentId,
+        text: event.message,
+        source: "schedule",
+      }),
+    );
   });
   const workshopPin = deps.workshopPin;
   const operatorHost =
@@ -638,7 +657,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       agentAuthorChat.turnsInFlight() +
       guideChat.turnsInFlight(),
     // An unreadable schedule reads as due now, so a platform keeps the Host awake rather than miss it.
-    next_agent_schedule_at: (await agentScheduleSource?.nextFireAt().catch(() => new Date().toISOString())) ?? null,
+    next_agent_schedule_at: agentScheduleSource
+      ? await runsGetCall(() =>
+          agentScheduleSource.nextFireAt().catch(() => new Date().toISOString()),
+        )
+      : null,
   });
   const workshopSessionStoreRoot = (): string =>
     resolveWorkshopSessionStoreRoot();
@@ -695,8 +718,8 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
       async function handleOperatorRequest(): Promise<boolean> {
       try {
-        if (await liveView.handle(req, res)) return true;
-        if (isEvalInternalPath(pathname) && (await handleEvalInternalRoutes(req, method, pathname, evalServices, res, json))) return true;
+        if (await runsGetCall(() => liveView.handle(req, res))) return true;
+        if (isEvalInternalPath(pathname) && (await runsGetCall(() => handleEvalInternalRoutes(req, method, pathname, evalServices, res, json)))) return true;
 
         if (method === "POST" && isAuthoringTurnPath(pathname)) {
           const refused = hostWorkRefusal();
@@ -711,20 +734,20 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           pathname === "/api/agent-author/sessions" ||
           pathname.startsWith("/api/agent-author/sessions/")
         ) {
-          if (await handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, agentAuthorChat, res, json)) return true;
+          if (await runsGetCall(() => handleAgentAuthorRoutes(req, method, pathname, cwd, operatorHost, agentAuthorChat, res, json))) return true;
         }
         if (pathname === "/api/guide" || pathname.startsWith("/api/guide/")) {
-          if (await handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json)) return true;
+          if (await runsGetCall(() => handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json))) return true;
         }
         if (handleInternalAgentRoutes(method, pathname, operatorHost, res, json)) return true;
         if (PublicWebChat.owns(pathname)) {
           if (!agentHost) { json(res, 503, { code: "web_chat.unavailable" }); return true; }
-          return await agentHost.publicChat.handle(req, res, method, pathname);
+          return await runsGetCall(() => agentHost.publicChat.handle(req, res, method, pathname));
         }
         if (method === "GET" && uiDistDir !== undefined && /^\/chat\/[^/]+$/.test(pathname)) {
           const page = path.join(uiDistDir, "chat.html");
           try {
-            const html = await readFile(page);
+            const html = await runsGetCall(() => readFile(page));
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" });
             res.end(html);
             return true;
@@ -749,7 +772,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const raw = Buffer.concat(chunks);
           const headers: Record<string, string | undefined> = {};
           for (const [name, value] of Object.entries(req.headers)) headers[name] = Array.isArray(value) ? value[0] : value;
-          const outcome = await agentHost.inbound.handle(decodeURIComponent(agentInbound[1]!), headers, raw.toString("utf8"));
+          const outcome = await runsGetCall(() => agentHost.inbound.handle(decodeURIComponent(agentInbound[1]!), headers, raw.toString("utf8")));
           json(res, outcome.status, outcome.body ?? {});
           return true;
         }
@@ -761,10 +784,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const requestedRoot = url.searchParams.get("project_root");
           if (requestedRoot !== null && path.resolve(requestedRoot) !== path.resolve(agentProjectRoot)) {
             try {
-              const resolved =
+              const resolved = await runsGetCall(() =>
                 method === "GET"
-                  ? await resolveCatalogStartInput({ store, bootCwd: cwd }, requestedRoot)
-                  : await resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedRoot);
+                  ? resolveCatalogStartInput({ store, bootCwd: cwd }, requestedRoot)
+                  : resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedRoot),
+              );
               agentProjectRoot = resolved.wireRoot.path;
             } catch (err) {
               if (err instanceof CatalogPathError) {
@@ -774,7 +798,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               throw err;
             }
           }
-          if (await handleAgentRoutes(req, method, pathname, agentHost, agentProjectRoot, res, json)) return true;
+          if (await runsGetCall(() => handleAgentRoutes(req, method, pathname, agentHost, agentProjectRoot, res, json))) return true;
         }
         if (pathname === "/api/functions" || pathname.startsWith("/api/functions/")) {
           if (!deps.functionService) { json(res, 503, { code: "function.store_unavailable" }); return true; }
@@ -782,10 +806,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const requestedFunctionRoot = url.searchParams.get("project_root");
           if (requestedFunctionRoot !== null && path.resolve(requestedFunctionRoot) !== path.resolve(functionProjectRoot)) {
             try {
-              const resolved =
+              const resolved = await runsGetCall(() =>
                 method === "GET"
-                  ? await resolveCatalogStartInput({ store, bootCwd: cwd }, requestedFunctionRoot)
-                  : await resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedFunctionRoot);
+                  ? resolveCatalogStartInput({ store, bootCwd: cwd }, requestedFunctionRoot)
+                  : resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedFunctionRoot),
+              );
               functionProjectRoot = resolved.wireRoot.path;
             } catch (err) {
               if (err instanceof CatalogPathError) {
@@ -795,51 +820,64 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               throw err;
             }
           }
-          if (await handleFunctionRoutes(req, method, pathname, deps.functionService, functionProjectRoot, res, json, deps.functionInvoker)) return true;
+          if (await runsGetCall(() => handleFunctionRoutes(req, method, pathname, deps.functionService!, functionProjectRoot, res, json, deps.functionInvoker))) return true;
         }
         if (pathname === "/api/identity" || pathname.startsWith("/api/identity/")) {
           const identityAuthorization = deps.consumerAuthorization ?? deps.consumerIdentity?.current();
           if (pathname === "/api/identity/setup" || pathname.startsWith("/api/identity/setup/")) {
             if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
-            if (await handleIdentitySetupRoutes(req, method, pathname, deps.consumerIdentity, Boolean(identityAuthorization), res, json)) return true;
+            if (
+              await runsGetCall(() =>
+                handleIdentitySetupRoutes(
+                  req,
+                  method,
+                  pathname,
+                  deps.consumerIdentity,
+                  Boolean(identityAuthorization),
+                  res,
+                  json,
+                ),
+              )
+            )
+              return true;
           }
           if (!identityAuthorization) { json(res, 503, { code: "identity.setup_required" }); return true; }
-          if (await handleIdentityRoutes(req, method, pathname, url, identityAuthorization, res, json)) return true;
+          if (await runsGetCall(() => handleIdentityRoutes(req, method, pathname, url, identityAuthorization, res, json))) return true;
         }
         if (pathname === "/api/memories" || pathname.startsWith("/api/memories/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
           if (!boot.memories) { json(res, 503, { code: "memory.unavailable" }); return true; }
-          if (await handleMemoryRoutes(req, method, pathname, boot.memories, res, json)) return true;
+          if (await runsGetCall(() => handleMemoryRoutes(req, method, pathname, boot.memories!, res, json))) return true;
         }
         if (pathname === "/api/artifacts" || pathname.startsWith("/api/artifacts/")) {
-          if (await handleArtifactRoutes(req, method, pathname, url, store, res, json, boot.artifacts)) return true;
+          if (await runsGetCall(() => handleArtifactRoutes(req, method, pathname, url, store, res, json, boot.artifacts))) return true;
         }
         if (pathname.startsWith("/api/a2a/")) {
           if (!boot.a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
-          if (await handleA2aRoutes(req, method, pathname, boot.a2aManagement, res, json)) return true;
+          if (await runsGetCall(() => handleA2aRoutes(req, method, pathname, boot.a2aManagement!, res, json))) return true;
         }
         if (pathname === "/api/telemetry" || pathname === "/api/telemetry/reset-id") {
-          if (await handleTelemetryRoutes(req, method, pathname, res, json)) return true;
+          if (await runsGetCall(() => handleTelemetryRoutes(req, method, pathname, res, json))) return true;
         }
         if (pathname === "/api/update" || pathname.startsWith("/api/update/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res)) return true;
-          if (await handleUpdateRoutes(req, method, pathname, res, json, boot.updateService, url)) return true;
+          if (await runsGetCall(() => handleUpdateRoutes(req, method, pathname, res, json, boot.updateService, url))) return true;
         }
         if (pathname === "/api/connections" || pathname.startsWith("/api/connections/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
           if (!boot.channels) { json(res, 503, { code: "CHANNEL_CONNECTION_FAILED" }); return true; }
-          if (await handleChannelRoutes(req, method, pathname, boot.channels, res, json)) return true;
+          if (await runsGetCall(() => handleChannelRoutes(req, method, pathname, boot.channels!, res, json))) return true;
         }
         if (pathname === "/api/browser/profiles" || pathname.startsWith("/api/browser/profiles/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
           if (!boot.browserProfiles) { json(res, 503, { code: "browser_profiles_unavailable" }); return true; }
-          if (await handleBrowserProfileRoutes(method, pathname, boot.browserProfiles, res, json)) return true;
+          if (await runsGetCall(() => handleBrowserProfileRoutes(method, pathname, boot.browserProfiles!, res, json))) return true;
         }
         if (pathname.startsWith("/api/email/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: ["POST", "PATCH", "DELETE"].includes(method) })) return true;
           const email = boot.email;
           if (!email) { json(res, 503, { code: "EMAIL_CONNECTION_FAILED" }); return true; }
-          await handleEmailRoutes(req, res, pathname, email.accounts, email.mailbox, email.triggers);
+          await runsGetCall(() => handleEmailRoutes(req, res, pathname, email.accounts, email.mailbox, email.triggers));
           return true;
         }
         if (method === "GET" && pathname === "/api/runs") {
@@ -855,15 +893,17 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const origin = url.searchParams.get("origin");
           if (origin === "eval" || origin === "any") filter.origin = origin;
           json(res, 200, {
-            runs: await store.listRuns(
-              Object.keys(filter).length > 0 ? filter : undefined,
+            runs: await runsGetCall(() =>
+              store.listRuns(
+                Object.keys(filter).length > 0 ? filter : undefined,
+              ),
             ),
           });
           return true;
         }
 
         if (method === "POST" && pathname === "/api/backup") {
-          const body = (await readJsonBody(req)) as {
+          const body = (await runsGetCall(() => readJsonBody(req))) as {
             out?: unknown;
             db_only?: unknown;
             no_credentials?: unknown;
@@ -871,14 +911,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           };
           const callerId = callerIdFromRequestAuth();
           try {
-            const result = await createBackup({
+            const result = await runsGetCall(() => createBackup({
               store,
               homeDir: globalStageflowHome(),
               outPath: typeof body.out === "string" ? body.out : undefined,
               dbOnly: body.db_only === true,
               noCredentials: body.no_credentials === true,
               includeA2aArtifacts: body.include_a2a_artifacts === true,
-            });
+            }));
             writeAudit(auditLog, {
               caller_id: callerId,
               surface: getRequestAuth()?.surface ?? "rest",
@@ -909,10 +949,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "GET" && backupGetMatch) {
           const name = decodeURIComponent(backupGetMatch[1] ?? "");
           try {
-            const filePath = await resolveBackupDownloadPath(
+            const filePath = await runsGetCall(() => resolveBackupDownloadPath(
               name,
               globalStageflowHome(),
-            );
+            ));
             const st = statSync(filePath);
             res.writeHead(200, {
               "Content-Type": "application/octet-stream",
@@ -940,11 +980,23 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               outcome,
               ...(errorCode !== undefined ? { error_code: errorCode } : {}),
             });
-          if (await handleArchiveRoutes(req, method, pathname, { store, homeDir: globalStageflowHome(), audit, slot: archiveSlot }, res, json)) return true;
+          if (
+            await runsGetCall(() =>
+              handleArchiveRoutes(
+                req,
+                method,
+                pathname,
+                { store, homeDir: globalStageflowHome(), audit, slot: archiveSlot },
+                res,
+                json,
+              ),
+            )
+          )
+            return true;
         }
 
         if (method === "POST" && pathname === "/api/restore") {
-          const body = (await readJsonBody(req)) as {
+          const body = (await runsGetCall(() => readJsonBody(req))) as {
             backup?: unknown;
             path?: unknown;
           };
@@ -963,16 +1015,16 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           const callerId = callerIdFromRequestAuth();
           try {
-            const archivePath = await resolveBackupNameForRestore(
+            const archivePath = await runsGetCall(() => resolveBackupNameForRestore(
               path.basename(backupName),
               globalStageflowHome(),
-            );
+            ));
             const graceMs = parseShutdownGraceMs();
-            const staged = await stageRestoreForBoot({
+            const staged = await runsGetCall(() => stageRestoreForBoot({
               archivePath,
               homeDir: globalStageflowHome(),
               graceMs,
-            });
+            }));
             writeAudit(auditLog, {
               caller_id: callerId,
               surface: getRequestAuth()?.surface ?? "rest",
@@ -1062,14 +1114,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           try {
             const mediaType = artifactMediaType(artifactPath);
             if (mediaType !== undefined) {
-              const bytes = await readRunArtifactBytes(store, runId, artifactPath);
+              const bytes = await runsGetCall(() => readRunArtifactBytes(store, runId, artifactPath));
               res.writeHead(200, {
                 "Content-Type": mediaType,
                 "Content-Length": bytes.length,
               });
               res.end(bytes);
             } else {
-              const content = await readRunArtifact(store, runId, artifactPath);
+              const content = await runsGetCall(() => readRunArtifact(store, runId, artifactPath));
               if (isHtmlContentPath(artifactPath)) {
                 res.writeHead(200, {
                   "Content-Type": "text/plain; charset=utf-8",
@@ -1094,7 +1146,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "GET" && changesMatch) {
           const runId = decodeURIComponent(changesMatch[1] ?? "");
           try {
-            const result = await listCheckoutChanges(store, runId);
+            const result = await runsGetCall(() => listCheckoutChanges(store, runId));
             if (!result.ok) {
               json(res, result.status, {
                 error: result.error,
@@ -1127,14 +1179,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               ? Number(maxBytesRaw)
               : undefined;
           try {
-            const result = await getRunDiff(store, runId, {
+            const result = await runsGetCall(() => getRunDiff(store, runId, {
               mode,
               path: filterPath ?? undefined,
               maxBytes:
                 maxBytes !== undefined && Number.isFinite(maxBytes)
                   ? maxBytes
                   : undefined,
-            });
+            }));
             if (!result.ok) {
               json(res, result.status, {
                 error: result.error,
@@ -1167,7 +1219,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           try {
-            const result = await readCheckoutFileBytes(store, runId, filePath);
+            const result = await runsGetCall(() => readCheckoutFileBytes(store, runId, filePath));
             if (!result.ok) {
               json(res, result.status, {
                 error: result.error,
@@ -1207,7 +1259,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const runId = decodeURIComponent(verificationMatch[1] ?? "");
           const stageId = decodeURIComponent(verificationMatch[2] ?? "");
           try {
-            json(res, 200, await readStageVerificationHistory(store, runId, stageId));
+            json(res, 200, await runsGetCall(() => readStageVerificationHistory(store, runId, stageId)));
           } catch (err) {
             const mapped = mapStoreLookupError(err, { policy: "run" });
             json(res, mapped.status, { error: mapped.error });
@@ -1219,7 +1271,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "GET" && exportMatch) {
           const runId = decodeURIComponent(exportMatch[1] ?? "");
           try {
-            const detail = await store.readRun(runId);
+            const detail = await runsGetCall(() => store.readRun(runId));
             json(res, 200, buildRunExportPayload(detail));
           } catch (err) {
             const mapped = mapStoreLookupError(err, { policy: "run" });
@@ -1234,7 +1286,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "GET" && debugBundleMatch) {
           const runId = decodeURIComponent(debugBundleMatch[1] ?? "");
           try {
-            json(res, 200, await buildDebugBundle(store, runId));
+            json(res, 200, await runsGetCall(() => buildDebugBundle(store, runId)));
           } catch (err) {
             const mapped = mapStoreLookupError(err, { policy: "run" });
             json(res, mapped.status, { error: mapped.error });
@@ -1246,7 +1298,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const rest = pathname.slice("/api/runs/".length);
           if (rest && !rest.includes("/")) {
             try {
-              const detail = await store.readRun(decodeURIComponent(rest));
+              const detail = await runsGetCall(() => store.readRun(decodeURIComponent(rest)));
               json(res, 200, withPublishedStageArtifacts(store, decodeURIComponent(rest), runDetailWithRedactedManifest(detail)));
             } catch (err) {
               const mapped = mapStoreLookupError(err, { policy: "run" });
@@ -1267,7 +1319,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -1290,7 +1342,12 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           try {
-            const registered = await store.ensureProject(projectRoot);
+            const registered = await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              return yield* runStore.ensureProject(projectRoot);
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
             json(res, 200, { project_root: registered });
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
@@ -1303,7 +1360,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "POST" && pathname === "/api/runs") {
-          const body = (await readJsonBody(req)) as Record<string, unknown>;
+          const body = (await runsGetCall(() => readJsonBody(req))) as Record<string, unknown>;
           const tokenField = findTokenShapedField(body);
           if (tokenField !== undefined) {
             json(res, 400, tokenRejectedPayload(tokenField));
@@ -1355,10 +1412,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let wireRoot;
           let roots;
           try {
-            ({ wireRoot, roots } = await resolveCatalogStartInput(
+            ({ wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(
               { store, bootCwd: cwd },
               typed.project_root,
-            ));
+            )));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(res, 400, catalogPathErrorBody(err));
@@ -1403,7 +1460,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let result: Awaited<ReturnType<typeof manager.startRun>>;
           const callerId = callerIdFromRequestAuth();
           try {
-            result = await manager.startRun({
+            result = await runsGetCall(() => manager.startRun({
               task: taskInput,
               pipeline: pipelinePath,
               projectRoot: wireRoot.path,
@@ -1420,7 +1477,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                 req.headers[STAGEFLOW_CLIENT_HEADER],
               ),
               owner: getRequestOwner(),
-            });
+            }));
           } catch (err) {
             if (err instanceof PipelineValidationError) {
               writeAudit(auditLog, {
@@ -1486,7 +1543,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
         if (method === "POST" && pathname.match(/^\/api\/runs\/[^/]+\/rerun$/)) {
           const runId = decodeURIComponent(pathname.split("/")[3] ?? "");
-          const body = (await readJsonBody(req)) as {
+          const body = (await runsGetCall(() => readJsonBody(req))) as {
             pinned?: boolean;
           };
           if (body.pinned !== undefined && typeof body.pinned !== "boolean") {
@@ -1494,14 +1551,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           const callerId = callerIdFromRequestAuth();
-          const result = await manager.rerun(runId, {
+          const result = await runsGetCall(() => manager.rerun(runId, {
             ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
             callerId,
             origin: telemetryOriginFromClientHeader(
               req.headers[STAGEFLOW_CLIENT_HEADER],
             ),
             owner: getRequestOwner(),
-          });
+          }));
           if (!result.ok) {
             writeAudit(auditLog, {
               caller_id: callerId,
@@ -1533,7 +1590,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const stageId = decodeURIComponent(answerMatch[2] ?? "");
           let answer;
           try {
-            answer = parseAskOperatorAnswer(await readJsonBody(req));
+            answer = parseAskOperatorAnswer(await runsGetCall(() => readJsonBody(req)));
           } catch (err) {
             json(res, 400, {
               error: err instanceof Error ? err.message : String(err),
@@ -1541,7 +1598,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
 
-          const result = await manager.deliverAnswer(runId, stageId, answer);
+          const result = await runsGetCall(() => manager.deliverAnswer(runId, stageId, answer));
           if (!result.ok) {
             json(res, result.status, { error: result.reason });
             return true;
@@ -1563,7 +1620,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const stageId = decodeURIComponent(feedbackDecisionMatch[2] ?? "");
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -1595,11 +1652,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, 400, { error: "reason must be a string" });
             return true;
           }
-          const result = await manager.decideFeedbackLoop(runId, stageId, {
-            decision: raw.decision,
-            ...(raw.loopId !== undefined ? { loopId: raw.loopId } : {}),
-            ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
-          });
+          const result = await runsGetCall(() => manager.decideFeedbackLoop(runId, stageId, {
+            decision: raw.decision as "extend" | "continue" | "abandon",
+            ...(raw.loopId !== undefined ? { loopId: raw.loopId as string } : {}),
+            ...(raw.reason !== undefined ? { reason: raw.reason as string } : {}),
+          }));
           if (!result.ok) {
             json(res, result.status ?? 500, { error: result.reason });
             return true;
@@ -1616,12 +1673,12 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/retry$/,
         );
         if (method === "POST" && retryMatch) {
-          await readJsonBody(req);
+          await runsGetCall(() => readJsonBody(req));
           const runId = decodeURIComponent(retryMatch[1] ?? "");
           const stageId = decodeURIComponent(retryMatch[2] ?? "");
-          const result = await manager.retryStage(runId, stageId, {
+          const result = await runsGetCall(() => manager.retryStage(runId, stageId, {
             awaitRoot: false,
-          });
+          }));
           if (!result.ok) {
             json(res, result.status ?? 500, mapRetryStageFailure(result));
             return true;
@@ -1638,10 +1695,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/resume$/,
         );
         if (method === "POST" && resumeMatch) {
-          await readJsonBody(req);
+          await runsGetCall(() => readJsonBody(req));
           const runId = decodeURIComponent(resumeMatch[1] ?? "");
           const stageId = decodeURIComponent(resumeMatch[2] ?? "");
-          const result = await manager.resumeTimedOutStage(runId, stageId);
+          const result = await runsGetCall(() => manager.resumeTimedOutStage(runId, stageId));
           if (!result.ok) {
             json(res, result.status ?? 500, mapRetryStageFailure(result));
             return true;
@@ -1660,7 +1717,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && recoverMatch) {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -1675,7 +1732,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           const runId = decodeURIComponent(recoverMatch[1] ?? "");
           const stageId = decodeURIComponent(recoverMatch[2] ?? "");
-          const result = await manager.recoverManualStage(runId, stageId, guidance);
+          const result = await runsGetCall(() => manager.recoverManualStage(runId, stageId, guidance));
           if (!result.ok) {
             json(res, result.status ?? 500, mapRetryStageFailure(result));
             return true;
@@ -1692,10 +1749,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/recovery\/stop$/,
         );
         if (method === "POST" && stopRecoveryMatch) {
-          await readJsonBody(req);
+          await runsGetCall(() => readJsonBody(req));
           const runId = decodeURIComponent(stopRecoveryMatch[1] ?? "");
           const stageId = decodeURIComponent(stopRecoveryMatch[2] ?? "");
-          const result = await manager.stopManualRecovery(runId, stageId);
+          const result = await runsGetCall(() => manager.stopManualRecovery(runId, stageId));
           if (!result.ok) {
             json(res, result.status ?? 500, { error: result.reason });
             return true;
@@ -1708,10 +1765,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/abandon$/,
         );
         if (method === "POST" && abandonMatch) {
-          await readJsonBody(req);
+          await runsGetCall(() => readJsonBody(req));
           const runId = decodeURIComponent(abandonMatch[1] ?? "");
           const stageId = decodeURIComponent(abandonMatch[2] ?? "");
-          const result = await manager.abandonStage(runId, stageId);
+          const result = await runsGetCall(() => manager.abandonStage(runId, stageId));
           if (!result.ok) {
             json(res, result.status ?? 500, {
               error: (result as Extract<AbandonStageResult, { ok: false }>).reason,
@@ -1728,13 +1785,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
         const cancelMatch = pathname.match(/^\/api\/runs\/([^/]+)\/cancel$/);
         if (method === "POST" && cancelMatch) {
-          const body = (await readJsonBody(req)) as { reason?: unknown };
+          const body = (await runsGetCall(() => readJsonBody(req))) as { reason?: unknown };
           const runId = decodeURIComponent(cancelMatch[1] ?? "");
           if (typeof body.reason !== "string" || body.reason.trim().length === 0) {
             json(res, 400, { error: "Cancel reason is required" });
             return true;
           }
-          const result = await manager.cancelRun(runId, body.reason);
+          const reason = body.reason;
+          const result = await runsGetCall(() => manager.cancelRun(runId, reason));
           if (!result.ok) {
             json(res, result.status ?? 500, {
               error: (result as Extract<CancelRunResult, { ok: false }>).reason,
@@ -1749,9 +1807,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "POST" && pathname === "/api/runs/gc") {
-          const body = (await readJsonBody(req)) as { execute?: unknown };
+          const body = (await runsGetCall(() => readJsonBody(req))) as { execute?: unknown };
           const execute = body.execute === true;
-          const result = await manager.gcRuns({ execute, channel: "rest" });
+          const result = await runsGetCall(() => manager.gcRuns({ execute, channel: "rest" }));
           if (!result.ok) {
             json(res, result.status ?? 500, {
               error: (result as Extract<GcRunsResult, { ok: false }>).reason,
@@ -1771,10 +1829,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const runId = decodeURIComponent(deleteMatch[1] ?? "");
           const forceParam = url.searchParams.get("force");
           const force = forceParam === "true" || forceParam === "1";
-          const result = await manager.deleteRun(runId, {
+          const result = await runsGetCall(() => manager.deleteRun(runId, {
             force,
             channel: "rest",
-          });
+          }));
           if (!result.ok) {
             json(res, result.status ?? 500, {
               error: (result as Extract<DeleteRunResult, { ok: false }>).reason,
@@ -1789,7 +1847,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "GET" && pathname === "/api/catalog/roots") {
-          const roots = await listCatalogRootsForApi({ store, bootCwd: cwd, workspace: boot.workspaceCatalogState });
+          const roots = await runsGetCall(() => listCatalogRootsForApi({ store, bootCwd: cwd, workspace: boot.workspaceCatalogState }));
           json(res, 200, { roots });
           return true;
         }
@@ -1797,7 +1855,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/catalog/validate") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -1826,10 +1884,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             let validateCwd = cwd;
             if (pipeline !== undefined || task !== undefined || stage !== undefined) {
               try {
-                const { wireRoot, roots } = await resolveCatalogStartInput(
+                const { wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(
                   { store, bootCwd: cwd },
                   projectRoot,
-                );
+                ));
                 validateCwd = wireRoot.path;
                 if (pipeline !== undefined) {
                   pipeline = resolveCatalogRelativePath({
@@ -1878,7 +1936,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               });
               return true;
             }
-            const result = await validateCatalog({
+            const result = await runsGetCall(() => validateCatalog({
               scope,
               cwd: validateCwd,
               ...(pipeline !== undefined ||
@@ -1891,7 +1949,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               stage,
               ...(stageContent !== undefined ? { stageContent } : {}),
               strict,
-            });
+            }));
             json(res, 200, result);
             return true;
           }
@@ -1907,13 +1965,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           const projectRoot = url.searchParams.get("project_root") ?? undefined;
           try {
-            const { roots } = await resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot);
-            const result = await readCatalogFileForHttp({
+            const { roots } = await runsGetCall(() => resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot));
+            const result = await runsGetCall(() => readCatalogFileForHttp({
               inputPath: relPath,
               projectRoot,
               roots,
               fieldName: "path",
-            });
+            }));
             if (!result.ok) {
               json(res, result.status, { error: result.error, code: result.code });
               return true;
@@ -1936,11 +1994,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           try {
-            const { wireRoot } = await resolveCatalogStartInput(
+            const { wireRoot } = await runsGetCall(() => resolveCatalogStartInput(
               { store, bootCwd: cwd },
               url.searchParams.get("project_root") ?? undefined,
-            );
-            const listed = await listCatalogFiles(wireRoot.path, ext);
+            ));
+            const listed = await runsGetCall(() => listCatalogFiles(wireRoot.path, ext));
             json(res, 200, { project_root: wireRoot.project_root, ext, files: listed.files, truncated: listed.truncated });
             return true;
           } catch (err) {
@@ -1955,7 +2013,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "PUT" && pathname === "/api/catalog/file") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -1975,25 +2033,26 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, 400, { error: "content must be a string" });
             return true;
           }
+          const catalogContent = record.content;
           const writeRoot =
             typeof record.project_root === "string"
               ? record.project_root
               : undefined;
           try {
-            const { wireRoot, roots } = await resolveWritableCatalogRoot(
+            const { wireRoot, roots } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
-            const result = await writeCatalogFileForHttp({
+            ));
+            const result = await runsGetCall(() => writeCatalogFileForHttp({
               inputPath: relPath,
-              content: record.content,
+              content: catalogContent,
               ...(record.create === true ? { create: true } : {}),
               ...(typeof record.base_hash === "string" ? { baseHash: record.base_hash } : {}),
               ...(record.preserve_formatting === true ? { preserveFormatting: true } : {}),
               projectRoot: wireRoot.project_root,
               roots,
               fieldName: "path",
-            });
+            }));
             if (!result.ok) {
               json(res, result.status, {
                 error: result.error,
@@ -2022,7 +2081,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/tasks/import") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2041,10 +2100,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let taskWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             taskWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2053,14 +2112,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const stageflowCtx = await resolveStageflowContext(taskWriteRoot);
+          const stageflowCtx = await runsGetCall(() => resolveStageflowContext(taskWriteRoot));
           if (stageflowCtx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = await importTaskFromIssue(stageflowCtx.projectRoot, parsed);
+          const result = await runsGetCall(() => importTaskFromIssue(stageflowCtx.projectRoot, parsed));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2072,7 +2131,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/tasks") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2086,10 +2145,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let taskWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             taskWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2103,14 +2162,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const stageflowCtx = await resolveStageflowContext(taskWriteRoot);
+          const stageflowCtx = await runsGetCall(() => resolveStageflowContext(taskWriteRoot));
           if (stageflowCtx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = await createTask(stageflowCtx.projectRoot, parsed);
+          const result = await runsGetCall(() => createTask(stageflowCtx.projectRoot, parsed));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2124,12 +2183,12 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const taskId = decodeURIComponent(taskDetailMatch[1] ?? "");
           const projectRootFilter =
             url.searchParams.get("project_root") ?? undefined;
-          const lookup = await findTaskInCatalogMulti({
+          const lookup = await runsGetCall(() => findTaskInCatalogMulti({
             store,
             bootCwd: cwd,
             taskId,
             projectRootFilter,
-          });
+          }));
           if (!lookup.ok) {
             if (lookup.status === 409) {
               json(res, 409, {
@@ -2159,7 +2218,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             url.searchParams.get("project_root") ?? undefined;
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2169,13 +2228,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const result = await updateTask({
+          const result = await runsGetCall(() => updateTask({
             store,
             bootCwd: cwd,
             taskId,
             input: parsed,
             projectRootFilter,
-          });
+          }));
           if (!result.ok) {
             json(res, result.status, {
               error: result.error,
@@ -2192,11 +2251,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
         if (method === "GET" && pathname === "/api/tasks") {
           const filter = url.searchParams.get("project_root") ?? undefined;
-          const result = await listTasksMultiProject({
+          const result = await runsGetCall(() => listTasksMultiProject({
             store,
             bootCwd: cwd,
             projectRootFilter: filter,
-          });
+          }));
           if (
             result.root_errors.some((e) => e.code === "unknown_project_root") &&
             result.items.length === 0
@@ -2218,11 +2277,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
         if (method === "GET" && pathname === "/api/pipelines") {
           const filter = url.searchParams.get("project_root") ?? undefined;
-          const result = await listPipelinesMultiProject({
+          const result = await runsGetCall(() => listPipelinesMultiProject({
             store,
             bootCwd: cwd,
             projectRootFilter: filter,
-          });
+          }));
           if (
             result.root_errors.some((e) => e.code === "unknown_project_root") &&
             result.items.length === 0
@@ -2252,7 +2311,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/stages") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2266,10 +2325,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let stageWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             stageWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2283,14 +2342,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const ctx = await resolveStageflowContext(stageWriteRoot);
+          const ctx = await runsGetCall(() => resolveStageflowContext(stageWriteRoot));
           if (ctx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = await createStage(ctx.projectRoot, parsed);
+          const result = await runsGetCall(() => createStage(ctx.projectRoot, parsed));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2302,7 +2361,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/pipelines") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2316,10 +2375,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let pipelineWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             pipelineWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2333,14 +2392,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const ctx = await resolveStageflowContext(pipelineWriteRoot);
+          const ctx = await runsGetCall(() => resolveStageflowContext(pipelineWriteRoot));
           if (ctx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = await createPipeline(ctx.projectRoot, parsed);
+          const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2352,7 +2411,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/validate") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2371,10 +2430,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let validateRoot: string;
           try {
-            const { wireRoot: selected } = await resolveDefaultWriteRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveDefaultWriteRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             validateRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2387,12 +2446,12 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const ctx = await resolveStageflowContext(validateRoot);
-          const result = await validateDraftPackage(draftParsed, {
+          const ctx = await runsGetCall(() => resolveStageflowContext(validateRoot));
+          const result = await runsGetCall(() => validateDraftPackage(draftParsed, {
             cwd: ctx.projectRoot,
             projectRoot: ctx.projectRoot,
             strict: true,
-          });
+          }));
           json(res, 200, result);
           return true;
         }
@@ -2400,7 +2459,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/create") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2415,10 +2474,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let draftWriteRoot: string;
           let draftWriteWireRoot: CatalogRoot;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             draftWriteRoot = selected.path;
             draftWriteWireRoot = selected;
           } catch (err) {
@@ -2433,18 +2492,19 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const ctx = await resolveStageflowContext(draftWriteRoot);
+          const ctx = await runsGetCall(() => resolveStageflowContext(draftWriteRoot));
           if (ctx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = (
-            await publishDraftPackage(ctx.projectRoot, parsed, "create", {
+          const published = await runsGetCall(() =>
+            publishDraftPackage(ctx.projectRoot, parsed, "create", {
               catalogRootKind: draftWriteWireRoot.kind,
-            })
-          ).write;
+            }),
+          );
+          const result = await published.write;
           if (!result.ok) {
             json(res, result.status, {
               error: result.error,
@@ -2469,7 +2529,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/overwrite") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2484,10 +2544,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let draftWriteRoot: string;
           let draftWriteWireRoot: CatalogRoot;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             draftWriteRoot = selected.path;
             draftWriteWireRoot = selected;
           } catch (err) {
@@ -2502,18 +2562,19 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const ctx = await resolveStageflowContext(draftWriteRoot);
+          const ctx = await runsGetCall(() => resolveStageflowContext(draftWriteRoot));
           if (ctx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = (
-            await publishDraftPackage(ctx.projectRoot, parsed, "overwrite", {
+          const published = await runsGetCall(() =>
+            publishDraftPackage(ctx.projectRoot, parsed, "overwrite", {
               catalogRootKind: draftWriteWireRoot.kind,
-            })
-          ).write;
+            }),
+          );
+          const result = await published.write;
           if (!result.ok) {
             json(res, result.status, {
               error: result.error,
@@ -2538,7 +2599,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/plan") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2552,10 +2613,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let draftWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               writeRoot,
-            );
+            ));
             draftWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -2569,7 +2630,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, parsed.status, { error: parsed.error });
             return true;
           }
-          const ctx = await resolveStageflowContext(draftWriteRoot);
+          const ctx = await runsGetCall(() => resolveStageflowContext(draftWriteRoot));
           if (ctx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
@@ -2578,12 +2639,14 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           const catalogPipelines =
             parsed.mode === "create"
-              ? await listPipelinesForContext(catalogContextFromStageflow(ctx))
+              ? await runsGetCall(() =>
+                  listPipelinesForContext(catalogContextFromStageflow(ctx)),
+                )
               : [];
-          const plan = await planDraftPackage(ctx.projectRoot, parsed, {
+          const plan = await runsGetCall(() => planDraftPackage(ctx.projectRoot, parsed, {
             mode: parsed.mode,
             catalogPipelines,
-          });
+          }));
           if (!plan.ok) {
             json(res, plan.status, { error: plan.error });
             return true;
@@ -2600,7 +2663,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/open") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2620,10 +2683,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let wireRoot;
           let roots;
           try {
-            ({ wireRoot, roots } = await resolveCatalogStartInput(
+            ({ wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(
               { store, bootCwd: cwd },
               writeRoot,
-            ));
+            )));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
@@ -2655,10 +2718,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const ctx = await resolveStageflowContext(wireRoot.path);
-          const result = await loadDraftPackage(ctx.projectRoot, pipelineRel, {
+          const ctx = await runsGetCall(() => resolveStageflowContext(wireRoot.path));
+          const result = await runsGetCall(() => loadDraftPackage(ctx.projectRoot, pipelineRel, {
             ...(taskRel !== undefined ? { taskPath: taskRel } : {}),
-          });
+          }));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2678,7 +2741,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/drafts/attach-task") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2698,10 +2761,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let wireRoot;
           let roots;
           try {
-            ({ wireRoot, roots } = await resolveCatalogStartInput(
+            ({ wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(
               { store, bootCwd: cwd },
               writeRoot,
-            ));
+            )));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
@@ -2724,8 +2787,8 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const ctx = await resolveStageflowContext(wireRoot.path);
-          const result = await loadTaskArtifact(ctx.projectRoot, taskRel);
+          const ctx = await runsGetCall(() => resolveStageflowContext(wireRoot.path));
+          const result = await runsGetCall(() => loadTaskArtifact(ctx.projectRoot, taskRel));
           if (!result.ok) {
             json(res, result.status, { error: result.error });
             return true;
@@ -2746,7 +2809,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const writeRoot =
             url.searchParams.get("project_root") ?? undefined;
           try {
-            await resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot);
+            await runsGetCall(() => resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(
@@ -2770,7 +2833,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         ) {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2787,7 +2850,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               ? body.project_root
               : undefined;
           try {
-            await resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot);
+            await runsGetCall(() => resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(
@@ -2854,7 +2917,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         ) {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2871,7 +2934,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               ? body.project_root
               : undefined;
           try {
-            await resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot);
+            await runsGetCall(() => resolveDefaultWriteRoot({ store, bootCwd: cwd }, writeRoot));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(
@@ -2891,11 +2954,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
         if (method === "GET" && pathname === "/api/workshop/picker") {
           const filter = url.searchParams.get("project_root") ?? undefined;
-          const result = await listPipelinesMultiProject({
+          const result = await runsGetCall(() => listPipelinesMultiProject({
             store,
             bootCwd: cwd,
             projectRootFilter: filter,
-          });
+          }));
           if (
             result.root_errors.some((e) => e.code === "unknown_project_root") &&
             result.items.length === 0
@@ -2922,7 +2985,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/workshop/focus") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -2938,11 +3001,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, 400, { error: "project root and path are required" });
             return true;
           }
-          let projectRoot = body.projectRoot;
+          let projectRoot = body.projectRoot as string;
+          const relativePath = body.relativePath as string;
           try {
-            const { wireRoot } = await resolveCatalogStartInput(
-              { store, bootCwd: cwd },
-              body.projectRoot,
+            const { wireRoot } = await runsGetCall(() =>
+              resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot),
             );
             projectRoot = wireRoot.path;
           } catch (err) {
@@ -2952,12 +3015,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const focused = await focusUnboundWorkshopBuild(
-            workshopBuildStoreRoot(),
-            {
+          const focused = await runsGetCall(() =>
+            focusUnboundWorkshopBuild(workshopBuildStoreRoot(), {
               projectRoot,
-              relativePath: body.relativePath,
-            },
+              relativePath,
+            }),
           );
           if (!focused.ok) {
             json(res, focused.status, { error: focused.error });
@@ -2983,7 +3045,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         ) {
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3048,7 +3110,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const buildId = decodeURIComponent(workshopBuildMatch[1] ?? "");
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3119,7 +3181,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         ) {
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3174,7 +3236,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           );
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3225,7 +3287,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           );
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3240,7 +3302,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           try {
-            const result = await undoWorkshopSessionMutation({
+            const result = await runsGetCall(() => undoWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
               host: operatorHost,
@@ -3249,7 +3311,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                 : {}),
               registry: workshopChatRegistry,
               storeRoot: workshopSessionStoreRoot(),
-            });
+            }));
             json(res, result.ok ? 200 : 409, result);
           } catch (err) {
             if (
@@ -3279,7 +3341,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           );
           let body: unknown = {};
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3294,7 +3356,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             return true;
           }
           try {
-            const result = await acceptWorkshopSessionMutation({
+            const result = await runsGetCall(() => acceptWorkshopSessionMutation({
               sessionId,
               draft: draftParsed,
               host: operatorHost,
@@ -3303,7 +3365,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                 : {}),
               registry: workshopChatRegistry,
               storeRoot: workshopSessionStoreRoot(),
-            });
+            }));
             json(res, result.ok ? 200 : 409, result);
           } catch (err) {
             if (
@@ -3327,7 +3389,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/workshop/chat/stop") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3340,9 +3402,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             json(res, 400, { error: "sessionId is required" });
             return true;
           }
-          const stopped = await stopWorkshopChatTurn(
-            workshopChatRegistry,
-            body.sessionId,
+          const sessionId = body.sessionId;
+          const stopped = await runsGetCall(() =>
+            stopWorkshopChatTurn(workshopChatRegistry, sessionId),
           );
           json(res, 200, { ok: true, ...stopped });
           return true;
@@ -3351,7 +3413,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/workshop/chat") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3382,7 +3444,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             });
             return true;
           }
-          const settingsDefault = await readWorkshopOpenModel(boot.modelCatalog);
+          const settingsDefault = await runsGetCall(() => readWorkshopOpenModel(boot.modelCatalog));
           const accept = String(req.headers.accept ?? "");
           const wantsStream =
             body.stream === true ||
@@ -3397,10 +3459,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           let chatProjectRoot: string | undefined;
           if (projectRootWire) {
             try {
-              const { wireRoot } = await resolveWritableCatalogRoot(
+              const { wireRoot } = await runsGetCall(() => resolveWritableCatalogRoot(
                 { store, bootCwd: cwd },
                 projectRootWire,
-              );
+              ));
               chatProjectRoot = wireRoot.path;
             } catch (err) {
               if (err instanceof CatalogPathError) {
@@ -3509,7 +3571,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             };
             res.once("close", stopIfClientLeft);
             try {
-              const turn = await runWorkshopChatTurn({
+              const turn = await runsGetCall(() => runWorkshopChatTurn({
                 ...chatTurnBase,
                 onDelta: (text) => {
                   streamedDelta = true;
@@ -3525,7 +3587,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
                     draft: frame.draft,
                   });
                 },
-              });
+              }));
               turnFinished = true;
               await writeChain;
               for (const frame of iterateWorkshopChatStreamFrames(turn, {
@@ -3564,7 +3626,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
 
           let turn;
           try {
-            turn = await runWorkshopChatTurn(chatTurnBase);
+            turn = await runsGetCall(() => runWorkshopChatTurn(chatTurnBase));
           } catch (err) {
             if (
               err instanceof WorkshopSessionStoreError &&
@@ -3593,7 +3655,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         ) {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3617,11 +3679,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
               : undefined;
           let projectRoot: string;
           try {
-            const { wireRoot } = await resolveCatalogStartInput(
+            const { wireRoot } = await runsGetCall(() => resolveCatalogStartInput(
               { store, bootCwd: cwd },
               writeRoot,
-            );
-            const ctx = await resolveStageflowContext(wireRoot.path);
+            ));
+            const ctx = await runsGetCall(() => resolveStageflowContext(wireRoot.path));
             projectRoot = ctx.projectRoot;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -3658,13 +3720,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if ((method === "GET" && pathname === "/api/models") || (method === "POST" && pathname === "/api/models/refresh")) {
           if (method === "POST" && !assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: true })) return true;
           const filter = url.searchParams.get("project_root") ?? undefined;
-          const { response, used } = await buildModelsResponse({
+          const { response, used } = await runsGetCall(() => buildModelsResponse({
             store,
             cwd,
             catalog: boot.modelCatalog,
             projectRootFilter: filter,
             refresh: method === "POST",
-          });
+          }));
           if (
             used.root_errors.some((e) => e.code === "unknown_project_root") &&
             used.items.length === 0
@@ -3681,40 +3743,44 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (
-          await handleProviderRoutes(req, res, {
-            cwd,
-            readJsonBody,
-            json,
-            providerAuthContext,
-            oauthSessions: boot.oauthSessions,
-            onProviderConnected: () => {
-              const workspace = boot.workspaceCatalogState.last();
-              if (!workspace?.ok) return;
-              void boot.starters.whenConnected({
-                cwd,
-                workspacePath: workspace.path,
-                catalog: boot.modelCatalog,
-                refresh: true,
-              }).catch(() => undefined);
-            },
-          })
+          await runsGetCall(() =>
+            handleProviderRoutes(req, res, {
+              cwd,
+              readJsonBody,
+              json,
+              providerAuthContext,
+              oauthSessions: boot.oauthSessions,
+              onProviderConnected: () => {
+                const workspace = boot.workspaceCatalogState.last();
+                if (!workspace?.ok) return;
+                void boot.starters.whenConnected({
+                  cwd,
+                  workspacePath: workspace.path,
+                  catalog: boot.modelCatalog,
+                  refresh: true,
+                }).catch(() => undefined);
+              },
+            }),
+          )
         ) {
           return true;
         }
 
         if (
-          await handleProjectMcpRoutes(req, res, {
-            projectRoot: rootDir,
-            readJsonBody,
-            json,
-            ...(deps.secretSource ? { secretSource: deps.secretSource } : {}),
-          })
+          await runsGetCall(() =>
+            handleProjectMcpRoutes(req, res, {
+              projectRoot: rootDir,
+              readJsonBody,
+              json,
+              ...(deps.secretSource ? { secretSource: deps.secretSource } : {}),
+            }),
+          )
         ) {
           return true;
         }
 
         if (
-          await handleEvalRoutes(req, res, {
+          await runsGetCall(() => handleEvalRoutes(req, res, {
             cwd,
             store,
             manager,
@@ -3728,13 +3794,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             triage: { judgeBackend: () => agentHost?.backend },
             isKnownModel: (id) => boot.modelCatalog.isKnown(id),
             modelCatalog: boot.modelCatalog,
-          })
+          }))
         ) {
           return true;
         }
 
         if (
-          await handleTriggerRoutes(req, res, {
+          await runsGetCall(() => handleTriggerRoutes(req, res, {
             cwd,
             manager,
             store,
@@ -3743,7 +3809,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             readRawBody,
             auditLog,
             ...(deps.secrets ? { secrets: deps.secrets } : {}),
-          })
+          }))
         ) {
           return true;
         }
@@ -3754,13 +3820,11 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           try {
             const { wireRoot } =
               projectRoot === undefined
-                ? await resolveWritableCatalogRoot(
-                    { store, bootCwd: cwd },
-                    undefined,
+                ? await runsGetCall(() =>
+                    resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined),
                   )
-                : await resolveCatalogStartInput(
-                    { store, bootCwd: cwd },
-                    projectRoot,
+                : await runsGetCall(() =>
+                    resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot),
                   );
             usageRoot = wireRoot.path;
           } catch (err) {
@@ -3774,7 +3838,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const usages = await buildSkillUsageIndex(usageRoot);
+          const usages = await runsGetCall(() => buildSkillUsageIndex(usageRoot));
           if (usages === null) {
             json(res, 404, { error: "No Stageflow catalog found" });
             return true;
@@ -3788,15 +3852,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           try {
             const { wireRoot } =
               projectRoot === undefined
-                ? await resolveWritableCatalogRoot(
-                    { store, bootCwd: cwd },
-                    undefined,
+                ? await runsGetCall(() =>
+                    resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined),
                   )
-                : await resolveCatalogStartInput(
-                    { store, bootCwd: cwd },
-                    projectRoot,
+                : await runsGetCall(() =>
+                    resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot),
                   );
-            json(res, 200, await listSkills({ cwd: wireRoot.path, agentDir }));
+            json(res, 200, await runsGetCall(() => listSkills({ cwd: wireRoot.path, agentDir })));
           } catch (err) {
             if (err instanceof CatalogPathError) {
               json(
@@ -3815,7 +3877,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && doctorMatch) {
           let skillWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined);
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot({ store, bootCwd: cwd }, undefined));
             skillWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -3824,15 +3886,15 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const doctorCtx = await resolveStageflowContext(skillWriteRoot);
+          const doctorCtx = await runsGetCall(() => resolveStageflowContext(skillWriteRoot));
           if (doctorCtx.manifestStatus !== "ok") {
             json(res, 400, { error: "Project root not found; initialize stageflow.yaml" });
             return true;
           }
-          const ran = await runInstalledSkillDoctor({
+          const ran = await runsGetCall(() => runInstalledSkillDoctor({
             projectRoot: doctorCtx.projectRoot,
             skillName: decodeURIComponent(doctorMatch[1]!),
-          });
+          }));
           if (!ran.ok) {
             json(res, ran.status, { error: ran.error });
             return true;
@@ -3844,7 +3906,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/skills/install") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -3856,10 +3918,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           let skillWriteRoot: string;
           try {
-            const { wireRoot: selected } = await resolveWritableCatalogRoot(
+            const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
               { store, bootCwd: cwd },
               undefined,
-            );
+            ));
             skillWriteRoot = selected.path;
           } catch (err) {
             if (err instanceof CatalogPathError) {
@@ -3872,18 +3934,18 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             }
             throw err;
           }
-          const stageflowCtx = await resolveStageflowContext(skillWriteRoot);
+          const stageflowCtx = await runsGetCall(() => resolveStageflowContext(skillWriteRoot));
           if (stageflowCtx.manifestStatus !== "ok") {
             json(res, 400, {
               error: "Project root not found; initialize stageflow.yaml",
             });
             return true;
           }
-          const result = await installSkillFromCommand({
+          const result = await runsGetCall(() => installSkillFromCommand({
             projectRoot: stageflowCtx.projectRoot,
             command: parsed.command,
             runDoctor: parsed.runDoctor,
-          });
+          }));
           if (!result.ok) {
             json(res, result.status ?? 400, { error: result.error });
             return true;
@@ -3904,12 +3966,12 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "GET" && pathname === "/api/extensions") {
-          json(res, 200, await listExtensions({ cwd, agentDir }));
+          json(res, 200, await runsGetCall(() => listExtensions({ cwd, agentDir })));
           return true;
         }
 
         if (method === "GET" && pathname === "/api/health") {
-          await handleApiHealth(req, res, boot, hostActivity);
+          await runsGetCall(() => handleApiHealth(req, res, boot, hostActivity));
           return true;
         }
 
@@ -3924,7 +3986,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           }
           const now = new Date();
           const since = new Date(now.getTime() - 2 * overviewWindowMs(rangeParam)).toISOString();
-          json(res, 200, buildOverview(await store.listRunOverviewRows(since), rangeParam, now));
+          json(res, 200, buildOverview(await runsGetCall(() => store.listRunOverviewRows(since)), rangeParam, now));
           return true;
         }
 
@@ -3937,7 +3999,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           const health = manager.getHealth();
           const credential = getCredentialSourceSettings(cwd);
           const factory = readFactorySettings(cwd);
-          const defaultModel = await readWorkshopOpenModel(boot.modelCatalog);
+          const defaultModel = await runsGetCall(() => readWorkshopOpenModel(boot.modelCatalog));
           json(res, 200, {
             maxConcurrent: health.maxConcurrent,
             ...credential,
@@ -3952,7 +4014,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         if (method === "POST" && pathname === "/api/settings") {
           let body: unknown;
           try {
-            body = await readJsonBody(req);
+            body = await runsGetCall(() => readJsonBody(req));
           } catch {
             json(res, 400, { error: "Invalid JSON body" });
             return true;
@@ -4017,7 +4079,9 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             ...health,
             ...credential,
             ...(workshopModel !== undefined ? { workshopModel } : {}),
-            defaultModel: await readWorkshopOpenModel(boot.modelCatalog),
+            defaultModel: await runsGetCall(() =>
+              readWorkshopOpenModel(boot.modelCatalog),
+            ),
           });
           return true;
         }
@@ -4029,7 +4093,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }
 
         if (method === "GET" && uiDistDir !== undefined) {
-          const served = await serveStatic(res, uiDistDir, pathname);
+          const served = await runsGetCall(() => serveStatic(res, uiDistDir, pathname));
           if (served) return true;
           json(res, 404, {
             error: "UI not built. Run npm run ui:build, or use Vite dev proxy.",
@@ -4051,9 +4115,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
   };
   return Object.assign(handler, {
     dispose: async () => {
-      await agentScheduleSource?.stop();
-      if (!injectedHost) await agentHost?.stop();
-      await liveView.dispose();
+      if (agentScheduleSource) {
+        await runsGetCall(() => agentScheduleSource.stop());
+      }
+      if (!injectedHost && agentHost) {
+        await runsGetCall(() => agentHost.stop());
+      }
+      await runsGetCall(() => liveView.dispose());
     },
   });
 }
@@ -4116,17 +4184,20 @@ async function launchUiServer(
           guideChat: boot.guideChat,
           workshopPin: boot.workshopPin,
         });
-  const envelope = await createHttpHost({
-    boot,
-    host,
-    port,
-    allowedHosts,
-    controlTokens,
-    routes,
-    ...(boot.boundPort !== undefined ? { bound: boot.boundPort } : {}),
-  });
+  const envelope = await runsGetCall(() =>
+    createHttpHost({
+      boot,
+      host,
+      port,
+      allowedHosts,
+      controlTokens,
+      routes,
+      ...(boot.boundPort !== undefined ? { bound: boot.boundPort } : {}),
+    }),
+  );
   boot.setEvalCallbackBase?.(envelope.url);
-  const sandbox = await startSandboxListener({
+  const sandbox = await runsGetCall(() =>
+    startSandboxListener({
     consoleOrigins: consoleOriginsFor({
       listenHost: host,
       port: envelope.port,
@@ -4136,7 +4207,8 @@ async function launchUiServer(
     }),
     hostPort: envelope.port,
     listenHost: host,
-  });
+    }),
+  );
   boot.sandboxOrigin = sandbox.origin;
   boot.sandboxOrigins = sandbox.origins;
   if (boot.sandboxAdvertised) {
@@ -4146,8 +4218,14 @@ async function launchUiServer(
   attachSandboxShutdown(envelope.server, sandbox);
   shutdown = installShutdownController({
     server: envelope.server,
-    host: makeDrainableHostFromOptional(envelope.manager, envelope.store),
-    afterStageDrain: () => shutdownHostTelemetry(boot.telemetry),
+    host: makeDrainableHostFromOptional(envelope.manager, envelope.store, boot.runtime),
+    afterStageDrain: async () => {
+      try {
+        await shutdownHostTelemetry(boot.telemetry);
+      } finally {
+        await boot.runtime?.dispose();
+      }
+    },
   });
   bindUpdateHandoff({
     updateService: boot.updateService,
@@ -4168,7 +4246,10 @@ async function launchUiServer(
   })) as typeof envelope.server.close;
   envelope.server.on("close", () => {
     shutdown?.uninstall();
-    if (!shutdown?.isDraining()) uninstallHostTelemetry(boot.telemetry);
+    if (!shutdown?.isDraining()) {
+      uninstallHostTelemetry(boot.telemetry);
+      void boot.runtime?.dispose();
+    }
     if ("dispose" in routes) void routes.dispose();
   });
   return { ...envelope, shutdown, consoleLogin: boot.consoleLogin };
@@ -4180,13 +4261,18 @@ export async function startUiServer(
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
   const uiDistDir = options.uiDistDir ?? defaultUiDistDir();
-  const boot = await bootstrapStageflowHost({
-    ...(options as StageflowHostOptions),
-    listen: { host, port },
-  });
+  const boot = await runsGetCall(() =>
+    bootstrapStageflowHost({
+      ...(options as StageflowHostOptions),
+      listen: { host, port },
+    }),
+  );
   try {
-    return await launchUiServer(boot, options, host, port, uiDistDir);
+    return await runsGetCall(() =>
+      launchUiServer(boot, options, host, port, uiDistDir),
+    );
   } catch (error) {
+    void boot.runtime?.dispose();
     boot.telemetry.dispose();
     uninstallHostTelemetry(boot.telemetry);
     throw error;

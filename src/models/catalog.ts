@@ -1,12 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { Effect } from "effect";
 import { getCursorHostStatus } from "../agent/cursorProvider.js";
 import { globalModelFromManifest } from "../config/resolveModel.js";
+import { runEffect } from "../effect/runEffect.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { resolveCredentialBinding } from "../runtime/credentialBinding.js";
 import { createHostModelAccess } from "./localModelAccess.js";
 import type { ModelAccess } from "./modelAccess.js";
+import { ModelAccessService, modelAccessFromInstance } from "./modelAccessEffect.js";
 import { readFactorySettings } from "../runtime/settingsFile.js";
 
 /** Last resort when nothing is connected and nothing is configured. Pi resolves unknown OpenRouter ids. */
@@ -90,12 +93,17 @@ const NOTHING_CONNECTED: CatalogRuntime = {
 // Listing models must not create auth.json, so no file means nothing connected.
 export function createCatalogRuntime(access: ModelAccess): (authPath: string) => Promise<CatalogRuntime> {
   return async () => {
-    const runtime = await access.openModelRuntime({
-      owner: LOCAL_OWNER,
-      purpose: "catalog",
-      refreshOnCreate: false,
-      ifExists: true,
-    });
+    const runtime = await runEffect(
+      Effect.gen(function* () {
+        const models = yield* ModelAccessService;
+        return yield* models.openModelRuntime({
+          owner: LOCAL_OWNER,
+          purpose: "catalog",
+          refreshOnCreate: false,
+          ifExists: true,
+        });
+      }).pipe(Effect.provide(modelAccessFromInstance(access))),
+    );
     return runtime === undefined ? NOTHING_CONNECTED : (runtime as unknown as CatalogRuntime);
   };
 }

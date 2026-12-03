@@ -1,5 +1,8 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { collectCalibrationSamples, type CalibrationStore } from "./calibration.js";
 import { CONVERSATION_RUBRIC_PROMPT_VERSION, RUBRIC_PROMPT_VERSION } from "./constants.js";
+import { EvalEngineService, evalEngineFromInstance } from "./engine/engineEffect.js";
 import type { JudgedGrader } from "./judged.js";
 import { computeCalibration, computeStability, type CalibrationStats, type StabilityStats } from "./stats.js";
 import type {
@@ -133,7 +136,12 @@ export async function measureCalibration(
   if (cancel.aborted) stop();
   cancel.addEventListener("abort", stop, { once: true });
   try {
-    await engine.run(plan, io, abort.signal);
+    await runEffect(
+      Effect.gen(function* () {
+        const service = yield* EvalEngineService;
+        yield* service.run(plan, io, abort.signal);
+      }).pipe(Effect.provide(evalEngineFromInstance(engine))),
+    );
   } finally {
     cancel.removeEventListener("abort", stop);
   }

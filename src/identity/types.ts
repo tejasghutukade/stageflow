@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type ConsumerScope = "own" | "assigned" | "selected" | "workspace";
 
 export type ChannelProvider = "imessage" | "telegram" | "agentmail" | "email";
@@ -68,7 +69,10 @@ export type ConsumerRuntimeTool = {
 };
 
 export class ConsumerAccessError extends Error {
+  declare readonly _tag: "ConsumerAccessError";
   constructor(readonly code: "identity.verification_required" | "identity.not_available" | "identity.setup_required" | "identity.conflict" | "identity.step_up_required") {
     super(code);
   }
 }
+
+defineErrorTag(ConsumerAccessError, "ConsumerAccessError");

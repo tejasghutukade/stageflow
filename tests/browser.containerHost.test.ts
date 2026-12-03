@@ -167,6 +167,35 @@ describe("container browser host", () => {
     expect(await fake.orchestrator.listByLabel({})).toEqual([]);
   });
 
+  it("closes gracefully when start had no attach address until inspect", async () => {
+    const fake = createFakeContainerBrowsers();
+    const base = fake.orchestrator;
+    const host = createContainerBrowserHost({
+      orchestrator: {
+        ...base,
+        async start(request) {
+          const info = await base.start(request);
+          return { ...info, status: "stopped" as const, attachAddress: undefined };
+        },
+      },
+      endpoint: fake.endpoint,
+      local: { platform: "darwin", hostEnv: {}, socketRoot: path.join(root, "sock") },
+      pollMs: 1,
+      closeWaitMs: 30,
+      startTimeoutMs: 30,
+    });
+    const profiles = createVolumeProfileStore();
+    await host.ensureProfileBrowser({
+      runId: "run-1",
+      browser: { profile: "acct" },
+      profile: await profiles.open({ scope: "local", name: "acct" }),
+      runner,
+    });
+    await host.releaseProfileBrowser!({ scope: "local", runId: "run-1", profile: "acct" });
+    expect(fake.events).toEqual(["close:1", "release:sbx-1"]);
+    expect(await fake.orchestrator.listByLabel({})).toEqual([]);
+  });
+
   it("stops the container when the browser ignores the graceful close, bounded", async () => {
     const { fake, host, request } = setup({ closeWaitMs: 20 });
     fake.ignoreClose();

@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../effect/runEffect.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { EvalsWriteError, FileChangedError, contentHash } from "../config/atomicWrite.js";
 import {
@@ -197,12 +199,33 @@ function tryResultToWire(result: TryResult): { result: Record<string, unknown>; 
   };
 }
 
+function evalDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof EvalApiError ||
+        cause instanceof CatalogPathError ||
+        cause instanceof FileChangedError ||
+        cause instanceof EvalsWriteError ||
+        cause instanceof EvalRunError ||
+        cause instanceof EvalStoreError ||
+        cause instanceof CompareMismatchError ||
+        cause instanceof SessionCaseError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 async function sampleCases(): Promise<DatasetCase[]> {
   const dir = resolveEvalSampleDir(undefined, EVAL_SAMPLE_FILES.dataset);
   if (dir === undefined) throw new EvalsWriteError("SAMPLE_SOURCE_MISSING", "The packaged sample files were not found");
   let text: string;
   try {
-    text = await readFile(path.join(dir, EVAL_SAMPLE_FILES.dataset), "utf8");
+    text = await evalDep(() => readFile(path.join(dir, EVAL_SAMPLE_FILES.dataset), "utf8"));
   } catch {
     throw new EvalsWriteError("SAMPLE_SOURCE_MISSING", "The packaged sample dataset was not found");
   }
@@ -210,14 +233,14 @@ async function sampleCases(): Promise<DatasetCase[]> {
 }
 
 async function datasetDetailFor(projectRoot: string, id: string, absPath: string) {
-  const loaded = await loadDatasetFile(absPath, { root: projectRoot });
-  const manifest = await manifestForWrite(projectRoot);
-  const refs = await listEvalFiles(manifest);
+  const loaded = await evalDep(() => loadDatasetFile(absPath, { root: projectRoot }));
+  const manifest = await evalDep(() => manifestForWrite(projectRoot));
+  const refs = await evalDep(() => listEvalFiles(manifest));
   const usedBy: string[] = [];
   let inputSchema: unknown;
   let agent: AgentDatasetUse | undefined;
   for (const ref of refs) {
-    const outcome = await loadEvalOutcome(ref.absPath, projectRoot);
+    const outcome = await evalDep(() => loadEvalOutcome(ref.absPath, projectRoot));
     if (!outcome.ok) continue;
     const { datasetPath } = resolveEvalPaths(outcome.value.file, outcome.value.path);
     if (path.resolve(datasetPath) !== path.resolve(absPath)) continue;
@@ -226,7 +249,7 @@ async function datasetDetailFor(projectRoot: string, id: string, absPath: string
     if (outcome.value.file.target.kind === "agent") {
       agent = { mode: resolveConversation(outcome.value.file.conversation).mode };
     } else {
-      const target = await resolveEvalTarget(outcome.value.file, outcome.value.path, projectRoot);
+      const target = await evalDep(() => resolveEvalTarget(outcome.value.file, outcome.value.path, projectRoot));
       if (target.ok) inputSchema = target.value.inputSchema;
     }
   }
@@ -280,12 +303,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
   const roots = { store, bootCwd: cwd };
 
   const projectRootFor = async (wire: string | undefined): Promise<string> => {
-    const { wireRoot } = await resolveCatalogStartInput(roots, wire);
+    const { wireRoot } = await evalDep(() => resolveCatalogStartInput(roots, wire));
     return wireRoot.path;
   };
 
   const writableRoot = async (wire: string | undefined): Promise<string> => {
-    const { wireRoot } = await resolveWritableCatalogRoot(roots, wire);
+    const { wireRoot } = await evalDep(() => resolveWritableCatalogRoot(roots, wire));
     return wireRoot.path;
   };
 
@@ -322,7 +345,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const parsed = inputSchema.safeParse(raw);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       try {
-        return textResult(await handler(parsed.data));
+        return textResult(await evalDep(() => handler(parsed.data)));
       } catch (err) {
         return errorResult(err);
       }
@@ -345,26 +368,27 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       try {
         manager();
         if (input.eval_id === undefined) {
-          const { items } = await loadAggregatedEvalList({
+          const { items } = await evalDep(() => loadAggregatedEvalList({
             options: { store, bootCwd: cwd },
             wire: input.project_root,
             now: new Date(),
             ...agentsInput(),
-          });
+          }));
           return textResult({ items });
         }
+        const evalId = input.eval_id;
         if ((input.view ?? "definition") === "calibrations") {
-          const { projectRoot } = await locateEval({ store, bootCwd: cwd }, input.project_root, input.eval_id);
-          const items = await store.listEvalCalibrations(
+          const { projectRoot } = await evalDep(() => locateEval({ store, bootCwd: cwd }, input.project_root, evalId));
+          const items = await evalDep(() => store.listEvalCalibrations(
             projectRoot,
-            input.eval_id,
+            evalId,
             input.grader_id!,
             input.include_candidates === true,
-          );
+          ));
           return textResult({ items });
         }
-        const { projectRoot, ref } = await locateEval({ store, bootCwd: cwd }, input.project_root, input.eval_id);
-        return textResult(await buildEvalDetail({ store, projectRoot, absPath: ref.absPath, ...agentsInput() }));
+        const { projectRoot, ref } = await evalDep(() => locateEval({ store, bootCwd: cwd }, input.project_root, evalId));
+        return textResult(await evalDep(() => buildEvalDetail({ store, projectRoot, absPath: ref.absPath, ...agentsInput() })));
       } catch (err) {
         return errorResult(err);
       }
@@ -377,7 +401,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     runEvalFlatSchema,
     async (input) => {
       const evalRunManager = manager();
-      const { projectRoot, ref } = await locateEval(roots, input.project_root, input.eval_id);
+      const { projectRoot, ref } = await evalDep(() => locateEval(roots, input.project_root, input.eval_id));
       const overrides: EvalOverrides = {};
       if (input.user_model !== undefined) overrides.user_model = input.user_model;
       if (input.tools !== undefined) overrides.tools = input.tools;
@@ -401,7 +425,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         ...(callerId !== null ? { callerId } : {}),
       };
       try {
-        await evalRunManager.preflightAgentStart(startInput);
+        await evalDep(() => evalRunManager.preflightAgentStart(startInput));
       } catch (err) {
         audit("eval_run_start", "error", undefined, err instanceof EvalRunError ? err.code : "internal_error");
         throw err;
@@ -409,17 +433,17 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       requireEngine();
       let started;
       try {
-        started = await evalRunManager.start(startInput);
+        started = await evalDep(() => evalRunManager.start(startInput));
       } catch (err) {
         audit("eval_run_start", "error", undefined, err instanceof EvalRunError ? err.code : "internal_error");
         throw err;
       }
       audit("eval_run_start", "ok", started.evalRunId);
       if (input.wait !== true) return { eval_run_id: started.evalRunId };
-      const { finished, run } = await evalRunManager.awaitFinished(
+      const { finished, run } = await evalDep(() => evalRunManager.awaitFinished(
         started.evalRunId,
         input.timeout_ms ?? DEFAULT_WAIT_MS,
-      );
+      ));
       if (!finished) return { eval_run_id: started.evalRunId, status: "timeout" };
       return runDetail(run);
     },
@@ -440,18 +464,19 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       try {
         manager();
         if (input.eval_run_id === undefined) {
-          const page = await listEvalRunsPage(store, {
+          const page = await evalDep(() => listEvalRunsPage(store, {
             ...(input.eval_id !== undefined ? { evalId: input.eval_id } : {}),
             ...(input.status !== undefined ? { status: input.status } : {}),
             limit: input.limit ?? DEFAULT_LIMIT,
-          });
+          }));
           return textResult({ items: page.items });
         }
-        const row = await runByIdOr404(store, input.eval_run_id);
+        const evalRunId = input.eval_run_id;
+        const row = await evalDep(() => runByIdOr404(store, evalRunId));
         if (input.view === "export") {
-          return textResult(await buildExport({ store, row, what: input.what ?? "results" }));
+          return textResult(await evalDep(() => buildExport({ store, row, what: input.what ?? "results" })));
         }
-        return textResult(await runDetail(row));
+        return textResult(await evalDep(() => runDetail(row)));
       } catch (err) {
         return errorResult(err);
       }
@@ -473,14 +498,15 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       try {
         manager();
         if (input.case_id !== undefined) {
-          return textResult(await buildResultDetail(store, input.eval_run_id, input.case_id));
+          const caseId = input.case_id;
+          return textResult(await evalDep(() => buildResultDetail(store, input.eval_run_id, caseId)));
         }
-        const page = await buildResultsPage(store, input.eval_run_id, {
+        const page = await evalDep(() => buildResultsPage(store, input.eval_run_id, {
           ...(input.status !== undefined ? { status: input.status } : {}),
           ...(input.grader !== undefined ? { grader: input.grader } : {}),
           limit: input.limit ?? DEFAULT_LIMIT,
           ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-        });
+        }));
         return textResult({ items: page.items, next_cursor: page.next_cursor });
       } catch (err) {
         return errorResult(err);
@@ -506,13 +532,13 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     }),
     async ({ eval_run_id, classifier, only_unsorted, limit }) => {
       manager();
-      const row = await runByIdOr404(store, eval_run_id);
+      const row = await evalDep(() => runByIdOr404(store, eval_run_id));
       try {
-        const result = await triage().sort(row, {
+        const result = await evalDep(() => triage().sort(row, {
           classifier: classifier ?? "auto",
           ...(only_unsorted !== undefined ? { onlyUnsorted: only_unsorted } : {}),
           ...(limit !== undefined ? { limit } : {}),
-        });
+        }));
         audit("eval_failures_sort", "ok", eval_run_id);
         return result;
       } catch (err) {
@@ -536,10 +562,10 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const input = parsed.data;
       try {
         manager();
-        const row = await runByIdOr404(store, input.eval_run_id);
+        const row = await evalDep(() => runByIdOr404(store, input.eval_run_id));
         const view = input.view ?? "suggestions";
-        if (view === "sort_status") return textResult(await triage().status(row));
-        return textResult(await triage().list(row, input.status));
+        if (view === "sort_status") return textResult(await evalDep(() => triage().status(row)));
+        return textResult(await evalDep(() => triage().list(row, input.status)));
       } catch (err) {
         return errorResult(err);
       }
@@ -559,17 +585,17 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     }),
     async (input) => {
       const evalRunManager = manager();
-      const { projectRoot, ref } = await locateEval({ store, bootCwd: cwd }, input.project_root, input.eval_id);
+      const { projectRoot, ref } = await evalDep(() => locateEval({ store, bootCwd: cwd }, input.project_root, input.eval_id));
       engineCheck((deps.evalEngineStatus ?? (() => promptfooEngineStatus({ home: globalStageflowHome() })))());
       try {
-        const out = await evalRunManager.calibrate({
+        const out = await evalDep(() => evalRunManager.calibrate({
           projectRoot,
           evalPath: ref.absPath,
           graderId: input.grader_id,
           ...(input.split !== undefined ? { split: input.split } : {}),
           ...(input.stability === true ? { stability: true } : {}),
           ...(input.max_cost_usd !== undefined ? { maxCostUsd: input.max_cost_usd } : {}),
-        });
+        }));
         audit("eval_calibrate", "ok");
         return out.calibration;
       } catch (err) {
@@ -585,9 +611,9 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     z.object({ eval_run_id: z.string() }),
     async ({ eval_run_id }) => {
       const evalRunManager = manager();
-      await runByIdOr404(store, eval_run_id);
-      await evalRunManager.cancel(eval_run_id);
-      const { run } = await evalRunManager.awaitFinished(eval_run_id, CANCEL_WAIT_MS);
+      await evalDep(() => runByIdOr404(store, eval_run_id));
+      await evalDep(() => evalRunManager.cancel(eval_run_id));
+      const { run } = await evalDep(() => evalRunManager.awaitFinished(eval_run_id, CANCEL_WAIT_MS));
       audit("eval_run_cancel", "ok", eval_run_id);
       return runDetail(run);
     },
@@ -599,9 +625,9 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     z.object({ a: z.string(), b: z.string() }),
     async ({ a, b }) => {
       manager();
-      const left = await runByIdOr404(store, a);
-      const right = await runByIdOr404(store, b);
-      return buildCompare(store, left, right);
+      const left = await evalDep(() => runByIdOr404(store, a));
+      const right = await evalDep(() => runByIdOr404(store, b));
+      return await evalDep(() => buildCompare(store, left, right));
     },
   );
 
@@ -621,46 +647,46 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const input = parsed.data;
       try {
         if (input.mode === "create" && input.source === "sample") {
-          const projectRoot = await writableRoot(input.project_root);
+          const projectRoot = await evalDep(() => writableRoot(input.project_root));
           const port = sampleAgents();
-          const result = await installEvalSample({
+          const result = await evalDep(() => installEvalSample({
             projectRoot,
             ...(input.kind === "agent" ? { kind: input.kind } : {}),
             ...(port ? { agents: port } : {}),
             ...(deps.modelCatalog ? { catalog: deps.modelCatalog } : {}),
-          });
+          }));
           audit("eval_sample_install", "ok");
           return textResult({ eval_id: result.evalId });
         }
         if (input.mode === "create") {
           const file = input.definition! as unknown as EvalFile;
-          const projectRoot = await writableRoot(input.project_root);
-          const manifest = await manifestForWrite(projectRoot);
-          const dir = await resolveWriteDir(projectRoot, manifest, "evals", input.directory);
+          const projectRoot = await evalDep(() => writableRoot(input.project_root));
+          const manifest = await evalDep(() => manifestForWrite(projectRoot));
+          const dir = await evalDep(() => resolveWriteDir(projectRoot, manifest, "evals", input.directory));
           const rawId = (file as { id?: unknown }).id;
           const fileName = typeof rawId === "string" && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml";
           const absPath = path.join(dir.absDir, fileName);
           assertInsideProject(projectRoot, absPath, "eval path");
-          if (typeof rawId === "string" && (await findEvalFile(projectRoot, rawId, manifest)) !== undefined) {
+          if (typeof rawId === "string" && (await evalDep(() => findEvalFile(projectRoot, rawId, manifest))) !== undefined) {
             throw new EvalsWriteError("EVAL_EXISTS", `Eval "${rawId}" already exists`);
           }
           const text = renderEvalCreateYaml(file);
-          const checked = await planFindings({ projectRoot, evalPath: absPath, evalText: text, ...agentsInput() });
+          const checked = await evalDep(() => planFindings({ projectRoot, evalPath: absPath, evalText: text, ...agentsInput() }));
           if (!checked.ok) {
             audit("eval_create", "error", undefined, "EVAL_INVALID");
             throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
           }
-          const written = await createEvalFile({
+          const written = await evalDep(() => createEvalFile({
             projectRoot,
             definition: file,
             ...(input.directory !== undefined ? { directory: input.directory } : {}),
-          });
+          }));
           audit("eval_create", "ok");
-          return textResult(await evalDetail(projectRoot, written.path));
+          return textResult(await evalDep(() => evalDetail(projectRoot, written.path)));
         }
         const { eval_id, base_hash, definition, yaml } = input;
-        const { projectRoot, ref } = await locateEval(roots, input.project_root, eval_id!, true);
-        const current = await readFile(ref.absPath);
+        const { projectRoot, ref } = await evalDep(() => locateEval(roots, input.project_root, eval_id!, true));
+        const current = await evalDep(() => readFile(ref.absPath));
         const currentHash = contentHash(current);
         if (currentHash !== base_hash) throw new FileChangedError(currentHash);
         const text =
@@ -669,19 +695,19 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
               ? yaml
               : `${yaml}\n`
             : previewEvalUpdate(current.toString("utf8"), definition!);
-        const checked = await planFindings({ projectRoot, evalPath: ref.absPath, evalText: text, ...agentsInput() });
+        const checked = await evalDep(() => planFindings({ projectRoot, evalPath: ref.absPath, evalText: text, ...agentsInput() }));
         if (!checked.ok) {
           audit("eval_update", "error", undefined, "EVAL_INVALID");
           throw new EvalApiError(422, "EVAL_INVALID", "Eval definition is invalid", { findings: checked.findings });
         }
-        await updateEvalFile({
+        await evalDep(() => updateEvalFile({
           projectRoot,
           id: eval_id!,
           baseHash: base_hash!,
           ...(yaml !== undefined ? { yaml } : { definition: definition! }),
-        });
+        }));
         audit("eval_update", "ok");
-        return textResult(await evalDetail(projectRoot, ref.absPath));
+        return textResult(await evalDep(() => evalDetail(projectRoot, ref.absPath)));
       } catch (err) {
         if (err instanceof EvalsWriteError && input.mode === "create" && input.source === "sample") {
           audit("eval_sample_install", "error", undefined, err.code);
@@ -696,18 +722,21 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     target: unknown,
     runIds: string[] | undefined,
   ): Promise<NewDatasetCase[]> => {
-    const resolved = await resolveDatasetTarget(projectRoot, targetFrom(target));
+    const resolved = await evalDep(() => resolveDatasetTarget(projectRoot, targetFrom(target)));
     if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
     if (runIds === undefined || runIds.length === 0) throw bad(`"run_ids" must be a non-empty array`);
-    if (resolved.value.stageId === undefined) throw bad("target does not name a stage");
-    return casesFromRuns({
-      store,
-      runIds,
-      target: {
-        stageId: resolved.value.stageId,
-        ...(resolved.value.pipelineAbsPath !== undefined ? { pipelinePath: resolved.value.pipelineAbsPath } : {}),
-      },
-    });
+    const stageId = resolved.value.stageId;
+    if (stageId === undefined) throw bad("target does not name a stage");
+    return evalDep(() =>
+      casesFromRuns({
+        store,
+        runIds,
+        target: {
+          stageId,
+          ...(resolved.value.pipelineAbsPath !== undefined ? { pipelinePath: resolved.value.pipelineAbsPath } : {}),
+        },
+      }),
+    );
   };
 
   const casesFromSessionsInput = async (
@@ -715,14 +744,15 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     target: unknown,
     sessionIds: string[] | undefined,
   ): Promise<NewDatasetCase[]> => {
-    const resolved = await resolveDatasetTarget(projectRoot, targetFrom(target), deps.agentService);
+    const resolved = await evalDep(() => resolveDatasetTarget(projectRoot, targetFrom(target), deps.agentService));
     if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
-    if (resolved.value.agentId === undefined) throw bad(`source "sessions" needs target.agent_id`);
+    const agentId = resolved.value.agentId;
+    if (agentId === undefined) throw bad(`source "sessions" needs target.agent_id`);
     if (sessionIds === undefined || sessionIds.length === 0) throw bad(`"session_ids" must be a non-empty array`);
     const sessions = sessionsOf();
     if (sessions === undefined) throw new EvalApiError(503, "EVAL_ENGINE_UNAVAILABLE", "Agents are not available on this Host");
     try {
-      return await casesFromSessions({ sessions, projectRoot, agentId: resolved.value.agentId, sessionIds });
+      return await evalDep(() => casesFromSessions({ sessions, projectRoot, agentId, sessionIds }));
     } catch (err) {
       if (err instanceof SessionCaseError) throw bad(err.message);
       throw err;
@@ -742,41 +772,42 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const input = parsed.data;
       try {
         if (input.mode === "update" && input.action === "convert") {
-          const { projectRoot } = await locateDataset(roots, input.project_root, input.dataset_id!, {
+          const { projectRoot } = await evalDep(() => locateDataset(roots, input.project_root, input.dataset_id!, {
             write: true,
             missing: "default",
-          });
-          const written = await convertDatasetToJsonl({
+          }));
+          const written = await evalDep(() => convertDatasetToJsonl({
             projectRoot,
             id: input.dataset_id!,
             baseHash: input.base_hash!,
-          });
+          }));
           audit("dataset_write", "ok");
-          return textResult(await datasetDetailFor(projectRoot, written.id, written.path));
+          return textResult(await evalDep(() => datasetDetailFor(projectRoot, written.id, written.path)));
         }
         if (input.mode === "update" && input.action === "ops") {
           const ops = input.ops!;
           if (ops.some((op) => !CASE_OPS.has(String(op.op)))) {
             throw bad(`"ops" must be an array of add, update, delete or set_tags operations`);
           }
-          const { projectRoot } = await locateDataset(roots, input.project_root, input.dataset_id!, {
+          const { projectRoot } = await evalDep(() => locateDataset(roots, input.project_root, input.dataset_id!, {
             write: true,
             missing: "default",
-          });
-          const written = await applyCaseOps({
+          }));
+          const written = await evalDep(() => applyCaseOps({
             projectRoot,
             id: input.dataset_id!,
             baseHash: input.base_hash!,
             ops: ops as CaseOp[],
-          });
+          }));
           audit("dataset_write", "ok");
-          return textResult(await datasetDetailFor(projectRoot, input.dataset_id!, written.path));
+          return textResult(await evalDep(() => datasetDetailFor(projectRoot, input.dataset_id!, written.path)));
         }
         const projectRoot =
           input.mode === "update"
-            ? (await locateDataset(roots, input.project_root, input.dataset_id!, { write: true, missing: "default" }))
-                .projectRoot
-            : await writableRoot(input.project_root);
+            ? (await evalDep(() =>
+                locateDataset(roots, input.project_root, input.dataset_id!, { write: true, missing: "default" }),
+              )).projectRoot
+            : await evalDep(() => writableRoot(input.project_root));
         let absPath: string;
         let id: string;
         if (input.mode === "update") {
@@ -784,52 +815,52 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           const appendMode = input.action as "append" | "replace";
           let newCases: NewDatasetCase[];
           if (input.source === "runs") {
-            newCases = await casesFromRunsInput(projectRoot, input.target, input.run_ids);
+            newCases = await evalDep(() => casesFromRunsInput(projectRoot, input.target, input.run_ids));
           } else if (input.source === "sessions") {
-            newCases = await casesFromSessionsInput(projectRoot, input.target, input.session_ids);
+            newCases = await evalDep(() => casesFromSessionsInput(projectRoot, input.target, input.session_ids));
           } else {
             newCases = input.cases! as NewDatasetCase[];
           }
-          const written = await appendOrReplaceCases({
+          const written = await evalDep(() => appendOrReplaceCases({
             projectRoot,
             id,
             baseHash: input.base_hash!,
             mode: appendMode,
             cases: newCases,
-          });
+          }));
           absPath = written.path;
         } else {
           id = input.name!;
           let cases: NewDatasetCase[];
           if (input.source === "sessions") {
-            cases = await casesFromSessionsInput(projectRoot, input.target, input.session_ids);
+            cases = await evalDep(() => casesFromSessionsInput(projectRoot, input.target, input.session_ids));
           } else if (input.source === "sample" || input.source === "runs") {
-            const resolved = await resolveDatasetTarget(projectRoot, targetFrom(input.target), deps.agentService);
+            const resolved = await evalDep(() => resolveDatasetTarget(projectRoot, targetFrom(input.target), deps.agentService));
             if (!resolved.ok) throw new EvalApiError(422, "EVAL_INVALID", resolved.message);
             if (resolved.value.agentId !== undefined) {
               throw bad(`source "${input.source}" is not available for an agent target`);
             }
             if (input.source === "sample") {
-              const sample = await sampleCases();
+              const sample = await evalDep(() => sampleCases());
               const failing = checkDatasetAgainstStage(sample, resolved.value.inputSchema).find((row) => !row.valid);
               if (failing) throw new EvalsWriteError("DATASET_INVALID", "The sample cases do not match this stage's input");
               cases = sample;
             } else {
-              cases = await casesFromRunsInput(projectRoot, input.target, input.run_ids);
+              cases = await evalDep(() => casesFromRunsInput(projectRoot, input.target, input.run_ids));
             }
           } else {
             cases = input.cases! as NewDatasetCase[];
           }
-          const written = await createDatasetFile({
+          const written = await evalDep(() => createDatasetFile({
             projectRoot,
             name: id,
             cases,
             ...(input.directory !== undefined ? { directory: input.directory } : {}),
-          });
+          }));
           absPath = written.path;
         }
         audit("dataset_write", "ok");
-        return textResult(await datasetDetailFor(projectRoot, id, absPath));
+        return textResult(await evalDep(() => datasetDetailFor(projectRoot, id, absPath)));
       } catch (err) {
         return errorResult(err);
       }
@@ -845,9 +876,9 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         input;
       const evalRunManager = manager();
       const datasetCases = optDatasetCases(dataset_cases);
-      const located = eval_id !== undefined ? await locateEval(roots, project_root, eval_id) : undefined;
-      const projectRoot = located?.projectRoot ?? (await projectRootFor(project_root));
-      const manifest = await manifestForWrite(projectRoot);
+      const located = eval_id !== undefined ? await evalDep(() => locateEval(roots, project_root, eval_id)) : undefined;
+      const projectRoot = located?.projectRoot ?? (await evalDep(() => projectRootFor(project_root)));
+      const manifest = await evalDep(() => manifestForWrite(projectRoot));
       let evalPath: string;
       let file: EvalFile | undefined;
       if (located !== undefined) {
@@ -855,12 +886,12 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       } else {
         file = definition as unknown as EvalFile;
         const rawId = (file as { id?: unknown }).id;
-        const dir = await resolveWriteDir(projectRoot, manifest, "evals");
+        const dir = await evalDep(() => resolveWriteDir(projectRoot, manifest, "evals"));
         evalPath = path.join(dir.absDir, typeof rawId === "string" && ID_RE.test(rawId) ? `${rawId}.eval.yaml` : "new.eval.yaml");
         assertInsideProject(projectRoot, evalPath, "eval path");
       }
       requireEngine();
-      const tried = await evalRunManager.tryOne({
+      const tried = await evalDep(() => evalRunManager.tryOne({
         projectRoot,
         evalPath,
         ...(file !== undefined ? { definition: file } : {}),
@@ -868,7 +899,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         ...(case_id !== undefined ? { caseId: case_id } : { case: tryCaseFrom(caseInput) }),
         ...(allow_real_tools === true ? { allowRealTools: true } : {}),
         ...(allow_host_login === true ? { allowHostLogin: true } : {}),
-      });
+      }));
       audit("eval_try", "ok");
       return tryResultToWire(tried);
     },
@@ -887,18 +918,18 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       const input = parsed.data;
       try {
         manager();
-        const row = await runByIdOr404(store, input.eval_run_id);
+        const row = await evalDep(() => runByIdOr404(store, input.eval_run_id));
         if (input.action === "accept") {
-          const result = await triage().accept(row, {
+          const result = await evalDep(() => triage().accept(row, {
             ...(input.ids !== undefined ? { ids: input.ids } : {}),
             ...(input.min_confidence !== undefined ? { minConfidence: input.min_confidence } : {}),
             ...(isTriageBucket(input.bucket) ? { bucket: input.bucket } : {}),
-          });
+          }));
           audit("eval_suggestions_accept", "ok", input.eval_run_id);
           return textResult(result);
         }
         if (input.action === "dismiss") {
-          const result = await triage().dismiss(row, input.ids!);
+          const result = await evalDep(() => triage().dismiss(row, input.ids!));
           audit("eval_suggestions_dismiss", "ok", input.eval_run_id);
           return textResult(result);
         }
@@ -919,7 +950,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           }
           patch.tags = input.tags;
         }
-        const review = await store.putEvalReview(input.eval_run_id, input.case_id!, input.repeat_index!, patch);
+        const review = await evalDep(() => store.putEvalReview(input.eval_run_id, input.case_id!, input.repeat_index!, patch));
         audit("eval_review", "ok", input.eval_run_id);
         return textResult({ label: review.label, note: review.note, tags: review.tags });
       } catch (err) {
@@ -935,17 +966,23 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     z.object({ eval_run_id: z.string() }),
     async ({ eval_run_id }) => {
       manager();
-      const row = await runByIdOr404(store, eval_run_id);
+      const row = await evalDep(() => runByIdOr404(store, eval_run_id));
       if (row.status === "queued" || row.status === "running") {
         throw new EvalApiError(409, "EVAL_RUN_ACTIVE", "Eval run is still running; cancel it first");
       }
-      const sessionIds = row.targetKind === "agent" ? await store.listEvalSubjectRefs(eval_run_id, "agent") : [];
-      const stageRunIds = await store.deleteEvalRun(eval_run_id);
+      const sessionIds =
+        row.targetKind === "agent" ? await evalDep(() => store.listEvalSubjectRefs(eval_run_id, "agent")) : [];
+      const stageRunIds = await evalDep(() => store.deleteEvalRun(eval_run_id));
       for (const runId of stageRunIds) {
-        await deps.manager.deleteRun(runId, { channel: "rest" }).catch(() => undefined);
+        await evalDep(() => deps.manager.deleteRun(runId, { channel: "rest" }).catch(() => undefined));
       }
       if (sessionIds.length > 0) {
-        await deps.agentService?.deleteEvalSessions(row.projectRoot, sessionIds).catch(() => undefined);
+        const projectRoot = row.projectRoot;
+        await evalDep(() =>
+          deps.agentService === undefined
+            ? Promise.resolve(undefined)
+            : deps.agentService.deleteEvalSessions(projectRoot, sessionIds).catch(() => undefined),
+        );
       }
       audit("eval_run_delete", "ok", eval_run_id);
       return { deleted: true };

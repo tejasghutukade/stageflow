@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { AgentDefinition } from "../config/loadAgent.js";
 import { grantedToolIds, parseAgentDefinition } from "../config/loadAgent.js";
 import type { AgentService } from "../agents/service.js";
@@ -82,7 +84,12 @@ export async function checkAgentCaller(
       if (args.id === self) return refusal("An agent cannot edit its own definition.");
       if (resolved.resolved.mode === "restore") {
         if (typeof args.id !== "string" || typeof args.revision !== "number") return null;
-        const definition = await service.definitionAt(projectRoot, args.id, args.revision).catch(() => null);
+        const definition = await runEffect(
+          Effect.tryPromise({
+            try: () => service.definitionAt(projectRoot, args.id as string, args.revision as number),
+            catch: () => new Error("agent lookup failed"),
+          }),
+        ).catch(() => null);
         if (!definition) return null;
         const parsed = parseAgentDefinition(definition);
         if (!parsed.ok) return refusal(`That revision is invalid: ${parsed.issues.map((issue) => issue.message).join("; ")}`);
@@ -96,12 +103,22 @@ export async function checkAgentCaller(
     case "set_agent_enabled": {
       if (args.enabled !== true) return null;
       if (typeof args.id !== "string") return null;
-      const detail = await service.get(projectRoot, args.id).catch(() => null);
+      const detail = await runEffect(
+        Effect.tryPromise({
+          try: () => service.get(projectRoot, args.id as string),
+          catch: () => new Error("agent lookup failed"),
+        }),
+      ).catch(() => null);
       return detail?.definition ? checkDefinition(detail.definition, "Enabling that agent") : null;
     }
     case "decide_agent_action": {
       if (typeof args.sessionId !== "string") return null;
-      const session = await service.getSession(projectRoot, args.sessionId).catch(() => null);
+      const session = await runEffect(
+        Effect.tryPromise({
+          try: () => service.getSession(projectRoot, args.sessionId as string),
+          catch: () => new Error("agent session lookup failed"),
+        }),
+      ).catch(() => null);
       return session?.session.agentId === self ? refusal("An agent cannot decide approvals on its own sessions.") : null;
     }
     default:

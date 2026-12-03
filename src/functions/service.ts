@@ -27,6 +27,7 @@ import {
   type FunctionUse,
 } from "../config/loadFunction.js";
 import { writeFileAtomic } from "../config/atomicWrite.js";
+import { functionAwait } from "./functionEffect.js";
 import {
   agentProjectKey,
   FunctionStore,
@@ -35,6 +36,7 @@ import {
   type FunctionRevisionMeta,
   type FunctionRevisionSource,
 } from "./store.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type FunctionActor = { source: FunctionRevisionSource; author?: string | null };
 
@@ -62,6 +64,7 @@ const STATUS: Partial<Record<FunctionErrorCode, number>> = {
 };
 
 export class FunctionError extends Error {
+  declare readonly _tag: "FunctionError";
   readonly issues: FunctionIssue[];
   readonly currentRevision?: number;
   readonly usages?: FunctionUsage[];
@@ -82,6 +85,8 @@ export class FunctionError extends Error {
     return STATUS[this.code] ?? 400;
   }
 }
+
+defineErrorTag(FunctionError, "FunctionError");
 
 export function isFunctionError(error: unknown): error is FunctionError {
   return error instanceof FunctionError;
@@ -139,7 +144,7 @@ export class FunctionService {
         () => undefined,
       ),
     );
-    return run;
+    return functionAwait(() => run);
   }
 
   private async sync(projectRoot: string): Promise<void> {

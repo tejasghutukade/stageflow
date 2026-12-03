@@ -5,6 +5,7 @@ import {
   redactGitText,
   type GitErrorCode,
 } from "./errors.js";
+import { gitAwait } from "./gitEffect.js";
 
 export type RunGitOptions = {
   args: string[];
@@ -122,6 +123,10 @@ export function runGitSync(options: RunGitOptions): RunGitResult {
 }
 
 export function runGit(options: RunGitOptions): Promise<RunGitResult> {
+  return gitAwait(() => runGitPromise(options));
+}
+
+function runGitPromise(options: RunGitOptions): Promise<RunGitResult> {
   const gitBin = options.gitBin ?? "git";
   const argv = [gitBin, ...options.args];
   const env = buildEnv(options.env);

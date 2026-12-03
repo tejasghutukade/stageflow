@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type GitErrorCode =
   | "auth_failed"
   | "ref_not_found"
@@ -9,6 +10,7 @@ export type GitErrorCode =
   | "unknown";
 
 export class GitError extends Error {
+  declare readonly _tag: "GitError";
   readonly code: GitErrorCode;
   readonly argv: string[];
   readonly stderr: string;
@@ -31,6 +33,8 @@ export class GitError extends Error {
     this.exitCode = options.exitCode;
   }
 }
+
+defineErrorTag(GitError, "GitError");
 
 const URL_CREDENTIALS = /:\/\/([^/\s]*?):([^/\s]*?)@/g;
 const TOKEN_PATTERNS: RegExp[] = [

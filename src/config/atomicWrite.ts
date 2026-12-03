@@ -3,6 +3,7 @@ import { chmod, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "
 import path from "node:path";
 import { sha256Hex } from "../evals/canonical.js";
 import type { ValidationFinding } from "./validateCatalog.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type EvalsWriteErrorCode =
   | "EVAL_EXISTS"
@@ -21,6 +22,7 @@ export type EvalsWriteErrorCode =
   | "SAMPLE_AGENTS_UNAVAILABLE";
 
 export class EvalsWriteError extends Error {
+  declare readonly _tag: "EvalsWriteError";
   readonly code: EvalsWriteErrorCode;
   readonly findings: ValidationFinding[];
 
@@ -32,7 +34,10 @@ export class EvalsWriteError extends Error {
   }
 }
 
+defineErrorTag(EvalsWriteError, "EvalsWriteError");
+
 export class FileChangedError extends Error {
+  declare readonly _tag: "FileChangedError";
   readonly code = "FILE_CHANGED" as const;
   readonly currentHash: string;
 
@@ -42,6 +47,8 @@ export class FileChangedError extends Error {
     this.currentHash = currentHash;
   }
 }
+
+defineErrorTag(FileChangedError, "FileChangedError");
 
 export function contentHash(bytes: string | Uint8Array): string {
   return sha256Hex(bytes);

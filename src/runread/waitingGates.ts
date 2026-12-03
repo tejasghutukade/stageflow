@@ -1,9 +1,13 @@
+import { Effect, Queue, Stream } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type {
   RunDetail,
   RunStore,
   RunSummary,
   StageSnapshot,
 } from "../runstore/port.js";
+import { getRunChangeBusFromWrappedStore } from "../runtime/runChangeBus.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 
 type WaitingSummarySource = Pick<
   RunSummary,
@@ -108,9 +112,15 @@ export async function projectWaitingGates(
   opts?: { runId?: string; projectRoot?: string },
 ): Promise<Array<Record<string, unknown>>> {
   if (opts?.runId !== undefined) {
+    const runId = opts.runId;
     let detail;
     try {
-      detail = await store.readRun(opts.runId);
+      detail = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.readRun(runId);
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
     } catch {
       return [];
     }
@@ -129,7 +139,12 @@ export async function projectWaitingGates(
     waiting.map(async (summary) => {
       let detail;
       try {
-        detail = await store.readRun(summary.run_id);
+        detail = await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            return yield* runStore.readRun(summary.run_id);
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
       } catch {
         return [] as Array<Record<string, unknown>>;
       }
@@ -137,4 +152,33 @@ export async function projectWaitingGates(
     }),
   );
   return perRun.flat();
+}
+
+export function waitingGatesStream(
+  store: RunStore,
+  runId: string,
+): Stream.Stream<Array<Record<string, unknown>>> {
+  const project = Effect.promise(() => projectWaitingGates(store, { runId }));
+  const bus = getRunChangeBusFromWrappedStore(store);
+  const changes: Stream.Stream<void> =
+    bus === undefined
+      ? Stream.empty
+      : Stream.callback<void>(
+          (queue) =>
+            Effect.acquireRelease(
+              Effect.sync(() =>
+                bus.on((event) => {
+                  if (event.runId === runId && event.kind === "waiting") {
+                    Queue.offerUnsafe(queue, undefined);
+                  }
+                }),
+              ),
+              (unsubscribe) => Effect.sync(unsubscribe),
+            ),
+          { bufferSize: 1, strategy: "sliding" },
+        );
+  return Stream.make<void[]>(undefined).pipe(
+    Stream.concat(changes),
+    Stream.mapEffect(() => project),
+  );
 }
