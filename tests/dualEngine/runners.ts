@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { stageKeyedAgent } from "../helpers/stageKeyedAgent.js";
 import type { FakeAgentBehavior } from "../../src/agent/fakeAgent.js";
+import type { StagePort, StageRunInput } from "../../src/agent/port.js";
 import { loadPipeline } from "../../src/config/loadPipeline.js";
 import { foldRunState, type EnginePipeline } from "../../src/engine/decide.js";
 import { runEngine, type StageExecutorPort } from "../../src/engine/engineLoop.js";
@@ -17,6 +18,39 @@ import { FIXTURES_ROOT, pipelinePath, SAMPLE_TASK } from "../helpers/fixturePath
 import { buildPipelineDagSnapshotFromLoaded } from "../../src/runstore/pipelineDagSnapshot.js";
 import type { NormalisedRun, StageFinal } from "./compare.js";
 import { scriptedAttempt, type DualEngineScript } from "./script.js";
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Makes each stage attempt's `next()` settle after its scripted `delayMs`. Done here, not in FakeAgentBehavior. */
+function withScriptedDelays(inner: StagePort, script: DualEngineScript): StagePort {
+  const opened = new Map<string, number>();
+  const port: StagePort = {
+    openStage(input: StageRunInput) {
+      const handle = inner.openStage(input);
+      const attempt = (opened.get(input.stage.id) ?? 0) + 1;
+      opened.set(input.stage.id, attempt);
+      const delayMs = script[input.stage.id]?.[attempt - 1]?.delayMs ?? 0;
+      if (delayMs <= 0) return handle;
+      return {
+        stageId: handle.stageId,
+        async next() {
+          await sleep(delayMs);
+          return handle.next();
+        },
+        deliverAnswer: (answer) => handle.deliverAnswer(answer),
+        close: (options) => handle.close(options),
+      };
+    },
+    async runStage(input) {
+      const handle = port.openStage(input);
+      const event = await handle.next();
+      await handle.close();
+      if (event.status === "waiting_for_input") return { ok: false, reason: "unexpected wait" };
+      return event.result;
+    },
+  };
+  return port;
+}
 
 export async function loadFixture(fixture: string): Promise<EnginePipeline> {
   const loaded = await loadPipeline(pipelinePath(fixture), { cwd: FIXTURES_ROOT });
@@ -38,7 +72,7 @@ export async function runOnCurrentEngine(
         : { type: "throw", message: a.reason },
     );
   }
-  const agent = stageKeyedAgent(behaviors);
+  const agent = withScriptedDelays(stageKeyedAgent(behaviors), script);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
     const store = createRunStore({ rootDir: root });
@@ -94,6 +128,7 @@ export async function runOnNewEngine(
   const executor: StageExecutorPort = {
     async runAttempt({ stageInstanceId, attempt }) {
       const scripted = scriptedAttempt(script, stageInstanceId, attempt);
+      if (scripted.delayMs !== undefined && scripted.delayMs > 0) await sleep(scripted.delayMs);
       return scripted.status === "succeeded"
         ? { status: "succeeded", envelope: scripted.envelope }
         : { status: "failed", reason: scripted.reason };
