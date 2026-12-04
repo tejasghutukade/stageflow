@@ -84,9 +84,13 @@ It returns `[]` while stages are running. The join rules are Core's own helpers 
 
 Supported so far: stages joined by `needs` edges, including plain `route:` lists, parallel fan-out and fan-in, and the `free_text` gate permission. `unsupportedEngineFeatures(pipeline)` lists what is not: `conditional_edge`, `gate` (any kind besides `free_text`), `verify`, `on_verify_fail`, `feedback_loop`, `function_route`, `fork` and `clone`. `runEngine` throws `EngineError("ENGINE_UNSUPPORTED_FEATURE")` with that list before it appends anything.
 
+**The halt rule.** An unaccepted failure stops new launches from the moment it is recorded. Attempts already running finish. A stage that became ready and was launched before the failure was recorded runs normally. Nothing is launched after. The old engine sets `schedulingHalted` when it records the failure; `decide` returns no `ScheduleStage` once a failed instance exists without acceptance. Shadow mode (#166) compares real runs, in which both engines see the same completion order.
+
 ## Dual-engine harness
 
 The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in `tests/fixtures/pipelines/` (except names containing `illegal`) on both engines with the same scripted stage results, and compares what happened. Code: `tests/dualEngine/` (`script.ts`, `scenarios.ts`, `runners.ts`, `compare.ts`, `divergences.json`).
+
+**Completion order.** A `ScriptedAttempt` may carry `delayMs`, how long the attempt takes to settle on both engines. A scenario where a failure races a sibling's child sets it explicitly, with gaps of 300 ms (the floor is 150 ms; the old engine's tick is 25 ms; no fake timers). Each such stage gets "<stage> fails first" (the failure settles at once, siblings 300 ms later, their children never start) and "<stage> fails last" (siblings settle at once, the failure 600 ms later, their children start and succeed first). A timing-dependent difference is made deterministic this way, never exempted.
 
 **Add a scenario.** A script is `Record<stageId, ScriptedAttempt[]>`: one entry per attempt, `succeeded` with an envelope or `failed` with a reason. A stage with no entry succeeds with `okEnvelope(id)`. Every fixture gets "all succeed", each stage failing once, and one that keeps a distinct payload per stage. Fixture-specific scenarios go in `FIXTURE_SCENARIOS` in `scenarios.ts`, keyed by fixture name. A later feature (gates, retries) adds a script variant and its fixtures; a fixture starts running on both engines as soon as `unsupportedEngineFeatures` stops listing its features.
 
@@ -94,7 +98,7 @@ The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in
 
 **Read the report.** The test prints one line per fixture and writes `test-results/dual-engine.json` (gitignored): a row per fixture and scenario with `agree`, `diverge(listed)`, `diverge` (a failure) or `unsupported(...)`. A fixture the current engine refuses to start with the sample task is also `unsupported`.
 
-**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. An entry with `"nondeterministic": true` is for cases where the current engine's own result varies between runs (its scheduler polls): the differing fields only have to be among the listed ones, and agreeing is not stale. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
+**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
 
 ## Not an event
 
