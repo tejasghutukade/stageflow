@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.14] - 2026-12-03
+
+### Changed
+- Internal: the dual-engine harness orders stage completions explicitly; no timing exemptions.
+
 ## [0.71.13] - 2026-12-03
 
 ### Changed
