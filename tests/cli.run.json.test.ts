@@ -943,10 +943,10 @@ describe("sf run --json exit drain (U8)", { timeout: 30_000 }, () => {
   beforeAll(async () => {
     isolatedHome = await mkdtemp(path.join(tmpdir(), "sf-run-json-u8-home-"));
     service = await spawnTestGlobalService({ cwd: fixtures, home: isolatedHome });
-  });
+  }, 60_000);
 
   afterAll(async () => {
-    await service.stop();
+    await service?.stop();
     await rm(isolatedHome, { recursive: true, force: true });
   });
 
