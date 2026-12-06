@@ -221,7 +221,7 @@ export async function runStartRun(deps: McpToolDeps, args: unknown, requestSigna
       return textResult({
         runId,
         stageId,
-        status: "completed",
+        status: waited.run.status === "cancelled" ? "cancelled" : "completed",
         envelope: stageProjection?.envelope ?? null,
       });
     }

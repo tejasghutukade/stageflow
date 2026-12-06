@@ -39,6 +39,7 @@ import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { createFileSecretSource, mcpSecretsFilePath } from "../secrets/fileSecretSource.js";
 import { SecretSourceError } from "../secrets/secretSource.js";
 import { SecretSourceService, secretSourceFromInstance } from "../secrets/secretSourceEffect.js";
+import { HttpBodyError } from "./routeSupport.js";
 
 export type ProjectMcpRoutesCtx = {
   projectRoot: string;
@@ -133,8 +134,8 @@ async function handleRoutes(
       if (body !== null && typeof body === "object" && !Array.isArray(body)) {
         return body as Record<string, unknown>;
       }
-    } catch {
-      /* fall through */
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
     }
     json(res, 400, { error: "Body must be a JSON object", code: "invalid_body" });
     return undefined;

@@ -11,6 +11,7 @@ const BOOTING_GRACE_MS = 120_000;
 
 export const HOST_LOCK_HEARTBEAT_MS = 2_000;
 const STALE_HEARTBEATS = 3;
+const MAX_HOLDER_HEARTBEAT_MS = HOST_LOCK_HEARTBEAT_MS * 5;
 const OBSERVE_POLL_MS = 250;
 
 type LockBody = {
@@ -110,7 +111,8 @@ async function heartbeatAdvances(
   sleep: (ms: number) => Promise<void>,
 ): Promise<boolean> {
   if (body.heartbeatAt === undefined) return false;
-  const windowMs = STALE_HEARTBEATS * (body.heartbeatIntervalMs ?? HOST_LOCK_HEARTBEAT_MS);
+  const windowMs =
+    STALE_HEARTBEATS * Math.min(body.heartbeatIntervalMs ?? HOST_LOCK_HEARTBEAT_MS, MAX_HOLDER_HEARTBEAT_MS);
   const poll = Math.max(10, Math.min(OBSERVE_POLL_MS, Math.floor(windowMs / 6)));
   const deadline = Date.now() + windowMs;
   while (Date.now() < deadline) {
@@ -138,7 +140,7 @@ async function defaultProbe(url: string): Promise<boolean> {
 }
 
 function writeAtomic(lockPath: string, body: LockBody): void {
-  const tmp = `${lockPath}.${process.pid}.tmp`;
+  const tmp = `${lockPath}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(body), { encoding: "utf8", mode: 0o600 });
   renameSync(tmp, lockPath);
 }

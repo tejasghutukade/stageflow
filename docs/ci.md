@@ -536,7 +536,7 @@ Recorded on `lastOutcome.code` (console, `GET /api/update`, `sf doctor`, `sf upd
 
 ### Host shutdown and lock
 
-Each shutdown phase (stop accepting work, drain stages, close the store, close connections) is logged as `host.shutdown.phase`. MCP and A2A waits in flight abort at shutdown and return `503` with `host_shutting_down`. A second Host on the same data directory refuses to start with the error code `host_locked`; the CLI prints `host_locked: <message>` on stderr and exits `1`. See [Data directory](data-directory.md) for the heartbeat rules.
+Each shutdown phase (stop accepting work, drain stages, close the store, close connections) is logged as `host.shutdown.phase`. A telemetry flush or MCP close that has not finished by the grace deadline (or a second signal) is logged as `host.shutdown.phase_timeout` and shutdown goes on to close the store. MCP and A2A waits in flight abort at shutdown and return `503` with `host_shutting_down`. A second Host on the same data directory refuses to start with the error code `host_locked`; the CLI prints `host_locked: <message>` on stderr and exits `1`. See [Data directory](data-directory.md) for the heartbeat rules.
 
 ### Host env vars
 

@@ -329,6 +329,47 @@ describe("run_stage — standalone stage execution (MCP)", () => {
         expect(started.payload.runId).toBeTruthy();
       });
     }, 10000);
+
+    it("a blocking call whose run is cancelled returns cancelled, not completed", async () => {
+      const hangingAgent: StagePort = {
+        openStage(input) {
+          return {
+            stageId: input.stage.id,
+            async next() {
+              await new Promise((r) => setTimeout(r, 5000));
+              return { status: "completed", result: { ok: false, reason: "never" } };
+            },
+            deliverAnswer() {},
+            async close() {},
+          };
+        },
+        async runStage() {
+          await new Promise((r) => setTimeout(r, 5000));
+          return { ok: false, reason: "never" };
+        },
+      };
+
+      await withServer(hangingAgent, async (base, store) => {
+        const pending = mcpCall(base, "start_run", {
+          stage: checkStage(),
+          task: { id: "t", goal: "check" },
+          blocking: true,
+          timeout_ms: 8000,
+        });
+        let runId = "";
+        await waitFor(async () => {
+          const runs = await store.listRuns();
+          runId = runs[0]?.run_id ?? "";
+          return runId !== "";
+        });
+        const cancelled = await mcpCall(base, "cancel_run", { runId, reason: "stop" });
+        expect(cancelled.isError).toBe(false);
+        const started = await pending;
+        expect(started.isError).toBe(false);
+        expect(started.payload.status).toBe("cancelled");
+        expect(started.payload.runId).toBe(runId);
+      });
+    }, 15000);
   });
 
   describe("envelope reference input", () => {

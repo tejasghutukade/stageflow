@@ -13,6 +13,7 @@ import type { ModelCatalog } from "../models/catalog.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
+import { HttpBodyError } from "./routeSupport.js";
 
 export type EvalRoutesDeps = {
   cwd: string;
@@ -74,7 +75,8 @@ export async function readOptionalBody(c: Ctx): Promise<Record<string, unknown>>
   try {
     const body = await c.readJsonBody(c.req);
     return isRecord(body) ? body : {};
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.status === 413) throw err;
     return {};
   }
 }

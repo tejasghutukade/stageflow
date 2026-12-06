@@ -143,6 +143,7 @@ export class ShutdownController {
   private escalated = false;
   private readonly escalateWaiters = new Set<() => void>();
   private installed = false;
+  private ignoring = false;
   private drainStarted:
     | { resolve: (result: Promise<HostDrainResult>) => void; promise: Promise<Promise<HostDrainResult>> }
     | undefined;
@@ -172,6 +173,11 @@ export class ShutdownController {
   }
 
   uninstall(): void {
+    if (this.ignoring) {
+      this.ignoring = false;
+      process.off("SIGTERM", ignoreSignal);
+      process.off("SIGINT", ignoreSignal);
+    }
     if (!this.installed || this.drainPromise !== undefined) return;
     this.installed = false;
     process.off("SIGTERM", this.onSignal);
@@ -181,6 +187,7 @@ export class ShutdownController {
   private retireSignals(): void {
     if (!this.installed) return;
     this.installed = false;
+    this.ignoring = true;
     process.off("SIGTERM", this.onSignal);
     process.off("SIGINT", this.onSignal);
     process.on("SIGTERM", ignoreSignal);
@@ -243,7 +250,7 @@ export class ShutdownController {
     this.escalateWaiters.clear();
   };
 
-  private waitUntil(deadlineMs: number): Promise<void> {
+  private waitUntil(deadlineMs: number, settled?: Promise<unknown>): Promise<void> {
     return new Promise((resolve) => {
       const finish = () => {
         clearInterval(timer);
@@ -256,10 +263,31 @@ export class ShutdownController {
         }
       }, 25);
       this.escalateWaiters.add(finish);
+      settled?.then(finish, finish);
       if (this.escalated || Date.now() >= deadlineMs) {
         finish();
       }
     });
+  }
+
+  private async runBounded(phase: string, work: () => Promise<void>, deadlineMs: number): Promise<void> {
+    let done = false;
+    const settled = Promise.resolve()
+      .then(work)
+      .then(
+        () => {
+          done = true;
+        },
+        () => {
+          done = true;
+        },
+      );
+    await this.waitUntil(deadlineMs, settled);
+    if (!done) {
+      this.log.warn("host.shutdown.phase_timeout", "shutdown phase did not finish before the deadline", {
+        phase,
+      });
+    }
   }
 
   private runDrain(): Promise<HostDrainResult> {
@@ -352,20 +380,14 @@ export class ShutdownController {
         const beforeStoreClose = self.beforeStoreClose;
         if (beforeStoreClose !== undefined) {
           const flushStartedAt = Date.now();
-          yield* Effect.tryPromise({
-            try: () => beforeStoreClose(),
-            catch: (cause) => cause,
-          }).pipe(Effect.ignore);
+          yield* Effect.promise(() => self.runBounded("telemetry_flush", beforeStoreClose, hardDeadline));
           phaseLog("telemetry_flush", flushStartedAt);
         }
 
         const closeMcp = self.host.closeMcp;
         if (closeMcp !== undefined) {
           const mcpStartedAt = Date.now();
-          yield* Effect.tryPromise({
-            try: () => closeMcp.call(self.host),
-            catch: (cause) => cause,
-          }).pipe(Effect.ignore);
+          yield* Effect.promise(() => self.runBounded("mcp_close", () => closeMcp.call(self.host), hardDeadline));
           phaseLog("mcp_close", mcpStartedAt);
         }
 

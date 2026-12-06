@@ -277,18 +277,23 @@ export function signalProcessGroup(
   }
 }
 
-type ProcessEntry = { pid: number; ppid: number; pgid: number };
+export type ProcessEntry = { pid: number; ppid: number; pgid: number };
 
-function parseProcStat(raw: string): ProcessEntry[] {
+export function parseProcStat(raw: string): ProcessEntry[] {
   const out: ProcessEntry[] = [];
-  for (const line of raw.split("\n")) {
-    const close = line.lastIndexOf(")");
-    if (close < 0) continue;
-    const pid = Number.parseInt(line, 10);
-    const rest = line.slice(close + 1).trim().split(/\s+/);
+  for (const record of raw.split(/\n(?=\d+ \()/)) {
+    const match = /^(\d+) \(/.exec(record);
+    const close = record.lastIndexOf(")");
+    if (!match || close < match[0].length) continue;
+    const rest = record.slice(close + 1).trim().split(/\s+/);
+    const pid = Number(match[1]);
     const ppid = Number(rest[1]);
     const pgid = Number(rest[2]);
-    if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isInteger(pgid)) {
+    if (
+      /^[A-Za-z]$/.test(rest[0] ?? "") &&
+      Number.isInteger(ppid) &&
+      Number.isInteger(pgid)
+    ) {
       out.push({ pid, ppid, pgid });
     }
   }
@@ -318,7 +323,7 @@ function readProcessTable(): ProcessEntry[] {
       return parseProcStat(
         childProcess.execFileSync(
           "sh",
-          ["-c", "for f in /proc/[0-9]*/stat; do cat \"$f\" 2>/dev/null; echo; done"],
+          ["-c", "cat /proc/[0-9]*/stat 2>/dev/null; exit 0"],
           options,
         ),
       );
@@ -335,8 +340,8 @@ function readProcessTable(): ProcessEntry[] {
   }
 }
 
-export function snapshotDescendants(rootPid: number | undefined): Map<number, number> {
-  const found = new Map<number, number>();
+export function snapshotDescendants(rootPid: number | undefined): Map<number, ProcessEntry> {
+  const found = new Map<number, ProcessEntry>();
   if (rootPid === undefined || process.platform === "win32") return found;
   const table = readProcessTable();
   const byParent = new Map<number, ProcessEntry[]>();
@@ -349,7 +354,7 @@ export function snapshotDescendants(rootPid: number | undefined): Map<number, nu
   while (stack.length > 0 && found.size < 4096) {
     for (const entry of byParent.get(stack.pop()!) ?? []) {
       if (found.has(entry.pid) || entry.pid === process.pid || entry.pid === rootPid) continue;
-      found.set(entry.pid, entry.pgid);
+      found.set(entry.pid, entry);
       stack.push(entry.pid);
     }
   }
@@ -357,14 +362,24 @@ export function snapshotDescendants(rootPid: number | undefined): Map<number, nu
 }
 
 export function signalDescendants(
-  tracked: ReadonlyMap<number, number>,
+  tracked: ReadonlyMap<number, ProcessEntry>,
   signal: NodeJS.Signals,
 ): void {
   if (process.platform === "win32" || tracked.size === 0) return;
-  const live = new Set(readProcessTable().map((entry) => entry.pid));
-  for (const [pid, pgid] of tracked) {
-    if (pid === process.pid || pid <= 1 || !live.has(pid)) continue;
-    if (pgid === pid) signalProcessGroup(pid, signal);
+  const live = new Map(readProcessTable().map((entry) => [entry.pid, entry]));
+  const hostPgid = live.get(process.pid)?.pgid;
+  for (const [pid, recorded] of tracked) {
+    if (pid === process.pid || pid <= 1) continue;
+    const current = live.get(pid);
+    if (!current || current.pgid !== recorded.pgid) continue;
+    if (
+      current.ppid !== recorded.ppid &&
+      current.ppid !== 1 &&
+      live.has(recorded.ppid)
+    ) {
+      continue;
+    }
+    if (recorded.pgid === pid && pid !== hostPgid) signalProcessGroup(pid, signal);
     try {
       process.kill(pid, signal);
     } catch (error) {
@@ -667,7 +682,7 @@ export class StageProcessLauncher {
       if (killAfterMs > 0) {
         escalateTimer = setTimeout(() => {
           if (!exited) {
-            for (const [dpid, dpgid] of snapshotDescendants(pid)) tracked.set(dpid, dpgid);
+            for (const [dpid, dentry] of snapshotDescendants(pid)) tracked.set(dpid, dentry);
             signalProcessGroup(pid, "SIGKILL");
             signalDescendants(tracked, "SIGKILL");
           }

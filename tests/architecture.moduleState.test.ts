@@ -203,7 +203,7 @@ describe("architecture module state", () => {
       }
     });
     expect(problems, problems.join("\n")).toEqual([]);
-  });
+  }, 120_000);
 
   it("reports a new entry, a stale entry, a missing file, unsorted keys, and a bad reason", () => {
     const namesByFile = new Map<string, Set<string>>([

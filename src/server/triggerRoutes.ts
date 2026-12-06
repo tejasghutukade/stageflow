@@ -51,7 +51,7 @@ import { catalogContextFromStageflow } from "../config/resolveCatalogContext.js"
 import { getCatalogScanPaths } from "../config/browseCatalog.js";
 import { coerceTaskFile } from "../config/loadTask.js";
 import type { TaskFile } from "../types/task.js";
-import { decodePathSegment } from "./routeSupport.js";
+import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
 
@@ -135,7 +135,8 @@ export async function handleTriggerRoutes(
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
@@ -223,8 +224,8 @@ export async function handleTriggerRoutes(
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
-      // empty/invalid body ok
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
     }
     const rawTask =
       body !== null && typeof body === "object" && !Array.isArray(body)
@@ -445,7 +446,8 @@ export async function handleTriggerRoutes(
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
@@ -502,7 +504,8 @@ export async function handleTriggerRoutes(
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }

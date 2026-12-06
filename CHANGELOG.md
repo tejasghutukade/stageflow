@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.72.0] - 2026-12-06
 
+### Added
+- `POST /api/triggers/:id/webhook` accepts an `Idempotency-Key` header (1 to 255 characters); a repeated delivery with the same key returns `201` with the existing run and `duplicate: true` instead of starting another run.
+- Writing a trigger file outside every `catalog.triggers` root returns the warning `trigger.outside_trigger_root`, since such a trigger is not listed or fired.
+
 ### Changed
 - Internal: the HTTP server is split into route modules under `src/server/`; catalog file I/O, join readiness and `route_if` evaluation moved to `src/config/`; operator gates moved to `src/hitl/`; scheduling gates moved out of `src/runtime/`.
 - Internal: awaited I/O runs through Effect at the existing Promise boundary. CLI, HTTP, MCP, and YAML behavior is unchanged.
@@ -22,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cost of failed and timed-out attempts stays in run totals.
 - A cancelled pipeline run maps to the A2A `canceled` state.
 - `read_pipeline`, `validate` and `start_run` default to the workspace root in MCP; `sf restore --json` formats errors as JSON.
+- `POST /api/telemetry/reset-id` is refused with `409 TELEMETRY_LOCKED` while telemetry consent is locked.
 
 ## [0.71.13] - 2026-12-03
 

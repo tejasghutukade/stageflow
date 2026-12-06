@@ -263,6 +263,7 @@ export async function handleRunControlRoutes(
     try {
       answer = parseAskOperatorAnswer(await runsGetCall(() => readJsonBody(req)));
     } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, {
         error: err instanceof Error ? err.message : String(err),
       });

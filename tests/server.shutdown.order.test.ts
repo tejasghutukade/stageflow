@@ -189,7 +189,8 @@ describe("shutdown drain order", () => {
         process.emit("SIGINT", "SIGINT");
       }).not.toThrow();
       controller.uninstall();
-      expect(process.listenerCount("SIGTERM")).toBeGreaterThan(before.term.length);
+      expect(process.listenerCount("SIGTERM")).toBe(before.term.length);
+      expect(process.listenerCount("SIGINT")).toBe(before.int.length);
     } finally {
       for (const name of ["SIGTERM", "SIGINT"] as const) {
         for (const l of process.listeners(name)) {
@@ -198,6 +199,60 @@ describe("shutdown drain order", () => {
       }
     }
   });
+
+  it("a flush and an MCP close that never settle are cut off at the grace deadline and the store still closes", async () => {
+    const server = await listen();
+    const order: string[] = [];
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = [];
+    const record = (event: string, _message: string, fields?: Record<string, unknown>) => {
+      lines.push({ event, fields: fields ?? {} });
+    };
+    const logger = { info: record, warn: record, error: record, debug: record } as unknown as Logger;
+    const never = () => new Promise<void>(() => undefined);
+    const controller = new ShutdownController({
+      server,
+      host: hostWith(order, { closeMcp: never }),
+      graceMs: 300,
+      installSignals: false,
+      logger,
+      beforeStoreClose: never,
+    });
+    const started = Date.now();
+    const outcome = await controller.beginDrain();
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(order).toEqual(["stop", "drain", "store"]);
+    expect(outcome.exitCode).toBe(HOST_EXIT.CLEAN);
+    expect(lines.filter((l) => l.event === "host.shutdown.phase_timeout").map((l) => l.fields.phase)).toEqual([
+      "telemetry_flush",
+      "mcp_close",
+    ]);
+  });
+
+  it("a second signal cuts off an MCP close that never settles", async () => {
+    const server = await listen();
+    const order: string[] = [];
+    let closeStarted!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      closeStarted = resolve;
+    });
+    const controller = new ShutdownController({
+      server,
+      host: hostWith(order, {
+        closeMcp: () => {
+          closeStarted();
+          return new Promise<void>(() => undefined);
+        },
+      }),
+      graceMs: 60_000,
+      installSignals: false,
+    });
+    const drained = controller.beginDrain();
+    await closing;
+    controller.notifySignal();
+    const outcome = await drained;
+    expect(order).toEqual(["stop", "drain", "store"]);
+    expect(outcome.exitCode).toBe(HOST_EXIT.ESCALATED);
+  }, 10_000);
 
   it("exit code is 5 for a forced drain and a flush failure does not change it", async () => {
     const server = await listen();

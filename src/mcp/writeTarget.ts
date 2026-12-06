@@ -1,7 +1,12 @@
 import { access, realpath } from "node:fs/promises";
 import path from "node:path";
-import { resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
+import {
+  isInsideProjectRoot,
+  resolveWritableCatalogRoot,
+  selectCatalogRootForStart,
+} from "../config/catalogRelativePath.js";
 import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativePath.js";
+import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { findCatalogRoot, resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
 import { hostBaseUrl } from "../server/ensureGlobalService.js";
 import type { McpToolDeps } from "./deps.js";
@@ -54,8 +59,9 @@ export async function resolveReadRoot(deps: McpToolDeps, projectRoot: string | u
 }
 
 /**
- * With no project_root, a tool that names catalog files prefers the Host workspace when every named file is
- * there, and otherwise keeps the earlier default (the sole registered project). Undefined means keep that default.
+ * With no project_root, a tool that names catalog files keeps the earlier default (the sole registered project)
+ * when every named file is there, and otherwise uses the Host workspace when every named file is inside it and
+ * present. Undefined means keep that default.
  */
 export async function workspaceWireRootDefault(
   deps: McpToolDeps,
@@ -68,11 +74,23 @@ export async function workspaceWireRootDefault(
   const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
   const workspace = findCatalogRoot(roots, "workspace");
   if (workspace === undefined || workspace.available === false) return undefined;
-  for (const rel of named) {
-    const present = await access(path.resolve(workspace.path, rel.trim())).then(() => true, () => false);
-    if (!present) return undefined;
+  let previous: CatalogRoot | undefined;
+  try {
+    previous = selectCatalogRootForStart(roots);
+  } catch (error) {
+    if (!(error instanceof CatalogPathError)) throw error;
   }
-  return workspace.project_root;
+  if (previous !== undefined && (await allPresentUnder(previous.path, named))) return undefined;
+  return (await allPresentUnder(workspace.path, named)) ? workspace.project_root : undefined;
+}
+
+async function allPresentUnder(root: string, relativePaths: ReadonlyArray<string>): Promise<boolean> {
+  const resolved = relativePaths.map((rel) => path.resolve(root, rel.trim()));
+  if (!resolved.every((abs) => isInsideProjectRoot(root, abs))) return false;
+  for (const abs of resolved) {
+    if (!(await access(abs).then(() => true, () => false))) return false;
+  }
+  return true;
 }
 
 export function projectFields(target: WriteTarget): { project_root: string; project_path: string } {

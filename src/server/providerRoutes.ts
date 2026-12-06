@@ -14,7 +14,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
 import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
-import { decodePathSegment } from "./routeSupport.js";
+import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
 
 function providerCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -93,7 +93,8 @@ export async function handleProviderRoutes(
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
@@ -161,7 +162,8 @@ export async function handleProviderRoutes(
       let body: unknown;
       try {
         body = await readJsonBody(req);
-      } catch {
+      } catch (err) {
+        if (err instanceof HttpBodyError && err.status === 413) throw err;
         json(res, 400, { error: "Invalid JSON body" });
         return true;
       }

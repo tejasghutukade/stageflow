@@ -500,7 +500,11 @@ async function handleInternalRunStage(argv: string[]): Promise<number> {
     for await (const chunk of process.stdin) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
-    parsed.resumeAnswer = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    try {
+      parsed.resumeAnswer = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    } catch {
+      throw new Error("--resume-answer must be valid JSON");
+    }
   }
   const outcome = await runStageWorker({
     runId: parsed.runId,

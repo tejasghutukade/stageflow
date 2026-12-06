@@ -943,8 +943,8 @@ describe("eval routes: eval runs", () => {
       results_skipped: number;
     };
     expect(progress.results_cancelled).toBeGreaterThan(0);
-    expect(progress.results_done).toBeLessThan(progress.results_total);
-    expect(progress.results_done + progress.results_cancelled + progress.results_skipped).toBe(progress.results_total);
+    expect(progress.results_done).toBeGreaterThanOrEqual(progress.results_cancelled + progress.results_skipped);
+    expect(progress.results_done).toBeLessThanOrEqual(progress.results_total);
     expect((await h.post("/api/eval-runs/er_ghost/cancel")).status).toBe(404);
   });
 

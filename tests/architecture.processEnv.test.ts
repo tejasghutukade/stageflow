@@ -168,7 +168,7 @@ describe("architecture process.env writes", () => {
       }
     });
     expect(problems, problems.join("\n")).toEqual([]);
-  });
+  }, 120_000);
 
   it("reports a new write, a stale entry, a missing file, unsorted keys, and a bad reason", () => {
     const variablesByFile = new Map<string, Set<string>>([

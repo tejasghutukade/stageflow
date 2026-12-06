@@ -115,6 +115,34 @@ describe("HTTP error mapping", () => {
     });
   });
 
+  it("keeps 413 payload_too_large on routes that answer other body errors themselves", async () => {
+    await withServer(async (base) => {
+      const huge = JSON.stringify({ pad: "x".repeat(17 * 1024 * 1024) });
+      const routes: Array<[string, string]> = [
+        ["POST", "/api/runs/some-run/stages/some-stage/answer"],
+        ["POST", "/api/triggers"],
+        ["POST", "/api/triggers/some-trigger/fire"],
+        ["PUT", "/api/triggers/some-trigger"],
+        ["PATCH", "/api/triggers/some-trigger"],
+        ["POST", "/api/providers/anthropic/login"],
+        ["POST", "/api/providers/anthropic/login/some-session/answer"],
+        ["POST", "/api/project-mcp/import"],
+        ["POST", "/api/evals"],
+        ["POST", "/api/evals/sample"],
+      ];
+      for (const [method, url] of routes) {
+        const res = await fetch(`${base}${url}`, {
+          method,
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: huge,
+        });
+        const body = (await res.json()) as Record<string, unknown>;
+        expect(res.status, `${method} ${url}`).toBe(413);
+        expect(body.code, `${method} ${url}`).toBe("payload_too_large");
+      }
+    });
+  });
+
   it("answers 404 not_found for backup and archive downloads when the directory is missing", async () => {
     await withServer(async (base) => {
       const backup = await send(base, "GET", "/api/backup/missing.tar.gz");

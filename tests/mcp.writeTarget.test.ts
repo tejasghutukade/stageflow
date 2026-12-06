@@ -152,6 +152,59 @@ describe("MCP write tools target the Host workspace", () => {
     });
   });
 
+  it("without project_root the sole registered project wins when it has the named pipeline, even if the workspace has one too", async () => {
+    await withHost(async (base, store) => {
+      const pipelineYaml = (id: string) =>
+        [
+          `id: ${id}`,
+          "stages:",
+          "  - id: only",
+          "    model: anthropic/claude-sonnet-4-5",
+          "    system_prompt: Do the thing.",
+          "    io:",
+          "      input: { schema: { type: object } }",
+          "      output: { schema: { type: object } }",
+          "",
+        ].join("\n");
+      const workspace = workspaceCatalogPath();
+      await mkdir(path.join(workspace, "pipelines"), { recursive: true });
+      await writeFile(path.join(workspace, "pipelines", "both.pipeline.yaml"), pipelineYaml("from-workspace"));
+      const registered = await mkdtemp(path.join(tmpdir(), "sf-wt-reg-"));
+      try {
+        await mkdir(path.join(registered, "pipelines"), { recursive: true });
+        await writeFile(path.join(registered, "pipelines", "both.pipeline.yaml"), pipelineYaml("from-registered"));
+        await store.ensureProject(registered);
+        const dag = await mcpCall(base, "read_pipeline", { path: "pipelines/both.pipeline.yaml", view: "dag" });
+        expect(dag.isError, JSON.stringify(dag.content)).toBe(false);
+        expect(JSON.stringify(dag.payload)).toContain("from-registered");
+      } finally {
+        await rm(registered, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it("without project_root a path that escapes the workspace never selects the workspace", async () => {
+    await withHost(async (base, store) => {
+      const workspace = workspaceCatalogPath();
+      await mkdir(workspace, { recursive: true });
+      const outside = path.join(path.dirname(workspace), "outside.pipeline.yaml");
+      await writeFile(outside, "id: outside\nstages: []\n");
+      const registered = await mkdtemp(path.join(tmpdir(), "sf-wt-reg-"));
+      try {
+        await store.ensureProject(registered);
+        const dag = await mcpCall(base, "read_pipeline", {
+          path: `../${path.basename(outside)}`,
+          view: "dag",
+        });
+        expect(dag.isError).toBe(true);
+        expect(JSON.stringify(dag.payload)).not.toContain("project_root workspace");
+      } finally {
+        await rm(registered, { recursive: true, force: true });
+        await rm(outside, { force: true });
+      }
+    });
+  });
+
   it("an explicit workspace id and an explicit registered path are both honored", async () => {
     await withHost(async (base) => {
       const named = await mcpCall(base, "write_task", {

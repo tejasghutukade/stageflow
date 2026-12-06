@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  parseProcStat,
+  signalDescendants,
   signalProcessGroup,
   StageProcessLauncher,
 } from "../src/runtime/stageProcessLauncher.js";
@@ -211,6 +213,51 @@ describe.skipIf(process.platform === "win32")("descendant tree kill", () => {
     await vi.waitFor(() => expect(pidAlive(sleepPid)).toBe(false), {
       timeout: 3000,
     });
+  });
+});
+
+describe("parseProcStat", () => {
+  it("parses records whose comm contains ')' or a newline", () => {
+    const raw = [
+      "1 (init) S 0 1 1 0 -1",
+      "42 (we) ird) R 7 42 42 0 -1",
+      "43 (two\nlines) S 42 9 9 0 -1",
+      "44 (sh) S 43 9 9 0 -1",
+      "",
+    ].join("\n");
+    expect(parseProcStat(raw)).toEqual([
+      { pid: 1, ppid: 0, pgid: 1 },
+      { pid: 42, ppid: 7, pgid: 42 },
+      { pid: 43, ppid: 42, pgid: 9 },
+      { pid: 44, ppid: 43, pgid: 9 },
+    ]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("signalDescendants identity check", () => {
+  it("skips a pid whose pgid changed and never signals the host itself", async () => {
+    const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    const pid = child.pid!;
+    try {
+      signalDescendants(new Map([[pid, { pid, ppid: process.pid, pgid: pid + 100000 }]]), "SIGTERM");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(pidAlive(pid)).toBe(true);
+
+      const killSpy = vi.spyOn(process, "kill");
+      signalDescendants(
+        new Map([[process.pid, { pid: process.pid, ppid: process.ppid, pgid: process.pid }]]),
+        "SIGTERM",
+      );
+      expect(killSpy).not.toHaveBeenCalled();
+      killSpy.mockRestore();
+
+      signalDescendants(new Map([[pid, { pid, ppid: process.pid, pgid: pid }]]), "SIGTERM");
+      await vi.waitFor(() => expect(child.exitCode !== null || child.signalCode !== null).toBe(true), {
+        timeout: 2000,
+      });
+    } finally {
+      child.kill("SIGKILL");
+    }
   });
 });
 

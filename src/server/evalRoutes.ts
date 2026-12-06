@@ -135,7 +135,7 @@ import {
 import { matchEvalTriageRoute } from "./evalTriageRoutes.js";
 import { callerIdFromRequestAuth } from "./requestAuthContext.js";
 import { isJudged, isJudgedType } from "../evals/judged.js";
-import { decodePathSegment } from "./routeSupport.js";
+import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
 
 export type { EvalRoutesDeps };
 
@@ -216,7 +216,8 @@ async function readBody(c: Ctx): Promise<Record<string, unknown>> {
   let body: unknown;
   try {
     body = await c.readJsonBody(c.req);
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpBodyError && err.status === 413) throw err;
     throw bad("Invalid JSON body");
   }
   if (!isRecord(body)) throw bad("Body must be a JSON object");
@@ -1681,6 +1682,8 @@ function mapError(c: Ctx, err: unknown): void {
     sendError(c, RUN_ERROR_STATUS[err.code] ?? 500, err.code, err.message);
   } else if (err instanceof CompareMismatchError) {
     sendError(c, 400, err.code, err.message);
+  } else if (err instanceof HttpBodyError) {
+    sendError(c, err.status, err.code, err.message);
   } else {
     sendError(c, 500, "internal_error", "Internal error");
   }

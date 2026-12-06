@@ -53,6 +53,41 @@ describe("deliverOperatorAnswer acknowledgement", () => {
     await vi.waitFor(() => expect(p.guard.claim("r\0s")).toBe(true));
   });
 
+  it("logs a resume failure or rejection that arrives after the acknowledgement", async () => {
+    const warn = vi.fn();
+    const logger = { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), child: vi.fn() };
+    let finish!: (r: AnswerResumeAdapterResult) => void;
+    const turn = new Promise<AnswerResumeAdapterResult>((resolve) => {
+      finish = resolve;
+    });
+    const p = ports(() => turn, { logger: logger as never });
+    expect(await deliverOperatorAnswer(p, "r", "s", answer)).toEqual({ ok: true });
+    finish({ ok: false, reason: "late boom" });
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "hitl.resume_failed_after_ack",
+        expect.any(String),
+        { run_id: "r", stage_id: "s", reason: "late boom" },
+      ),
+    );
+
+    let fail!: (e: Error) => void;
+    const rejected = new Promise<AnswerResumeAdapterResult>((_, reject) => {
+      fail = reject;
+    });
+    const q = ports(() => rejected, { logger: logger as never });
+    expect(await deliverOperatorAnswer(q, "r2", "s", answer)).toEqual({ ok: true });
+    fail(new Error("worker crashed"));
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "hitl.resume_failed_after_ack",
+        expect.any(String),
+        { run_id: "r2", stage_id: "s", reason: "worker crashed" },
+      ),
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   it("still reports a failure that arrives within the acknowledgement window", async () => {
     const p = ports(async () => ({ ok: false, reason: "boom" }));
     const result = await deliverOperatorAnswer(p, "r", "s", answer);

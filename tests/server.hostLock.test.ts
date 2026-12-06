@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acquireHostLock,
   HOST_LOCK_FILENAME,
@@ -109,6 +109,26 @@ describe("host lock", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
     lock.release();
     expect(existsSync(path.join(dir, HOST_LOCK_FILENAME))).toBe(false);
+  });
+
+  it("caps how long it watches a frozen heartbeat, whatever interval the other lock claims", async () => {
+    const dir = home();
+    writeLock(dir, { pid: 1, hostname: "other-container", startedAt: new Date().toISOString(), url: "http://127.0.0.1:3847", instanceId: "dead", heartbeatAt: new Date().toISOString(), heartbeatIntervalMs: 1e12 });
+    const start = Date.now();
+    let clock = start;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const lock = await acquireHostLock(dir, {
+        probe: async () => false,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      });
+      expect(clock - start).toBeLessThanOrEqual(30_000 + 250);
+      lock.release();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("keeps its own heartbeat fresh while held and stops it on release", async () => {

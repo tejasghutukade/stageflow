@@ -1,4 +1,5 @@
 import type { OpaqueAnswer } from "../agent/port.js";
+import { logger as rootLogger, type Logger } from "../logging/logger.js";
 import type { RunStore } from "../runstore/port.js";
 import type { StageExecutionMode } from "../runtime/stageConcurrency.js";
 import {
@@ -41,6 +42,7 @@ export type AnswerDeliveryPorts = {
   guard: ResumeGuard;
   executionMode: StageExecutionMode;
   resumeAckMs?: number;
+  logger?: Logger;
   isRunActive: (runId: string) => boolean;
   ensureResumeTracked: (
     runId: string,
@@ -154,6 +156,20 @@ export async function deliverOperatorAnswer(
       if (timer !== undefined) clearTimeout(timer);
     });
     if (raced === pending) {
+      const log = ports.logger ?? rootLogger;
+      const logLateFailure = (reason: string) =>
+        log.warn("hitl.resume_failed_after_ack", "resume failed after answer was acknowledged", {
+          run_id: runId,
+          stage_id: stageId,
+          reason,
+        });
+      void done.then(
+        (outcome) => {
+          if (!outcome.ok) logLateFailure(outcome.reason ?? "resume failed");
+        },
+        (error: unknown) =>
+          logLateFailure(error instanceof Error ? error.message : String(error)),
+      );
       if (!isLive) {
         releaseDeferred = true;
         const release = () => ports.guard.release(resumeKey);

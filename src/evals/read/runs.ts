@@ -419,7 +419,7 @@ export async function buildRunDetail(input: {
     started_at: row.startedAt,
     finished_at: row.finishedAt,
     progress: {
-      results_done: Math.max(0, row.resultsDone - cancelledResults - skippedResults),
+      results_done: row.resultsDone,
       results_total: row.resultsTotal,
       results_cancelled: cancelledResults,
       results_skipped: skippedResults,

@@ -412,6 +412,8 @@ export type EvalRunDetail = {
   progress: {
     results_done: number;
     results_total: number;
+    results_cancelled?: number;
+    results_skipped?: number;
     cost_usd: number;
     max_cost_usd: number;
     cases_total: number;

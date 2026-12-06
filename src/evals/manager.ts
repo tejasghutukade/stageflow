@@ -7,6 +7,7 @@ import { loadEvalOutcome } from "../config/loadEval.js";
 import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
 import { runEffect } from "../effect/runEffect.js";
+import { sleepWithSignal, unrefSleep } from "../effect/time.js";
 import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
@@ -871,11 +872,11 @@ export class EvalRunManager {
       }
       await Promise.race([
         live.finished.catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())).unref()),
+        runEffect(unrefSleep(Math.max(0, deadline - Date.now()))),
       ]);
     }
     while (this.isBusy() && Date.now() < deadline) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await sleepWithSignal(25);
     }
     return { forced: this.isBusy() };
   }
