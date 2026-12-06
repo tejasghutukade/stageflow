@@ -17,7 +17,7 @@ import {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { HostConfigError, loadHostConfig } from "../config/hostConfig.js";
+import { loadHostConfig, parseBool } from "../config/hostConfig.js";
 import { SecretFromEnvError, readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 import { SF_STAGE_WORKER } from "../runtime/stageWorkerProtocol.js";
@@ -358,23 +358,12 @@ function writeControlTokenAtomic(filePath: string, token: string): void {
  */
 export function controlTokenRequired(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
-  if (raw !== undefined) return parseRequireControlToken(raw);
+  if (raw !== undefined) return parseBool(raw, "STAGEFLOW_REQUIRE_CONTROL_TOKEN");
   const home = resolveControlTokenHome(env);
   if (home === undefined) return false;
   const configFilePath = path.join(home, "config.yaml");
   if (!existsSync(configFilePath)) return false;
   return loadHostConfig({ env, homeDir: home, configFilePath }).requireControlToken;
-}
-
-function parseRequireControlToken(raw: string): boolean {
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "1" || normalized === "true") return true;
-  if (normalized === "0" || normalized === "false" || normalized === "") return false;
-  throw new HostConfigError(
-    `Invalid boolean for STAGEFLOW_REQUIRE_CONTROL_TOKEN: ${JSON.stringify(raw)}`,
-    "config_invalid",
-    "STAGEFLOW_REQUIRE_CONTROL_TOKEN",
-  );
 }
 
 /**

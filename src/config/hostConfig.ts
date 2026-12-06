@@ -281,7 +281,7 @@ function parseStringList(raw: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-function parseBool(raw: string, key: string): boolean {
+export function parseBool(raw: string, key: string): boolean {
   const normalized = raw.trim().toLowerCase();
   if (normalized === "1" || normalized === "true") return true;
   if (normalized === "0" || normalized === "false" || normalized === "") {
