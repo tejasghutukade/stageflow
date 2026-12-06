@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { safeAudit, type AuditSink } from "../browser/auditSink.js";
 import { parseHostGateContext } from "../browser/gateHandoff.js";
 import { readLiveViewSessionRequest } from "../browser/liveViewPersisted.js";
@@ -33,6 +34,18 @@ import type { RunManager } from "../runtime/runManager.js";
 import type { RunStore } from "../runstore/port.js";
 import { matchLiveViewRoute } from "./liveViewPath.js";
 import { enforceBearerAuth, type ControlTokens } from "./controlToken.js";
+import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
+
+function liveViewCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const LIVE_VIEW_COOKIE = "sf_live_view";
 export const LIVE_VIEW_CSRF_HEADER = "x-stageflow-live-view";
@@ -230,7 +243,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       setTimer: options.setTimer,
       clearTimer: options.clearTimer,
       request: async (runId, stageId) => {
-        const detail = await store.readRun(runId);
+        const detail = await liveViewCall(() => store.readRun(runId));
         const stage = detail.stages.find((s) => s.stage_id === stageId);
         return readLiveViewSessionRequest({
           runDir: store.getWorkspaceDir(runId),
@@ -264,7 +277,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
 
     let detail;
     try {
-      detail = await store.readRun(target.runId);
+      detail = await liveViewCall(() => store.readRun(target.runId));
     } catch {
       send(res, 404, { error: `Run not found: ${target.runId}` });
       return;
@@ -286,9 +299,9 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
     } else {
       const live = stage.status === "running" || stage.status === "waiting_for_input";
       const env = live
-        ? await readStagePersistedBrowserEnv(store.getWorkspaceDir(target.runId), target.stageId).catch(
-            () => undefined,
-          )
+        ? await liveViewCall(() =>
+            readStagePersistedBrowserEnv(store.getWorkspaceDir(target.runId), target.stageId),
+          ).catch(() => undefined)
         : undefined;
       if (env === undefined) {
         send(res, 409, {
@@ -341,7 +354,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
 
     let lease;
     try {
-      lease = await sessions.acquire(target.runId, target.stageId);
+      lease = await liveViewCall(() => sessions.acquire(target.runId, target.stageId));
     } catch {
       send(res, 409, { error: "Live view is unavailable", code: "live_view_unavailable" });
       return;
@@ -426,30 +439,37 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       return;
     }
     const runDir = store.getWorkspaceDir(target.runId);
-    const handoff = await readStageHandoff({ runDir, stageId: target.stageId }).catch(() => undefined);
+    const handoff = await liveViewCall(() =>
+      readStageHandoff({ runDir, stageId: target.stageId }),
+    ).catch(() => undefined);
     if (handoff?.liveView !== "provider_view" || options.viewer === undefined) {
       send(res, 409, { error: "This stage's browser has no provider viewer", code: "no_provider_view" });
       return;
     }
+    const viewer = options.viewer;
     let address;
     try {
-      const detail = await store.readRun(target.runId);
+      const detail = await liveViewCall(() => store.readRun(target.runId));
       const stage = detail.stages.find((s) => s.stage_id === target.stageId);
-      const sandboxId = await options.viewer.sandboxIdOf({
-        scope: target.scope,
-        runId: target.runId,
-        stageId: target.stageId,
-        profile: parseHostGateContext(stage?.pending_prompt).profile,
-      });
+      const sandboxId = await liveViewCall(() =>
+        viewer.sandboxIdOf({
+          scope: target.scope,
+          runId: target.runId,
+          stageId: target.stageId,
+          profile: parseHostGateContext(stage?.pending_prompt).profile,
+        }),
+      );
       if (sandboxId === undefined) {
         send(res, 409, { error: "Stage has no browser to show", code: "no_browser" });
         return;
       }
-      address = await options.viewer.source.viewerAddress({
-        runId: target.runId,
-        stageId: target.stageId,
-        sandboxId,
-      });
+      address = await liveViewCall(() =>
+        viewer.source.viewerAddress({
+          runId: target.runId,
+          stageId: target.stageId,
+          sandboxId,
+        }),
+      );
     } catch {
       send(res, 409, { error: "Live view is unavailable", code: "live_view_unavailable" });
       return;
@@ -553,11 +573,15 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       send(res, 400, { error: "invalid", code: "invalid" });
       return;
     }
-    const result = await session.answerDialog({
-      id: fields.id,
-      accept: fields.accept,
-      ...(typeof fields.promptText === "string" ? { promptText: fields.promptText } : {}),
-    });
+    const dialogId = fields.id;
+    const dialogAccept = fields.accept;
+    const result = await liveViewCall(() =>
+      session.answerDialog({
+        id: dialogId,
+        accept: dialogAccept,
+        ...(typeof fields.promptText === "string" ? { promptText: fields.promptText } : {}),
+      }),
+    );
     if (result.ok) {
       send(res, 200, { ok: true });
       return;
@@ -585,7 +609,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       send(res, 409, { error: "Live view is closed", code: "closed" });
       return;
     }
-    const result = await session.reopenTab();
+    const result = await liveViewCall(() => session.reopenTab());
     if (result.ok) {
       send(res, 200, { ok: true });
       return;
@@ -619,7 +643,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       send(res, 400, { error: "invalid", code: "invalid" });
       return;
     }
-    const result = await session.navigate(action);
+    const result = await liveViewCall(() => session.navigate(action));
     if (result.ok) {
       send(res, 200, { ok: true });
       return;
@@ -647,7 +671,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       send(res, 409, { error: "Live view is closed", code: "closed" });
       return;
     }
-    const result = await session.sendInput(events as readonly LiveViewInputEvent[]);
+    const result = await liveViewCall(() => session.sendInput(events as readonly LiveViewInputEvent[]));
     if (result.ok) {
       send(res, 200, { accepted: result.accepted });
       return;
@@ -681,8 +705,8 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       try {
         target = {
           scope: resolveScope(req),
-          runId: decodeURIComponent(rawRun),
-          stageId: decodeURIComponent(rawStage),
+          runId: decodePathSegment(rawRun),
+          stageId: decodePathSegment(rawStage),
         };
       } catch {
         send(res, 400, { error: "Invalid path" });

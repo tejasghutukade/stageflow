@@ -406,7 +406,7 @@ describe("structural: no provider names or SDKs in core modules", () => {
   });
 
   it("imports no SDK or network client into the browser ports and hosts", async () => {
-    const allowed = /^(node:[a-z/_]+|\.{1,2}\/.*)$/;
+    const allowed = /^(node:[a-z/_]+|effect|\.{1,2}\/.*)$/;
     const offenders = (await coreModules())
       .filter((m) => m.rel.startsWith("browser/"))
       .flatMap((m) => specifiers(m.text).filter((s) => !allowed.test(s)).map((s) => `${m.rel}: ${s}`));

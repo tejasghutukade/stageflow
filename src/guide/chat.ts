@@ -24,12 +24,14 @@ import {
   type GuidePart,
   type GuideThreadRecord,
 } from "./threadStore.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 const log = rootLogger.child({ component: "guide" });
 
 export const GUIDE_MAX_MESSAGE_CHARS = 8000;
 
 export class GuideError extends Error {
+  declare readonly _tag: "GuideError";
   constructor(
     readonly code: string,
     readonly status: number,
@@ -38,6 +40,8 @@ export class GuideError extends Error {
     this.name = "GuideError";
   }
 }
+
+defineErrorTag(GuideError, "GuideError");
 
 export const GUIDE_TOOL_RESULT_MAX_BYTES = 20_000;
 const GUIDE_TOOL_ERROR_MAX_CHARS = 300;

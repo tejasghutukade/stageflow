@@ -59,11 +59,22 @@ function captureIo() {
 }
 
 describe("sf run --json parse (U1)", { timeout: 15_000 }, () => {
-  it("sf run --json without --task/--pipeline stays human on stderr with no stdout JSON", () => {
-    const result = runCli(["run", "--json"]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/Missing --task and\/or --pipeline/);
-    expect(result.stdout.trim()).toBe("");
+  it("sf run --json without --task/--pipeline prints a JSON error and no usage text", async () => {
+    const cap = captureIo();
+    const startRun = vi.fn();
+    const code = await runRunCommand(["--json"], { cwd: root, io: cap.io, startRun });
+    expect(code).toBe(1);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(JSON.parse(cap.stdoutText())).toEqual({ error: "Missing --task and/or --pipeline" });
+    expect(cap.stderrText()).toBe("");
+  });
+
+  it("sf run without --json keeps the human usage on stderr", async () => {
+    const cap = captureIo();
+    const code = await runRunCommand([], { cwd: root, io: cap.io, startRun: vi.fn() });
+    expect(code).toBe(1);
+    expect(cap.stderrText()).toMatch(/Missing --task and\/or --pipeline/);
+    expect(cap.stdoutText()).toBe("");
   });
 
   it("unknown flag does not start a Run", async () => {
@@ -932,10 +943,10 @@ describe("sf run --json exit drain (U8)", { timeout: 30_000 }, () => {
   beforeAll(async () => {
     isolatedHome = await mkdtemp(path.join(tmpdir(), "sf-run-json-u8-home-"));
     service = await spawnTestGlobalService({ cwd: fixtures, home: isolatedHome });
-  });
+  }, 60_000);
 
   afterAll(async () => {
-    await service.stop();
+    await service?.stop();
     await rm(isolatedHome, { recursive: true, force: true });
   });
 

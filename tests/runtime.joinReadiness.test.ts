@@ -9,7 +9,7 @@ import {
   isEagerSingleParentIfSkip,
   joinAllowsRun,
   pickStalledJoinSkips,
-} from "../src/runtime/joinReadiness.js";
+} from "../src/config/joinReadiness.js";
 import type { StageScheduleState } from "../src/runtime/pipelineScheduler.js";
 import {
   appendCloneInstances,

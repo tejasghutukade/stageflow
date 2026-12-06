@@ -3,6 +3,19 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import { BackupError } from "../runstore/backup.js";
 import { createRunStoreAfterHostEnsure } from "../runstore/createStore.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function archiveCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const ARCHIVE_USAGE = `Usage:
   sf archive [--out <file>] [--include-secrets] [--include-a2a-artifacts] [--json]
@@ -66,20 +79,20 @@ export async function runArchiveCommand(args: string[], options: { io?: Partial<
   }
 
   const home = globalStageflowHome();
-  const opened = await createRunStoreAfterHostEnsure({ rootDir: home }, () => ensureGlobalService());
+  const opened = await archiveCall(() => createRunStoreAfterHostEnsure({ rootDir: home }, () => ensureGlobalService()));
   if (!opened.ok) {
     out.error(opened.message);
     return 1;
   }
   const store = opened.store;
   try {
-    const result = await buildArchive({
+    const result = await archiveCall(() => buildArchive({
       store,
       homeDir: home,
       ...(parsed.outPath !== undefined ? { outPath: parsed.outPath } : {}),
       includeSecrets: parsed.includeSecrets,
       includeA2aArtifacts: parsed.includeA2aArtifacts,
-    });
+    }));
     if (result.contains_secrets) out.error("warning: this archive contains secrets — treat the file as a secret");
     if (parsed.json) out.log(JSON.stringify(result));
     else out.log(`Wrote ${result.path} (${result.bytes} bytes, ${result.file_count} files, ${result.left_out_count} left out, sha256=${result.sha256})`);
@@ -92,6 +105,6 @@ export async function runArchiveCommand(args: string[], options: { io?: Partial<
     out.error(err instanceof Error ? err.message : String(err));
     return 1;
   } finally {
-    await store.close();
+    await archiveCall(() => store.close());
   }
 }

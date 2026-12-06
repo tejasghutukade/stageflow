@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { unrefSleep } from "../effect/time.js";
 import {
   validateTelemetryEvent,
   type TelemetryEventName,
@@ -177,17 +180,17 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     const controller = new AbortController();
     activeSend = controller;
     inflightDecision = decision;
-    let timerHandle: ReturnType<typeof setTimeout> | undefined;
     const sendPromise = sink.send(batch.map(toRecord), controller.signal);
     void sendPromise.catch(() => {});
     try {
-      await Promise.race([
-        sendPromise,
-        new Promise<never>((_resolve, reject) => {
-          timerHandle = setTimeout(() => reject(new Error("telemetry send timeout")), sendTimeoutMs);
-          timerHandle.unref?.();
-        }),
-      ]);
+      await runEffect(
+        Effect.raceFirst(
+          Effect.tryPromise({ try: () => sendPromise, catch: (cause) => cause }),
+          unrefSleep(sendTimeoutMs).pipe(
+            Effect.andThen(Effect.fail(new Error("telemetry send timeout"))),
+          ),
+        ),
+      );
       if (controller.signal.aborted) {
         forget(batch);
         debug("telemetry.send_failed", "telemetry send dropped");
@@ -198,7 +201,6 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
       forget(batch);
       debug("telemetry.send_failed", "telemetry send dropped");
     } finally {
-      if (timerHandle !== undefined) clearTimeout(timerHandle);
       if (activeSend === controller) {
         activeSend = undefined;
         inflightDecision = undefined;
@@ -275,23 +277,23 @@ export function createTelemetryEmitter(options: TelemetryEmitterOptions): Teleme
     closed = true;
     disarm();
     stopHeartbeat();
-    shutdownPromise = (async () => {
-      let timerHandle: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          flush(),
-          new Promise<void>((resolve) => {
-            timerHandle = setTimeout(resolve, shutdownTimeoutMs);
-            timerHandle.unref?.();
-          }),
-        ]);
-      } catch {
-        debug("telemetry.shutdown_failed", "telemetry shutdown flush dropped");
-      } finally {
-        if (timerHandle !== undefined) clearTimeout(timerHandle);
-        dropAllQueued();
-      }
-    })();
+    shutdownPromise = runEffect(Effect.scoped(Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => queue),
+        () => Effect.sync(() => {
+          dropAllQueued();
+        }),
+      );
+      yield* Effect.raceFirst(
+        Effect.tryPromise({
+          try: () => flush(),
+          catch: () => new Error("telemetry shutdown flush dropped"),
+        }).pipe(Effect.catch(() => Effect.sync(() => {
+          debug("telemetry.shutdown_failed", "telemetry shutdown flush dropped");
+        }))),
+        unrefSleep(shutdownTimeoutMs),
+      );
+    })));
     return shutdownPromise;
   }
 
@@ -353,21 +355,24 @@ export function uninstallHostTelemetry(emitter: TelemetryEmitter): void {
 
 /** Flush, then uninstall. Never waits longer than `TELEMETRY_SHUTDOWN_TIMEOUT_MS`. */
 export function shutdownHostTelemetry(emitter: TelemetryEmitter): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const bounded = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, TELEMETRY_SHUTDOWN_TIMEOUT_MS);
-    timer.unref?.();
-  });
-  const finished = Promise.resolve()
-    .then(() => emitter.shutdown())
-    .then(
-      () => undefined,
-      () => undefined,
+  return runEffect(Effect.scoped(Effect.gen(function* () {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => emitter),
+      () => Effect.sync(() => {
+        uninstallHostTelemetry(emitter);
+      }),
     );
-  return Promise.race([finished, bounded]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-    uninstallHostTelemetry(emitter);
-  });
+    yield* Effect.raceFirst(
+      Effect.tryPromise({
+        try: () => emitter.shutdown(),
+        catch: () => new Error("telemetry shutdown flush dropped"),
+      }).pipe(Effect.ignore),
+      unrefSleep(TELEMETRY_SHUTDOWN_TIMEOUT_MS),
+    );
+  }))).then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 export function getHostTelemetry(): TelemetryEmitter {

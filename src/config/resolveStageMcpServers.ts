@@ -12,6 +12,7 @@ import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type StageMcpErrorCode =
   | "missing_catalog"
@@ -24,6 +25,7 @@ export type StageMcpErrorCode =
   | "host_state_corrupt";
 
 export class StageMcpError extends Error {
+  declare readonly _tag: "StageMcpError";
   readonly code: StageMcpErrorCode;
 
   constructor(message: string, code: StageMcpErrorCode) {
@@ -32,6 +34,8 @@ export class StageMcpError extends Error {
     this.code = code;
   }
 }
+
+defineErrorTag(StageMcpError, "StageMcpError");
 
 export type ResolvedMcpServerConfig = Record<string, unknown>;
 

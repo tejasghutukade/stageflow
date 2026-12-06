@@ -126,14 +126,14 @@ Mandatory bar: `GET /livez` → 200. Optional stretch flags: `--readyz`, `--chec
 
 ## Pull and run (GHCR) {#pull-and-run-ghcr}
 
-Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.71` (`0.71.13` is that exact release).
+Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.72` (`0.72.0` is that exact release).
 This starts the console on this machine. The `stageflow-data` volume keeps providers and pipelines you save in the console. Pass `sf ui` because the image command is `sf mcp`. This command does not mount the Docker socket, so stage file tools run in the Stageflow container. [Compose from a checkout](#local-try-compose) is what turns the stage sandbox on.
 
 ```bash
 docker run --rm --name stageflow \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
-  ghcr.io/tejasghutukade/stageflow:0.71 \  sf ui
+  ghcr.io/tejasghutukade/stageflow:0.72 \  sf ui
 ```
 
 Open [http://127.0.0.1:3847](http://127.0.0.1:3847). The published port stays on `127.0.0.1`. The process inside the container still binds `0.0.0.0`. The container logs print `Control token: <token>` on first start. Later starts reuse it and print the file path. Copy that into the console prompt. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`.
@@ -467,7 +467,7 @@ To reach the console through a reverse proxy, the proxy must pass the `Host` hea
 
 ### One container per data volume {#one-container-per-data-volume}
 
-Run one Stageflow container on a data volume. The Host takes `host.lock` in `$STAGEFLOW_HOME` and refuses a second process on that directory ([Data directory](data-directory.md)). A platform that starts a second replica on the same volume is refused. Give each Host its own volume.
+Run one Stageflow container on a data volume. The Host takes `host.lock` in `$STAGEFLOW_HOME` and refuses a second process on that directory ([Data directory](data-directory.md)). A platform that starts a second replica on the same volume is refused, even when the replicas cannot reach each other: the lock holds a heartbeat that the running Host rewrites every 2 seconds, and a second container refuses to start when it sees that heartbeat advance. After `docker kill` or a crash, the next start waits at most about 6 seconds (3 missed heartbeats) before it takes over the stale lock, so a restart or recreate is ready within roughly that time. A Host whose event loop is blocked for more than 6 seconds can look dead to another container. Give each Host its own volume.
 
 ### Publishing customer chat {#publishing-customer-chat}
 

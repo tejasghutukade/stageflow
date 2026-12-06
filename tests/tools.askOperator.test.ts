@@ -350,3 +350,24 @@ describe("ask_operator tool", () => {
     expect(requestWait).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("parseAskOperatorAnswer size cap", () => {
+  it("accepts an answer at the limit and refuses one over it", async () => {
+    const { parseAskOperatorAnswer, MAX_ASK_OPERATOR_ANSWER_BYTES } = await import(
+      "../src/tools/askOperator.js"
+    );
+    const overhead = JSON.stringify({ promptId: "p", kind: "free_text", text: "" }).length;
+    const ok = { promptId: "p", kind: "free_text", text: "a".repeat(MAX_ASK_OPERATOR_ANSWER_BYTES - overhead) };
+    expect(parseAskOperatorAnswer(ok)).toMatchObject({ kind: "free_text" });
+    const big = { ...ok, text: ok.text + "a" };
+    expect(() => parseAskOperatorAnswer(big)).toThrow(/^ANSWER_TOO_LARGE: /);
+  });
+
+  it("lets the stage worker read an answer stored before the cap", async () => {
+    const { parseAskOperatorAnswer, MAX_ASK_OPERATOR_ANSWER_BYTES } = await import(
+      "../src/tools/askOperator.js"
+    );
+    const big = { promptId: "p", kind: "free_text", text: "a".repeat(MAX_ASK_OPERATOR_ANSWER_BYTES * 2) };
+    expect(parseAskOperatorAnswer(big, { enforceSizeLimit: false })).toMatchObject({ kind: "free_text" });
+  });
+});

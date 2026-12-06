@@ -31,16 +31,12 @@ describe("mapRetryStageFailure", () => {
     expect(mapped.code).toBe("hitl_not_retriable");
   });
 
-  it("uses internal_error when site omitted code", () => {
-    const mapped = mapRetryStageFailure({
-      ok: false,
-      reason: "Run missing not found",
-      status: 404,
-    });
-    expect(mapped).toEqual({
-      error: "Run missing not found",
-      code: "internal_error",
-    });
+  it("derives a precise code from status and reason when the site omitted one", () => {
+    expect(mapRetryStageFailure({ ok: false, reason: "Run not found: x", status: 404 }).code).toBe("run_not_found");
+    expect(mapRetryStageFailure({ ok: false, reason: "Stage not found: s", status: 404 }).code).toBe("stage_not_found");
+    expect(mapRetryStageFailure({ ok: false, reason: "other", status: 404 }).code).toBe("not_found");
+    expect(mapRetryStageFailure({ ok: false, reason: "busy", status: 409 }).code).toBe("conflict");
+    expect(mapRetryStageFailure({ ok: false, reason: "boom", status: 500 }).code).toBe("internal_error");
   });
 
   it("forwards busy_capacity unchanged", () => {

@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
+import { AdmissionQueue, type AdmissionQueueEntry } from "./admissionQueue.js";
+import { QueuedDoneRegistry } from "./queuedDone.js";
+import { RetryStartGate } from "./retryStartGate.js";
+import { WorkGate } from "./workGate.js";
+import { drainActiveStages as drainStageProcesses } from "./stageDrain.js";
 import { constants } from "node:fs";
 import { RunSubmissionExistsError, type RunSubmission, type RunSubmissionRecord } from "../runstore/submission.js";
 import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Cause, Effect, Exit } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort, OpaqueAnswer } from "../agent/port.js";
 import { findProjectRoot } from "../project/findProjectRoot.js";
 import { globalStageflowHome, hostPathForDisplay } from "../project/globalHome.js";
@@ -21,10 +29,7 @@ import { newRunId } from "../runstore/paths.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import { pinPipelineRevision } from "./pinCatalogRevision.js";
 import { RunRevisionMissingError } from "./runRevision.js";
-import {
-  assertResumableStage,
-  reconstructTimedOutAndContinue,
-} from "./resumeTimedOut.js";
+import { reconstructTimedOutAndContinue } from "./resumeTimedOut.js";
 import { loadTaskFromYamlOutcome } from "../config/loadTask.js";
 import {
   buildValidationResult,
@@ -46,6 +51,7 @@ import {
   PipelinePreflightError,
   PipelineValidationError,
   QueuedRunActivationAborted,
+  runStartPreflight,
   startPipeline,
   type PipelineRunResult,
 } from "./pipelineRunner.js";
@@ -129,12 +135,6 @@ import { proxyHealthFields } from "../net/proxy.js";
 import { getContainerLimits } from "./containerLimits.js";
 import { stageflowCacheRoot } from "./stageCacheEnv.js";
 import { assertClaudeNotRoot, ClaudeRootError } from "../preflight/claudeRoot.js";
-import {
-  preflightFailureCode,
-  runPipelinePreflight,
-} from "../preflight/pipelinePreflight.js";
-import { channelFailureSummary } from "../preflight/channelChecks.js";
-import { missingToolSummary } from "../preflight/toolHints.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import {
   INVALID_SLOT_COUNT_MESSAGE,
@@ -143,17 +143,20 @@ import {
   writeMaxConcurrentToGlobal,
 } from "./settingsFile.js";
 import {
+  ResumeGuard,
   StageHitlController,
+  deliverOperatorAnswer,
+  resumeInProgressReason,
+  resumeTimedOutWait,
   waitKey,
   type DeliverAnswerResult,
   type HitlSeams,
-} from "./stageHitl.js";
+} from "../hitl/index.js";
 import {
   resolveAndValidateCheckout,
   resolveEffectiveGitIdentity,
   stageBindingEnvFromRun,
 } from "./stageRoots.js";
-import { orchestrateAnswerResume } from "./answerResume.js";
 import { reconstructAndContinue as resumeReconstructAndContinue } from "./resumeReconstruct.js";
 import { attemptContext, resumeSessionFilePath } from "./stageAttemptContext.js";
 import { checkTaskEntryInput, resolveStartTaskInput, type StartTaskInput } from "./taskInput.js";
@@ -202,7 +205,7 @@ export type StartRunResult =
       ok: false;
       reason: string;
       status?: number;
-      code?: StartFailureCode;
+      code?: StartFailureCode | "task_not_found";
       activeCount?: number;
       maxConcurrent?: number;
       activeRunIds?: string[];
@@ -316,7 +319,6 @@ type ActiveEntry = {
 };
 
 /** `abandoned`: stages an operator abandoned, with the reason the scheduler records instead of the kill signal. */
-type SchedulingHalt = { halted: boolean; hostShutdown: boolean; abandoned?: Map<string, string> };
 
 const DEFAULT_MAX_CONCURRENT = 3;
 const DEFAULT_MAX_QUEUED = 32;
@@ -367,146 +369,6 @@ export function parseMaxAutoResumes(
   return n;
 }
 
-type AdmissionQueueEntry = {
-  runId: string;
-  createdAt: string;
-  callerId?: string | null;
-};
-
-/** Private FIFO-per-project_root + round-robin dequeue (KTD3). */
-class AdmissionQueue {
-  private readonly byRoot = new Map<string, AdmissionQueueEntry[]>();
-  private rrOrder: string[] = [];
-  private rrIndex = 0;
-
-  get size(): number {
-    let n = 0;
-    for (const list of this.byRoot.values()) n += list.length;
-    return n;
-  }
-
-  clear(): void {
-    this.byRoot.clear();
-    this.rrOrder = [];
-    this.rrIndex = 0;
-  }
-
-  enqueue(projectRoot: string, entry: AdmissionQueueEntry): number {
-    let list = this.byRoot.get(projectRoot);
-    if (list === undefined) {
-      list = [];
-      this.byRoot.set(projectRoot, list);
-      this.rrOrder.push(projectRoot);
-    }
-    list.push(entry);
-    return this.size;
-  }
-
-  requeueFront(projectRoot: string, entry: AdmissionQueueEntry): void {
-    let list = this.byRoot.get(projectRoot);
-    if (list === undefined) {
-      list = [];
-      this.byRoot.set(projectRoot, list);
-      this.rrOrder.push(projectRoot);
-    }
-    list.unshift(entry);
-  }
-
-  remove(runId: string): boolean {
-    for (const [root, list] of this.byRoot) {
-      const idx = list.findIndex((e) => e.runId === runId);
-      if (idx < 0) continue;
-      list.splice(idx, 1);
-      if (list.length === 0) {
-        this.byRoot.delete(root);
-        const orderIdx = this.rrOrder.indexOf(root);
-        if (orderIdx >= 0) {
-          this.rrOrder.splice(orderIdx, 1);
-          if (this.rrOrder.length === 0) {
-            this.rrIndex = 0;
-          } else if (orderIdx < this.rrIndex) {
-            this.rrIndex -= 1;
-          } else if (this.rrIndex >= this.rrOrder.length) {
-            this.rrIndex = 0;
-          }
-        }
-      }
-      return true;
-    }
-    return false;
-  }
-
-  positionOf(runId: string): number | undefined {
-    let position = 0;
-    const rootCount = this.rrOrder.length;
-    if (rootCount === 0) return undefined;
-    const heads = this.rrOrder.map((root) => ({
-      root,
-      list: this.byRoot.get(root) ?? [],
-      i: 0,
-    }));
-    let rr = this.rrIndex % rootCount;
-    let remaining = this.size;
-    while (remaining > 0) {
-      let advanced = false;
-      for (let step = 0; step < rootCount; step++) {
-        const slot = heads[(rr + step) % rootCount];
-        if (slot === undefined || slot.i >= slot.list.length) continue;
-        const entry = slot.list[slot.i];
-        slot.i += 1;
-        remaining -= 1;
-        position += 1;
-        advanced = true;
-        if (entry?.runId === runId) return position;
-        rr = (rr + step + 1) % rootCount;
-        break;
-      }
-      if (!advanced) break;
-    }
-    return undefined;
-  }
-
-  dequeueNext(
-    skipRoots?: ReadonlySet<string>,
-    skipCallers?: ReadonlySet<string>,
-  ): { projectRoot: string; entry: AdmissionQueueEntry } | undefined {
-    if (this.rrOrder.length === 0) return undefined;
-    const start = this.rrIndex % this.rrOrder.length;
-    for (let step = 0; step < this.rrOrder.length; step++) {
-      const idx = (start + step) % this.rrOrder.length;
-      const root = this.rrOrder[idx];
-      if (root === undefined) continue;
-      if (skipRoots?.has(root)) continue;
-      const list = this.byRoot.get(root);
-      if (list === undefined || list.length === 0) continue;
-      let pickIdx = 0;
-      if (skipCallers !== undefined && skipCallers.size > 0) {
-        pickIdx = list.findIndex((e) => {
-          const c = e.callerId;
-          if (c === undefined || c === null || c === "") return true;
-          return !skipCallers.has(c.toLowerCase());
-        });
-        if (pickIdx < 0) continue;
-      }
-      const [entry] = list.splice(pickIdx, 1);
-      if (entry === undefined) continue;
-      if (list.length === 0) {
-        this.byRoot.delete(root);
-        this.rrOrder.splice(idx, 1);
-        if (this.rrOrder.length === 0) {
-          this.rrIndex = 0;
-        } else {
-          this.rrIndex = idx % this.rrOrder.length;
-        }
-      } else {
-        this.rrIndex = (idx + 1) % this.rrOrder.length;
-      }
-      return { projectRoot: root, entry };
-    }
-    return undefined;
-  }
-}
-
 type PendingQueuedStart = {
   taskYaml: string;
   pipeline: string | InlinePipelineDefinition;
@@ -530,11 +392,6 @@ type PendingQueuedStart = {
   skills?: SkillsPayload;
 };
 
-type QueuedDoneDeferred = {
-  promise: Promise<PipelineRunResult>;
-  resolve: (result: PipelineRunResult) => void;
-};
-
 async function toCheckoutLeaseKey(absPath: string): Promise<string> {
   try {
     return await realpath(absPath);
@@ -552,24 +409,27 @@ async function toCheckoutLeaseKey(absPath: string): Promise<string> {
 export class RunManager {
   private readonly submissionsInFlight = new Map<string, { requestHash: string; result: Promise<StartRunOnceResult> }>();
   private readonly active = new Map<string, ActiveEntry>();
-  private readonly schedulingHalts = new Map<string, SchedulingHalt>();
+  private readonly workGate = new WorkGate({ hostRefusal: hostWorkRefusal });
   private readonly checkoutLeases = new Map<string, string>();
   private readonly provisionalIds = new Set<string>();
   private readonly admissionQueue = new AdmissionQueue();
   private readonly pendingQueuedStarts = new Map<string, PendingQueuedStart>();
-  private readonly queuedDone = new Map<string, QueuedDoneDeferred>();
+  private readonly queuedDone = new QueuedDoneRegistry({
+    runDir: (runId) => this.options.store.getWorkspaceDir(runId),
+  });
   private admissionDrainInFlight = false;
-  private readonly resumeInFlight = new Set<string>();
+  private readonly resumeGuard = new ResumeGuard();
   private readonly gateClosedListeners = new Set<
     (runId: string, stageId?: string) => void
   >();
   private readonly beforeBrowserTeardownListeners = new Set<
     (input: { runId: string; stageId?: string }) => Promise<void> | void
   >();
-  private readonly shutdownListeners = new Set<() => void>();
   private readonly retryInFlight = new Set<string>();
-  private readonly retryStartOwner = new Map<string, string>();
-  private readonly retryStartWaiters = new Map<string, Set<() => void>>();
+  private readonly retryStartGate = new RetryStartGate({
+    isCoordinatorActive: (runId) => this.retryCoordinator.isActive(runId),
+    raceTimeout: (promise) => this.raceRetryRootTimeout(promise),
+  });
   private trackingGeneration = 0;
   private maxConcurrent: number;
   private readonly maxQueued: number;
@@ -594,7 +454,7 @@ export class RunManager {
     },
     onOrchestrationStarted: (runId, promise) => {
       this.registerResumeUntrack(runId, promise);
-      this.notifyRetryStartWaiters(runId);
+      this.retryStartGate.notifyWaiters(runId);
     },
     rollbackStartTracking: async (runId, state) => {
       if (state.insertedForResume) {
@@ -602,7 +462,12 @@ export class RunManager {
       }
       if (state.bumpedRunning) {
         try {
-          await this.options.store.updateRunStatus(runId, state.priorRunStatus);
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, state.priorRunStatus);
+            }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+          );
         } catch {
           // ignore secondary failures
         }
@@ -612,10 +477,6 @@ export class RunManager {
   private readonly cwd: string;
   private readonly projectRoot: string;
   private readonly isGitProject: boolean;
-  private acceptingWork = true;
-  private shutdownStarted = false;
-  private pausedForUpdate = false;
-  private readonly updateHeldRuns = new Set<string>();
   private publishedStoreHealthCache?: { home: string; at: number; computedAt: string; disk: import("../runstore/diskUsage.js").DiskBreakdown };
 
   constructor(
@@ -633,6 +494,7 @@ export class RunManager {
       /** caller_id → max concurrent active runs for that caller. */
       callerQuotas?: Record<string, number>;
       maxActiveStagesPerRun?: number;
+      resumeAckMs?: number;
       executionMode?: StageExecutionMode;
       stageProcessLauncher?: StageProcessLauncher;
       browser?: StageBrowserSupport;
@@ -704,120 +566,40 @@ export class RunManager {
   }
 
   stopAcceptingWork(): void {
-    this.shutdownStarted = true;
-    const wasAccepting = this.acceptingWork;
-    this.acceptingWork = false;
-    if (wasAccepting) {
-      for (const listener of [...this.shutdownListeners]) {
-        try {
-          listener();
-        } catch {
-          // listeners must not affect shutdown
-        }
-      }
-    }
-    for (const halt of this.schedulingHalts.values()) {
-      halt.halted = true;
-      halt.hostShutdown = true;
-    }
+    this.workGate.stop();
   }
 
   isAcceptingWork(): boolean {
-    return this.acceptingWork && hostWorkRefusal() === null;
+    return this.workGate.isAccepting();
   }
 
   pauseForUpdate(): void {
-    this.pausedForUpdate = true;
-    this.acceptingWork = false;
-    for (const [runId, halt] of this.schedulingHalts) {
-      if (!halt.halted) {
-        halt.halted = true;
-        halt.hostShutdown = true;
-        this.updateHeldRuns.add(runId);
-      }
-    }
+    this.workGate.pauseForUpdate();
   }
 
   resumeAfterUpdate(): void {
-    if (!this.pausedForUpdate || this.shutdownStarted) return;
-    this.pausedForUpdate = false;
-    this.acceptingWork = true;
-    for (const runId of this.updateHeldRuns) {
-      const halt = this.schedulingHalts.get(runId);
-      if (halt?.hostShutdown) {
-        halt.halted = false;
-        halt.hostShutdown = false;
-      }
-    }
-    this.updateHeldRuns.clear();
+    if (!this.workGate.resumeAfterUpdate()) return;
     void this.resumeStalledSchedules().catch((err: unknown) => {
       log.error("resume.after_update_failed", err instanceof Error ? err.message : String(err));
     });
   }
 
   private refuseNewWork(): { ok: false; reason: string; status: 503; code: "host_updating" | "shutting_down" } | null {
-    const refused = hostWorkRefusal();
-    if (refused) return refused;
-    if (!this.acceptingWork) {
-      return { ok: false, reason: "Host is shutting down", status: 503, code: "shutting_down" };
-    }
-    return null;
+    return this.workGate.refuse();
   }
 
   async drainActiveStages(options: {
     deadlineMs: number;
     isEscalated?: () => boolean;
   }): Promise<{ forced: boolean }> {
-    for (const halt of this.schedulingHalts.values()) {
-      halt.halted = true;
-      halt.hostShutdown = true;
-    }
-
-    const launcher = this.stageProcessLauncher;
-    if (launcher === undefined || launcher.activeCount() === 0) {
-      return { forced: false };
-    }
-
-    const previouslyActive = launcher.getActiveStageProcesses();
-    const seenRuns = new Set<string>();
-    for (const { runId, stageId } of previouslyActive) {
-      await markStageInterrupted({
+    return drainStageProcesses(
+      {
         store: this.options.store,
-        runId,
-        stageId,
-        reason: "host_shutdown",
-        status: "interrupted",
-      });
-      seenRuns.add(runId);
-    }
-    for (const runId of seenRuns) {
-      await syncRunStatusFromStages(this.options.store, runId).catch(
-        () => undefined,
-      );
-    }
-
-    launcher.signalAllActive("SIGTERM");
-
-    while (
-      launcher.activeCount() > 0 &&
-      Date.now() < options.deadlineMs &&
-      !(options.isEscalated?.() ?? false)
-    ) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    }
-
-    const remaining = launcher.getActiveStageProcesses();
-    if (remaining.length === 0) {
-      return { forced: false };
-    }
-
-    launcher.signalAllActive("SIGKILL");
-    const killWaitUntil = Date.now() + 500;
-    while (launcher.activeCount() > 0 && Date.now() < killWaitUntil) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    }
-
-    return { forced: true };
+        launcher: this.stageProcessLauncher,
+        haltAll: () => this.workGate.haltAll(),
+      },
+      options,
+    );
   }
 
   getActiveRunIds(): string[] {
@@ -972,7 +754,12 @@ export class RunManager {
     Array<{ runId: string; stageId: string }>
   > {
     const found: Array<{ runId: string; stageId: string }> = [];
-    const runs = await this.options.store.listRuns({ origin: "any" });
+    const runs = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.listRuns({ origin: "any" });
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     for (const summary of runs) {
       if (summary.status !== "running") continue;
       let detail;
@@ -1367,7 +1154,7 @@ export class RunManager {
         createdAt: row.created_at,
         callerId,
       });
-      this.ensureQueuedDone(row.run_id);
+      this.queuedDone.ensure(row.run_id);
     }
     await this.drainAdmissionQueue();
   }
@@ -1392,10 +1179,7 @@ export class RunManager {
 
   /** Called once the Host stops accepting work (drain start). */
   onShutdown(listener: () => void): () => void {
-    this.shutdownListeners.add(listener);
-    return () => {
-      this.shutdownListeners.delete(listener);
-    };
+    return this.workGate.onShutdown(listener);
   }
 
   private browserSupport(): StageBrowserSupport {
@@ -1478,7 +1262,7 @@ export class RunManager {
     }
 
     this.notifyGateClosed(runId, stageId);
-    const halt = this.ensureSchedulingHalt(runId);
+    const halt = this.workGate.ensureHalt(runId);
     (halt.abandoned ??= new Map()).set(stageId, OPERATOR_ABANDON_REASON);
     if (this.stageProcessLauncher !== undefined) {
       const active = this.stageProcessLauncher
@@ -1612,22 +1396,32 @@ export class RunManager {
       };
     }
 
-    await this.options.store.updateRunStatus(runId, "cancelled");
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateRunStatus(runId, "cancelled");
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     this.notifyGateClosed(runId);
-    await this.options.store.setCancelReason(runId, trimmedReason);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.setCancelReason(runId, trimmedReason);
+      }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+    );
     await finaliseStoredRunManifest(this.options.store, runId).catch(
       () => undefined,
     );
     await this.refreshRunDiskBytes(runId).catch(() => undefined);
 
-    const halt = this.schedulingHalts.get(runId);
+    const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
     }
 
     this.admissionQueue.remove(runId);
     this.pendingQueuedStarts.delete(runId);
-    this.resolveQueuedDone(runId, {
+    this.queuedDone.resolve(runId, {
       ok: false,
       outcome: "cancelled",
       runDir: this.options.store.getWorkspaceDir(runId),
@@ -1677,7 +1471,7 @@ export class RunManager {
   }
 
   private async interruptLiveStages(runId: string): Promise<void> {
-    const halt = this.schedulingHalts.get(runId);
+    const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
     }
@@ -1836,26 +1630,23 @@ export class RunManager {
     promise: Promise<unknown>,
     timeoutMs: number,
   ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        promise.then(
-          () => undefined,
-          () => undefined,
+    await runEffect(
+      Effect.raceFirst(
+        Effect.promise(() =>
+          promise.then(
+            () => undefined,
+            () => undefined,
+          ),
         ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              new Error(
-                `Timed out waiting for run to settle after force cancel`,
-              ),
-            );
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+        Effect.sleep(timeoutMs).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new Error(`Timed out waiting for run to settle after force cancel`),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   async startRunOnce(
@@ -1941,7 +1732,12 @@ export class RunManager {
 
     if (input.dispatchKey) {
       if (!this.options.store.findRunByDispatchKey) throw new Error("Run store does not support durable dispatch");
-      const existing = await this.options.store.findRunByDispatchKey(input.dispatchKey);
+      const existing = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.findRunByDispatchKey(input.dispatchKey!);
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
       if (existing) {
         const meta = await this.options.store.readRunMeta(existing.runId);
         return { ok: true, runId: existing.runId, done: Promise.resolve({ ok: meta.status === "succeeded", outcome: meta.status === "succeeded" ? "succeeded" : "failed", runId: existing.runId, runDir: existing.workspaceDir, reason: "Recovered existing dispatch; execution was not restarted" }) };
@@ -1970,6 +1766,14 @@ export class RunManager {
         label = "task.yaml";
       }
     } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT" && typeof input.task === "string") {
+        return {
+          ok: false,
+          reason: `Task not found: ${path.basename(input.task)}`,
+          status: 404,
+          code: "task_not_found",
+        };
+      }
       return {
         ok: false,
         reason: err instanceof Error ? err.message : String(err),
@@ -2118,99 +1922,46 @@ export class RunManager {
   ): Promise<RetryStageResult> {
     const blocked = this.refuseNewWork();
     if (blocked) return blocked;
-    const resumeKey = waitKey(runId, stageId);
-    if (this.resumeInFlight.has(resumeKey) || this.retryInFlight.has(resumeKey)) {
-      return {
-        ok: false,
-        reason: `Resume already in progress for run ${runId} stage ${stageId}`,
-        status: 409,
-      };
-    }
-    this.resumeInFlight.add(resumeKey);
-
-    let detail;
-    try {
-      detail = await this.options.store.readRun(runId);
-    } catch {
-      this.resumeInFlight.delete(resumeKey);
-      return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
-    }
-
-    const stageSnap = detail.stages.find((s) => s.stage_id === stageId);
-    if (!stageSnap) {
-      this.resumeInFlight.delete(resumeKey);
-      return { ok: false, reason: `Stage not found: ${stageId}`, status: 404 };
-    }
-    const eligibility = assertResumableStage(
-      stageSnap.status,
-      stageSnap.events,
-    );
-    if (!eligibility.ok) {
-      this.resumeInFlight.delete(resumeKey);
-      return eligibility;
-    }
-
-    const latest = await this.options.store.getLatestStageExecution(
+    return await resumeTimedOutWait(
+      {
+        store: this.options.store,
+        guard: this.resumeGuard,
+        retryInFlight: this.retryInFlight,
+        isRunActive: (id) => this.active.has(id),
+        ensureResumeTracked: (id) => this.ensureResumeTracked(id),
+        removeInsertedResume: (id) => {
+          this.removeActiveEntry(id, false);
+        },
+        startResume: (projectRoot) => {
+          const runProjectRoot = projectRoot ?? this.projectRoot;
+          return reconstructTimedOutAndContinue({
+            runId,
+            stageId,
+            agent: this.options.agent,
+            store: this.options.store,
+            hitl: this.hitl,
+            executionMode: this.executionMode,
+            cwd: runProjectRoot,
+            maxActiveStagesPerRun: this.maxActiveStagesPerRun,
+            factoryCwd: runProjectRoot,
+            ...(this.stageProcessLauncher !== undefined
+              ? { stageProcessLauncher: this.stageProcessLauncher }
+              : {}),
+            ...(this.options.operatorCatalog !== undefined
+              ? { operatorCatalog: this.options.operatorCatalog }
+              : {}),
+            browser: this.browserSupport(),
+            ...this.hostStageFields(),
+          });
+        },
+        registerResumeUntrack: (id, done) => {
+          this.registerResumeUntrack(id, done);
+        },
+      },
       runId,
       stageId,
+      options,
     );
-    const attemptIndex = latest?.attempt ?? 1;
-    if ((options?.source ?? "explicit") === "explicit" && latest !== null) {
-      await this.options.store.updateStageExecution(
-        runId,
-        stageId,
-        attemptIndex,
-        { auto_resume_count: 0 },
-      );
-    }
-    const wasActive = this.active.has(runId);
-    const tracked = await this.ensureResumeTracked(runId);
-    if (!tracked.ok) {
-      this.resumeInFlight.delete(resumeKey);
-      return { ok: false, reason: tracked.reason, status: 409 };
-    }
-    const insertedForResume = !wasActive;
-
-    try {
-      const runProjectRoot = detail.project_root ?? this.projectRoot;
-      const done = reconstructTimedOutAndContinue({
-        runId,
-        stageId,
-        agent: this.options.agent,
-        store: this.options.store,
-        hitl: this.hitl,
-        executionMode: this.executionMode,
-        cwd: runProjectRoot,
-        maxActiveStagesPerRun: this.maxActiveStagesPerRun,
-        factoryCwd: runProjectRoot,
-        ...(this.stageProcessLauncher !== undefined
-          ? { stageProcessLauncher: this.stageProcessLauncher }
-          : {}),
-        ...(this.options.operatorCatalog !== undefined
-          ? { operatorCatalog: this.options.operatorCatalog }
-          : {}),
-        browser: this.browserSupport(),
-        ...this.hostStageFields(),
-      });
-      this.registerResumeUntrack(runId, done);
-      const outcome = await done;
-      if (!outcome.ok) {
-        if (insertedForResume) {
-          this.removeActiveEntry(runId, false);
-        }
-        const missingSession =
-          outcome.reason !== undefined &&
-          outcome.reason.startsWith("missing session to resume");
-        return {
-          ok: false,
-          reason: outcome.reason ?? "timeout resume failed",
-          status: missingSession ? 409 : 500,
-        };
-      }
-      return { ok: true, runId, stageId, attemptIndex };
-    } finally {
-      this.resumeInFlight.delete(resumeKey);
-    }
   }
 
   async recoverManualStage(
@@ -2373,13 +2124,13 @@ export class RunManager {
           pending !== undefined &&
           (await this.isStartRunWindingDown(runId))
         ) {
-          if (this.claimRetryStart(runId, stageId)) {
+          if (this.retryStartGate.claim(runId, stageId)) {
             await this.awaitStartRunWindDown(runId, pending, generation);
           } else {
-            await this.waitForRetryCoordinatorOrOwnerRelease(runId);
+            await this.retryStartGate.waitForCoordinatorOrOwnerRelease(runId);
           }
-        } else if (!this.claimRetryStart(runId, stageId)) {
-          await this.waitForRetryCoordinatorOrOwnerRelease(runId);
+        } else if (!this.retryStartGate.claim(runId, stageId)) {
+          await this.retryStartGate.waitForCoordinatorOrOwnerRelease(runId);
         }
         let detail;
         try {
@@ -2448,7 +2199,7 @@ export class RunManager {
       this.retryInFlight.delete(retryKey);
       throw err;
     } finally {
-      this.releaseRetryStart(runId, stageId);
+      this.retryStartGate.release(runId, stageId);
     }
   }
 
@@ -2518,61 +2269,6 @@ export class RunManager {
     }
   }
 
-  private claimRetryStart(runId: string, stageId: string): boolean {
-    const owner = this.retryStartOwner.get(runId);
-    if (owner !== undefined && owner !== stageId) return false;
-    this.retryStartOwner.set(runId, stageId);
-    return true;
-  }
-
-  private releaseRetryStart(runId: string, stageId: string): void {
-    if (this.retryStartOwner.get(runId) !== stageId) return;
-    this.retryStartOwner.delete(runId);
-    this.notifyRetryStartWaiters(runId);
-  }
-
-  private notifyRetryStartWaiters(runId: string): void {
-    const waiters = this.retryStartWaiters.get(runId);
-    if (waiters === undefined) return;
-    this.retryStartWaiters.delete(runId);
-    for (const resolve of waiters) resolve();
-  }
-
-  private async waitForRetryCoordinatorOrOwnerRelease(
-    runId: string,
-  ): Promise<void> {
-    if (
-      this.retryCoordinator.isActive(runId) ||
-      !this.retryStartOwner.has(runId)
-    ) {
-      return;
-    }
-    let onReady: (() => void) | undefined;
-    const watched = new Promise<void>((resolve) => {
-      const list = this.retryStartWaiters.get(runId) ?? new Set();
-      onReady = () => resolve();
-      list.add(onReady);
-      this.retryStartWaiters.set(runId, list);
-      if (
-        this.retryCoordinator.isActive(runId) ||
-        !this.retryStartOwner.has(runId)
-      ) {
-        resolve();
-      }
-    });
-    try {
-      await this.raceRetryRootTimeout(watched);
-    } finally {
-      if (onReady !== undefined) {
-        const list = this.retryStartWaiters.get(runId);
-        if (list !== undefined) {
-          list.delete(onReady);
-          if (list.size === 0) this.retryStartWaiters.delete(runId);
-        }
-      }
-    }
-  }
-
   private async manualRecoveryEligibility(
     runId: string,
     stageId: string,
@@ -2621,95 +2317,35 @@ export class RunManager {
     stageId: string,
     opaqueAnswer: OpaqueAnswer,
   ): Promise<DeliverAnswerResult> {
-    const resumeKey = waitKey(runId, stageId);
-    const isLive =
-      this.executionMode !== "process" &&
-      this.hitl.hasLiveWait(runId, stageId);
-    if (!isLive) {
-      if (this.resumeInFlight.has(resumeKey)) {
-        return {
-          ok: false,
-          reason: `Resume already in progress for run ${runId} stage ${stageId}`,
-          status: 409,
-        };
-      }
-      this.resumeInFlight.add(resumeKey);
-    }
-
-    let detail;
-    try {
-      detail = await this.options.store.readRun(runId);
-    } catch {
-      if (!isLive) this.resumeInFlight.delete(resumeKey);
-      return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
-    }
-
-    const stageSnap = detail.stages.find((s) => s.stage_id === stageId);
-    if (!stageSnap) {
-      if (!isLive) this.resumeInFlight.delete(resumeKey);
-      return {
-        ok: false,
-        reason: `Stage not found: ${stageId}`,
-        status: 404,
-      };
-    }
-    if (stageSnap.status !== "waiting_for_input") {
-      if (!isLive) this.resumeInFlight.delete(resumeKey);
-      return {
-        ok: false,
-        reason: `Stage is not waiting for input (status=${stageSnap.status})`,
-        status: 409,
-      };
-    }
-
-    let insertedForResume = false;
-    if (!isLive) {
-      const wasActive = this.active.has(runId);
-      const tracked = await this.ensureResumeTracked(runId);
-      if (!tracked.ok) {
-        this.resumeInFlight.delete(resumeKey);
-        return {
-          ok: false,
-          reason: tracked.reason,
-          status: 409,
-        };
-      }
-      insertedForResume = !wasActive;
-    }
-
-    try {
-      const prefix = await this.hitl.deliverAnswerPrefix(
-        runId,
-        stageId,
-        opaqueAnswer,
-      );
-      if (!prefix.ok) {
-        if (insertedForResume) {
-          this.removeActiveEntry(runId, false);
-        }
-        return prefix;
-      }
-      this.notifyGateClosed(runId, stageId);
-      return await orchestrateAnswerResume({
-        prefixMode: prefix.mode,
+    return await deliverOperatorAnswer(
+      {
+        store: this.options.store,
+        hitl: this.hitl,
+        guard: this.resumeGuard,
         executionMode: this.executionMode,
-        insertedForResume,
-        removeInsertedResume: () => {
-          this.removeActiveEntry(runId, false);
+        ...(this.options.resumeAckMs !== undefined
+          ? { resumeAckMs: this.options.resumeAckMs }
+          : {}),
+        isRunActive: (id) => this.active.has(id),
+        ensureResumeTracked: (id) => this.ensureResumeTracked(id),
+        removeInsertedResume: (id) => {
+          this.removeActiveEntry(id, false);
         },
-        registerResumeUntrack: (done) => {
-          this.registerResumeUntrack(runId, done);
+        notifyGateClosed: (id, stage) => {
+          this.notifyGateClosed(id, stage);
+        },
+        registerResumeUntrack: (id, done) => {
+          this.registerResumeUntrack(id, done);
         },
         resumeViaSubprocess: () =>
           this.resumeViaSubprocess(runId, stageId, opaqueAnswer),
         reconstructAndContinue: () =>
           this.reconstructAndContinue(runId, stageId, opaqueAnswer),
-      });
-    } finally {
-      if (!isLive) {
-        this.resumeInFlight.delete(resumeKey);
-      }
-    }
+      },
+      runId,
+      stageId,
+      opaqueAnswer,
+    );
   }
 
   /**
@@ -2727,26 +2363,25 @@ export class RunManager {
     },
   ): Promise<DecideFeedbackLoopResult> {
     const resumeKey = waitKey(runId, stageId);
-    if (this.resumeInFlight.has(resumeKey)) {
+    if (!this.resumeGuard.claim(resumeKey)) {
       return {
         ok: false,
-        reason: `Resume already in progress for run ${runId} stage ${stageId}`,
+        reason: resumeInProgressReason(runId, stageId),
         status: 409,
       };
     }
-    this.resumeInFlight.add(resumeKey);
 
     let detail;
     try {
       detail = await this.options.store.readRun(runId);
     } catch {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
     }
 
     const stageSnap = detail.stages.find((s) => s.stage_id === stageId);
     if (!stageSnap) {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: `Stage not found: ${stageId}`,
@@ -2759,7 +2394,7 @@ export class RunManager {
       active === undefined ||
       active.state !== "waiting_for_human"
     ) {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: "no feedback loop is waiting_for_human",
@@ -2767,7 +2402,7 @@ export class RunManager {
       };
     }
     if (active.source_stage_id !== stageId) {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: `stage "${stageId}" is not the feedback loop source (expected ${active.source_stage_id})`,
@@ -2778,7 +2413,7 @@ export class RunManager {
       input.loopId !== undefined &&
       input.loopId !== active.loop_id
     ) {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: `feedback loop not found: ${input.loopId}`,
@@ -2786,7 +2421,7 @@ export class RunManager {
       };
     }
     if (stageSnap.status !== "waiting_for_input") {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: `Stage is not waiting for input (status=${stageSnap.status})`,
@@ -2797,7 +2432,7 @@ export class RunManager {
     const wasActive = this.active.has(runId);
     const tracked = await this.ensureResumeTracked(runId);
     if (!tracked.ok) {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
       return {
         ok: false,
         reason: tracked.reason,
@@ -2859,7 +2494,7 @@ export class RunManager {
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         executionMode: this.executionMode,
         stageProcessLauncher: this.stageProcessLauncher,
-        schedulingHalt: this.ensureSchedulingHalt(runId),
+        schedulingHalt: this.workGate.ensureHalt(runId),
       });
       this.registerResumeUntrack(runId, done);
       const rest = await done;
@@ -2885,7 +2520,7 @@ export class RunManager {
         status: 500,
       };
     } finally {
-      this.resumeInFlight.delete(resumeKey);
+      this.resumeGuard.release(resumeKey);
     }
   }
 
@@ -3030,7 +2665,12 @@ export class RunManager {
           meta.pipeline_dag,
         );
         if (nextRepairAttempt !== undefined) {
-          await store.updateRunStatus(runId, "running");
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "running");
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
           const repaired = await retryRun({
             prepared: {
               task,
@@ -3050,14 +2690,14 @@ export class RunManager {
             maxActiveStagesPerRun: this.maxActiveStagesPerRun,
             executionMode: this.executionMode,
             stageProcessLauncher: launcher,
-            schedulingHalt: this.ensureSchedulingHalt(runId),
+            schedulingHalt: this.workGate.ensureHalt(runId),
           });
           if (repaired.outcome === "failed") {
             return { ok: false, reason: repaired.reason };
           }
           return { ok: true, verification: "failed_retrying" };
         }
-        const abandonedReason = this.schedulingHalts.get(runId)?.abandoned?.get(stageId);
+        const abandonedReason = this.workGate.haltFor(runId)?.abandoned?.get(stageId);
         const failureReason = abandonedReason ?? launchResult.reason;
         const recordedEvents = await store.listStageEvents(runId, stageId, attempt).catch(() => []);
         if (!recordedEvents.some((event) => event.event === "failed")) {
@@ -3121,7 +2761,7 @@ export class RunManager {
         initialPrior,
         executionMode: this.executionMode,
         stageProcessLauncher: launcher,
-        schedulingHalt: this.ensureSchedulingHalt(runId),
+        schedulingHalt: this.workGate.ensureHalt(runId),
       });
       if (rest.outcome === "failed") {
         return { ok: false, reason: rest.reason };
@@ -3142,7 +2782,12 @@ export class RunManager {
           },
           eventOptions,
         );
-        await store.updateRunStatus(runId, "failed");
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.updateRunStatus(runId, "failed");
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
         await teardownRunBrowsers(
           this.browserSupport(),
           {
@@ -3353,28 +2998,35 @@ export class RunManager {
         throw err;
       }
 
-      const preflight = await runPipelinePreflight(loadResult.loaded, {
-        projectRoot: resolvedProjectRoot,
-        forStart: true,
-      });
-      if (!preflight.ok) {
-        const code =
-          (preflightFailureCode(preflight, { forStart: true }) as StartFailureCode) ??
-          "missing_tool";
+      const preflightExit = await runStartPreflight(
+        loadResult.loaded,
+        resolvedProjectRoot,
+      );
+      if (Exit.isSuccess(preflightExit)) {
+        toolchainChecks = preflightExit.value.toolchain.checks;
+      } else {
+        const squashed = Cause.squash(preflightExit.cause);
+        if (squashed instanceof PipelinePreflightError) {
+          return {
+            ok: false,
+            reason: squashed.message,
+            status: 400,
+            code: squashed.code as StartFailureCode,
+          };
+        }
+        if (squashed instanceof Error) {
+          return {
+            ok: false,
+            reason: squashed.message,
+            status: 400,
+          };
+        }
         return {
           ok: false,
-          reason: `Pipeline preflight failed: ${code}${
-            code === "channel_check_failed" && channelFailureSummary(preflight.checks)
-              ? `: ${channelFailureSummary(preflight.checks)}`
-              : code === "missing_tool" && missingToolSummary(preflight.checks)
-                ? `: ${missingToolSummary(preflight.checks)}`
-                : ""
-          }`,
+          reason: String(squashed),
           status: 400,
-          code,
         };
       }
-      toolchainChecks = preflight.toolchain.checks;
     } catch (err) {
       if (err instanceof PipelineValidationError) throw err;
       if (err instanceof PipelinePreflightError) {
@@ -3440,45 +3092,56 @@ export class RunManager {
       });
       const revisionPin =
         pipelinePath !== undefined
-          ? await pinPipelineRevision({
-              store: this.options.store,
-              owner,
-              projectRoot: resolvedProjectRoot,
-              pipelineFile: pipelinePath,
-            })
+          ? await runEffect(
+              Effect.tryPromise({
+                try: () =>
+                  pinPipelineRevision({
+                    store: this.options.store,
+                    owner,
+                    projectRoot: resolvedProjectRoot,
+                    pipelineFile: pipelinePath,
+                  }),
+                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              }),
+            )
           : undefined;
-      const created = await this.options.store.createRun({
-        dispatchKey,
-        submission,
-        runId,
-        pipelineId,
-        taskYaml,
-        taskId: task.id,
-        pipelineDag: revisionPin?.dag ?? pipelineDag,
-        catalogRevision: revisionPin?.hash ?? null,
-        pipelinePath,
-        taskPath: taskPath
-          ? normalizeCatalogPath(path.resolve(cwd, taskPath))
-          : undefined,
-        projectRoot: resolvedProjectRoot,
-        gitSha: ciIdentity?.gitSha,
-        ciPrUrl: ciIdentity?.ciPrUrl,
-        ciJobUrl: ciIdentity?.ciJobUrl,
-        gitAuthorName: gitIdentity.name,
-        gitAuthorEmail: gitIdentity.email,
-        status: "queued",
-        pipelineSource: persistence.fields.pipelineSource,
-        ...(persistence.fields.pipelineBody !== undefined
-          ? { pipelineBody: persistence.fields.pipelineBody }
-          : {}),
-        ...(callerId !== undefined && callerId !== null
-          ? { callerId }
-          : {}),
-        ...(origin !== undefined ? { origin } : {}),
-        runManifest,
-        skipGates,
-        owner,
-      });
+      const created = await runEffect(
+        Effect.gen(function* () {
+          const store = yield* RunStoreService;
+          return yield* store.createRun({
+            dispatchKey,
+            submission,
+            runId,
+            pipelineId,
+            taskYaml,
+            taskId: task.id,
+            pipelineDag: revisionPin?.dag ?? pipelineDag,
+            catalogRevision: revisionPin?.hash ?? null,
+            pipelinePath,
+            taskPath: taskPath
+              ? normalizeCatalogPath(path.resolve(cwd, taskPath))
+              : undefined,
+            projectRoot: resolvedProjectRoot,
+            gitSha: ciIdentity?.gitSha,
+            ciPrUrl: ciIdentity?.ciPrUrl,
+            ciJobUrl: ciIdentity?.ciJobUrl,
+            gitAuthorName: gitIdentity.name,
+            gitAuthorEmail: gitIdentity.email,
+            status: "queued",
+            pipelineSource: persistence.fields.pipelineSource,
+            ...(persistence.fields.pipelineBody !== undefined
+              ? { pipelineBody: persistence.fields.pipelineBody }
+              : {}),
+            ...(callerId !== undefined && callerId !== null
+              ? { callerId }
+              : {}),
+            ...(origin !== undefined ? { origin } : {}),
+            runManifest,
+            skipGates,
+            owner,
+          });
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
       if (created.created === false) {
         const existing = await this.options.store.readRunMeta(created.runId);
         return { ok: true, runId: created.runId, done: Promise.resolve({ ok: existing.status === "succeeded", outcome: existing.status === "succeeded" ? "succeeded" : "failed", runId: created.runId, runDir: created.workspaceDir, reason: "Recovered existing dispatch; execution was not restarted" }) };
@@ -3510,7 +3173,7 @@ export class RunManager {
         callerId,
         ...(hasSkills ? { skills: validatedSkills } : {}),
       });
-      const done = this.ensureQueuedDone(created.runId);
+      const done = this.queuedDone.ensure(created.runId);
       return {
         ok: true,
         runId: created.runId,
@@ -3536,7 +3199,7 @@ export class RunManager {
         });
       rollback = linkRollback;
 
-      const schedulingHalt = this.ensureSchedulingHalt(materialized.runId);
+      const schedulingHalt = this.workGate.ensureHalt(materialized.runId);
       const started = await startPipeline({
         dispatchKey,
         submission,
@@ -3844,49 +3507,14 @@ export class RunManager {
     return { ok: false, failure: admitted.failure };
   }
 
-  private ensureQueuedDone(runId: string): Promise<PipelineRunResult> {
-    const existing = this.queuedDone.get(runId);
-    if (existing !== undefined) return existing.promise;
-    let resolve!: (result: PipelineRunResult) => void;
-    const promise = new Promise<PipelineRunResult>((res) => {
-      resolve = res;
-    });
-    this.queuedDone.set(runId, { promise, resolve });
-    return promise;
-  }
-
-  private resolveQueuedDone(runId: string, result: PipelineRunResult): void {
-    const deferred = this.queuedDone.get(runId);
-    if (deferred === undefined) return;
-    this.queuedDone.delete(runId);
-    deferred.resolve(result);
-  }
-
-  private attachQueuedDone(
-    runId: string,
-    done: Promise<PipelineRunResult>,
-  ): void {
-    void done.then(
-      (result) => this.resolveQueuedDone(runId, result),
-      (err) =>
-        this.resolveQueuedDone(runId, {
-          ok: false,
-          outcome: "failed",
-          runDir: this.options.store.getWorkspaceDir(runId),
-          runId,
-          reason: err instanceof Error ? err.message : String(err),
-        }),
-    );
-  }
-
   private async drainAdmissionQueue(): Promise<void> {
-    if (!this.acceptingWork) return;
+    if (!this.workGate.acceptingWork) return;
     if (this.admissionDrainInFlight) return;
     this.admissionDrainInFlight = true;
     try {
       const blockedRoots = new Set<string>();
       const blockedCallers = new Set<string>();
-      while (this.acceptingWork && this.active.size < this.maxConcurrent) {
+      while (this.workGate.acceptingWork && this.active.size < this.maxConcurrent) {
         const next = this.admissionQueue.dequeueNext(blockedRoots, blockedCallers);
         if (next === undefined) break;
         const outcome = await this.startDequeuedAdmission(next, blockedCallers);
@@ -3925,7 +3553,7 @@ export class RunManager {
     | "capacity_busy"
     | "cancelled"
   > {
-    if (!this.acceptingWork) {
+    if (!this.workGate.acceptingWork) {
       this.admissionQueue.requeueFront(next.projectRoot, next.entry);
       return "capacity_busy";
     }
@@ -4123,11 +3751,11 @@ export class RunManager {
         await rollback().catch(() => undefined);
         this.clearReservation(reserved.provisionalId);
         this.pendingQueuedStarts.delete(runId);
-        this.schedulingHalts.delete(runId);
+        this.workGate.dropHalt(runId);
         return "cancelled";
       }
 
-      const schedulingHalt = this.ensureSchedulingHalt(runId);
+      const schedulingHalt = this.workGate.ensureHalt(runId);
       const started = await startPipeline({
         submission,
         ...this.browserOption(),
@@ -4162,13 +3790,13 @@ export class RunManager {
       });
       this.pendingQueuedStarts.delete(runId);
       this.track(reserved.provisionalId, started.runId, started.done);
-      this.attachQueuedDone(started.runId, started.done);
+      this.queuedDone.attach(started.runId, started.done);
       return "started";
     } catch (err) {
       await rollback().catch(() => undefined);
       this.clearReservation(reserved.provisionalId);
       this.pendingQueuedStarts.delete(runId);
-      this.schedulingHalts.delete(runId);
+      this.workGate.dropHalt(runId);
       if (err instanceof QueuedRunActivationAborted) {
         return "cancelled";
       }
@@ -4266,7 +3894,7 @@ export class RunManager {
         executionMode: this.executionMode,
         stageProcessLauncher: this.stageProcessLauncher,
         initialSchedule: hydrated,
-        schedulingHalt: this.ensureSchedulingHalt(runId),
+        schedulingHalt: this.workGate.ensureHalt(runId),
       }).finally(() => {
         void syncRunStatusFromStages(this.options.store, runId).catch(() => {});
       });
@@ -4437,7 +4065,12 @@ export class RunManager {
       }
     }
     try {
-      await this.options.store.updateRunStatus(runId, "failed");
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(this.options.store))),
+      );
     } catch {
       // ignore secondary failures — still fail-closed in memory
     }
@@ -4454,7 +4087,7 @@ export class RunManager {
     const entry = this.active.get(id);
     if (!entry) return;
     this.active.delete(id);
-    this.schedulingHalts.delete(id);
+    this.workGate.dropHalt(id);
     if (isProvisional) {
       this.provisionalIds.delete(id);
     }
@@ -4467,17 +4100,5 @@ export class RunManager {
     if (!isProvisional) {
       void this.drainAdmissionQueue();
     }
-  }
-
-  private ensureSchedulingHalt(runId: string): SchedulingHalt {
-    let halt = this.schedulingHalts.get(runId);
-    if (halt === undefined) {
-      halt = {
-        halted: !this.acceptingWork,
-        hostShutdown: !this.acceptingWork,
-      };
-      this.schedulingHalts.set(runId, halt);
-    }
-    return halt;
   }
 }

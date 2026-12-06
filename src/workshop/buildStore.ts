@@ -13,6 +13,8 @@ import {
   type DraftPackage,
 } from "../config/draftPackage.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { workshopAwait } from "./workshopEffect.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type WorkshopBuildRecord = {
   version: 1;
@@ -49,6 +51,7 @@ export type WorkshopBuildUpdate = {
 export type WorkshopBuildStoreErrorCode = "workshop_build_not_found";
 
 export class WorkshopBuildStoreError extends Error {
+  declare readonly _tag: "WorkshopBuildStoreError";
   readonly code: WorkshopBuildStoreErrorCode;
   readonly buildId?: string;
 
@@ -63,6 +66,8 @@ export class WorkshopBuildStoreError extends Error {
     if (buildId !== undefined) this.buildId = buildId;
   }
 }
+
+defineErrorTag(WorkshopBuildStoreError, "WorkshopBuildStoreError");
 
 export function resolveWorkshopBuildStoreRoot(): string {
   return globalStageflowHome();
@@ -79,6 +84,8 @@ export function workshopBuildFilePath(
   return path.join(workshopBuildsDir(storeRoot), `${guardBuildId(buildId)}.json`);
 }
 
+export class InvalidWorkshopBuildIdError extends Error {}
+
 function guardBuildId(buildId: string): string {
   const trimmed = buildId.trim();
   if (
@@ -88,7 +95,7 @@ function guardBuildId(buildId: string): string {
     trimmed.includes("..") ||
     trimmed === "."
   ) {
-    throw new Error(`invalid workshop build id: ${buildId}`);
+    throw new InvalidWorkshopBuildIdError(`invalid workshop build id: ${buildId}`);
   }
   return trimmed;
 }
@@ -378,7 +385,14 @@ export function listWorkshopPickerRows(
   return rows;
 }
 
-export async function focusUnboundWorkshopBuild(
+export function focusUnboundWorkshopBuild(
+  storeRoot: string,
+  input: FocusUnboundWorkshopBuildInput,
+): Promise<FocusUnboundWorkshopBuildResult> {
+  return workshopAwait(() => focusUnboundWorkshopBuildWork(storeRoot, input));
+}
+
+async function focusUnboundWorkshopBuildWork(
   storeRoot: string,
   input: FocusUnboundWorkshopBuildInput,
 ): Promise<FocusUnboundWorkshopBuildResult> {

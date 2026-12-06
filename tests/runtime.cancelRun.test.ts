@@ -208,6 +208,9 @@ describe("runtime cancelRun", () => {
       manager.getHitlController().hasLiveWait(run.runId, "clarify"),
     );
 
+    const waiting = await store.readRun(run.runId);
+    expect(waiting.stages.find((s) => s.stage_id === "clarify")?.pending_prompt?.id).toBe("prompt-1");
+
     const result = await manager.cancelRun(run.runId, "stop waiting");
     expect(result.ok).toBe(true);
 
@@ -223,6 +226,7 @@ describe("runtime cancelRun", () => {
     expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "failed",
     );
+    expect(detail.stages.find((s) => s.stage_id === "clarify")?.pending_prompt).toBeUndefined();
 
     const answer = await manager.deliverAnswer(run.runId, "clarify", {
       promptId: "prompt-1",

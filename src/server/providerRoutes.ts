@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import {
   defaultContext,
   detectPiHome,
@@ -6,11 +7,28 @@ import {
   listProviders,
   loginWithApiKey,
   logoutProvider,
+  ProviderAuthError,
   type ProviderAuthContext,
 } from "../agent/providerAuth.js";
+import { runEffect } from "../effect/runEffect.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
 import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
+import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
+
+function providerCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ProviderAuthError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 export type ProviderRoutesCtx = {
   cwd: string;
@@ -45,7 +63,7 @@ export async function handleProviderRoutes(
 
   if (method === "GET" && pathname === "/api/providers") {
     try {
-      json(res, 200, await listProviders(cwd, authCtx));
+      json(res, 200, await providerCall(() => listProviders(cwd, authCtx)));
     } catch (err) {
       const mapped = mapProviderAuthError(err);
       json(res, mapped.status, mapped.body);
@@ -55,10 +73,10 @@ export async function handleProviderRoutes(
 
   const providerAuthMatch = pathname.match(/^\/api\/providers\/([^/]+)\/auth$/);
   if (method === "GET" && providerAuthMatch) {
-    const providerId = decodeURIComponent(providerAuthMatch[1] ?? "");
+    const providerId = decodePathSegment(providerAuthMatch[1] ?? "");
     try {
       json(res, 200, {
-        provider: await getAuthStatus(cwd, providerId, authCtx),
+        provider: await providerCall(() => getAuthStatus(cwd, providerId, authCtx)),
       });
     } catch (err) {
       const mapped = mapProviderAuthError(err);
@@ -71,11 +89,12 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/login$/,
   );
   if (method === "POST" && providerLoginMatch) {
-    const providerId = decodeURIComponent(providerLoginMatch[1] ?? "");
+    const providerId = decodePathSegment(providerLoginMatch[1] ?? "");
     let body: unknown;
     try {
       body = await readJsonBody(req);
-    } catch {
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
@@ -86,9 +105,11 @@ export async function handleProviderRoutes(
     const authType = record.authType;
     if (authType === "oauth") {
       try {
-        const session = await oauthSessions.start(cwd, providerId, authCtx, {
-          hosted: isHostedConsole(),
-        });
+        const session = await providerCall(() =>
+          oauthSessions.start(cwd, providerId, authCtx, {
+            hosted: isHostedConsole(),
+          }),
+        );
         json(res, 200, { ok: true, session });
       } catch (err) {
         const mapped = mapProviderAuthError(err);
@@ -106,7 +127,9 @@ export async function handleProviderRoutes(
       return true;
     }
     try {
-      const provider = await loginWithApiKey(cwd, providerId, apiKey, authCtx);
+      const provider = await providerCall(() =>
+        loginWithApiKey(cwd, providerId, apiKey, authCtx),
+      );
       ctx.onProviderConnected?.();
       json(res, 200, { ok: true, provider });
     } catch (err) {
@@ -120,8 +143,8 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/login\/([^/]+)(?:\/(answer|cancel))?$/,
   );
   if (providerLoginSessionMatch) {
-    const providerId = decodeURIComponent(providerLoginSessionMatch[1] ?? "");
-    const sessionId = decodeURIComponent(providerLoginSessionMatch[2] ?? "");
+    const providerId = decodePathSegment(providerLoginSessionMatch[1] ?? "");
+    const sessionId = decodePathSegment(providerLoginSessionMatch[2] ?? "");
     const action = providerLoginSessionMatch[3];
 
     if (method === "GET" && action === undefined) {
@@ -139,7 +162,8 @@ export async function handleProviderRoutes(
       let body: unknown;
       try {
         body = await readJsonBody(req);
-      } catch {
+      } catch (err) {
+        if (err instanceof HttpBodyError && err.status === 413) throw err;
         json(res, 400, { error: "Invalid JSON body" });
         return true;
       }
@@ -193,14 +217,16 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/logout$/,
   );
   if (method === "POST" && providerLogoutMatch) {
-    const providerId = decodeURIComponent(providerLogoutMatch[1] ?? "");
+    const providerId = decodePathSegment(providerLogoutMatch[1] ?? "");
     try {
       await readJsonBody(req);
     } catch {
       // empty body ok
     }
     try {
-      const provider = await logoutProvider(cwd, providerId, authCtx);
+      const provider = await providerCall(() =>
+        logoutProvider(cwd, providerId, authCtx),
+      );
       json(res, 200, { ok: true, provider });
     } catch (err) {
       const mapped = mapProviderAuthError(err);

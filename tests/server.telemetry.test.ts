@@ -272,8 +272,7 @@ describe("telemetry consent HTTP API", () => {
     expect(reset.body.installId).not.toBe(enabled.body.installId);
 
     setTelemetryEnvSnapshotForTests({ doNotTrack: "1" });
-    const locked = await call("POST", "/api/telemetry/reset-id");
-    expect(locked.status).toBe(200);
+    const locked = await call("GET", "/api/telemetry");
     expect(locked.body).toMatchObject({
       enabled: false,
       storedEnabled: true,
@@ -281,12 +280,30 @@ describe("telemetry consent HTTP API", () => {
       promptedVersion: 4,
       decidedAt: enabled.body.decidedAt,
     });
-    expect(locked.body.installId).not.toBe(reset.body.installId);
+    expect(locked.body.installId).toBe(reset.body.installId);
+    const resetLocked = await call("POST", "/api/telemetry/reset-id");
+    expect(resetLocked.status).toBe(409);
+    expect(resetLocked.body).toEqual({ code: "TELEMETRY_LOCKED", error: "Telemetry consent is locked" });
     const put = await call("PUT", "/api/telemetry", { enabled: false });
     expect(put.status).toBe(409);
     expect(put.body).toMatchObject({ code: "TELEMETRY_LOCKED" });
     const after = await call("GET", "/api/telemetry");
-    expect(consentOf(after.body)).toEqual(locked.body);
+    expect(consentOf(after.body)).toEqual(consentOf(locked.body));
+  });
+
+  it("refuses a consent change while STAGEFLOW_TELEMETRY=1 forces telemetry on", async () => {
+    const { call } = await startHost();
+    setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
+    const before = await call("GET", "/api/telemetry");
+    expect(before.body).toMatchObject({ enabled: true, forcedOn: true, locked: null, storedEnabled: false });
+    for (const enabled of [false, true]) {
+      const put = await call("PUT", "/api/telemetry", { enabled, promptedVersion: 3 });
+      expect(put.status).toBe(409);
+      expect(put.body).toMatchObject({ code: "TELEMETRY_LOCKED" });
+    }
+    const after = await call("GET", "/api/telemetry");
+    expect(consentOf(after.body)).toEqual(consentOf(before.body));
+    expect(after.body).toMatchObject({ enabled: true, storedEnabled: false, promptedVersion: null });
   });
 
   it("rejects an invalid consent body and keeps an omitted prompt version", async () => {

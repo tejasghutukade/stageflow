@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
@@ -127,7 +129,7 @@ export async function closeBrowserSession(
   const deadline = Date.now() + (options.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS);
   while (!daemonGone(dir, session)) {
     if (Date.now() >= deadline) return { gone: false };
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    await runEffect(Effect.sleep(POLL_MS));
   }
   await removeSessionFiles(dir, session);
   return { gone: true };
@@ -147,15 +149,12 @@ async function runBeforeTeardown(
 ): Promise<void> {
   if (support.beforeTeardown === undefined) return;
   const hook = support.beforeTeardown;
-  let timer: NodeJS.Timeout | undefined;
-  const bound = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, support.beforeTeardownWaitMs ?? DEFAULT_BEFORE_TEARDOWN_WAIT_MS);
-  });
-  try {
-    await Promise.race([Promise.resolve().then(() => hook(input)).catch(() => undefined), bound]);
-  } finally {
-    clearTimeout(timer);
-  }
+  await runEffect(
+    Effect.raceFirst(
+      Effect.promise(() => Promise.resolve().then(() => hook(input)).catch(() => undefined)),
+      Effect.sleep(support.beforeTeardownWaitMs ?? DEFAULT_BEFORE_TEARDOWN_WAIT_MS),
+    ),
+  );
 }
 
 function closeOptions(support: StageBrowserSupport) {
@@ -295,29 +294,37 @@ async function closeRunAnchorsOnce(
     return;
   }
   for (const name of names) {
-    const anchor = await readPersistedAnchor(run.runDir, name);
-    if (anchor === undefined) continue;
-    const { gone: sessionGone } = await closeBrowserSession(
-      anchor.anchorEnv,
-      closeOptions(support),
-    ).catch(() => ({ gone: false }));
-    // Anchors written before the scope was persisted fall back to the run owner's scope.
-    const released =
-      support.host.releaseProfileBrowser === undefined ||
-      (await (anchor.scope !== undefined
-        ? Promise.resolve(anchor.scope)
-        : runOwnerScope(support, { runId: anchor.runId })
+    await closeRunAnchor(support, run, name).catch(() => undefined);
+  }
+}
+
+async function closeRunAnchor(
+  support: StageBrowserSupport,
+  run: { runDir: string },
+  name: string,
+): Promise<void> {
+  const anchor = await readPersistedAnchor(run.runDir, name);
+  if (anchor === undefined) return;
+  const { gone: sessionGone } = await closeBrowserSession(
+    anchor.anchorEnv,
+    closeOptions(support),
+  ).catch(() => ({ gone: false }));
+  // Anchors written before the scope was persisted fall back to the run owner's scope.
+  const released =
+    support.host.releaseProfileBrowser === undefined ||
+    (await (anchor.scope !== undefined
+      ? Promise.resolve(anchor.scope)
+      : runOwnerScope(support, { runId: anchor.runId })
+    )
+      .then((scope) =>
+        support.host.releaseProfileBrowser!({ scope, runId: anchor.runId, profile: name }),
       )
-        .then((scope) =>
-          support.host.releaseProfileBrowser!({ scope, runId: anchor.runId, profile: name }),
-        )
-        .then(() => true)
-        .catch(() => false));
-    if (sessionGone && released) {
-      await rm(path.join(anchorDir(run.runDir, name), BROWSER_ANCHOR_FILENAME), {
-        force: true,
-      }).catch(() => undefined);
-    }
+      .then(() => true)
+      .catch(() => false));
+  if (sessionGone && released) {
+    await rm(path.join(anchorDir(run.runDir, name), BROWSER_ANCHOR_FILENAME), {
+      force: true,
+    }).catch(() => undefined);
   }
 }
 
@@ -326,7 +333,7 @@ async function closeRunAnchorsOnce(
  * the run's anchors, then releases the run's profile leases. `only` closes
  * just those stages and leaves anchor and leases alone.
  */
-export async function teardownRunBrowsers(
+export function teardownRunBrowsers(
   support: StageBrowserSupport,
   run: {
     runId: string;
@@ -335,7 +342,37 @@ export async function teardownRunBrowsers(
   },
   only?: (stageId: string) => boolean,
 ): Promise<void> {
-  if (only === undefined) await runBeforeTeardown(support, { runId: run.runId });
+  return runEffect(
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (only === undefined) {
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() =>
+              stageProfileLock(support)
+                .releaseOwner({ runId: run.runId })
+                .catch(() => undefined),
+            ),
+          );
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => closeRunAnchors(support, run).catch(() => undefined)),
+          );
+          yield* Effect.promise(() => runBeforeTeardown(support, { runId: run.runId }));
+        }
+        yield* Effect.promise(() => teardownRunStages(support, run, only));
+      }),
+    ),
+  );
+}
+
+async function teardownRunStages(
+  support: StageBrowserSupport,
+  run: {
+    runId: string;
+    runDir: string;
+    events?: (stageId: string) => Promise<StageLogEvent[]>;
+  },
+  only?: (stageId: string) => boolean,
+): Promise<void> {
   let ids: string[] = [];
   try {
     ids = await readdir(path.join(run.runDir, "stages"));
@@ -350,11 +387,5 @@ export async function teardownRunBrowsers(
       stageId,
       ...(events !== undefined ? { events: () => events(stageId) } : {}),
     }).catch(() => undefined);
-  }
-  if (only === undefined) {
-    await closeRunAnchors(support, run).catch(() => undefined);
-    await stageProfileLock(support)
-      .releaseOwner({ runId: run.runId })
-      .catch(() => undefined);
   }
 }

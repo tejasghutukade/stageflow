@@ -17,7 +17,7 @@ import {
   selectActiveInput,
   type ActiveCohort,
 } from "./forkGeneration.js";
-import { expandJoinParent } from "./joinReadiness.js";
+import { expandJoinParent } from "../config/joinReadiness.js";
 
 async function resolveActiveCohortForNeeds(
   dag: ResolvedPipelineDag,

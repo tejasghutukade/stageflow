@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { completeCliRun } from "./runCommand.js";
 import { reportCliRun, writeQueuedAdmissionLine, type CliRunReportIo } from "./runOutput.js";
 import { formatUtcStamp } from "./runShow.js";
@@ -26,6 +28,16 @@ const defaultIo: TriggerCommandIo = {
   log: (line) => console.log(line),
   error: (line) => console.error(line),
 };
+
+function triggerCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 type TriggerView = {
   id: string;
@@ -179,7 +191,7 @@ export async function runTriggerCommand(
     return usageError(out, `Unknown trigger subcommand: ${parsed.subcommand}`);
   }
 
-  const ensured = await ensureService();
+  const ensured = await triggerCall(() => ensureService());
   if (!ensured.ok) {
     if (parsed.json) {
       printJson(out, { error: ensured.message, reason: ensured.reason });
@@ -193,7 +205,7 @@ export async function runTriggerCommand(
 
   switch (parsed.subcommand) {
     case "list": {
-      const result = await httpListTriggers(base);
+      const result = await triggerCall(() => httpListTriggers(base));
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -218,7 +230,8 @@ export async function runTriggerCommand(
       if (!parsed.id) {
         return usageError(out, "Missing <id>");
       }
-      const result = await httpGetTrigger(base, parsed.id);
+      const triggerId = parsed.id;
+      const result = await triggerCall(() => httpGetTrigger(base, triggerId));
       if (!result.ok) {
         const payload: Record<string, unknown> = { error: result.reason };
         if (result.status !== undefined) payload.status = result.status;
@@ -241,6 +254,7 @@ export async function runTriggerCommand(
       if (!parsed.id) {
         return usageError(out, "Missing <id>");
       }
+      const fireTriggerId = parsed.id;
       let task: Record<string, unknown> | undefined;
       if (parsed.taskInline !== undefined) {
         try {
@@ -250,7 +264,7 @@ export async function runTriggerCommand(
           return 1;
         }
       }
-      const started = await httpFireTrigger(base, parsed.id, task);
+      const started = await triggerCall(() => httpFireTrigger(base, fireTriggerId, task));
       if (!started.ok) {
         return reportCliRun(
           { kind: "start-failure", started },
@@ -258,7 +272,9 @@ export async function runTriggerCommand(
         );
       }
       writeQueuedAdmissionLine(started, mutatingIo);
-      return completeCliRun(started, mutatingIo, { json: parsed.json });
+      return triggerCall(() =>
+        completeCliRun(started, mutatingIo, { json: parsed.json }),
+      );
     }
 
     default:

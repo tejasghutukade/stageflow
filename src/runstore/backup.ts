@@ -25,15 +25,18 @@ import { readFilesystemSize } from "./diskUsage.js";
 import type { RunStore } from "./port.js";
 import { collectPublishedArtifactBackupMembers } from "../artifacts/storeInventory.js";
 import { isInsideDir } from "./workspaceLayout.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type BackupErrorCode =
   | "backup_insufficient_disk"
   | "backup_verify_failed"
   | "backup_out_denied"
+  | "backup_not_found"
   | "backup_cross_device"
   | "backup_fingerprint_skew";
 
 export class BackupError extends Error {
+  declare readonly _tag: "BackupError";
   readonly code: BackupErrorCode;
   readonly detail?: Record<string, unknown>;
 
@@ -48,6 +51,8 @@ export class BackupError extends Error {
     if (detail !== undefined) this.detail = detail;
   }
 }
+
+defineErrorTag(BackupError, "BackupError");
 
 export type BackupContentsFlag =
   | "state.db"
@@ -476,11 +481,19 @@ export async function resolveBackupDownloadPath(
   const root = backupsDir(homeDir);
   const candidate = path.resolve(root, name);
   const { classifyRealPathContainment } = await import("./workspaceLayout.js");
-  const containment = await classifyRealPathContainment(candidate, root);
+  let containment;
+  try {
+    containment = await classifyRealPathContainment(candidate, root);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new BackupError(`backup not found: ${name}`, "backup_not_found");
+    }
+    throw err;
+  }
   if (containment.status === "missing") {
     throw new BackupError(
       `backup not found: ${name}`,
-      "backup_out_denied",
+      "backup_not_found",
     );
   }
   if (containment.status === "outside") {

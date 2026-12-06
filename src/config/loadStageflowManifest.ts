@@ -1,4 +1,5 @@
 import path from "node:path";
+import { Effect, Result } from "effect";
 import {
   catalogReadErrorMessage,
   joinCatalogPath,
@@ -18,6 +19,7 @@ import { loadFailure, loadSuccess, type LoadIssue, type LoadOutcome } from "./lo
 import { yamlParsePosition } from "./yamlParsePosition.js";
 import { parseIndependenceField } from "./independenceField.js";
 import { parseModelField } from "./modelField.js";
+import { runEffect } from "../effect/runEffect.js";
 
 const DEFAULT_PIPELINE_PATTERN = "*.pipeline.yaml";
 const DEFAULT_TASK_PATTERN = "*.task.yaml";
@@ -171,168 +173,222 @@ function parsePatterns(
   };
 }
 
+function toLoadOutcome<A>(effect: Effect.Effect<A, readonly LoadIssue[]>): LoadOutcome<A> {
+  const result = Effect.runSync(Effect.result(effect));
+  if (Result.isFailure(result)) {
+    return loadFailure([...result.failure]);
+  }
+  return loadSuccess(result.success);
+}
+
+function parseStageflowManifestOutcomeEffect(
+  yamlText: string,
+  manifestPath: string,
+  projectRoot: string,
+): Effect.Effect<LoadedManifest, readonly LoadIssue[]> {
+  return Effect.gen(function* () {
+    const raw = yield* Effect.try({
+      try: () => parseYaml(yamlText),
+      catch: (err): readonly LoadIssue[] => [
+        { ...catalogIssue("catalog.manifest_load_error", err instanceof Error ? err.message : String(err)), ...yamlParsePosition(err) },
+      ],
+    });
+
+    const issues: LoadIssue[] = [];
+    const record = raw as Record<string, unknown> | null | undefined;
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+      return yield* Effect.fail([
+        catalogIssue("catalog.manifest_invalid", "stageflow.yaml must be a mapping"),
+      ]);
+    }
+
+    if (record.version !== 1) {
+      issues.push(
+        catalogIssue("catalog.manifest_invalid", `Unsupported manifest version: ${record.version}`),
+      );
+    }
+
+    const catalogRaw = record.catalog;
+    if (
+      catalogRaw === undefined ||
+      typeof catalogRaw !== "object" ||
+      catalogRaw === null ||
+      Array.isArray(catalogRaw)
+    ) {
+      issues.push(catalogIssue("catalog.manifest_invalid", "catalog object is required"));
+      if (issues.length > 0) {
+        return yield* Effect.fail(issues);
+      }
+    }
+
+    const catalogRecord = catalogRaw as Record<string, unknown>;
+    const pipelines = parseStringArray(catalogRecord.pipelines, "pipelines", issues);
+    const tasks = parseStringArray(catalogRecord.tasks, "tasks", issues);
+    const excludeRaw = catalogRecord.exclude;
+    let exclude: string[] | undefined;
+    if (excludeRaw !== undefined) {
+      const parsed = parseStringArray(excludeRaw, "exclude", issues);
+      if (parsed !== null) {
+        exclude = parsed;
+      }
+    }
+
+    const triggersRaw = catalogRecord.triggers;
+    let triggers: string[] | undefined;
+    if (triggersRaw !== undefined) {
+      const parsed = parseStringArray(triggersRaw, "triggers", issues);
+      if (parsed !== null) {
+        triggers = parsed;
+      }
+    }
+
+    const evalsRaw = catalogRecord.evals;
+    let evals: string[] | undefined;
+    if (evalsRaw !== undefined) {
+      const parsed = parseStringArray(evalsRaw, "evals", issues);
+      if (parsed !== null) {
+        evals = parsed;
+      }
+    }
+
+    const datasetsRaw = catalogRecord.datasets;
+    let datasets: string[] | undefined;
+    if (datasetsRaw !== undefined) {
+      const parsed = parseStringArray(datasetsRaw, "datasets", issues);
+      if (parsed !== null) {
+        datasets = parsed;
+      }
+    }
+
+    const patterns = parsePatterns(catalogRecord.patterns, issues);
+
+    let agent: string | undefined;
+    const agentField = parseAgentField(record.agent);
+    if (!agentField.ok) {
+      issues.push(catalogIssue("catalog.manifest_invalid", agentField.message));
+    } else {
+      agent = agentField.value;
+    }
+
+    let model: string | undefined;
+    const modelField = parseModelField(record.model);
+    if (!modelField.ok) {
+      issues.push(catalogIssue("catalog.manifest_invalid", modelField.message));
+    } else {
+      model = modelField.value;
+    }
+
+    let independence: StageflowManifest["independence"];
+    const independenceField = parseIndependenceField(record.independence);
+    if (!independenceField.ok) {
+      issues.push(catalogIssue("catalog.manifest_invalid", independenceField.message));
+    } else {
+      independence = independenceField.value;
+    }
+
+    if (issues.length > 0) {
+      return yield* Effect.fail(issues);
+    }
+
+    if (pipelines === null || tasks === null) {
+      return yield* Effect.fail(issues);
+    }
+
+    const catalog: StageflowManifestCatalog = { pipelines, tasks };
+    if (exclude !== undefined) {
+      catalog.exclude = exclude;
+    }
+    if (triggers !== undefined) {
+      catalog.triggers = triggers;
+    }
+    if (evals !== undefined) {
+      catalog.evals = evals;
+    }
+    if (datasets !== undefined) {
+      catalog.datasets = datasets;
+    }
+    if (catalogRecord.patterns !== undefined) {
+      catalog.patterns = {};
+      if (typeof (catalogRecord.patterns as Record<string, unknown>).pipeline === "string") {
+        catalog.patterns.pipeline = patterns.pipeline;
+      }
+      if (typeof (catalogRecord.patterns as Record<string, unknown>).task === "string") {
+        catalog.patterns.task = patterns.task;
+      }
+      if (typeof (catalogRecord.patterns as Record<string, unknown>).trigger === "string") {
+        catalog.patterns.trigger = patterns.trigger;
+      }
+      if (typeof (catalogRecord.patterns as Record<string, unknown>).eval === "string") {
+        catalog.patterns.eval = patterns.eval;
+      }
+      const datasetRaw = (catalogRecord.patterns as Record<string, unknown>).dataset;
+      if (typeof datasetRaw === "string") {
+        catalog.patterns.dataset = patterns.dataset[0];
+      } else if (Array.isArray(datasetRaw)) {
+        catalog.patterns.dataset = patterns.dataset;
+      }
+    }
+
+    const manifest: StageflowManifest = {
+      version: 1,
+      catalog,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(independence !== undefined ? { independence } : {}),
+    };
+    return {
+      path: manifestPath,
+      projectRoot,
+      manifest,
+      patterns,
+    };
+  });
+}
+
 export function parseStageflowManifestOutcome(
   yamlText: string,
   manifestPath: string,
   projectRoot: string,
 ): LoadOutcome<LoadedManifest> {
-  let raw: unknown;
-  try {
-    raw = parseYaml(yamlText);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return loadFailure([
-      { ...catalogIssue("catalog.manifest_load_error", message), ...yamlParsePosition(err) },
-    ]);
-  }
+  return toLoadOutcome(parseStageflowManifestOutcomeEffect(yamlText, manifestPath, projectRoot));
+}
 
-  const issues: LoadIssue[] = [];
-  const record = raw as Record<string, unknown> | null | undefined;
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return loadFailure([
-      catalogIssue("catalog.manifest_invalid", "stageflow.yaml must be a mapping"),
-    ]);
-  }
+function loadStageflowManifestInScopeEffect(
+  scope: CatalogLoadScope,
+): Effect.Effect<LoadOutcome<LoadedManifest>, never, never> {
+  return Effect.gen(function* () {
+    const manifestCatalog = joinCatalogPath(scope.projectDir, "stageflow.yaml");
+    const manifestPath = scope.display.toDisplay(manifestCatalog);
+    const projectRoot = scope.display.toDisplay(scope.projectDir);
 
-  if (record.version !== 1) {
-    issues.push(
-      catalogIssue("catalog.manifest_invalid", `Unsupported manifest version: ${record.version}`),
+    const existsResult = yield* Effect.result(
+      Effect.tryPromise({
+        try: async () => {
+          if (!(await scope.source.exists(manifestCatalog))) throw new Error("missing");
+          return true;
+        },
+        catch: (err) => (err instanceof Error ? err : new Error(String(err))),
+      }),
     );
-  }
-
-  const catalogRaw = record.catalog;
-  if (
-    catalogRaw === undefined ||
-    typeof catalogRaw !== "object" ||
-    catalogRaw === null ||
-    Array.isArray(catalogRaw)
-  ) {
-    issues.push(catalogIssue("catalog.manifest_invalid", "catalog object is required"));
-    if (issues.length > 0) {
-      return loadFailure(issues);
+    if (Result.isFailure(existsResult)) {
+      return loadFailure([
+        catalogIssue("catalog.manifest_load_error", `Manifest not found: ${manifestPath}`),
+      ]);
     }
-  }
 
-  const catalogRecord = catalogRaw as Record<string, unknown>;
-  const pipelines = parseStringArray(catalogRecord.pipelines, "pipelines", issues);
-  const tasks = parseStringArray(catalogRecord.tasks, "tasks", issues);
-  const excludeRaw = catalogRecord.exclude;
-  let exclude: string[] | undefined;
-  if (excludeRaw !== undefined) {
-    const parsed = parseStringArray(excludeRaw, "exclude", issues);
-    if (parsed !== null) {
-      exclude = parsed;
+    const readResult = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => scope.source.readText(manifestCatalog),
+        catch: (err) => (err instanceof Error ? err : new Error(String(err))),
+      }),
+    );
+    if (Result.isFailure(readResult)) {
+      return loadFailure([
+        catalogIssue("catalog.manifest_load_error", catalogReadErrorMessage(readResult.failure, manifestPath)),
+      ]);
     }
-  }
 
-  const triggersRaw = catalogRecord.triggers;
-  let triggers: string[] | undefined;
-  if (triggersRaw !== undefined) {
-    const parsed = parseStringArray(triggersRaw, "triggers", issues);
-    if (parsed !== null) {
-      triggers = parsed;
-    }
-  }
-
-  const evalsRaw = catalogRecord.evals;
-  let evals: string[] | undefined;
-  if (evalsRaw !== undefined) {
-    const parsed = parseStringArray(evalsRaw, "evals", issues);
-    if (parsed !== null) {
-      evals = parsed;
-    }
-  }
-
-  const datasetsRaw = catalogRecord.datasets;
-  let datasets: string[] | undefined;
-  if (datasetsRaw !== undefined) {
-    const parsed = parseStringArray(datasetsRaw, "datasets", issues);
-    if (parsed !== null) {
-      datasets = parsed;
-    }
-  }
-
-  const patterns = parsePatterns(catalogRecord.patterns, issues);
-
-  let agent: string | undefined;
-  const agentField = parseAgentField(record.agent);
-  if (!agentField.ok) {
-    issues.push(catalogIssue("catalog.manifest_invalid", agentField.message));
-  } else {
-    agent = agentField.value;
-  }
-
-  let model: string | undefined;
-  const modelField = parseModelField(record.model);
-  if (!modelField.ok) {
-    issues.push(catalogIssue("catalog.manifest_invalid", modelField.message));
-  } else {
-    model = modelField.value;
-  }
-
-  let independence: StageflowManifest["independence"];
-  const independenceField = parseIndependenceField(record.independence);
-  if (!independenceField.ok) {
-    issues.push(catalogIssue("catalog.manifest_invalid", independenceField.message));
-  } else {
-    independence = independenceField.value;
-  }
-
-  if (issues.length > 0) {
-    return loadFailure(issues);
-  }
-
-  if (pipelines === null || tasks === null) {
-    return loadFailure(issues);
-  }
-
-  const catalog: StageflowManifestCatalog = { pipelines, tasks };
-  if (exclude !== undefined) {
-    catalog.exclude = exclude;
-  }
-  if (triggers !== undefined) {
-    catalog.triggers = triggers;
-  }
-  if (evals !== undefined) {
-    catalog.evals = evals;
-  }
-  if (datasets !== undefined) {
-    catalog.datasets = datasets;
-  }
-  if (catalogRecord.patterns !== undefined) {
-    catalog.patterns = {};
-    if (typeof (catalogRecord.patterns as Record<string, unknown>).pipeline === "string") {
-      catalog.patterns.pipeline = patterns.pipeline;
-    }
-    if (typeof (catalogRecord.patterns as Record<string, unknown>).task === "string") {
-      catalog.patterns.task = patterns.task;
-    }
-    if (typeof (catalogRecord.patterns as Record<string, unknown>).trigger === "string") {
-      catalog.patterns.trigger = patterns.trigger;
-    }
-    if (typeof (catalogRecord.patterns as Record<string, unknown>).eval === "string") {
-      catalog.patterns.eval = patterns.eval;
-    }
-    const datasetRaw = (catalogRecord.patterns as Record<string, unknown>).dataset;
-    if (typeof datasetRaw === "string") {
-      catalog.patterns.dataset = patterns.dataset[0];
-    } else if (Array.isArray(datasetRaw)) {
-      catalog.patterns.dataset = patterns.dataset;
-    }
-  }
-
-  const manifest: StageflowManifest = {
-    version: 1,
-    catalog,
-    ...(agent !== undefined ? { agent } : {}),
-    ...(model !== undefined ? { model } : {}),
-    ...(independence !== undefined ? { independence } : {}),
-  };
-  return loadSuccess({
-    path: manifestPath,
-    projectRoot,
-    manifest,
-    patterns,
+    return parseStageflowManifestOutcome(readResult.success, manifestPath, projectRoot);
   });
 }
 
@@ -340,7 +396,7 @@ export async function loadStageflowManifestOutcome(
   projectRoot: string,
 ): Promise<LoadOutcome<LoadedManifest>> {
   const { scope } = fileLoadScope(projectRoot, projectRoot);
-  return loadStageflowManifestInScope(scope);
+  return runEffect(loadStageflowManifestInScopeEffect(scope));
 }
 
 export async function loadStageflowManifestFromSourceOutcome(
@@ -353,25 +409,5 @@ export async function loadStageflowManifestFromSourceOutcome(
 export async function loadStageflowManifestInScope(
   scope: CatalogLoadScope,
 ): Promise<LoadOutcome<LoadedManifest>> {
-  const manifestCatalog = joinCatalogPath(scope.projectDir, "stageflow.yaml");
-  const manifestPath = scope.display.toDisplay(manifestCatalog);
-  const projectRoot = scope.display.toDisplay(scope.projectDir);
-  try {
-    if (!(await scope.source.exists(manifestCatalog))) throw new Error("missing");
-  } catch {
-    return loadFailure([
-      catalogIssue("catalog.manifest_load_error", `Manifest not found: ${manifestPath}`),
-    ]);
-  }
-
-  let yamlText: string;
-  try {
-    yamlText = await scope.source.readText(manifestCatalog);
-  } catch (err) {
-    return loadFailure([
-      catalogIssue("catalog.manifest_load_error", catalogReadErrorMessage(err, manifestPath)),
-    ]);
-  }
-
-  return parseStageflowManifestOutcome(yamlText, manifestPath, projectRoot);
+  return runEffect(loadStageflowManifestInScopeEffect(scope));
 }

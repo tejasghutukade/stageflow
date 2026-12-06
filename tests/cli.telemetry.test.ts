@@ -176,6 +176,22 @@ describe("sf telemetry", () => {
     ).toBe(true);
   });
 
+  it("names the forced-on source in status and refuses on/off under STAGEFLOW_TELEMETRY=1", async () => {
+    const home = await freshHome();
+    setTelemetryEnvSnapshotForTests({ stageflowTelemetry: "1" });
+    const logs: string[] = [];
+    runTelemetryCommand(["status"], { io: { log: (l) => logs.push(l), error: () => undefined } });
+    expect(logs).toContain("enabled: yes");
+    expect(logs).toContain("forced_on: yes (STAGEFLOW_TELEMETRY=1)");
+    for (const sub of ["on", "off"]) {
+      const err: string[] = [];
+      expect(runTelemetryCommand([sub], { io: { log: () => undefined, error: (l) => err.push(l) } })).toBe(1);
+      expect(err.join("\n")).toMatch(/locked \(STAGEFLOW_TELEMETRY=1, forced on\)/);
+    }
+    const stored = JSON.parse(await readFile(path.join(home, "telemetry.json"), "utf8")) as { enabled: boolean };
+    expect(stored.enabled).toBe(false);
+  });
+
   it("picks up a telemetry.json write from the CLI on the next read", async () => {
     const home = await freshHome();
     const consent = createTelemetryConsent({

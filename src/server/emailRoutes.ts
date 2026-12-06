@@ -1,11 +1,24 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { EmailAccounts } from "../email/accounts.js";
 import { EmailError, type EmailMailbox } from "../email/port.js";
 import type { EmailTriggers } from "../email/triggers.js";
+import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
+}
+
+function emailCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof EmailError ? cause : cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
 }
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -32,26 +45,26 @@ export async function handleEmailRoutes(
     const method = req.method ?? "GET";
     if (triggers) {
       if (["/api/email/replay/preview", "/api/email/replay/execute"].includes(pathname) && method === "POST") {
-        json(res, 200, await triggers.replay(await body(req), pathname.endsWith("execute"))); return;
+        json(res, 200, await emailCall(async () => triggers.replay(await body(req), pathname.endsWith("execute")))); return;
       }
       const triggerMatch = pathname.match(/^\/api\/email\/triggers\/([^/]+)$/);
       if (pathname === "/api/email/triggers" && method === "GET") { json(res, 200, { triggers: triggers.list() }); return; }
-      if (pathname === "/api/email/triggers" && method === "POST") { json(res, 201, await triggers.create(await body(req))); return; }
+      if (pathname === "/api/email/triggers" && method === "POST") { json(res, 201, await emailCall(async () => triggers.create(await body(req)))); return; }
       if (pathname === "/api/email/dispatches" && method === "GET") { json(res, 200, { dispatches: triggers.history() }); return; }
       if (pathname === "/api/email/dispatches/health" && method === "GET") { json(res, 200, triggers.health()); return; }
       const dispatchMatch = pathname.match(/^\/api\/email\/dispatches\/([^/]+)\/(resume|cancel)$/);
       if (dispatchMatch && method === "POST") {
         const input = await body(req);
         if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length) throw new EmailError("EMAIL_INVALID_INPUT");
-        const key = decodeURIComponent(dispatchMatch[1]);
+        const key = decodePathSegment(dispatchMatch[1]);
         if (dispatchMatch[2] === "resume") json(res, 200, triggers.resume(key));
         else { triggers.cancel(key); json(res, 200, { cancelled: true }); }
         return;
       }
       if (triggerMatch) {
-        const id = decodeURIComponent(triggerMatch[1]);
+        const id = decodePathSegment(triggerMatch[1]);
         if (method === "GET") { json(res, 200, triggers.get(id)); return; }
-        if (method === "PATCH") { json(res, 200, await triggers.update(id, await body(req))); return; }
+        if (method === "PATCH") { json(res, 200, await emailCall(async () => triggers.update(id, await body(req)))); return; }
         if (method === "DELETE") { triggers.remove(id); json(res, 200, { removed: true }); return; }
       }
     }
@@ -75,7 +88,7 @@ export async function handleEmailRoutes(
       return;
     }
     if (match) {
-      const accountId = decodeURIComponent(match[1]);
+      const accountId = decodePathSegment(match[1]);
       if (!match[2] && method === "GET") {
         json(res, 200, accounts.get(accountId, false));
         return;
@@ -100,7 +113,7 @@ export async function handleEmailRoutes(
           (input.protocol !== undefined && !["imap", "smtp", "both"].includes(String(input.protocol)))) {
           throw new EmailError("EMAIL_INVALID_INPUT");
         }
-        json(res, 200, await mailbox.testAccount(accountId, input.protocol as "imap" | "smtp" | "both" | undefined));
+        json(res, 200, await emailCall(() => mailbox.testAccount(accountId, input.protocol as "imap" | "smtp" | "both" | undefined)));
         return;
       }
     }

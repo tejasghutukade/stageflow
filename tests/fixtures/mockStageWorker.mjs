@@ -69,6 +69,34 @@ if (process.env.MOCK_GRANDCHILD_PID_FILE) {
   writeFileSync(process.env.MOCK_GRANDCHILD_PID_FILE, String(grandchild.pid));
 }
 
+if (process.env.MOCK_SETSID_TREE_PID_FILE) {
+  const inner = [
+    "const { spawn } = require('node:child_process');",
+    "const c = spawn('sleep', ['300'], { stdio: 'ignore', detached: true });",
+    "require('node:fs').writeFileSync(process.env.MOCK_SETSID_TREE_PID_FILE, String(c.pid));",
+    "setInterval(() => {}, 1e9);",
+  ].join("");
+  spawn(process.execPath, ["-e", inner], {
+    stdio: "ignore",
+    detached: true,
+    env: process.env,
+  });
+}
+
+if (process.env.MOCK_STDIN_DUMP) {
+  const chunks = [];
+  process.stdin.on("data", (c) => chunks.push(c));
+  process.stdin.on("end", () => {
+    writeFileSync(
+      process.env.MOCK_STDIN_DUMP,
+      JSON.stringify({
+        argv: process.argv.slice(2),
+        stdinBytes: Buffer.concat(chunks).length,
+      }),
+    );
+  });
+}
+
 const timer = setTimeout(() => process.exit(exitCode), delay);
 
 if (process.env.MOCK_IGNORE_SIGTERM) {

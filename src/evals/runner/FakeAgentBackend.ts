@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { CompleteInput, CompleteResult, ConversationBackend, RuntimeUsage } from "../../agents/runtime/types.js";
 
 export type FakeToolStep = {
@@ -25,17 +26,9 @@ export type FakeTurnReply = FakeTurnScript | ((input: CompleteInput, index: numb
 
 export const FAKE_USAGE: RuntimeUsage = { inputTokens: 100, outputTokens: 20, costUsd: 0.01 };
 
-function waitOrAbort(ms: number | undefined, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = ms === undefined ? undefined : setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
+async function waitOrAbort(ms: number | undefined, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  await Effect.runPromiseExit(ms === undefined ? Effect.never : Effect.sleep(ms), { signal });
 }
 
 /**

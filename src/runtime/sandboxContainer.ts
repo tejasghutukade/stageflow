@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { execFile } from "node:child_process";
+import { runEffect } from "../effect/runEffect.js";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -258,12 +260,18 @@ const BROWSER_PREAMBLE = [
   ``,
 ].join("\n");
 
-export async function execInSandboxContainer(params: {
+function sandboxContainerIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+async function execInSandboxContainerWork(params: {
   containerName: string;
   command: string;
   dockerBin?: string;
   timeoutMs?: number;
-  /** Passed by name (`-e NAME`), so values never appear in the docker command line. */
   env?: Record<string, string>;
 }): Promise<SandboxExecResult> {
   const names = Object.keys(params.env ?? {}).filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
@@ -278,16 +286,22 @@ export async function execInSandboxContainer(params: {
     return { stdout, stderr, exitCode: 0 };
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; code?: number | string };
-    // `code` is a number only for a completed exec that exited non-zero.
-    // Anything else (ENOENT for a missing docker binary, the container
-    // having been removed mid-exec, etc.) is an infra failure, not a
-    // command result — rethrow so callers don't mistake it for "the
-    // command ran and exited 1".
     if (typeof e.code !== "number") {
       throw new Error(`failed to exec in sandbox container: ${errorMessage(err)}`);
     }
     return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", exitCode: e.code };
   }
+}
+
+export async function execInSandboxContainer(params: {
+  containerName: string;
+  command: string;
+  dockerBin?: string;
+  timeoutMs?: number;
+  /** Passed by name (`-e NAME`), so values never appear in the docker command line. */
+  env?: Record<string, string>;
+}): Promise<SandboxExecResult> {
+  return runEffect(sandboxContainerIo(() => execInSandboxContainerWork(params)));
 }
 
 export async function copyToSandboxContainer(params: {

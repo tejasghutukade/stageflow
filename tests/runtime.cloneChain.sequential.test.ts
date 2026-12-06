@@ -15,7 +15,7 @@ import {
   RunRetryCoordinator,
   type RetryTrackingPort,
 } from "../src/runtime/runRetryCoordinator.js";
-import { StageHitlController } from "../src/runtime/stageHitl.js";
+import { StageHitlController } from "../src/hitl/controller.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../src/runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope } from "../src/types/envelope.js";

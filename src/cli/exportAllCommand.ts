@@ -9,6 +9,19 @@ import {
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function exportAllCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const EXPORT_ALL_USAGE = `Usage:
   sf export --all [--status <status>] [--since <iso>] [--pipeline <id-or-path>] [--out <file>]
@@ -194,10 +207,10 @@ export async function* iterateExportNdjson(options: {
   now?: Date;
 }): AsyncGenerator<string> {
   yield `${JSON.stringify(buildExportHeader(options.filter, options.now ?? new Date()))}\n`;
-  const runs = await options.store.listRuns({ ...options.filter, origin: "any" });
+  const runs = await exportAllCall(() => options.store.listRuns({ ...options.filter, origin: "any" }));
   for (const summary of runs) {
-    const detail = await options.store.readRun(summary.run_id);
-    const pipelineBody = await options.store.readPipelineBody(summary.run_id);
+    const detail = await exportAllCall(() => options.store.readRun(summary.run_id));
+    const pipelineBody = await exportAllCall(() => options.store.readPipelineBody(summary.run_id));
     const line: ExportRunLine = {
       type: "projectRun",
       run: projectRunForExport(detail, pipelineBody),
@@ -242,10 +255,10 @@ export async function runExportAllCommand(
   if (parsed.since !== undefined) filter.since = parsed.since;
   if (parsed.pipeline !== undefined) filter.pipeline = parsed.pipeline;
 
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await exportAllCall(() => createRunStoreAfterHostEnsure(
     { rootDir: globalStageflowHome() },
     () => ensureGlobalService(),
-  );
+  ));
   if (!opened.ok) {
     out.error(opened.message);
     return 1;
@@ -278,7 +291,9 @@ export async function runExportAllCommand(
     })) {
       sink(line);
     }
-    await close?.();
+    if (close !== undefined) {
+      await exportAllCall(() => close());
+    }
     if (parsed.outPath !== undefined) {
       out.error(`Wrote ${assertExportOutPathAllowed(parsed.outPath, globalStageflowHome(), cwd)}`);
     }
@@ -288,6 +303,6 @@ export async function runExportAllCommand(
     out.error(message);
     return 1;
   } finally {
-    await store.close();
+    await exportAllCall(() => store.close());
   }
 }

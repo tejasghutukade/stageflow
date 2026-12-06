@@ -429,6 +429,22 @@ describe("runRunsCommand inspect/wait", () => {
     expect(err).not.toMatch(/stack|at Object|    at /);
   });
 
+  it("show --json on an unknown run prints the JSON error shape", async () => {
+    const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-runs-unk-json-"));
+    const store = createRunStore({ rootDir: projectRoot });
+    const cap = captureIo();
+    const code = await runRunsCommand(["show", "--run", "no-such-run", "--json"], {
+      projectRoot,
+      store,
+      io: cap.io,
+    });
+    expect(code).toBe(1);
+    const parsed = JSON.parse(cap.stdout.join("\n")) as { error: string; status?: number };
+    expect(parsed.error).toMatch(/not found/i);
+    expect(parsed.status).toBe(404);
+    expect(cap.stderr.join("\n")).toBe("");
+  });
+
   it("wait --timeout-ms 0 returns clamp error from waitRun", async () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-runs-clamp-"));
     const { runId, store } = await seedRun(projectRoot);

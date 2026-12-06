@@ -1,11 +1,19 @@
+import { Effect } from "effect";
 import { readPinnedRevision } from "./runRevision.js";
 import type {
   StagePort,
   FeedbackLoopContext,
   StageHandle,
+  StageHandleCloseOptions,
   StageRunResult,
   StageSessionMode,
 } from "../agent/port.js";
+import {
+  StagePortService,
+  stageHandleLayer,
+  stagePortFromInstance,
+} from "../agent/stagePortEffect.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { StageLogLine } from "../agent/activity.js";
 import { stampGateRequest, type HostGateContext } from "../browser/gateHandoff.js";
 import { stageGateContext } from "../browser/stageHandoff.js";
@@ -14,6 +22,7 @@ import type { StageEnvelope } from "../types/envelope.js";
 import type { LoadedStageConfig } from "../types/stage.js";
 import type { TaskFile } from "../types/task.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StageLogEvent } from "../runstore/port.js";
 import { deriveExecutionPatchFromEvent } from "../runstore/stageExecution.js";
 import type { ResolvedPipelineDag } from "../types/pipeline.js";
@@ -27,7 +36,11 @@ import {
   createDefaultHitlQaHooks,
   recordWaitEnter,
   type StageHitlController,
-} from "./stageHitl.js";
+} from "../hitl/controller.js";
+import {
+  NO_HITL_CONTROLLER_REASON,
+  SKIP_GATES_WAIT_REASON,
+} from "../hitl/waitSupport.js";
 import {
   openStageAttempt,
   type OperatorCatalog,
@@ -117,14 +130,24 @@ async function ensureStageExecutionForAttempt(
   attempt: number,
 ): Promise<void> {
   try {
-    await store.getStageExecution(runId, stageId, attempt);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.getStageExecution(runId, stageId, attempt);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
   } catch {
     if (attempt !== 1) {
       throw new Error(
         `Stage execution not found: ${runId}/${stageId} attempt ${attempt}`,
       );
     }
-    await store.createStageExecution(runId, stageId);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.createStageExecution(runId, stageId);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
   }
 }
 
@@ -138,13 +161,28 @@ async function appendLifecycleEventAndPatchExecution(options: {
   const { store, runId, stageId, event, attemptCtx } = options;
   const attemptNum = attemptCtx?.attempt ?? 1;
   const attemptOpt = attemptCtx?.eventOptions();
-  await store.appendStageEvent(runId, stageId, event, attemptOpt);
+  await runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      yield* runStore.appendStageEvent(runId, stageId, event, attemptOpt);
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
   if (!LIFECYCLE_EVENTS.has(event.event)) return;
   try {
-    const execution = await store.getStageExecution(runId, stageId, attemptNum);
+    const execution = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.getStageExecution(runId, stageId, attemptNum);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
     const patch = deriveExecutionPatchFromEvent(event, execution);
     if (Object.keys(patch).length === 0) return;
-    await store.updateStageExecution(runId, stageId, attemptNum, patch);
+    await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        yield* runStore.updateStageExecution(runId, stageId, attemptNum, patch);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
   } catch {
     // no execution row yet
   }
@@ -228,15 +266,21 @@ export async function runStageYieldLoop(options: {
   gateContext?: HostGateContext;
 }): Promise<RunStageYieldLoopResult> {
   const { handle, runId, stageId, hitl, workerMode, store, attemptCtx, skipGates, gateContext } = options;
+  const stagePortLayer = stageHandleLayer(handle);
 
   while (true) {
-    const event = await handle.next();
+    const event = await runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        return yield* stagePort.next(handle);
+      }).pipe(Effect.provide(stagePortLayer)),
+    );
     if (event.status === "waiting_for_input") {
       const request = stampGateRequest(event.request, gateContext);
       if (skipGates) {
         return {
           ok: false,
-          reason: "skip-gates: stage requested wait",
+          reason: SKIP_GATES_WAIT_REASON,
         };
       }
       if (workerMode) {
@@ -259,7 +303,7 @@ export async function runStageYieldLoop(options: {
       if (!hitl) {
         return {
           ok: false,
-          reason: "stage requested wait but no HITL controller is configured",
+          reason: NO_HITL_CONTROLLER_REASON,
         };
       }
       await hitl.enterWait(runId, stageId, handle, request, attemptCtx);
@@ -340,9 +384,15 @@ export async function runStage(
       return { ok: false, reason };
     }
     try {
-      const pinnedRevision = await readPinnedRevision(
-        store,
-        await store.readRunMeta(runId),
+      const pinnedRevision = await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          const meta = yield* runStore.readRunMeta(runId);
+          return yield* Effect.tryPromise({
+            try: () => readPinnedRevision(store, meta),
+            catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+          });
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       await pinMissingRunFunctions(
         db,
@@ -454,6 +504,15 @@ export async function runStage(
     handle = opened.handle;
   }
 
+  const stagePortLayer = stagePortFromInstance(agent);
+  const closeHandle = (options?: StageHandleCloseOptions) =>
+    runEffect(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        yield* stagePort.close(handle, options);
+      }).pipe(Effect.provide(stagePortLayer)),
+    ).catch(() => undefined);
+
   let outcome: RunStageYieldLoopResult;
   try {
     const yieldLoop = async () =>
@@ -490,9 +549,7 @@ export async function runStage(
       attemptCtx,
     });
     console.error(`Stage ${stageId} failed: ${fullReason}`);
-    await handle
-      .close(isStageTimeoutReason(reason) ? { park: true } : undefined)
-      .catch(() => undefined);
+    await closeHandle(isStageTimeoutReason(reason) ? { park: true } : undefined);
     return { ok: false, reason: fullReason };
   }
 
@@ -510,17 +567,17 @@ export async function runStage(
         attemptCtx,
       });
       console.error(`Stage ${stageId} failed: ${reason}`);
-      await handle.close().catch(() => undefined);
+      await closeHandle();
       return { ok: false, reason };
     }
     outcome = outcome.ok
-      ? { ok: false, reason }
-      : { ok: false, reason: `${outcome.reason}; ${reason}` };
+      ? { ok: false, reason, ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}) }
+      : { ...outcome, reason: `${outcome.reason}; ${reason}` };
   }
 
   if (isRunStageWaiting(outcome)) {
     await activityChain;
-    await handle.close({ park: true }).catch(() => undefined);
+    await closeHandle({ park: true });
     return { waiting: true };
   }
 
@@ -533,6 +590,7 @@ export async function runStage(
         result = {
           ok: false,
           reason: `Completion verification errored: ${error instanceof Error ? error.message : String(error)}`,
+          ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}),
         };
       }
     }
@@ -576,6 +634,6 @@ export async function runStage(
     const timedOut = isStageTimeoutReason(
       outcome.ok ? undefined : outcome.reason,
     );
-    await handle.close(timedOut ? { park: true } : undefined).catch(() => undefined);
+    await closeHandle(timedOut ? { park: true } : undefined);
   }
 }

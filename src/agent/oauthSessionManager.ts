@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { CredentialSynchronizationError } from "@earendil-works/pi-coding-agent";
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import {
@@ -283,10 +285,18 @@ export function createOAuthLoginSessionManager(): OAuthLoginSessionManager {
       },
     };
 
+    const oauthAttempt = <A>(run: () => Promise<A>) =>
+      runEffect(
+        Effect.tryPromise({
+          try: run,
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
+
     void (async () => {
       try {
         try {
-          await runtime.login(providerId, "oauth", interaction);
+          await oauthAttempt(() => runtime.login(providerId, "oauth", interaction));
         } catch (err) {
           if (
             loginMode === "auto-device" &&
@@ -299,7 +309,7 @@ export function createOAuthLoginSessionManager(): OAuthLoginSessionManager {
               type: "info",
               message: DEVICE_CODE_UNAVAILABLE_MESSAGE,
             });
-            await runtime.login(providerId, "oauth", interaction);
+            await oauthAttempt(() => runtime.login(providerId, "oauth", interaction));
           } else {
             throw err;
           }

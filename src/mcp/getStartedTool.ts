@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { listPipelinesMultiProject, listTasksMultiProject } from "../config/multiProjectCatalog.js";
 import { resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
@@ -35,18 +37,25 @@ export function registerGetStartedTool(server: McpServer, deps: McpToolDeps): vo
       inputSchema: z.object({}),
     },
     async () => {
-      const roots = await resolveCatalogRoots({
-        store: deps.store,
-        bootCwd: deps.cwd,
-      });
-      const pipelines = await listPipelinesMultiProject({
-        store: deps.store,
-        bootCwd: deps.cwd,
-      });
-      const tasks = await listTasksMultiProject({
-        store: deps.store,
-        bootCwd: deps.cwd,
-      });
+      const catalogOptions = { store: deps.store, bootCwd: deps.cwd };
+      const roots = await runEffect(
+        Effect.tryPromise({
+          try: () => resolveCatalogRoots(catalogOptions),
+          catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
+      const pipelines = await runEffect(
+        Effect.tryPromise({
+          try: () => listPipelinesMultiProject(catalogOptions),
+          catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
+      const tasks = await runEffect(
+        Effect.tryPromise({
+          try: () => listTasksMultiProject(catalogOptions),
+          catch: (cause): Error => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
       const catalog_roots = roots.map((root) => ({
         project_root: root.project_root,
         kind: root.kind,

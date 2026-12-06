@@ -1,6 +1,9 @@
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { mkdir, realpath } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StageLogLine } from "../agent/activity.js";
 import type { StagePort, StageHandle, StageHandleEvent } from "../agent/port.js";
 import { loadPipelineValidated } from "../config/validateCatalog.js";
@@ -25,6 +28,7 @@ import {
   resolveDirectory,
 } from "./containment.js";
 import { HostedRuntimeError, type HostedErrorCode } from "./errors.js";
+import { isWaitUnsupportedReason } from "../hitl/waitSupport.js";
 import { HostedEventSequencer } from "./sequencer.js";
 import { translateStageEvent } from "./translate.js";
 import {
@@ -40,6 +44,13 @@ import {
 } from "./types.js";
 
 const HOSTED_EXECUTION_MODE = "inprocess" as const;
+
+function hostedIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
 
 type Decision =
   | { status: "succeeded" }
@@ -87,7 +98,7 @@ export function createHostedRuntime(dependencies: {
         await validatePackage(packageRoot, input.pipeline, context);
         await assertStoreOutsidePackage(dependencies.localStore, packageRoot, context);
         try {
-          skills = await loadPackageSkills(packageRoot);
+          skills = await runEffect(hostedIo(() => loadPackageSkills(packageRoot)));
         } catch (error) {
           throw hostedError(
             errorMessage(error),
@@ -145,9 +156,12 @@ export function createHostedRuntime(dependencies: {
       const stop = () => {
         halt.halted = true;
         if (runId !== "") {
-          void dependencies.localStore
-            .updateRunStatus(runId, "cancelled")
-            .catch(() => undefined);
+          void runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "cancelled");
+            }).pipe(Effect.provide(runStoreFromInstance(dependencies.localStore))),
+          ).catch(() => undefined);
         }
         void handles.stop();
       };
@@ -180,20 +194,24 @@ export function createHostedRuntime(dependencies: {
         if (input.signal?.aborted) {
           return cancelledBeforeStart(dependencies.eventSink, context, timeoutMs);
         }
-        const started = await startPipeline({
-          agent,
-          store,
-          taskYaml: input.taskYaml,
-          pipeline: input.pipeline,
-          cwd: packageRoot,
-          projectRoot: packageRoot,
-          executionMode: HOSTED_EXECUTION_MODE,
-          maxActiveStagesPerRun: input.maxActiveStagesPerRun,
-          schedulingHalt: halt,
-          operatorCatalog,
-          ...(skills !== undefined ? { skills } : {}),
-          owner: LOCAL_OWNER,
-        });
+        const started = await runEffect(
+          hostedIo(() =>
+            startPipeline({
+              agent,
+              store,
+              taskYaml: input.taskYaml,
+              pipeline: input.pipeline,
+              cwd: packageRoot,
+              projectRoot: packageRoot,
+              executionMode: HOSTED_EXECUTION_MODE,
+              maxActiveStagesPerRun: input.maxActiveStagesPerRun,
+              schedulingHalt: halt,
+              operatorCatalog,
+              ...(skills !== undefined ? { skills } : {}),
+              owner: LOCAL_OWNER,
+            }),
+          ),
+        );
         runId = started.runId;
         workspaceDir = started.runDir;
         sequencer.setRunId(runId);
@@ -225,9 +243,12 @@ export function createHostedRuntime(dependencies: {
         claim(decisionFromPipeline(local));
         const chosen = decision as Decision;
         if (chosen.status === "cancelled" && runId !== "") {
-          await dependencies.localStore
-            .updateRunStatus(runId, "cancelled")
-            .catch(() => undefined);
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.updateRunStatus(runId, "cancelled");
+            }).pipe(Effect.provide(runStoreFromInstance(dependencies.localStore))),
+          ).catch(() => undefined);
         }
         const receipt = receiptFor(context, startedAt);
         try {
@@ -357,24 +378,28 @@ async function readPackageRoot(
   packageRoot: string,
   context: HostedRunContext,
 ): Promise<string> {
-  if (typeof packageRoot !== "string" || packageRoot.trim() === "") {
-    throw hostedError(
-      "packageRoot is required",
-      "invalid_input",
-      context.externalRunId,
-      context.externalAttemptId,
-    );
-  }
-  try {
-    return await resolveDirectory(packageRoot);
-  } catch (error) {
-    throw hostedError(
-      errorMessage(error),
-      "package_invalid",
-      context.externalRunId,
-      context.externalAttemptId,
-    );
-  }
+  return runEffect(
+    hostedIo(async () => {
+      if (typeof packageRoot !== "string" || packageRoot.trim() === "") {
+        throw hostedError(
+          "packageRoot is required",
+          "invalid_input",
+          context.externalRunId,
+          context.externalAttemptId,
+        );
+      }
+      try {
+        return await resolveDirectory(packageRoot);
+      } catch (error) {
+        throw hostedError(
+          errorMessage(error),
+          "package_invalid",
+          context.externalRunId,
+          context.externalAttemptId,
+        );
+      }
+    }),
+  );
 }
 
 function validateTask(taskYaml: string, context: HostedRunContext): void {
@@ -412,6 +437,8 @@ async function validatePackage(
   pipeline: string,
   context: HostedRunContext,
 ): Promise<void> {
+  return runEffect(
+    hostedIo(async () => {
   if (typeof pipeline !== "string" || pipeline.trim() === "") {
     throw hostedError(
       "pipeline is required",
@@ -431,11 +458,15 @@ async function validatePackage(
       context.externalAttemptId,
     );
   }
-  const loaded = await loadPipelineValidated(pipeline, {
-    cwd: packageRoot,
-    projectRoot: packageRoot,
-    validateStages: true,
-  });
+  const loaded = await runEffect(
+    hostedIo(() =>
+      loadPipelineValidated(pipeline, {
+        cwd: packageRoot,
+        projectRoot: packageRoot,
+        validateStages: true,
+      }),
+    ),
+  );
   if (!loaded.ok) {
     throw hostedError(
       redactString(loaded.findings[0]?.message ?? "pipeline failed validation"),
@@ -458,6 +489,8 @@ async function validatePackage(
       context.externalAttemptId,
     );
   }
+    }),
+  );
 }
 
 async function assertStoreOutsidePackage(
@@ -465,22 +498,26 @@ async function assertStoreOutsidePackage(
   packageRoot: string,
   context: HostedRunContext,
 ): Promise<void> {
-  const dbPath = sqlitePath(store);
-  if (dbPath === undefined) return;
-  let real = path.resolve(dbPath);
-  try {
-    real = await realpath(dbPath);
-  } catch {
-    real = path.resolve(dbPath);
-  }
-  if (isContained(packageRoot, real)) {
-    throw hostedError(
-      "local run store must stay outside the package root",
-      "invalid_input",
-      context.externalRunId,
-      context.externalAttemptId,
-    );
-  }
+  return runEffect(
+    hostedIo(async () => {
+      const dbPath = sqlitePath(store);
+      if (dbPath === undefined) return;
+      let real = path.resolve(dbPath);
+      try {
+        real = await realpath(dbPath);
+      } catch {
+        real = path.resolve(dbPath);
+      }
+      if (isContained(packageRoot, real)) {
+        throw hostedError(
+          "local run store must stay outside the package root",
+          "invalid_input",
+          context.externalRunId,
+          context.externalAttemptId,
+        );
+      }
+    }),
+  );
 }
 
 async function assertWorkspaceOutside(
@@ -489,34 +526,42 @@ async function assertWorkspaceOutside(
   context: HostedRunContext,
   runId: string,
 ): Promise<void> {
-  let real: string;
-  try {
-    real = await realpath(workspaceDir);
-  } catch {
-    return;
-  }
-  if (isContained(packageRoot, real)) {
-    throw hostedError(
-      "run workspace must stay outside the package root",
-      "invalid_input",
-      context.externalRunId,
-      context.externalAttemptId,
-      runId,
-    );
-  }
+  return runEffect(
+    hostedIo(async () => {
+      let real: string;
+      try {
+        real = await realpath(workspaceDir);
+      } catch {
+        return;
+      }
+      if (isContained(packageRoot, real)) {
+        throw hostedError(
+          "run workspace must stay outside the package root",
+          "invalid_input",
+          context.externalRunId,
+          context.externalAttemptId,
+          runId,
+        );
+      }
+    }),
+  );
 }
 
 async function hostedOperatorCatalog(
   store: RunStore,
   packageRoot: string,
 ): Promise<OperatorCatalog> {
-  const dbPath = sqlitePath(store);
-  const agentDir =
-    dbPath !== undefined
-      ? path.join(path.dirname(dbPath), "hosted-skill-catalog")
-      : path.join(tmpdir(), "stageflow-hosted-skill-catalog");
-  await mkdir(agentDir, { recursive: true });
-  return { cwd: packageRoot, agentDir };
+  return runEffect(
+    hostedIo(async () => {
+      const dbPath = sqlitePath(store);
+      const agentDir =
+        dbPath !== undefined
+          ? path.join(path.dirname(dbPath), "hosted-skill-catalog")
+          : path.join(tmpdir(), "stageflow-hosted-skill-catalog");
+      await mkdir(agentDir, { recursive: true });
+      return { cwd: packageRoot, agentDir };
+    }),
+  );
 }
 
 function hostedAuthPath(store: RunStore): string {
@@ -678,7 +723,7 @@ function decisionFromPipeline(result: PipelineRunResult): Decision {
     return { status: "succeeded" };
   }
   const reason = redactString(result.reason ?? "hosted run failed");
-  if (/requested wait|no HITL controller/i.test(reason)) {
+  if (isWaitUnsupportedReason(reason)) {
     return { status: "failed", code: "hitl_unsupported", reason };
   }
   if (/timed out|timeout/i.test(reason)) {

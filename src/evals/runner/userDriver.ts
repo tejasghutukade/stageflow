@@ -1,5 +1,6 @@
 import { SimulatorError, type DriverUsage, type SimulatorModel } from "./simulatorModel.js";
 import { renderSimulatorPrompt, SIMULATOR_LIMITS } from "./simulatorPrompt.js";
+import { defineErrorTag } from "../../effect/errorTag.js";
 
 export type { DriverUsage };
 
@@ -31,12 +32,15 @@ export interface UserDriver {
 }
 
 export class DriverScenarioError extends Error {
+  declare readonly _tag: "DriverScenarioError";
   readonly code = "EVAL_INVALID";
   constructor(message: string) {
     super(message);
     this.name = "DriverScenarioError";
   }
 }
+
+defineErrorTag(DriverScenarioError, "DriverScenarioError");
 
 export const SCRIPT_LIMITS = { minMessages: 1, maxMessages: 40 } as const;
 

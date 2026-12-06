@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { z } from "zod";
+import { identityAwait } from "./identityEffect.js";
 import { isLoopbackHostname, trustedIssuer } from "./http.js";
 import type { SessionAssurance } from "./assurance.js";
 import { ConsumerAccessError, type ChannelAssurance, type ChannelProvider, type ConsumerAuthority, type ConsumerPermission, type ConsumerPrincipal, type ConsumerScope } from "./types.js";
@@ -816,7 +817,15 @@ export class ConsumerIdentityStore {
       hasRefresh: this.refreshMaterial(sessionId) !== null, assurance };
   }
 
-  close(): void { this.db.close(); }
+  close(): void {
+    this.db.close();
+  }
+
+  closeAsync(): Promise<void> {
+    return identityAwait(async () => {
+      this.close();
+    });
+  }
 
   private connectionId(id: string): string {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new ConsumerAccessError("identity.setup_required");

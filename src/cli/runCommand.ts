@@ -44,6 +44,19 @@ import {
   formatValidationJson,
 } from "./validateOutput.js";
 import { runRunPreflight, type ReadyResult } from "./readyCommand.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function runCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const RUN_USAGE = `Usage:
   sf run --task <path> --pipeline <path> [--project-root <id-or-path>] [--checkout <path>] [--repository <owner/repo>] [--ref <ref>] [--json] [--include stages] [--skip-gates] [--git-sha <sha>] [--ci-pr-url <url>] [--ci-job-url <url>] [--operator-cwd <path>] [--operator-agent-dir <path>]`;
@@ -235,7 +248,7 @@ async function loadTaskWithBindingOverrides(
   overrides: { repository?: string; ref?: string },
 ): Promise<TaskFile> {
   const absolute = path.resolve(cwd, taskPath);
-  const yamlText = await readFile(absolute, "utf8");
+  const yamlText = await runCall(() => readFile(absolute, "utf8"));
   const raw = parseYaml(yamlText);
   const task = coerceTaskFile(raw);
   if (task === undefined) {
@@ -254,7 +267,7 @@ function defaultStartRun(
   onUpdate?: (detail: RunDetail) => void,
 ): StartRunFn {
   return async (input) => {
-    const ensured = await ensureService();
+    const ensured = await runCall(() => ensureService());
     if (!ensured.ok) {
       return {
         ok: false,
@@ -285,7 +298,8 @@ function defaultStartRun(
         const cwdAbs = path.resolve(cwd);
         const relTask = path.relative(cwdAbs, absTask);
         if (relTask.startsWith("..") || path.isAbsolute(relTask)) {
-          task = await loadTaskWithBindingOverrides(input.task, cwd, {});
+          const taskPath = input.task;
+          task = await runCall(() => loadTaskWithBindingOverrides(taskPath, cwd, {}));
         } else {
           const taskRef = relativizeLocalPathForNetwork(cwd, input.task);
           task = taskRef.path;
@@ -293,7 +307,7 @@ function defaultStartRun(
         }
       }
     }
-    const ensuredProject = await httpEnsureProject(base, projectRoot);
+    const ensuredProject = await runCall(() => httpEnsureProject(base, projectRoot));
     if (!ensuredProject.ok) return ensuredProject;
     const checkoutOverride =
       input.checkoutOverride !== undefined
@@ -317,7 +331,7 @@ function defaultStartRun(
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 function hitlPromptEnabled(
@@ -377,7 +391,7 @@ async function pollAfterAnswer(
   shouldStop: () => boolean,
 ): Promise<{ stopped: true } | { stopped: false; detail: RunDetail }> {
   for (;;) {
-    const detail = await readRun(runId);
+    const detail = await runCall(() => readRun(runId));
     const stillOpen = sameOpenGate(detail, answered);
     if (!stillOpen) {
       try {
@@ -397,7 +411,7 @@ async function pollAfterAnswer(
       return { stopped: false, detail };
     }
     if (stillOpen && shouldStop()) return { stopped: true };
-    await sleep(pollIntervalMs);
+    await runCall(() => sleep(pollIntervalMs));
   }
 }
 
@@ -419,22 +433,23 @@ export async function continueThroughGates(
 ): Promise<{ result: PipelineRunResult; failed: boolean }> {
   let current = result;
   while (current.outcome === "waiting" && current.waitingStageId) {
+    const waitingStageId = current.waitingStageId;
     let detail: RunDetail;
     try {
-      detail = await deps.readRun(current.runId);
+      detail = await runCall(() => deps.readRun(current.runId));
     } catch (err) {
       deps.io.error(err instanceof Error ? err.message : String(err));
       return { result: current, failed: true };
     }
-    const stage = detail.stages.find((item) => item.stage_id === current.waitingStageId);
+    const stage = detail.stages.find((item) => item.stage_id === waitingStageId);
     const prompt = stage?.pending_prompt;
     if (!prompt) return { result: current, failed: false };
     deps.io.log("");
-    const answer = await collectHitlAnswer(
+    const answer = await runCall(() => collectHitlAnswer(
       prompt,
       { log: deps.io.log, readLine: deps.readLine },
       { runDir: current.runDir, stageArtifacts: stage?.artifacts ?? [] },
-    );
+    ));
     if (!answer) {
       deps.io.log("Cancelled.");
       return { result: current, failed: false };
@@ -442,13 +457,13 @@ export async function continueThroughGates(
     deps.io.log(ackHitlAnswer(answer));
     deps.resetProgress?.();
     try {
-      deps.onUpdate?.(withResumeActivity(detail, current.waitingStageId, resumeActivity(answer)));
+      deps.onUpdate?.(withResumeActivity(detail, waitingStageId, resumeActivity(answer)));
     } catch {
       // A progress-line failure must not fail the run.
     }
     let answerFailure: string | undefined;
     const delivery = deps
-      .deliverAnswer(current.runId, current.waitingStageId, answer)
+      .deliverAnswer(current.runId, waitingStageId, answer)
       .then((delivered) => {
         if (!delivered.ok) answerFailure = delivered.reason;
         return delivered;
@@ -459,15 +474,15 @@ export async function continueThroughGates(
         return { ok: false as const, reason };
       });
     try {
-      const polled = await pollAfterAnswer(
+      const polled = await runCall(() => pollAfterAnswer(
         deps.readRun,
         current.runId,
-        { stageId: current.waitingStageId, promptId: prompt.id },
+        { stageId: waitingStageId, promptId: prompt.id },
         deps.onUpdate,
         deps.pollIntervalMs ?? 500,
         () => answerFailure !== undefined,
-      );
-      const delivered = await delivery;
+      ));
+      const delivered = await runCall(() => delivery);
       if (!delivered.ok) {
         deps.io.error(delivered.reason);
         if (polled.stopped) {
@@ -508,7 +523,7 @@ export async function completeCliRun(
   if (!options.json) {
     io.log(`Run ${started.runId}`);
   }
-  const result = await started.done;
+  const result = await runCall(() => started.done);
   return reportCliRun(
     { kind: "completion", result },
     {
@@ -556,10 +571,16 @@ export async function runRunCommand(
   }
 
   if (!parsed.task || !parsed.pipeline) {
+    if (parsed.json) {
+      out.log(JSON.stringify({ error: "Missing --task and/or --pipeline" }, null, 2));
+      return 1;
+    }
     out.error("Missing --task and/or --pipeline");
     out.error(RUN_USAGE);
     return 1;
   }
+  const runPipeline = parsed.pipeline;
+  const runTask = parsed.task;
 
   if (parsed.includeStages && !parsed.json) {
     out.error("error: --include stages requires --json");
@@ -606,7 +627,7 @@ export async function runRunCommand(
       cwd,
       base,
       async () => {
-        const ensured = await ensureService();
+        const ensured = await runCall(() => ensureService());
         if (ensured.ok && !ensured.alreadyRunning && !parsed.json) {
           out.log(
             `Started background Stageflow host on ${base}. Open the operator console with \`sf ui\`.`,
@@ -631,7 +652,7 @@ export async function runRunCommand(
 
   try {
     const readyCheck = options.readyCheck ?? runRunPreflight;
-    const ready = await readyCheck({ cwd, pipeline: parsed.pipeline });
+    const ready = await runCall(() => readyCheck({ cwd, pipeline: runPipeline }));
     if (!ready.ok) {
       if (parsed.json) {
         out.log(JSON.stringify(ready, null, 2));
@@ -651,19 +672,21 @@ export async function runRunCommand(
       parsed.repository !== undefined || parsed.ref !== undefined;
     const taskLoadRoot = cliProjectRoot?.rootPath ?? cwd;
     const taskInput: string | TaskFile = hasBindingOverride
-      ? await loadTaskWithBindingOverrides(parsed.task, taskLoadRoot, {
-          repository: parsed.repository,
-          ref: parsed.ref,
-        })
-      : parsed.task;
+      ? await runCall(() =>
+          loadTaskWithBindingOverrides(runTask, taskLoadRoot, {
+            repository: parsed.repository,
+            ref: parsed.ref,
+          }),
+        )
+      : runTask;
 
-    const started = await startRun({
+    const started = await runCall(() => startRun({
       task: taskInput,
-      pipeline: parsed.pipeline,
+      pipeline: runPipeline,
       checkoutOverride: parsed.checkout,
       ...(parsed.skipGates ? { skipGates: true } : {}),
       ...identity,
-    });
+    }));
     if (!started.ok) {
       return reportCliRun(
         { kind: "start-failure", started },
@@ -679,19 +702,21 @@ export async function runRunCommand(
       });
     }
     out.log(`Run ${started.runId}`);
-    const driven = await continueThroughGates(await started.done, {
-      io: out,
-      readLine: options.readLine ?? readTTYLine,
-      readRun: (runId) => httpReadRun(base, runId),
-      deliverAnswer: (runId, stageId, answer) =>
-        httpDeliverAnswer(base, runId, stageId, answer),
-      ...(progress
-        ? {
-            onUpdate: (detail: RunDetail) => progress.update(detail),
-            resetProgress: () => progress.reset(),
-          }
-        : {}),
-    });
+    const driven = await runCall(async () =>
+      continueThroughGates(await started.done, {
+        io: out,
+        readLine: options.readLine ?? readTTYLine,
+        readRun: (runId) => httpReadRun(base, runId),
+        deliverAnswer: (runId, stageId, answer) =>
+          httpDeliverAnswer(base, runId, stageId, answer),
+        ...(progress
+          ? {
+              onUpdate: (detail: RunDetail) => progress.update(detail),
+              resetProgress: () => progress.reset(),
+            }
+          : {}),
+      }),
+    );
     if (driven.failed) return 1;
     return reportCliRun(
       { kind: "completion", result: driven.result },

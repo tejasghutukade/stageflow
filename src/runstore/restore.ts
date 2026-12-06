@@ -39,6 +39,7 @@ import {
   probeGlobalServiceDetailed,
   type ServiceProbeResult,
 } from "../server/ensureGlobalService.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type RestoreErrorCode =
   | "restore_host_live"
@@ -50,9 +51,11 @@ export type RestoreErrorCode =
   | "restore_bad_member"
   | "restore_failed"
   | "restore_not_found"
+  | "restore_invalid_archive"
   | "restore_insufficient_space";
 
 export class RestoreError extends Error {
+  declare readonly _tag: "RestoreError";
   readonly code: RestoreErrorCode;
   readonly detail?: Record<string, unknown>;
 
@@ -67,6 +70,8 @@ export class RestoreError extends Error {
     if (detail !== undefined) this.detail = detail;
   }
 }
+
+defineErrorTag(RestoreError, "RestoreError");
 
 export type RestoreManifest = {
   created_at?: string;
@@ -141,6 +146,11 @@ function stagedExtension(file: string): string {
 
 function majorVersion(version: string): string {
   return version.split(".")[0] ?? version;
+}
+
+function isInvalidArchiveCause(cause: unknown): boolean {
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === "string" && code.startsWith("Z_");
 }
 
 async function gunzipToFile(src: string, dest: string): Promise<void> {
@@ -256,12 +266,23 @@ export async function extractVerifiedArchive(
 
     if (archivePath.endsWith(".tar.gz") || archivePath.endsWith(".tgz")) {
       const tarPath = path.join(stagingDir, "archive.tar");
-      await gunzipToFile(archivePath, tarPath);
+      try {
+        await gunzipToFile(archivePath, tarPath);
+      } catch (cause) {
+        if (isInvalidArchiveCause(cause)) {
+          throw new RestoreError("restore_invalid_archive: archive is not a valid gzip file", "restore_invalid_archive");
+        }
+        throw cause;
+      }
       parseUstarMembers(tarPath, stagingDir);
       dbPath = path.join(stagingDir, "state.db");
       const manifestFile = path.join(stagingDir, "manifest.json");
       if (existsSync(manifestFile)) {
-        manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as RestoreManifest;
+        try {
+          manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as RestoreManifest;
+        } catch {
+          throw new RestoreError("restore_invalid_archive: manifest.json is not valid JSON", "restore_invalid_archive");
+        }
       }
     } else {
       const copied = path.join(stagingDir, "state.db");
@@ -722,7 +743,14 @@ export async function stageRestoreForBoot(options: {
   const archives = await import("../archive/restoreArchive.js");
   if (await archives.detectArchive(options.archivePath)) {
     // One pass: versions, names and every checksum, writing nothing. The files are unpacked once, at the next boot.
-    await archives.verifyArchive(options.archivePath);
+    try {
+      await archives.verifyArchive(options.archivePath);
+    } catch (cause) {
+      if (isInvalidArchiveCause(cause)) {
+        throw new RestoreError("restore_invalid_archive: archive is not a valid gzip file", "restore_invalid_archive");
+      }
+      throw cause;
+    }
   } else {
     const verified = await extractVerifiedArchive(options.archivePath);
     await rm(verified.stagingDir, { recursive: true, force: true });
@@ -821,6 +849,7 @@ export async function applyPendingRestoreAtBoot(
       `${JSON.stringify({ ...result, applied_at: new Date().toISOString() }, null, 2)}\n`,
     );
     rmSync(markerFile, { force: true });
+    rmSync(archivePath, { force: true });
     return { status: "applied", result };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);

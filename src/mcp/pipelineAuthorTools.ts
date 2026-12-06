@@ -1,6 +1,8 @@
 import path from "node:path";
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import {
   CatalogPathError,
   catalogPathErrorBody,
@@ -10,7 +12,7 @@ import { createTask, parseCreateTaskBody } from "../config/createTask.js";
 import type { DraftFileHashes } from "../config/draftPackage.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { parseUpdateTaskBody, updateTask } from "../config/updateTask.js";
-import { writeCatalogFileForHttp } from "../server/readCatalogFile.js";
+import { catalogFileErrorStatus, writeCatalogFile } from "../config/catalogFile.js";
 import {
   readPipelineFlatSchema,
   writePipelineFlatSchema,
@@ -41,6 +43,20 @@ type Built = { ok: true; nextDraft: DraftPackage } | { ok: false; error: string 
 
 const record = z.record(z.string(), z.unknown());
 
+function authorDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof CatalogPathError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 const guarded =
   (handler: (args: unknown) => Promise<ReturnType<typeof textResult>>) =>
   (args: unknown) =>
@@ -59,12 +75,14 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
     build: (draft: DraftPackage) => Built,
     options: { taskPath?: string; allowInvalid?: boolean; projectRoot?: string } = {},
   ) {
-    const target = await resolveWriteTarget(deps, options.projectRoot);
+    const target = await authorDep(() => resolveWriteTarget(deps, options.projectRoot));
     const projectRoot = target.path;
     let draft: DraftPackage = { pipeline: { id: "", stages: [] } };
     let baseHashes: DraftFileHashes | undefined;
     if (mode === "overwrite") {
-      const loaded = await loadDraftPackage(projectRoot, relPath, options.taskPath ? { taskPath: options.taskPath } : {});
+      const loaded = await authorDep(() =>
+        loadDraftPackage(projectRoot, relPath, options.taskPath ? { taskPath: options.taskPath } : {}),
+      );
       if (!loaded.ok) return textResult({ error: loaded.error, status: loaded.status }, true);
       draft = loaded.draft;
       baseHashes = loaded.fileHashes;
@@ -72,13 +90,19 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
     const built = build(draft);
     if (!built.ok) return textResult({ error: built.error }, true);
     const directory = path.posix.dirname(relPath.replace(/\\/g, "/")) || ".";
-    const published = await publishDraftPackageFacade(projectRoot, {
-      directory,
-      draft: built.nextDraft,
-      pipelineFilename: path.posix.basename(relPath),
-      ...(options.allowInvalid ? { allowInvalid: true } : {}),
-      ...(baseHashes !== undefined ? { baseHashes } : {}),
-    }, mode);
+    const published = await authorDep(() =>
+      publishDraftPackageFacade(
+        projectRoot,
+        {
+          directory,
+          draft: built.nextDraft,
+          pipelineFilename: path.posix.basename(relPath),
+          ...(options.allowInvalid ? { allowInvalid: true } : {}),
+          ...(baseHashes !== undefined ? { baseHashes } : {}),
+        },
+        mode,
+      ),
+    );
     if (!published.ok) {
       return textResult(
         {
@@ -122,10 +146,10 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
       if (view === "dag") {
         return runReadPipelineDag(deps, relPath, project_root);
       }
-      const readRoot = await resolveReadRoot(deps, project_root);
-      const loaded = await loadDraftPackage(readRoot, relPath, task_path ? { taskPath: task_path } : {});
+      const readRoot = await authorDep(() => resolveReadRoot(deps, project_root));
+      const loaded = await authorDep(() => loadDraftPackage(readRoot, relPath, task_path ? { taskPath: task_path } : {}));
       if (!loaded.ok) return textResult({ error: loaded.error, status: loaded.status }, true);
-      const validation = await validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot: readRoot });
+      const validation = await authorDep(() => validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot: readRoot }));
       return textResult({
         draft: loaded.draft,
         destination: loaded.destination,
@@ -212,8 +236,8 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         if ("ok" in stageParsed) {
           return textResult({ error: stageParsed.error, status: stageParsed.status }, true);
         }
-        const stageTarget = await resolveWriteTarget(deps, value.project_root);
-        const result = await createStage(stageTarget.path, stageParsed);
+        const stageTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+        const result = await authorDep(() => createStage(stageTarget.path, stageParsed));
         if (!result.ok) {
           return textResult(
             {
@@ -227,32 +251,40 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         return textResult({ ...result.stage, ...projectFields(stageTarget) });
       }
       if (value.content !== undefined) {
+        const content = value.content;
         const relPath = value.path!.trim();
-        const fileTarget = await resolveWriteTarget(deps, value.project_root);
+        const fileTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
         const rootDir = fileTarget.path;
         const roots: CatalogRoot[] = [
           { project_root: rootDir, path: rootDir, kind: "registered", read_only: false },
         ];
         try {
-          const result = await writeCatalogFileForHttp({
+          const result = await authorDep(() =>
+            writeCatalogFile({
             inputPath: relPath,
-            content: value.content,
+            content,
             projectRoot: rootDir,
             roots,
-            fieldName: "path",
-          });
+              fieldName: "path",
+            }),
+          );
           if (!result.ok) {
             return textResult(
               {
                 error: result.error,
-                status: result.status,
+                status: catalogFileErrorStatus(result.code),
                 ...(result.code !== undefined ? { code: result.code } : {}),
                 ...(result.findings !== undefined ? { findings: result.findings } : {}),
               },
               true,
             );
           }
-          return textResult({ path: result.path, content: result.content, ...projectFields(fileTarget) });
+          return textResult({
+            path: result.path,
+            content: result.content,
+            ...(result.warnings !== undefined ? { warnings: result.warnings } : {}),
+            ...projectFields(fileTarget),
+          });
         } catch (err) {
           if (err instanceof CatalogPathError) {
             return textResult(
@@ -331,8 +363,8 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           if ("ok" in taskParsed) {
             return textResult({ error: taskParsed.error, status: taskParsed.status }, true);
           }
-          const taskTarget = await resolveWriteTarget(deps, value.project_root);
-          const result = await createTask(taskTarget.path, taskParsed);
+          const taskTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+          const result = await authorDep(() => createTask(taskTarget.path, taskParsed));
           if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
           return textResult({ task: result.task, ...projectFields(taskTarget) });
         }
@@ -348,14 +380,16 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         if ("ok" in taskParsed) {
           return textResult({ error: taskParsed.error, status: taskParsed.status }, true);
         }
-        const updateTarget = await resolveWriteTarget(deps, value.project_root);
-        const result = await updateTask({
-          store: deps.store,
-          bootCwd: deps.cwd,
-          taskId: value.id!,
-          input: taskParsed,
-          projectRootFilter: updateTarget.path,
-        });
+        const updateTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
+        const result = await authorDep(() =>
+          updateTask({
+            store: deps.store,
+            bootCwd: deps.cwd,
+            taskId: value.id!,
+            input: taskParsed,
+            projectRootFilter: updateTarget.path,
+          }),
+        );
         if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
         return textResult({ task: result.task, ...projectFields(updateTarget) });
       }

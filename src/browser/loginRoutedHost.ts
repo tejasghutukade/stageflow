@@ -1,5 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import type {
   BrowserEnv,
@@ -46,6 +48,14 @@ export function createLoginRoutedHost(options: LoginRoutedHostOptions): BrowserH
   const keyOf = (r: Pick<ProfileBrowserRequest, "runId" | "profile">) =>
     `${r.runId}\0${r.profile.key.scope}\0${r.profile.key.name}`;
 
+  const ioPromise = <A>(run: () => Promise<A>) =>
+    runEffect(
+      Effect.tryPromise({
+        try: run,
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    );
+
   async function needsLoginBrowser(request: ProfileBrowserRequest): Promise<boolean> {
     if (request.humanLogin === true) return true;
     if (pinned.has(request.profile.key.name)) return true;
@@ -56,7 +66,7 @@ export function createLoginRoutedHost(options: LoginRoutedHostOptions): BrowserH
     const { runner } = request;
     const local = await work.ensureProfileBrowser({ ...request, previous: undefined });
     const dir = options.tempDir ?? path.join(globalStageflowHome(), "browser", "tmp");
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await ioPromise(() => mkdir(dir, { recursive: true, mode: 0o700 }));
     const copied = await copySession({ runner, from: attached.anchorEnv, to: local.anchorEnv, dir });
     const check = loginChecks.get(keyOf(request)) ?? request.browser.check;
     let accepted = copied;

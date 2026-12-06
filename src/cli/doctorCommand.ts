@@ -30,6 +30,8 @@ import { runStoreIntegrityCheck } from "../runstore/sqlite/applyStorePragmas.js"
 import Database from "better-sqlite3";
 import { readDoctorUpdateSection, type DoctorUpdateSection } from "../diagnostics/updateDoctor.js";
 import type { InstallDescriptor } from "../update/types.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 
 export type DoctorCheckStatus = "pass" | "warn" | "fail" | "skipped";
 
@@ -47,6 +49,17 @@ export type DoctorResult = {
   preflight?: PipelinePreflightResult;
   update?: DoctorUpdateSection;
 };
+
+
+function doctorCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export type DoctorCommandIo = {
   log: (line: string) => void;
@@ -157,7 +170,7 @@ async function gitDoctorCheck(gitPresent: boolean): Promise<DoctorCheck> {
       message: "git was not found on PATH",
     };
   }
-  const version = await probeGitVersion();
+  const version = await doctorCall(() => probeGitVersion());
   return {
     id: "git",
     status: "pass",
@@ -294,7 +307,7 @@ async function freeDiskCheck(
   env: NodeJS.ProcessEnv,
 ): Promise<DoctorCheck> {
   try {
-    const size = await readFilesystemSize(home);
+    const size = await doctorCall(() => readFilesystemSize(home));
     const floor = resolveMinFreeDiskFloor(
       env.STAGEFLOW_MIN_FREE_DISK_BYTES,
       size.totalBytes,
@@ -343,7 +356,7 @@ async function mcpCommandsCheck(cwd: string): Promise<DoctorCheck[]> {
     ];
   }
   try {
-    const raw = JSON.parse(await readFile(mcpPath, "utf8")) as {
+    const raw = JSON.parse(await doctorCall(() => readFile(mcpPath, "utf8"))) as {
       mcpServers?: Record<string, { command?: string }>;
     };
     const missing = findMissingMcpCommands(raw.mcpServers ?? {});
@@ -474,18 +487,18 @@ export async function runDoctorChecks(options?: {
   }
 
   if (store !== undefined) {
-    const readyz = await runReadyzChecks({
+    const readyz = await doctorCall(() => runReadyzChecks({
       store,
       homeDir: home,
       bypassCache: true,
-    });
+    }));
     checks.push(...mapReadyzChecks(readyz, home));
     checks.push(storeIntegrityDoctorCheck(store));
     const sqliteConnection = (
       store as { connection?: Database.Database }
     ).connection;
     if (sqliteConnection !== undefined && typeof sqliteConnection.prepare === "function") {
-      const artifact = await publishedArtifactStoreDoctorCheck(sqliteConnection, home);
+      const artifact = await doctorCall(() => publishedArtifactStoreDoctorCheck(sqliteConnection, home));
       checks.push({
         id: artifact.id,
         status: artifact.status,
@@ -500,15 +513,15 @@ export async function runDoctorChecks(options?: {
         message: search.message,
       });
     }
-    checks.push(await gitDoctorCheck(readyz.checks.git_present));
+    checks.push(await doctorCall(() => gitDoctorCheck(readyz.checks.git_present)));
   }
 
   checks.push(bashCheck());
   checks.push(nodeVersionCheck());
   checks.push(credentialsCheck(cwd, env));
   checks.push(tlsCheck(env));
-  checks.push(await freeDiskCheck(home, env));
-  checks.push(...(await mcpCommandsCheck(cwd)));
+  checks.push(await doctorCall(() => freeDiskCheck(home, env)));
+  checks.push(...(await doctorCall(() => mcpCommandsCheck(cwd))));
   checks.push(evalEngineCheck(home));
 
   const update = readDoctorUpdateSection({
@@ -519,7 +532,8 @@ export async function runDoctorChecks(options?: {
 
   let preflight: PipelinePreflightResult | undefined;
   if (options?.pipeline !== undefined) {
-    const outcome = await loadPipelineOutcome(options.pipeline, { cwd });
+    const pipeline = options.pipeline;
+    const outcome = await doctorCall(() => loadPipelineOutcome(pipeline, { cwd }));
     if (!outcome.ok) {
       checks.push({
         id: "pipeline_load",
@@ -528,18 +542,18 @@ export async function runDoctorChecks(options?: {
         message: outcome.issues[0]?.message ?? "Failed to load pipeline",
       });
     } else {
-      preflight = await runPipelinePreflight(outcome.value, {
+      preflight = await doctorCall(() => runPipelinePreflight(outcome.value, {
         projectRoot: cwd,
         hostEnv: env,
         strict,
-      });
+      }));
       checks.push(...preflightToDoctorChecks(preflight, strict));
     }
   }
 
   if (closeStore && store !== undefined) {
     try {
-      await store.close();
+      await doctorCall(() => store.close());
     } catch {
       /* ignore */
     }
@@ -600,11 +614,11 @@ export async function runDoctorCommand(
       out.error(DOCTOR_USAGE);
       return 0;
     }
-    const result = await runChecks({
+    const result = await doctorCall(() => runChecks({
       cwd: options.cwd,
       pipeline: parsed.pipeline,
       strict: parsed.strict,
-    });
+    }));
     if (parsed.json) {
       out.log(JSON.stringify(result, null, 2));
     } else {

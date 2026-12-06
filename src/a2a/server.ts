@@ -75,6 +75,8 @@ function mapState(state: PublicTask["state"]): TaskState {
       return TaskState.TASK_STATE_COMPLETED;
     case "failed":
       return TaskState.TASK_STATE_FAILED;
+    case "canceled":
+      return TaskState.TASK_STATE_CANCELED;
   }
 }
 
@@ -272,6 +274,7 @@ export type A2aHost = {
   callerHasTasks(callerId: string): boolean;
   /** Deletes expired terminal tasks/artifacts and message tombstones. A no-op when A2A is not enabled. */
   pruneExpired(now?: Date): Promise<{ removedTasks: number; removedMessages: number }>;
+  abortWaits(): void;
   close(): void;
 };
 
@@ -370,6 +373,9 @@ export async function createA2aHost(
     callerHasTasks: (callerId) => invocations?.hasTasksForCaller(callerId) ?? false,
     async pruneExpired(now) {
       return (await invocations?.pruneExpired(now)) ?? { removedTasks: 0, removedMessages: 0 };
+    },
+    abortWaits() {
+      invocations?.abortWaits();
     },
     close() {
       if (sweep) clearInterval(sweep);

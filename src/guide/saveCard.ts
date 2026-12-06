@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
+import { runEffect } from "../effect/runEffect.js";
 import { CardsUnavailableError, type CardSource, type FoundCard } from "../genui/cards.js";
 import { readPresentUiCard } from "../genui/parts.js";
 import { PRESENT_UI_TOOL_NAME, SAVE_CARD_TOOL_NAME, saveCardSpec } from "../genui/tools.js";
@@ -43,7 +45,16 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
   const artifacts = async () => {
     const db = sqliteConnectionFromStore(deps.store);
     if (!db) return undefined;
-    return { db, roots: await catalogRootsForArtifacts(deps.store), consoleUrl: (hashPath: string) => consoleUrl(deps, hashPath) };
+    return {
+      db,
+      roots: await runEffect(
+        Effect.tryPromise({
+          try: () => catalogRootsForArtifacts(deps.store),
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      ),
+      consoleUrl: (hashPath: string) => consoleUrl(deps, hashPath),
+    };
   };
   return toOperatorTool<OperatorAgentToolContext>(saveCardSpec("guide"), (ctx) => {
     const threadId = guideContextOf(ctx.getContext()).threadId?.trim() || undefined;

@@ -18,6 +18,7 @@ import type {
   WorkshopToolActivityUpdate,
 } from "./types.js";
 import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
+import { operatorAwait } from "./operatorEffect.js";
 
 export type OperatorAgentModelTurn = {
   events: OperatorAgentSessionEvent[];
@@ -147,11 +148,13 @@ function createSession(
     async prepareRestart(transcript) {
       if (closed) return;
       if (!model.prepareRestart) return;
-      await model.prepareRestart({
-        profile,
-        tools: toolContext,
-        transcript,
-      });
+      await operatorAwait(() =>
+        model.prepareRestart!({
+          profile,
+          tools: toolContext,
+          transcript,
+        }),
+      );
     },
     async send(
       message: string,

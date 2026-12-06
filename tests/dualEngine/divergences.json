@@ -176,6 +176,28 @@
     "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
     "issue": 191
   },
+  "parallel-track-fanout/report-a fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/report-b fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
   "parallel-track-fanout/improve-a fails": {
     "fields": [
       "happensBefore",

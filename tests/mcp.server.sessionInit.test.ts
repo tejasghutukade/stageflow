@@ -180,6 +180,28 @@ describe("MCP stateful initialize cleanup", () => {
     expect(mockState.serverClose).toHaveBeenCalledTimes(1);
   });
 
+  it("close() with several open sessions closes each exactly once and a second close does nothing", async () => {
+    mockState.mode = "register-then-fail";
+    const handler = createMcpHttpHandler({
+      manager: {} as never,
+      store: {} as never,
+      cwd: "/tmp",
+      runChangeBus: createRunChangeBus(),
+    });
+
+    await postInitialize(handler);
+    await postInitialize(handler);
+    expect(mockState.transportClose).not.toHaveBeenCalled();
+
+    await handler.close();
+    expect(mockState.transportClose).toHaveBeenCalledTimes(2);
+    expect(mockState.serverClose).toHaveBeenCalledTimes(2);
+
+    await handler.close();
+    expect(mockState.transportClose).toHaveBeenCalledTimes(2);
+    expect(mockState.serverClose).toHaveBeenCalledTimes(2);
+  });
+
   it("returns 400 for unknown toolsets at initialize without registering a session", async () => {
     const handler = createMcpHttpHandler({
       manager: {} as never,

@@ -1,4 +1,5 @@
 import type { SuggestionStatus, TriageBucket, TriageSource } from "./constants.js";
+import { defineErrorTag } from "../../effect/errorTag.js";
 
 export type GraderQuestion = { graderId: string; type: string };
 
@@ -31,6 +32,7 @@ export interface FailureClassifier {
 }
 
 export class ClassifierError extends Error {
+  declare readonly _tag: "ClassifierError";
   constructor(
     readonly code: "CLASSIFIER_RATE_LIMITED" | "CLASSIFIER_REJECTED" | "CLASSIFIER_FAILED" | "CLASSIFIER_BAD_REPLY",
     message: string,
@@ -39,6 +41,8 @@ export class ClassifierError extends Error {
     this.name = "ClassifierError";
   }
 }
+
+defineErrorTag(ClassifierError, "ClassifierError");
 
 export type SuggestionRow = {
   id: string;

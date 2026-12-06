@@ -1,0 +1,524 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { STAGEFLOW_CLIENT_HEADER, telemetryOriginFromClientHeader } from "../telemetry/client.js";
+import { catalogPathErrorBody, CatalogPathError, resolveCatalogRelativePath, resolveCatalogStartInput } from "../config/catalogRelativePath.js";
+import type { RunStore } from "../runstore/port.js";
+import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
+import { PipelinePreflightError } from "../runtime/pipelineRunner.js";
+import type { AbandonStageResult, CancelRunResult, DeleteRunResult, GcRunsResult, RunManager } from "../runtime/runManager.js";
+import { isTaskFile } from "../runtime/taskInput.js";
+import { findTokenShapedField, tokenRejectedPayload } from "../runtime/startPayload.js";
+import { parseAskOperatorAnswer } from "../tools/askOperator.js";
+import type { TaskFile } from "../types/task.js";
+import { mapRetryStageFailure, mapStartFailure } from "./operatorResults.js";
+import { writeAudit } from "../logging/audit.js";
+import { getRequestOwner } from "../owner/context.js";
+import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
+import { runsGetCall, readJsonBody, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
+import type { Logger } from "../logging/logger.js";
+
+export async function handleRunControlRoutes(
+  req: IncomingMessage,
+  method: string,
+  pathname: string,
+  url: URL,
+  deps: { store: RunStore; manager: RunManager; cwd: string; auditLog: Logger },
+  res: ServerResponse,
+  json: Json,
+): Promise<boolean> {
+  const { store, manager, cwd, auditLog } = deps;
+  if (method === "POST" && pathname === "/api/runs") {
+    const body = (await runsGetCall(() => readJsonBody(req))) as Record<string, unknown>;
+    const tokenField = findTokenShapedField(body);
+    if (tokenField !== undefined) {
+      json(res, 400, tokenRejectedPayload(tokenField));
+      return true;
+    }
+    const typed = body as {
+      task?: string | TaskFile;
+      pipeline?: string;
+      project_root?: string;
+      checkoutOverride?: string;
+      skipGates?: boolean;
+      gitSha?: string;
+      ciPrUrl?: string;
+      ciJobUrl?: string;
+      skills?: Record<string, Record<string, string>>;
+    };
+    if (
+      typeof typed.pipeline !== "string" ||
+      !typed.pipeline.trim() ||
+      typed.task === undefined
+    ) {
+      json(res, 400, { error: "task and pipeline are required" });
+      return true;
+    }
+    if (typeof typed.task !== "string" && !isTaskFile(typed.task)) {
+      json(res, 400, {
+        error:
+          "task must be a path string or TaskFile object (id and goal required)",
+      });
+      return true;
+    }
+    if (
+      typed.checkoutOverride !== undefined &&
+      typeof typed.checkoutOverride !== "string"
+    ) {
+      json(res, 400, { error: "checkoutOverride must be a string" });
+      return true;
+    }
+    if (typed.skipGates !== undefined && typeof typed.skipGates !== "boolean") {
+      json(res, 400, { error: "skipGates must be a boolean" });
+      return true;
+    }
+    for (const field of ["gitSha", "ciPrUrl", "ciJobUrl"] as const) {
+      if (typed[field] !== undefined && typeof typed[field] !== "string") {
+        json(res, 400, { error: `${field} must be a string` });
+        return true;
+      }
+    }
+    let wireRoot;
+    let roots;
+    try {
+      ({ wireRoot, roots } = await runsGetCall(() => resolveCatalogStartInput(
+        { store, bootCwd: cwd },
+        typed.project_root,
+      )));
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    const wireProjectRoot = wireRoot.project_root;
+    let pipelinePath = typed.pipeline.trim();
+    let taskInput: string | TaskFile = typed.task;
+    let checkoutOverride: string | undefined;
+    try {
+      pipelinePath = resolveCatalogRelativePath({
+        inputPath: pipelinePath,
+        projectRoot: wireProjectRoot,
+        roots,
+        fieldName: "pipeline",
+      }).absolutePath;
+      if (typeof typed.task === "string") {
+        taskInput = resolveCatalogRelativePath({
+          inputPath: typed.task,
+          projectRoot: wireProjectRoot,
+          roots,
+          fieldName: "task",
+        }).absolutePath;
+      }
+      if (typed.checkoutOverride !== undefined) {
+        checkoutOverride = resolveCatalogRelativePath({
+          inputPath: typed.checkoutOverride,
+          projectRoot: wireProjectRoot,
+          roots,
+          fieldName: "checkout",
+        }).absolutePath;
+      }
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    let result: Awaited<ReturnType<typeof manager.startRun>>;
+    const callerId = callerIdFromRequestAuth();
+    try {
+      result = await runsGetCall(() => manager.startRun({
+        task: taskInput,
+        pipeline: pipelinePath,
+        projectRoot: wireRoot.path,
+        ...(checkoutOverride !== undefined
+          ? { checkoutOverride }
+          : {}),
+        ...(typed.skipGates !== undefined ? { skipGates: typed.skipGates } : {}),
+        ...(typed.gitSha !== undefined ? { gitSha: typed.gitSha } : {}),
+        ...(typed.ciPrUrl !== undefined ? { ciPrUrl: typed.ciPrUrl } : {}),
+        ...(typed.ciJobUrl !== undefined ? { ciJobUrl: typed.ciJobUrl } : {}),
+        ...(typed.skills !== undefined ? { skills: typed.skills } : {}),
+        callerId,
+        origin: telemetryOriginFromClientHeader(
+          req.headers[STAGEFLOW_CLIENT_HEADER],
+        ),
+        owner: getRequestOwner(),
+      }));
+    } catch (err) {
+      if (err instanceof PipelineValidationError) {
+        writeAudit(auditLog, {
+          caller_id: callerId,
+          surface: getRequestAuth()?.surface ?? "rest",
+          action: "start_run",
+          outcome: "error",
+          error_code: "pipeline_validation",
+        });
+        json(res, 400, {
+          error: "Pipeline validation failed",
+          validation: err.result,
+        });
+        return true;
+      }
+      if (err instanceof PipelinePreflightError) {
+        writeAudit(auditLog, {
+          caller_id: callerId,
+          surface: getRequestAuth()?.surface ?? "rest",
+          action: "start_run",
+          outcome: "error",
+          error_code: err.code,
+        });
+        json(res, 400, err.toNetworkBody());
+        return true;
+      }
+      throw err;
+    }
+    if (!result.ok) {
+      writeAudit(auditLog, {
+        caller_id: callerId,
+        surface: getRequestAuth()?.surface ?? "rest",
+        action: "start_run",
+        outcome: "error",
+        error_code: result.code,
+      });
+      const failure = mapStartFailure(result);
+      json(res, result.status ?? 500, result.code === "task_not_found" && typeof typed.task === "string"
+        ? { ...failure, error: `Task not found: ${typed.task}` }
+        : failure);
+      return true;
+    }
+    writeAudit(auditLog, {
+      caller_id: callerId,
+      surface: getRequestAuth()?.surface ?? "rest",
+      action: "start_run",
+      target_run_id: result.runId,
+      outcome: "ok",
+    });
+    json(res, 202, {
+      runId: result.runId,
+      project_root: wireRoot.project_root,
+      project_path: wireRoot.path,
+      ...(result.queued === true
+        ? {
+            queued: true,
+            queuePosition: result.queuePosition,
+            ...(result.queuedCode !== undefined
+              ? { queuedCode: result.queuedCode }
+              : {}),
+          }
+        : {}),
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname.match(/^\/api\/runs\/[^/]+\/rerun$/)) {
+    const runId = decodePathSegment(pathname.split("/")[3] ?? "");
+    const body = (await runsGetCall(() => readJsonBody(req))) as {
+      pinned?: boolean;
+    };
+    if (body.pinned !== undefined && typeof body.pinned !== "boolean") {
+      json(res, 400, { error: "pinned must be a boolean" });
+      return true;
+    }
+    const callerId = callerIdFromRequestAuth();
+    const result = await runsGetCall(() => manager.rerun(runId, {
+      ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
+      callerId,
+      origin: telemetryOriginFromClientHeader(
+        req.headers[STAGEFLOW_CLIENT_HEADER],
+      ),
+      owner: getRequestOwner(),
+    }));
+    if (!result.ok) {
+      writeAudit(auditLog, {
+        caller_id: callerId,
+        surface: getRequestAuth()?.surface ?? "rest",
+        action: "rerun",
+        target_run_id: runId,
+        outcome: "error",
+        error_code: result.code,
+      });
+      json(res, result.status ?? 500, mapStartFailure(result));
+      return true;
+    }
+    writeAudit(auditLog, {
+      caller_id: callerId,
+      surface: getRequestAuth()?.surface ?? "rest",
+      action: "rerun",
+      target_run_id: result.runId,
+      outcome: "ok",
+    });
+    json(res, 202, { runId: result.runId });
+    return true;
+  }
+
+  const answerMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/answer$/,
+  );
+  if (method === "POST" && answerMatch) {
+    const runId = decodePathSegment(answerMatch[1] ?? "");
+    const stageId = decodePathSegment(answerMatch[2] ?? "");
+    let answer;
+    try {
+      answer = parseAskOperatorAnswer(await runsGetCall(() => readJsonBody(req)));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return true;
+    }
+
+    const result = await runsGetCall(() => manager.deliverAnswer(runId, stageId, answer));
+    if (!result.ok) {
+      json(res, result.status, { error: result.reason });
+      return true;
+    }
+    json(res, 202, {
+      ok: true,
+      ...(result.verification !== undefined
+        ? { verification: result.verification }
+        : {}),
+    });
+    return true;
+  }
+
+  const feedbackDecisionMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/feedback-decision$/,
+  );
+  if (method === "POST" && feedbackDecisionMatch) {
+    const runId = decodePathSegment(feedbackDecisionMatch[1] ?? "");
+    const stageId = decodePathSegment(feedbackDecisionMatch[2] ?? "");
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      json(res, 400, { error: "Body must be a JSON object" });
+      return true;
+    }
+    const raw = body as {
+      decision?: unknown;
+      loopId?: unknown;
+      reason?: unknown;
+    };
+    if (
+      raw.decision !== "extend" &&
+      raw.decision !== "continue" &&
+      raw.decision !== "abandon"
+    ) {
+      json(res, 400, {
+        error: "decision must be extend, continue, or abandon",
+      });
+      return true;
+    }
+    if (raw.loopId !== undefined && typeof raw.loopId !== "string") {
+      json(res, 400, { error: "loopId must be a string" });
+      return true;
+    }
+    if (raw.reason !== undefined && typeof raw.reason !== "string") {
+      json(res, 400, { error: "reason must be a string" });
+      return true;
+    }
+    const result = await runsGetCall(() => manager.decideFeedbackLoop(runId, stageId, {
+      decision: raw.decision as "extend" | "continue" | "abandon",
+      ...(raw.loopId !== undefined ? { loopId: raw.loopId as string } : {}),
+      ...(raw.reason !== undefined ? { reason: raw.reason as string } : {}),
+    }));
+    if (!result.ok) {
+      json(res, result.status ?? 500, { error: result.reason });
+      return true;
+    }
+    json(res, 202, {
+      ok: true,
+      effect: result.effect,
+      loopId: result.loopId,
+    });
+    return true;
+  }
+
+  const retryMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/retry$/,
+  );
+  if (method === "POST" && retryMatch) {
+    await runsGetCall(() => readJsonBody(req));
+    const runId = decodePathSegment(retryMatch[1] ?? "");
+    const stageId = decodePathSegment(retryMatch[2] ?? "");
+    const result = await runsGetCall(() => manager.retryStage(runId, stageId, {
+      awaitRoot: false,
+    }));
+    if (!result.ok) {
+      json(res, result.status ?? 500, mapRetryStageFailure(result));
+      return true;
+    }
+    json(res, 202, {
+      runId: result.runId,
+      stageId: result.stageId,
+      attemptIndex: result.attemptIndex,
+    });
+    return true;
+  }
+
+  const resumeMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/resume$/,
+  );
+  if (method === "POST" && resumeMatch) {
+    await runsGetCall(() => readJsonBody(req));
+    const runId = decodePathSegment(resumeMatch[1] ?? "");
+    const stageId = decodePathSegment(resumeMatch[2] ?? "");
+    const result = await runsGetCall(() => manager.resumeTimedOutStage(runId, stageId));
+    if (!result.ok) {
+      json(res, result.status ?? 500, mapRetryStageFailure(result));
+      return true;
+    }
+    json(res, 202, {
+      runId: result.runId,
+      stageId: result.stageId,
+      attemptIndex: result.attemptIndex,
+    });
+    return true;
+  }
+
+  const recoverMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/recovery$/,
+  );
+  if (method === "POST" && recoverMatch) {
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const guidance =
+      body !== null && typeof body === "object" && !Array.isArray(body)
+        ? (body as { guidance?: unknown }).guidance
+        : undefined;
+    if (guidance !== undefined && typeof guidance !== "string") {
+      json(res, 400, { error: "guidance must be a string" });
+      return true;
+    }
+    const runId = decodePathSegment(recoverMatch[1] ?? "");
+    const stageId = decodePathSegment(recoverMatch[2] ?? "");
+    const result = await runsGetCall(() => manager.recoverManualStage(runId, stageId, guidance));
+    if (!result.ok) {
+      json(res, result.status ?? 500, mapRetryStageFailure(result));
+      return true;
+    }
+    json(res, 202, {
+      runId: result.runId,
+      stageId: result.stageId,
+      attemptIndex: result.attemptIndex,
+    });
+    return true;
+  }
+
+  const stopRecoveryMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/recovery\/stop$/,
+  );
+  if (method === "POST" && stopRecoveryMatch) {
+    await runsGetCall(() => readJsonBody(req));
+    const runId = decodePathSegment(stopRecoveryMatch[1] ?? "");
+    const stageId = decodePathSegment(stopRecoveryMatch[2] ?? "");
+    const result = await runsGetCall(() => manager.stopManualRecovery(runId, stageId));
+    if (!result.ok) {
+      json(res, result.status ?? 500, { error: result.reason });
+      return true;
+    }
+    json(res, 202, result);
+    return true;
+  }
+
+  const abandonMatch = pathname.match(
+    /^\/api\/runs\/([^/]+)\/stages\/([^/]+)\/abandon$/,
+  );
+  if (method === "POST" && abandonMatch) {
+    await runsGetCall(() => readJsonBody(req));
+    const runId = decodePathSegment(abandonMatch[1] ?? "");
+    const stageId = decodePathSegment(abandonMatch[2] ?? "");
+    const result = await runsGetCall(() => manager.abandonStage(runId, stageId));
+    if (!result.ok) {
+      json(res, result.status ?? 500, {
+        error: (result as Extract<AbandonStageResult, { ok: false }>).reason,
+      });
+      return true;
+    }
+    json(res, 202, {
+      ok: true,
+      runId: result.runId,
+      stageId: result.stageId,
+    });
+    return true;
+  }
+
+  const cancelMatch = pathname.match(/^\/api\/runs\/([^/]+)\/cancel$/);
+  if (method === "POST" && cancelMatch) {
+    const body = (await runsGetCall(() => readJsonBody(req))) as { reason?: unknown };
+    const runId = decodePathSegment(cancelMatch[1] ?? "");
+    if (typeof body.reason !== "string" || body.reason.trim().length === 0) {
+      json(res, 400, { error: "Cancel reason is required" });
+      return true;
+    }
+    const reason = body.reason;
+    const result = await runsGetCall(() => manager.cancelRun(runId, reason));
+    if (!result.ok) {
+      json(res, result.status ?? 500, {
+        error: (result as Extract<CancelRunResult, { ok: false }>).reason,
+      });
+      return true;
+    }
+    json(res, 202, {
+      ok: true,
+      runId: result.runId,
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/runs/gc") {
+    const body = (await runsGetCall(() => readJsonBody(req))) as { execute?: unknown };
+    const execute = body.execute === true;
+    const result = await runsGetCall(() => manager.gcRuns({ execute, channel: "rest" }));
+    if (!result.ok) {
+      json(res, result.status ?? 500, {
+        error: (result as Extract<GcRunsResult, { ok: false }>).reason,
+      });
+      return true;
+    }
+    json(res, 200, {
+      slimmed: result.slimmed,
+      purged: result.purged,
+      bareCachesEvicted: result.bareCachesEvicted,
+    });
+    return true;
+  }
+
+  const deleteMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
+  if (method === "DELETE" && deleteMatch) {
+    const runId = decodePathSegment(deleteMatch[1] ?? "");
+    const forceParam = url.searchParams.get("force");
+    const force = forceParam === "true" || forceParam === "1";
+    const result = await runsGetCall(() => manager.deleteRun(runId, {
+      force,
+      channel: "rest",
+    }));
+    if (!result.ok) {
+      json(res, result.status ?? 500, {
+        error: (result as Extract<DeleteRunResult, { ok: false }>).reason,
+      });
+      return true;
+    }
+    json(res, 200, {
+      ok: true,
+      runId: result.runId,
+    });
+    return true;
+  }
+
+  return false;
+}

@@ -1,5 +1,6 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 /** Why model access is being opened. Recorded for logs and a later gateway; never changes behaviour in the local implementation. */
 export type ModelPurpose =
@@ -27,8 +28,11 @@ export interface ModelAccess {
 }
 
 export class ModelAccessError extends Error {
+  declare readonly _tag: "ModelAccessError";
   constructor(readonly code: "MODEL_ACCESS_OWNER_UNSUPPORTED") {
     super(code);
     this.name = "ModelAccessError";
   }
 }
+
+defineErrorTag(ModelAccessError, "ModelAccessError");

@@ -1,5 +1,6 @@
 import type { AgentDefinition } from "../../config/loadAgent.js";
 import type { ConversationBackend } from "../../agents/runtime/types.js";
+import { defineErrorTag } from "../../effect/errorTag.js";
 
 export type DriverUsage = {
   costUsd: number;
@@ -17,12 +18,15 @@ export interface SimulatorModel {
 }
 
 export class SimulatorError extends Error {
+  declare readonly _tag: "SimulatorError";
   readonly code = "EVAL_SIMULATOR_ERROR";
   constructor(message = "The simulated user model failed to reply.") {
     super(message);
     this.name = "SimulatorError";
   }
 }
+
+defineErrorTag(SimulatorError, "SimulatorError");
 
 export const CHARS_PER_TOKEN_ESTIMATE = 4;
 

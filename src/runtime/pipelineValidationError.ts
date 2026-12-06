@@ -1,6 +1,8 @@
 import type { ValidationResult } from "../config/validateCatalog.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export class PipelineValidationError extends Error {
+  declare readonly _tag: "PipelineValidationError";
   readonly result: ValidationResult;
   override readonly name = "PipelineValidationError";
 
@@ -9,3 +11,5 @@ export class PipelineValidationError extends Error {
     this.result = result;
   }
 }
+
+defineErrorTag(PipelineValidationError, "PipelineValidationError");

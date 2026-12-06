@@ -10,7 +10,7 @@ import {
 } from "../src/agent/port.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { loadTaskFromYaml } from "../src/config/loadTask.js";
-import { pickStalledJoinSkips } from "../src/runtime/joinReadiness.js";
+import { pickStalledJoinSkips } from "../src/config/joinReadiness.js";
 import {
   applyForkSkipsFromEnvelopes,
   runPipelineDag,

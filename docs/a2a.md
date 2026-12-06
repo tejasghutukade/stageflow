@@ -172,6 +172,9 @@ Answering a caller-answerable clarification question is another `SendMessage`, a
 | `input-required` | One or more caller-answerable questions are pending; the status message's data part lists `{ handle, message }` per question |
 | `completed` | Verified result frozen; artifacts are immutable from here |
 | `failed` | Run failed, or the result contract could not be satisfied (e.g. a declared artifact was never produced) |
+| `canceled` | The underlying pipeline run was cancelled by an operator. The task is frozen and cannot change again |
+
+A caller waiting on a task when the Host shuts down gets `503` with `host_shutting_down`.
 
 `CancelTask` always resolves with the SDK's `TaskNotCancelableError` (`-32002`) — Stageflow does not claim to stop an in-flight run. Retry with a new message under the same context for a fresh attempt.
 

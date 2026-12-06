@@ -26,6 +26,7 @@ import {
 import { readArtifactVersionRow } from "../artifacts/versions.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { CardRateLimiter } from "./budget.js";
+import { runGenUiPort } from "./portAwait.js";
 import { genUiKind } from "./kinds.js";
 import { assertGenUiSize, validateGenUi } from "./validate.js";
 
@@ -133,23 +134,25 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
     sessions.assertSessionArtifactCaps(input.db, sessionId, input.presentedInMessage ?? 1, nowMs);
     const title = presentedTitle(input.title, manifest, program);
     const artifactManifest = entry.toArtifactManifest(manifest, program);
-    const published = await publishArtifact(input.db, {
-      owner,
-      projectRoot: input.projectRoot,
-      id: newSessionArtifactId(),
-      kind,
-      title,
-      bytes: Buffer.from(program, "utf8"),
-      ...(artifactManifest ? { manifest: artifactManifest } : {}),
-      publishSource: "api",
-      source: { kind: owner.kind, sessionId },
-      scope: "session",
-      expiresAt: sessionArtifactExpiresAt(nowMs),
-      ...(input.hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
-      roots: input.roots,
-      ...(input.catalog ? { catalog: input.catalog } : {}),
-      ...(input.programs ? { programs: input.programs } : {}),
-    });
+    const published = await runGenUiPort(() =>
+      publishArtifact(input.db, {
+        owner,
+        projectRoot: input.projectRoot,
+        id: newSessionArtifactId(),
+        kind,
+        title,
+        bytes: Buffer.from(program, "utf8"),
+        ...(artifactManifest ? { manifest: artifactManifest } : {}),
+        publishSource: "api",
+        source: { kind: owner.kind, sessionId },
+        scope: "session",
+        expiresAt: sessionArtifactExpiresAt(nowMs),
+        ...(input.hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
+        roots: input.roots,
+        ...(input.catalog ? { catalog: input.catalog } : {}),
+        ...(input.programs ? { programs: input.programs } : {}),
+      }),
+    );
     const slash = published.key.lastIndexOf("/");
     const ownerKey = published.key.slice(0, slash);
     const id = published.key.slice(slash + 1);
@@ -210,14 +213,16 @@ export async function presentCard(input: PresentCardInput): Promise<PresentArtif
   let library: UiPartCard["library"];
   let libraries: UiPartCard["libraries"];
   try {
-    const { content } = await validateGenUi({
-      kind,
-      manifest,
-      program,
-      mode: "card",
-      projectRoot: input.projectRoot,
-      ...(input.programs ? { programs: input.programs } : {}),
-    });
+    const { content } = await runGenUiPort(() =>
+      validateGenUi({
+        kind,
+        manifest,
+        program,
+        mode: "card",
+        projectRoot: input.projectRoot,
+        ...(input.programs ? { programs: input.programs } : {}),
+      }),
+    );
     if (content.live) library = { name: content.live.library.name, version: content.live.library.version };
     libraries = content.html?.libraries?.map((entry) => ({ name: entry.name, version: entry.version }));
   } catch (error) {

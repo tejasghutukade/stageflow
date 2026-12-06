@@ -9,7 +9,9 @@
  */
 import { ASK_OPERATOR_TOOL_NAME } from "./stageToolNames.js";
 import { randomUUID } from "node:crypto";
+import { Effect } from "effect";
 import { Type } from "typebox";
+import { runEffect } from "../effect/runEffect.js";
 import type { HostGateContext } from "../browser/gateHandoff.js";
 import { prepareAskOperatorArguments } from "./prepareToolArguments.js";
 
@@ -19,6 +21,10 @@ export class AskOperatorError extends Error {
     this.name = "AskOperatorError";
   }
 }
+
+export const MAX_ASK_OPERATOR_ANSWER_BYTES = 64 * 1024;
+
+export const ASK_OPERATOR_ANSWER_TOO_LARGE = "ANSWER_TOO_LARGE";
 
 export const ASK_OPERATOR_KINDS = [
   "free_text",
@@ -476,10 +482,28 @@ function parseFreeTextOrConfirmPayload(
   );
 }
 
-export function parseAskOperatorAnswer(value: unknown): AskOperatorAnswer {
+function assertAnswerSize(value: Record<string, unknown>): void {
+  let size: number;
+  try {
+    size = Buffer.byteLength(JSON.stringify(value), "utf8");
+  } catch {
+    throw new AskOperatorError("ask_operator answer must be JSON-serializable");
+  }
+  if (size > MAX_ASK_OPERATOR_ANSWER_BYTES) {
+    throw new AskOperatorError(
+      `${ASK_OPERATOR_ANSWER_TOO_LARGE}: answer is ${size} bytes; the limit is ${MAX_ASK_OPERATOR_ANSWER_BYTES} bytes`,
+    );
+  }
+}
+
+export function parseAskOperatorAnswer(
+  value: unknown,
+  options: { enforceSizeLimit?: boolean } = {},
+): AskOperatorAnswer {
   if (!isRecord(value)) {
     throw new AskOperatorError("ask_operator answer must be an object");
   }
+  if (options.enforceSizeLimit !== false) assertAnswerSize(value);
 
   const promptId = requireNonEmptyString(value.promptId, "promptId");
   const kind = value.kind;
@@ -692,11 +716,16 @@ export function createAskOperatorTool(options: AskOperatorToolOptions) {
         }, { isError: true });
       }
 
-      const rawAnswer = await requestWait(prompt);
+      const rawAnswer = await runEffect(
+        Effect.tryPromise({
+          try: () => requestWait(prompt),
+          catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+        }),
+      );
 
       let answer: AskOperatorAnswer;
       try {
-        answer = parseAskOperatorAnswer(rawAnswer);
+        answer = parseAskOperatorAnswer(rawAnswer, { enforceSizeLimit: false });
         assertAnswerMatchesPrompt(prompt, answer);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

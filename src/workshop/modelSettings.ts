@@ -1,4 +1,5 @@
 import { LAST_RESORT_MODEL, type ModelCatalog } from "../models/catalog.js";
+import { workshopAwait } from "./workshopEffect.js";
 
 export type ResolveWorkshopModelInput = {
   sessionOverride?: string | null;
@@ -36,10 +37,10 @@ export function parseWorkshopModel(value: unknown): string | undefined {
  * stageflow.yaml `model` wins; a saved Settings workshop model is used only
  * when the manifest has none.
  */
-export async function readWorkshopOpenModel(
+export function readWorkshopOpenModel(
   catalog: Pick<ModelCatalog, "defaultModel">,
 ): Promise<string> {
-  return catalog.defaultModel();
+  return workshopAwait(() => catalog.defaultModel());
 }
 
 function normalizeModelId(value: string | null | undefined): string | undefined {

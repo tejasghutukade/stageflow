@@ -1,10 +1,13 @@
 import { Cron } from "croner";
+import { Effect } from "effect";
 import {
   listCatalogTriggerMatches,
   readTriggerStoreRecord,
   triggerStoreId,
 } from "../config/triggerCatalog.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { TriggerSchedule } from "../types/trigger.js";
 import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
 
@@ -95,6 +98,7 @@ export class ScheduleSource implements TriggerSourcePort {
    */
   async tick(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
     const now = this.now();
+    const storeLayer = runStoreFromInstance(this.store);
     const catalogTriggers = await listCatalogTriggerMatches({
       store: this.store,
       bootCwd: this.cwd,
@@ -120,11 +124,16 @@ export class ScheduleSource implements TriggerSourcePort {
       }
 
       const storeId = triggerStoreId(match.project_root, definition.id);
-      await this.store.upsertTrigger({
-        id: storeId,
-        definitionRef: match.definition_ref,
-        enabled: true,
-      });
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          return yield* runStore.upsertTrigger({
+            id: storeId,
+            definitionRef: match.definition_ref,
+            enabled: true,
+          });
+        }).pipe(Effect.provide(storeLayer)),
+      );
 
       const record = await readTriggerStoreRecord(
         this.store,
@@ -132,14 +141,28 @@ export class ScheduleSource implements TriggerSourcePort {
         definition.id,
       );
       if (!record?.next_run_at) {
-        if (next) await this.store.setTriggerNextRun(storeId, next.toISOString());
+        if (next) {
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.setTriggerNextRun(storeId, next.toISOString());
+            }).pipe(Effect.provide(storeLayer)),
+          );
+        }
         continue;
       }
 
       const dueAt = new Date(record.next_run_at);
       if (dueAt.getTime() <= now.getTime()) {
         await onFire({ triggerId: definition.id, project_root: match.project_root });
-        if (next) await this.store.setTriggerNextRun(storeId, next.toISOString());
+        if (next) {
+          await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              yield* runStore.setTriggerNextRun(storeId, next.toISOString());
+            }).pipe(Effect.provide(storeLayer)),
+          );
+        }
       }
     }
   }

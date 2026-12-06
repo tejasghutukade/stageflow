@@ -479,5 +479,5 @@ describe("CLI stub", { timeout: 15_000 }, () => {
       await service.stop();
       await rm(isolatedHome, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });

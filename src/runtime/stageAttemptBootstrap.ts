@@ -1,3 +1,4 @@
+import { Cause, Effect, Exit } from "effect";
 import { ownerScope } from "../owner/ownerScope.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
@@ -26,6 +27,7 @@ import type {
   StageRunInput,
   StageSessionMode,
 } from "../agent/port.js";
+import { StagePortService, stagePortFromInstance } from "../agent/stagePortEffect.js";
 import {
   bindingKindForOrigin,
   decideWorkspaceConfigTrust,
@@ -528,54 +530,63 @@ async function openStageWithOperatorCatalog(
     hostLogin,
   );
   try {
-    const handle = agent.openStage({
-      ...input,
-      ...(factoryCwd !== undefined ? { projectRoot: factoryCwd } : {}),
-      stage: {
-        ...input.stage,
-        system_prompt: `${stampStagePromptArtifactsDir(
-          input.stage.system_prompt,
-          artifactsDir,
-        )}${loginCheck !== undefined ? `\n\n${loginCheckPromptBlock(loginCheck)}` : ""}${inOwnBrowser ? `\n\n${ownBrowserPromptBlock()}` : ""}${humanLogin ? `\n\n${humanLoginPromptBlock(input.stage.browser?.login_url ?? input.stage.browser?.check?.url, humanLoginHandoff?.kind === "live_view" ? "live_view" : humanLoginHandoff?.kind === "local_window" && humanLoginHandoff.window === "own_browser" ? "own_browser" : "local_window")}` : ""}`,
-        ...(loginCheck !== undefined
-          ? {
-              pre_emit_checks: [
-                ...(input.stage.pre_emit_checks ?? []),
-                {
-                  id: "browser_login_check",
-                  type: "browser_login_check" as const,
-                  state: loginCheck.state,
-                  logged_in: loginCheck.logged_in,
-                  url: loginCheck.url,
-                },
-              ],
-            }
-          : {}),
-      },
-      ...(skill.skillFilePath !== undefined
-        ? { skillFilePath: skill.skillFilePath }
-        : {}),
-      ...(browserSkillFilePath !== undefined
-        ? { browserSkillFilePath }
-        : {}),
-      ...(stageBrowserEnvOf(resolveOptions.stageEnv) !== undefined
-        ? { browserEnv: stageBrowserEnvOf(resolveOptions.stageEnv)! }
-        : {}),
-      ...(workerMcpServers !== undefined ? { resolvedMcpServers: workerMcpServers } : {}),
-      onResolvedModel: async (info) => {
-        await patchRunManifest(
-          resolveOptions.store,
-          resolveOptions.runId,
-          (m) =>
-            withStageResolvedModel(m, info.stageId, {
-              model: info.model,
-              ...(info.thinkingLevel !== undefined
-                ? { thinkingLevel: info.thinkingLevel }
-                : {}),
-            }),
-        ).catch(() => null);
-      },
-    });
+    const opened = Effect.runSyncExit(
+      Effect.gen(function* () {
+        const stagePort = yield* StagePortService;
+        return yield* stagePort.open({
+          ...input,
+          ...(factoryCwd !== undefined ? { projectRoot: factoryCwd } : {}),
+          stage: {
+            ...input.stage,
+            system_prompt: `${stampStagePromptArtifactsDir(
+              input.stage.system_prompt,
+              artifactsDir,
+            )}${loginCheck !== undefined ? `\n\n${loginCheckPromptBlock(loginCheck)}` : ""}${inOwnBrowser ? `\n\n${ownBrowserPromptBlock()}` : ""}${humanLogin ? `\n\n${humanLoginPromptBlock(input.stage.browser?.login_url ?? input.stage.browser?.check?.url, humanLoginHandoff?.kind === "live_view" ? "live_view" : humanLoginHandoff?.kind === "local_window" && humanLoginHandoff.window === "own_browser" ? "own_browser" : "local_window")}` : ""}`,
+            ...(loginCheck !== undefined
+              ? {
+                  pre_emit_checks: [
+                    ...(input.stage.pre_emit_checks ?? []),
+                    {
+                      id: "browser_login_check",
+                      type: "browser_login_check" as const,
+                      state: loginCheck.state,
+                      logged_in: loginCheck.logged_in,
+                      url: loginCheck.url,
+                    },
+                  ],
+                }
+              : {}),
+          },
+          ...(skill.skillFilePath !== undefined
+            ? { skillFilePath: skill.skillFilePath }
+            : {}),
+          ...(browserSkillFilePath !== undefined
+            ? { browserSkillFilePath }
+            : {}),
+          ...(stageBrowserEnvOf(resolveOptions.stageEnv) !== undefined
+            ? { browserEnv: stageBrowserEnvOf(resolveOptions.stageEnv)! }
+            : {}),
+          ...(workerMcpServers !== undefined ? { resolvedMcpServers: workerMcpServers } : {}),
+          onResolvedModel: async (info) => {
+            await patchRunManifest(
+              resolveOptions.store,
+              resolveOptions.runId,
+              (m) =>
+                withStageResolvedModel(m, info.stageId, {
+                  model: info.model,
+                  ...(info.thinkingLevel !== undefined
+                    ? { thinkingLevel: info.thinkingLevel }
+                    : {}),
+                }),
+            ).catch(() => null);
+          },
+        });
+      }).pipe(Effect.provide(stagePortFromInstance(agent))),
+    );
+    if (Exit.isFailure(opened)) {
+      throw Cause.squash(opened.cause);
+    }
+    const handle = opened.value;
     return { ok: true, handle };
   } catch (err) {
     return {

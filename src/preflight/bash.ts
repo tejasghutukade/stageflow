@@ -1,9 +1,11 @@
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type BashPreflightErrorCode = "bash_not_found";
 
 export class BashPreflightError extends Error {
+  declare readonly _tag: "BashPreflightError";
   readonly code: BashPreflightErrorCode;
 
   constructor(message: string, code: BashPreflightErrorCode = "bash_not_found") {
@@ -12,6 +14,8 @@ export class BashPreflightError extends Error {
     this.code = code;
   }
 }
+
+defineErrorTag(BashPreflightError, "BashPreflightError");
 
 function isExecutable(filePath: string): boolean {
   try {

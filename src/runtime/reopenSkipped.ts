@@ -4,7 +4,7 @@ import type { StageEnvelope } from "../types/envelope.js";
 import type { ResolvedPipelineDag } from "../types/pipeline.js";
 import { forkCohortMapsFromStore } from "./forkGeneration.js";
 import type { FunctionRouteSelections } from "./functionRoute.js";
-import { joinAllowsRun } from "./joinReadiness.js";
+import { joinAllowsRun } from "../config/joinReadiness.js";
 import type { StageScheduleState } from "./pipelineScheduler.js";
 
 export function isUnchosenForkChild(

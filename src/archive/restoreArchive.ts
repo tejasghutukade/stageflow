@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { chmodSync, copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -14,6 +16,18 @@ import { readTarGz, type TarEntry } from "./tarReader.js";
 
 const MANIFEST = "manifest.json";
 const FREE_SPACE_MARGIN_BYTES = 8 * 1024 * 1024;
+
+function ioPromise<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause) => {
+        if (cause instanceof RestoreError) return cause;
+        return cause instanceof Error ? cause : new Error(String(cause));
+      },
+    }),
+  );
+}
 
 export type ArchiveMarker = { archive_version: number; stageflow_version: string };
 
@@ -230,7 +244,7 @@ export type StagedArchive = ScannedArchive & { stagingDir: string; schemaVersion
  * marker before anything is unpacked, and the pass stops as soon as the files would not fit. Nothing outside `stagingDir` is touched.
  */
 export async function stageArchive(archivePath: string, stagingDir: string, options: { force?: boolean; freeSpace?: (rootPath: string) => Promise<{ freeBytes: number }> } = {}): Promise<StagedArchive> {
-  const free = await (options.freeSpace ?? readFilesystemSize)(stagingDir);
+  const free = await ioPromise(() => (options.freeSpace ?? readFilesystemSize)(stagingDir));
   const scanned = await scanArchive(archivePath, {
     stagingDir,
     limitBytes: Math.max(0, free.freeBytes - FREE_SPACE_MARGIN_BYTES),
@@ -315,7 +329,7 @@ export async function preflightStagedArchive(options: { homeDir: string; staged:
   if (statSync(options.staged.stagingDir).dev === statSync(options.homeDir).dev) return;
   let needed = FREE_SPACE_MARGIN_BYTES;
   for (const name of plan.files) needed += statSync(path.join(options.staged.stagingDir, ...name.split("/"))).size;
-  const free = await (options.freeSpace ?? readFilesystemSize)(options.homeDir);
+  const free = await ioPromise(() => (options.freeSpace ?? readFilesystemSize)(options.homeDir));
   if (free.freeBytes < needed) {
     throw new RestoreError(`restore_insufficient_space: the data directory needs about ${needed} bytes free to restore, has ${free.freeBytes}`, "restore_insufficient_space", { needed_bytes: needed, free_bytes: free.freeBytes });
   }

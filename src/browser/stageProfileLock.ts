@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { createLocalProfileLock } from "./localProfileLock.js";
 import type { StageBrowserSupport } from "./browserHost.js";
 import type { ProfileLock, ProfileLockOwner, RunLiveness } from "./profileLock.js";
@@ -42,7 +44,7 @@ export async function acquireStageProfile(
     if (input.isRunLive !== undefined) {
       await locks.reclaimStale(input.isRunLive).catch(() => 0);
     }
-    await new Promise((r) => setTimeout(r, pollMs));
+    await runEffect(Effect.sleep(pollMs));
   }
 }
 

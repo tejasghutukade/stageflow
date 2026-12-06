@@ -11,16 +11,20 @@ import type { BrowserHostCapabilityRecord } from "./hostCapabilities.js";
 import { createLocalBrowserHost, type LocalBrowserHostOptions } from "./localBrowserHost.js";
 import { type ProfileStore, validateProfileKey, validateProfileScope } from "./profileStore.js";
 import { createVolumeProfileStore } from "./volumeProfileStore.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export const PLATFORM_URL_ENV = "STAGEFLOW_PLATFORM_URL";
 export const PLATFORM_TOKEN_ENV = "STAGEFLOW_PLATFORM_TOKEN";
 
 /** A platform answer the stage can act on; carries a code, never a response body, URL or token. */
 export class PlatformBrowserError extends Error {
+  declare readonly _tag: "PlatformBrowserError";
   constructor(readonly code: string, message: string) {
     super(message);
   }
 }
+
+defineErrorTag(PlatformBrowserError, "PlatformBrowserError");
 
 export type PlatformBrowserClientOptions = {
   /** Base address of the hosting platform (`STAGEFLOW_PLATFORM_URL`). */

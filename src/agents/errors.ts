@@ -1,4 +1,5 @@
 import type { AgentIssue } from "../config/loadAgent.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type AgentErrorCode =
   | "agent.invalid"
@@ -62,6 +63,7 @@ const STATUS: Partial<Record<AgentErrorCode, number>> = {
 export type AgentLimitKind = "turns" | "minutes" | "cost";
 
 export class AgentError extends Error {
+  declare readonly _tag: "AgentError";
   constructor(
     readonly code: AgentErrorCode,
     message?: string,
@@ -76,6 +78,8 @@ export class AgentError extends Error {
     return STATUS[this.code] ?? 400;
   }
 }
+
+defineErrorTag(AgentError, "AgentError");
 
 export function isAgentError(error: unknown): error is AgentError {
   return error instanceof AgentError;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRouteIf } from "../src/runtime/routeIfEval.js";
+import { evaluateRouteIf } from "../src/config/routeIfEval.js";
 
 describe("evaluateRouteIf", () => {
   it("eq is type-strict: 1 is not \"1\"", () => {

@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../effect/runEffect.js";
 import type { StageChannel, StageConfig } from "../types/stage.js";
 import { ChannelRegistry, type ChannelRegistryOptions } from "./registry.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { ChannelSends } from "./ledger.js";
 import { channelKey, channelTarget, stageChannelLimit, validateStageChannels } from "./stageChannels.js";
-import type { OutboundMessage, SendReceipt } from "./types.js";
+import type { OutboundMessage } from "./types.js";
 import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 
 export type ChannelSendInput = { channel?: string; text: string; subject?: string; operationKey: string };
@@ -108,6 +110,57 @@ function hashOf(parts: unknown): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
+function channelSync<A>(run: () => A, connectionId?: string): Effect.Effect<A, ChannelError> {
+  return Effect.try({
+    try: run,
+    catch: (error) => error instanceof ChannelError
+      ? error
+      : new ChannelError("CHANNEL_CONNECTION_FAILED", false, connectionId === undefined ? undefined : { connectionId }),
+  });
+}
+
+function stageChannelSendEffect(
+  host: ChannelHost,
+  declared: readonly StageChannel[],
+  tooMany: boolean,
+  stageId: string,
+  runId: string,
+  raw: ChannelSendInput,
+): Effect.Effect<ChannelSendResult, ChannelError> {
+  return Effect.gen(function* () {
+    if (tooMany) return yield* Effect.fail(new ChannelError("CHANNEL_INVALID_INPUT"));
+    const parsed = sendSchema.safeParse(raw);
+    if (!parsed.success) return yield* Effect.fail(new ChannelError("CHANNEL_INVALID_INPUT"));
+    const input = parsed.data;
+    const channel = yield* channelSync(() => pick(declared, input.channel));
+    if (!channel.operations.includes("send")) return yield* Effect.fail(new ChannelError("CHANNEL_UNAUTHORIZED", false, { connectionId: channel.connection }));
+    const key = channelKey(channel);
+    const connectionId = channel.connection;
+    const target = yield* channelSync(() => host.registry.validateTarget(connectionId, channelTarget(channel)), connectionId);
+    const provider = yield* channelSync(() => host.registry.providerFor(connectionId), connectionId);
+    const connection = yield* channelSync(() => host.registry.resolve(connectionId), connectionId);
+    const message: OutboundMessage = { text: input.text, ...(input.subject !== undefined ? { subject: input.subject } : {}) };
+    const operationKey = hashOf([runId, stageId, key, input.operationKey]);
+    noteFeatureUsed("channel");
+    const receipt = yield* Effect.tryPromise({
+      try: () => host.sends.send(
+        { connectionId, operationKey, hash: hashOf([key, connectionId, channelTarget(channel), message]) },
+        () => provider.send(connection, target, message, { operationKey, runId, stageId }),
+      ),
+      catch: (error): ChannelError => error instanceof ChannelError
+        ? error
+        : new ChannelError("CHANNEL_CONNECTION_FAILED", false, { connectionId }),
+    });
+    return {
+      channel: key,
+      connection: connectionId,
+      ...(receipt.providerMessageId !== undefined ? { providerMessageId: receipt.providerMessageId } : {}),
+      submittedAt: receipt.submittedAt,
+      ...(receipt.warnings?.length ? { warnings: receipt.warnings } : {}),
+    };
+  });
+}
+
 /**
  * Host-side authorization and delivery for one stage. The target comes from the stage's
  * frozen `channels`, never from the caller. The caller's operation key is bound to the run,
@@ -118,31 +171,8 @@ export function stageChannels(host: ChannelHost, stage: StageConfig, runId: stri
   const stageId = stage.id;
   const tooMany = declared.length > stageChannelLimit();
   return {
-    async send(raw) {
-      if (tooMany) throw new ChannelError("CHANNEL_INVALID_INPUT");
-      const parsed = sendSchema.safeParse(raw);
-      if (!parsed.success) throw new ChannelError("CHANNEL_INVALID_INPUT");
-      const input = parsed.data;
-      const channel = pick(declared, input.channel);
-      if (!channel.operations.includes("send")) throw new ChannelError("CHANNEL_UNAUTHORIZED", false, { connectionId: channel.connection });
-      const key = channelKey(channel);
-      const target = host.registry.validateTarget(channel.connection, channelTarget(channel));
-      const provider = host.registry.providerFor(channel.connection);
-      const connection = host.registry.resolve(channel.connection);
-      const message: OutboundMessage = { text: input.text, ...(input.subject !== undefined ? { subject: input.subject } : {}) };
-      const operationKey = hashOf([runId, stageId, key, input.operationKey]);
-      noteFeatureUsed("channel");
-      const receipt: SendReceipt = await host.sends.send(
-        { connectionId: channel.connection, operationKey, hash: hashOf([key, channel.connection, channelTarget(channel), message]) },
-        () => provider.send(connection, target, message, { operationKey, runId, stageId }),
-      );
-      return {
-        channel: key,
-        connection: channel.connection,
-        ...(receipt.providerMessageId !== undefined ? { providerMessageId: receipt.providerMessageId } : {}),
-        submittedAt: receipt.submittedAt,
-        ...(receipt.warnings?.length ? { warnings: receipt.warnings } : {}),
-      };
+    send(raw) {
+      return runEffect(stageChannelSendEffect(host, declared, tooMany, stageId, runId, raw));
     },
   };
 }

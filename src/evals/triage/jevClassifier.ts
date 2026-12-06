@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../../effect/runEffect.js";
 import {
   JEV_BACKOFF_BASE_MS,
   JEV_BASE_URL,
@@ -30,7 +32,21 @@ export type JevClassifierOptions = {
 type Answer = { choice?: unknown; confidence?: unknown; probabilities?: unknown; noul?: unknown };
 type SystemOneResponse = { model?: unknown; answers?: Record<string, Answer>; usage?: { input_tokens?: unknown } };
 
-const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const defaultSleep = (ms: number): Promise<void> => runEffect(Effect.sleep(ms));
+
+export function classifierAwait<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ClassifierError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -68,42 +84,44 @@ export function createJevClassifier(options: JevClassifierOptions): FailureClass
   const sleep = options.sleep ?? defaultSleep;
   const { apiKey } = options;
 
-  async function post(body: unknown, signal: AbortSignal | undefined): Promise<SystemOneResponse> {
-    for (let attempt = 0; ; attempt++) {
-      let res: Response;
-      try {
-        res = await doFetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-          body: JSON.stringify(body),
-          ...(signal !== undefined ? { signal } : {}),
-        });
-      } catch {
-        if (signal?.aborted) throw new ClassifierError("CLASSIFIER_FAILED", "Classifier request was cancelled");
-        throw new ClassifierError("CLASSIFIER_FAILED", "Could not reach the classifier");
+  function post(body: unknown, signal: AbortSignal | undefined): Promise<SystemOneResponse> {
+    return classifierAwait(async () => {
+      for (let attempt = 0; ; attempt++) {
+        let res: Response;
+        try {
+          res = await doFetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+            body: JSON.stringify(body),
+            ...(signal !== undefined ? { signal } : {}),
+          });
+        } catch {
+          if (signal?.aborted) throw new ClassifierError("CLASSIFIER_FAILED", "Classifier request was cancelled");
+          throw new ClassifierError("CLASSIFIER_FAILED", "Could not reach the classifier");
+        }
+        if (res.status === 429) {
+          if (attempt >= maxRetries) throw new ClassifierError("CLASSIFIER_RATE_LIMITED", "Classifier rate limit; try again shortly");
+          const retryAfter = Number(res.headers.get("retry-after"));
+          const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : backoff * 2 ** attempt;
+          await res.body?.cancel().catch(() => undefined);
+          await sleep(wait);
+          continue;
+        }
+        if (res.status === 422 || res.status === 400) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new ClassifierError("CLASSIFIER_REJECTED", `Classifier rejected the request (HTTP ${res.status})`);
+        }
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          throw new ClassifierError("CLASSIFIER_FAILED", `Classifier request failed (HTTP ${res.status})`);
+        }
+        try {
+          return (await res.json()) as SystemOneResponse;
+        } catch {
+          throw new ClassifierError("CLASSIFIER_BAD_REPLY", "Classifier reply was not JSON");
+        }
       }
-      if (res.status === 429) {
-        if (attempt >= maxRetries) throw new ClassifierError("CLASSIFIER_RATE_LIMITED", "Classifier rate limit; try again shortly");
-        const retryAfter = Number(res.headers.get("retry-after"));
-        const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : backoff * 2 ** attempt;
-        await res.body?.cancel().catch(() => undefined);
-        await sleep(wait);
-        continue;
-      }
-      if (res.status === 422 || res.status === 400) {
-        await res.body?.cancel().catch(() => undefined);
-        throw new ClassifierError("CLASSIFIER_REJECTED", `Classifier rejected the request (HTTP ${res.status})`);
-      }
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined);
-        throw new ClassifierError("CLASSIFIER_FAILED", `Classifier request failed (HTTP ${res.status})`);
-      }
-      try {
-        return (await res.json()) as SystemOneResponse;
-      } catch {
-        throw new ClassifierError("CLASSIFIER_BAD_REPLY", "Classifier reply was not JSON");
-      }
-    }
+    });
   }
 
   return {

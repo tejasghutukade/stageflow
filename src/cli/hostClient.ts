@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import type { ValidationResult } from "../config/validateCatalog.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -13,10 +15,11 @@ import type {
   StopManualRecoveryResult,
 } from "../runtime/runManager.js";
 import type { RetentionSweepReport } from "../runtime/runRetentionSweep.js";
-import type { DeliverAnswerResult } from "../runtime/stageHitl.js";
+import type { DeliverAnswerResult } from "../hitl/controller.js";
 import type { RetryStageResult } from "../runtime/runRetryCoordinator.js";
 import { resolveStoreRoot, runWorkspaceDir } from "../runstore/paths.js";
 import type { RunDetail, RunStore } from "../runstore/port.js";
+import { isTerminalProjection } from "../runread/waitRun.js";
 import { clientAuthorizationHeaders, describeClientTokenSource } from "../server/controlToken.js";
 import { STAGEFLOW_CLIENT_HEADER, STAGEFLOW_CLI_CLIENT } from "../telemetry/client.js";
 
@@ -142,15 +145,13 @@ export function httpStoreReader(base: string): Pick<RunStore, "readRun"> {
 
 function isRunTerminal(detail: RunDetail): boolean {
   return (
-    detail.status === "succeeded" ||
-    detail.status === "failed" ||
-    detail.status === "cancelled" ||
+    isTerminalProjection(detail) ||
     (detail.status === "running" && detail.waiting_stage_id !== undefined)
   );
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return runEffect(Effect.sleep(ms));
 }
 
 export async function pollRunUntilTerminal(

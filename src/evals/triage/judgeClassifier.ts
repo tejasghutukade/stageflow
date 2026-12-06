@@ -1,6 +1,6 @@
 import type { SimulatorModel } from "../runner/simulatorModel.js";
 import { TRIAGE_BUCKETS, type TriageBucket } from "./constants.js";
-import { normalizeBucketProbabilities } from "./jevClassifier.js";
+import { classifierAwait, normalizeBucketProbabilities } from "./jevClassifier.js";
 import { failureTypesFor, judgeSystemPrompt, judgeUserPrompt } from "./prompts.js";
 import { ClassifierError, type ClassifyInput, type ClassifyOutput, type FailureClassifier } from "./types.js";
 
@@ -32,20 +32,21 @@ export function createJudgeClassifier(options: { model: SimulatorModel; modelId:
     model: options.modelId,
     async classify(input: ClassifyInput): Promise<ClassifyOutput> {
       const signal = input.signal ?? AbortSignal.timeout(JUDGE_CALL_TIMEOUT_MS);
-      let reply;
-      try {
-        reply = await options.model.complete({
-          system: judgeSystemPrompt(),
-          user: judgeUserPrompt({
-            targetKind: input.targetKind,
-            state: input.state,
-            graderIds: input.graderQuestions.map((q) => q.graderId),
-          }),
-          signal,
-        });
-      } catch {
-        throw new ClassifierError("CLASSIFIER_FAILED", "The judge model call failed");
-      }
+      const reply = await classifierAwait(async () => {
+        try {
+          return await options.model.complete({
+            system: judgeSystemPrompt(),
+            user: judgeUserPrompt({
+              targetKind: input.targetKind,
+              state: input.state,
+              graderIds: input.graderQuestions.map((q) => q.graderId),
+            }),
+            signal,
+          });
+        } catch {
+          throw new ClassifierError("CLASSIFIER_FAILED", "The judge model call failed");
+        }
+      });
       const parsed = extractJson(reply.text);
       const bucketRaw = parsed?.bucket;
       if (parsed === null || typeof bucketRaw !== "string" || !(TRIAGE_BUCKETS as readonly string[]).includes(bucketRaw)) {

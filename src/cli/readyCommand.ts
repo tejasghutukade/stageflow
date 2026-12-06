@@ -12,6 +12,8 @@ import {
   type ServiceProbeResult,
 } from "../server/ensureGlobalService.js";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 
 export type ReadyCheckStatus = "pass" | "fail" | "warn";
 
@@ -23,6 +25,17 @@ export type ReadyCheck = {
 };
 
 export type ReadyResult = { ok: boolean; checks: ReadyCheck[] };
+
+
+function readyCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const READY_USAGE = `Usage:
   sf ready [--json] [--pipeline <path>]
@@ -77,7 +90,7 @@ function hostStatusLabel(probe: ServiceProbeResult): ReadyCheck {
 
 async function configuredProviderIds(cwd: string): Promise<string[]> {
   try {
-    const status = await getAuthStatus(cwd);
+    const status = await readyCall(() => getAuthStatus(cwd));
     const rows = Array.isArray(status) ? status : [status];
     return rows.filter((r) => r.configured).map((r) => r.providerId);
   } catch {
@@ -110,10 +123,10 @@ export async function runReadyChecks(options: {
     message: `STAGEFLOW_HOME ${home}`,
   });
 
-  const probe = await probeGlobalServiceDetailed();
+  const probe = await readyCall(() => probeGlobalServiceDetailed());
   checks.push(hostStatusLabel(probe));
 
-  const configured = await configuredProviderIds(cwd);
+  const configured = await readyCall(() => configuredProviderIds(cwd));
   if (configured.length === 0) {
     checks.push({
       id: "provider",
@@ -130,7 +143,8 @@ export async function runReadyChecks(options: {
   }
 
   if (options.pipeline !== undefined) {
-    const outcome = await loadPipelineOutcome(options.pipeline, { cwd });
+    const pipeline = options.pipeline;
+    const outcome = await readyCall(() => loadPipelineOutcome(pipeline, { cwd }));
     if (!outcome.ok) {
       checks.push({
         id: "pipeline_load",
@@ -197,7 +211,7 @@ export async function runRunPreflight(options: {
   pipeline: string;
 }): Promise<ReadyResult> {
   const cwd = options.cwd ?? process.cwd();
-  const outcome = await loadPipelineOutcome(options.pipeline, { cwd });
+  const outcome = await readyCall(() => loadPipelineOutcome(options.pipeline, { cwd }));
   if (!outcome.ok) return { ok: true, checks: [] };
   const placeholders = findingsForModelPlaceholders(cwd, options.pipeline, outcome.value);
   if (placeholders.length === 0) return { ok: true, checks: [] };
@@ -235,10 +249,10 @@ export async function runReadyCommand(
       out.error(READY_USAGE);
       return 0;
     }
-    const result = await runReadyChecks({
+    const result = await readyCall(() => runReadyChecks({
       cwd: options.cwd,
       pipeline: parsed.pipeline,
-    });
+    }));
     if (parsed.json) {
       out.log(JSON.stringify(result, null, 2));
     } else {

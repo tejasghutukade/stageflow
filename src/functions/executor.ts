@@ -26,6 +26,7 @@ import {
   type FunctionInvokeRequest,
   type FunctionInvokeResult,
 } from "./protocol.js";
+import { functionAwait } from "./functionEffect.js";
 
 export type { FunctionInvokeRequest, FunctionInvokeResult } from "./protocol.js";
 
@@ -89,20 +90,23 @@ export class FunctionExecutor {
       if (this.waiting.length >= FUNCTION_MAX_WAITING) {
         return Promise.resolve(result("resource_limit", "function execution queue is full"));
       }
-      return new Promise((resolve) => {
-        this.waiting.push({
-          id: input.invocationId,
-          start: () => {
-            resolve(this.start(prepared.value));
-          },
-          cancel: () => {
-            resolve(result("cancelled", "function execution cancelled"));
-          },
-        });
-      });
+      return functionAwait(
+        () =>
+          new Promise((resolve) => {
+            this.waiting.push({
+              id: input.invocationId,
+              start: () => {
+                resolve(this.start(prepared.value));
+              },
+              cancel: () => {
+                resolve(result("cancelled", "function execution cancelled"));
+              },
+            });
+          }),
+      );
     }
     this.active += 1;
-    return this.start(prepared.value);
+    return functionAwait(() => this.start(prepared.value));
   }
 
   cancel(invocationId: string): Promise<void> {
@@ -117,7 +121,7 @@ export class FunctionExecutor {
     running.cancelled = true;
     running.abort.abort();
     signalProcessGroup(running.child.pid, "SIGKILL");
-    return running.exited;
+    return functionAwait(() => running.exited);
   }
 
   private start(prepared: PreparedInvoke): Promise<FunctionInvokeResult> {
@@ -254,7 +258,7 @@ export class FunctionExecutor {
       running.externalWrite = true;
     }
     const pending = this.onCapability
-      ? this.onCapability(invocationId, request, running.abort.signal)
+      ? functionAwait(() => this.onCapability!(invocationId, request, running.abort.signal))
       : Promise.resolve(deniedCapability(request.requestId));
     void pending.then(
       (value) => {

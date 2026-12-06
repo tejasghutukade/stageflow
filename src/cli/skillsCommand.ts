@@ -19,6 +19,19 @@ import { inflateRawSync } from "node:zlib";
 import path from "node:path";
 import { findProjectRoot } from "../project/findProjectRoot.js";
 import { buildStageEnvironment } from "../runtime/stageEnvironment.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function skillsCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const SKILLS_USAGE = `Usage:
   sf skills list
@@ -74,10 +87,10 @@ export async function runInstalledSkillDoctor(input: {
   } catch (err) {
     return { ok: false, status: 400, error: err instanceof Error ? err.message : String(err) };
   }
-  const destRoot = await resolveSkillInstallDest(input.projectRoot, input.skillName);
+  const destRoot = await skillsCall(() => resolveSkillInstallDest(input.projectRoot, input.skillName));
   const rel = skillDoctorScriptRelative(input.skillName);
   const script = path.join(destRoot, rel);
-  if (!(await pathExists(script))) return { ok: false, status: 404, error: `Skill ${input.skillName} has no doctor script` };
+  if (!(await skillsCall(() => pathExists(script)))) return { ok: false, status: 404, error: `Skill ${input.skillName} has no doctor script` };
   const code = (input.run ?? runSkillDoctorScript)(script, input.projectRoot, input.hostEnv ?? process.env);
   if (code !== 0) return { ok: false, status: 500, error: "skill doctor failed" };
   return { ok: true, script: rel };
@@ -217,23 +230,23 @@ function skillDestStaysInside(realSkillsDir: string, candidate: string): boolean
 
 async function resolveExistingRealPath(target: string): Promise<string> {
   try {
-    return await realpath(target);
+    return await skillsCall(() => realpath(target));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") throw err;
     const parent = path.dirname(target);
     if (parent === target) throw err;
-    return path.resolve(await realpath(parent), path.basename(target));
+    return path.resolve(await skillsCall(() => realpath(parent)), path.basename(target));
   }
 }
 
 async function resolveSkillInstallDest(projectRoot: string, skillName: string): Promise<string> {
   assertSafeSkillName(skillName);
   const skillsDir = skillsDirForRoot(projectRoot);
-  await mkdir(skillsDir, { recursive: true });
-  const realSkillsDir = await realpath(skillsDir);
+  await skillsCall(() => mkdir(skillsDir, { recursive: true }));
+  const realSkillsDir = await skillsCall(() => realpath(skillsDir));
   const destRoot = path.resolve(realSkillsDir, skillName);
-  const realDest = await resolveExistingRealPath(destRoot);
+  const realDest = await skillsCall(() => resolveExistingRealPath(destRoot));
   if (!skillDestStaysInside(realSkillsDir, realDest)) {
     throw new Error("skill destination escapes the skills directory");
   }
@@ -263,10 +276,10 @@ function shouldCopyRelative(rel: string): boolean {
  * point into the project once installed. Returns the skipped links, relative to the skill root.
  */
 async function copySkillTree(sourceRoot: string, destRoot: string): Promise<string[]> {
-  await rm(destRoot, { recursive: true, force: true });
-  await mkdir(destRoot, { recursive: true });
+  await skillsCall(() => rm(destRoot, { recursive: true, force: true }));
+  await skillsCall(() => mkdir(destRoot, { recursive: true }));
   const skipped: string[] = [];
-  await cp(sourceRoot, destRoot, {
+  await skillsCall(() => cp(sourceRoot, destRoot, {
     recursive: true,
     filter: (src) => {
       const rel = path.relative(sourceRoot, src);
@@ -276,7 +289,7 @@ async function copySkillTree(sourceRoot: string, destRoot: string): Promise<stri
       }
       return shouldCopyRelative(rel);
     },
-  });
+  }));
   return skipped;
 }
 
@@ -359,7 +372,7 @@ function readZipEntries(data: Buffer): ZipEntry[] {
 }
 
 async function extractZipBuffer(data: Buffer, destDir: string): Promise<void> {
-  await mkdir(destDir, { recursive: true });
+  await skillsCall(() => mkdir(destDir, { recursive: true }));
   const entries = readZipEntries(data);
 
   for (const entry of entries) {
@@ -396,8 +409,8 @@ async function extractZipBuffer(data: Buffer, destDir: string): Promise<void> {
     }
 
     const outPath = path.join(destDir, entry.name);
-    await mkdir(path.dirname(outPath), { recursive: true });
-    await writeFile(outPath, content);
+    await skillsCall(() => mkdir(path.dirname(outPath), { recursive: true }));
+    await skillsCall(() => writeFile(outPath, content));
   }
 }
 
@@ -406,11 +419,11 @@ async function resolveZipBytes(
   io: SkillsCommandIo,
 ): Promise<Buffer> {
   if (zipRef.startsWith("https://")) {
-    const response = await io.fetch(zipRef);
+    const response = await skillsCall(() => io.fetch(zipRef));
     if (!response.ok) {
       throw new Error(`failed to fetch zip: HTTP ${response.status}`);
     }
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await skillsCall(() => response.arrayBuffer());
     return Buffer.from(arrayBuffer);
   }
   if (/^https?:\/\//i.test(zipRef)) {
@@ -421,7 +434,7 @@ async function resolveZipBytes(
 
 async function pathExists(filePath: string): Promise<boolean> {
   try {
-    await access(filePath);
+    await skillsCall(() => access(filePath));
     return true;
   } catch {
     return false;
@@ -433,22 +446,22 @@ async function findSkillRoot(
   skillName: string,
 ): Promise<string> {
   const directBin = path.join(extractRoot, "bin", `${skillName}.mjs`);
-  if (await pathExists(directBin)) {
+  if (await skillsCall(() => pathExists(directBin))) {
     return extractRoot;
   }
 
   const nestedRoot = path.join(extractRoot, skillName);
   const nestedBin = path.join(nestedRoot, "bin", `${skillName}.mjs`);
-  if (await pathExists(nestedBin)) {
+  if (await skillsCall(() => pathExists(nestedBin))) {
     return nestedRoot;
   }
 
-  const found = await findSkillRootByBin(extractRoot, skillName);
+  const found = await skillsCall(() => findSkillRootByBin(extractRoot, skillName));
   if (found !== undefined) {
     return found;
   }
 
-  const bySkillMd = await findSkillRootBySkillMd(extractRoot);
+  const bySkillMd = await skillsCall(() => findSkillRootBySkillMd(extractRoot));
   if (bySkillMd !== undefined) {
     return bySkillMd;
   }
@@ -460,17 +473,17 @@ async function findSkillRootByBin(
   dir: string,
   skillName: string,
 ): Promise<string | undefined> {
-  const entries = await readdir(dir, { withFileTypes: true });
+  const entries = await skillsCall(() => readdir(dir, { withFileTypes: true }));
   for (const entry of entries) {
     if (!entry.isDirectory()) {
       continue;
     }
     const fullPath = path.join(dir, entry.name);
     const binScript = path.join(fullPath, "bin", `${skillName}.mjs`);
-    if (await pathExists(binScript)) {
+    if (await skillsCall(() => pathExists(binScript))) {
       return fullPath;
     }
-    const nested = await findSkillRootByBin(fullPath, skillName);
+    const nested = await skillsCall(() => findSkillRootByBin(fullPath, skillName));
     if (nested !== undefined) {
       return nested;
     }
@@ -479,14 +492,14 @@ async function findSkillRootByBin(
 }
 
 async function findSkillRootBySkillMd(dir: string): Promise<string | undefined> {
-  const entries = await readdir(dir, { withFileTypes: true });
+  const entries = await skillsCall(() => readdir(dir, { withFileTypes: true }));
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isFile() && entry.name === "SKILL.md") {
       return dir;
     }
     if (entry.isDirectory()) {
-      const nested = await findSkillRootBySkillMd(fullPath);
+      const nested = await skillsCall(() => findSkillRootBySkillMd(fullPath));
       if (nested !== undefined) {
         return nested;
       }
@@ -544,7 +557,7 @@ async function resolveInstallSource(
   if (input.fromPath !== undefined) {
     const sourceRoot = path.resolve(input.fromPath);
     try {
-      const sourceStat = await stat(sourceRoot);
+      const sourceStat = await skillsCall(() => stat(sourceRoot));
       if (!sourceStat.isDirectory()) {
         throw new Error("source path not found");
       }
@@ -562,7 +575,7 @@ async function resolveInstallSource(
     zipBytes = Buffer.from(input.zipBytes);
   } else {
     const zipRef = input.fromZip!;
-    zipBytes = await resolveZipBytes(zipRef, io);
+    zipBytes = await skillsCall(() => resolveZipBytes(zipRef, io));
     inferredZipName = inferSkillNameFromZipRef(zipRef);
   }
 
@@ -574,18 +587,18 @@ async function resolveInstallSource(
     }
   }
 
-  const extractDir = await mkdtemp(path.join(tmpdir(), "sf-skill-zip-"));
-  await extractZipBuffer(zipBytes, extractDir);
+  const extractDir = await skillsCall(() => mkdtemp(path.join(tmpdir(), "sf-skill-zip-")));
+  await skillsCall(() => extractZipBuffer(zipBytes, extractDir));
   const lookupName = input.skillName ?? inferredZipName ?? "skill";
   assertSafeSkillName(lookupName);
-  const sourceRoot = await findSkillRoot(extractDir, lookupName);
+  const sourceRoot = await skillsCall(() => findSkillRoot(extractDir, lookupName));
   const skillName = input.skillName ?? inferredZipName ?? path.basename(sourceRoot);
   assertSafeSkillName(skillName);
   return {
     sourceRoot,
     skillName,
     cleanup: async () => {
-      await rm(extractDir, { recursive: true, force: true });
+      await skillsCall(() => rm(extractDir, { recursive: true, force: true }));
     },
   };
 }
@@ -594,7 +607,7 @@ async function listSkills(projectRoot: string, io: SkillsCommandIo): Promise<voi
   const skillsDir = skillsDirForRoot(projectRoot);
   let names: string[];
   try {
-    names = await readdir(skillsDir);
+    names = await skillsCall(() => readdir(skillsDir));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return;
@@ -604,14 +617,14 @@ async function listSkills(projectRoot: string, io: SkillsCommandIo): Promise<voi
 
   for (const name of names.sort()) {
     const skillDir = path.join(skillsDir, name);
-    const skillStat = await stat(skillDir);
+    const skillStat = await skillsCall(() => stat(skillDir));
     if (!skillStat.isDirectory()) {
       continue;
     }
 
     let version = "—";
     try {
-      const pkgRaw = await readFile(path.join(skillDir, "package.json"), "utf8");
+      const pkgRaw = await skillsCall(() => readFile(path.join(skillDir, "package.json"), "utf8"));
       const pkg = JSON.parse(pkgRaw) as { version?: string };
       if (typeof pkg.version === "string" && pkg.version.length > 0) {
         version = pkg.version;
@@ -632,7 +645,7 @@ export async function installProjectSkill(
     if (input.skillName !== undefined) {
       assertSafeSkillName(input.skillName);
     }
-    const resolved = await resolveInstallSource(
+    const resolved = await skillsCall(() => resolveInstallSource(
       {
         fromPath: input.fromPath,
         fromZip: input.fromZip,
@@ -641,11 +654,11 @@ export async function installProjectSkill(
         checksum: input.checksum,
       },
       io,
-    );
+    ));
     try {
       assertSafeSkillName(resolved.skillName);
-      const destRoot = await resolveSkillInstallDest(input.projectRoot, resolved.skillName);
-      const skippedLinks = await copySkillTree(resolved.sourceRoot, destRoot);
+      const destRoot = await skillsCall(() => resolveSkillInstallDest(input.projectRoot, resolved.skillName));
+      const skippedLinks = await skillsCall(() => copySkillTree(resolved.sourceRoot, destRoot));
       if (skippedLinks.length > 0) {
         io.error(`Skipped symbolic links in the skill (not installed): ${skippedLinks.join(", ")}`);
       }
@@ -653,7 +666,7 @@ export async function installProjectSkill(
       const doctorRel = skillDoctorScriptRelative(resolved.skillName);
       const doctorScript = path.join(destRoot, doctorRel);
       let doctor: SkillDoctorDescriptor | undefined;
-      if (await pathExists(doctorScript)) {
+      if (await skillsCall(() => pathExists(doctorScript))) {
         doctor = { available: true, script: doctorRel };
         const policy = input.doctorPolicy ?? "prompt";
         if (policy === "defer") {
@@ -662,8 +675,9 @@ export async function installProjectSkill(
           let shouldRun = input.runDoctor === true;
           if (!shouldRun) {
             const tty = io.stdinIsTTY ?? defaultIo.stdinIsTTY === true;
-            if (tty && io.confirmDoctor) {
-              shouldRun = await Promise.resolve(io.confirmDoctor(doctorScript));
+            const confirmDoctor = io.confirmDoctor;
+            if (tty && confirmDoctor) {
+              shouldRun = await skillsCall(() => Promise.resolve(confirmDoctor(doctorScript)));
             }
           }
           if (shouldRun) {
@@ -687,8 +701,9 @@ export async function installProjectSkill(
         ...(doctor !== undefined ? { doctor } : {}),
       };
     } finally {
-      if (resolved.cleanup) {
-        await resolved.cleanup();
+      const cleanup = resolved.cleanup;
+      if (cleanup) {
+        await skillsCall(() => cleanup());
       }
     }
   } catch (err) {
@@ -719,11 +734,11 @@ export async function runSkillsCommand(
     }
 
     if (parsed.subcommand === "list") {
-      await listSkills(projectRoot, io);
+      await skillsCall(() => listSkills(projectRoot, io));
       return 0;
     }
 
-    const result = await installProjectSkill({
+    const result = await skillsCall(() => installProjectSkill({
       projectRoot,
       fromPath: parsed.fromPath,
       fromZip: parsed.fromZip,
@@ -731,7 +746,7 @@ export async function runSkillsCommand(
       checksum: parsed.checksum,
       runDoctor: parsed.runDoctor,
       io,
-    });
+    }));
     return result.ok ? 0 : 1;
   } catch (err) {
     io.error(err instanceof Error ? err.message : String(err));

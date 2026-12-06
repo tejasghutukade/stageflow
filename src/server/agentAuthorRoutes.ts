@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   authorSessionForApi,
   parseAgentAuthorDraft,
@@ -13,8 +15,19 @@ import {
 } from "../agents/authorSessionStore.js";
 import { parseWorkshopModel } from "../workshop/modelSettings.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function authorCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -68,7 +81,7 @@ export async function handleAgentAuthorRoutes(
     return true;
   }
   if (sessionMatch && (method === "GET" || method === "PUT" || method === "DELETE")) {
-    const sessionId = decodeURIComponent(sessionMatch[1] ?? "");
+    const sessionId = decodePathSegment(sessionMatch[1] ?? "");
     try {
       if (method === "GET") {
         json(res, 200, authorSessionForApi(sessionId));
@@ -122,14 +135,16 @@ export async function handleAgentAuthorRoutes(
     }
     const message = typeof body.message === "string" ? body.message : "";
     const model = parseWorkshopModel(body.model);
-    const result = await authorChat.runTurn({
-      host,
-      projectRoot,
-      message,
-      ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
-      draft: parseAgentAuthorDraft(body.draft),
-      ...(model ? { model } : {}),
-    });
+    const result = await authorCall(() =>
+      authorChat.runTurn({
+        host,
+        projectRoot,
+        message,
+        ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
+        draft: parseAgentAuthorDraft(body.draft),
+        ...(model ? { model } : {}),
+      }),
+    );
     json(res, 200, result);
   } catch (err) {
     const code = err instanceof Error ? err.message : "agent.internal";

@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../../effect/runEffect.js";
 import { ChannelError } from "../errors.js";
 import { httpCall, parseJson, statusFailure } from "../http.js";
 import { healthOf, receiptFor, zodValidator } from "./kit.js";
@@ -52,11 +54,6 @@ export type TelegramOptions = {
 
 type TelegramBody = { ok?: unknown; description?: unknown; result?: { message_id?: unknown; username?: unknown } };
 
-/**
- * Telegram mirrors its error in the HTTP status. A bot cannot message a user who has not
- * started it or who blocked it (403), and an unknown chat is a 400. The description is only
- * matched, never echoed.
- */
 function telegramFailure(status: number, body: TelegramBody | undefined, mode: HttpMode, connectionId: string): ChannelError {
   const detail = { connectionId };
   const description = typeof body?.description === "string" ? body.description.toLowerCase() : "";
@@ -68,10 +65,13 @@ function telegramFailure(status: number, body: TelegramBody | undefined, mode: H
   return statusFailure(status, mode, connectionId);
 }
 
-/**
- * Sends through the Telegram Bot API with a bot token. The recipient must have started the
- * bot (or the bot must be a member of the group or channel). Receiving is not part of this phase.
- */
+function networkCatch(cause: unknown, mode: HttpMode, connectionId: string): ChannelError {
+  if (cause instanceof ChannelError) return cause;
+  return mode === "send"
+    ? new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId })
+    : new ChannelError("CHANNEL_CONNECTION_FAILED", true, { connectionId });
+}
+
 export function createTelegramProvider(options: TelegramOptions = {}): ChannelProvider<TelegramConfig, TelegramTarget> {
   const doFetch = options.fetch ?? fetch;
   const base = options.baseUrl ?? TELEGRAM_BASE_URL;
@@ -86,32 +86,40 @@ export function createTelegramProvider(options: TelegramOptions = {}): ChannelPr
     validateConfig,
     validateTarget,
     describe: config => (config.botUsername ? { identity: `@${config.botUsername}` } : {}),
-    check: (connection, signal) => healthOf(async () => {
-      const result = await httpCall({
-        fetch: doFetch, url: url(connection, "getMe"), method: "GET", headers: { accept: "application/json" },
-        timeoutMs: options.checkTimeoutMs ?? 10000, signal, mode: "check", connectionId: connection.id,
+    check: (connection, signal) => healthOf(() => runEffect(Effect.gen(function* () {
+      const result = yield* Effect.tryPromise({
+        try: () => httpCall({
+          fetch: doFetch, url: url(connection, "getMe"), method: "GET", headers: { accept: "application/json" },
+          timeoutMs: options.checkTimeoutMs ?? 10000, signal, mode: "check", connectionId: connection.id,
+        }),
+        catch: cause => networkCatch(cause, "check", connection.id),
       });
       const body = parseJson(result.text) as TelegramBody | undefined;
-      if (result.status < 200 || result.status >= 300) throw telegramFailure(result.status, body, "check", connection.id);
-      if (body?.ok !== true) throw new ChannelError("CHANNEL_CONNECTION_FAILED", true, { connectionId: connection.id });
+      if (result.status < 200 || result.status >= 300) return yield* Effect.fail(telegramFailure(result.status, body, "check", connection.id));
+      if (body?.ok !== true) return yield* Effect.fail(new ChannelError("CHANNEL_CONNECTION_FAILED", true, { connectionId: connection.id }));
       const pinned = connection.config.botUsername;
       if (pinned !== undefined && String(body.result?.username).toLowerCase() !== pinned.toLowerCase()) {
-        throw new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "botUsername" });
+        return yield* Effect.fail(new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "botUsername" }));
       }
-    }),
-    async send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
+    }))),
+    send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
       const text = message.subject ? `${message.subject}\n\n${message.text}` : message.text;
-      if (text.length > TELEGRAM_MAX_TEXT) throw new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "text" });
-      const result = await httpCall({
-        fetch: doFetch, url: url(connection, "sendMessage"), method: "POST", headers: { accept: "application/json" },
-        body: { chat_id: target.chatId, text, link_preview_options: { is_disabled: true } },
-        timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
-      });
-      const body = parseJson(result.text) as TelegramBody | undefined;
-      if (result.status < 200 || result.status >= 300) throw telegramFailure(result.status, body, "send", connection.id);
-      if (body?.ok !== true) throw new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId: connection.id });
-      const id = body.result?.message_id;
-      return receiptFor(typeof id === "number" ? String(id) : undefined);
+      return runEffect(Effect.gen(function* () {
+        if (text.length > TELEGRAM_MAX_TEXT) return yield* Effect.fail(new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "text" }));
+        const result = yield* Effect.tryPromise({
+          try: () => httpCall({
+            fetch: doFetch, url: url(connection, "sendMessage"), method: "POST", headers: { accept: "application/json" },
+            body: { chat_id: target.chatId, text, link_preview_options: { is_disabled: true } },
+            timeoutMs: options.sendTimeoutMs ?? 30000, mode: "send", connectionId: connection.id,
+          }),
+          catch: cause => networkCatch(cause, "send", connection.id),
+        });
+        const body = parseJson(result.text) as TelegramBody | undefined;
+        if (result.status < 200 || result.status >= 300) return yield* Effect.fail(telegramFailure(result.status, body, "send", connection.id));
+        if (body?.ok !== true) return yield* Effect.fail(new ChannelError("CHANNEL_SEND_OUTCOME_UNKNOWN", false, { connectionId: connection.id }));
+        const id = body.result?.message_id;
+        return receiptFor(typeof id === "number" ? String(id) : undefined);
+      }));
     },
   };
 }

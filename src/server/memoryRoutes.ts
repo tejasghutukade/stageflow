@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { MemoryError, type MemoryErrorCode, type MemoryHost } from "../memory/host.js";
+import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -21,6 +24,16 @@ const STATUS: Record<MemoryErrorCode, number> = {
   MEMORY_UNREADABLE: 500,
 };
 
+function memoryCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof MemoryError ? cause : cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
+
 async function readBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -40,7 +53,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 function memoryId(raw: string): string {
   try {
-    return decodeURIComponent(raw);
+    return decodePathSegment(raw);
   } catch {
     throw new MemoryError("MEMORY_INVALID_ID");
   }
@@ -78,7 +91,7 @@ export async function handleMemoryRoutes(
 
   try {
     if (collection && method === "GET") {
-      json(res, 200, { memories: await host.list() });
+      json(res, 200, { memories: await memoryCall(() => host.list()) });
       return true;
     }
     if (collection && method === "POST") {
@@ -86,14 +99,15 @@ export async function handleMemoryRoutes(
       if (typeof body.id !== "string" || typeof body.description !== "string") {
         throw new MemoryError("MEMORY_INVALID_ID");
       }
-      const created = await host.create({ id: body.id, description: body.description });
+      const input = { id: body.id, description: body.description };
+      const created = await memoryCall(() => host.create(input));
       json(res, 201, created);
       return true;
     }
     if (detail && method === "GET") {
       const id = memoryId(detail[1]!);
-      const meta = await host.readMeta(id);
-      const page = await host.read(id);
+      const meta = await memoryCall(() => host.readMeta(id));
+      const page = await memoryCall(() => host.read(id));
       json(res, 200, { ...meta, body: page });
       return true;
     }
@@ -101,24 +115,24 @@ export async function handleMemoryRoutes(
       const id = memoryId(detail[1]!);
       const payload = await readBody(req) as { body?: unknown };
       const body = textField(payload.body, "MEMORY_TOO_LARGE");
-      await host.replace(id, body);
-      const meta = await host.readMeta(id);
+      await memoryCall(() => host.replace(id, body));
+      const meta = await memoryCall(() => host.readMeta(id));
       json(res, 200, { ...meta, body });
       return true;
     }
     if (previousCover && method === "GET") {
       const id = memoryId(previousCover[1]!);
-      json(res, 200, { body: await host.readPreviousCover(id) });
+      json(res, 200, { body: await memoryCall(() => host.readPreviousCover(id)) });
       return true;
     }
     if (cards && method === "GET") {
       const id = memoryId(cards[1]!);
       const key = queryKey(req);
       if (key === null) {
-        json(res, 200, { keys: await host.listCards(id) });
+        json(res, 200, { keys: await memoryCall(() => host.listCards(id)) });
         return true;
       }
-      json(res, 200, { body: await host.readCard(id, key) });
+      json(res, 200, { body: await memoryCall(() => host.readCard(id, key)) });
       return true;
     }
     if (cards && method === "PATCH") {
@@ -126,14 +140,15 @@ export async function handleMemoryRoutes(
       const payload = await readBody(req) as { key?: unknown; body?: unknown };
       const key = textField(payload.key, "MEMORY_INVALID_KEY");
       const body = textField(payload.body, "MEMORY_TOO_LARGE");
-      await host.updateCard(id, key, body);
+      await memoryCall(() => host.updateCard(id, key, body));
       json(res, 200, { body });
       return true;
     }
     if (cards && method === "DELETE") {
       const id = memoryId(cards[1]!);
       const payload = await readBody(req) as { key?: unknown };
-      await host.deleteCard(id, textField(payload.key, "MEMORY_INVALID_KEY"));
+      const key = textField(payload.key, "MEMORY_INVALID_KEY");
+      await memoryCall(() => host.deleteCard(id, key));
       json(res, 200, { removed: true });
       return true;
     }
@@ -141,7 +156,7 @@ export async function handleMemoryRoutes(
       const id = memoryId(previousCard[1]!);
       const key = queryKey(req);
       if (key === null) throw new MemoryError("MEMORY_INVALID_KEY");
-      json(res, 200, { body: await host.readPreviousCard(id, key) });
+      json(res, 200, { body: await memoryCall(() => host.readPreviousCard(id, key)) });
       return true;
     }
   } catch (error) {

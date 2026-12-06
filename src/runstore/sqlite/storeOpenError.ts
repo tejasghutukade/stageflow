@@ -1,9 +1,11 @@
+import { defineErrorTag } from "../../effect/errorTag.js";
 export type StoreOpenErrorCode =
   | "store_integrity_failed"
   | "store_unsupported_filesystem"
   | "tmpdir_unusable";
 
 export class StoreOpenError extends Error {
+  declare readonly _tag: "StoreOpenError";
   readonly code: StoreOpenErrorCode;
   readonly detail?: Record<string, unknown>;
 
@@ -18,3 +20,5 @@ export class StoreOpenError extends Error {
     if (detail !== undefined) this.detail = detail;
   }
 }
+
+defineErrorTag(StoreOpenError, "StoreOpenError");

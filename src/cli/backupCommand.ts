@@ -8,6 +8,19 @@ import {
   createRunStoreAfterHostEnsure,
 } from "../runstore/createStore.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function backupCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const BACKUP_USAGE = `Usage:
   sf backup [--out <file>] [--db-only] [--no-credentials] [--no-artifacts] [--include-a2a-artifacts] [--json]
@@ -100,10 +113,10 @@ export async function runBackupCommand(
   }
 
   const home = globalStageflowHome();
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await backupCall(() => createRunStoreAfterHostEnsure(
     { rootDir: home },
     () => ensureGlobalService(),
-  );
+  ));
   if (!opened.ok) {
     out.error(opened.message);
     return 1;
@@ -111,7 +124,7 @@ export async function runBackupCommand(
   const store = opened.store;
 
   try {
-    const result = await createBackup({
+    const result = await backupCall(() => createBackup({
       store,
       homeDir: home,
       outPath:
@@ -121,7 +134,7 @@ export async function runBackupCommand(
       noCredentials: parsed.noCredentials,
       noArtifacts: parsed.noArtifacts,
       includeA2aArtifacts: parsed.includeA2aArtifacts,
-    });
+    }));
 
     if (!parsed.dbOnly && !parsed.noCredentials) {
       out.error(
@@ -144,6 +157,6 @@ export async function runBackupCommand(
     out.error(message);
     return 1;
   } finally {
-    await store.close();
+    await backupCall(() => store.close());
   }
 }

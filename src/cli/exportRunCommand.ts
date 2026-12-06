@@ -10,6 +10,19 @@ import {
 import type { RunStatus } from "../runstore/port.js";
 import { buildRunExportPayload } from "../runstore/exportRunPayload.js";
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function exportRunCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const EXPORT_RUN_USAGE = `Usage:
   sf export-run --run <runId> [--from <sf-run.json>] [--out <file>]`;
@@ -154,10 +167,10 @@ export async function runExportRunCommand(
     return 1;
   }
 
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await exportRunCall(() => createRunStoreAfterHostEnsure(
     { rootDir: globalStageflowHome() },
     () => ensureGlobalService(),
-  );
+  ));
   if (!opened.ok) {
     out.error(opened.message);
     return 1;
@@ -165,7 +178,7 @@ export async function runExportRunCommand(
   const store = opened.store;
 
   try {
-    const detail = await store.readRun(runId);
+    const detail = await exportRunCall(() => store.readRun(runId));
     assertRunExportable(detail.status, runId);
     const projection = buildRunExportPayload(detail);
     const json = JSON.stringify(projection, null, 2);

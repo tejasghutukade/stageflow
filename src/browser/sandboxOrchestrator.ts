@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type SandboxLabels = {
   scope: string;
   runId: string;
@@ -47,6 +48,7 @@ export type SandboxErrorClass =
   | "failed";
 
 export class SandboxError extends Error {
+  declare readonly _tag: "SandboxError";
   constructor(
     readonly errorClass: SandboxErrorClass,
     message: string,
@@ -55,6 +57,8 @@ export class SandboxError extends Error {
     this.name = "SandboxError";
   }
 }
+
+defineErrorTag(SandboxError, "SandboxError");
 
 export interface BrowserSandboxOrchestrator {
   start(request: SandboxStartRequest): Promise<SandboxInfo>;

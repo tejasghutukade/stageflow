@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import { BackupError, createBackup } from "../runstore/backup.js";
 import type { RunStore } from "../runstore/port.js";
@@ -46,10 +48,7 @@ export type UpdateCancelResult =
   | { status: 200; apply: null; lastOutcome: UpdateLastOutcome }
   | UpdateApplyFailure;
 
-const sleepDefault = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
+const sleepDefault = (ms: number): Promise<void> => runEffect(Effect.sleep(ms));
 
 export class UpdateApplyController {
   private readonly homeDir: string;

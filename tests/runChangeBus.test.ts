@@ -136,6 +136,33 @@ describe("RunChangeBus", () => {
     expect(seen).toEqual(["r1"]);
   });
 
+  it("delivers each event to every listener synchronously and in order", () => {
+    const bus = createRunChangeBus();
+    const a: string[] = [];
+    const b: string[] = [];
+    bus.on((e) => a.push(e.runId));
+    bus.on((e) => b.push(e.runId));
+    bus.emit({ runId: "r1", kind: "created" });
+    bus.emit({ runId: "r2", kind: "status" });
+    expect(a).toEqual(["r1", "r2"]);
+    expect(b).toEqual(["r1", "r2"]);
+  });
+
+  it("an unsubscribed listener sees nothing and emit with none is a no-op", () => {
+    const bus = createRunChangeBus();
+    expect(() => bus.emit({ runId: "r0", kind: "status" })).not.toThrow();
+    const seen: string[] = [];
+    const listener = (e: { runId: string }) => seen.push(e.runId);
+    const off = bus.on(listener);
+    bus.emit({ runId: "r1", kind: "status" });
+    off();
+    bus.emit({ runId: "r2", kind: "status" });
+    bus.on(listener);
+    bus.off(listener);
+    bus.emit({ runId: "r3", kind: "status" });
+    expect(seen).toEqual(["r1"]);
+  });
+
   it("exposes every RunStore method on the wrap", () => {
     const store = wrapRunStoreWithChangeBus(
       createRunStore({ rootDir: path.join(tmpdir(), "sf-bus-complete") }),

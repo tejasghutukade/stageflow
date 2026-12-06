@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const engineDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/engine");
 const IMPORT = /(?:^|\n)\s*(import|export)\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']+)["']/g;
-const PURE_RUNTIME_HELPERS = new Set(["../runtime/joinReadiness.js", "../runtime/dagTraversal.js"]);
+const PURE_RUNTIME_HELPERS = new Set(["../runtime/dagTraversal.js"]);
 const FORBIDDEN = /^(node:)?(fs|fs\/promises|child_process)$|better-sqlite3|node:sqlite/;
 
 function files(dir: string): string[] {

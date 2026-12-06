@@ -214,6 +214,14 @@ describe("createBackup", () => {
 });
 
 describe("resolveBackupDownloadPath", () => {
+  it("answers backup_not_found when the backups directory or the file is missing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-backup-missing-dir-"));
+    const home = storeRootFor(root);
+    await expect(resolveBackupDownloadPath("snap.tar.gz", home)).rejects.toMatchObject({ code: "backup_not_found" });
+    await mkdir(backupsDir(home), { recursive: true });
+    await expect(resolveBackupDownloadPath("snap.tar.gz", home)).rejects.toMatchObject({ code: "backup_not_found" });
+  });
+
   it("rejects .PARTIAL by name (case-insensitive)", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-backup-partial-name-"));
     const home = storeRootFor(root);

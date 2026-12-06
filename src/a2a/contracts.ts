@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type ApplicationErrorCategory =
   | "invalid-input"
@@ -12,6 +13,7 @@ export type ApplicationErrorCategory =
   | "not-found";
 
 export class A2aApplicationError extends Error {
+  declare readonly _tag: "A2aApplicationError";
   constructor(
     readonly category: ApplicationErrorCategory,
     message: string,
@@ -21,6 +23,8 @@ export class A2aApplicationError extends Error {
     this.name = "A2aApplicationError";
   }
 }
+
+defineErrorTag(A2aApplicationError, "A2aApplicationError");
 
 const invokeDataPart = z.object({
   contractVersion: z.literal(1),

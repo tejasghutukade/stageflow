@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import { MemoryError, type MemoryHost } from "../memory/host.js";
 import {
   getMemoryFlatSchema,
@@ -12,11 +14,25 @@ function schemaError(message: string) {
   return textResult({ code: "invalid_arguments", message, status: 400 }, true);
 }
 
+function memoryDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof MemoryError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
+
 async function call(deps: McpToolDeps, work: (host: MemoryHost) => Promise<unknown>) {
   const host = deps.memories;
   if (!host) return textResult({ error: "MEMORIES_UNAVAILABLE" }, true);
   try {
-    return textResult(await work(host));
+    return textResult(await memoryDep(() => work(host)));
   } catch (error) {
     if (error instanceof MemoryError) return textResult({ error: error.code }, true);
     throw error;

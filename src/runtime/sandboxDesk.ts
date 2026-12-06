@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { access, mkdir, rename, rm, stat } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import {
   copyFromSandboxContainer,
@@ -91,6 +93,13 @@ export function buildSandboxDesk(input: {
   return { bindings };
 }
 
+function sandboxDeskIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
 async function pathExists(target: string): Promise<boolean> {
   try {
     await access(target);
@@ -100,7 +109,7 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-export async function populateSandboxDesk(params: {
+async function populateSandboxDeskWork(params: {
   containerName: string;
   dockerBin?: string;
   desk: SandboxDesk;
@@ -142,7 +151,15 @@ export async function populateSandboxDesk(params: {
   }
 }
 
-export async function syncSandboxDesk(params: {
+export async function populateSandboxDesk(params: {
+  containerName: string;
+  dockerBin?: string;
+  desk: SandboxDesk;
+}): Promise<void> {
+  return runEffect(sandboxDeskIo(() => populateSandboxDeskWork(params)));
+}
+
+async function syncSandboxDeskWork(params: {
   containerName: string;
   dockerBin?: string;
   desk: SandboxDesk;
@@ -151,6 +168,14 @@ export async function syncSandboxDesk(params: {
     if (!binding.copyOut) continue;
     await copyBindingOut(params, binding);
   }
+}
+
+export async function syncSandboxDesk(params: {
+  containerName: string;
+  dockerBin?: string;
+  desk: SandboxDesk;
+}): Promise<void> {
+  return runEffect(sandboxDeskIo(() => syncSandboxDeskWork(params)));
 }
 
 async function copyBindingIn(

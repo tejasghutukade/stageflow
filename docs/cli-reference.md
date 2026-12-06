@@ -105,6 +105,8 @@ Busy codes: `busy_capacity` (admission queue full — active-slot exhaustion que
 
 Cancel signals stage workers via process-group kill (SIGTERM, then SIGKILL escalation) so agent grandchildren are included. Until Slot 5 auth, destructive Host verbs rely on `isMutatingApi` loopback gating and local bind only.
 
+**Ctrl+C on `sf run`** exits `130` and leaves the run going on the Host. It does not cancel it; stop it with `sf runs cancel --run <runId> --reason <text>`. Unlike `sf run`, `sf eval run` (Ctrl+C cancels the eval run) and `sf runs wait` (Ctrl+C stops the wait only, exit `130`) handle SIGINT as documented on their own pages. `sf run --json` without `--task` or `--pipeline` prints `{ "error": "Missing --task and/or --pipeline" }` and exits `1`.
+
 Validation failure during `sf run --json` prints **validate-shaped** JSON (`ok`, `scope`, `checks`, `findings`…) with **no** `outcome` / `runId` (exit `1`). Start-run pairing warnings (for example `pipeline.model_applies`) appear as optional `findings[]` on the completion document (`file` remapped from `path`) and do not change `ok` / `outcome` / exit codes. Omitted `task.input` is `{}` against entry `io.input.schema`; mismatch is `task.invalid_shape` and fails start-run. See [CI / headless](ci.md#json-stdout).
 
 Example:
@@ -563,7 +565,7 @@ Without `--json`, both print as `<code>: <reason>` on stderr.
 
 HTTP: `GET /api/triggers`, `GET /api/triggers/:id`, `POST /api/triggers/:id/fire` with an optional `task` body field (`202` with `{ runId, queued?, queuePosition?, queuedCode? }` on accept, `422` with `{ error, code }` on a mode mismatch). Same mutate / loopback gating notes as other mutating Host verbs (see [`sf runs`](#sf-runs) above).
 
-There is also `POST /api/triggers/:id/webhook`, for a `webhook`-sourced `event`-kind trigger — see [YAML catalog — Webhook adapter](yaml-catalog.md#webhook-adapter-eventsource-webhook). It has no `sf trigger`/CLI or MCP counterpart: it's called by whatever external service sends the webhook, not by an operator, and it authenticates via the trigger's own HMAC signature rather than a bearer token.
+There is also `POST /api/triggers/:id/webhook` (optional `Idempotency-Key` header, see the webhook adapter), for a `webhook`-sourced `event`-kind trigger — see [YAML catalog — Webhook adapter](yaml-catalog.md#webhook-adapter-eventsource-webhook). It has no `sf trigger`/CLI or MCP counterpart: it's called by whatever external service sends the webhook, not by an operator, and it authenticates via the trigger's own HMAC signature rather than a bearer token.
 
 ## `sf envelope get`
 
@@ -689,6 +691,8 @@ sf restore <file> [--force] [--json]
 |------|-------------|
 | `--force` | Allow major `stageflow_version` mismatch |
 | `--json` | Machine-readable result |
+
+With `--json` a failure prints one object `{ "ok": false, "error": "<message>", "code": "<code>" }` on stdout and exits non-zero, like the other `--json` verbs.
 
 HTTP: `POST /api/restore` with `{ "backup": "<name>" }` (drive) → `202` then drain; boot applies before opening the store.
 

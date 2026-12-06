@@ -1,0 +1,72 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import type { RunStore } from "../runstore/port.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
+import { isTrustedLocalHttpRequest } from "./allowedHosts.js";
+import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
+
+export async function handleProjectRoutes(
+  req: IncomingMessage,
+  method: string,
+  pathname: string,
+  deps: { store: RunStore },
+  res: ServerResponse,
+  json: Json,
+): Promise<boolean> {
+  const { store } = deps;
+  if (method === "POST" && pathname === "/api/projects") {
+    if (!isTrustedLocalHttpRequest(req)) {
+      json(res, 403, {
+        error:
+          "ensure_project is only allowed from trusted local clients (loopback peer and Host)",
+        code: "ensure_project_not_allowed",
+      });
+      return true;
+    }
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const projectRoot =
+      body !== null &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as { project_root?: unknown }).project_root === "string"
+        ? (body as { project_root: string }).project_root.trim()
+        : "";
+    if (!projectRoot) {
+      json(res, 400, { error: "project_root is required" });
+      return true;
+    }
+    if (!path.isAbsolute(projectRoot)) {
+      json(res, 400, {
+        error: "project_root must be an absolute path",
+      });
+      return true;
+    }
+    try {
+      const registered = await runEffect(
+      Effect.gen(function* () {
+        const runStore = yield* RunStoreService;
+        return yield* runStore.ensureProject(projectRoot);
+      }).pipe(Effect.provide(runStoreFromInstance(store))),
+    );
+      json(res, 200, { project_root: registered });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      json(res, 400, {
+        error: message,
+        code: "invalid_project_root",
+      });
+    }
+    return true;
+  }
+
+  return false;
+}

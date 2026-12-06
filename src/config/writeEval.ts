@@ -1,4 +1,6 @@
 import { access, readFile } from "node:fs/promises";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import {
@@ -83,6 +85,13 @@ const CHECK_ORDER = ["path", "op", "value"];
 const TOOL_ARG_ORDER = ["tool", "path", "op", "value"];
 const FINAL_REPLY_ORDER = ["op", "value"];
 const FLOW_LISTS = new Set(["checks", "args", "final_reply"]);
+
+function configIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
 
 export type EvalWriteResult = {
   id: string;
@@ -374,15 +383,19 @@ function validateEvalText(text: string, absPath: string, projectRoot: string): V
 }
 
 async function exists(abs: string): Promise<boolean> {
-  try {
-    await access(abs);
-    return true;
-  } catch {
-    return false;
-  }
+  return runEffect(
+    configIo(async () => {
+      try {
+        await access(abs);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
 }
 
-export async function createEvalFile(input: {
+async function createEvalFileWork(input: {
   projectRoot: string;
   definition: EvalFile;
   directory?: string;
@@ -418,7 +431,15 @@ export async function createEvalFile(input: {
   };
 }
 
-export async function updateEvalFile(input: {
+export async function createEvalFile(input: {
+  projectRoot: string;
+  definition: EvalFile;
+  directory?: string;
+}): Promise<EvalWriteResult> {
+  return runEffect(configIo(() => createEvalFileWork(input)));
+}
+
+async function updateEvalFileWork(input: {
   projectRoot: string;
   id: string;
   definition?: unknown;
@@ -455,4 +476,14 @@ export async function updateEvalFile(input: {
     fileHash: contentHash(text),
     findings,
   };
+}
+
+export async function updateEvalFile(input: {
+  projectRoot: string;
+  id: string;
+  definition?: unknown;
+  yaml?: string;
+  baseHash: string;
+}): Promise<EvalWriteResult> {
+  return runEffect(configIo(() => updateEvalFileWork(input)));
 }

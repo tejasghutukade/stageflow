@@ -3,6 +3,8 @@ import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { Effect, Exit, Fiber, Semaphore } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   logger as rootLogger,
   resolveLogMaxLineBytes,
@@ -112,11 +114,6 @@ export type ActiveStageProcess = {
 type TrackedChild = ActiveStageProcess & {
   child: ChildProcess;
   hostInitiatedKill: boolean;
-};
-
-type WaitQueueEntry = {
-  runId: string;
-  resolve: (cancelled: boolean) => void;
 };
 
 export type StageProcessLauncherOptions = {
@@ -259,6 +256,8 @@ function resultFromWorkerMessage(msg: StageWorkerResult): StageLaunchResult {
   return { type: "failed", reason: msg.reason };
 }
 
+const DEFAULT_KILL_AFTER_MS = 5000;
+
 export function signalProcessGroup(
   pid: number | undefined,
   signal: NodeJS.Signals,
@@ -278,6 +277,118 @@ export function signalProcessGroup(
   }
 }
 
+export type ProcessEntry = { pid: number; ppid: number; pgid: number };
+
+export function parseProcStat(raw: string): ProcessEntry[] {
+  const out: ProcessEntry[] = [];
+  for (const record of raw.split(/\n(?=\d+ \()/)) {
+    const match = /^(\d+) \(/.exec(record);
+    const close = record.lastIndexOf(")");
+    if (!match || close < match[0].length) continue;
+    const rest = record.slice(close + 1).trim().split(/\s+/);
+    const pid = Number(match[1]);
+    const ppid = Number(rest[1]);
+    const pgid = Number(rest[2]);
+    if (
+      /^[A-Za-z]$/.test(rest[0] ?? "") &&
+      Number.isInteger(ppid) &&
+      Number.isInteger(pgid)
+    ) {
+      out.push({ pid, ppid, pgid });
+    }
+  }
+  return out;
+}
+
+function parsePsOutput(raw: string): ProcessEntry[] {
+  const out: ProcessEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match) {
+      out.push({ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]) });
+    }
+  }
+  return out;
+}
+
+function readProcessTable(): ProcessEntry[] {
+  const options = {
+    encoding: "utf8" as const,
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 2000,
+    stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"],
+  };
+  if (process.platform === "linux") {
+    try {
+      return parseProcStat(
+        childProcess.execFileSync(
+          "sh",
+          ["-c", "cat /proc/[0-9]*/stat 2>/dev/null; exit 0"],
+          options,
+        ),
+      );
+    } catch {
+      return [];
+    }
+  }
+  try {
+    return parsePsOutput(
+      childProcess.execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], options),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function snapshotDescendants(rootPid: number | undefined): Map<number, ProcessEntry> {
+  const found = new Map<number, ProcessEntry>();
+  if (rootPid === undefined || process.platform === "win32") return found;
+  const table = readProcessTable();
+  const byParent = new Map<number, ProcessEntry[]>();
+  for (const entry of table) {
+    const list = byParent.get(entry.ppid) ?? [];
+    list.push(entry);
+    byParent.set(entry.ppid, list);
+  }
+  const stack = [rootPid];
+  while (stack.length > 0 && found.size < 4096) {
+    for (const entry of byParent.get(stack.pop()!) ?? []) {
+      if (found.has(entry.pid) || entry.pid === process.pid || entry.pid === rootPid) continue;
+      found.set(entry.pid, entry);
+      stack.push(entry.pid);
+    }
+  }
+  return found;
+}
+
+export function signalDescendants(
+  tracked: ReadonlyMap<number, ProcessEntry>,
+  signal: NodeJS.Signals,
+): void {
+  if (process.platform === "win32" || tracked.size === 0) return;
+  const live = new Map(readProcessTable().map((entry) => [entry.pid, entry]));
+  const hostPgid = live.get(process.pid)?.pgid;
+  for (const [pid, recorded] of tracked) {
+    if (pid === process.pid || pid <= 1) continue;
+    const current = live.get(pid);
+    if (!current || current.pgid !== recorded.pgid) continue;
+    if (
+      current.ppid !== recorded.ppid &&
+      current.ppid !== 1 &&
+      live.has(recorded.ppid)
+    ) {
+      continue;
+    }
+    if (recorded.pgid === pid && pid !== hostPgid) signalProcessGroup(pid, signal);
+    try {
+      process.kill(pid, signal);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ESRCH" && code !== "EPERM") throw error;
+    }
+  }
+}
+
 export class StageProcessLauncher {
   private readonly maxActive: number;
   private readonly env: Record<string, string | undefined>;
@@ -287,9 +398,9 @@ export class StageProcessLauncher {
   private readonly logger: Logger;
   private readonly forkFn: typeof childProcess.fork;
   private readonly active = new Map<string, TrackedChild>();
-  private readonly waitQueue: WaitQueueEntry[] = [];
+  private readonly capacity: Semaphore.Semaphore | undefined;
+  private readonly waiters = new Map<string, Set<Fiber.Fiber<number>>>();
   private readonly cancelledRuns = new Set<string>();
-  private slotsHeld = 0;
   private readonly heapMb: number;
   private readonly functionInvokerOption: StageFunctionHost | undefined;
   private resolvedFunctionInvoker: StageFunctionHost | undefined;
@@ -343,6 +454,9 @@ export class StageProcessLauncher {
       this.env,
       options.maxActiveStageProcesses,
     );
+    this.capacity = Number.isFinite(this.maxActive)
+      ? Semaphore.makeUnsafe(this.maxActive)
+      : undefined;
     this.heapMb = getContainerLimits().maxOldSpaceSizeMb;
     this.cliEntry = options.cliEntry ?? defaultStageCliEntry();
     this.workerExecArgv = [
@@ -428,32 +542,61 @@ export class StageProcessLauncher {
     }
   }
 
-  async launch(input: StageLaunchInput): Promise<StageLaunchResult> {
+  launch(input: StageLaunchInput): Promise<StageLaunchResult> {
+    return runEffect(this.launchEffect(input));
+  }
+
+  launchEffect(input: StageLaunchInput): Effect.Effect<StageLaunchResult> {
+    return Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () => this.acquireLaunch(input),
+        catch: (cause) => cause,
+      }).pipe(Effect.orDie),
+      (acquired) =>
+        acquired.tracked === undefined
+          ? Effect.promise(() => acquired.result)
+          : Effect.tryPromise({
+              try: () => acquired.result,
+              catch: (cause) => cause,
+            }).pipe(Effect.orDie),
+      (acquired, exit) =>
+        acquired.tracked !== undefined &&
+        !Exit.isSuccess(exit) &&
+        acquired.tracked.child.exitCode == null &&
+        acquired.tracked.child.signalCode == null
+          ? this.terminateChild(acquired.tracked, DEFAULT_KILL_AFTER_MS)
+          : Effect.void,
+    );
+  }
+
+  private async acquireLaunch(
+    input: StageLaunchInput,
+  ): Promise<{ tracked?: TrackedChild; result: Promise<StageLaunchResult> }> {
     try {
       if (input.stage?.email?.length) validateStageEmailAccounts(this.emailHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir).accounts, input.stage);
     } catch (error) {
-      if (error instanceof EmailError) return { type: "failed", reason: error.code };
+      if (error instanceof EmailError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
       throw error;
     }
     try {
       if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir), input.stage);
     } catch (error) {
-      if (error instanceof ChannelError) return { type: "failed", reason: error.code };
+      if (error instanceof ChannelError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
       throw error;
     }
     input = { ...input, stage: input.stage ? structuredClone(input.stage) : undefined };
     const acquired = await this.waitForCapacity(input.runId);
     if (!acquired) {
-      return { type: "failed", reason: "cancelled" };
+      return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
     }
     let slotOwnedBySpawn = false;
     try {
       if (this.cancelledRuns.has(input.runId)) {
-        return { type: "failed", reason: "cancelled" };
+        return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
       }
-      const resultPromise = this.spawnAndWait(input);
+      const spawned = this.spawnAndWait(input);
       slotOwnedBySpawn = true;
-      return await resultPromise;
+      return spawned;
     } finally {
       if (!slotOwnedBySpawn) {
         this.releaseCapacity();
@@ -474,16 +617,11 @@ export class StageProcessLauncher {
 
   async cancelRun(runId: string, killAfterMs = 5000): Promise<void> {
     this.cancelledRuns.add(runId);
-    const remaining: WaitQueueEntry[] = [];
-    for (const entry of this.waitQueue) {
-      if (entry.runId === runId) {
-        entry.resolve(true);
-      } else {
-        remaining.push(entry);
-      }
+    const waiting = this.waiters.get(runId);
+    if (waiting !== undefined) {
+      this.waiters.delete(runId);
+      await runEffect(Fiber.interruptAll(waiting));
     }
-    this.waitQueue.length = 0;
-    this.waitQueue.push(...remaining);
 
     const children = [...this.active.values()].filter(
       (entry) => entry.runId === runId,
@@ -507,72 +645,99 @@ export class StageProcessLauncher {
       entry.hostInitiatedKill = true;
     }
 
-    await Promise.all(
-      children.map(
-        (entry) =>
-          new Promise<void>((resolve) => {
-            const child = entry.child;
-            const pid = child.pid;
-            let settled = false;
-            let exited = false;
-            let escalateTimer: NodeJS.Timeout | undefined;
-            const finish = () => {
-              if (settled) return;
-              settled = true;
-              if (escalateTimer !== undefined) clearTimeout(escalateTimer);
-              resolve();
-            };
-            child.once("exit", () => {
-              exited = true;
-              // Parent may exit on SIGTERM while SIGTERM-proof grandchildren remain.
-              signalProcessGroup(pid, "SIGKILL");
-              finish();
-            });
-            signalProcessGroup(pid, "SIGTERM");
-            if (killAfterMs > 0) {
-              escalateTimer = setTimeout(() => {
-                if (!exited) {
-                  signalProcessGroup(pid, "SIGKILL");
-                }
-              }, killAfterMs);
-            }
-          }),
+    await runEffect(
+      Effect.all(
+        children.map((entry) => this.terminateChild(entry, killAfterMs)),
+        { concurrency: children.length },
       ),
     );
+  }
+
+  private terminateChild(
+    entry: TrackedChild,
+    killAfterMs: number,
+  ): Effect.Effect<void> {
+    entry.hostInitiatedKill = true;
+    return Effect.callback<void>((resume) => {
+      const child = entry.child;
+      const pid = child.pid;
+      let settled = false;
+      let exited = false;
+      let escalateTimer: NodeJS.Timeout | undefined;
+      const tracked = snapshotDescendants(pid);
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (escalateTimer !== undefined) clearTimeout(escalateTimer);
+        resume(Effect.void);
+      };
+      child.once("exit", () => {
+        exited = true;
+        signalProcessGroup(pid, "SIGKILL");
+        signalDescendants(tracked, "SIGKILL");
+        finish();
+      });
+      signalProcessGroup(pid, "SIGTERM");
+      signalDescendants(tracked, "SIGTERM");
+      if (killAfterMs > 0) {
+        escalateTimer = setTimeout(() => {
+          if (!exited) {
+            for (const [dpid, dentry] of snapshotDescendants(pid)) tracked.set(dpid, dentry);
+            signalProcessGroup(pid, "SIGKILL");
+            signalDescendants(tracked, "SIGKILL");
+          }
+        }, killAfterMs);
+      }
+    });
   }
 
   private async waitForCapacity(runId: string): Promise<boolean> {
     if (this.cancelledRuns.has(runId)) {
       return false;
     }
-    if (!Number.isFinite(this.maxActive)) {
+    const capacity = this.capacity;
+    if (capacity === undefined) {
       return true;
     }
-    if (this.slotsHeld < this.maxActive) {
-      this.slotsHeld += 1;
+    if (Effect.runSync(capacity.takeIfAvailable(1))) {
       return true;
     }
-    const cancelled = await new Promise<boolean>((resolve) => {
-      this.waitQueue.push({ runId, resolve });
-    });
-    if (cancelled) {
+    const fiber = Effect.runFork(capacity.take(1));
+    let waiting = this.waiters.get(runId);
+    if (waiting === undefined) {
+      waiting = new Set();
+      this.waiters.set(runId, waiting);
+    }
+    waiting.add(fiber);
+    let exit;
+    try {
+      exit = await Effect.runPromise(Fiber.await(fiber));
+    } finally {
+      waiting.delete(fiber);
+      if (waiting.size === 0 && this.waiters.get(runId) === waiting) {
+        this.waiters.delete(runId);
+      }
+    }
+    if (!Exit.isSuccess(exit)) {
       return false;
     }
-    return this.waitForCapacity(runId);
+    if (this.cancelledRuns.has(runId)) {
+      this.releaseCapacity();
+      return false;
+    }
+    return true;
   }
 
   private releaseCapacity(): void {
-    if (!Number.isFinite(this.maxActive)) {
+    if (this.capacity === undefined) {
       return;
     }
-    this.slotsHeld -= 1;
-    if (this.waitQueue.length > 0) {
-      const next = this.waitQueue.shift();
-      next?.resolve(false);
-    }
+    Effect.runSync(this.capacity.release(1));
   }
 
-  private spawnAndWait(input: StageLaunchInput): Promise<StageLaunchResult> {
+  private spawnAndWait(
+    input: StageLaunchInput,
+  ): { tracked?: TrackedChild; result: Promise<StageLaunchResult> } {
     const factoryCwd = input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir;
     const mode =
       input.mode ?? (input.resumeAnswer !== undefined ? "resume" : "run");
@@ -587,7 +752,7 @@ export class StageProcessLauncher {
       mode,
     ];
     if (input.resumeAnswer !== undefined) {
-      args.push("--resume-answer", JSON.stringify(input.resumeAnswer));
+      args.push("--resume-answer-stdin");
     }
     if (input.attempt !== undefined) {
       args.push("--attempt", String(input.attempt));
@@ -607,7 +772,7 @@ export class StageProcessLauncher {
 
     if (this.cancelledRuns.has(input.runId)) {
       this.releaseCapacity();
-      return Promise.resolve({ type: "failed", reason: "cancelled" });
+      return { result: Promise.resolve({ type: "failed", reason: "cancelled" }) };
     }
 
     const hostEnv: NodeJS.ProcessEnv = { ...process.env, ...this.env };
@@ -669,6 +834,10 @@ export class StageProcessLauncher {
       // TypeScript entries also get the tsx loader, since that inheritance is off.
       execArgv: this.workerExecArgv,
     });
+    if (input.resumeAnswer !== undefined && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(input.resumeAnswer));
+    }
 
     const key = activeKey(input.runId, input.stageId);
     const tracked: TrackedChild = {
@@ -699,7 +868,7 @@ export class StageProcessLauncher {
       env: input.env,
     });
 
-    return new Promise<StageLaunchResult>((resolve) => {
+    const result = new Promise<StageLaunchResult>((resolve) => {
       let settled = false;
 
       const cleanup = () => {
@@ -942,5 +1111,6 @@ export class StageProcessLauncher {
         });
       });
     });
+    return { tracked, result };
   }
 }

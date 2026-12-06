@@ -1,7 +1,9 @@
+import { Effect } from "effect";
 import { z } from "zod";
+import { runEffect } from "../effect/runEffect.js";
 import { parseConnectionsYaml } from "./config.js";
 import { addConnectionYaml, removeConnectionYaml, toYamlEntry, updateConnectionYaml, type ConnectionPatch } from "./configWriter.js";
-import { ConnectionEdits } from "./connectionEdits.js";
+import { ConnectionEdits, type ConnectionEdit } from "./connectionEdits.js";
 import { CHANNEL_ERROR_INFO } from "./errorInfo.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
 import { channelProviders } from "./providers.js";
@@ -74,6 +76,17 @@ const updateSchema = z.object({
 const limits = (): ChannelListing["limits"] => ({ channelsPerStage: stageChannelLimit() });
 const invalid = (field?: string): ChannelError => new ChannelError("CHANNEL_INVALID_INPUT", false, field ? { field } : undefined);
 
+const asChannelError = (cause: unknown): Error =>
+  cause instanceof ChannelError ? cause : cause instanceof Error ? cause : new Error(String(cause));
+
+const tryChannelPromise = <A>(work: () => Promise<A>) =>
+  Effect.tryPromise({ try: work, catch: asChannelError });
+
+const runChannelPromise = <A>(work: () => Promise<A>): Promise<A> => runEffect(tryChannelPromise(work));
+
+const applyConnectionEdit = (connectionEdits: ConnectionEdits, edit: ConnectionEdit) =>
+  Effect.sync(() => connectionEdits.apply(edit));
+
 /**
  * Host-side read and edit model for the Connections page. A `connections.yaml` that fails to load
  * does not stop the host: the listing reports the error code and stages that use channels fail on
@@ -113,7 +126,7 @@ export function startChannelService(
     startMonitor();
   };
 
-  const reload = async (): Promise<void> => {
+  const reload = (): Promise<void> => runChannelPromise(async () => {
     await monitor?.stop();
     if (host) {
       try {
@@ -129,7 +142,7 @@ export function startChannelService(
       load();
     }
     try { options.onReload?.(); } catch { /* private hosts keep their previous registry */ }
-  };
+  });
 
   load();
 
@@ -190,6 +203,16 @@ export function startChannelService(
     return parsed.data;
   };
 
+  const checkNowFor = (id: string): Promise<ConnectionHealth | undefined> => runChannelPromise(async () => {
+    if (!host || !monitor) return undefined;
+    try {
+      host.registry.get(id);
+    } catch {
+      return undefined;
+    }
+    return monitor.checkNow(id);
+  });
+
   return {
     meta() {
       const providers = host ? host.registry.providerList() : channelProviders();
@@ -209,14 +232,8 @@ export function startChannelService(
       };
     },
 
-    async checkNow(id) {
-      if (!host || !monitor) return undefined;
-      try {
-        host.registry.get(id);
-      } catch {
-        return undefined;
-      }
-      return monitor.checkNow(id);
+    checkNow(id) {
+      return checkNowFor(id);
     },
 
     validateTarget(id, input) {
@@ -227,21 +244,23 @@ export function startChannelService(
       return result.ok ? { ok: true } : { ok: false, issues: result.issues };
     },
 
-    async test(input) {
-      const parsed = parseCreate(input);
-      const connection = draft(parsed, parsed.id ?? "draft");
-      const provider = requireHost().registry.providerById(parsed.provider);
-      const checkedAt = new Date().toISOString();
-      try {
-        return await provider.check(connection, AbortSignal.timeout(10000));
-      } catch (caught) {
-        const failure = caught instanceof ChannelError ? caught : new ChannelError("CHANNEL_CONNECTION_FAILED", true);
-        return { state: "failed", checkedAt, error: { code: failure.code, retryable: failure.retryable } };
-      }
+    test(input) {
+      return runChannelPromise(async () => {
+        const parsed = parseCreate(input);
+        const connection = draft(parsed, parsed.id ?? "draft");
+        const provider = requireHost().registry.providerById(parsed.provider);
+        const checkedAt = new Date().toISOString();
+        try {
+          return await provider.check(connection, AbortSignal.timeout(10000));
+        } catch (caught) {
+          const failure = caught instanceof ChannelError ? caught : new ChannelError("CHANNEL_CONNECTION_FAILED", true);
+          return { state: "failed", checkedAt, error: { code: failure.code, retryable: failure.retryable } };
+        }
+      });
     },
 
     create(input) {
-      return serialized(async () => {
+      return serialized(() => runChannelPromise(async () => {
         const parsed = parseCreate(input);
         const registry = requireHost().registry;
         const provider = registry.providerById(parsed.provider);
@@ -268,15 +287,15 @@ export function startChannelService(
           ...(parsed.displayName ? { displayName: parsed.displayName } : {}),
           ...(credentialId ? { credential: credentialId } : {}),
         });
-        edits.apply({ secrets, rewrite: text => ({ text: addConnectionYaml(text, entry, credentialYaml) }) });
+        await runEffect(applyConnectionEdit(edits, { secrets, rewrite: text => ({ text: addConnectionYaml(text, entry, credentialYaml) }) }));
         await reload();
-        const health = (await this.checkNow(id)) ?? { state: "failed" as const, checkedAt: new Date().toISOString(), error: { code: "CHANNEL_CONNECTION_FAILED" as const, retryable: true } };
+        const health = (await checkNowFor(id)) ?? { state: "failed" as const, checkedAt: new Date().toISOString(), error: { code: "CHANNEL_CONNECTION_FAILED" as const, retryable: true } };
         return { id, health };
-      });
+      }));
     },
 
     update(id, input) {
-      return serialized(async () => {
+      return serialized(() => runChannelPromise(async () => {
         const parsed = updateSchema.safeParse(input);
         if (!parsed.success) throw invalid();
         const registry = requireHost().registry;
@@ -295,20 +314,20 @@ export function startChannelService(
         for (const field of Object.keys(secrets)) if (!allowed.has(field)) throw invalid(field);
         const refs = secretRefs(`connection.${id}`, secrets);
         if (Object.keys(refs).length) patch.secrets = refs;
-        edits.apply({
+        await runEffect(applyConnectionEdit(edits, {
           secrets: Object.fromEntries(Object.entries(secrets).map(([field, value]) => [`connection.${id}.${field}`, value])),
           rewrite: text => ({ text: updateConnectionYaml(text, id, patch) }),
-        });
+        }));
         await reload();
         const enabled = parsed.data.enabled ?? current.enabled;
-        return enabled ? { health: await this.checkNow(id) } : {};
-      });
+        return enabled ? { health: await checkNowFor(id) } : {};
+      }));
     },
 
     remove(id) {
-      return serialized(async () => {
+      return serialized(() => runChannelPromise(async () => {
         requireHost().registry.get(id, false);
-        edits.apply({
+        await runEffect(applyConnectionEdit(edits, {
           rewrite: text => {
             const removed = removeConnectionYaml(text, id);
             return {
@@ -316,17 +335,17 @@ export function startChannelService(
               dropSecretPrefixes: [`connection.${id}.`, ...(removed.removedCredential ? [`credential.${removed.removedCredential}.`] : [])],
             };
           },
-        });
+        }));
         await reload();
-      });
+      }));
     },
 
     stop() {
-      return serialized(async () => {
+      return serialized(() => runChannelPromise(async () => {
         await monitor?.stop();
         if (host) await host.stop();
         await options.onStop?.();
-      });
+      }));
     },
 
     host() {

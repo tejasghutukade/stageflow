@@ -1,14 +1,31 @@
 import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { ArchiveError, buildArchive } from "../archive/build.js";
 import { readJsonBody } from "../agents/ndjson.js";
+import { runEffect } from "../effect/runEffect.js";
 import { BackupError, resolveBackupDownloadPath } from "../runstore/backup.js";
 import type { RunStore } from "../runstore/port.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
 const MAX_BODY_BYTES = 65536;
+
+function archiveCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ArchiveError || cause instanceof BackupError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 export type ArchiveAudit = (outcome: "ok" | "error", errorCode?: string) => void;
 
@@ -40,12 +57,14 @@ export async function handleArchiveRoutes(
     }
     deps.slot.busy = true;
     try {
-      const result = await buildArchive({
-        store: deps.store,
-        homeDir: deps.homeDir,
-        includeSecrets: body.include_secrets === true,
-        includeA2aArtifacts: body.include_a2a_artifacts === true,
-      });
+      const result = await archiveCall(() =>
+        buildArchive({
+          store: deps.store,
+          homeDir: deps.homeDir,
+          includeSecrets: body.include_secrets === true,
+          includeA2aArtifacts: body.include_a2a_artifacts === true,
+        }),
+      );
       deps.audit("ok");
       const { path: file, ...rest } = result;
       json(res, 200, { name: path.basename(file), ...rest });
@@ -64,9 +83,9 @@ export async function handleArchiveRoutes(
 
   const match = pathname.match(/^\/api\/archive\/([^/]+)$/);
   if (method === "GET" && match) {
-    const name = decodeURIComponent(match[1] ?? "");
+    const name = decodePathSegment(match[1] ?? "");
     try {
-      const file = await resolveBackupDownloadPath(name, deps.homeDir);
+      const file = await archiveCall(() => resolveBackupDownloadPath(name, deps.homeDir));
       res.writeHead(200, {
         "Content-Type": "application/octet-stream",
         "Content-Length": statSync(file).size,
@@ -75,6 +94,10 @@ export async function handleArchiveRoutes(
       createReadStream(file).pipe(res);
     } catch (err) {
       if (err instanceof BackupError) {
+        if (err.code === "backup_not_found") {
+          json(res, 404, { code: "not_found", error: err.message });
+          return true;
+        }
         json(res, 400, { code: err.code, error: err.message });
         return true;
       }

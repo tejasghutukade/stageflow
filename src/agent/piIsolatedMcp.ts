@@ -1,4 +1,6 @@
 import path from "node:path";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   type EventBus,
   type ExtensionFactory,
@@ -163,28 +165,40 @@ function toIsolatedMcpConfig(
   };
 }
 
-async function loadCreateMcpAdapter(): Promise<CreateMcpAdapter> {
-  if (cachedCreateMcpAdapter !== undefined) {
-    return cachedCreateMcpAdapter;
-  }
-  try {
-    const mod = (await import(PI_MCP_ADAPTER_SPEC)) as {
-      createMcpAdapter: CreateMcpAdapter;
-    };
-    if (typeof mod.createMcpAdapter === "function") {
+function asLoadError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+function loadCreateMcpAdapterEffect(): Effect.Effect<CreateMcpAdapter, Error> {
+  return Effect.tryPromise({
+    try: async () => {
+      if (cachedCreateMcpAdapter !== undefined) {
+        return cachedCreateMcpAdapter;
+      }
+      try {
+        const mod = (await import(PI_MCP_ADAPTER_SPEC)) as {
+          createMcpAdapter: CreateMcpAdapter;
+        };
+        if (typeof mod.createMcpAdapter === "function") {
+          cachedCreateMcpAdapter = mod.createMcpAdapter;
+          return cachedCreateMcpAdapter;
+        }
+      } catch {
+      }
+      const { createJiti } = await import("jiti/static");
+      const jiti = createJiti(import.meta.url, { fsCache: jitiFsCacheDir() });
+      const mod = (await jiti.import(PI_MCP_ADAPTER_SPEC)) as {
+        createMcpAdapter: CreateMcpAdapter;
+      };
       cachedCreateMcpAdapter = mod.createMcpAdapter;
       return cachedCreateMcpAdapter;
-    }
-  } catch {
-    // Node does not type-strip .ts under node_modules.
-  }
-  const { createJiti } = await import("jiti/static");
-  const jiti = createJiti(import.meta.url, { fsCache: jitiFsCacheDir() });
-  const mod = (await jiti.import(PI_MCP_ADAPTER_SPEC)) as {
-    createMcpAdapter: CreateMcpAdapter;
-  };
-  cachedCreateMcpAdapter = mod.createMcpAdapter;
-  return cachedCreateMcpAdapter;
+    },
+    catch: asLoadError,
+  });
+}
+
+async function loadCreateMcpAdapter(): Promise<CreateMcpAdapter> {
+  return runEffect(loadCreateMcpAdapterEffect());
 }
 
 function isRuntimeStatus(value: string): value is IsolatedMcpServerRuntimeStatus {
@@ -360,7 +374,7 @@ export async function attachIsolatedMcp(
   if (snapshot === undefined || Object.keys(snapshot).length === 0) {
     return EMPTY_ATTACH;
   }
-  const createMcpAdapter = await loadCreateMcpAdapter();
+  const createMcpAdapter = await runEffect(loadCreateMcpAdapterEffect());
   let oauth = false;
   if (Object.values(snapshot).some((entry) => typeof entry.url === "string")) {
     try {

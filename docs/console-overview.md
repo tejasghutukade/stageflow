@@ -31,7 +31,7 @@ A section whose API fails shows what it can and the rest stays live.
 
 - **Success rate** = succeeded / (succeeded + failed). Cancelled runs count as neither. It is "—" until a run has finished.
 - **Window**: runs counted by the time they were created. Buckets are rolling segments ending now: 24h is 8 buckets of 3 hours, 7d is 7 days, 30d is 10 buckets of 3 days.
-- **Spend** is the sum of each stage attempt's `cost_usd`. A run whose provider reports no cost adds nothing.
+- **Spend** is the sum of each stage attempt's `cost_usd`. A run whose provider reports no cost adds nothing. The cost of a failed or timed-out attempt stays in the totals.
 - **Longest waiting on you** is the oldest gate or agent approval in Needs you.
 
 ## `GET /api/overview`

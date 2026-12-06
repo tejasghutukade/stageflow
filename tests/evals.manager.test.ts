@@ -386,6 +386,36 @@ describe("EvalRunManager.cancel", () => {
   });
 });
 
+describe("EvalRunManager.drain", () => {
+  it("cancels the active run and returns only after its results are persisted", async () => {
+    const runner = fakeRunner({ delayMs: 5_000 });
+    const manager = makeManager(fake(), runner);
+    const { evalRunId } = await start(manager);
+    await waitFor(() => runner.calls.length > 0);
+    const outcome = await manager.drain(10_000);
+    expect(outcome).toEqual({ forced: false });
+    expect(manager.isBusy()).toBe(false);
+    const row = await store.getEvalRun(evalRunId);
+    expect(row).toMatchObject({ status: "cancelled", passed: false });
+    const results = await store.listEvalResults(evalRunId);
+    expect(results).toHaveLength(8);
+    expect(results.every((r) => r.status === "cancelled")).toBe(true);
+  });
+
+  it("is a no-op when idle and reports forced when the run cannot finish in time", async () => {
+    const idle = makeManager(fake(), fakeRunner());
+    expect(await idle.drain(100)).toEqual({ forced: false });
+
+    const runner = fakeRunner({ delayMs: 5_000 });
+    runner.cancelAll = async () => {};
+    const stuck = makeManager(fake(), runner);
+    await start(stuck);
+    await waitFor(() => runner.calls.length > 0);
+    expect(await stuck.drain(150)).toEqual({ forced: true });
+    await stuck.cancel(stuck.activeRunId()!).catch(() => undefined);
+  });
+});
+
 describe("EvalRunManager: engine failure", () => {
   it("keeps persisted results, ends failed, and stores no stack trace", async () => {
     const manager = makeManager(

@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { stopArtifactSearchRepair } from "../artifacts/search.js";
 import { stageflowHomeId } from "../diagnostics/checks.js";
 import {
@@ -12,6 +14,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import type { StageflowHostBootstrap } from "./bootstrap.js";
+import type { DrainableHostHooks } from "./shutdown.js";
 import {
   allowListenAddress,
   assertAllowedHttpAccess,
@@ -43,6 +46,16 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export const DEFAULT_MAX_CONNECTIONS = 256;
 
 const log = rootLogger.child({ component: "http" });
+
+function hostHttpCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export function json(
   res: ServerResponse,
@@ -138,7 +151,7 @@ export async function bindHostPort(host: string, port: number): Promise<BoundHos
     requestHandler(req, res);
   });
   try {
-    await listenServer(server, host, port);
+    await hostHttpCall(() => listenServer(server, host, port));
   } catch (err) {
     server.close(() => undefined);
     throw err;
@@ -161,6 +174,7 @@ export type HttpHostEnvelope = {
   store?: RunStore;
   runChangeBus: RunChangeBus;
   mcpStateless: boolean;
+  shutdownHooks?: DrainableHostHooks;
 };
 
 function resolveRequestTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -207,7 +221,7 @@ export async function createHttpHost(
         handleLivez(req, res);
         return;
       }
-      await handleReadyz(req, res, boot);
+      await hostHttpCall(() => handleReadyz(req, res, boot));
       return;
     }
 
@@ -240,7 +254,7 @@ export async function createHttpHost(
         return;
       }
     }
-    if (await boot.a2a?.handle(req, res, pathname)) return;
+    if (boot.a2a && (await hostHttpCall(() => boot.a2a!.handle(req, res, pathname)))) return;
 
     if (pathname === "/mcp") {
       if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
@@ -256,10 +270,12 @@ export async function createHttpHost(
       res.setTimeout(0);
       try {
         const auth = requestAuthFromBearer(mcpAuth.auth, "mcp");
-        await runWithRequestAuth(auth, () =>
-          runWithOwner(
-            boot.ownerResolver({ surface: "mcp", callerId: auth?.caller_id ?? null }),
-            () => boot.mcpHandler.handle(req, res),
+        await hostHttpCall(() =>
+          runWithRequestAuth(auth, () =>
+            runWithOwner(
+              boot.ownerResolver({ surface: "mcp", callerId: auth?.caller_id ?? null }),
+              () => hostHttpCall(() => boot.mcpHandler.handle(req, res)),
+            ),
           ),
         );
       } catch (err) {
@@ -275,7 +291,9 @@ export async function createHttpHost(
 
     if (pathname === "/api/console-login" && method === "POST") {
       if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
-      await boot.consoleLogin.handleLogin(req, res, () => resolveClientBearerToken("POST"));
+      await hostHttpCall(() =>
+        boot.consoleLogin.handleLogin(req, res, () => resolveClientBearerToken("POST")),
+      );
       return;
     }
     if (pathname === "/api/console-login/mint" && method === "POST") {
@@ -299,15 +317,17 @@ export async function createHttpHost(
       return;
     }
 
-    const handled = await routes({
-      req,
-      res,
-      url,
-      pathname,
-      method,
-      json,
-      boot,
-    });
+    const handled = await hostHttpCall(() =>
+      routes({
+        req,
+        res,
+        url,
+        pathname,
+        method,
+        json,
+        boot,
+      }),
+    );
     if (handled) return;
     json(res, 404, { error: "Not found" });
   };
@@ -322,17 +342,28 @@ export async function createHttpHost(
   server.requestTimeout = requestTimeoutMs;
   server.maxConnections = maxConnections;
 
+  let mcpClosed: Promise<void> | undefined;
+  const closeMcp = (): Promise<void> => (mcpClosed ??= boot.mcpHandler.close());
+  const shutdownHooks: DrainableHostHooks = {
+    abortWaits: () => {
+      boot.mcpHandler.abortWaits?.();
+      boot.a2a?.abortWaits();
+    },
+    closeMcp,
+    ...(boot.evalRunManager ? { drainEvals: (timeoutMs: number) => boot.evalRunManager!.drain(timeoutMs) } : {}),
+  };
+
   server.on("close", () => {
     stopArtifactSearchRepair();
     boot.stopGcInterval();
     boot.stopScheduleSource();
     boot.stopGithubPollSource();
     boot.stopEmailSource();
-    void boot.mcpHandler.close();
+    void closeMcp();
   });
 
   if (options.bound === undefined) {
-    await listenServer(server, host, port);
+    await hostHttpCall(() => listenServer(server, host, port));
   }
 
   server.on("error", (err) => {
@@ -361,6 +392,7 @@ export async function createHttpHost(
     store: boot.store,
     runChangeBus: boot.runChangeBus,
     mcpStateless: boot.mcpStateless,
+    shutdownHooks,
   };
 }
 

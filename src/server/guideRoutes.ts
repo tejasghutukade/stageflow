@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import {
   GuideError,
   guideAgentInfo,
   type GuideChat,
 } from "../guide/chat.js";
+import { runEffect } from "../effect/runEffect.js";
 import {
   createGuideThread,
   listGuideThreads,
@@ -11,8 +13,23 @@ import {
   setGuideThreadModel,
 } from "../guide/threadStore.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function guideCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof GuideError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -77,7 +94,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (stopMatch && method === "POST") {
-    const threadId = decodeURIComponent(stopMatch[1] ?? "");
+    const threadId = decodePathSegment(stopMatch[1] ?? "");
     const record = readGuideThread(threadId);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
@@ -87,7 +104,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (threadMatch && method === "GET") {
-    const threadId = decodeURIComponent(threadMatch[1] ?? "");
+    const threadId = decodePathSegment(threadMatch[1] ?? "");
     const record = readGuideThread(threadId);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
@@ -102,7 +119,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (threadMatch && method === "PATCH") {
-    const threadId = decodeURIComponent(threadMatch[1] ?? "");
+    const threadId = decodePathSegment(threadMatch[1] ?? "");
     const body = await readBody(req);
     if (body.__tooLarge || body.__invalid) {
       json(res, 400, { code: "guide.invalid", message: "" });
@@ -137,7 +154,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (messageMatch && method === "POST") {
-    const threadId = decodeURIComponent(messageMatch[1] ?? "");
+    const threadId = decodePathSegment(messageMatch[1] ?? "");
     const body = await readBody(req);
     if (body.__tooLarge || body.__invalid) {
       json(res, 400, { code: "guide.invalid", message: "" });
@@ -146,23 +163,25 @@ export async function handleGuideRoutes(
     const text = typeof body.text === "string" ? body.text : "";
     let started = false;
     try {
-      for await (const frame of guideChat.streamTurn({
-        host,
-        threadId,
-        text,
-        attachments: body.attachments,
-        model: typeof body.model === "string" ? body.model : undefined,
-      })) {
-        if (!canWrite(res)) continue;
-        if (!started) {
-          started = true;
-          res.writeHead(200, {
-            "Content-Type": "application/x-ndjson; charset=utf-8",
-            "Cache-Control": "no-store",
-          });
+      await guideCall(async () => {
+        for await (const frame of guideChat.streamTurn({
+          host,
+          threadId,
+          text,
+          attachments: body.attachments,
+          model: typeof body.model === "string" ? body.model : undefined,
+        })) {
+          if (!canWrite(res)) continue;
+          if (!started) {
+            started = true;
+            res.writeHead(200, {
+              "Content-Type": "application/x-ndjson; charset=utf-8",
+              "Cache-Control": "no-store",
+            });
+          }
+          res.write(`${JSON.stringify(frame)}\n`);
         }
-        res.write(`${JSON.stringify(frame)}\n`);
-      }
+      });
     } catch (err) {
       const code = err instanceof GuideError ? err.code : "guide.failed";
       const status = err instanceof GuideError ? err.status : 500;

@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import "../telemetry/installEnvSnapshot.js";
 import "../artifacts/library/telemetryEnv.js";
 import path from "node:path";
@@ -119,6 +121,8 @@ import { createAgentHostContext, type AgentHostContext } from "../agents/hostCon
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
+import { createHostRuntime, type HostRuntime } from "./hostRuntime.js";
+import { createStartupUnwind } from "./startupUnwind.js";
 import { createTelemetryConsent, telemetryForcedOn } from "../telemetry/consent.js";
 import {
   createTelemetryEmitter,
@@ -141,6 +145,16 @@ import { probeInstallEnvironmentFromProcess } from "../update/liveInstallProbe.j
 import type { InstallDescriptor } from "../update/types.js";
 
 export const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000;
+
+function hostBootCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export type StageflowHostOptions = {
   agent: StagePort;
@@ -208,6 +222,8 @@ export type StageflowHostBootstrap = {
   /** Set once the HTTP host is listening so the promptfoo provider knows where to call back. */
   setEvalCallbackBase?: (baseUrl: string) => void;
   runChangeBus: RunChangeBus;
+  /** One runtime per Host over the Host layer. Absent when `serveBlocked`. */
+  runtime?: HostRuntime;
   mcpStateless: boolean;
   providerAuthContext: ProviderAuthContext | undefined;
   mcpHandler: McpHttpHandler;
@@ -339,7 +355,7 @@ export async function bootstrapStageflowHost(
   process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
   const env = options.env ?? process.env;
   const invocationCwd = options.cwd ?? process.cwd();
-  const ctx = await resolveStageflowContext(invocationCwd);
+  const ctx = await hostBootCall(() => resolveStageflowContext(invocationCwd));
   const cwd = ctx.invocationCwd;
   void globalStageflowHome();
   ensureGlobalHome();
@@ -369,12 +385,14 @@ export async function bootstrapStageflowHost(
     { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess) };
   const providerBoot = options.skipHostConfig
     ? undefined
-    : await bootProviderConfig({
-        cwd: invocationCwd,
-        env,
-        requireProviders: hostConfig?.requireProviders,
-        authContext: providerAuthContext,
-      });
+    : await hostBootCall(() =>
+        bootProviderConfig({
+          cwd: invocationCwd,
+          env,
+          requireProviders: hostConfig?.requireProviders,
+          authContext: providerAuthContext,
+        }),
+      );
   const agentDir = options.agentDir ?? path.join(ctx.globalHome, "agent");
   const rootDir = options.rootDir ?? ctx.projectRoot;
   // Validate project account configuration before starting host resources.
@@ -401,16 +419,22 @@ export async function bootstrapStageflowHost(
   });
 
   const bootLog = rootLogger.child({ component: "bootstrap" });
+  const startup = createStartupUnwind();
 
   // One Host per data directory, whatever port or address it binds: take the lock before a restore, a migration
   // or run reconciliation can touch the store. Then own the port. If another Host already has it, listen throws
   // EADDRINUSE and this process exits without changing that Host's runs.
-  const hostLock = options.store ? undefined : await acquireHostLock(ctx.globalHome);
+  const hostLock = options.store
+    ? undefined
+    : await hostBootCall(() => acquireHostLock(ctx.globalHome));
   if (hostLock !== undefined) installHostLockExitHook();
   let boundPort: BoundHostPort | undefined;
   try {
     boundPort = options.listen
-      ? await bindHostPort(options.listen.host, options.listen.port)
+      ? await hostBootCall(() => {
+          const listen = options.listen!;
+          return bindHostPort(listen.host, listen.port);
+        })
       : undefined;
   } catch (err) {
     hostLock?.release();
@@ -424,11 +448,13 @@ export async function bootstrapStageflowHost(
     }
     boundPort?.server.once("close", () => hostLock.release());
   }
+  startup.add(() => hostLock?.release());
+  startup.add(() => boundPort?.server.close(() => undefined));
 
   let serveBlocked: { code: string; reason: string } | undefined;
   let restoreOutcome: BootRestoreOutcome = { status: "none" };
   if (!options.store) {
-    restoreOutcome = await applyPendingRestoreAtBoot(ctx.globalHome);
+    restoreOutcome = await hostBootCall(() => applyPendingRestoreAtBoot(ctx.globalHome));
     if (restoreOutcome.status === "blocked") {
       serveBlocked = {
         code: "restore_failed",
@@ -486,6 +512,10 @@ export async function bootstrapStageflowHost(
     heartbeatIntervalMs: TELEMETRY_HEARTBEAT_INTERVAL_MS,
   });
   installHostTelemetry(telemetry);
+  startup.add(() => {
+    telemetry.dispose();
+    uninstallHostTelemetry(telemetry);
+  });
 
   const updateServiceDeps: UpdateServiceDeps = {
     homeDir: ctx.globalHome,
@@ -500,6 +530,7 @@ export async function bootstrapStageflowHost(
   };
   const updateService =
     options.updateService ?? new UpdateService(updateServiceDeps);
+  startup.add(() => updateService.dispose());
 
   if (serveBlocked !== undefined) {
     telemetry.emit("host_started", hostStartedProperties());
@@ -618,12 +649,18 @@ export async function bootstrapStageflowHost(
   const runChangeBus =
     options.runChangeBus ?? boundBus ?? createRunChangeBus();
   const store = wrapRunStoreWithChangeBus(rawStore, runChangeBus);
+  const hostRuntime = createHostRuntime({ telemetry, store });
+  startup.add(() => hostRuntime.dispose());
   const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER));
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
       artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection);
-      await repairArtifactSearchOnHostStart(sqliteConnection, (runId) => store.getWorkspaceDir(runId));
+      await hostBootCall(() =>
+        repairArtifactSearchOnHostStart(sqliteConnection, (runId) =>
+          store.getWorkspaceDir(runId),
+        ),
+      );
     } catch (error) {
       bootLog.error(
         "artifact.search.repair",
@@ -631,7 +668,7 @@ export async function bootstrapStageflowHost(
       );
     }
   }
-  await ensureProjectRootsFromEnv(env, store);
+  await hostBootCall(() => ensureProjectRootsFromEnv(env, store));
   const workspaceCatalog = workspaceCatalogState.ensure(ctx.globalHome);
   rawStore.setArtifactRefresh?.(artifacts.refresh);
   if (!workspaceCatalog.ok) {
@@ -697,12 +734,13 @@ export async function bootstrapStageflowHost(
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
   });
-  await manager.attachWaitingStages();
-  await manager.reconcileOrphanedStages();
-  await manager.sweepBrowserSessions().catch(() => undefined);
-  await manager.autoResumeInterruptedStages();
-  await manager.resumeStalledSchedules();
-  await manager.reenqueuePersistedQueuedRuns();
+  startup.add(() => stopArtifactSearchRepair());
+  await hostBootCall(() => manager.attachWaitingStages());
+  await hostBootCall(() => manager.reconcileOrphanedStages());
+  await hostBootCall(() => manager.sweepBrowserSessions().catch(() => undefined));
+  await hostBootCall(() => manager.autoResumeInterruptedStages());
+  await hostBootCall(() => manager.resumeStalledSchedules());
+  await hostBootCall(() => manager.reenqueuePersistedQueuedRuns());
   const evalLog = rootLogger.child({ component: "evals" });
   const evalStageRunner = createStageCaseRunner({ manager, store });
   const operatorHostSlot: { current?: OperatorAgentHost } = {};
@@ -743,10 +781,12 @@ export async function bootstrapStageflowHost(
       error: (event, msg) => evalLog.error(event, msg),
     },
   });
-  const recoveredEvalRuns = await evalRunManager.recoverOnBoot().catch((err: unknown): string[] => {
-    evalLog.warn("eval.recover_failed", err instanceof Error ? err.message : String(err));
-    return [];
-  });
+  const recoveredEvalRuns = await hostBootCall(() =>
+    evalRunManager.recoverOnBoot().catch((err: unknown): string[] => {
+      evalLog.warn("eval.recover_failed", err instanceof Error ? err.message : String(err));
+      return [];
+    }),
+  );
   const evalServices: EvalInternalServices = {
     tokens: evalTokens,
     runner: evalRunner,
@@ -755,11 +795,12 @@ export async function bootstrapStageflowHost(
   const setEvalCallbackBase = (baseUrl: string): void => {
     evalCallbackBase = baseUrl.replace(/\/+$/, "");
   };
-  await warnDurableRootDiskIfNeeded(ctx.globalHome, { env });
+  await hostBootCall(() => warnDurableRootDiskIfNeeded(ctx.globalHome, { env }));
   const gcInterval = startPeriodicRunGc(manager, gcIntervalMsFromEnv(env));
   stopGcInterval = () => {
     if (gcInterval !== undefined) clearInterval(gcInterval);
   };
+  startup.add(() => stopGcInterval());
 
   const scheduleSource = new ScheduleSource({
     store,
@@ -796,17 +837,18 @@ export async function bootstrapStageflowHost(
     // Boot-time catch-up: fire once for any schedule trigger whose next_run_at
     // already passed while the Host was down, then reschedule from now —
     // before starting the periodic ticker so this pass never races it.
-    await scheduleSource.tick(onTriggerFire);
+    await hostBootCall(() => scheduleSource.tick(onTriggerFire));
   } catch (err) {
     bootLog.error(
       "trigger.schedule_catchup_failed",
       `boot catch-up tick failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  await scheduleSource.start(onTriggerFire);
+  await hostBootCall(() => scheduleSource.start(onTriggerFire));
   stopScheduleSource = () => {
     void scheduleSource.stop();
   };
+  startup.add(() => stopScheduleSource());
 
   const triggerSecrets = new ChannelSecretStore(secretSource);
   const githubPollSource = new GithubPollSource({
@@ -816,10 +858,11 @@ export async function bootstrapStageflowHost(
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
   });
-  await githubPollSource.start(onTriggerFire);
+  await hostBootCall(() => githubPollSource.start(onTriggerFire));
   stopGithubPollSource = () => {
     void githubPollSource.stop();
   };
+  startup.add(() => stopGithubPollSource());
 
   const emailSource = new EmailSource({
     store,
@@ -827,13 +870,15 @@ export async function bootstrapStageflowHost(
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.email_source_failed", message),
   });
-  await emailSource.start(onTriggerFire);
+  await hostBootCall(() => emailSource.start(onTriggerFire));
   const emailTriggers = new EmailTriggers({ cwd: rootDir, accounts: emailHost.accounts, mailbox: emailHost.mailbox, manager, store, queue: options.emailTriggerQueue });
   let stoppingEmail: Promise<void> | undefined;
   const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
   void emailTriggers.recover().catch(() => undefined);
   try {
-    await emailHost.mailbox.start(event => emailTriggers.accept(event));
+    await hostBootCall(() =>
+      emailHost.mailbox.start((event) => emailTriggers.accept(event)),
+    );
   } catch (error) {
     await Promise.all([stopAccountEmail(), emailSource.stop(), scheduleSource.stop(), githubPollSource.stop()]);
     throw error;
@@ -897,6 +942,7 @@ export async function bootstrapStageflowHost(
     void stopAccountEmail();
     void channels.stop();
   };
+  startup.add(() => stopEmailSource());
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
   const preflightHost = {
     homeDir: ctx.globalHome,
@@ -951,17 +997,19 @@ export async function bootstrapStageflowHost(
     { mcpStateless },
   );
   const a2aSecrets = new ChannelSecretStore(secretSource);
-  const a2a = await createA2aHost(
-    {
-      manager,
-      runStore: store,
-      rootDir: storeRootDir,
-      connection: sqliteConnection,
-      a2aStore,
-    },
-    resolveA2aConfigPath(rootDir),
-    process.env,
-    a2aSecrets,
+  const a2a = await hostBootCall(() =>
+    createA2aHost(
+      {
+        manager,
+        runStore: store,
+        rootDir: storeRootDir,
+        connection: sqliteConnection,
+        a2aStore,
+      },
+      resolveA2aConfigPath(rootDir),
+      process.env,
+      a2aSecrets,
+    ),
   );
   const started = {
     a2a,
@@ -982,6 +1030,7 @@ export async function bootstrapStageflowHost(
     evalServices,
     setEvalCallbackBase,
     runChangeBus,
+    runtime: hostRuntime,
     mcpStateless,
     providerAuthContext,
     mcpHandler,
@@ -1031,16 +1080,7 @@ export async function bootstrapStageflowHost(
   telemetry.emit("host_started", hostStartedProperties());
   return started;
   } catch (err) {
-    updateService.dispose();
-    telemetry.dispose();
-    uninstallHostTelemetry(telemetry);
-    stopArtifactSearchRepair();
-    stopGcInterval();
-    stopScheduleSource();
-    stopGithubPollSource();
-    stopEmailSource();
-    boundPort?.server.close(() => undefined);
-    hostLock?.release();
+    startup.unwind(err);
     throw err;
   }
 }

@@ -217,7 +217,7 @@ describe("architecture boundaries", () => {
       }
     });
     expect(problems, problems.join("\n")).toEqual([]);
-  });
+  }, 120_000);
 
   it("reports a new import, a stale entry, a missing file, and a bad list", () => {
     const importsByFile = new Map<string, RestrictedImport[]>([

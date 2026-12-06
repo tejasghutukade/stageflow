@@ -12,6 +12,7 @@ import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
 import { taskFileToYaml } from "../runtime/taskInput.js";
 import type { TaskFile } from "../types/task.js";
 import type { EmailAccounts } from "./accounts.js";
+import { emailAwait } from "./emailEffect.js";
 import { EmailError, type EmailMailbox, type EmailReceivedEvent, type EmailMessageRef } from "./port.js";
 
 const replayInput = z.object({
@@ -117,26 +118,30 @@ export class EmailTriggers {
     return JSON.parse(row.json) as EmailTriggerRule;
   }
 
-  async create(input: unknown): Promise<EmailTriggerRule> {
-    this.assertAccepting();
-    const parsed = await this.validate(input);
-    this.assertAccepting();
-    const rule = { ...parsed, triggerId: randomUUID(), version: 1, activeAfter: this.now().toISOString() };
-    this.saveRule(rule);
-    return rule;
+  create(input: unknown): Promise<EmailTriggerRule> {
+    return emailAwait(async () => {
+      this.assertAccepting();
+      const parsed = await this.validate(input);
+      this.assertAccepting();
+      const rule = { ...parsed, triggerId: randomUUID(), version: 1, activeAfter: this.now().toISOString() };
+      this.saveRule(rule);
+      return rule;
+    });
   }
 
-  async update(triggerId: string, patch: unknown): Promise<EmailTriggerRule> {
-    this.assertAccepting();
-    const { triggerId: _id, version, activeAfter: _at, ...current } = this.get(triggerId);
-    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new EmailError("EMAIL_INVALID_INPUT");
-    const parsed = await this.validate({ ...current, ...patch });
-    this.assertAccepting();
-    if (this.get(triggerId).version !== version) throw new EmailError("EMAIL_OPERATION_CONFLICT");
-    const rule = { ...parsed, triggerId, version: version + 1, activeAfter: this.now().toISOString() };
-    this.saveRule(rule);
-    this.suspendObsolete(triggerId);
-    return rule;
+  update(triggerId: string, patch: unknown): Promise<EmailTriggerRule> {
+    return emailAwait(async () => {
+      this.assertAccepting();
+      const { triggerId: _id, version, activeAfter: _at, ...current } = this.get(triggerId);
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new EmailError("EMAIL_INVALID_INPUT");
+      const parsed = await this.validate({ ...current, ...patch });
+      this.assertAccepting();
+      if (this.get(triggerId).version !== version) throw new EmailError("EMAIL_OPERATION_CONFLICT");
+      const rule = { ...parsed, triggerId, version: version + 1, activeAfter: this.now().toISOString() };
+      this.saveRule(rule);
+      this.suspendObsolete(triggerId);
+      return rule;
+    });
   }
 
   remove(triggerId: string): void {
@@ -161,7 +166,8 @@ export class EmailTriggers {
     } catch { return { active: this.active.size, code: "EMAIL_STORAGE_FAILED" }; }
   }
 
-  async accept(event: EmailReceivedEvent): Promise<void> {
+  accept(event: EmailReceivedEvent): Promise<void> {
+    return emailAwait(async () => {
     if (this.stopped) throw new EmailError("EMAIL_EVENT_ACCEPTANCE_FAILED", true);
     // Freeze the evaluation, including no-match results, before any run request.
     try {
@@ -184,10 +190,11 @@ export class EmailTriggers {
       throw new EmailError("EMAIL_STORAGE_FAILED", true);
     }
     this.schedule(0);
+    });
   }
 
-  /** Preview one search page, or admit an exact selection through the normal queue. */
-  async replay(input: unknown, execute = false): Promise<EmailReplayResult> {
+  replay(input: unknown, execute = false): Promise<EmailReplayResult> {
+    return emailAwait(async () => {
     this.assertAccepting();
     const parsed = replayInput.safeParse(input);
     if (!parsed.success) throw new EmailError("EMAIL_INVALID_INPUT");
@@ -258,6 +265,7 @@ export class EmailTriggers {
     return { selected: refs.length, matched, skipped: count("skipped"), alreadyHandled: count("alreadyHandled"),
       pending: count("pending"), failed: count("failed"), started: count("started"), outcomes, refs,
       ruleVersion: rule.version, ...(page?.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+    });
   }
 
   private dispatchKey(event: EmailReceivedEvent, rule: EmailTriggerRule): string {
@@ -268,21 +276,23 @@ export class EmailTriggers {
   }
 
   /** Run one due batch. The timer continues recovery without waiting for runs to finish. */
-  async recover(): Promise<void> {
-    if (this.stopped) return;
-    this.pump();
-    await Promise.all(this.active.values());
+  recover(): Promise<void> {
+    return emailAwait(async () => {
+      if (this.stopped) return;
+      this.pump();
+      await Promise.all(this.active.values());
+    });
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
     clearTimeout(this.timer);
     this.unsubscribe();
-    return this.stopPromise = (async () => {
+    return this.stopPromise = emailAwait(async () => {
       try { await Promise.all(this.active.values()); }
       finally { this.closed = true; this.db.close(); }
-    })();
+    });
   }
 
   resume(dispatchKey: string): EmailDispatch {
@@ -368,13 +378,15 @@ export class EmailTriggers {
     } finally { this.schedule(this.queue.intervalMs); }
   }
 
-  private async attempt(dispatch: StoredDispatch): Promise<void> {
+  private attempt(dispatch: StoredDispatch): Promise<void> {
+    return emailAwait(async () => {
     const attempts = (dispatch.attempts ?? 0) + 1;
     const retryAt = new Date(this.now().getTime() + Math.min(this.queue.retryMaxMs, this.queue.intervalMs * 2 ** Math.min(attempts - 1, 20))).toISOString();
     const attempted = { ...dispatch, attempts, retryAt };
     this.save(attempted);
     try { await this.dispatch(attempted); }
     catch { this.faultCode = "EMAIL_STORAGE_FAILED"; this.saveOutcome(attempted, "pending", "EMAIL_STORAGE_FAILED"); }
+    });
   }
 
   private isPending(dispatch: StoredDispatch): boolean {
@@ -405,15 +417,17 @@ export class EmailTriggers {
     if (this.stopped) throw new EmailError("EMAIL_EVENT_ACCEPTANCE_FAILED", true);
   }
 
-  private async validate(input: unknown): Promise<z.output<typeof ruleInput>> {
-    const parsed = ruleInput.safeParse(input);
-    if (!parsed.success) throw new EmailError("EMAIL_INVALID_INPUT");
-    const account = this.options.accounts.get(parsed.data.accountId, false);
-    if (!account.folders.includes(parsed.data.folder)) throw new EmailError("EMAIL_INVALID_INPUT");
-    const pipeline = await loadPipelineOutcome(parsed.data.pipeline, { cwd: this.options.cwd, projectRoot: this.options.cwd });
-    if (!pipeline.ok) throw new EmailError("EMAIL_TRIGGER_TARGET_INVALID");
-    taskFileToYaml(parsed.data.task);
-    return parsed.data;
+  private validate(input: unknown): Promise<z.output<typeof ruleInput>> {
+    return emailAwait(async () => {
+      const parsed = ruleInput.safeParse(input);
+      if (!parsed.success) throw new EmailError("EMAIL_INVALID_INPUT");
+      const account = this.options.accounts.get(parsed.data.accountId, false);
+      if (!account.folders.includes(parsed.data.folder)) throw new EmailError("EMAIL_INVALID_INPUT");
+      const pipeline = await loadPipelineOutcome(parsed.data.pipeline, { cwd: this.options.cwd, projectRoot: this.options.cwd });
+      if (!pipeline.ok) throw new EmailError("EMAIL_TRIGGER_TARGET_INVALID");
+      taskFileToYaml(parsed.data.task);
+      return parsed.data;
+    });
   }
 
   private saveRule(rule: EmailTriggerRule): void {
@@ -442,7 +456,8 @@ export class EmailTriggers {
     }
   }
 
-  private async dispatch(dispatch: StoredDispatch): Promise<void> {
+  private dispatch(dispatch: StoredDispatch): Promise<void> {
+    return emailAwait(async () => {
     const existing = await this.options.store.findRunByDispatchKey?.(dispatch.dispatchKey);
     if (existing) { this.saveStarted(dispatch, existing.runId, "EMAIL_TRIGGER_EXISTING_RUN"); return; }
     if (this.stopped || !this.isPending(dispatch)) return;
@@ -500,6 +515,7 @@ export class EmailTriggers {
     }
     await this.options.checkpoint?.("afterRun", { ...dispatch, runId: result.runId });
     this.saveStarted(dispatch, result.runId);
+    });
   }
 }
 

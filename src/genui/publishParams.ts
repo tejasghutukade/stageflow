@@ -3,6 +3,7 @@ import { scrubSecrets } from "../compaction/scrub.js";
 import { LIVE_DECLARATIVE_KIND, LIVE_HTML_KIND } from "../artifacts/kinds.js";
 import { LIVE_HTML_MAX_BYTES, LIVE_PROGRAM_MAX_BYTES, STATIC_CONTENT_MAX_BYTES, ArtifactPublishError } from "../artifacts/limits.js";
 import type { SessionPublishBody } from "../artifacts/sessionPublish.js";
+import { runGenUiPort } from "./portAwait.js";
 import { PUBLISH_KINDS } from "./kindsList.js";
 
 function utf8Text(bytes: Buffer, issuePath: "path" | "content"): string {
@@ -99,7 +100,8 @@ export async function publishBodyFromToolParams(
   let bytes: Buffer;
   let bytePath: "path" | "content" = "content";
   if (typeof record.path === "string") {
-    bytes = await readPath(record.path);
+    const pathArg = record.path;
+    bytes = await runGenUiPort(() => readPath(pathArg));
     bytePath = "path";
   } else if (typeof record.content === "string") {
     if (Buffer.byteLength(record.content, "utf8") > STATIC_CONTENT_MAX_BYTES) {

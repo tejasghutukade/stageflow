@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import type { EventBus, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   StageMcpError,
@@ -14,6 +16,17 @@ import type { IsolatedMcpAttach } from "./piIsolatedMcp.js";
 export const PROJECT_MCP_PROBE_TIMEOUT_MS = 30_000;
 
 const MCP_STATUS_EVENT = "pi-mcp-adapter/status/v1";
+
+function probeIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
+  return Effect.tryPromise({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+function probeAttempt<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(probeIo(run));
+}
 
 export type ProjectMcpProbeStatus =
   | "connected"
@@ -279,13 +292,19 @@ export async function probeProjectMcpServer(
 
   let snapshot;
   try {
-    snapshot = await resolveStageMcpServers({
-      projectRoot: options.projectRoot,
-      allowlist: [name],
-      env: {},
-      hostEnv: options.hostEnv ?? process.env,
-      scope: { kind: "probe" },
-    });
+    snapshot = await runEffect(
+      Effect.tryPromise({
+        try: () =>
+          resolveStageMcpServers({
+            projectRoot: options.projectRoot,
+            allowlist: [name],
+            env: {},
+            hostEnv: options.hostEnv ?? process.env,
+            scope: { kind: "probe" },
+          }),
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }),
+    );
   } catch (err) {
     return (
       catalogErrorResult(name, err) ?? {
@@ -312,7 +331,7 @@ export async function probeProjectMcpServer(
     if (shutdownFactories !== undefined) {
       const stop = shutdownFactories;
       shutdownFactories = undefined;
-      await stop();
+      await probeAttempt(() => stop());
     }
   };
 
@@ -321,11 +340,14 @@ export async function probeProjectMcpServer(
       return { name, status: "cancelled" };
     }
 
-    attached = await piIsolatedMcp.attachIsolatedMcp(snapshot, {
+    attached = await probeAttempt(() =>
+      piIsolatedMcp.attachIsolatedMcp(snapshot, {
       timeoutMs,
       lifecycle: "eager",
-    });
-    if (attached.eventBus === undefined) {
+    }),
+    );
+    const eventBus = attached.eventBus;
+    if (eventBus === undefined) {
       return { name, status: "invalid_config" };
     }
 
@@ -334,11 +356,13 @@ export async function probeProjectMcpServer(
       options.projectRoot,
     );
 
-    const waited = await waitForProbeStatus(
-      attached.eventBus,
-      name,
-      attached.connecting,
-      { timeoutMs, signal: options.signal, secrets },
+    const connecting = attached.connecting;
+    const waited = await probeAttempt(() =>
+      waitForProbeStatus(eventBus, name, connecting, {
+        timeoutMs,
+        signal: options.signal,
+        secrets,
+      }),
     );
 
     if (waited.kind === "cancelled") {
@@ -374,7 +398,7 @@ export async function probeProjectMcpServer(
       error: scrub(message, secrets),
     };
   } finally {
-    await dispose();
+    await probeAttempt(() => dispose());
   }
 }
 
@@ -388,15 +412,17 @@ export async function warmIsolatedMcpMetadata(
   snapshot: ResolvedMcpServers,
   options: { cwd: string; timeoutMs?: number },
 ): Promise<void> {
-  const attached = await piIsolatedMcp.attachIsolatedMcp(snapshot, {
+  const attached = await probeAttempt(() =>
+    piIsolatedMcp.attachIsolatedMcp(snapshot, {
     lifecycle: "eager",
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-  });
+  }),
+  );
   const shutdown = instantiateProbeFactories(attached, options.cwd);
   try {
-    await attached.connecting;
+    await probeAttempt(() => attached.connecting ?? Promise.resolve());
   } finally {
     attached.cancel?.();
-    await shutdown();
+    await probeAttempt(() => shutdown());
   }
 }

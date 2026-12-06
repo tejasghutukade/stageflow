@@ -73,4 +73,19 @@ describe("BUILD_SHA and egress", () => {
     expect(egress.proxy_host).toBe("proxy.example:3128");
     expect(egress.https_proxy).toBe("set");
   });
+
+  it("fails fast for a TMPDIR under /proc instead of hanging", () => {
+    const started = Date.now();
+    for (const bad of ["/proc/nope", "/proc/self/nope/deeper", "/sys/nope", "/dev/nope"]) {
+      let caught: unknown;
+      try {
+        assertTmpdirUsable({ TMPDIR: bad });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(StoreOpenError);
+      expect((caught as StoreOpenError).code).toBe("tmpdir_unusable");
+    }
+    expect(Date.now() - started).toBeLessThan(2_000);
+  }, 5_000);
 });

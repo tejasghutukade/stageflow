@@ -1,5 +1,8 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { FakeEngine, type FakeEngineOptions } from "../../src/evals/engine/FakeEngine.js";
+import { runEffect } from "../../src/effect/runEffect.js";
+import { FakeEngine, FakeEngineError, type FakeEngineOptions } from "../../src/evals/engine/FakeEngine.js";
+import { EvalEngineService, evalEngineFromInstance } from "../../src/evals/engine/engineEffect.js";
 import { getEngine } from "../../src/evals/engine/index.js";
 import type {
   EngineIo,
@@ -199,5 +202,42 @@ describe("FakeEngine", () => {
     expect(e.name).toBe("fake");
     expect(await e.version()).toBe("fake");
     expect(() => getEngine("nope")).toThrow();
+  });
+
+  it("runs a FakeEngine through the eval engine layer", async () => {
+    const h = harness();
+    await runEffect(
+      Effect.gen(function* () {
+        const service = yield* EvalEngineService;
+        yield* service.run(
+          plan({ cases: [{ id: "a", position: 0, input: {}, tags: [] }], repeats: 1, concurrency: 1 }),
+          h.io,
+          new AbortController().signal,
+        );
+      }).pipe(Effect.provide(evalEngineFromInstance(new FakeEngine()))),
+    );
+    expect(h.results).toHaveLength(1);
+
+    const stopped = harness();
+    const aborted = new AbortController();
+    aborted.abort();
+    await runEffect(
+      Effect.gen(function* () {
+        const service = yield* EvalEngineService;
+        yield* service.run(plan(), stopped.io, aborted.signal);
+      }).pipe(Effect.provide(evalEngineFromInstance(new FakeEngine()))),
+    );
+    expect(stopped.started).toHaveLength(0);
+
+    const failed = harness();
+    const err = await runEffect(
+      Effect.gen(function* () {
+        const service = yield* EvalEngineService;
+        yield* service.run(plan({ concurrency: 1 }), failed.io, new AbortController().signal);
+      }).pipe(Effect.provide(evalEngineFromInstance(new FakeEngine({ failEngineAfter: 2 })))),
+    ).catch((error: unknown) => error);
+    expect(err).toBeInstanceOf(FakeEngineError);
+    expect(err).toMatchObject({ code: "EVAL_ENGINE_ERROR" });
+    expect(failed.results).toHaveLength(2);
   });
 });

@@ -1,3 +1,6 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort } from "../agent/port.js";
 import { normalizeForkChoice } from "../envelope/forkChoice.js";
 import { refreshRunDiskUsage } from "../runstore/diskUsage.js";
@@ -59,7 +62,8 @@ import {
   isEagerSingleParentIfSkip,
   joinAllowsRun,
   pickStalledJoinSkips,
-} from "./joinReadiness.js";
+  type StageScheduleState,
+} from "../config/joinReadiness.js";
 import {
   cloneCatalogId,
   commitFunctionRoute,
@@ -97,14 +101,14 @@ import {
   resolveDecision,
   type ReplayScheduleHandle,
 } from "./replayLifecycle.js";
-import { WAIT_WITHOUT_WORKER_DISPATCH } from "./answerResume.js";
+import { WAIT_WITHOUT_WORKER_DISPATCH } from "../hitl/waitSupport.js";
 import type { PipelineRunResult } from "./pipelineRunner.js";
 import { reclaimWorkspaceOnRunSucceeded } from "./repositoryMaterialize.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import { runStage, isRunStageWaiting } from "./stageRunner.js";
-import type { StageHitlController } from "./stageHitl.js";
+import type { StageHitlController } from "../hitl/controller.js";
 import { attemptContext, resumeSessionFilePath } from "./stageAttemptContext.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import { stageBindingEnvFromRun } from "./stageRoots.js";
@@ -159,13 +163,7 @@ type HasWorkOutsideBranchContext = {
   pendingDeltaStageIds?: ReadonlySet<string>;
 };
 
-export type StageScheduleState =
-  | "pending"
-  | "active"
-  | "waiting"
-  | "succeeded"
-  | "failed"
-  | "skipped";
+export type { StageScheduleState };
 
 export type HydratedSchedule = {
   states: Map<string, StageScheduleState>;
@@ -378,7 +376,12 @@ export async function writeTerminalRunStatus(
 ): Promise<void> {
   const meta = await store.readRunMeta(runId);
   if (meta.status === "cancelled") return;
-  await store.updateRunStatus(runId, status);
+  await runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      yield* runStore.updateRunStatus(runId, status);
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
   await finaliseStoredRunManifest(store, runId).catch(() => undefined);
   await refreshRunDiskUsage(store, runId).catch(() => undefined);
   if (status === "succeeded") {
@@ -518,7 +521,12 @@ export async function recoverFunctionRoute(options: {
       reason: routingFailureText(stageId, decision),
     };
   }
-  await prepared.store.updateRunStatus(prepared.run.runId, "running");
+  await runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      yield* runStore.updateRunStatus(prepared.run.runId, "running");
+    }).pipe(Effect.provide(runStoreFromInstance(prepared.store))),
+  );
   return runPipelineDag({
     prepared,
     maxActiveStagesPerRun: options.maxActiveStagesPerRun,

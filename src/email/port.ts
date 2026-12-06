@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type EmailErrorCode =
   | "EMAIL_INVALID_INPUT" | "EMAIL_ACCOUNT_NOT_FOUND" | "EMAIL_ACCOUNT_DISABLED"
   | "EMAIL_UNAUTHORIZED" | "EMAIL_AUTH_FAILED" | "EMAIL_TOKEN_EXPIRED"
@@ -8,11 +9,14 @@ export type EmailErrorCode =
   | "EMAIL_TRIGGER_TARGET_INVALID";
 
 export class EmailError extends Error {
+  declare readonly _tag: "EmailError";
   constructor(public readonly code: EmailErrorCode, public readonly retryable = false, public readonly unsupportedFields?: string[]) {
     super(code);
     this.name = "EmailError";
   }
 }
+
+defineErrorTag(EmailError, "EmailError");
 
 export type EmailAddress = { address: string; name?: string };
 export type EmailMessageRef = { accountId: string; id: string; mailbox?: string };

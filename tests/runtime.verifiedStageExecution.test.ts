@@ -114,10 +114,12 @@ describe("verified stage execution", () => {
       },
     });
 
+    const usage = { costUsd: 0.25, models: {} };
     await expect(execution.verify({
       ok: true,
       envelope: { status: "success", summary: "done", artifacts: [] },
-    })).resolves.toMatchObject({ ok: false });
+      usage,
+    })).resolves.toMatchObject({ ok: false, usage });
     await expect(
       store.getStageExecution(run.runId, "implement", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });

@@ -193,7 +193,7 @@ Who closes what, and when
 | `src/runtime/stageRunner.ts` | Stamps Host gate fields, redacts the final envelope, passes `browserLogin` to verification. |
 | `src/runtime/stageProcessLauncher.ts` | Merges `browserEnv` into the worker env, strips ambient `AGENT_BROWSER_*`, sets `STAGEFLOW_AGENT_AUTH_PATH`. |
 | `src/runtime/stageEnvironment.ts` | `buildStageEnvironment` takes `runVars`. |
-| `src/runtime/stageHitl.ts`, `src/tools/askOperator.ts` | Read and carry the Host gate fields on pending prompts. |
+| `src/hitl/controller.ts`, `src/tools/askOperator.ts` | Read and carry the Host gate fields on pending prompts. |
 | `src/runtime/verifiedStageExecution.ts`, `completionCheckRunner.ts` | `browser_login` check: re-run the login check with the stage's persisted env. |
 | `src/envelope/preEmitChecks.ts`, `src/types/preEmitCheck.ts` | `browser_login_check` pre-emit check (emit payload must match the Host result). |
 | `src/agent/piAdapter.ts`, `src/agent/port.ts`, `src/agent/fakeAgent.ts` | Browser skill path, prompt guidance (`formatBrowserGuidance`), `/skill:browser` invocation; fake agent answers the login check. |

@@ -228,6 +228,7 @@ export function createVerifiedStageExecution(options: {
         return {
           ok: false,
           reason: completionVerificationFailureReason(verification.failed_check_ids),
+          ...(candidate.usage !== undefined ? { usage: candidate.usage } : {}),
         };
       } catch (error) {
         await store.updateStageExecution(runId, stageId, attempt, {

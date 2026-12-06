@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import { grantedStageflowTools } from "../toolkit/meta.js";
 import { isUsernameEntry, normalizeSender, openToAnyone, senderAllowed } from "./communications/allowlist.js";
 import { openChannelIssues } from "./communications/openChannel.js";
@@ -209,6 +211,16 @@ export class AgentService {
 
   private iso(): string {
     return this.now().toISOString();
+  }
+
+  private agentAwait<A>(run: () => Promise<A>): Promise<A> {
+    return runEffect(
+      Effect.tryPromise({
+        try: run,
+        catch: (cause): Error =>
+          cause instanceof AgentError ? cause : cause instanceof Error ? cause : new Error(String(cause)),
+      }),
+    );
   }
 
   /** Serialize file-and-database work per project so a save and a sync never interleave. */
@@ -469,16 +481,18 @@ export class AgentService {
   }
 
   async list(projectRoot: string): Promise<AgentSummary[]> {
-    return this.exclusive(projectRoot, async () => {
-      await this.sync(projectRoot);
-      const projectKey = agentProjectKey(projectRoot);
-      this.expireApprovals();
-      const pending = this.pendingByAgent(projectKey);
-      return this.store
-        .listDefinitions(projectKey)
-        .filter((row) => !row.archived)
-        .map((row) => this.summarize(projectKey, row, pending));
-    });
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
+        await this.sync(projectRoot);
+        const projectKey = agentProjectKey(projectRoot);
+        this.expireApprovals();
+        const pending = this.pendingByAgent(projectKey);
+        return this.store
+          .listDefinitions(projectKey)
+          .filter((row) => !row.archived)
+          .map((row) => this.summarize(projectKey, row, pending));
+      }),
+    );
   }
 
   async get(projectRoot: string, agentId: string): Promise<AgentDetail> {
@@ -499,9 +513,11 @@ export class AgentService {
 
   /** The definition a session is pinned to. */
   async definitionAt(projectRoot: string, agentId: string, revision: number): Promise<AgentDefinition> {
-    const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
-    if (!found) throw new AgentError("agent.revision_not_found");
-    return found.definition;
+    return this.agentAwait(async () => {
+      const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
+      if (!found) throw new AgentError("agent.revision_not_found");
+      return found.definition;
+    });
   }
 
   /** The pinned definition, with an eval session's overrides applied. Real sessions get it unchanged. */
@@ -976,26 +992,32 @@ export class AgentService {
   /* ---------- revisions ---------- */
 
   async listRevisions(projectRoot: string, agentId: string): Promise<AgentRevisionMeta[]> {
-    return this.exclusive(projectRoot, async () => {
-      await this.sync(projectRoot);
-      const projectKey = agentProjectKey(projectRoot);
-      if (!this.store.getDefinition(projectKey, agentId)) throw new AgentError("agent.not_found");
-      return this.store.listRevisions(projectKey, agentId);
-    });
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
+        await this.sync(projectRoot);
+        const projectKey = agentProjectKey(projectRoot);
+        if (!this.store.getDefinition(projectKey, agentId)) throw new AgentError("agent.not_found");
+        return this.store.listRevisions(projectKey, agentId);
+      }),
+    );
   }
 
   async getRevision(projectRoot: string, agentId: string, revision: number): Promise<AgentRevision> {
-    const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
-    if (!found) throw new AgentError("agent.revision_not_found");
-    return found;
+    return this.agentAwait(async () => {
+      const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
+      if (!found) throw new AgentError("agent.revision_not_found");
+      return found;
+    });
   }
 
   async diffRevisions(projectRoot: string, agentId: string, from: number, to: number): Promise<DiffLine[]> {
-    const [before, after] = await Promise.all([
-      this.getRevision(projectRoot, agentId, from),
-      this.getRevision(projectRoot, agentId, to),
-    ]);
-    return diffLines(before.yaml, after.yaml);
+    return this.agentAwait(async () => {
+      const [before, after] = await Promise.all([
+        this.getRevision(projectRoot, agentId, from),
+        this.getRevision(projectRoot, agentId, to),
+      ]);
+      return diffLines(before.yaml, after.yaml);
+    });
   }
 
   /** Re-save an old revision as the newest one. Enabled state stays as it is now. */
@@ -1180,7 +1202,8 @@ export class AgentService {
     sessionId: string,
     input: { text: string; author?: string | null; resumeTurnId?: string; allowCarriedHistory?: boolean },
   ): Promise<ActiveTurn> {
-    return this.exclusive(projectRoot, async () => {
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const session = this.sessionInProject(projectRoot, sessionId);
       const { revision: live } = this.currentRevision(projectRoot, session.agentId);
@@ -1252,7 +1275,8 @@ export class AgentService {
         );
         return { session: this.store.getSession(sessionId)!, definition, turn, history, userMessage };
       });
-    });
+      }),
+    );
   }
 
   /**
@@ -1347,10 +1371,12 @@ export class AgentService {
    * already decided in between (nothing to wait for), or "inactive" when the turn is no longer running.
    */
   async waitOnApproval(projectRoot: string, turnId: string, approvalId: string): Promise<"waiting" | "approved" | "denied" | "expired" | "inactive"> {
-    const turn = this.store.getTurn(turnId);
-    if (!turn) throw new AgentError("agent.session_not_found");
-    this.sessionInProject(projectRoot, turn.sessionId);
-    return this.exclusive(projectRoot, async () => this.lifecycle.wait(turnId, approvalId));
+    return this.agentAwait(async () => {
+      const turn = this.store.getTurn(turnId);
+      if (!turn) throw new AgentError("agent.session_not_found");
+      this.sessionInProject(projectRoot, turn.sessionId);
+      return this.exclusive(projectRoot, async () => this.lifecycle.wait(turnId, approvalId));
+    });
   }
 
   /** The wait is over (decided, expired): the turn runs again. */
@@ -1365,14 +1391,16 @@ export class AgentService {
 
   /** A stopped turn leaves its ask-first approval behind; close it so it cannot be approved later. */
   async closeApproval(projectRoot: string, approvalId: string): Promise<void> {
-    await this.exclusive(projectRoot, async () => {
-      const approval = this.store.getApproval(approvalId);
-      if (!approval) return;
-      this.sessionInProject(projectRoot, approval.sessionId);
-      this.lifecycle.closeApproval(approvalId);
-      const session = this.store.getSession(approval.sessionId);
-      if (session?.status === "waiting") this.store.updateSession(session.id, { status: "open" }, this.iso());
-    });
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
+        const approval = this.store.getApproval(approvalId);
+        if (!approval) return;
+        this.sessionInProject(projectRoot, approval.sessionId);
+        this.lifecycle.closeApproval(approvalId);
+        const session = this.store.getSession(approval.sessionId);
+        if (session?.status === "waiting") this.store.updateSession(session.id, { status: "open" }, this.iso());
+      }),
+    );
   }
 
   /**
@@ -1393,30 +1421,32 @@ export class AgentService {
       sessionStatus?: SessionStatus;
     },
   ): Promise<AgentSessionDetail> {
-    const turn = this.store.getTurn(turnId);
-    if (!turn) throw new AgentError("agent.session_not_found");
-    const session = this.sessionInProject(projectRoot, turn.sessionId);
-    await this.exclusive(projectRoot, async () => {
-      this.lifecycle.finish(turnId, {
-        status: input.status,
-        errorCode: input.errorCode ?? null,
-        ...((input.assistantText && input.assistantText.length > 0) || (input.assistantParts?.length ?? 0) > 0
-          ? {
-              assistant: {
-                id: id("msg"),
-                author: session.agentId,
-                text: input.assistantText ?? "",
-                ...(input.assistantParts && input.assistantParts.length > 0 ? { parts: input.assistantParts } : {}),
-              },
-            }
-          : {}),
-        ...(input.usage ? { usage: input.usage } : {}),
-        ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}),
-        ...(input.evalScores ? { evalScores: input.evalScores } : {}),
-        ...(input.sessionStatus ? { sessionStatus: input.sessionStatus } : {}),
+    return this.agentAwait(async () => {
+      const turn = this.store.getTurn(turnId);
+      if (!turn) throw new AgentError("agent.session_not_found");
+      const session = this.sessionInProject(projectRoot, turn.sessionId);
+      await this.exclusive(projectRoot, async () => {
+        this.lifecycle.finish(turnId, {
+          status: input.status,
+          errorCode: input.errorCode ?? null,
+          ...((input.assistantText && input.assistantText.length > 0) || (input.assistantParts?.length ?? 0) > 0
+            ? {
+                assistant: {
+                  id: id("msg"),
+                  author: session.agentId,
+                  text: input.assistantText ?? "",
+                  ...(input.assistantParts && input.assistantParts.length > 0 ? { parts: input.assistantParts } : {}),
+                },
+              }
+            : {}),
+          ...(input.usage ? { usage: input.usage } : {}),
+          ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}),
+          ...(input.evalScores ? { evalScores: input.evalScores } : {}),
+          ...(input.sessionStatus ? { sessionStatus: input.sessionStatus } : {}),
+        });
       });
+      return this.getSession(projectRoot, session.id);
     });
-    return this.getSession(projectRoot, session.id);
   }
 
   recordSpan(projectRoot: string, span: AgentSpan): void {
@@ -1507,46 +1537,48 @@ export class AgentService {
     sessionId: string,
     input: { tool: string; payload: Record<string, unknown>; turnId?: string | null },
   ): Promise<AgentApproval> {
-    return this.exclusive(projectRoot, async () => {
-      await this.sync(projectRoot);
-      this.expireApprovals();
-      const session = this.sessionInProject(projectRoot, sessionId);
-      const { revision: live } = this.currentRevision(projectRoot, session.agentId);
-      if (!live.definition.enabled && !isEvalSession(session)) throw new AgentError("agent.disabled");
-      const definition = await this.effectiveDefinition(projectRoot, session);
-      if (!isToolGranted(definition, input.tool)) throw new AgentError("agent.tool_not_granted");
-      if (!requiresAskFirst(definition, input.tool, projectRoot)) throw new AgentError("agent.approval_not_required");
-      const payloadHash = hashApprovalPayload(input.payload);
-      if (this.store.hasExecutedPayload(sessionId, payloadHash)) {
-        const prior = this.store.findApprovalByPayload(sessionId, payloadHash);
-        if (prior) return prior;
-      }
-      const existing = this.store.getPendingApproval(sessionId);
-      if (existing) {
-        // One pending approval per session, and it only stands for the exact call it was raised for.
-        if (existing.tool !== input.tool || existing.payloadHash !== payloadHash) throw new AgentError("agent.session_busy", "Another approval is already pending on this session");
-        return existing;
-      }
-      const now = this.now();
-      const approval: AgentApproval = {
-        id: id("appr"),
-        sessionId,
-        turnId: input.turnId ?? null,
-        tool: input.tool,
-        payload: input.payload,
-        payloadHash,
-        status: "pending",
-        createdAt: now.toISOString(),
-        expiresAt: new Date(now.getTime() + definition.approvals.timeout_minutes * 60_000).toISOString(),
-        decidedAt: null,
-        actor: null,
-      };
-      this.store.transaction(() => {
-        this.store.insertApproval(approval);
-        this.store.updateSession(sessionId, { status: "waiting" }, approval.createdAt);
-      });
-      return approval;
-    });
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
+        await this.sync(projectRoot);
+        this.expireApprovals();
+        const session = this.sessionInProject(projectRoot, sessionId);
+        const { revision: live } = this.currentRevision(projectRoot, session.agentId);
+        if (!live.definition.enabled && !isEvalSession(session)) throw new AgentError("agent.disabled");
+        const definition = await this.effectiveDefinition(projectRoot, session);
+        if (!isToolGranted(definition, input.tool)) throw new AgentError("agent.tool_not_granted");
+        if (!requiresAskFirst(definition, input.tool, projectRoot)) throw new AgentError("agent.approval_not_required");
+        const payloadHash = hashApprovalPayload(input.payload);
+        if (this.store.hasExecutedPayload(sessionId, payloadHash)) {
+          const prior = this.store.findApprovalByPayload(sessionId, payloadHash);
+          if (prior) return prior;
+        }
+        const existing = this.store.getPendingApproval(sessionId);
+        if (existing) {
+          // One pending approval per session, and it only stands for the exact call it was raised for.
+          if (existing.tool !== input.tool || existing.payloadHash !== payloadHash) throw new AgentError("agent.session_busy", "Another approval is already pending on this session");
+          return existing;
+        }
+        const now = this.now();
+        const approval: AgentApproval = {
+          id: id("appr"),
+          sessionId,
+          turnId: input.turnId ?? null,
+          tool: input.tool,
+          payload: input.payload,
+          payloadHash,
+          status: "pending",
+          createdAt: now.toISOString(),
+          expiresAt: new Date(now.getTime() + definition.approvals.timeout_minutes * 60_000).toISOString(),
+          decidedAt: null,
+          actor: null,
+        };
+        this.store.transaction(() => {
+          this.store.insertApproval(approval);
+          this.store.updateSession(sessionId, { status: "waiting" }, approval.createdAt);
+        });
+        return approval;
+      }),
+    );
   }
 
   async decideApproval(
@@ -1555,32 +1587,36 @@ export class AgentService {
     decision: "approve" | "deny",
     actor: ApprovalActor,
   ): Promise<AgentApproval> {
-    return this.exclusive(projectRoot, async () => {
-      await this.sync(projectRoot);
-      const session = this.sessionInProject(projectRoot, sessionId);
-      if (isEvalSession(session)) throw new AgentError("agent.session_eval_readonly", "Eval sessions are read only");
-      const definition = await this.effectiveDefinition(projectRoot, session);
-      if (!canApprove(definition, actor)) throw new AgentError("agent.approval_forbidden");
-      const pending = this.store.getPendingApproval(sessionId);
-      if (!pending) throw new AgentError("agent.approval_not_pending");
-      if (Date.parse(pending.expiresAt) <= this.now().getTime()) {
-        this.expireApprovals();
-        throw new AgentError("agent.approval_expired");
-      }
-      if (decision === "approve") {
-        // Disable while waiting refuses the action (R9); denial is always allowed.
-        const { revision: live } = this.currentRevision(projectRoot, session.agentId);
-        if (!live.definition.enabled) throw new AgentError("agent.disabled");
-      }
-      const decided = this.lifecycle.decide(pending, decision, actor);
-      if (decided === "stale") throw new AgentError("agent.approval_not_pending");
-      return decided.approval;
-    });
+    return this.agentAwait(() =>
+      this.exclusive(projectRoot, async () => {
+        await this.sync(projectRoot);
+        const session = this.sessionInProject(projectRoot, sessionId);
+        if (isEvalSession(session)) throw new AgentError("agent.session_eval_readonly", "Eval sessions are read only");
+        const definition = await this.effectiveDefinition(projectRoot, session);
+        if (!canApprove(definition, actor)) throw new AgentError("agent.approval_forbidden");
+        const pending = this.store.getPendingApproval(sessionId);
+        if (!pending) throw new AgentError("agent.approval_not_pending");
+        if (Date.parse(pending.expiresAt) <= this.now().getTime()) {
+          this.expireApprovals();
+          throw new AgentError("agent.approval_expired");
+        }
+        if (decision === "approve") {
+          // Disable while waiting refuses the action (R9); denial is always allowed.
+          const { revision: live } = this.currentRevision(projectRoot, session.agentId);
+          if (!live.definition.enabled) throw new AgentError("agent.disabled");
+        }
+        const decided = this.lifecycle.decide(pending, decision, actor);
+        if (decided === "stale") throw new AgentError("agent.approval_not_pending");
+        return decided.approval;
+      }),
+    );
   }
 
   async pendingApprovals(projectRoot: string, options: { includeEval?: boolean } = {}): Promise<Array<AgentApproval & { agentId: string }>> {
-    this.expireApprovals();
-    return this.store.listPendingApprovals(agentProjectKey(projectRoot), options.includeEval);
+    return this.agentAwait(async () => {
+      this.expireApprovals();
+      return this.store.listPendingApprovals(agentProjectKey(projectRoot), options.includeEval);
+    });
   }
 
   /* ---------- communications ---------- */

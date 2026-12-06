@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Effect } from "effect";
 import { ZodError } from "zod";
 import { BodyError, readJsonBody } from "../agents/ndjson.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { ConsumerAuthorization } from "../identity/authorization.js";
 import type { HandoffConnection, OidcSigningAlgorithm } from "../identity/store.js";
 import {
@@ -9,8 +11,23 @@ import {
   type ConsumerScope,
   type OwnedResource,
 } from "../identity/types.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
+
+function identityCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof ConsumerAccessError || cause instanceof ZodError
+          ? cause
+          : cause instanceof Error
+            ? cause
+            : new Error(String(cause)),
+    }),
+  );
+}
 
 type Ctx = {
   req: IncomingMessage;
@@ -247,7 +264,7 @@ const routes: Route[] = [
     handle: async (ctx) => {
       const id = ctx.params[0]!;
       try {
-        await ctx.authorization.prepareOidc(id);
+        await identityCall(() => ctx.authorization.prepareOidc(id));
       } catch (error) {
         const code = identityCode(error) ?? "identity.setup_required";
         ctx.json(ctx.res, statusFor(code), { code, message: "OIDC preparation failed" });
@@ -351,12 +368,14 @@ const routes: Route[] = [
     pattern: /^\/api\/identity\/preview$/,
     handle: async (ctx) => {
       const body = await readBody(ctx.req);
-      const allow = await ctx.authorization.preview(
-        requireText(body.accountId),
-        requireScope(body.scope),
-        optionalResources(body.resources) ?? null,
-        requireOrder(body.order),
-        AbortSignal.timeout(3_000),
+      const allow = await identityCall(() =>
+        ctx.authorization.preview(
+          requireText(body.accountId),
+          requireScope(body.scope),
+          optionalResources(body.resources) ?? null,
+          requireOrder(body.order),
+          AbortSignal.timeout(3_000),
+        ),
       );
       ctx.json(ctx.res, 200, { allow });
     },
@@ -383,7 +402,7 @@ export async function handleIdentityRoutes(
     const match = route.pattern.exec(pathname);
     if (!match || route.method !== method) continue;
     try {
-      const params = match.slice(1).map((segment) => decodeURIComponent(segment));
+      const params = match.slice(1).map((segment) => decodePathSegment(segment));
       await route.handle({ req, res, json, authorization, params, url });
     } catch (error) {
       if (res.headersSent) {

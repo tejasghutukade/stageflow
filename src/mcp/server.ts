@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { Effect, Exit, Scope } from "effect";
 import {
   isInitializeRequest,
+  type JSONRPCMessage,
   McpServer,
 } from "@modelcontextprotocol/server";
+import { runEffect } from "../effect/runEffect.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import type { McpHttpDeps, McpToolDeps } from "./deps.js";
 import { registerRunResources, runResourceUri } from "./resources.js";
@@ -27,7 +30,8 @@ export type McpHttpOptions = {
 type SessionEntry = {
   transport: NodeStreamableHTTPServerTransport;
   server: McpServer;
-  unsubscribeBus?: () => void;
+  scope: Scope.Closeable;
+  releaseTransport: boolean;
 };
 
 function jsonRpcError(
@@ -156,6 +160,34 @@ export function createStageflowMcpServer(
   return server;
 }
 
+function endCancelledRequests(transport: NodeStreamableHTTPServerTransport): void {
+  const inner = transport.onmessage;
+  if (inner === undefined) return;
+  const cancelled = (requestId: string | number): JSONRPCMessage => ({
+    jsonrpc: "2.0",
+    method: "notifications/cancelled",
+    params: { requestId, reason: "client disconnected" },
+  });
+  transport.onmessage = (message, extra) => {
+    inner(message, extra);
+    if ("method" in message && message.method === "notifications/cancelled") {
+      const requestId = (message.params as { requestId?: string | number } | undefined)?.requestId;
+      if (requestId !== undefined) transport.closeSSEStream(requestId);
+      return;
+    }
+    if ("method" in message && "id" in message && message.id !== undefined) {
+      const id = message.id;
+      extra?.request?.signal.addEventListener(
+        "abort",
+        () => {
+          inner(cancelled(id), extra);
+        },
+        { once: true },
+      );
+    }
+  };
+}
+
 async function handleStatelessMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -181,6 +213,7 @@ async function handleStatelessMcpRequest(
   });
   try {
     await server.connect(transport);
+    endCancelledRequests(transport);
     await transport.handleRequest(req, res);
   } finally {
     await transport.close().catch(() => undefined);
@@ -191,6 +224,7 @@ async function handleStatelessMcpRequest(
 export type McpHttpHandler = {
   handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   close: () => Promise<void>;
+  abortWaits?: () => void;
 };
 
 /** Stateful Streamable HTTP session host (product default) or stateless escape hatch. */
@@ -200,7 +234,33 @@ export function createMcpHttpHandler(
 ): McpHttpHandler {
   const stateless = options.mcpStateless === true;
   const sessions = new Map<string, SessionEntry>();
-  const tools = toolDepsFrom(deps);
+  let sessionsScope = Scope.makeUnsafe("parallel");
+  const shutdown = new AbortController();
+  const tools = { ...toolDepsFrom(deps), waitSignal: shutdown.signal };
+
+  function acquireSession(
+    id: string,
+    transport: NodeStreamableHTTPServerTransport,
+    server: McpServer,
+  ): void {
+    const scope = Effect.runSync(Scope.fork(sessionsScope, "sequential"));
+    const entry: SessionEntry = { transport, server, scope, releaseTransport: true };
+    const unsubscribeBus = attachBusNotifications(server, deps.runChangeBus);
+    Effect.runSync(
+      Scope.addFinalizer(
+        scope,
+        Effect.promise(async () => {
+          if (sessions.get(id) === entry) sessions.delete(id);
+          unsubscribeBus();
+          if (entry.releaseTransport) {
+            await transport.close().catch(() => undefined);
+          }
+          await server.close().catch(() => undefined);
+        }),
+      ),
+    );
+    sessions.set(id, entry);
+  }
 
   async function disposeSession(
     sessionId: string,
@@ -209,17 +269,8 @@ export function createMcpHttpHandler(
     const entry = sessions.get(sessionId);
     if (!entry) return;
     sessions.delete(sessionId);
-    const unsub = entry.unsubscribeBus;
-    entry.unsubscribeBus = undefined;
-    unsub?.();
-    if (opts.closeTransport) {
-      await entry.transport.close().catch(() => undefined);
-    }
-    await entry.server.close().catch(() => undefined);
-  }
-
-  async function closeSession(sessionId: string): Promise<void> {
-    await disposeSession(sessionId, { closeTransport: true });
+    entry.releaseTransport = opts.closeTransport;
+    await runEffect(Scope.close(entry.scope, Exit.void));
   }
 
   async function handleStateful(
@@ -273,11 +324,7 @@ export function createMcpHttpHandler(
       const transport = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (id) => {
-          sessions.set(id, {
-            transport,
-            server,
-            unsubscribeBus: attachBusNotifications(server, deps.runChangeBus),
-          });
+          acquireSession(id, transport, server);
           sessionRegistered = true;
         },
         onsessionclosed: (id) => {
@@ -292,6 +339,7 @@ export function createMcpHttpHandler(
 
       try {
         await server.connect(transport);
+        endCancelledRequests(transport);
         await transport.handleRequest(req, res, body);
       } finally {
         if (!sessionRegistered) {
@@ -313,9 +361,12 @@ export function createMcpHttpHandler(
       }
       await handleStateful(req, res);
     },
+    abortWaits: () => shutdown.abort(),
     close: async () => {
-      const ids = [...sessions.keys()];
-      await Promise.all(ids.map((id) => closeSession(id)));
+      shutdown.abort();
+      const closing = sessionsScope;
+      sessionsScope = Scope.makeUnsafe("parallel");
+      await runEffect(Scope.close(closing, Exit.void));
     },
   };
 }

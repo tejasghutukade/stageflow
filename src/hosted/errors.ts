@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export const HOSTED_ERROR_CODES = [
   "invalid_input",
   "package_invalid",
@@ -22,6 +23,7 @@ export type HostedRuntimeErrorDetails = {
 };
 
 export class HostedRuntimeError extends Error {
+  declare readonly _tag: "HostedRuntimeError";
   readonly code: HostedErrorCode;
   readonly externalRunId: string;
   readonly externalAttemptId: string;
@@ -42,3 +44,5 @@ export class HostedRuntimeError extends Error {
     this.localResult = details.localResult;
   }
 }
+
+defineErrorTag(HostedRuntimeError, "HostedRuntimeError");

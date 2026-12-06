@@ -1407,6 +1407,7 @@ Request handling, in order:
 4. Body parsed as JSON (only after the signature check, so a tampered-but-still-valid-JSON body fails on signature rather than slipping through because it happened to parse) → malformed JSON, or a non-object body, is `400`.
 5. `event.match` evaluated against the parsed payload, using the same subset-match `matchesEventFilter` the GitHub poller uses (`src/runtime/triggerEventMatch.ts`) → no match is `200 { fired: false }` — accepted but deliberately not fired, since a webhook provider often disables or retry-storms a subscription that doesn't return 2xx.
 6. Match → fires, same either/or rule as every other fire path: a catalog-mode trigger runs its fixed task; a dynamic-mode trigger runs with a `TaskFile` built from the payload (`input` carrying it as-is) → `201 { fired: true, runId }` (plus `queued`/`queuePosition` when the run queues, same shape as `/fire`).
+7. Optional `Idempotency-Key` request header (1 to 255 characters; longer or empty is `400`). The Host remembers the key per trigger. A second delivery with the same key does not start another run: it answers `201 { fired: true, runId, duplicate: true }` with the first run's id. Without the header every delivery fires, as before. Use the provider's delivery id (for example GitHub's `X-GitHub-Delivery` value) as the key.
 
 Catalog mode:
 
@@ -1503,6 +1504,8 @@ If the value is unset (no variable, or no store entry) a webhook answers `400` a
 
 In the console editor the secret is typed in a masked field. `POST /api/triggers` and `PUT /api/triggers/:id` accept a body field `secret` (never echoed): the Host writes it to the store entry `trigger.<id>.secret` and saves `store:trigger.<id>.secret` as `secretRef`. File and store change together; a failed save restores the previous entry. `PUT` also accepts `clear_secret: true`, which removes the entry (the trigger then reports not configured). Trigger responses and lists carry `secret_set: boolean`, never the value. There is no CLI option, and deleting a trigger file by hand leaves its store entry in place.
 
+A trigger file is only discovered under a trigger root: a folder or file listed in `catalog.triggers` in `stageflow.yaml`. Without it the file loads when named explicitly but is not listed. `PUT /api/catalog/file` still answers `200` for such a file and adds `warnings` with the `trigger.outside_trigger_root` finding.
+
 ### Validation
 
 `sf validate` loads every `*.trigger.yaml` under the catalog's trigger roots (`catalog.triggers` in the `stageflow.yaml` manifest, below) and confirms its `pipeline` ref, and its `task` ref when `task` is present, resolve against known catalog ids, the same way stage `uses:` refs are checked. A dangling ref is caught at validate time, not fire time. A dynamic-mode trigger (`task` omitted) produces no `task`-related finding — absence is valid, not an error:
@@ -1514,6 +1517,7 @@ In the console editor the secret is typed in a masked field. `POST /api/triggers
 | `trigger.unknown_task` | `task` does not match any catalog task `id` |
 | `trigger.github_action_required` | `event.source` starts with `github.` but `event.match.action` is missing |
 | `trigger.invalid_github_action` | `event.match.action` is present but not one of `opened` \| `synchronize` \| `updated` \| `merged` \| `closed` |
+| `trigger.outside_trigger_root` | Warning on a catalog file write only: the written trigger file is not under any `catalog.triggers` root, so it is not listed |
 | `trigger.invalid_secret_ref` | `event.config.secretRef` starts with `store:` on a webhook, `github.*` or `email.message` trigger but the name after it is not a valid store name (letters, digits, `.`, `_`, `-`; starts with a letter or digit; at most 200 characters) |
 
 See [`tests/fixtures/triggers/manual-dangling-refs.trigger.yaml`](../tests/fixtures/triggers/manual-dangling-refs.trigger.yaml) — a trigger whose `pipeline`/`task` reference ids that don't exist in the catalog.

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChannelError } from "../errors.js";
 import { httpCall, parseJson, statusFailure } from "../http.js";
-import { healthOf, importModule, receiptFor, withSendTimeout, withSpectrumApp, zodValidator, type SpectrumImporter } from "./kit.js";
+import { healthOf, importModule, providerAwait, providerSecret, receiptFor, withSendTimeout, withSpectrumApp, zodValidator, type SpectrumImporter } from "./kit.js";
 import type { ChannelProvider, OutboundMessage, ProviderMeta, SendContext, SendReceipt } from "../types.js";
 import { PHOTON_BASE_URL, PHOTON_CREDENTIAL_YAML, PHOTON_FIELDS, credentialsOf, photonData, photonHeaders, type PhotonCredentials } from "./photonImessage.js";
 
@@ -139,7 +139,7 @@ export function createPhotonWhatsappProvider(options: PhotonWhatsappOptions = {}
     validateConfig,
     validateTarget,
     check: (connection, signal) => healthOf(async () => {
-      const credentials = credentialsOf(connection);
+      const credentials = await providerSecret(() => credentialsOf(connection));
       const result = await httpCall({
         fetch: doFetch, url: `${base}/projects/${encodeURIComponent(credentials.projectId)}/whatsapp-business/tokens`, method: "POST",
         headers: photonHeaders(credentials), body: {}, timeoutMs: options.checkTimeoutMs ?? 10000, signal, mode: "check", connectionId: connection.id,
@@ -150,17 +150,19 @@ export function createPhotonWhatsappProvider(options: PhotonWhatsappOptions = {}
         throw new ChannelError("CHANNEL_INVALID_INPUT", false, { connectionId: connection.id, field: "whatsapp" });
       }
     }),
-    async send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
-      const credentials = credentialsOf(connection);
-      const outbound: WhatsappOutbound = target.template
-        ? { template: fillTemplate(target.template, message, connection.id) }
-        : { text: message.subject ? `${message.subject}\n\n${message.text}` : message.text };
-      try {
-        const sent = await withSendTimeout(options.sendTimeoutMs ?? 45000, connection.id, transport.send(credentials, target.recipient, outbound));
-        return receiptFor(sent.messageId);
-      } catch (error) {
-        throw classifyWhatsappError(error, connection.id);
-      }
+    send(connection, target, message: OutboundMessage, _context: SendContext): Promise<SendReceipt> {
+      return providerAwait(async () => {
+        const credentials = await providerSecret(() => credentialsOf(connection));
+        const outbound: WhatsappOutbound = target.template
+          ? { template: fillTemplate(target.template, message, connection.id) }
+          : { text: message.subject ? `${message.subject}\n\n${message.text}` : message.text };
+        try {
+          const sent = await withSendTimeout(options.sendTimeoutMs ?? 45000, connection.id, transport.send(credentials, target.recipient, outbound));
+          return receiptFor(sent.messageId);
+        } catch (error) {
+          throw classifyWhatsappError(error, connection.id);
+        }
+      });
     },
   };
 }

@@ -62,10 +62,12 @@ export async function loadStageSnapshotFromDisk(
   }
   const artifacts = await listArtifactNames(workspaceDir, stageId, 1);
   const last_at = events.length > 0 ? events[events.length - 1]?.at : undefined;
-  const pending = derivePendingPrompt(events);
+  const status = stageStatusFromEvents(events);
+  const closed = status === "failed" || status === "succeeded" || status === "skipped";
+  const pending = closed ? null : derivePendingPrompt(events);
   return {
     stage_id: stageId,
-    status: stageStatusFromEvents(events),
+    status,
     events,
     envelope,
     artifacts,

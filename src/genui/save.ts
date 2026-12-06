@@ -9,6 +9,7 @@ import { sessionArtifactExpiresAt } from "../artifacts/sessionScope.js";
 import { UI_PART_KIND_ARTIFACT_REF, UI_PART_SCHEMA_VERSION, type UiPartArtifactRef, type UiPartEnvelope } from "../artifacts/uiPart.js";
 import type { UiPartCard } from "../artifacts/uiPartCard.js";
 import { CardsUnavailableError, findCard } from "./cards.js";
+import { runGenUiPort } from "./portAwait.js";
 import { genUiKind } from "./kinds.js";
 import type { Surface } from "./surface.js";
 import type { GenUiToolResult } from "./tools.js";
@@ -90,7 +91,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
         : "There is no card in this chat yet. A card can be saved once it has been shown, in a later message.",
     );
   }
-  const store = await surface.artifacts?.();
+  const store = await runGenUiPort(() => surface.artifacts?.() ?? Promise.resolve(undefined));
   if (!store) return failure("artifact.store_unavailable", "Artifact index is unavailable");
   const { db } = store;
   const { id: cardId, card } = found;
@@ -110,7 +111,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   id ??= `card_${randomBytes(8).toString("hex")}`;
   const manifest = cardArtifactManifest(card);
   try {
-    const published = await publishArtifact(db, {
+    const published = await runGenUiPort(() => publishArtifact(db, {
       owner,
       projectRoot: surface.projectRoot,
       id,
@@ -123,7 +124,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
       ...(surface.policy.visitorSession ? { scope: "session" as const, expiresAt: sessionArtifactExpiresAt(Date.now()) } : {}),
       ...(surface.hiddenArtifacts?.(db) ? { hidden: true, ownerNamespace: "eval" as const } : {}),
       roots: store.roots,
-    });
+    }));
     return artifactRef(published.key, published.version, title, store.consoleUrl(published.url));
   } catch (error) {
     if (error instanceof ArtifactPublishError) return failure(error.code, error.message);

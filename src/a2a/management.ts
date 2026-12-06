@@ -30,6 +30,7 @@ import {
 } from "./registry.js";
 import { a2aStatusView, scrubA2aPaths } from "./errorText.js";
 import type { A2aHost } from "./server.js";
+import { defineErrorTag } from "../effect/errorTag.js";
 
 export type A2aSecretStore = SecretReader & {
   set(name: string, value: string): void;
@@ -37,11 +38,14 @@ export type A2aSecretStore = SecretReader & {
 };
 
 export class A2aManagementError extends Error {
+  declare readonly _tag: "A2aManagementError";
   constructor(readonly code: string, message: string, readonly status: number) {
     super(message);
     this.name = "A2aManagementError";
   }
 }
+
+defineErrorTag(A2aManagementError, "A2aManagementError");
 
 export type A2aManagementOptions = {
   host: A2aHost;

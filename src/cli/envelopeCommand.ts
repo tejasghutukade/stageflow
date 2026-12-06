@@ -14,6 +14,19 @@ import {
 } from "../server/ensureGlobalService.js";
 import type { RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+
+
+function envelopeCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const ENVELOPE_USAGE = `Usage:
   sf envelope get --run <runId> --stage <stageId> [--json] [--from <sf-run.json>] [--detect-stage <id>] [--format envelope|handoff]`;
@@ -245,12 +258,12 @@ async function readStageEnvelopeOrSynthetic(
   stageId: string,
 ): Promise<EnvelopeOutput> {
   try {
-    return await store.readEnvelope(runId, stageId);
+    return await envelopeCall(() => store.readEnvelope(runId, stageId));
   } catch (err) {
     if (!isEnvelopeNotFoundError(err)) {
       throw err;
     }
-    const detail = await store.readRun(runId);
+    const detail = await envelopeCall(() => store.readRun(runId));
     const stage = detail.stages.find((s) => s.stage_id === stageId);
     if (!stage) {
       throw new Error(`Stage not found: ${stageId} in run ${runId}`);
@@ -310,11 +323,12 @@ export async function runEnvelopeCommand(
     out.error(ENVELOPE_USAGE);
     return 1;
   }
+  const envelopeStageId = parsed.stageId;
 
-  const opened = await createRunStoreAfterHostEnsure(
+  const opened = await envelopeCall(() => createRunStoreAfterHostEnsure(
     { rootDir: globalStageflowHome() },
     () => ensureGlobalService(),
-  );
+  ));
   if (!opened.ok) {
     out.error(opened.message);
     out.error(ENVELOPE_USAGE);
@@ -335,10 +349,11 @@ export async function runEnvelopeCommand(
   try {
     if (parsed.format === "handoff") {
       if (parsed.detectStageId !== undefined) {
-        const detectEnvelope = await store.readEnvelope(
+        const detectStageId = parsed.detectStageId;
+        const detectEnvelope = await envelopeCall(() => store.readEnvelope(
           runContext.runId,
-          parsed.detectStageId,
-        );
+          detectStageId,
+        ));
         if (isHandoffSkipped(detectEnvelope)) {
           const skipped: HandoffResult = { skipped: true };
           if (parsed.json) {
@@ -350,21 +365,21 @@ export async function runEnvelopeCommand(
         }
       }
 
-      const authorEnvelope = await readStageEnvelopeOrSynthetic(
+      const authorEnvelope = await envelopeCall(() => readStageEnvelopeOrSynthetic(
         store,
         runContext.runId,
-        parsed.stageId,
-      );
+        envelopeStageId,
+      ));
       if (authorEnvelope.status === "skipped") {
         throw new Error(
-          `No envelope found for stage '${parsed.stageId}' in run '${runContext.runId}'`,
+          `No envelope found for stage '${envelopeStageId}' in run '${runContext.runId}'`,
         );
       }
 
       const handoff = buildHandoffDeliverable({
         runId: runContext.runId,
         runDir: runContext.runDir,
-        stageId: parsed.stageId,
+        stageId: envelopeStageId,
         envelope: authorEnvelope,
       });
 
@@ -376,16 +391,16 @@ export async function runEnvelopeCommand(
       return 0;
     }
 
-    const envelope = await readStageEnvelopeOrSynthetic(
+    const envelope = await envelopeCall(() => readStageEnvelopeOrSynthetic(
       store,
       runContext.runId,
-      parsed.stageId,
-    );
+      envelopeStageId,
+    ));
 
     if (parsed.json) {
       out.log(JSON.stringify(envelope));
     } else {
-      out.log(formatEnvelopeHuman(parsed.stageId, envelope));
+      out.log(formatEnvelopeHuman(envelopeStageId, envelope));
     }
     return 0;
   } catch (err) {

@@ -40,7 +40,7 @@ import {
   readMaxActiveStagesPerRun,
   readStageExecutionMode,
 } from "../src/runtime/stageConcurrency.js";
-import { StageHitlController } from "../src/runtime/stageHitl.js";
+import { StageHitlController } from "../src/hitl/controller.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import {
   normalizePromptIds,

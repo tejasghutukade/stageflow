@@ -8,7 +8,8 @@ import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import type { FunctionRouteRecord, RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { ResolvedPipelineDag, ResolvedPipelineStageNode } from "../types/pipeline.js";
-import { evaluateRouteIf } from "./routeIfEval.js";
+import { evaluateRouteIf } from "../config/routeIfEval.js";
+import type { FunctionRouteSelections } from "../config/joinReadiness.js";
 
 export type { FunctionRouteRecord };
 
@@ -36,7 +37,7 @@ export type FunctionRouteInvoker = {
   invoke(call: FunctionRouteCall): Promise<FunctionRouteInvokeResult>;
 };
 
-export type FunctionRouteSelections = ReadonlyMap<string, readonly string[]>;
+export type { FunctionRouteSelections };
 
 const ROUTE_FIELDS = new Set(["nextStageIds", "reason"]);
 

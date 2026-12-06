@@ -1,9 +1,22 @@
 import { globalStageflowHome } from "../project/globalHome.js";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
 import {
   hostBaseUrl,
   probeGlobalServiceDetailed,
   type ServiceProbeResult,
 } from "../server/ensureGlobalService.js";
+
+
+function hostCall<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 export const HOST_USAGE = `Usage:
   sf host status [--json]
@@ -73,7 +86,7 @@ export async function runHostCommand(
       out.error(HOST_USAGE);
       return 1;
     }
-    const probe = await probeGlobalServiceDetailed();
+    const probe = await hostCall(() => probeGlobalServiceDetailed());
     const base = hostBaseUrl();
     const home = globalStageflowHome();
     const payload = {

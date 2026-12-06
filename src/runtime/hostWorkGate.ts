@@ -1,3 +1,4 @@
+import { defineErrorTag } from "../effect/errorTag.js";
 export type HostWorkBlock = "updating" | "shutdown";
 
 export type HostWorkRefusal = {
@@ -37,6 +38,7 @@ export function resetHostWorkGateForTests(): void {
 }
 
 export class HostNotAcceptingError extends Error {
+  declare readonly _tag: "HostNotAcceptingError";
   readonly status = 503;
   readonly code: HostWorkRefusal["code"];
 
@@ -46,6 +48,8 @@ export class HostNotAcceptingError extends Error {
     this.code = refusal.code;
   }
 }
+
+defineErrorTag(HostNotAcceptingError, "HostNotAcceptingError");
 
 export function assertHostAcceptingWork(): void {
   const refusal = hostWorkRefusal();

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { writeAudit } from "../logging/audit.js";
@@ -17,6 +18,7 @@ import {
 } from "../server/requestAuthContext.js";
 import { attemptStreamLogPath } from "../runstore/workspaceLayout.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
+import { runEffect } from "../effect/runEffect.js";
 import type { McpToolDeps } from "./deps.js";
 import { readStreamLogTail } from "../runread/tailStreamLog.js";
 import { textResult } from "./toolResults.js";
@@ -30,6 +32,16 @@ import {
 } from "../toolkit/runToolModes.js";
 
 const auditLog = rootLogger.child({ component: "audit" });
+
+function controlDep<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(
+    Effect.tryPromise({
+      try: run,
+      catch: (cause): Error =>
+        cause instanceof Error ? cause : new Error(String(cause)),
+    }),
+  );
+}
 
 const decisionAnswer = z.enum(["accept", "reject"]);
 const freeTextOrConfirmAnswer = z.discriminatedUnion("kind", [
@@ -80,7 +92,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         runId === undefined && scopePath !== undefined
           ? (findProjectRoot(path.resolve(cwd, scopePath)) ?? path.resolve(cwd, scopePath))
           : undefined;
-      const waiting = await projectWaitingGates(store, { runId, projectRoot });
+      const waiting = await controlDep(() => projectWaitingGates(store, { runId, projectRoot }));
       if (detail === "summary") {
         const runs = waiting.map((item) => ({
           runId: item.runId as string,
@@ -119,7 +131,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         });
         return textResult({ error: message, status: 400 }, true);
       }
-      const result = await manager.deliverAnswer(runId, stageId, parsed);
+      const result = await controlDep(() => manager.deliverAnswer(runId, stageId, parsed));
       if (!result.ok) {
         writeAudit(auditLog, {
           caller_id: callerIdFromRequestAuth(),
@@ -162,11 +174,13 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, stageId, decision, loopId, reason }) => {
-      const result = await manager.decideFeedbackLoop(runId, stageId, {
-        decision,
-        ...(loopId !== undefined ? { loopId } : {}),
-        ...(reason !== undefined ? { reason } : {}),
-      });
+      const result = await controlDep(() =>
+        manager.decideFeedbackLoop(runId, stageId, {
+          decision,
+          ...(loopId !== undefined ? { loopId } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        }),
+      );
       if (!result.ok) {
         return textResult(
           { error: result.reason, status: result.status },
@@ -191,26 +205,28 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     async ({ runId, stageId, view, attempt, since_offset }) => {
       if (view === "verification") {
         try {
-          return textResult(await readStageVerificationHistory(store, runId, stageId));
+          return textResult(
+            await controlDep(() => readStageVerificationHistory(store, runId, stageId)),
+          );
         } catch (err) {
           const mapped = mapStoreLookupError(err, { policy: "run" });
           return textResult({ error: mapped.error, status: mapped.status }, true);
         }
       }
       try {
-        await store.readRunMeta(runId);
+        await controlDep(() => store.readRunMeta(runId));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });
         return textResult({ error: mapped.error, status: 404 }, true);
       }
       try {
-        const detail = await store.readRun(runId);
+        const detail = await controlDep(() => store.readRun(runId));
         const stage = detail.stages.find((s) => s.stage_id === stageId);
         if (!stage) {
           return textResult({ error: `Stage not found: ${stageId}`, status: 404 }, true);
         }
         if (view === "events") {
-          const events = await store.listStageEvents(runId, stageId, attempt);
+          const events = await controlDep(() => store.listStageEvents(runId, stageId, attempt));
           return textResult({ runId, stageId, attempt, events });
         }
         if (view === "log") {
@@ -222,7 +238,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
             stageId,
             effectiveAttempt,
           );
-          const tail = await readStreamLogTail(streamLogPath, since_offset);
+          const tail = await controlDep(() => readStreamLogTail(streamLogPath, since_offset));
           return textResult({
             text: tail.text,
             next_offset: tail.nextOffset,
@@ -230,7 +246,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
             ...(tail.truncated ? { truncated: true, earliest_offset: tail.earliestOffset } : {}),
           });
         }
-        const envelope = await store.readEnvelope(runId, stageId, attempt);
+        const envelope = await controlDep(() => store.readEnvelope(runId, stageId, attempt));
         return textResult({ runId, stageId, attempt, envelope });
       } catch (err) {
         const mapped = mapStoreLookupError(
@@ -251,7 +267,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ runId, stageId, action, guidance }) => {
       if (action === "recover") {
-        const result = await manager.recoverManualStage(runId, stageId, guidance);
+        const result = await controlDep(() => manager.recoverManualStage(runId, stageId, guidance));
         if (!result.ok) {
           return textResult({ ...mapRetryStageFailure(result), status: result.status }, true);
         }
@@ -262,14 +278,14 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         });
       }
       if (action === "stop_recovery") {
-        const result = await manager.stopManualRecovery(runId, stageId);
+        const result = await controlDep(() => manager.stopManualRecovery(runId, stageId));
         if (!result.ok) {
           return textResult({ error: result.reason, status: result.status }, true);
         }
         return textResult(result);
       }
       if (action === "resume") {
-        const result = await manager.resumeTimedOutStage(runId, stageId);
+        const result = await controlDep(() => manager.resumeTimedOutStage(runId, stageId));
         if (!result.ok) {
           writeAudit(auditLog, {
             caller_id: callerIdFromRequestAuth(),
@@ -294,7 +310,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
           attemptIndex: result.attemptIndex,
         });
       }
-      const result = await manager.retryStage(runId, stageId);
+      const result = await controlDep(() => manager.retryStage(runId, stageId));
       if (!result.ok) {
         writeAudit(auditLog, {
           caller_id: callerIdFromRequestAuth(),
@@ -332,7 +348,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, stageId }) => {
-      const result = await manager.abandonStage(runId, stageId);
+      const result = await controlDep(() => manager.abandonStage(runId, stageId));
       if (!result.ok) {
         const fail = result as Extract<AbandonStageResult, { ok: false }>;
         writeAudit(auditLog, {
@@ -373,7 +389,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ runId, reason }) => {
-      const result = await manager.cancelRun(runId, reason);
+      const result = await controlDep(() => manager.cancelRun(runId, reason));
       if (!result.ok) {
         const fail = result as Extract<CancelRunResult, { ok: false }>;
         writeAudit(auditLog, {
@@ -411,10 +427,12 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ runId, force, gc, execute }) => {
       if (gc === true) {
-        const result = await manager.gcRuns({
-          execute: execute === true,
-          channel: "mcp",
-        });
+        const result = await controlDep(() =>
+          manager.gcRuns({
+            execute: execute === true,
+            channel: "mcp",
+          }),
+        );
         if (!result.ok) {
           const fail = result as Extract<GcRunsResult, { ok: false }>;
           return textResult({ error: fail.reason, status: fail.status }, true);
@@ -425,10 +443,12 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
           bareCachesEvicted: result.bareCachesEvicted,
         });
       }
-      const result = await manager.deleteRun(runId!, {
-        force,
-        channel: "mcp",
-      });
+      const result = await controlDep(() =>
+        manager.deleteRun(runId!, {
+          force,
+          channel: "mcp",
+        }),
+      );
       if (!result.ok) {
         const fail = result as Extract<DeleteRunResult, { ok: false }>;
         writeAudit(auditLog, {
