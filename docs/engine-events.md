@@ -30,7 +30,7 @@ Only version 1 exists; there is no upcasting.
 | `AttemptStarted` | `stageInstanceId`, `attempt` | Execution began |
 | `AttemptSucceeded` | `stageInstanceId`, `attempt`, `envelope` | The emitted stage envelope |
 | `AttemptFailed` | `stageInstanceId`, `attempt`, `reason`, `code?` | `reason` is a message for people: never a secret, never a provider response body |
-| `StageSkipped` | `stageInstanceId`, `reason` | `route_not_taken`, `join_stalled`, `upstream_failed` or `operator` |
+| `StageSkipped` | `stageInstanceId`, `reason`, `causeStageInstanceId?` | `route_not_taken`, `join_stalled`, `upstream_failed` or `operator`. For `upstream_failed`, `causeStageInstanceId` is the failed stage the skip cascade started from, so a retry of that stage can re-open exactly the stages it caused to be skipped |
 | `VerifyFailed` | `stageInstanceId`, `attempt`, `reason` | A success envelope whose after-phase `verify` failed; drives repair attempts |
 | `RetryRequested` | `stageInstanceId`, `requestedBy` | `operator` or `api` |
 | `GateOpened` | `stageInstanceId`, `attempt`, `gateId`, `kind` | `kind` is a stage gate kind (see [HITL](hitl.md)) |
@@ -64,7 +64,7 @@ Rules every implementation keeps:
 
 The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
 
-`src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
+`src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts` and `cloneSchedule.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
 
 ## decide and the engine loop
 
@@ -75,18 +75,22 @@ Code: `src/engine/decide.ts`, `support.ts`, `engineLoop.ts`, `errors.ts`. Still 
 | Command | Meaning |
 |---------|---------|
 | `ScheduleStage { stageInstanceId, attempt }` | The stage is ready. Every ready stage is returned; there is no concurrency limit here. It comes back again until a `StageScheduled` event exists |
-| `SkipStage { stageInstanceId, reason }` | A multi-parent join that can no longer run (`join_stalled`: every parent skipped) |
+| `SkipStage { stageInstanceId, reason, causeStageInstanceId? }` | `join_stalled` when every parent of a join is skipped, or `upstream_failed` when a predecessor failed and the edge does not accept it. `causeStageInstanceId` is set for `upstream_failed` |
 | `FinishRun { status }` | Nothing is running and nothing can start. Returned alone, and never after `RunFinished` |
 
-It returns `[]` while stages are running. The join rules are Core's own helpers (`joinAllowsRun`, `pickStalledJoinSkips`), so a join runs once every parent is terminal, none failed and at least one succeeded. A failed stage stops new scheduling (running stages finish; the rest are never started) unless a live stage lists `failed` in `on`. Either way a failed parent keeps its join from running, and the run ends `failed`. A cancelled run finishes `cancelled` once its attempts have ended.
+It returns `[]` while stages are running. The join rules are Core's own helpers (`joinAllowsRun`, `pickStalledJoinSkips`), so a join runs once every parent is terminal, none failed and at least one succeeded. A failed stage stops new scheduling unless a live stage lists `failed` in `on` (matched on the instance id). Running stages finish. Every pending stage whose edge rejects that failure is skipped with `upstream_failed`; `causeStageInstanceId` is the failed stage the walk started from. A multi-parent join is not skipped in that walk: once every parent is skipped it is skipped later as `join_stalled`. Stages that are not downstream of the failure stay unstarted. Either way a failed parent keeps its join from running, and the run ends `failed`. A cancelled run finishes `cancelled` once its attempts have ended.
 
 `runEngine(...)` is the loop: it reads the log, calls `decide`, applies the commands and records each attempt's outcome. It applies `maxActiveStages`, appends with `expectedLastSeq` and retries on `EVENT_SEQ_CONFLICT`. An empty log gets `RunStarted`; a non-empty log is continued from its events, so there is no other resume state. An attempt that started but never recorded an outcome is run again with the same attempt number, so a `StageExecutorPort` must tolerate that repeat. An executor that throws is recorded as `AttemptFailed` with `code: "EXECUTOR_ERROR"`. Aborting the signal appends `RunCancelled`, aborts running attempts, waits for them and appends `RunFinished`. Run at most one `runEngine` per run at a time.
 
 Supported so far: stages joined by `needs` edges, including plain `route:` lists, parallel fan-out and fan-in, and the `free_text` gate permission. `unsupportedEngineFeatures(pipeline)` lists what is not: `conditional_edge`, `gate` (any kind besides `free_text`), `verify`, `on_verify_fail`, `feedback_loop`, `function_route`, `fork` and `clone`. `runEngine` throws `EngineError("ENGINE_UNSUPPORTED_FEATURE")` with that list before it appends anything.
 
+**The halt rule.** An unaccepted failure stops new launches from the moment it is recorded. Attempts already running finish. A stage that became ready and was launched before the failure was recorded runs normally. Nothing is launched after. The old engine sets `schedulingHalted` when it records the failure; `decide` returns no `ScheduleStage` once a failed instance exists without acceptance. Shadow mode (#166) compares real runs, in which both engines see the same completion order.
+
 ## Dual-engine harness
 
 The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in `tests/fixtures/pipelines/` (except names containing `illegal`) on both engines with the same scripted stage results, and compares what happened. Code: `tests/dualEngine/` (`script.ts`, `scenarios.ts`, `runners.ts`, `compare.ts`, `divergences.json`).
+
+**Completion order.** A `ScriptedAttempt` may carry `delayMs`, how long the attempt takes to settle on both engines. A scenario where a failure races a running sibling, or that sibling's child, sets it explicitly, with gaps of 300 ms (the floor is 150 ms; the old engine's tick is 25 ms; no fake timers). Each such stage gets "<stage> fails first" (the failure settles at once, siblings 300 ms later, their children never start) and "<stage> fails last" (siblings settle at once, the failure 600 ms later, their children start and succeed first). A timing-dependent difference is made deterministic this way, never exempted.
 
 **Add a scenario.** A script is `Record<stageId, ScriptedAttempt[]>`: one entry per attempt, `succeeded` with an envelope or `failed` with a reason. A stage with no entry succeeds with `okEnvelope(id)`. Every fixture gets "all succeed", each stage failing once, and one that keeps a distinct payload per stage. Fixture-specific scenarios go in `FIXTURE_SCENARIOS` in `scenarios.ts`, keyed by fixture name. A later feature (gates, retries) adds a script variant and its fixtures; a fixture starts running on both engines as soon as `unsupportedEngineFeatures` stops listing its features.
 
@@ -94,7 +98,7 @@ The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in
 
 **Read the report.** The test prints one line per fixture and writes `test-results/dual-engine.json` (gitignored): a row per fixture and scenario with `agree`, `diverge(listed)`, `diverge` (a failure) or `unsupported(...)`. A fixture the current engine refuses to start with the sample task is also `unsupported`.
 
-**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. An entry with `"nondeterministic": true` is for cases where the current engine's own result varies between runs (its scheduler polls): the differing fields only have to be among the listed ones, and agreeing is not stale. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
+**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
 
 ## Not an event
 

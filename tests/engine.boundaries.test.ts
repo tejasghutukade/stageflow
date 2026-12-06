@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 
 const engineDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/engine");
 const IMPORT = /(?:^|\n)\s*(import|export)\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']+)["']/g;
-const PURE_RUNTIME_HELPERS = new Set(["../runtime/dagTraversal.js"]);
+const PURE_RUNTIME_HELPERS = new Set([
+  "../runtime/dagTraversal.js",
+  "../runtime/cloneSchedule.js",
+]);
 const FORBIDDEN = /^(node:)?(fs|fs\/promises|child_process)$|better-sqlite3|node:sqlite/;
 
 function files(dir: string): string[] {
@@ -15,7 +18,7 @@ function files(dir: string): string[] {
 }
 
 describe("src/engine boundaries", () => {
-  it("imports only types from src/runtime (besides the pure join and traversal helpers) and no fs, child_process or SQLite", () => {
+  it("imports only types from src/runtime (besides dagTraversal and cloneSchedule) and no fs, child_process or SQLite", () => {
     const violations: string[] = [];
     for (const file of files(engineDir)) {
       const text = readFileSync(file, "utf8");

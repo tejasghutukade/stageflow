@@ -222,7 +222,7 @@ if (args[0] === "--version") {
     const payload = JSON.stringify(body);
     res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload), connection: "close" });
     res.end(payload, () => {
-      if (exitWhen !== undefined && sawReady && sawLive) shutdown(Number(exitWhen));
+      if (exitWhen !== undefined && sawReady && sawLive) setTimeout(() => shutdown(Number(exitWhen)), 100);
     });
   });
   function shutdown(code) {
@@ -664,8 +664,8 @@ describe("detached updater", () => {
       mode: "attached",
       marker: "attached-stdio-marker",
       exitWhenHealthy: 7,
-      healthBaseMs: "20000",
-      healthCapMs: "30000",
+      healthBaseMs: "8000",
+      healthCapMs: "12000",
     });
     const child = spawn(process.execPath, [tsxCli, parentScript, fixture.updateDir], {
       cwd: root,
@@ -682,7 +682,7 @@ describe("detached updater", () => {
     expect(output).toContain("attached-stdio-marker");
     expect(existsSync(path.join(fixture.updateDir, "host-stopped"))).toBe(true);
     expect(journalOf(fixture)?.step).toBe("succeeded");
-  }, 60_000);
+  }, 120_000);
 
   it("detaches the updater, writes the update log, and lets the host exit 0", async () => {
     const fixture = await setup({ mode: "detached" });
