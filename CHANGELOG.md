@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-06
+## [0.72.0] - 2026-12-06
 
 ### Changed
 - Internal: the HTTP server is split into route modules under `src/server/`; catalog file I/O, join readiness and `route_if` evaluation moved to `src/config/`; operator gates moved to `src/hitl/`; scheduling gates moved out of `src/runtime/`. Waves 24–28 of the Effect migration are done ([Effect migration](docs/effect-migration.md)).
