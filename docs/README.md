@@ -111,13 +111,5 @@ Runnable walkthroughs live in [`examples/`](../examples/) (see [`examples/README
 
 ## See also
 
-- [Effect migration (contributors)](effect-migration.md) — rules for adopting Effect v4 in this repo; not an operator guide
-- [Effect migration, remaining spikes](effect-migration-remaining.md) — inventory; waves 11–23 are implemented
-- [Effect migration spike](effect-migration-spike.md) — packages E0 through E17
-- [Effect migration spike, wave 7](effect-migration-spike-wave7.md) — packages F1 through F5; F6 did not start
-- [Effect migration spike, wave 8](effect-migration-spike-wave8.md) — packages G1 through G4
-- [Effect migration spike, wave 9](effect-migration-spike-wave9.md) — packages H1 through H4
-- [Effect migration spike, wave 10](effect-migration-spike-wave10.md) — the remaining `updateRunStatus` calls, I1 through I6
-- [Effect migration spike, wave 11](effect-migration-spike-wave11.md) through [wave 23](effect-migration-spike-wave23.md) — implemented
 - [README](../README.md) — product landing page and installation
 - [GitHub Issues](https://github.com/tejasghutukade/stageflow/issues) — support and bug reports

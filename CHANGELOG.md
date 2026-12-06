@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.72.0] - 2026-12-06
 
 ### Changed
-- Internal: the HTTP server is split into route modules under `src/server/`; catalog file I/O, join readiness and `route_if` evaluation moved to `src/config/`; operator gates moved to `src/hitl/`; scheduling gates moved out of `src/runtime/`. Waves 24–28 of the Effect migration are done ([Effect migration](docs/effect-migration.md)).
-- Internal: awaited I/O runs through Effect at the existing Promise boundary. CLI, HTTP, MCP, and YAML behavior is unchanged. Contributor notes are in [Effect migration](docs/effect-migration.md).
+- Internal: the HTTP server is split into route modules under `src/server/`; catalog file I/O, join readiness and `route_if` evaluation moved to `src/config/`; operator gates moved to `src/hitl/`; scheduling gates moved out of `src/runtime/`.
+- Internal: awaited I/O runs through Effect at the existing Promise boundary. CLI, HTTP, MCP, and YAML behavior is unchanged.
 
 ### Fixed
 - Request bodies over 16 MiB are refused with `413 payload_too_large`; bad JSON, non-object bodies and malformed paths return `400` with `invalid_json`, `invalid_body` and `invalid_path`.
