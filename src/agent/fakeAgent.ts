@@ -308,7 +308,7 @@ export class FakeAgent implements StagePort {
           const t2Prompt = tryParsePendingPrompt(priorRequest);
           if (t2Prompt !== undefined && answer !== undefined) {
             try {
-              const parsed = parseAskOperatorAnswer(answer);
+              const parsed = parseAskOperatorAnswer(answer, { enforceSizeLimit: false });
               assertAnswerMatchesPrompt(t2Prompt, parsed);
             } catch (err) {
               input.onActivity?.({ event: "agent_end" });

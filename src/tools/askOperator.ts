@@ -482,10 +482,7 @@ function parseFreeTextOrConfirmPayload(
   );
 }
 
-export function parseAskOperatorAnswer(value: unknown): AskOperatorAnswer {
-  if (!isRecord(value)) {
-    throw new AskOperatorError("ask_operator answer must be an object");
-  }
+function assertAnswerSize(value: Record<string, unknown>): void {
   let size: number;
   try {
     size = Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -497,6 +494,16 @@ export function parseAskOperatorAnswer(value: unknown): AskOperatorAnswer {
       `${ASK_OPERATOR_ANSWER_TOO_LARGE}: answer is ${size} bytes; the limit is ${MAX_ASK_OPERATOR_ANSWER_BYTES} bytes`,
     );
   }
+}
+
+export function parseAskOperatorAnswer(
+  value: unknown,
+  options: { enforceSizeLimit?: boolean } = {},
+): AskOperatorAnswer {
+  if (!isRecord(value)) {
+    throw new AskOperatorError("ask_operator answer must be an object");
+  }
+  if (options.enforceSizeLimit !== false) assertAnswerSize(value);
 
   const promptId = requireNonEmptyString(value.promptId, "promptId");
   const kind = value.kind;
@@ -718,7 +725,7 @@ export function createAskOperatorTool(options: AskOperatorToolOptions) {
 
       let answer: AskOperatorAnswer;
       try {
-        answer = parseAskOperatorAnswer(rawAnswer);
+        answer = parseAskOperatorAnswer(rawAnswer, { enforceSizeLimit: false });
         assertAnswerMatchesPrompt(prompt, answer);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

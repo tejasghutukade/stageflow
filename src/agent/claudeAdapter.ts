@@ -712,7 +712,7 @@ export class ClaudeAgentAdapter implements StagePort {
 
           let parsedAnswer: AskOperatorAnswer;
           try {
-            parsedAnswer = parseAskOperatorAnswer(rawAnswer);
+            parsedAnswer = parseAskOperatorAnswer(rawAnswer, { enforceSizeLimit: false });
             assertAnswerMatchesPrompt(prompt, parsedAnswer);
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);

@@ -362,4 +362,12 @@ describe("parseAskOperatorAnswer size cap", () => {
     const big = { ...ok, text: ok.text + "a" };
     expect(() => parseAskOperatorAnswer(big)).toThrow(/^ANSWER_TOO_LARGE: /);
   });
+
+  it("lets the stage worker read an answer stored before the cap", async () => {
+    const { parseAskOperatorAnswer, MAX_ASK_OPERATOR_ANSWER_BYTES } = await import(
+      "../src/tools/askOperator.js"
+    );
+    const big = { promptId: "p", kind: "free_text", text: "a".repeat(MAX_ASK_OPERATOR_ANSWER_BYTES * 2) };
+    expect(parseAskOperatorAnswer(big, { enforceSizeLimit: false })).toMatchObject({ kind: "free_text" });
+  });
 });

@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Request bodies over 16 MiB are refused with `413 payload_too_large`; bad JSON, non-object bodies and malformed paths return `400` with `invalid_json`, `invalid_body` and `invalid_path`.
-- An `ask_operator` answer over 64 KiB is refused with `ANSWER_TOO_LARGE`; answers reach the resume worker on stdin, and `POST /answer` acknowledges with `202` within about 2 seconds.
+- A new `ask_operator` answer over 64 KiB is refused with `ANSWER_TOO_LARGE` (answers stored earlier still replay); answers reach the resume worker on stdin, and `POST /answer` acknowledges with `202` within about 2 seconds.
 - Cancel kills the whole stage process tree. `wait_run` treats `cancelled` as terminal and stops on client disconnect.
 - MCP and A2A waits abort at shutdown with `503 host_shutting_down`; shutdown phases are logged as `host.shutdown.phase`.
 - `host.lock` carries a heartbeat (2 s interval, stale after 6 s) and a second Host is refused with `host_locked`.

@@ -120,3 +120,21 @@ describe("runEffect without a runtime", () => {
     expect(value).toBe("hi");
   });
 });
+
+describe("runEffect interruption", () => {
+  it("rejects with an aborted error when the effect is only interrupted", async () => {
+    await expect(runEffect(Effect.interrupt)).rejects.toMatchObject({ code: "aborted" });
+  });
+
+  it("rejects with an aborted error when the run signal aborts", async () => {
+    const runtime = ManagedRuntime.make(greeterLayer);
+    try {
+      const controller = new AbortController();
+      const pending = runEffectOn(runtime, Effect.never, { signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: "aborted" });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
