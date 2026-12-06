@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decide, type EnginePipeline } from "../src/engine/decide.js";
+import { decide, type Command, type EnginePipeline } from "../src/engine/decide.js";
 import type { RunEvent, StoredRunEvent } from "../src/engine/events.js";
 import {
   deepFreeze,
@@ -21,6 +21,7 @@ type Scenario = {
   maxActiveStages?: number;
   status: "succeeded" | "failed";
   ran: string[];
+  skipped?: string[];
   neverStarted: string[];
 };
 
@@ -34,8 +35,8 @@ function linear(fixture: string): { fixture: string; scenarios: Scenario[] } {
     fixture,
     scenarios: [
       { name: "all succeed", source: ALL_OK, status: "succeeded", ran: ["clarify", "design-doc", "implementation-plan"], neverStarted: [] },
-      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], neverStarted: ["design-doc", "implementation-plan"] },
-      { name: "middle fails", fail: "design-doc", source: HALT, status: "failed", ran: ["clarify", "design-doc"], neverStarted: ["implementation-plan"] },
+      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], skipped: ["design-doc", "implementation-plan"], neverStarted: [] },
+      { name: "middle fails", fail: "design-doc", source: HALT, status: "failed", ran: ["clarify", "design-doc"], skipped: ["implementation-plan"], neverStarted: [] },
       { name: "last fails", fail: "implementation-plan", source: HALT, status: "failed", ran: ["clarify", "design-doc", "implementation-plan"], neverStarted: [] },
     ],
   };
@@ -48,7 +49,7 @@ function diamond(fixture: string, order: [string, string]): { fixture: string; s
     fixture,
     scenarios: [
       { name: "all succeed", source: ALL_OK, status: "succeeded", ran: everyone, neverStarted: [] },
-      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], neverStarted: ["research", "synthesize", "validation"] },
+      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], skipped: ["research", "synthesize", "validation"], neverStarted: [] },
       {
         name: "first fork branch fails, sibling still drains",
         fail: first,
@@ -92,7 +93,7 @@ const fixtures: Array<{ fixture: string; scenarios: Scenario[] }> = [
     fixture: "parallel-five-fork",
     scenarios: [
       { name: "all succeed", source: "tests/runtime.pipeline.parallel.test.ts 'AE1'", status: "succeeded", ran: ["clarify", ...FIVE].sort(), neverStarted: [] },
-      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], neverStarted: FIVE },
+      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], skipped: FIVE, neverStarted: [] },
       {
         name: "one branch fails, siblings still drain",
         fail: "parallel-branch-a",
@@ -118,7 +119,7 @@ const fixtures: Array<{ fixture: string; scenarios: Scenario[] }> = [
     fixture: "parallel-track-fanout",
     scenarios: [
       { name: "all succeed", source: "tests/runtime.pipeline.parallel.test.ts 'AE1'", status: "succeeded", ran: ["recon", ...TRACKS].sort(), neverStarted: [] },
-      { name: "root fails", fail: "recon", source: HALT, status: "failed", ran: ["recon"], neverStarted: TRACKS },
+      { name: "root fails", fail: "recon", source: HALT, status: "failed", ran: ["recon"], skipped: TRACKS, neverStarted: [] },
       {
         name: "a fork branch fails; its report and the other reports never start",
         fail: "improve-a",
@@ -126,7 +127,8 @@ const fixtures: Array<{ fixture: string; scenarios: Scenario[] }> = [
         source: HALT,
         status: "failed",
         ran: ["recon", "improve-a", "improve-b", "improve-c"],
-        neverStarted: ["report-a", "report-b", "report-c"],
+        skipped: ["report-a"],
+        neverStarted: ["report-b", "report-c"],
       },
       {
         name: "a report fails after the other tracks finished",
@@ -143,7 +145,7 @@ const fixtures: Array<{ fixture: string; scenarios: Scenario[] }> = [
     fixture: "two-sequential-forks-join",
     scenarios: [
       { name: "all succeed", source: "tests/runtime.genericFanIn.schedule.test.ts 'keeps a join pending across two sequential fan-outs until every parent is terminal'", status: "succeeded", ran: FORKS, neverStarted: [] },
-      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], neverStarted: ["branch-a", "branch-b", "join-doc", "path-a", "path-b"] },
+      { name: "root fails", fail: "clarify", source: HALT, status: "failed", ran: ["clarify"], skipped: ["branch-a", "branch-b", "join-doc", "path-a", "path-b"], neverStarted: [] },
       {
         name: "a join parent on the first fork fails",
         fail: "branch-a",
@@ -159,7 +161,8 @@ const fixtures: Array<{ fixture: string; scenarios: Scenario[] }> = [
         source: HALT,
         status: "failed",
         ran: ["branch-a", "branch-b", "clarify"],
-        neverStarted: ["join-doc", "path-a", "path-b"],
+        skipped: ["path-a", "path-b"],
+        neverStarted: ["join-doc"],
       },
       {
         name: "a join parent on the second fork fails",
@@ -189,7 +192,7 @@ describe("decide through the engine loop: linear and DAG fixtures", () => {
           // Expected values come from: s.source
           expect(result.status).toBe(s.status);
           expect(summary.ran).toEqual([...s.ran].sort());
-          expect(summary.skipped).toEqual([]);
+          expect(summary.skipped).toEqual([...(s.skipped ?? [])].sort());
           expect(summary.neverStarted).toEqual([...s.neverStarted].sort());
           expect(orderingViolations(pipeline, result.events)).toEqual([]);
           expect(result.events.at(-1)?.event).toEqual({ type: "RunFinished", status: s.status });
@@ -324,7 +327,67 @@ describe("decide: commands", () => {
       { type: "ScheduleStage", stageInstanceId: "report-c", attempt: 1 },
     ]);
     seq = 0;
-    expect(decide(base, log2(base.dag))).toEqual([{ type: "FinishRun", status: "failed" }]);
+    expect(decide(base, log2(base.dag))).toEqual([
+      { type: "SkipStage", stageInstanceId: "report-a", reason: "upstream_failed", causeStageInstanceId: "improve-a" },
+    ]);
+  });
+
+  const rootThenFail = (pipeline: EnginePipeline, failed: string, ok: string[] = []): StoredRunEvent[] => {
+    seq = 0;
+    return log(
+      { type: "RunStarted", pipelineId: "p", revision: null, dag: pipeline.dag },
+      ...[...ok, failed].flatMap((id): RunEvent[] => [
+        { type: "StageScheduled", stageInstanceId: id, attempt: 1 },
+        { type: "AttemptStarted", stageInstanceId: id, attempt: 1 },
+        id === failed
+          ? { type: "AttemptFailed", stageInstanceId: id, attempt: 1, reason: "boom" }
+          : { type: "AttemptSucceeded", stageInstanceId: id, attempt: 1, envelope: okEnvelope("ok") },
+      ]),
+    );
+  };
+  const skip = (id: string, cause: string): Command => ({
+    type: "SkipStage",
+    stageInstanceId: id,
+    reason: "upstream_failed",
+    causeStageInstanceId: cause,
+  });
+
+  it("skips every later stage of a linear chain, caused by the failed root", async () => {
+    const pipeline = await loadEnginePipeline("linear-explicit");
+    const events = rootThenFail(pipeline, "clarify");
+    const frozen = deepFreeze(structuredClone(events));
+    expect(decide(pipeline, frozen)).toEqual([skip("design-doc", "clarify"), skip("implementation-plan", "clarify")]);
+    expect(decide(pipeline, frozen)).toEqual(decide(pipeline, events));
+  });
+
+  it("skips only the descendants of a failed fork branch", async () => {
+    const pipeline = await loadEnginePipeline("parallel-track-fanout");
+    const events = rootThenFail(pipeline, "improve-a", ["recon"]);
+    expect(decide(pipeline, events)).toEqual([skip("report-a", "improve-a")]);
+  });
+
+  it("skips a join and its descendants once its failed parent leaves nothing to run", async () => {
+    const pipeline = await loadEnginePipeline("two-sequential-forks-join");
+    const failed = rootThenFail(pipeline, "branch-b", ["clarify"]);
+    expect(decide(pipeline, failed)).toEqual([skip("path-a", "branch-b"), skip("path-b", "branch-b")]);
+    seq = failed.length;
+    const next = [
+      ...failed,
+      ...log(
+        { type: "StageSkipped", stageInstanceId: "path-a", reason: "upstream_failed", causeStageInstanceId: "branch-b" },
+        { type: "StageSkipped", stageInstanceId: "path-b", reason: "upstream_failed", causeStageInstanceId: "branch-b" },
+      ),
+    ];
+    expect(decide(pipeline, next).every((c) => c.type !== "ScheduleStage")).toBe(true);
+  });
+
+  it("does not skip a join that accepts the failure", async () => {
+    const pipeline = await loadEnginePipeline("diamond-fan-in-accepted");
+    const events = rootThenFail(pipeline, "clarify");
+    const commands = decide(pipeline, events);
+    expect(commands).not.toContainEqual(skip("synthesize", "clarify"));
+    const accepted = rootThenFail(pipeline, "research", ["clarify"]);
+    expect(decide(pipeline, accepted).filter((c) => c.type === "SkipStage")).toEqual([]);
   });
 
   it("returns the same ready stage again until a StageScheduled event exists", async () => {

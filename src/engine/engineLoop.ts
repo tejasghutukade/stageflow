@@ -217,6 +217,9 @@ export async function runEngine(
             type: "StageSkipped",
             stageInstanceId: command.stageInstanceId,
             reason: command.reason,
+            ...(command.causeStageInstanceId !== undefined && {
+              causeStageInstanceId: command.causeStageInstanceId,
+            }),
           });
         } else if (command.type === "ScheduleStage" && slots > 0) {
           slots -= 1;
