@@ -98,3 +98,5 @@ benchmarks/
 .compaction-evidence*
 !/tests/fixtures/stages/artifacts/
 !/tests/fixtures/stages/artifacts/**
+
+test-results/

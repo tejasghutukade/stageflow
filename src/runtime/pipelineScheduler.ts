@@ -1776,12 +1776,7 @@ export async function runPipelineDag(
     states.set(stageId, "active");
     launchedIds.add(stageId);
     activeCount += 1;
-    const taskPromise = runEffect(
-      Effect.tryPromise({
-        try: () => launchStage(stageId),
-        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-      }),
-    )
+    const taskPromise = launchStage(stageId)
       .then(async () => {
         const state = states.get(stageId);
         if (runUsesBrowser && (state === "succeeded" || state === "failed")) {

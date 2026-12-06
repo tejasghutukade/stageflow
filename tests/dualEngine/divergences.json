@@ -1,0 +1,344 @@
+{
+  "diamond-fan-in/root clarify fails": {
+    "fields": [
+      "stages.research.final",
+      "stages.synthesize.final",
+      "stages.validation.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "diamond-fan-in-accepted/root clarify fails": {
+    "fields": [
+      "stages.research.final",
+      "stages.synthesize.final",
+      "stages.validation.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "diamond-fan-in-reversed/root clarify fails": {
+    "fields": [
+      "stages.research.final",
+      "stages.synthesize.final",
+      "stages.validation.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-choice-smoke/root decide fails": {
+    "fields": [
+      "stages.path-a.final",
+      "stages.path-b.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-one-of-two/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-route-allow-none/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-route-cascade/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-route-cascade/design-doc fails": {
+    "fields": [
+      "happensBefore",
+      "stages.join-doc.attempts",
+      "stages.join-doc.envelope",
+      "stages.join-doc.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "fork-route-cascade/implementation-plan fails": {
+    "fields": [
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "fork-route-subset/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "linear-explicit/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "linear-explicit/design-doc fails": {
+    "fields": [
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-after-clarify/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-five-fork/root clarify fails": {
+    "fields": [
+      "stages.parallel-branch-a.final",
+      "stages.parallel-branch-b.final",
+      "stages.parallel-branch-c.final",
+      "stages.parallel-branch-d.final",
+      "stages.parallel-branch-e.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-hitl-fork/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-hitl-multi-wait/root clarify fails": {
+    "fields": [
+      "stages.branch-a.final",
+      "stages.branch-b.final",
+      "stages.branch-c.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-retry-fanout/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-retry-fanout/design-doc fails": {
+    "fields": [
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-retry-fanout/implementation-plan fails": {
+    "fields": [
+      "happensBefore",
+      "stages.join-doc.attempts",
+      "stages.join-doc.envelope",
+      "stages.join-doc.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/root recon fails": {
+    "fields": [
+      "stages.improve-a.final",
+      "stages.improve-b.final",
+      "stages.improve-c.final",
+      "stages.report-a.final",
+      "stages.report-b.final",
+      "stages.report-c.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "parallel-track-fanout/report-a fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/report-b fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/improve-a fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-a.attempts",
+      "stages.report-a.envelope",
+      "stages.report-a.final",
+      "stages.report-b.attempts",
+      "stages.report-b.envelope",
+      "stages.report-b.final",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/improve-b fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-a.attempts",
+      "stages.report-a.envelope",
+      "stages.report-a.final",
+      "stages.report-b.attempts",
+      "stages.report-b.envelope",
+      "stages.report-b.final",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "parallel-track-fanout/improve-c fails": {
+    "fields": [
+      "happensBefore",
+      "stages.report-a.attempts",
+      "stages.report-a.envelope",
+      "stages.report-a.final",
+      "stages.report-b.attempts",
+      "stages.report-b.envelope",
+      "stages.report-b.final",
+      "stages.report-c.attempts",
+      "stages.report-c.envelope",
+      "stages.report-c.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "route-linear/root clarify fails": {
+    "fields": [
+      "stages.design-doc.final",
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "route-linear/design-doc fails": {
+    "fields": [
+      "stages.implementation-plan.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "route-on-failed/root run-tests fails": {
+    "fields": [
+      "stages.ship.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "route-select-allow-none/root clarify fails": {
+    "fields": [
+      "stages.branch-a.final",
+      "stages.branch-b.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "route-select-one/root clarify fails": {
+    "fields": [
+      "stages.branch-a.final",
+      "stages.branch-b.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "route-select-subset/root clarify fails": {
+    "fields": [
+      "stages.branch-a.final",
+      "stages.branch-b.final",
+      "stages.branch-c.final",
+      "stages.join-doc.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "two-sequential-forks-join/root clarify fails": {
+    "fields": [
+      "stages.branch-a.final",
+      "stages.branch-b.final",
+      "stages.join-doc.final",
+      "stages.path-a.final",
+      "stages.path-b.final"
+    ],
+    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
+    "issue": 191
+  },
+  "two-sequential-forks-join/branch-a fails": {
+    "fields": [
+      "happensBefore",
+      "stages.path-a.attempts",
+      "stages.path-a.envelope",
+      "stages.path-a.final",
+      "stages.path-b.attempts",
+      "stages.path-b.envelope",
+      "stages.path-b.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  },
+  "two-sequential-forks-join/branch-b fails": {
+    "fields": [
+      "happensBefore",
+      "stages.join-doc.attempts",
+      "stages.join-doc.envelope",
+      "stages.join-doc.final",
+      "stages.path-a.attempts",
+      "stages.path-a.envelope",
+      "stages.path-a.final",
+      "stages.path-b.attempts",
+      "stages.path-b.envelope",
+      "stages.path-b.final"
+    ],
+    "nondeterministic": true,
+    "reason": "What still runs after a failure depends on timing in the old engine; the new engine halts at once. Differing fields may vary between runs.",
+    "issue": 192
+  }
+}
