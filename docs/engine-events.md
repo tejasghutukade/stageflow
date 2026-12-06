@@ -30,7 +30,7 @@ Only version 1 exists; there is no upcasting.
 | `AttemptStarted` | `stageInstanceId`, `attempt` | Execution began |
 | `AttemptSucceeded` | `stageInstanceId`, `attempt`, `envelope` | The emitted stage envelope |
 | `AttemptFailed` | `stageInstanceId`, `attempt`, `reason`, `code?` | `reason` is a message for people: never a secret, never a provider response body |
-| `StageSkipped` | `stageInstanceId`, `reason` | `route_not_taken`, `join_stalled`, `upstream_failed` or `operator` |
+| `StageSkipped` | `stageInstanceId`, `reason`, `causeStageInstanceId?` | `route_not_taken`, `join_stalled`, `upstream_failed` or `operator`. For `upstream_failed`, `causeStageInstanceId` is the failed stage the skip cascade started from, so a retry of that stage can re-open exactly the stages it caused to be skipped |
 | `VerifyFailed` | `stageInstanceId`, `attempt`, `reason` | A success envelope whose after-phase `verify` failed; drives repair attempts |
 | `RetryRequested` | `stageInstanceId`, `requestedBy` | `operator` or `api` |
 | `GateOpened` | `stageInstanceId`, `attempt`, `gateId`, `kind` | `kind` is a stage gate kind (see [HITL](hitl.md)) |
@@ -64,7 +64,7 @@ Rules every implementation keeps:
 
 The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
 
-`src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
+`src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts` and `cloneSchedule.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
 
 ## decide and the engine loop
 
@@ -75,10 +75,10 @@ Code: `src/engine/decide.ts`, `support.ts`, `engineLoop.ts`, `errors.ts`. Still 
 | Command | Meaning |
 |---------|---------|
 | `ScheduleStage { stageInstanceId, attempt }` | The stage is ready. Every ready stage is returned; there is no concurrency limit here. It comes back again until a `StageScheduled` event exists |
-| `SkipStage { stageInstanceId, reason }` | A multi-parent join that can no longer run (`join_stalled`: every parent skipped) |
+| `SkipStage { stageInstanceId, reason, causeStageInstanceId? }` | `join_stalled` when every parent of a join is skipped, or `upstream_failed` when a predecessor failed and the edge does not accept it. `causeStageInstanceId` is set for `upstream_failed` |
 | `FinishRun { status }` | Nothing is running and nothing can start. Returned alone, and never after `RunFinished` |
 
-It returns `[]` while stages are running. The join rules are Core's own helpers (`joinAllowsRun`, `pickStalledJoinSkips`), so a join runs once every parent is terminal, none failed and at least one succeeded. A failed stage stops new scheduling (running stages finish; the rest are never started) unless a live stage lists `failed` in `on`. Either way a failed parent keeps its join from running, and the run ends `failed`. A cancelled run finishes `cancelled` once its attempts have ended.
+It returns `[]` while stages are running. The join rules are Core's own helpers (`joinAllowsRun`, `pickStalledJoinSkips`), so a join runs once every parent is terminal, none failed and at least one succeeded. A failed stage stops new scheduling unless a live stage lists `failed` in `on` (matched on the instance id). Running stages finish. Every pending stage whose edge rejects that failure is skipped with `upstream_failed`; `causeStageInstanceId` is the failed stage the walk started from. A multi-parent join is not skipped in that walk: once every parent is skipped it is skipped later as `join_stalled`. Stages that are not downstream of the failure stay unstarted. Either way a failed parent keeps its join from running, and the run ends `failed`. A cancelled run finishes `cancelled` once its attempts have ended.
 
 `runEngine(...)` is the loop: it reads the log, calls `decide`, applies the commands and records each attempt's outcome. It applies `maxActiveStages`, appends with `expectedLastSeq` and retries on `EVENT_SEQ_CONFLICT`. An empty log gets `RunStarted`; a non-empty log is continued from its events, so there is no other resume state. An attempt that started but never recorded an outcome is run again with the same attempt number, so a `StageExecutorPort` must tolerate that repeat. An executor that throws is recorded as `AttemptFailed` with `code: "EXECUTOR_ERROR"`. Aborting the signal appends `RunCancelled`, aborts running attempts, waits for them and appends `RunFinished`. Run at most one `runEngine` per run at a time.
 

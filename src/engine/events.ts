@@ -52,6 +52,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     type: z.literal("StageSkipped"),
     stageInstanceId: nonEmpty,
     reason: z.enum(["route_not_taken", "join_stalled", "upstream_failed", "operator"]),
+    causeStageInstanceId: nonEmpty.optional(),
   }),
   z.object({
     type: z.literal("VerifyFailed"),

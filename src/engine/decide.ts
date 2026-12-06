@@ -4,6 +4,7 @@ import {
   pickStalledJoinSkips,
   type StageScheduleState,
 } from "../config/joinReadiness.js";
+import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StoredRunEvent } from "./events.js";
@@ -12,7 +13,12 @@ export type EnginePipeline = { dag: RunPipelineDagSnapshot };
 
 export type Command =
   | { type: "ScheduleStage"; stageInstanceId: string; attempt: number }
-  | { type: "SkipStage"; stageInstanceId: string; reason: "join_stalled" | "upstream_failed" }
+  | {
+      type: "SkipStage";
+      stageInstanceId: string;
+      reason: "join_stalled" | "upstream_failed";
+      causeStageInstanceId?: string;
+    }
   | { type: "FinishRun"; status: "succeeded" | "failed" | "cancelled" };
 
 export type InstanceState = "pending" | "scheduled" | "running" | "succeeded" | "failed" | "skipped";
@@ -141,6 +147,17 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
 
   const selections = new Map<string, string[]>();
   const skipIds = pickStalledJoinSkips(dag, states, envelopes, selections);
+  const upstreamFailed = new Map<string, string>();
+  const walkStates = new Map(states);
+  for (const failed of sortCommands(
+    pipeline,
+    dag.nodes.filter((n) => states.get(n.id) === "failed").map((n) => n.id),
+  )) {
+    skipRejectedNeedDependents(dag, failed, walkStates, "failed", (id) => {
+      walkStates.set(id, "skipped");
+      upstreamFailed.set(id, failed);
+    });
+  }
   const readyIds = halted
     ? []
     : dag.nodes
@@ -155,6 +172,14 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   const kind = new Map<string, Command>();
   for (const id of skipIds) {
     kind.set(id, { type: "SkipStage", stageInstanceId: id, reason: "join_stalled" });
+  }
+  for (const [id, cause] of upstreamFailed) {
+    kind.set(id, {
+      type: "SkipStage",
+      stageInstanceId: id,
+      reason: "upstream_failed",
+      causeStageInstanceId: cause,
+    });
   }
   for (const id of readyIds) {
     const attempt = (folded.instances.get(id)?.attempt ?? 0) + 1;
