@@ -70,7 +70,8 @@ See [Architecture](docs/architecture.md) for component boundaries, execution flo
 
 ### Docker (recommended)
 
-Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.0` is that exact release).```bash
+Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.0` is that exact release).
+```bash
 docker run --rm --name stageflow \
   -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
   -p 127.0.0.1:3847:3847 \
