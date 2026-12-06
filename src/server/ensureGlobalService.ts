@@ -10,6 +10,7 @@ import { childEnvWithOriginalTelemetryEnv } from "../telemetry/envSnapshot.js";
 import {
   assertBindAllowed,
   BindRefusedError,
+  controlTokenRequired,
   hasDriveToken,
   loadControlTokens,
 } from "./controlToken.js";
@@ -278,10 +279,12 @@ export async function ensureGlobalService(
   try {
     const bind = resolveListenHost({ env });
     const tokens = loadControlTokens(env);
-    // The spawned `sf mcp` writes a token before it binds. Do not refuse here,
+    // When generation is on, the spawned `sf mcp` writes a token before it binds. Do not refuse here,
     // and do not set STAGEFLOW_CONTROL_TOKEN_FILE on this parent process.
     const childGeneratesToken =
-      !hasDriveToken(tokens) && env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND !== "1";
+      controlTokenRequired(env) &&
+      !hasDriveToken(tokens) &&
+      env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND !== "1";
     if (!childGeneratesToken) {
       assertBindAllowed(bind, tokens, env);
     }

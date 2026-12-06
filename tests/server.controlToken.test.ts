@@ -90,7 +90,11 @@ describe("ensureHostControlToken", () => {
   it("writes a 0600 token the API requires and the stage environment does not see", async () => {
     const parent = await mkdtemp(path.join(tmpdir(), "sf-gen-token-"));
     const dir = path.join(parent, "home");
-    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir, PATH: "/usr/bin" };
+    const env: NodeJS.ProcessEnv = {
+      STAGEFLOW_HOME: dir,
+      PATH: "/usr/bin",
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
+    };
     const ensured = ensureHostControlToken(env);
     expect(ensured.generated).toBe(true);
     expect(ensured.pendingWrite).toBe(true);
@@ -259,7 +263,10 @@ describe("ensureHostControlToken", () => {
     );
     expect(describeClientTokenSource("POST", { STAGEFLOW_HOME: dir })).toBe("no token");
     await writeFile(path.join(dir, CONTROL_TOKEN_FILENAME), DRIVE, { mode: 0o600 });
-    expect(describeClientTokenSource("POST", { STAGEFLOW_HOME: dir })).toBe(path.join(dir, CONTROL_TOKEN_FILENAME));
+    expect(describeClientTokenSource("POST", { STAGEFLOW_HOME: dir })).toBe("no token");
+    expect(
+      describeClientTokenSource("POST", { STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" }),
+    ).toBe(path.join(dir, CONTROL_TOKEN_FILENAME));
     expect(describeClientTokenSource("POST", { STAGEFLOW_CONTROL_TOKEN: DRIVE })).not.toContain(DRIVE);
   });
 
@@ -297,6 +304,7 @@ describe("ensureHostControlToken", () => {
     const env: NodeJS.ProcessEnv = {
       STAGEFLOW_HOME: dir,
       STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1",
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
     };
     expect(ensureHostControlToken(env).generated).toBe(false);
     await expect(stat(path.join(dir, CONTROL_TOKEN_FILENAME))).rejects.toMatchObject({
@@ -304,9 +312,43 @@ describe("ensureHostControlToken", () => {
     });
   });
 
+  it("does not mint or reuse a token file unless generation is turned on", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-token-off-"));
+    const file = path.join(dir, CONTROL_TOKEN_FILENAME);
+    await writeFile(file, `${DRIVE}\n`, { mode: 0o600 });
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir };
+    expect(ensureHostControlToken(env)).toEqual({ generated: false });
+    expect(env.STAGEFLOW_CONTROL_TOKEN_FILE).toBeUndefined();
+    expect((await readFile(file, "utf8")).trim()).toBe(DRIVE);
+    expect(resolveClientBearerToken("POST", env)).toBeUndefined();
+  });
+
+  it("mints when config.yaml sets require_control_token", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-token-cfg-"));
+    await writeFile(path.join(dir, "config.yaml"), "require_control_token: true\n", "utf8");
+    const ensured = ensureHostControlToken({ STAGEFLOW_HOME: dir });
+    expect(ensured.generated).toBe(true);
+    expect(ensured.token).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("lets STAGEFLOW_REQUIRE_CONTROL_TOKEN=0 override a config file that turns generation on", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-token-cfg-off-"));
+    await writeFile(path.join(dir, "config.yaml"), "require_control_token: true\n", "utf8");
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "0" };
+    expect(ensureHostControlToken(env)).toEqual({ generated: false });
+    await expect(stat(path.join(dir, CONTROL_TOKEN_FILENAME))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rejects a non-boolean STAGEFLOW_REQUIRE_CONTROL_TOKEN", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-token-bad-flag-"));
+    expect(() =>
+      ensureHostControlToken({ STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "yes" }),
+    ).toThrow(/STAGEFLOW_REQUIRE_CONTROL_TOKEN/);
+  });
+
   it("reuses a 0600 token file on a second boot", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "sf-reuse-token-"));
-    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir };
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
     const first = ensureHostControlToken(env);
     commitHostControlToken(first, env);
     delete env.STAGEFLOW_CONTROL_TOKEN;
@@ -329,7 +371,7 @@ describe("ensureHostControlToken", () => {
     const loose = "c".repeat(64);
     await writeFile(file, loose, { mode: 0o644 });
     await chmod(file, 0o644);
-    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir };
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
     const replaced = ensureHostControlToken(env);
     expect(replaced.generated).toBe(true);
     expect(replaced.token).not.toBe(loose);
@@ -393,7 +435,7 @@ describe("resolveClientBearerToken", () => {
     await writeFile(path.join(dir, CONTROL_TOKEN_FILENAME), `${DRIVE}\n`, {
       mode: 0o600,
     });
-    const env = { STAGEFLOW_HOME: dir, STAGEFLOW_READ_TOKEN: READ };
+    const env = { STAGEFLOW_HOME: dir, STAGEFLOW_READ_TOKEN: READ, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
     expect(resolveClientBearerToken("POST", env)).toBe(DRIVE);
     expect(resolveClientBearerToken("GET", env)).toBe(DRIVE);
     expect(clientAuthorizationHeaders("DELETE", env)).toEqual({
@@ -413,7 +455,7 @@ describe("resolveClientBearerToken", () => {
     await writeFile(path.join(dir, CONTROL_TOKEN_FILENAME), `${DRIVE}\n`, {
       mode: 0o600,
     });
-    const env = { STAGEFLOW_HOME: dir };
+    const env = { STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
     expect(resolveClientBearerToken("POST", env)).toBe(DRIVE);
     expect(
       resolveClientBearerToken("POST", { ...env, [SF_STAGE_WORKER]: "1" }),
@@ -457,7 +499,7 @@ describe("assertBindAllowed", () => {
 describe("auth hint", () => {
   it("returns the token path to loopback and null otherwise, never the token", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-auth-hint-"));
-    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: home };
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: home, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
     const token = "a".repeat(64);
     await writeFile(path.join(home, CONTROL_TOKEN_FILENAME), token, { mode: 0o600 });
     const loop = authHintBody("127.0.0.1", env);
@@ -477,7 +519,9 @@ describe("auth hint", () => {
       mcpStateless: true,
     });
     const prev = process.env.STAGEFLOW_HOME;
+    const prevRequire = process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
     process.env.STAGEFLOW_HOME = home;
+    process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN = "1";
     try {
       const res = await fetch(`${started.url}/api/auth-hint`);
       expect(res.status).toBe(200);
@@ -487,6 +531,8 @@ describe("auth hint", () => {
     } finally {
       if (prev === undefined) delete process.env.STAGEFLOW_HOME;
       else process.env.STAGEFLOW_HOME = prev;
+      if (prevRequire === undefined) delete process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
+      else process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN = prevRequire;
       await new Promise<void>((resolve, reject) => {
         started.server.close((err) => (err ? reject(err) : resolve()));
       });
@@ -540,7 +586,10 @@ describe("control token reuse edges", () => {
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     Object.defineProperty(process, "getuid", { value: undefined, configurable: true });
     try {
-      const ensured = ensureHostControlToken({ STAGEFLOW_HOME: dir });
+      const ensured = ensureHostControlToken({
+        STAGEFLOW_HOME: dir,
+        STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
+      });
       expect(ensured.generated).toBe(false);
       expect(ensured.token).toBe(token);
     } finally {
@@ -560,7 +609,10 @@ describe("control token reuse edges", () => {
       lines.push(args.map(String).join(" "));
     });
     try {
-      const ensured = ensureHostControlToken({ STAGEFLOW_HOME: dir });
+      const ensured = ensureHostControlToken({
+        STAGEFLOW_HOME: dir,
+        STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
+      });
       expect(ensured.generated).toBe(true);
       expect(ensured.token).not.toBe(token);
       expect(lines.join("\n")).toContain(
@@ -582,7 +634,9 @@ describe("control token reuse edges", () => {
       lines.push(args.map(String).join(" "));
     });
     try {
-      expect(ensureHostControlToken({ STAGEFLOW_HOME: dir }).generated).toBe(true);
+      expect(
+        ensureHostControlToken({ STAGEFLOW_HOME: dir, STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" }).generated,
+      ).toBe(true);
       expect(lines.join("\n")).toContain(`Ignoring ${file}: it does not hold a valid token`);
     } finally {
       spy.mockRestore();
@@ -597,7 +651,12 @@ describe("control token reuse edges", () => {
       tokenFile: null,
       source: "env",
     });
-    expect(authHintBody("127.0.0.1", { STAGEFLOW_HOME: "/data" })).toEqual({
+    expect(
+      authHintBody("127.0.0.1", { STAGEFLOW_HOME: "/data", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "0" }),
+    ).toEqual({ tokenFile: null });
+    expect(
+      authHintBody("127.0.0.1", { STAGEFLOW_HOME: "/data", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" }),
+    ).toEqual({
       tokenFile: path.join("/data", CONTROL_TOKEN_FILENAME),
     });
     expect(authHintBody("10.0.0.5", { STAGEFLOW_CONTROL_TOKEN_FILE: "/run/secrets/sf" })).toEqual({

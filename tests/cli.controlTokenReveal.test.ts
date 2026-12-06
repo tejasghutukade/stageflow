@@ -86,7 +86,7 @@ describe("control token reveal", () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-reveal-"));
     const port = await reservePort();
     try {
-      const first = startMcp(home, port);
+      const first = startMcp(home, port, { STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" });
       const firstOut = await waitFor(first.output, /Control token: [0-9a-f]{64}/, first.child);
       const match = /Control token: ([0-9a-f]{64})/.exec(firstOut);
       expect(match).not.toBeNull();
@@ -95,14 +95,17 @@ describe("control token reveal", () => {
       await stop(first.child);
 
       const secondPort = await reservePort();
-      const second = startMcp(home, secondPort);
+      const second = startMcp(home, secondPort, { STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" });
       const secondOut = await waitFor(second.output, /Control token file:/, second.child);
       expect(secondOut).not.toMatch(/Control token: /);
       await stop(second.child);
 
       const childHome = mkdtempSync(path.join(tmpdir(), "sf-reveal-child-"));
       const childPort = await reservePort();
-      const service = startMcp(childHome, childPort, { SF_SERVICE_CHILD: "1" });
+      const service = startMcp(childHome, childPort, {
+        SF_SERVICE_CHILD: "1",
+        STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
+      });
       const serviceOut = await waitFor(service.output, /Control token file:/, service.child);
       expect(serviceOut).not.toMatch(/Control token: /);
       await stop(service.child);

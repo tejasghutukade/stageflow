@@ -2,9 +2,10 @@
 #
 # Published on 127.0.0.1 only. The process still binds 0.0.0.0 inside the
 # container; that is what Docker port publish needs.
-# The container logs print `Control token: …` on first start. Later starts
-# reuse it and print the file path. If the logs don't show it (for example
-# after a restart, when the token is reused), run
+# Control tokens are off unless configured. This file turns generation on
+# (`STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`) because the process binds 0.0.0.0.
+# Logs print `Control token: …` on first start. Later starts reuse it and
+# print the file path. If the logs don't show it, run
 # `docker exec <container> cat /data/control-token`.
 # Do not publish this port beyond localhost.
 #
@@ -36,6 +37,7 @@ services:
       - "127.0.0.1:3847:3847"
     environment:
       STAGEFLOW_HOME: /data
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1"
       OPENUI_TELEMETRY_DISABLED: "1"
       DO_NOT_TRACK: "1"
       STAGEFLOW_CREDENTIAL_HOME: /data

@@ -47,7 +47,7 @@ The same pipeline runs three ways without rewriting anything:
 - **Functions** — sandboxed JavaScript a stage or agent can call: verification checks, routing choices and tools, each limited to the files, environment variables and network origins it declares. Revisioned, testable in the console, and pinned per run ([guide](docs/functions.md))
 - **Evals** — check a stage or an agent against a dataset: graders, repeats, honest statistics, compare two runs, and sort failures into what to fix ([guide](docs/evals.md))
 - **Operator console** — an Inbox for gates and agent approvals, pipeline runs, agents and their sessions, connections, MCP servers and settings at `http://127.0.0.1:3847` ([guide](docs/operator-console.md))
-- **MCP endpoint** — Streamable HTTP at `/mcp` when `sf ui` or `sf mcp` is running; clients send `Authorization: Bearer <token>` (token in `~/.stageflow/control-token`, see [MCP access control](docs/mcp.md#access-control))
+- **MCP endpoint** — Streamable HTTP at `/mcp` when `sf ui` or `sf mcp` is running. A control token is off unless you set one or turn generation on (`require_control_token` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`). When it is on, clients send `Authorization: Bearer <token>` (token in `~/.stageflow/control-token`, see [MCP access control](docs/mcp.md#access-control))
 - **MCP servers for agents and stages** — add servers, secrets and OAuth sign-in from Settings → Project MCP, or in the project `.mcp.json` ([guide](docs/mcp-servers.md))
 - **Connections** — Slack, Telegram, iMessage and AgentMail channels, WhatsApp (experimental) and email accounts, managed from one page ([guide](docs/channels.md))
 - **Standalone stage execution** — run a single stage directly with `start_run` with `stage` (MCP tool, `sf run-stage` CLI, or the A2A `start_run` with `stage` operation), no pipeline file required; chain calls with `envelope_ref` (one or many prior results) instead of a pipeline DAG
@@ -70,27 +70,28 @@ See [Architecture](docs/architecture.md) for component boundaries, execution flo
 
 ### Docker (recommended)
 
-Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.72` is the current minor tag (`0.72.1` is that exact release).
-```bash
+Run Stageflow from the published image. It is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.0` is that exact release).```bash
 docker run --rm --name stageflow \
+  -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
-  ghcr.io/tejasghutukade/stageflow:0.72 \  sf ui
+  ghcr.io/tejasghutukade/stageflow:0.73 \  sf ui
 ```
 
 Open [http://127.0.0.1:3847](http://127.0.0.1:3847). Connect a provider under **Settings → Providers**, then **New pipeline** on the Pipelines page. The `stageflow-data` volume keeps that state across runs.
 
-The published port stays on `127.0.0.1`. The process inside the container still binds `0.0.0.0`, which is what Docker port publish needs. The container logs print `Control token: <token>` on first start. Later starts reuse it and print the file path. Copy that line into the console when it asks. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. Do not publish the port on `0.0.0.0`. `sf ui` is required because the image command is `sf mcp`.
+The published port stays on `127.0.0.1`. The process inside the container still binds `0.0.0.0`, which is what Docker port publish needs. Control tokens are off unless you set one or turn generation on; `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` does that for this command. The container logs print `Control token: <token>` on first start. Later starts reuse it and print the file path. Copy that line into the console when it asks. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. Do not publish the port on `0.0.0.0`. `sf ui` is required because the image command is `sf mcp`.
 
 To show the console a project directory:
 
 ```bash
 docker run --rm --name stageflow \
+  -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
   -e STAGEFLOW_ENSURE_PROJECT_ROOTS=/project \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
   -v "$PWD":/project \
-  ghcr.io/tejasghutukade/stageflow:0.72 \  sf ui
+  ghcr.io/tejasghutukade/stageflow:0.73 \  sf ui
 ```
 
 Building from this checkout, instead of pulling, is [Docker — Local try](docs/docker.md#local-try-compose).

@@ -28,7 +28,7 @@ A global `sf` on `PATH` may be older than this repo. From the Stageflow repo, `n
 
 Base URL: `http://127.0.0.1:${STAGEFLOW_SERVICE_PORT:-3847}`.
 
-A Host always has a control token (generated into `$STAGEFLOW_HOME/control-token` on first start unless the operator sets one). Every `/api` call needs `Authorization: Bearer` with that token. GET needs scope `read`. POST, PUT, PATCH, and DELETE need `drive`. Do not print the token. `sf agents` attaches it itself. These paths do not use the token: `POST /api/agent-inbound/<id>`, and `/api/public/chat/…`.
+A control token is off unless the operator sets `STAGEFLOW_CONTROL_TOKEN` / `_FILE`, or turns generation on with `require_control_token: true` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`. When a token is configured, every `/api` call needs `Authorization: Bearer` with that token. GET needs scope `read`. POST, PUT, PATCH, and DELETE need `drive`. Do not print the token. `sf agents` attaches it itself when generation is on or a token variable is set. These paths do not use the token: `POST /api/agent-inbound/<id>`, and `/api/public/chat/…`.
 
 Non-GET calls to `/api/memories`, `/api/connections`, and `/api/identity/setup` also need `Origin` set to the same host, for example `Origin: http://127.0.0.1:3847`. Other `/api/identity/…` writes, agent routes, and project MCP routes do not.
 

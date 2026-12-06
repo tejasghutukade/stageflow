@@ -263,7 +263,7 @@ fi
 
 err "OK — image boots and /livez is live"
 
-err "starting a second container with no preset control token"
+err "starting a second container with generation on and no preset control token"
 MINT_VOLUME="stageflow-smoke-mint-$(date +%s)-$$"
 docker volume create "$MINT_VOLUME" >/dev/null
 MINT_ID="$(
@@ -273,6 +273,7 @@ MINT_ID="$(
     -e STAGEFLOW_CREDENTIAL_HOME=/data \
     -e TMPDIR=/tmp/stageflow \
     -e SQLITE_TMPDIR=/data/tmp \
+    -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
     -v "${MINT_VOLUME}:/data" \
     -p "0:3847" \
     "$IMAGE"

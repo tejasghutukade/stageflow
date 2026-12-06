@@ -1,7 +1,6 @@
 {
   "name": "stageflow",
-  "version": "0.72.1",
-  "description": "Stageflow — CLI pipeline runtime for configurable stages on Pi",
+  "version": "0.73.0",  "description": "Stageflow — CLI pipeline runtime for configurable stages on Pi",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

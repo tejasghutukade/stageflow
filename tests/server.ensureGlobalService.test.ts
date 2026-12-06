@@ -237,7 +237,7 @@ describe("ensureGlobalService", () => {
     });
   });
 
-  it("spawns a non-loopback host with no token so the child can generate one", async () => {
+  it("spawns a non-loopback host with no token when generation is on", async () => {
     await withIsolatedHome(async () => {
       const probeResults: ServiceProbeResult[] = ["unreachable", "up"];
       let probeIndex = 0;
@@ -252,11 +252,30 @@ describe("ensureGlobalService", () => {
         }) as unknown as typeof spawn,
         pollIntervalMs: 1,
         timeoutMs: 1000,
-        env: { STAGEFLOW_BIND: "0.0.0.0" },
+        env: { STAGEFLOW_BIND: "0.0.0.0", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" },
       });
 
       expect(result).toEqual({ ok: true, alreadyRunning: false });
       expect(spawnCalls).toBe(1);
+    });
+  });
+
+  it("refuses a non-loopback host with no token when generation is off", async () => {
+    await withIsolatedHome(async () => {
+      let spawnCalls = 0;
+      const result = await ensureGlobalService({
+        cliEntry,
+        probeHost: async () => "unreachable",
+        spawnFn: (() => {
+          spawnCalls += 1;
+          return { unref: () => undefined } as unknown as ReturnType<typeof spawn>;
+        }) as unknown as typeof spawn,
+        env: { STAGEFLOW_BIND: "0.0.0.0" },
+      });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).toBe("bind_refused");
+      expect(spawnCalls).toBe(0);
     });
   });
 

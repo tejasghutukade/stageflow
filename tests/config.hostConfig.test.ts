@@ -193,6 +193,25 @@ describe("loadHostConfig", () => {
       configFilePath: null,
     });
     expect(defaults.maxConcurrentRuns).toBe(3);
+    expect(defaults.requireControlToken).toBe(false);
+  });
+
+  it("require_control_token defaults off and env overrides the file", () => {
+    const home = tempHome();
+    writeFileSync(path.join(home, "config.yaml"), "require_control_token: true\n", "utf8");
+    expect(loadHostConfig({ homeDir: home, env: {} }).requireControlToken).toBe(true);
+    expect(
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_REQUIRE_CONTROL_TOKEN: "0" },
+      }).requireControlToken,
+    ).toBe(false);
+    expect(() =>
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_REQUIRE_CONTROL_TOKEN: "yes" },
+      }),
+    ).toThrow(HostConfigError);
   });
 
   it("both plain and _FILE secret → error", () => {
