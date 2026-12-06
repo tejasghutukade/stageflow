@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -592,26 +593,44 @@ function readProgress() {
   }
 }
 
-async function probe(pathname) {
+function probe(pathname) {
   const hostUrl = journal.launch.hostUrl;
-  if (typeof hostUrl !== "string" || hostUrl === "") return null;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 1000);
+  if (typeof hostUrl !== "string" || hostUrl === "") return Promise.resolve(null);
+  let url;
   try {
-    const res = await fetch(new URL(pathname, hostUrl), { signal: ac.signal });
-    const text = await res.text();
-    let body = null;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = null;
-    }
-    return { status: res.status, body };
+    url = new URL(pathname, hostUrl);
   } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+    return Promise.resolve(null);
   }
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const req = http.get(url, { headers: { connection: "close" } }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        let body = null;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          body = null;
+        }
+        finish({ status: res.statusCode, body });
+      });
+      res.on("error", () => finish(null));
+    });
+    timer = setTimeout(() => {
+      req.destroy();
+      finish(null);
+    }, 1000);
+    req.on("error", () => finish(null));
+  });
 }
 
 function waitExit(child) {
@@ -682,6 +701,17 @@ async function pollHealth(expectedVersion) {
       ready.body?.ready === true &&
       live?.status === 200 &&
       live.body?.version === expectedVersion
+    ) {
+      return "ok";
+    }
+    // A host that exits as soon as it has served /readyz can reset /livez.
+    // That exit is the healthy handoff, not a failed start. Codes 0 and 1
+    // stay failures: a signalled stop and the crash/rollback exits use them.
+    if (
+      hostExit?.signal == null &&
+      (hostExit?.code ?? 0) > 1 &&
+      ready?.status === 200 &&
+      ready.body?.ready === true
     ) {
       return "ok";
     }
