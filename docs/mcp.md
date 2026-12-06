@@ -194,7 +194,7 @@ The Host is machine-global under `$STAGEFLOW_HOME`. Catalog roots are:
 
 There is **no** mandatory `boot` catalog root from Host cwd. Cold Host with an empty registry lists the workspace root only.
 
-Write tools (`write_pipeline`, `write_stage`, `write_task`, `import_task`) write into the Host workspace when `project_root` is omitted, never the Host's working directory. Their results include `project_root` (the wire id) and `project_path`; pipeline writes also include `console_url`. `start_run` returns `project_root`, `project_path` and `console_url`, `get_run` returns `console_url`, and `POST /api/runs` responses include `project_root` and `project_path`. Console run, task, agent and function URLs cannot carry a project, so use the `project_root` field from the result. `read_pipeline` with no `project_root` reads the workspace and, unlike the write tools, still reads a read-only registered root. `save_function` and `save_agent` still write to the Host's own project, not the workspace. Their results include `project_root`, `project_path` and `console_url`; the function and agent console routes take no project, so that link opens the default project's view and `project_root` is the reliable field.
+`read_pipeline`, `validate` and `start_run` use the Host workspace root when `project_root` is omitted. Write tools (`write_pipeline`, `write_stage`, `write_task`, `import_task`) write into the Host workspace when `project_root` is omitted, never the Host's working directory. Their results include `project_root` (the wire id) and `project_path`; pipeline writes also include `console_url`. `start_run` returns `project_root`, `project_path` and `console_url`, `get_run` returns `console_url`, and `POST /api/runs` responses include `project_root` and `project_path`. Console run, task, agent and function URLs cannot carry a project, so use the `project_root` field from the result. `read_pipeline` with no `project_root` reads the workspace and, unlike the write tools, still reads a read-only registered root. `save_function` and `save_agent` still write to the Host's own project, not the workspace. Their results include `project_root`, `project_path` and `console_url`; the function and agent console routes take no project, so that link opens the default project's view and `project_root` is the reliable field.
 
 **Path contract (MCP / remote HTTP / A2A sharing the helper):**
 
@@ -327,7 +327,7 @@ Workshop Author profile tools keep names like `write_pipeline` with `mode: creat
 | `run_stats` | Counts by status. `group_by`: `day` (default), `week`, or `pipeline`. `since` defaults to 30 days before `until`; `until` defaults to now. Optional `pipeline`, `status`, and `timezone` (IANA, default UTC). Buckets use `created_at` and include empty days and weeks. Eval-origin runs are omitted. More than 366 days, 104 weeks, or 50 pipelines is capped (`capped` and `cap_note`). |
 | `get_stage` | `view`: `events`, `log`, `envelope`, `verification` |
 | `run_files` | `view`: `artifact`, `changes`, `diff`, `file` |
-| `wait_run` | Long-poll until terminal or waiting |
+| `wait_run` | Long-poll until terminal (`succeeded`, `failed`, `cancelled`) or waiting. A client disconnect aborts the wait, not the run. When the Host shuts down during the wait the call returns `status: 503`, `code: host_shutting_down` |
 | `stage_action` | `action`: `retry`, `resume`, `recover`, `stop_recovery` |
 | `cancel_run`, `abandon_stage` | Destructive cleanup |
 | `delete_runs` | One `runId` or `gc: true` (+ `execute` to apply GC) |

@@ -130,7 +130,7 @@ The runtime is already port-shaped. These interfaces are the service keys, in th
 
 Request owner is `AsyncLocalStorage` in `src/owner/context.ts` (`runWithOwner` / `getRequestOwner`). That is a different mechanism from `Context.Service`. A service layer is built once for the Host. The owner of a single HTTP or MCP call still comes from the existing ALS (or from the `owner` argument functions already take). Do not replace `getRequestOwner()` with a service lookup.
 
-Errors are thrown subclasses, on the order of a hundred under `src/`. The ones on the wire carry a stable `code` and are mapped by `instanceof` and that code, not by message text: `ChannelError`, `AgentError`, `FunctionError`, `CatalogSourceError`, `SecretSourceError`, `EvalRunError`, `GitError`, `PipelinePreflightError`, `HostedRuntimeError`. HTTP has no global error middleware. Each route in `src/server/http.ts` and `src/server/*Routes.ts` catches and calls `json(res, status, body)`. MCP expected failures return `textResult(data, true)` from `src/mcp/toolResults.ts`. A boundary that starts throwing instead of returning `isError` changes the MCP contract.
+Errors are thrown subclasses, on the order of a hundred under `src/`. The ones on the wire carry a stable `code` and are mapped by `instanceof` and that code, not by message text: `ChannelError`, `AgentError`, `FunctionError`, `CatalogSourceError`, `SecretSourceError`, `EvalRunError`, `GitError`, `PipelinePreflightError`, `HostedRuntimeError`. HTTP has no global error middleware. Each route in `src/server/*Routes.ts` (and the remaining dispatch in `src/server/http.ts`) catches and calls `json(res, status, body)`. MCP expected failures return `textResult(data, true)` from `src/mcp/toolResults.ts`. A boundary that starts throwing instead of returning `isError` changes the MCP contract.
 
 There is no shared `Result` type. The closest is `LoadOutcome<T>` in `src/config/loadOutcome.ts`: `{ ok: true; value; issues? } | { ok: false; issues }`. `StageRunResult` and `StageHandleEvent` (`waiting_for_input` | `completed`) are the same idea at the stage boundary. Waiting and validation issues are data.
 
@@ -268,7 +268,7 @@ Each phase is shippable. The suite that already covers the touched surface is gr
 
 Start with `LoadOutcome` and one pure loader that already returns it (`src/config/loadOutcome.ts` and a caller in `src/config/` that does not read the filesystem). The `{ ok }` union stays the exported type. Inside the function, typed failures become the same `LoadIssue` values the union already carries. `fileCatalogSource` stays the adapter and is not part of this step.
 
-Do not start with `src/server/http.ts` (~4k lines, per-route `instanceof`), `src/runtime/runManager.ts`, `SqliteRunStore`, `src/agent/piAdapter.ts`, or `src/genui/`. `Surface` in `src/genui/surface.ts` mentions a sqlite `Database` type, so a genui "port" is not a clean first service. Owner-scope checks and `PipelineValidationError` can follow `LoadOutcome`, one module each.
+Do not start with `src/server/http.ts` (dispatch only, the routes are in `src/server/*Routes.ts`), `src/runtime/runManager.ts`, `SqliteRunStore`, `src/agent/piAdapter.ts`, or `src/genui/`. `Surface` in `src/genui/surface.ts` mentions a sqlite `Database` type, so a genui "port" is not a clean first service. Owner-scope checks and `PipelineValidationError` can follow `LoadOutcome`, one module each.
 
 **Work**
 
@@ -388,7 +388,7 @@ Phase 0 only.
 3. Run `npm run typecheck` and `npm test`.
 4. Confirm `git diff` does not touch `ui/`, `src/index.ts`, allowlists, YAML, or CLI output.
 
-E0 through E17 are in [Effect migration spike](effect-migration-spike.md). Waves 7–23 are in their wave documents and are implemented. The inventory is [Effect migration, remaining spikes](effect-migration-remaining.md). A new I/O module needs a wave 24 document before it is migrated.
+E0 through E17 are in [Effect migration spike](effect-migration-spike.md). Waves 7–28 are in their wave documents and are implemented; waves 24–28 leave the parked items listed in the inventory. The inventory is [Effect migration, remaining spikes](effect-migration-remaining.md). A new I/O module needs a wave 29 document before it is migrated.
 
 ## Sources
 

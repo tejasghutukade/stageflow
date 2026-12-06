@@ -5,7 +5,9 @@ title: Effect migration, remaining spikes
 
 # Effect migration, remaining spikes
 
-Waves 0–28 are written. Waves 0–23 are implemented; wave 24 (X1–X9), wave 25 (Y1–Y7), wave 26 (Z1–Z9), wave 27 (H1–H10) and wave 28 (C1–C8) are implemented with the parked spots listed below. A new I/O module needs a wave document before it is migrated.
+Waves 0–28 are written and implemented: wave 24 (X1–X9), wave 25 (Y1–Y7), wave 26 (Z1–Z9), wave 27 (H1–H10) and wave 28 (C1–C8) have the parked spots listed below. A new I/O module needs a wave 29 document before it is migrated. After the route split, `src/server/http.ts` is dispatch only; the route families named in waves 12 and 23 now live in `src/server/*Routes.ts`.
+
+Parked items (each has its reason in the wave table): X3, X4 (partial), X6, X7 and X9 timers; Z9 file-private `Effect<_, Error>` helpers; Y4, Y5 and Y6 fake-timer tests; H3, H4, H6, H8 and H10 Host runtime reach; C2, C3, C5 and C8 concurrency state.
 
 The rules stay [Effect migration (contributors)](effect-migration.md).
 
@@ -135,9 +137,9 @@ Known test notes: the pre-existing failures listed for waves 24, 26 and 27 are u
 
 ## Implemented
 
-Waves 11–23 are implemented on this branch. `npm run typecheck` passes. Public CLI, HTTP, MCP, and YAML signatures were kept at the Promise boundary (`runEffect` / `Effect.tryPromise`).
+Waves 11–28 are implemented on this branch. `npm run typecheck` passes. Public CLI, HTTP, MCP, and YAML signatures were kept at the Promise boundary (`runEffect` / `Effect.tryPromise`).
 
-Call sites outside a package’s named files can still use the raw `RunStore` promise. `src/runstore/sqlite/` was not rewritten. A new I/O module with no package needs a wave 24 document before it is migrated.
+Call sites outside a package’s named files can still use the raw `RunStore` promise. `src/runstore/sqlite/` was not rewritten. A new I/O module with no package needs a wave 29 document before it is migrated.
 
 ## Not a spike
 

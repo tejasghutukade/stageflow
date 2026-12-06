@@ -565,7 +565,7 @@ Without `--json`, both print as `<code>: <reason>` on stderr.
 
 HTTP: `GET /api/triggers`, `GET /api/triggers/:id`, `POST /api/triggers/:id/fire` with an optional `task` body field (`202` with `{ runId, queued?, queuePosition?, queuedCode? }` on accept, `422` with `{ error, code }` on a mode mismatch). Same mutate / loopback gating notes as other mutating Host verbs (see [`sf runs`](#sf-runs) above).
 
-There is also `POST /api/triggers/:id/webhook`, for a `webhook`-sourced `event`-kind trigger — see [YAML catalog — Webhook adapter](yaml-catalog.md#webhook-adapter-eventsource-webhook). It has no `sf trigger`/CLI or MCP counterpart: it's called by whatever external service sends the webhook, not by an operator, and it authenticates via the trigger's own HMAC signature rather than a bearer token.
+There is also `POST /api/triggers/:id/webhook` (optional `Idempotency-Key` header, see the webhook adapter), for a `webhook`-sourced `event`-kind trigger — see [YAML catalog — Webhook adapter](yaml-catalog.md#webhook-adapter-eventsource-webhook). It has no `sf trigger`/CLI or MCP counterpart: it's called by whatever external service sends the webhook, not by an operator, and it authenticates via the trigger's own HMAC signature rather than a bearer token.
 
 ## `sf envelope get`
 
@@ -691,6 +691,8 @@ sf restore <file> [--force] [--json]
 |------|-------------|
 | `--force` | Allow major `stageflow_version` mismatch |
 | `--json` | Machine-readable result |
+
+With `--json` a failure prints one object `{ "ok": false, "error": "<message>", "code": "<code>" }` on stdout and exits non-zero, like the other `--json` verbs.
 
 HTTP: `POST /api/restore` with `{ "backup": "<name>" }` (drive) → `202` then drain; boot applies before opening the store.
 

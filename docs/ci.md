@@ -534,6 +534,10 @@ Recorded on `lastOutcome.code` (console, `GET /api/update`, `sf doctor`, `sf upd
 | `5` | Forced shutdown. Grace period expired; workers were SIGKILLed. `interrupted` records were attempted and may be incomplete |
 | `6` | Escalated shutdown. A second SIGTERM/SIGINT arrived during the drain |
 
+### Host shutdown and lock
+
+Each shutdown phase (stop accepting work, drain stages, close the store, close connections) is logged as `host.shutdown.phase`. MCP and A2A waits in flight abort at shutdown and return `503` with `host_shutting_down`. A second Host on the same data directory refuses to start with the error code `host_locked`; the CLI prints `host_locked: <message>` on stderr and exits `1`. See [Data directory](data-directory.md) for the heartbeat rules.
+
 ### Host env vars
 
 | Variable | Effect |

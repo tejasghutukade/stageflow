@@ -34,14 +34,15 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `cli/` | `sf run`, `sf runs`, `sf validate`, `sf eval`, `sf ui`, `sf providers` |
 | `catalog/` | Catalog revisions: compile a pipeline and its catalog files into an immutable, content-hashed revision; `RevisionStore` (`revisionStore.ts`) keeps them and every run pins one (`docs/catalog-revisions.md`) |
 | `config/` | YAML load/validate, pipeline DAG resolution; pipeline and task loading reads through a `CatalogSource` (`catalogSource.ts`); eval and dataset loaders, write path and sample install |
-| `runtime/` | Pipeline runner, stage worker, HITL, scheduling |
+| `runtime/` | Pipeline runner, stage worker, scheduling; small gates (`admissionQueue`, `queuedDone`, `retryStartGate`, `workGate`, `stageDrain`) |
+| `hitl/` | Operator gates: controller, answer delivery, timed-out resume, wait support |
 | `engine/` | Event-sourced run engine (not the default yet): run event types, the event store interface, `decide()` and the engine loop (linear and DAG pipelines only) |
 | `runstore/` | SQLite run state under `$STAGEFLOW_HOME` (default `~/.stageflow/`) |
 | `runread/` | Shared run inspection helpers (`waitRun`, `readArtifact`, `waitingGates`, `tailStreamLog`, checkout views); used by MCP, HTTP, CLI, A2A, eval stage runner, debug bundle |
 | `agent/` | Pi coding agent adapter |
 | `agents/` | Project-owned conversational agents: service (definitions, revisions, sessions), chat turns, tool gate, approvals. Eval sessions (`source: "eval"`, `evalSession.ts`, `evalGate.ts`, `toolRisk.ts`) are agent sessions run for evals |
 | `mcp/` | Host MCP server and tools; registration goes through `withToolDefaults` in `defineTool.ts` (annotations from `src/toolkit/meta.ts` `TOOL_META`, listed schemas omit `$schema`, descriptions must not contain `/api/`) |
-| `server/` | HTTP routes for the operator console API |
+| `server/` | HTTP routes for the operator console API: `http.ts` dispatches to `*Routes.ts` modules; `routeSupport.ts` has `readJsonBody` (16 MiB cap, `413 payload_too_large`, `400 invalid_json` / `invalid_body` / `invalid_path`) |
 | `telemetry/` | Opt-in product telemetry: env snapshot, consent, typed registry, Host emitter and sink, feature counters |
 | `browser/` | Browser sessions: profile store, lock, host, login check, teardown (see `docs/browser.md`) |
 | `tools/` | Pi tools (`ask_operator`, `emit_stage_envelope`, …) |
@@ -98,7 +99,9 @@ Related docs: [evals.md](docs/evals.md), [envelopes.md](docs/envelopes.md), [hit
 3. No comments unless logic is non-obvious
 4. Do not commit secrets or `.env` files
 
-Effect adoption follows **[docs/effect-migration.md](docs/effect-migration.md)** and the inventory in **[docs/effect-migration-remaining.md](docs/effect-migration-remaining.md)**. Waves 0–23 are implemented. A new I/O module needs a wave 24 document before it is migrated. Public CLI, HTTP, MCP, YAML, and `src/index.ts` signatures stay at the Promise boundary.
+Effect adoption follows **[docs/effect-migration.md](docs/effect-migration.md)** and the inventory in **[docs/effect-migration-remaining.md](docs/effect-migration-remaining.md)**. Waves 0–28 are implemented (parked items are listed in the inventory). A new I/O module needs a wave 29 document before it is migrated. Public CLI, HTTP, MCP, YAML, and `src/index.ts` signatures stay at the Promise boundary.
+
+**New code uses Effect where it fits.** Reach for it when a change owns time (sleeps, deadlines, retries, timeouts: `src/effect/time.ts`), cancellation or scoped resources (`Scope`, `acquireRelease`), per-key or bounded concurrency (`KeyedMutex`, `Semaphore`), typed failures (`defineErrorTag`, `Data.TaggedError`), or I/O behind a service interface (`Context.Service` and `Layer`, `RunStoreService`). Run it at the Promise boundary with `runEffect`; do not leak `Effect` types through the CLI, HTTP, MCP, YAML or `src/index.ts` signatures. Plain `async` code is fine for pure logic and for code that has no time, cancellation, resource or concurrency concern. Do not wrap a call in `Effect.tryPromise` just to adopt Effect: an extra hop changes microtask ordering in races (scheduler completion, `RunChangeBus` delivery, `.unref()` timers), which is why those spots are parked in the inventory. Before converting one, read its wave document and run `tests/engine.dualEngine.test.ts`.
 
 ### Architecture boundaries
 
