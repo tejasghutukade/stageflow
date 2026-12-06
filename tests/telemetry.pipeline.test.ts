@@ -49,7 +49,9 @@ const dirs: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
   await Promise.all(servers.splice(0).map((server) => closeServer(server)));
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  await Promise.all(
+    dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })),
+  );
   resetGlobalStageflowHomeForTests();
   resetTelemetryEnvSnapshotForTests();
 });
