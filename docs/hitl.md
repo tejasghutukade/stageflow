@@ -96,6 +96,8 @@ Prompts from stages without `browser`, and gates stored before this field existe
 3. Operator replies in the console (select the stage in the run — or open `#/runs/<runId>/stages/<stageId>` — and use the answer panel), via MCP `answer_gate` while `sf ui` or `sf mcp` is running, or via `sf runs answer` when the host is down. The Inbox (**Needs you**) can also answer eligible gates.
 4. Stage agent continues; may call `ask_operator` again or finish with `emit_stage_envelope`
 
+An answer is limited to 64 KiB of JSON. A larger one is refused with HTTP `400` (`POST /api/runs/{runId}/stages/{stageId}/answer`), MCP `answer_gate` `status: 400`, or `sf runs answer` exit `1`; the error message starts with `ANSWER_TOO_LARGE`. The worker receives the answer on its stdin, not in its arguments.
+
 `ask_operator` **does not** complete the stage — only `emit_stage_envelope` does.
 
 ## CLI behavior

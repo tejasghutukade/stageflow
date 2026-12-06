@@ -13,7 +13,7 @@ import {
   assertAnswerMatchesPrompt,
   parseAskOperatorAnswer,
 } from "../tools/askOperator.js";
-import { tryParsePendingPrompt } from "../runtime/stageHitl.js";
+import { tryParsePendingPrompt } from "../hitl/controller.js";
 import type {
   StagePort,
   OpaqueAnswer,

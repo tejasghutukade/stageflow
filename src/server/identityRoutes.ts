@@ -11,6 +11,7 @@ import {
   type ConsumerScope,
   type OwnedResource,
 } from "../identity/types.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -401,7 +402,7 @@ export async function handleIdentityRoutes(
     const match = route.pattern.exec(pathname);
     if (!match || route.method !== method) continue;
     try {
-      const params = match.slice(1).map((segment) => decodeURIComponent(segment));
+      const params = match.slice(1).map((segment) => decodePathSegment(segment));
       await route.handle({ req, res, json, authorization, params, url });
     } catch (error) {
       if (res.headersSent) {

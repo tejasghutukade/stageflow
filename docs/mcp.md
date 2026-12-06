@@ -46,6 +46,28 @@ Backup and whole-store restore stay on the HTTP API (drive token). Per-run expor
 
 See [Docker and self-hosting](docker.md) and [CLI reference](cli-reference.md).
 
+### HTTP error codes
+
+Error bodies are `{ "error": string, "code"?: string }`. These codes are stable:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `invalid_json` | Request body is not valid JSON |
+| 400 | `invalid_body` | Body is `null`, a scalar or an array where an object is required |
+| 400 | `invalid_path` | Malformed percent-encoding in a path segment |
+| 400 | `invalid_id` | Workshop build or session id that is empty or contains `/`, `\` or `..` |
+| 400 | `invalid_settings` | `POST /api/settings` `maxConcurrent` is not an integer from 1 to 64 |
+| 413 | `payload_too_large` | Body over 16 MiB (some routes enforce a lower cap) |
+| 404 | `not_found` | `GET /api/backup/<name>` or `GET /api/archive/<name>` names a file that does not exist, or the backups directory is missing |
+| 404 | `restore_not_found` | `POST /api/restore` names a backup that does not exist |
+| 400 | `restore_invalid_archive` | Restore archive is not a valid gzip or tar file; nothing is staged and the Host does not drain |
+| 404 | `task_not_found` | `POST /api/runs` `task` path does not exist (the body never carries an absolute path) |
+| 404 / 409 | `run_not_found`, `stage_not_found`, `stage_not_resumable`, `retry_in_progress`, `run_not_retryable`, `resume_session_missing` | Stage retry and resume refusals; HTTP status is unchanged |
+| 404 / 409 | `not_found`, `conflict` | Retry or resume refusal that has no more precise code |
+| 500 | `resume_failed` | A resumed timed-out stage ran and the resume did not complete |
+
+After a successful `POST /api/restore` is applied at boot, the staged archive under `restore-pending/` is deleted; the restored data is in the store and `restore.applied` blocks re-applying it.
+
 ### Access control
 
 | Env | Role |
@@ -256,7 +278,7 @@ See [Agents](agents.md) and [Agent API — CLI, MCP and REST](agent-api.md#cli-m
 
 | Tool | Grant | Notes |
 |------|-------|-------|
-| `get_function` | `functions.read` | `list: true` or `id`; optional `view: revisions` \| `revision` |
+| `get_function` | `functions.read` | No `id` lists the functions; with `id`, optional `view: revisions` \| `revision` (`revision` needs the `revision` number); optional `project_root` |
 | `save_function` | `functions.write` | `mode: create` \| `update`; `copy_from` duplicates |
 | `test_function` | `functions.test` | Mock by default; `real: true` for live resources |
 | `delete_function` | `functions.cleanup` | Refuses while referenced |
@@ -315,7 +337,7 @@ Workshop Author profile tools keep names like `write_pipeline` with `mode: creat
 
 `answer_gate` and `decide_feedback_loop` stay separate tools (operator-only, `gates.decide`). See [HITL](hitl.md).
 
-**`answer_gate`** — deliver an operator answer for a waiting stage (`runId`, `stageId`, `answer` matching the prompt kind).
+**`answer_gate`** — deliver an operator answer for a waiting stage (`runId`, `stageId`, `answer` matching the prompt kind). An answer larger than 64 KiB of JSON is refused with `status: 400` and an `ANSWER_TOO_LARGE` error.
 
 **`decide_feedback_loop`** {#decide_feedback_loop} — resolve a feedback-loop `wait_for_human` decision (`decision`: `extend` \| `continue` \| `abandon`, optional `loopId`, `reason`).
 

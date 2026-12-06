@@ -51,10 +51,13 @@ describe("archive HTTP routes", () => {
         expect(driveGet.status).toBe(200);
         expect(Buffer.from(await driveGet.arrayBuffer()).length).toBe(meta.bytes);
 
-        for (const bad of ["../../etc/passwd", "x.tar.gz.PARTIAL", "missing.tar.gz"]) {
+        for (const bad of ["../../etc/passwd", "x.tar.gz.PARTIAL"]) {
           const res = await fetch(`${started.url}/api/archive/${encodeURIComponent(bad)}`, { headers: { Authorization: `Bearer ${DRIVE}` } });
           expect(res.status, bad).toBe(400);
         }
+        const missing = await fetch(`${started.url}/api/archive/missing.tar.gz`, { headers: { Authorization: `Bearer ${DRIVE}` } });
+        expect(missing.status).toBe(404);
+        expect(((await missing.json()) as { code: string }).code).toBe("not_found");
 
         const withSecrets = await fetch(`${started.url}/api/archive`, { method: "POST", headers: drive, body: JSON.stringify({ include_secrets: true }) });
         expect(withSecrets.status).toBe(200);

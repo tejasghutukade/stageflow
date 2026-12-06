@@ -372,6 +372,7 @@ export function parseRunStageArgs(argv: string[]): {
   stageId: string;
   mode?: "run" | "resume" | "feedback_resume" | "new_session" | "timeout_resume";
   resumeAnswer?: unknown;
+  resumeAnswerFromStdin?: boolean;
   attempt?: number;
   sessionFilePath?: string;
   operatorCatalog?: OperatorCatalog;
@@ -381,6 +382,7 @@ export function parseRunStageArgs(argv: string[]): {
   let stageId: string | undefined;
   let mode: "run" | "resume" | "feedback_resume" | "new_session" | "timeout_resume" | undefined;
   let resumeAnswer: unknown;
+  let resumeAnswerFromStdin = false;
   let attempt: number | undefined;
   let sessionFilePath: string | undefined;
   let operatorCwd: string | undefined;
@@ -419,6 +421,8 @@ export function parseRunStageArgs(argv: string[]): {
       } catch {
         throw new Error("--resume-answer must be valid JSON");
       }
+    } else if (argv[i] === "--resume-answer-stdin") {
+      resumeAnswerFromStdin = true;
     } else if (argv[i] === "--attempt") {
       const raw = argv[++i];
       if (raw === undefined) {
@@ -461,6 +465,7 @@ export function parseRunStageArgs(argv: string[]): {
     stageId,
     mode,
     resumeAnswer,
+    ...(resumeAnswerFromStdin ? { resumeAnswerFromStdin } : {}),
     attempt,
     sessionFilePath,
     skipGates,
@@ -490,6 +495,13 @@ async function handleInternalRunStage(argv: string[]): Promise<number> {
     log: (msg) => cliLogger.info("proxy.dispatcher", msg),
   });
   const parsed = parseRunStageArgs(argv);
+  if (parsed.resumeAnswerFromStdin) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    parsed.resumeAnswer = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  }
   const outcome = await runStageWorker({
     runId: parsed.runId,
     stageId: parsed.stageId,
@@ -850,7 +862,12 @@ export async function main(argv: string[]): Promise<number> {
       console.error(err.message);
       return err.exitCode;
     }
-    console.error(err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      (err as { code?: unknown } | null)?.code === "host_locked" && !message.startsWith("host_locked")
+        ? `host_locked: ${message}`
+        : message,
+    );
     return 1;
   }
 }

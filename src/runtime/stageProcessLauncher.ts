@@ -277,6 +277,103 @@ export function signalProcessGroup(
   }
 }
 
+type ProcessEntry = { pid: number; ppid: number; pgid: number };
+
+function parseProcStat(raw: string): ProcessEntry[] {
+  const out: ProcessEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const close = line.lastIndexOf(")");
+    if (close < 0) continue;
+    const pid = Number.parseInt(line, 10);
+    const rest = line.slice(close + 1).trim().split(/\s+/);
+    const ppid = Number(rest[1]);
+    const pgid = Number(rest[2]);
+    if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isInteger(pgid)) {
+      out.push({ pid, ppid, pgid });
+    }
+  }
+  return out;
+}
+
+function parsePsOutput(raw: string): ProcessEntry[] {
+  const out: ProcessEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match) {
+      out.push({ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]) });
+    }
+  }
+  return out;
+}
+
+function readProcessTable(): ProcessEntry[] {
+  const options = {
+    encoding: "utf8" as const,
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 2000,
+    stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"],
+  };
+  if (process.platform === "linux") {
+    try {
+      return parseProcStat(
+        childProcess.execFileSync(
+          "sh",
+          ["-c", "for f in /proc/[0-9]*/stat; do cat \"$f\" 2>/dev/null; echo; done"],
+          options,
+        ),
+      );
+    } catch {
+      return [];
+    }
+  }
+  try {
+    return parsePsOutput(
+      childProcess.execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], options),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function snapshotDescendants(rootPid: number | undefined): Map<number, number> {
+  const found = new Map<number, number>();
+  if (rootPid === undefined || process.platform === "win32") return found;
+  const table = readProcessTable();
+  const byParent = new Map<number, ProcessEntry[]>();
+  for (const entry of table) {
+    const list = byParent.get(entry.ppid) ?? [];
+    list.push(entry);
+    byParent.set(entry.ppid, list);
+  }
+  const stack = [rootPid];
+  while (stack.length > 0 && found.size < 4096) {
+    for (const entry of byParent.get(stack.pop()!) ?? []) {
+      if (found.has(entry.pid) || entry.pid === process.pid || entry.pid === rootPid) continue;
+      found.set(entry.pid, entry.pgid);
+      stack.push(entry.pid);
+    }
+  }
+  return found;
+}
+
+export function signalDescendants(
+  tracked: ReadonlyMap<number, number>,
+  signal: NodeJS.Signals,
+): void {
+  if (process.platform === "win32" || tracked.size === 0) return;
+  const live = new Set(readProcessTable().map((entry) => entry.pid));
+  for (const [pid, pgid] of tracked) {
+    if (pid === process.pid || pid <= 1 || !live.has(pid)) continue;
+    if (pgid === pid) signalProcessGroup(pid, signal);
+    try {
+      process.kill(pid, signal);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ESRCH" && code !== "EPERM") throw error;
+    }
+  }
+}
+
 export class StageProcessLauncher {
   private readonly maxActive: number;
   private readonly env: Record<string, string | undefined>;
@@ -552,6 +649,7 @@ export class StageProcessLauncher {
       let settled = false;
       let exited = false;
       let escalateTimer: NodeJS.Timeout | undefined;
+      const tracked = snapshotDescendants(pid);
       const finish = () => {
         if (settled) return;
         settled = true;
@@ -561,13 +659,17 @@ export class StageProcessLauncher {
       child.once("exit", () => {
         exited = true;
         signalProcessGroup(pid, "SIGKILL");
+        signalDescendants(tracked, "SIGKILL");
         finish();
       });
       signalProcessGroup(pid, "SIGTERM");
+      signalDescendants(tracked, "SIGTERM");
       if (killAfterMs > 0) {
         escalateTimer = setTimeout(() => {
           if (!exited) {
+            for (const [dpid, dpgid] of snapshotDescendants(pid)) tracked.set(dpid, dpgid);
             signalProcessGroup(pid, "SIGKILL");
+            signalDescendants(tracked, "SIGKILL");
           }
         }, killAfterMs);
       }
@@ -635,7 +737,7 @@ export class StageProcessLauncher {
       mode,
     ];
     if (input.resumeAnswer !== undefined) {
-      args.push("--resume-answer", JSON.stringify(input.resumeAnswer));
+      args.push("--resume-answer-stdin");
     }
     if (input.attempt !== undefined) {
       args.push("--attempt", String(input.attempt));
@@ -717,6 +819,10 @@ export class StageProcessLauncher {
       // TypeScript entries also get the tsx loader, since that inheritance is off.
       execArgv: this.workerExecArgv,
     });
+    if (input.resumeAnswer !== undefined && child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(input.resumeAnswer));
+    }
 
     const key = activeKey(input.runId, input.stageId);
     const tracked: TrackedChild = {

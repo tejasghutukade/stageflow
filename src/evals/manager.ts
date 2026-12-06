@@ -859,6 +859,27 @@ export class EvalRunManager {
     return true;
   }
 
+  async drain(timeoutMs: number): Promise<{ forced: boolean }> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    this.calibrationCancel?.abort();
+    const live = this.live;
+    if (live !== undefined) {
+      if (!live.cancelRequested) {
+        live.cancelRequested = true;
+        live.abort.abort();
+        void this.runner.cancelAll(live.evalRunId).catch(() => undefined);
+      }
+      await Promise.race([
+        live.finished.catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())).unref()),
+      ]);
+    }
+    while (this.isBusy() && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+    return { forced: this.isBusy() };
+  }
+
   async awaitFinished(evalRunId: string, timeoutMs: number): Promise<AwaitFinishedResult> {
     const live = this.live;
     if (live !== undefined && live.evalRunId === evalRunId) {

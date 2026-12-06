@@ -4,6 +4,7 @@ import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Effect, Exit, Scope } from "effect";
 import {
   isInitializeRequest,
+  type JSONRPCMessage,
   McpServer,
 } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
@@ -159,6 +160,34 @@ export function createStageflowMcpServer(
   return server;
 }
 
+function endCancelledRequests(transport: NodeStreamableHTTPServerTransport): void {
+  const inner = transport.onmessage;
+  if (inner === undefined) return;
+  const cancelled = (requestId: string | number): JSONRPCMessage => ({
+    jsonrpc: "2.0",
+    method: "notifications/cancelled",
+    params: { requestId, reason: "client disconnected" },
+  });
+  transport.onmessage = (message, extra) => {
+    inner(message, extra);
+    if ("method" in message && message.method === "notifications/cancelled") {
+      const requestId = (message.params as { requestId?: string | number } | undefined)?.requestId;
+      if (requestId !== undefined) transport.closeSSEStream(requestId);
+      return;
+    }
+    if ("method" in message && "id" in message && message.id !== undefined) {
+      const id = message.id;
+      extra?.request?.signal.addEventListener(
+        "abort",
+        () => {
+          inner(cancelled(id), extra);
+        },
+        { once: true },
+      );
+    }
+  };
+}
+
 async function handleStatelessMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -184,6 +213,7 @@ async function handleStatelessMcpRequest(
   });
   try {
     await server.connect(transport);
+    endCancelledRequests(transport);
     await transport.handleRequest(req, res);
   } finally {
     await transport.close().catch(() => undefined);
@@ -194,6 +224,7 @@ async function handleStatelessMcpRequest(
 export type McpHttpHandler = {
   handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   close: () => Promise<void>;
+  abortWaits?: () => void;
 };
 
 /** Stateful Streamable HTTP session host (product default) or stateless escape hatch. */
@@ -204,7 +235,8 @@ export function createMcpHttpHandler(
   const stateless = options.mcpStateless === true;
   const sessions = new Map<string, SessionEntry>();
   let sessionsScope = Scope.makeUnsafe("parallel");
-  const tools = toolDepsFrom(deps);
+  const shutdown = new AbortController();
+  const tools = { ...toolDepsFrom(deps), waitSignal: shutdown.signal };
 
   function acquireSession(
     id: string,
@@ -307,6 +339,7 @@ export function createMcpHttpHandler(
 
       try {
         await server.connect(transport);
+        endCancelledRequests(transport);
         await transport.handleRequest(req, res, body);
       } finally {
         if (!sessionRegistered) {
@@ -328,7 +361,9 @@ export function createMcpHttpHandler(
       }
       await handleStateful(req, res);
     },
+    abortWaits: () => shutdown.abort(),
     close: async () => {
+      shutdown.abort();
       const closing = sessionsScope;
       sessionsScope = Scope.makeUnsafe("parallel");
       await runEffect(Scope.close(closing, Exit.void));

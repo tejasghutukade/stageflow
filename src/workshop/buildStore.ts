@@ -84,6 +84,8 @@ export function workshopBuildFilePath(
   return path.join(workshopBuildsDir(storeRoot), `${guardBuildId(buildId)}.json`);
 }
 
+export class InvalidWorkshopBuildIdError extends Error {}
+
 function guardBuildId(buildId: string): string {
   const trimmed = buildId.trim();
   if (
@@ -93,7 +95,7 @@ function guardBuildId(buildId: string): string {
     trimmed.includes("..") ||
     trimmed === "."
   ) {
-    throw new Error(`invalid workshop build id: ${buildId}`);
+    throw new InvalidWorkshopBuildIdError(`invalid workshop build id: ${buildId}`);
   }
   return trimmed;
 }

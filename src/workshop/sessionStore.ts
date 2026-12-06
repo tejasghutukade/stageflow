@@ -111,6 +111,8 @@ export function workshopSessionPiFilePath(
   return path.join(workshopSessionDir(storeRoot, sessionId), "pi-session.jsonl");
 }
 
+export class InvalidWorkshopSessionIdError extends Error {}
+
 function guardSessionId(sessionId: string): string {
   const trimmed = sessionId.trim();
   if (
@@ -120,7 +122,7 @@ function guardSessionId(sessionId: string): string {
     trimmed.includes("..") ||
     trimmed === "."
   ) {
-    throw new Error(`invalid workshop session id: ${sessionId}`);
+    throw new InvalidWorkshopSessionIdError(`invalid workshop session id: ${sessionId}`);
   }
   return trimmed;
 }

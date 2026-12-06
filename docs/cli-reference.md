@@ -105,6 +105,8 @@ Busy codes: `busy_capacity` (admission queue full — active-slot exhaustion que
 
 Cancel signals stage workers via process-group kill (SIGTERM, then SIGKILL escalation) so agent grandchildren are included. Until Slot 5 auth, destructive Host verbs rely on `isMutatingApi` loopback gating and local bind only.
 
+**Ctrl+C on `sf run`** exits `130` and leaves the run going on the Host. It does not cancel it; stop it with `sf runs cancel --run <runId> --reason <text>`. Unlike `sf run`, `sf eval run` (Ctrl+C cancels the eval run) and `sf runs wait` (Ctrl+C stops the wait only, exit `130`) handle SIGINT as documented on their own pages. `sf run --json` without `--task` or `--pipeline` prints `{ "error": "Missing --task and/or --pipeline" }` and exits `1`.
+
 Validation failure during `sf run --json` prints **validate-shaped** JSON (`ok`, `scope`, `checks`, `findings`…) with **no** `outcome` / `runId` (exit `1`). Start-run pairing warnings (for example `pipeline.model_applies`) appear as optional `findings[]` on the completion document (`file` remapped from `path`) and do not change `ok` / `outcome` / exit codes. Omitted `task.input` is `{}` against entry `io.input.schema`; mismatch is `task.invalid_shape` and fails start-run. See [CI / headless](ci.md#json-stdout).
 
 Example:

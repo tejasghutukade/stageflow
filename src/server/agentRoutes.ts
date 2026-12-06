@@ -7,6 +7,7 @@ import type { AgentHostContext } from "../agents/hostContext.js";
 import { describeToolkit } from "../toolkit/index.js";
 import { isSessionStatus, type SessionQuery } from "../agents/store.js";
 import { BodyError, readJsonBody, writeFrame } from "../agents/ndjson.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -414,7 +415,7 @@ export async function handleAgentRoutes(
     if (!match) continue;
     if (route.method !== method) continue;
     try {
-      const params = match.slice(1).map((segment) => decodeURIComponent(segment));
+      const params = match.slice(1).map((segment) => decodePathSegment(segment));
       await route.handle({ req, res, json, host, projectRoot, params, url: new URL(req.url ?? pathname, "http://agents") });
     } catch (error) {
       if (res.headersSent) {

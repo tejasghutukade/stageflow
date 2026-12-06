@@ -10,7 +10,7 @@ import {
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
-import { waitKey } from "../src/runtime/stageHitl.js";
+import { waitKey } from "../src/hitl/controller.js";
 import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { pipelinePath, catalogLocators, SAMPLE_TASK } from "./helpers/fixturePaths.js";

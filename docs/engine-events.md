@@ -64,7 +64,7 @@ Rules every implementation keeps:
 
 The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
 
-`src/engine/` imports only types from `src/runtime/` (plus the pure `joinReadiness.ts` helper; `dagTraversal.ts` is allowed too), and no `fs`, `child_process` or SQLite.
+`src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
 
 ## decide and the engine loop
 

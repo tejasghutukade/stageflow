@@ -321,6 +321,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
         clearTimeout(turnTimer);
         turnsDone = turn;
 
+        if (outcome !== "stuck" && outcome.ok) syncSpend(outcome.detail);
         if (state.cancelled) return { kind: "cancelled" };
         if (outcome === "stuck" || turnTimedOut || wallExpired) {
           const message = turnTimedOut ? `Turn ${turn} exceeded ${conversation.turnTimeoutMs} ms` : "Conversation exceeded its time limit";
@@ -330,7 +331,6 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
           return { kind: "failed", code: "EVAL_AGENT_FAILED", message: errorText(outcome.err), stopReason: "error" };
         }
         const { detail } = outcome;
-        syncSpend(detail);
         const latest = detail.turns[detail.turns.length - 1];
         if (latest?.status === "waiting") {
           return { kind: "failed", code: "EVAL_ENGINE_ERROR", message: "A turn is waiting for approval, which an eval cannot give", stopReason: "error" };

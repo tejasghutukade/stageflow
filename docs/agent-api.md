@@ -97,6 +97,8 @@ Session list query: `status` (`open`, `running`, `waiting`, `held`, `closed`; an
 
 Without streaming the call waits for the whole turn and answers `200` with the session (same shape as the session `GET`). With `"stream": true` or `Accept: application/x-ndjson` the reply is [NDJSON](#ndjson-frames). The turn is attributed to the console. If the client disconnects mid-stream, the turn is stopped.
 
+A stopped turn reports only the usage the provider sent before the stop; some providers send none, so its tokens and cost can read 0.
+
 ### Chat actions
 
 `POST /api/agents/:id/sessions/:sid/ui-events` is the only path from a rendered chat part back into the session. It uses the same control token and project as the other agent routes. The body is `{ "id", "key", "version"?, "kind", "action", "args"? }`. `id` is 1–80 characters of letters, digits, `_` and `-`. The same `id` on the same session returns the first result with `duplicate: true` and does not run again. A failed event is forgotten, so retrying it with the same `id` runs it again. The record of handled ids lives in Host memory, so a restart forgets it. `key` is `<ownerKey>/<id>`. `version`, when set, must be the current version.
@@ -132,12 +134,13 @@ Streaming responses are `application/x-ndjson`, one JSON object per line, flushe
 |-------|------|
 | `{ "type": "session", "sessionId": "…" }` | Once, when a new session was opened |
 | `{ "type": "delta", "text": "…" }` | Each piece of reply text |
+| `{ "type": "ui_preview", "phase": "skeleton" }` or `{ "type": "ui_preview", "phase": "error", "message": "…" }` | While the agent is still writing a `present_ui` card program: `skeleton` while it is incomplete, `error` with a short reason when it cannot be shown. It carries no card content; the finished card arrives in `done` |
 | `{ "type": "done", "session": { … } }` | The turn finished; `session` is the full session |
 | `{ "type": "error", "code": "agent.…", "message"?: "…" }` | The turn failed. Last frame |
 
 A stream that ends with neither `done` nor `error` was cut off (the CLI reports `agent.stream_closed`). For an agent with `guardrails.block_patterns`, deltas are held back and released after the check, so text arrives in larger pieces.
 
-**Public web chat message** (below) uses `delta`, `waiting`, `done` and `error` frames with a different `done` and `error` shape.
+**Public web chat message** (below) uses `delta`, `ui_preview`, `waiting`, `done` and `error` frames with a different `done` and `error` shape.
 
 ## Inbound webhooks
 

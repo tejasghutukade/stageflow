@@ -55,6 +55,8 @@ export type McpToolDeps = {
   issueFetch?: IssueFetch;
   /** Connect-time toolset selection and reconnect base URL for `get_started`. */
   mcpToolsetSession?: McpToolsetSession;
+  /** Aborts when the Host is shutting down; long waits end with `host_shutting_down`. */
+  waitSignal?: AbortSignal;
 };
 
 export type McpHttpDeps = McpToolDeps & {

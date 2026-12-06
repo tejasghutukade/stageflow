@@ -172,6 +172,16 @@ describe("agentCaseRunner", () => {
     expect(backend.released).toContain(result.subjectRef);
   });
 
+  it("counts the spend of a timed-out turn toward the run", async () => {
+    const backend = new FakeAgentBackend([{ text: "fine", usage }, { hang: true, usage: { inputTokens: 50, outputTokens: 10, costUsd: 0.04 } }]);
+    const { fx, host, detail } = await setup(backend);
+    const runner = createAgentCaseRunner({ host: () => host });
+    const result = await runner.runCase(planFor(fx, detail, [scriptCase(["a", "b"])], { turnTimeoutMs: 50 }), req);
+    expect(result).toMatchObject({ ok: false, code: "EVAL_AGENT_TIMEOUT" });
+    expect(runner.spend?.("er_1")).toBeCloseTo(0.05);
+    if (!result.ok) expect(result.costUsd).toBeCloseTo(0.05);
+  });
+
   it("records an empty reply with zero output tokens as EVAL_AGENT_EMPTY_REPLY", async () => {
     const backend = new FakeAgentBackend([{ text: "  ", usage: { inputTokens: 10, outputTokens: 0, costUsd: 0 } }]);
     const { fx, host, detail } = await setup(backend);

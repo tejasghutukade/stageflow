@@ -31,6 +31,7 @@ import { bindingQueryHttpStatus, type ArtifactHostServices } from "../artifacts/
 import { refreshHttpStatus } from "../artifacts/refreshPolicy.js";
 import { readArtifactSnapshots, type ArtifactRefreshDeps } from "../artifacts/refresh.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -533,8 +534,8 @@ export async function handleArtifactRoutes(
       return true;
     }
     const match = versions ?? content ?? refresh ?? query ?? data ?? approve ?? approval ?? promote ?? record;
-    const ownerKey = decodeURIComponent(match![1]!);
-    const id = decodeURIComponent(match![2]!);
+    const ownerKey = decodePathSegment(match![1]!);
+    const id = decodePathSegment(match![2]!);
     const projectRoot = url.searchParams.get("project_root") ?? undefined;
     if (approve || approval) {
       const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);

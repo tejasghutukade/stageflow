@@ -17,7 +17,7 @@ import { loadRunContext } from "./resumeReconstruct.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
-import type { StageHitlController } from "./stageHitl.js";
+import type { StageHitlController } from "../hitl/controller.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import {

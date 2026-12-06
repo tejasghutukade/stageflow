@@ -31,6 +31,7 @@ export type BackupErrorCode =
   | "backup_insufficient_disk"
   | "backup_verify_failed"
   | "backup_out_denied"
+  | "backup_not_found"
   | "backup_cross_device"
   | "backup_fingerprint_skew";
 
@@ -480,11 +481,19 @@ export async function resolveBackupDownloadPath(
   const root = backupsDir(homeDir);
   const candidate = path.resolve(root, name);
   const { classifyRealPathContainment } = await import("./workspaceLayout.js");
-  const containment = await classifyRealPathContainment(candidate, root);
+  let containment;
+  try {
+    containment = await classifyRealPathContainment(candidate, root);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new BackupError(`backup not found: ${name}`, "backup_not_found");
+    }
+    throw err;
+  }
   if (containment.status === "missing") {
     throw new BackupError(
       `backup not found: ${name}`,
-      "backup_out_denied",
+      "backup_not_found",
     );
   }
   if (containment.status === "outside") {

@@ -170,9 +170,11 @@ describe("restore", () => {
     });
     await store.close();
 
-    await stageRestoreForBoot({ archivePath: backup.path, homeDir: home });
+    const staged = await stageRestoreForBoot({ archivePath: backup.path, homeDir: home });
+    expect(existsSync(staged.stagedPath)).toBe(true);
     const applied = await applyPendingRestoreAtBoot(home);
     expect(applied.status).toBe("applied");
+    expect(existsSync(staged.stagedPath)).toBe(false);
 
     unlinkSync(restoreAppliedPath(home));
     mkdirSync(path.join(home, "restore-pending"), { recursive: true });
@@ -195,6 +197,18 @@ describe("restore", () => {
 
     const blocked = await applyPendingRestoreAtBoot(home);
     expect(blocked.status).toBe("blocked");
+  });
+
+  it("stageRestoreForBoot rejects a corrupt gzip archive with restore_invalid_archive and stages nothing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-restore-corrupt-"));
+    const home = storeRootFor(root);
+    mkdirSync(home, { recursive: true });
+    const archivePath = path.join(home, "corrupt.tar.gz");
+    writeFileSync(archivePath, "not a gzip archive");
+    await expect(stageRestoreForBoot({ archivePath, homeDir: home })).rejects.toMatchObject({
+      code: "restore_invalid_archive",
+    });
+    expect(existsSync(path.join(home, "restore-pending"))).toBe(false);
   });
 
   it("restoring a process archive leaves the operator auth file unchanged and restores settings", async () => {

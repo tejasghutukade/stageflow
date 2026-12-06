@@ -168,3 +168,72 @@ describe.skipIf(process.platform === "win32")("process-group kill", () => {
     expect(() => signalProcessGroup(pid, "SIGKILL")).not.toThrow();
   });
 });
+
+describe.skipIf(process.platform === "win32")("descendant tree kill", () => {
+  async function runTree(opts: { ignoreSigterm: boolean; killAfterMs: number }) {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "sf-pg-tree-"));
+    const pidFile = path.join(rootDir, "sleep.pid");
+    const launcher = new StageProcessLauncher({
+      cliEntry: mockWorker,
+      env: {
+        MOCK_SETSID_TREE_PID_FILE: pidFile,
+        MOCK_DELAY: "60000",
+        ...(opts.ignoreSigterm ? { MOCK_IGNORE_SIGTERM: "1" } : {}),
+      },
+    });
+    const launchPromise = launcher.launch({
+      runId: "run-tree",
+      stageId: "parent",
+      rootDir,
+    });
+    await vi.waitFor(
+      async () => {
+        expect(Number(await readFile(pidFile, "utf8"))).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+    const sleepPid = Number(await readFile(pidFile, "utf8"));
+    expect(pidAlive(sleepPid)).toBe(true);
+    await launcher.cancelRun("run-tree", opts.killAfterMs);
+    await launchPromise;
+    return sleepPid;
+  }
+
+  it("kills a sleep in its own session after a cooperative worker exits", async () => {
+    const sleepPid = await runTree({ ignoreSigterm: false, killAfterMs: 150 });
+    await vi.waitFor(() => expect(pidAlive(sleepPid)).toBe(false), {
+      timeout: 3000,
+    });
+  });
+
+  it("kills a sleep in its own session when the worker ignores SIGTERM", async () => {
+    const sleepPid = await runTree({ ignoreSigterm: true, killAfterMs: 150 });
+    await vi.waitFor(() => expect(pidAlive(sleepPid)).toBe(false), {
+      timeout: 3000,
+    });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("resume answer delivery", () => {
+  it("passes a multi-megabyte answer on stdin, not argv", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "sf-answer-stdin-"));
+    const dump = path.join(rootDir, "dump.json");
+    const launcher = new StageProcessLauncher({
+      cliEntry: mockWorker,
+      env: { MOCK_STDIN_DUMP: dump, MOCK_DELAY: "300" },
+    });
+    const answer = { promptId: "p", kind: "free_text", text: "x".repeat(5 * 1024 * 1024) };
+    const result = await launcher.launch({
+      runId: "run-answer",
+      stageId: "s",
+      rootDir,
+      resumeAnswer: answer,
+    });
+    expect(result.type).toBe("succeeded");
+    const dumped = JSON.parse(await readFile(dump, "utf8"));
+    expect(dumped.stdinBytes).toBe(JSON.stringify(answer).length);
+    expect(dumped.argv).toContain("--resume-answer-stdin");
+    expect(dumped.argv).not.toContain("--resume-answer");
+    expect(dumped.argv.join(" ").length).toBeLessThan(2000);
+  });
+});

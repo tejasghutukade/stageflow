@@ -467,7 +467,7 @@ To reach the console through a reverse proxy, the proxy must pass the `Host` hea
 
 ### One container per data volume {#one-container-per-data-volume}
 
-Run one Stageflow container on a data volume. The Host takes `host.lock` in `$STAGEFLOW_HOME` and refuses a second process on that directory ([Data directory](data-directory.md)). A platform that starts a second replica on the same volume is refused. Give each Host its own volume.
+Run one Stageflow container on a data volume. The Host takes `host.lock` in `$STAGEFLOW_HOME` and refuses a second process on that directory ([Data directory](data-directory.md)). A platform that starts a second replica on the same volume is refused, even when the replicas cannot reach each other: the lock holds a heartbeat that the running Host rewrites every 2 seconds, and a second container refuses to start when it sees that heartbeat advance. After `docker kill` or a crash, the next start waits at most about 6 seconds (3 missed heartbeats) before it takes over the stale lock, so a restart or recreate is ready within roughly that time. A Host whose event loop is blocked for more than 6 seconds can look dead to another container. Give each Host its own volume.
 
 ### Publishing customer chat {#publishing-customer-chat}
 

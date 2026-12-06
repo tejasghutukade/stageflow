@@ -183,6 +183,36 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     expect(task.state).toBe("completed");
   });
 
+  it("finalizes a cancelled run as the canceled task state", async () => {
+    const { invocations, manager } = await setup(gatedConfig, supplierAgent());
+    let task = await invocations.send(
+      caller,
+      runStage({ stage: clarifyStage, task: { id: "t-cancel", goal: "assess", input: { supplier: "Northstar" } } }, "m-cancel"),
+    );
+    task = await pollTask(invocations, task, "input-required");
+    expect(task.state).toBe("input-required");
+    const cancelled = await manager.cancelRun(task.runId!, "operator stopped it");
+    expect(cancelled.ok).toBe(true);
+    task = await pollTask(invocations, task, "canceled");
+    expect(task.state).toBe("canceled");
+    expect(task.questions).toBeUndefined();
+    const again = await invocations.get(caller, task.id);
+    expect(again.state).toBe("canceled");
+  });
+
+  it("a blocking run_stage stops waiting once the Host aborts waits", async () => {
+    const { invocations } = await setup(supplierConfig, supplierAgent());
+    invocations.abortWaits();
+    const task = await invocations.send(
+      caller,
+      runStage(
+        { stage: finalReportStage, task: { id: "t-abort", goal: "assess", input: { supplier: "Northstar" } }, blocking: true, timeout_ms: 60_000 },
+        "m-abort",
+      ),
+    );
+    expect(["submitted", "working"]).toContain(task.state);
+  });
+
   it("chains a second standalone call off the first's envelope via envelope_ref (ADR-0002), using the run id run_stage exposes", async () => {
     const { invocations } = await setup(gatedConfig, supplierAgent());
     const first = await invocations.send(

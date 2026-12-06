@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { access, realpath } from "node:fs/promises";
 import path from "node:path";
 import { resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
 import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativePath.js";
@@ -51,6 +51,28 @@ export async function resolveReadRoot(deps: McpToolDeps, projectRoot: string | u
   if (workspace !== undefined && workspace.available !== false) return workspace.path;
   const resolved = path.resolve(deps.projectRoot ?? deps.cwd);
   return realpath(resolved).catch(() => resolved);
+}
+
+/**
+ * With no project_root, a tool that names catalog files prefers the Host workspace when every named file is
+ * there, and otherwise keeps the earlier default (the sole registered project). Undefined means keep that default.
+ */
+export async function workspaceWireRootDefault(
+  deps: McpToolDeps,
+  projectRoot: string | undefined,
+  relativePaths: ReadonlyArray<string | undefined>,
+): Promise<string | undefined> {
+  if (projectRoot !== undefined) return projectRoot;
+  const named = relativePaths.filter((p): p is string => typeof p === "string" && p.trim() !== "" && !path.isAbsolute(p));
+  if (named.length === 0) return undefined;
+  const roots = await resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd });
+  const workspace = findCatalogRoot(roots, "workspace");
+  if (workspace === undefined || workspace.available === false) return undefined;
+  for (const rel of named) {
+    const present = await access(path.resolve(workspace.path, rel.trim())).then(() => true, () => false);
+    if (!present) return undefined;
+  }
+  return workspace.project_root;
 }
 
 export function projectFields(target: WriteTarget): { project_root: string; project_path: string } {

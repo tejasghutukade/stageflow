@@ -52,6 +52,42 @@ function fakeOpen(script: (emit: (event: unknown) => void, input: OpenSessionInp
 const assistantEnd = { type: "message_end", message: { role: "assistant", model: "m", content: [{ type: "text", text: "hi" }], usage: { input: 7, output: 3, cost: { total: 0.002 } } } };
 
 describe("Pi agent runtime", () => {
+  it("keeps the usage of a stopped turn from the in-flight message", async () => {
+    const controller = new AbortController();
+    const fake = fakeOpen(async (emit) => {
+      emit({ type: "message_start", message: { role: "assistant" } });
+      emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "partial", partial: { usage: { input: 40, output: 9, cost: { total: 0.003 } } } } });
+      controller.abort();
+      emit({ type: "message_end", message: { role: "assistant", model: "m", content: [{ type: "text", text: "partial" }], usage: { input: 0, output: 0, cost: { total: 0 } } } });
+    });
+    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const result = await runtime.complete({ sessionId: "stopped", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "go" }],
+      signal: controller.signal, onDelta: () => undefined, hooks: hooks() });
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 9, costUsd: 0.003 });
+    await runtime.release!("stopped");
+  });
+
+  it("falls back to session stats for a stopped turn with no message usage", async () => {
+    const controller = new AbortController();
+    let stats = { tokens: { input: 100, output: 10 }, cost: 0.01 };
+    const fake = fakeOpen(async () => {
+      stats = { tokens: { input: 160, output: 25 }, cost: 0.016 };
+      controller.abort();
+    });
+    const open = async (input: OpenSessionInput) => {
+      const opened = (await fake.open(input)) as { session: Record<string, unknown> };
+      opened.session.getSessionStats = () => stats;
+      return opened as never;
+    };
+    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open });
+    const result = await runtime.complete({ sessionId: "stopped2", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "go" }],
+      signal: controller.signal, onDelta: () => undefined, hooks: hooks() });
+    expect(result.usage?.inputTokens).toBe(60);
+    expect(result.usage?.outputTokens).toBe(15);
+    expect(result.usage?.costUsd).toBeCloseTo(0.006);
+    await runtime.release!("stopped2");
+  });
+
   it("strips ambient capabilities and gates consumer tools by their trusted grant ids", async () => {
     const gate = vi.fn(async () => ({ allow: false as const, reason: "identity.not_available" }));
     let decision: unknown;

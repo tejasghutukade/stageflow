@@ -14,6 +14,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { mapProviderAuthError } from "../agent/providerInspect.js";
 import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 function providerCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -72,7 +73,7 @@ export async function handleProviderRoutes(
 
   const providerAuthMatch = pathname.match(/^\/api\/providers\/([^/]+)\/auth$/);
   if (method === "GET" && providerAuthMatch) {
-    const providerId = decodeURIComponent(providerAuthMatch[1] ?? "");
+    const providerId = decodePathSegment(providerAuthMatch[1] ?? "");
     try {
       json(res, 200, {
         provider: await providerCall(() => getAuthStatus(cwd, providerId, authCtx)),
@@ -88,7 +89,7 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/login$/,
   );
   if (method === "POST" && providerLoginMatch) {
-    const providerId = decodeURIComponent(providerLoginMatch[1] ?? "");
+    const providerId = decodePathSegment(providerLoginMatch[1] ?? "");
     let body: unknown;
     try {
       body = await readJsonBody(req);
@@ -141,8 +142,8 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/login\/([^/]+)(?:\/(answer|cancel))?$/,
   );
   if (providerLoginSessionMatch) {
-    const providerId = decodeURIComponent(providerLoginSessionMatch[1] ?? "");
-    const sessionId = decodeURIComponent(providerLoginSessionMatch[2] ?? "");
+    const providerId = decodePathSegment(providerLoginSessionMatch[1] ?? "");
+    const sessionId = decodePathSegment(providerLoginSessionMatch[2] ?? "");
     const action = providerLoginSessionMatch[3];
 
     if (method === "GET" && action === undefined) {
@@ -214,7 +215,7 @@ export async function handleProviderRoutes(
     /^\/api\/providers\/([^/]+)\/logout$/,
   );
   if (method === "POST" && providerLogoutMatch) {
-    const providerId = decodeURIComponent(providerLogoutMatch[1] ?? "");
+    const providerId = decodePathSegment(providerLogoutMatch[1] ?? "");
     try {
       await readJsonBody(req);
     } catch {

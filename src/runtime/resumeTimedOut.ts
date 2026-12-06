@@ -20,13 +20,13 @@ import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { acquireStageProfile } from "../browser/stageProfileLock.js";
 import { teardownRunBrowsers, teardownStageBrowser } from "../browser/browserTeardown.js";
-import { WAIT_WITHOUT_WORKER_DISPATCH } from "./answerResume.js";
+import { WAIT_WITHOUT_WORKER_DISPATCH } from "../hitl/waitSupport.js";
 import { resumeRun, writeTerminalRunStatus } from "./pipelineScheduler.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
-import { StageHitlController } from "./stageHitl.js";
+import { StageHitlController } from "../hitl/controller.js";
 import { isRunStageWaiting, runStage } from "./stageRunner.js";
 import { attemptContext } from "./stageAttemptContext.js";
 import {

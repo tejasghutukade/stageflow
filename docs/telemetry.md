@@ -129,7 +129,7 @@ Stageflow reads `DO_NOT_TRACK`, `STAGEFLOW_TELEMETRY`, and `CI` **as you set the
 | `CI=true` | Locked off unless `STAGEFLOW_TELEMETRY=1` |
 | `STAGEFLOW_TELEMETRY=1` or `true` | Forced on (for headless Docker or CI where you want it on without the console) |
 
-While locked or forced on, the console, the API and the CLI cannot change the setting. Settings shows that the setting is locked and whether an environment variable or CI caused it; `sf telemetry status` names the exact variable.
+While locked or forced on, the console, the API and the CLI cannot change the setting: `PUT /api/telemetry` answers `409 TELEMETRY_LOCKED`. While locked, `POST /api/telemetry/reset-id` answers the same. `sf telemetry` reads the environment of the shell it runs in, so a Host started with a different environment can report a different state. Settings shows that the setting is locked and whether an environment variable or CI caused it; `sf telemetry status` names the exact variable.
 
 See [Environment variables — Product telemetry](environment-variables.md#product-telemetry) for `STAGEFLOW_TELEMETRY`, `STAGEFLOW_TELEMETRY_ENDPOINT`, and `STAGEFLOW_TELEMETRY_KEY`.
 

@@ -20,7 +20,7 @@ import {
   resolveEffectiveGitIdentity,
 } from "./stageRoots.js";
 import type { StageEnvelope } from "../types/envelope.js";
-import type { StageHitlController } from "./stageHitl.js";
+import type { StageHitlController } from "../hitl/controller.js";
 import type { InlinePipelineDefinition, LoadedPipeline } from "../types/pipeline.js";
 import type { TaskFile } from "../types/task.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../runstore/pipelineDagSnapshot.js";

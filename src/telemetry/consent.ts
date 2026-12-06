@@ -249,6 +249,9 @@ export function createTelemetryConsent(options: {
       if (policy.locked !== null) {
         throw new TelemetryConsentError("TELEMETRY_LOCKED", "Telemetry consent is locked");
       }
+      if (policy.forceEnabled) {
+        throw new TelemetryConsentError("TELEMETRY_LOCKED", "Telemetry is forced on by STAGEFLOW_TELEMETRY=1");
+      }
       const current = readRecord();
       const next: StoredConsent = {
         enabled,
@@ -260,6 +263,9 @@ export function createTelemetryConsent(options: {
       return toState(next);
     },
     resetInstallId() {
+      if (policy.locked !== null) {
+        throw new TelemetryConsentError("TELEMETRY_LOCKED", "Telemetry consent is locked");
+      }
       const current = readRecord();
       const next: StoredConsent = { ...current, installId: randomUUID() };
       writeRecord(next);

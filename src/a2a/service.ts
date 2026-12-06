@@ -68,6 +68,8 @@ export type PublicTask = {
 export type ArtifactRead = { bytes: Buffer; name: string; mediaType?: string };
 
 export class A2aInvocations {
+  private readonly shutdown = new AbortController();
+
   constructor(
     private registry: PublicationRegistry,
     private readonly manager: RunManager,
@@ -79,7 +81,12 @@ export class A2aInvocations {
   ) {}
 
   close(): void {
+    this.shutdown.abort();
     this.store.close();
+  }
+
+  abortWaits(): void {
+    this.shutdown.abort();
   }
 
   setRegistry(registry: PublicationRegistry): void {
@@ -428,7 +435,7 @@ export class A2aInvocations {
     this.store.recordMessage({ callerId: caller.id, messageId: cmd.messageId, taskId, operation: "run_stage", requestHash: hash, outcome: { ok: true } });
 
     if (cmd.blocking) {
-      await waitRun({ store: this.runStore, runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any" }).catch(() => undefined);
+      await waitRun({ store: this.runStore, runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any", signal: this.shutdown.signal }).catch(() => undefined);
     }
     return this.projectTask(caller, taskId);
   }
@@ -491,13 +498,17 @@ export class A2aInvocations {
   }
 
   private async maybeFinalize(row: A2aTaskRow): Promise<A2aTaskRow> {
-    if (row.state === "completed" || row.state === "failed") return row;
+    if (row.state === "completed" || row.state === "failed" || row.state === "canceled") return row;
     if (!row.run_id) return row;
     let detail;
     try {
       detail = await this.runStore.readRun(row.run_id);
     } catch {
       return row;
+    }
+    if (detail.status === "cancelled") {
+      await this.store.freezeCanceled(row.task_id);
+      return this.store.getTask(row.task_id)!;
     }
     if (detail.status !== "succeeded" && detail.status !== "failed") return row;
     if (row.kind === "standalone") {
@@ -591,6 +602,9 @@ export class A2aInvocations {
     let row = this.requireOwnedTask(caller, taskId);
     row = await this.maybeFinalize(row);
     const runIdExtra = row.kind === "standalone" && row.run_id ? { runId: row.run_id } : {};
+    if (row.state === "canceled") {
+      return this.buildTask(row, runIdExtra);
+    }
     if (row.state === "completed" || row.state === "failed") {
       const resultData = row.result_json
         ? (JSON.parse(row.result_json) as { summary: string; payload?: Record<string, unknown> })

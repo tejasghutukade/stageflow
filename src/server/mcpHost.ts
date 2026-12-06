@@ -162,13 +162,10 @@ async function launchMcpServer(
   boot.setEvalCallbackBase?.(envelope.url);
   shutdown = installShutdownController({
     server: envelope.server,
-    host: makeDrainableHostFromOptional(envelope.manager, envelope.store, boot.runtime),
+    host: makeDrainableHostFromOptional(envelope.manager, envelope.store, boot.runtime, envelope.shutdownHooks),
+    beforeStoreClose: () => shutdownHostTelemetry(boot.telemetry),
     afterStageDrain: async () => {
-      try {
-        await shutdownHostTelemetry(boot.telemetry);
-      } finally {
-        await boot.runtime?.dispose();
-      }
+      await boot.runtime?.dispose();
     },
   });
   bindUpdateHandoff({

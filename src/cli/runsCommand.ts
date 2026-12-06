@@ -552,7 +552,13 @@ export async function runRunsCommand(
         return 0;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        out.error(message);
+        if (parsed.json) {
+          const payload: Record<string, unknown> = { error: message };
+          if (/not found/i.test(message)) payload.status = 404;
+          printJson(out, payload);
+        } else {
+          out.error(message);
+        }
         return 1;
       }
     }

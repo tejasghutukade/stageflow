@@ -36,7 +36,11 @@ import {
   createDefaultHitlQaHooks,
   recordWaitEnter,
   type StageHitlController,
-} from "./stageHitl.js";
+} from "../hitl/controller.js";
+import {
+  NO_HITL_CONTROLLER_REASON,
+  SKIP_GATES_WAIT_REASON,
+} from "../hitl/waitSupport.js";
 import {
   openStageAttempt,
   type OperatorCatalog,
@@ -276,7 +280,7 @@ export async function runStageYieldLoop(options: {
       if (skipGates) {
         return {
           ok: false,
-          reason: "skip-gates: stage requested wait",
+          reason: SKIP_GATES_WAIT_REASON,
         };
       }
       if (workerMode) {
@@ -299,7 +303,7 @@ export async function runStageYieldLoop(options: {
       if (!hitl) {
         return {
           ok: false,
-          reason: "stage requested wait but no HITL controller is configured",
+          reason: NO_HITL_CONTROLLER_REASON,
         };
       }
       await hitl.enterWait(runId, stageId, handle, request, attemptCtx);
@@ -567,8 +571,8 @@ export async function runStage(
       return { ok: false, reason };
     }
     outcome = outcome.ok
-      ? { ok: false, reason }
-      : { ok: false, reason: `${outcome.reason}; ${reason}` };
+      ? { ok: false, reason, ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}) }
+      : { ...outcome, reason: `${outcome.reason}; ${reason}` };
   }
 
   if (isRunStageWaiting(outcome)) {
@@ -586,6 +590,7 @@ export async function runStage(
         result = {
           ok: false,
           reason: `Completion verification errored: ${error instanceof Error ? error.message : String(error)}`,
+          ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}),
         };
       }
     }

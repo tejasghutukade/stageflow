@@ -18,7 +18,7 @@ import {
   buildPipelineDagSnapshotFromLoaded,
 } from "../src/runstore/pipelineDagSnapshot.js";
 import { reconstructAndContinue } from "../src/runtime/resumeReconstruct.js";
-import { StageHitlController } from "../src/runtime/stageHitl.js";
+import { StageHitlController } from "../src/hitl/controller.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { runStage } from "../src/runtime/stageRunner.js";
 import { exitForOutcome, runStageWorker } from "../src/runtime/stageWorker.js";

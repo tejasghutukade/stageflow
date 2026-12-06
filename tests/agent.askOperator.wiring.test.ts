@@ -17,7 +17,7 @@ import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import {
   t2AssertAnswerMatchesPrompt,
   tryParsePendingPrompt,
-} from "../src/runtime/stageHitl.js";
+} from "../src/hitl/controller.js";
 import {
   createAskOperatorTool,
   type AskOperatorPrompt,

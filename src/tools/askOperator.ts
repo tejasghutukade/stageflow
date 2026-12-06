@@ -22,6 +22,10 @@ export class AskOperatorError extends Error {
   }
 }
 
+export const MAX_ASK_OPERATOR_ANSWER_BYTES = 64 * 1024;
+
+export const ASK_OPERATOR_ANSWER_TOO_LARGE = "ANSWER_TOO_LARGE";
+
 export const ASK_OPERATOR_KINDS = [
   "free_text",
   "confirm",
@@ -481,6 +485,17 @@ function parseFreeTextOrConfirmPayload(
 export function parseAskOperatorAnswer(value: unknown): AskOperatorAnswer {
   if (!isRecord(value)) {
     throw new AskOperatorError("ask_operator answer must be an object");
+  }
+  let size: number;
+  try {
+    size = Buffer.byteLength(JSON.stringify(value), "utf8");
+  } catch {
+    throw new AskOperatorError("ask_operator answer must be JSON-serializable");
+  }
+  if (size > MAX_ASK_OPERATOR_ANSWER_BYTES) {
+    throw new AskOperatorError(
+      `${ASK_OPERATOR_ANSWER_TOO_LARGE}: answer is ${size} bytes; the limit is ${MAX_ASK_OPERATOR_ANSWER_BYTES} bytes`,
+    );
   }
 
   const promptId = requireNonEmptyString(value.promptId, "promptId");

@@ -5,6 +5,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { FUNCTION_INVOCATION_LIST_DEFAULT, FUNCTION_INVOCATION_LIST_MAX } from "../functions/history.js";
 import type { FunctionInvoker, FunctionTestInput, FunctionTestMocks } from "../functions/invoke.js";
 import { FunctionError, isFunctionError, type FunctionService } from "../functions/service.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -196,7 +197,7 @@ export async function handleFunctionRoutes(
     const match = route.pattern.exec(pathname);
     if (!match || route.method !== method) continue;
     try {
-      const params = match.slice(1).map((segment) => decodeURIComponent(segment));
+      const params = match.slice(1).map((segment) => decodePathSegment(segment));
       await route.handle({ req, res, json, service, projectRoot, params, invoker });
     } catch (error) {
       if (res.headersSent) {

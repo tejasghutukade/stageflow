@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { A2aManagementError, type A2aManagement } from "../a2a/management.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -60,7 +61,7 @@ export async function handleA2aRoutes(
   if (!known.has(pathname) && !caller && !publication) return false;
 
   try {
-    const id = decodeURIComponent((caller ?? publication)?.[1] ?? "");
+    const id = decodePathSegment((caller ?? publication)?.[1] ?? "");
     if (pathname === "/api/a2a/enable" && method === "POST") {
       const publicUrl = field(await readBody(req), "public_url");
       if (publicUrl !== undefined && typeof publicUrl !== "string") throw new A2aManagementError("a2a_invalid_request", "public_url must be a string", 400);

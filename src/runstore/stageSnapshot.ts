@@ -57,7 +57,8 @@ export async function buildStageSnapshotFromStore(
     latest?.attempt ?? 1,
   );
   const last_at = events.length > 0 ? events[events.length - 1]?.at : undefined;
-  const pending = derivePendingPrompt(events);
+  const closed = status === "failed" || status === "succeeded" || status === "skipped";
+  const pending = closed ? null : derivePendingPrompt(events);
   return {
     stage_id: stageId,
     status,

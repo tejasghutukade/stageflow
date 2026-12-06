@@ -7,8 +7,14 @@ import { codeOrInternal } from "../errors/codes.js";
 export function mapRetryStageFailure(
   result: Extract<RetryStageResult, { ok: false }>,
 ): { error: string; code: string } & Record<string, unknown> {
-  const { ok: _ok, status: _status, reason, code, ...rest } = result;
-  return { error: reason, code: codeOrInternal(code), ...rest };
+  const { ok: _ok, status, reason, code, ...rest } = result;
+  const fallback =
+    status === 404
+      ? reason.startsWith("Stage not found") ? "stage_not_found" : reason.startsWith("Run not found") ? "run_not_found" : "not_found"
+      : status === 409
+        ? "conflict"
+        : undefined;
+  return { error: reason, code: codeOrInternal(code ?? fallback), ...rest };
 }
 
 export function mapStartFailure(

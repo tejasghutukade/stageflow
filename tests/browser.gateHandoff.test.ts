@@ -8,7 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { humanLoginPromptBlock } from "../src/browser/humanLogin.js";
-import { tryParsePendingPrompt } from "../src/runtime/stageHitl.js";
+import { tryParsePendingPrompt } from "../src/hitl/controller.js";
 
 const desktop = {
   runId: "r1",

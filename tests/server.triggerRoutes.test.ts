@@ -642,6 +642,33 @@ describe("trigger HTTP routes", () => {
         expect(catalogRun.task_id).toBe("my-task");
         expect((await store.listRuns()).length).toBe(catalogRunsBefore + 1);
 
+        const keyedBody = JSON.stringify({ action: "opened", number: 8 });
+        const keyedRuns = (await store.listRuns()).length;
+        const deliver = (key: string) =>
+          fetch(`${service.baseUrl}/api/triggers/webhook-catalog/webhook`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-signature": sign(secret, keyedBody),
+              "Idempotency-Key": key,
+            },
+            body: keyedBody,
+          });
+        const first = await deliver("delivery-1");
+        expect(first.status).toBe(201);
+        const firstBody = (await first.json()) as { fired: boolean; runId: string; duplicate?: boolean };
+        expect(firstBody.duplicate).toBeUndefined();
+        const replay = await deliver("delivery-1");
+        expect(replay.status).toBe(201);
+        const replayBody = (await replay.json()) as { fired: boolean; runId: string; duplicate?: boolean };
+        expect(replayBody).toMatchObject({ fired: true, runId: firstBody.runId, duplicate: true });
+        expect((await store.listRuns()).length).toBe(keyedRuns + 1);
+        const other = await deliver("delivery-2");
+        const otherBody = (await other.json()) as { runId: string };
+        expect(otherBody.runId).not.toBe(firstBody.runId);
+        expect((await store.listRuns()).length).toBe(keyedRuns + 2);
+        expect((await deliver("x".repeat(256))).status).toBe(400);
+
         // Wrong signature -> 401, no run created.
         const wrongSigRunsBefore = (await store.listRuns()).length;
         const wrongSigRes = await fetch(

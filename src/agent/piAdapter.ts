@@ -64,20 +64,15 @@ import { callStageMcpTool, listStageMcpTools } from "../runtime/stageMcpWorker.j
 import { StageMcpError } from "../config/resolveStageMcpServers.js";
 import {
   attachIsolatedMcp,
-  STAGEFLOW_PI_MCP_EXTENSION_NAME,
   UNREQUESTED_MCP_ADAPTER_TOOLS,
 } from "./piIsolatedMcp.js";
-import { warmIsolatedMcpMetadata } from "./piIsolatedMcpProbe.js";
 import {
   createToolOutputBudgetExtension,
   STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
 } from "./toolOutputBudgetExtension.js";
 import { TOOL_OUTPUT_ARTIFACT_DIR } from "./toolOutputSpill.js";
 import { readCheckoutAgentsContext } from "./checkoutContext.js";
-import {
-  createPiAgentSession,
-  createSealedResourceLoader,
-} from "./piSessionFactory.js";
+import { createPiAgentSession } from "./piSessionFactory.js";
 import { isAdvancingEnvelope } from "../envelope/check.js";
 import { formatFeedbackLoopContext } from "../prompt/feedbackLoopContext.js";
 import { formatPriorEnvelope } from "../prompt/priorEnvelope.js";
@@ -166,8 +161,13 @@ import {
 } from "../runstore/workspaceLayout.js";
 
 export { STAGEFLOW_PATH_DENIED };
-import { createPiSettingsManager } from "./piSettings.js";
-import { createSessionContextWiring } from "../compaction/sessionWiring.js";
+import {
+  assemblePiSessionLoader,
+  createPiSessionContext,
+  mcpExtensionTools,
+  mcpToolMetadataMissing,
+  prepareProviderForSession,
+} from "./piSessionAssembly.js";
 import { ASK_OPERATOR_TOOL_NAME, PUBLISH_ARTIFACT_TOOL_NAME } from "../tools/stageToolNames.js";
 import { bindableFunctionsFromAttachments } from "../artifacts/bindable.js";
 import { createPublishArtifactTool } from "../tools/publishArtifact.js";
@@ -924,17 +924,7 @@ export function composeFeedbackResumePrompt(input: StageRunInput): string {
   ].join("\n\n");
 }
 
-function mcpExtensionTools(loader: DefaultResourceLoader): string[] {
-  const inlinePath = `<inline:${STAGEFLOW_PI_MCP_EXTENSION_NAME}>`;
-  return loader
-    .getExtensions()
-    .extensions.filter((ext) => ext.path === inlinePath)
-    .flatMap((ext) => [...ext.tools.keys()]);
-}
-
-export function mcpToolMetadataMissing(loader: DefaultResourceLoader): boolean {
-  return mcpExtensionTools(loader).includes("mcp");
-}
+export { mcpToolMetadataMissing };
 
 export function collectMcpExtensionToolNames(
   loader: DefaultResourceLoader,
@@ -1413,16 +1403,12 @@ async function prepareStageSessionWiring(
     input.stage.browser !== undefined ? input.browserSkillFilePath : undefined,
   ].filter((p, i, all): p is string => p !== undefined && all.indexOf(p) === i);
 
-  const additionalExtensionPaths: string[] = [];
-  let restoreProvider: (() => void) | undefined;
-  if (provider) {
-    const prepared = provider.prepare(input.stage.model);
-    if (prepared.error) {
-      return { ok: false, reason: prepared.error };
-    }
-    additionalExtensionPaths.push(...prepared.extensionPaths);
-    restoreProvider = prepared.restore;
+  const preparedProvider = prepareProviderForSession(provider, input.stage.model);
+  if (!preparedProvider.ok) {
+    return { ok: false, reason: preparedProvider.error };
   }
+  const additionalExtensionPaths = preparedProvider.extensionPaths;
+  const restoreProvider = preparedProvider.restore;
 
   let attached: Awaited<ReturnType<typeof attachIsolatedMcp>> | undefined;
   try {
@@ -1432,7 +1418,6 @@ async function prepareStageSessionWiring(
       ...(roots.authPath ? { binding: { authPath: roots.authPath } } : {}),
     });
     if (modelRuntime === undefined) return { ok: false, reason: "Model access is unavailable." };
-    const settingsManager = createPiSettingsManager();
     const hostLogin = readFrozenHostLoginServers(
       hostLoginAttemptKey({
         runId: input.runId,
@@ -1451,11 +1436,12 @@ async function prepareStageSessionWiring(
       restoreProvider?.();
       return { ok: false, reason };
     };
-    const contextWiring = createSessionContextWiring({
+    const sessionContext = createPiSessionContext({
       workingState: true,
       independence: stageIndependencePolicy(input.stage.independence).level,
     });
-    const extensionFactories: InlineExtension[] = [
+    const { settingsManager, contextWiring } = sessionContext;
+    const leadingExtensions: InlineExtension[] = [
       {
         name: STAGEFLOW_PATH_DENY_EXTENSION_NAME,
         factory: createDurableRootPathDenyExtension({
@@ -1493,14 +1479,12 @@ async function prepareStageSessionWiring(
           ]),
         }),
       },
-      ...contextWiring.extensions,
-      ...(attached.extensionFactories ?? []),
     ];
     const checkoutContext = await readCheckoutAgentsContext(input);
-    const loader = createSealedResourceLoader({
+    const assembled = await assemblePiSessionLoader({
       cwd: roots.cwd,
       agentDir: roots.agentDir,
-      settingsManager,
+      context: sessionContext,
       systemPrompt: composeStagePiSystemPrompt(
         input,
         emitDef.name,
@@ -1508,41 +1492,30 @@ async function prepareStageSessionWiring(
         artifactDef.name,
         checkoutContext,
       ),
+      systemPromptIncludesGuidance: true,
+      leadingExtensions,
+      attached,
       additionalExtensionPaths,
-      ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
-      extensionFactories,
-      ...(attached.eventBus !== undefined ? { eventBus: attached.eventBus } : {}),
+      additionalSkillPaths,
+      ...(attached.extensionFactories !== undefined && mcpSnapshot !== undefined
+        ? { warmMcp: { servers: mcpSnapshot, cwd: roots.cwd } }
+        : {}),
     });
-    await loader.reload();
-    if (
-      attached.extensionFactories !== undefined &&
-      mcpSnapshot !== undefined &&
-      mcpToolMetadataMissing(loader)
-    ) {
-      // A cold adapter metadata cache registers only the `mcp` gateway at load,
-      // and the session allowlist is fixed at load. Warm the cache, then reload
-      // so the declared servers' direct tools exist when the allowlist is built.
-      try {
-        await warmIsolatedMcpMetadata(mcpSnapshot, { cwd: roots.cwd });
-      } catch (err) {
-        return failAfterAttach(err instanceof Error ? err.message : String(err));
-      }
-      await loader.reload();
-      if (mcpToolMetadataMissing(loader)) {
+    if (!assembled.ok) {
+      const failure = assembled.failure;
+      if (failure.kind === "mcp_warm_failed") {
         return failAfterAttach(
-          `MCP tool metadata unavailable for: ${Object.keys(mcpSnapshot).join(", ")}`,
+          failure.error instanceof Error ? failure.error.message : String(failure.error),
         );
       }
+      if (failure.kind === "mcp_metadata_missing") {
+        return failAfterAttach(
+          `MCP tool metadata unavailable for: ${Object.keys(mcpSnapshot ?? {}).join(", ")}`,
+        );
+      }
+      return failAfterAttach(`Failed to load Pi extension(s): ${failure.detail}`);
     }
-
-    const extensionErrors = loader.getExtensions().errors;
-    if (extensionErrors.length > 0) {
-      return failAfterAttach(
-        `Failed to load Pi extension(s): ${extensionErrors
-          .map((e) => `${e.path}: ${e.error}`)
-          .join("; ")}`,
-      );
-    }
+    const loader = assembled.loader;
 
     const skillDiagnostics = loader
       .getSkills()

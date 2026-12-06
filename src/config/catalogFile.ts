@@ -6,21 +6,22 @@ import {
   isInsideProjectRoot,
   resolveCatalogRelativePath,
   type ResolveCatalogRelativePathInput,
-} from "../config/catalogRelativePath.js";
-import { loadFailure, type LoadOutcome } from "../config/loadOutcome.js";
-import { contentHash, writeFileAtomic } from "../config/atomicWrite.js";
-import { renderCatalogYaml } from "../config/preserveCatalogYaml.js";
-import { loadPipelineOutcome } from "../config/loadPipeline.js";
-import { loadStageOutcome } from "../config/loadStage.js";
-import { loadStageflowManifestOutcome } from "../config/loadStageflowManifest.js";
-import { loadTaskOutcome } from "../config/loadTask.js";
-import { loadTriggerOutcome } from "../config/loadTrigger.js";
-import { isFunctionDefinitionFile } from "../config/loadFunction.js";
-import { STAGE_FILENAME_SUFFIXES } from "../config/stageFilenameStem.js";
+} from "./catalogRelativePath.js";
+import { loadFailure, type LoadOutcome } from "./loadOutcome.js";
+import { contentHash, writeFileAtomic } from "./atomicWrite.js";
+import { renderCatalogYaml } from "./preserveCatalogYaml.js";
+import { loadPipelineOutcome } from "./loadPipeline.js";
+import { loadStageOutcome } from "./loadStage.js";
+import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
+import { scanCatalogPaths } from "./scanCatalogPaths.js";
+import { loadTaskOutcome } from "./loadTask.js";
+import { loadTriggerOutcome } from "./loadTrigger.js";
+import { isFunctionDefinitionFile } from "./loadFunction.js";
+import { STAGE_FILENAME_SUFFIXES } from "./stageFilenameStem.js";
 import {
   findingsFromLoadIssues,
   type ValidationFinding,
-} from "../config/validateCatalog.js";
+} from "./validateCatalog.js";
 
 export const CATALOG_FILE_MAX_BYTES = 512 * 1024;
 
@@ -34,7 +35,6 @@ export type ReadCatalogFileResult =
   | { ok: true; path: string; content: string }
   | {
       ok: false;
-      status: 400 | 404 | 413;
       error: string;
       code: CatalogFileReadErrorCode;
     };
@@ -56,10 +56,9 @@ export type WriteCatalogFileErrorCode =
   | "FILE_CHANGED";
 
 export type WriteCatalogFileResult =
-  | { ok: true; path: string; content: string; hash: string }
+  | { ok: true; path: string; content: string; hash: string; warnings?: ValidationFinding[] }
   | {
       ok: false;
-      status: 400 | 404 | 409 | 413;
       error: string;
       code: WriteCatalogFileErrorCode;
       findings?: ValidationFinding[];
@@ -70,13 +69,12 @@ function isCatalogYamlExtension(inputPath: string): boolean {
   return ext === ".yaml" || ext === ".yml";
 }
 
-export async function readCatalogFileForHttp(
+export async function readCatalogFile(
   input: ResolveCatalogRelativePathInput,
 ): Promise<ReadCatalogFileResult> {
   if (!isCatalogYamlExtension(input.inputPath)) {
     return {
       ok: false,
-      status: 400,
       error: "Only .yaml and .yml catalog files can be read",
       code: "unsupported_file_type",
     };
@@ -90,7 +88,6 @@ export async function readCatalogFileForHttp(
       if (err.code === "path_outside_project_root") {
         return {
           ok: false,
-          status: 400,
           error: err.message,
           code: "path_outside_project_root",
         };
@@ -110,7 +107,6 @@ export async function readCatalogFileForHttp(
     if (code === "ENOENT") {
       return {
         ok: false,
-        status: 404,
         error: "Catalog file not found",
         code: "catalog_file_not_found",
       };
@@ -121,7 +117,6 @@ export async function readCatalogFileForHttp(
   if (!isInsideProjectRoot(rootReal, fileReal)) {
     return {
       ok: false,
-      status: 400,
       error: `path escapes project_root ${resolved.root.project_root}`,
       code: "path_outside_project_root",
     };
@@ -130,7 +125,6 @@ export async function readCatalogFileForHttp(
   if (!isCatalogYamlExtension(fileReal)) {
     return {
       ok: false,
-      status: 400,
       error: "Only .yaml and .yml catalog files can be read",
       code: "unsupported_file_type",
     };
@@ -144,7 +138,6 @@ export async function readCatalogFileForHttp(
     if (code === "ENOENT") {
       return {
         ok: false,
-        status: 404,
         error: "Catalog file not found",
         code: "catalog_file_not_found",
       };
@@ -155,7 +148,6 @@ export async function readCatalogFileForHttp(
   if (!fileStat.isFile()) {
     return {
       ok: false,
-      status: 400,
       error: "Only .yaml and .yml catalog files can be read",
       code: "unsupported_file_type",
     };
@@ -164,7 +156,6 @@ export async function readCatalogFileForHttp(
   if (fileStat.size > CATALOG_FILE_MAX_BYTES) {
     return {
       ok: false,
-      status: 413,
       error: `Catalog file exceeds ${CATALOG_FILE_MAX_BYTES} byte limit`,
       code: "catalog_file_too_large",
     };
@@ -253,15 +244,15 @@ async function nearestExistingDir(target: string): Promise<string> {
   }
 }
 
-function writeFailure(status: 400 | 404 | 409 | 413, error: string, code: WriteCatalogFileErrorCode): WriteCatalogFileResult {
-  return { ok: false, status, error, code };
+function writeFailure(error: string, code: WriteCatalogFileErrorCode): WriteCatalogFileResult {
+  return { ok: false, error, code };
 }
 
 /**
  * `baseHash`: refuse with FILE_CHANGED when the file on disk is no longer the one the editor opened.
  * `preserveFormatting`: apply `content` onto the existing file so comments, quoting and untouched lines stay.
  */
-export async function writeCatalogFileForHttp(
+export async function writeCatalogFile(
   input: ResolveCatalogRelativePathInput & {
     content: string;
     create?: boolean;
@@ -270,16 +261,16 @@ export async function writeCatalogFileForHttp(
   },
 ): Promise<WriteCatalogFileResult> {
   if (isFunctionDefinitionFile(path.basename(input.inputPath))) {
-    return writeFailure(400, "Function files are written through the functions API", "use_function_api");
+    return writeFailure("Function files are written through the functions API", "use_function_api");
   }
   if (!isCatalogYamlExtension(input.inputPath)) {
-    return writeFailure(400, "Only .yaml and .yml catalog files can be written", "unsupported_file_type");
+    return writeFailure("Only .yaml and .yml catalog files can be written", "unsupported_file_type");
   }
   if (isEvalCatalogFile(input.inputPath)) {
-    return writeFailure(400, "Eval files are written through the evals API", "use_eval_api");
+    return writeFailure("Eval files are written through the evals API", "use_eval_api");
   }
   if (Buffer.byteLength(input.content, "utf8") > CATALOG_FILE_MAX_BYTES) {
-    return writeFailure(413, `Catalog file exceeds ${CATALOG_FILE_MAX_BYTES} byte limit`, "catalog_file_too_large");
+    return writeFailure(`Catalog file exceeds ${CATALOG_FILE_MAX_BYTES} byte limit`, "catalog_file_too_large");
   }
 
   let resolved;
@@ -287,20 +278,20 @@ export async function writeCatalogFileForHttp(
     resolved = resolveCatalogRelativePath(input);
   } catch (err) {
     if (err instanceof CatalogPathError && err.code === "path_outside_project_root") {
-      return writeFailure(400, err.message, "path_outside_project_root");
+      return writeFailure(err.message, "path_outside_project_root");
     }
     throw err;
   }
 
   const rootReal = await realpath(resolved.root.path);
-  const outside = writeFailure(400, `path escapes project_root ${resolved.root.project_root}`, "path_outside_project_root");
+  const outside = writeFailure(`path escapes project_root ${resolved.root.project_root}`, "path_outside_project_root");
   let fileReal: string;
   let createdDir: string | undefined;
   try {
     fileReal = await realpath(resolved.absolutePath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    if (input.create !== true) return writeFailure(404, "Catalog file not found", "catalog_file_not_found");
+    if (input.create !== true) return writeFailure("Catalog file not found", "catalog_file_not_found");
     const existing = await nearestExistingDir(resolved.absolutePath);
     const existingReal = await realpath(existing);
     fileReal = path.join(existingReal, path.relative(existing, resolved.absolutePath));
@@ -315,7 +306,7 @@ export async function writeCatalogFileForHttp(
     } catch (writeErr) {
       if (createdDir !== undefined) await rm(createdDir, { recursive: true, force: true });
       if ((writeErr as NodeJS.ErrnoException).code === "EEXIST") {
-        return writeFailure(409, "Catalog file already exists", "catalog_file_exists");
+        return writeFailure("Catalog file already exists", "catalog_file_exists");
       }
       throw writeErr;
     }
@@ -326,15 +317,15 @@ export async function writeCatalogFileForHttp(
 
   if (!isInsideProjectRoot(rootReal, fileReal)) return outside;
   if (!isCatalogYamlExtension(fileReal)) {
-    return writeFailure(400, "Only .yaml and .yml catalog files can be written", "unsupported_file_type");
+    return writeFailure("Only .yaml and .yml catalog files can be written", "unsupported_file_type");
   }
   if (!(await stat(fileReal)).isFile()) {
-    return writeFailure(400, "Only .yaml and .yml catalog files can be written", "unsupported_file_type");
+    return writeFailure("Only .yaml and .yml catalog files can be written", "unsupported_file_type");
   }
-  if (input.create === true) return writeFailure(409, "Catalog file already exists", "catalog_file_exists");
+  if (input.create === true) return writeFailure("Catalog file already exists", "catalog_file_exists");
   const previous = await readFile(fileReal, "utf8");
   if (input.baseHash !== undefined && contentHash(previous) !== input.baseHash) {
-    return writeFailure(409, CATALOG_FILE_CHANGED_MESSAGE, "FILE_CHANGED");
+    return writeFailure(CATALOG_FILE_CHANGED_MESSAGE, "FILE_CHANGED");
   }
   const content = input.preserveFormatting === true ? preserveOnto(previous, input.content) : input.content;
   await writeFileAtomic(fileReal, content);
@@ -358,6 +349,23 @@ function preserveOnto(previous: string, content: string): string {
   return renderCatalogYaml(previous, next as Record<string, unknown>, { keepUnknownTopLevel: false });
 }
 
+async function triggerRootWarnings(rootReal: string, fileReal: string, relativePath: string): Promise<ValidationFinding[]> {
+  const manifest = await loadStageflowManifestOutcome(rootReal);
+  if (manifest.ok) {
+    const listed = await scanCatalogPaths(manifest.value, "trigger");
+    if (listed.includes(path.resolve(fileReal))) return [];
+  }
+  return [
+    {
+      severity: "warning",
+      code: "trigger.outside_trigger_root",
+      path: relativePath,
+      message: `${relativePath} is not under a configured triggers root, so it will not be listed or fired. Add its folder to catalog.triggers in stageflow.yaml.`,
+      category: "catalog",
+    },
+  ];
+}
+
 /** Loads the written file as what it is; on failure undoes the write and answers with catalog-relative findings. */
 async function validateWritten(
   input: { content: string },
@@ -368,7 +376,12 @@ async function validateWritten(
 ): Promise<WriteCatalogFileResult> {
   const kind = catalogFileKind(relativePath, input.content);
   const outcome = await loadCatalogFileOutcome(kind, fileReal, rootReal);
-  if (outcome.ok) return { ok: true, path: relativePath, content: input.content, hash: contentHash(input.content) };
+  if (outcome.ok) {
+    const base = { ok: true as const, path: relativePath, content: input.content, hash: contentHash(input.content) };
+    if (kind !== "trigger") return base;
+    const warnings = await triggerRootWarnings(rootReal, fileReal, relativePath);
+    return warnings.length > 0 ? { ...base, warnings } : base;
+  }
   await undo();
   const findings = findingsFromLoadIssues(rootReal, fileReal, outcome.issues).map((finding) => ({
     ...finding,
@@ -379,7 +392,6 @@ async function validateWritten(
   }));
   return {
     ok: false,
-    status: 400,
     error: findings[0]?.message ?? `Invalid ${kind} YAML`,
     code: INVALID_CODE[kind],
     findings,
@@ -393,4 +405,18 @@ function withoutHostPaths(message: string, replacements: Array<[string, string]>
     if (from.length > 1) out = out.split(from).join(to);
   }
   return out;
+}
+
+export function catalogFileErrorStatus(code: WriteCatalogFileErrorCode): 400 | 404 | 409 | 413 {
+  switch (code) {
+    case "catalog_file_not_found":
+      return 404;
+    case "catalog_file_too_large":
+      return 413;
+    case "catalog_file_exists":
+    case "FILE_CHANGED":
+      return 409;
+    default:
+      return 400;
+  }
 }

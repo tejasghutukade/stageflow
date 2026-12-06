@@ -35,6 +35,7 @@ import type { RunStore } from "../runstore/port.js";
 import { matchLiveViewRoute } from "./liveViewPath.js";
 import { enforceBearerAuth, type ControlTokens } from "./controlToken.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 function liveViewCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -704,8 +705,8 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       try {
         target = {
           scope: resolveScope(req),
-          runId: decodeURIComponent(rawRun),
-          stageId: decodeURIComponent(rawStage),
+          runId: decodePathSegment(rawRun),
+          stageId: decodePathSegment(rawStage),
         };
       } catch {
         send(res, 400, { error: "Invalid path" });

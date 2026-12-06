@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -50,6 +51,7 @@ import { catalogContextFromStageflow } from "../config/resolveCatalogContext.js"
 import { getCatalogScanPaths } from "../config/browseCatalog.js";
 import { coerceTaskFile } from "../config/loadTask.js";
 import type { TaskFile } from "../types/task.js";
+import { decodePathSegment } from "./routeSupport.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
 
@@ -236,7 +238,7 @@ export async function handleTriggerRoutes(
         return true;
       }
     }
-    const id = decodeURIComponent(fireMatch[1] ?? "");
+    const id = decodePathSegment(fireMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
     const callerId = callerIdFromRequestAuth();
@@ -283,7 +285,7 @@ export async function handleTriggerRoutes(
 
   const webhookMatch = pathname.match(/^\/api\/triggers\/([^/]+)\/webhook$/);
   if (method === "POST" && webhookMatch) {
-    const id = decodeURIComponent(webhookMatch[1] ?? "");
+    const id = decodePathSegment(webhookMatch[1] ?? "");
     const callerId = callerIdFromRequestAuth();
 
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -345,12 +347,28 @@ export async function handleTriggerRoutes(
       return true;
     }
 
+    const idempotencyHeader = req.headers["idempotency-key"];
+    const idempotencyKey = (Array.isArray(idempotencyHeader) ? idempotencyHeader[0] : idempotencyHeader)?.trim();
+    if (idempotencyKey !== undefined && (idempotencyKey === "" || idempotencyKey.length > 255)) {
+      json(res, 400, { error: "Idempotency-Key must be 1 to 255 characters" });
+      return true;
+    }
+    const dispatchKey =
+      idempotencyKey === undefined
+        ? undefined
+        : `webhook:${createHash("sha256")
+            .update(`${triggerStoreId(located.match.project_root, located.match.definition.id)}\n${idempotencyKey}`)
+            .digest("hex")}`;
+    const duplicate =
+      dispatchKey !== undefined && (await triggerCall(async () => store.findRunByDispatchKey?.(dispatchKey))) !== undefined;
+
     const result = await triggerCall(() =>
       fireTrigger(id, store, manager, {
         cwd,
         task: accepted.task,
         project_root: located.match.project_root,
         owner: LOCAL_OWNER,
+        ...(dispatchKey !== undefined ? { dispatchKey } : {}),
       }),
     );
     if (!result.ok) {
@@ -374,6 +392,7 @@ export async function handleTriggerRoutes(
     json(res, 201, {
       fired: true,
       runId: result.runId,
+      ...(duplicate ? { duplicate: true } : {}),
       ...(result.queued === true
         ? {
             queued: true,
@@ -389,7 +408,7 @@ export async function handleTriggerRoutes(
 
   const statusMatch = pathname.match(/^\/api\/triggers\/([^/]+)\/status$/);
   if (method === "GET" && statusMatch) {
-    const id = decodeURIComponent(statusMatch[1] ?? "");
+    const id = decodePathSegment(statusMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
     const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
@@ -405,7 +424,7 @@ export async function handleTriggerRoutes(
 
   const firesMatch = pathname.match(/^\/api\/triggers\/([^/]+)\/fires$/);
   if (method === "GET" && firesMatch) {
-    const id = decodeURIComponent(firesMatch[1] ?? "");
+    const id = decodePathSegment(firesMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
     const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));
@@ -430,7 +449,7 @@ export async function handleTriggerRoutes(
       json(res, 400, { error: "Invalid JSON body" });
       return true;
     }
-    const id = decodeURIComponent(putMatch[1] ?? "");
+    const id = decodePathSegment(putMatch[1] ?? "");
     let parsed = parsePutTriggerBody(body, id);
     if ("ok" in parsed) {
       json(res, parsed.status, { error: parsed.error });
@@ -492,7 +511,7 @@ export async function handleTriggerRoutes(
       json(res, parsed.status, { error: parsed.error });
       return true;
     }
-    const id = decodeURIComponent(patchMatch[1] ?? "");
+    const id = decodePathSegment(patchMatch[1] ?? "");
     const projectRootFilter = projectRootFilterFromBody(body);
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
@@ -521,7 +540,7 @@ export async function handleTriggerRoutes(
 
   const idMatch = pathname.match(/^\/api\/triggers\/([^/]+)$/);
   if (method === "GET" && idMatch) {
-    const id = decodeURIComponent(idMatch[1] ?? "");
+    const id = decodePathSegment(idMatch[1] ?? "");
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
     const items = await triggerCall(() => loadCatalogTriggers({ store, bootCwd: cwd }));

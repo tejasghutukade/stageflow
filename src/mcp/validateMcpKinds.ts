@@ -29,6 +29,7 @@ import { describePipeline } from "../config/describePipeline.js";
 import { preflightFailureCode, runPipelinePreflight } from "../preflight/pipelinePreflight.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
+import { workspaceWireRootDefault } from "./writeTarget.js";
 import { z } from "zod";
 import { validateFlatSchema } from "../toolkit/catalogToolModes.js";
 
@@ -64,17 +65,28 @@ async function projectRootForEval(deps: McpToolDeps, project_root?: string): Pro
   return deps.projectRoot ?? deps.cwd;
 }
 
+async function withDefaultProjectRoot(
+  deps: McpToolDeps,
+  input: ValidateInput,
+  relativePath: unknown,
+): Promise<ValidateInput> {
+  const project_root = await workspaceWireRootDefault(deps, input.project_root, [
+    typeof relativePath === "string" ? relativePath : undefined,
+  ]);
+  return project_root === input.project_root ? input : { ...input, project_root };
+}
+
 export async function runValidateKind(deps: McpToolDeps, input: ValidateInput) {
   if (input.preflight === true) {
-    return runValidatePreflight(deps, input);
+    return runValidatePreflight(deps, await withDefaultProjectRoot(deps, input, input.pipeline));
   }
   switch (input.kind) {
     case "catalog":
       return runValidateCatalog(deps, input.strict);
     case "pipeline":
-      return runValidatePipeline(deps, input);
+      return runValidatePipeline(deps, await withDefaultProjectRoot(deps, input, input.pipeline));
     case "task":
-      return runValidateTask(deps, input);
+      return runValidateTask(deps, await withDefaultProjectRoot(deps, input, input.task));
     case "draft":
       return runValidateDraft(deps, input);
     case "agent":
@@ -376,7 +388,7 @@ export async function runReadPipelineDag(deps: McpToolDeps, pipeline: string, pr
     const roots = await validateDep(() => resolveCatalogRoots({ store: deps.store, bootCwd: deps.cwd }));
     const resolved = resolveCatalogRelativePath({
       inputPath: pipeline.trim(),
-      projectRoot: project_root,
+      projectRoot: await workspaceWireRootDefault(deps, project_root, [pipeline]),
       roots,
       fieldName: "path",
     });

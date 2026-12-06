@@ -1,4 +1,4 @@
-import { isNeedTerminalState, predecessorEdges } from "../config/pipelineNeeds.js";
+import { isNeedTerminalState, predecessorEdges } from "./pipelineNeeds.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import { instancesOfDefinition } from "../runstore/pipelineDagSnapshot.js";
 import type { StageEnvelope } from "../types/envelope.js";
@@ -7,11 +7,17 @@ import type {
   ResolvedPipelineDag,
   ResolvedPipelineStageNode,
 } from "../types/pipeline.js";
-import type { StageScheduleState } from "./pipelineScheduler.js";
-import type { FunctionRouteSelections } from "./functionRoute.js";
 import { evaluateRouteIf, type RouteIfEval } from "./routeIfEval.js";
 
-export type { FunctionRouteSelections };
+export type StageScheduleState =
+  | "pending"
+  | "active"
+  | "waiting"
+  | "succeeded"
+  | "failed"
+  | "skipped";
+
+export type FunctionRouteSelections = ReadonlyMap<string, readonly string[]>;
 
 function definitionInstances(
   dag: ResolvedPipelineDag,

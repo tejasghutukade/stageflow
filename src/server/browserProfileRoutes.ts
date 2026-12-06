@@ -4,6 +4,7 @@ import { InvalidProfileKeyError } from "../browser/profileStore.js";
 import { LoginFlowError } from "../browser/profileLoginFlow.js";
 import { ProfileCatalogError, type ProfileCatalog } from "../browser/profileCatalog.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -37,7 +38,7 @@ export async function handleBrowserProfileRoutes(
     }
     let name: string;
     try {
-      name = decodeURIComponent(match[1]);
+      name = decodePathSegment(match[1]);
     } catch {
       json(res, 400, { code: "invalid_profile_name", error: "Invalid profile name" });
       return true;

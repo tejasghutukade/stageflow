@@ -125,6 +125,8 @@ export type EvalRunDetail = {
   progress: {
     results_done: number;
     results_total: number;
+    results_cancelled: number;
+    results_skipped: number;
     cost_usd: number;
     max_cost_usd: number;
     cases_total: number;
@@ -397,6 +399,8 @@ export async function buildRunDetail(input: {
   ]);
   const graders = graderRefsOf(row);
   const grades = results.flatMap(toGradeRecords);
+  const cancelledResults = results.filter((r) => r.status === "cancelled").length;
+  const skippedResults = results.filter((r) => r.status === "skipped_budget").length;
   const executed = results.some((r) => ["completed", "stage_failed", "needs_input", "error"].includes(r.status));
   const stats = executed
     ? statsOfRun(row, results, { reviews, previousRun: await previousRunLite(store, row, graders) })
@@ -415,8 +419,10 @@ export async function buildRunDetail(input: {
     started_at: row.startedAt,
     finished_at: row.finishedAt,
     progress: {
-      results_done: row.resultsDone,
+      results_done: Math.max(0, row.resultsDone - cancelledResults - skippedResults),
       results_total: row.resultsTotal,
+      results_cancelled: cancelledResults,
+      results_skipped: skippedResults,
       cost_usd: row.costUsd,
       max_cost_usd: row.maxCostUsd,
       cases_total: row.casesTotal,

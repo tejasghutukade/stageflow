@@ -15,6 +15,7 @@ import {
 } from "../agents/authorSessionStore.js";
 import { parseWorkshopModel } from "../workshop/modelSettings.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -80,7 +81,7 @@ export async function handleAgentAuthorRoutes(
     return true;
   }
   if (sessionMatch && (method === "GET" || method === "PUT" || method === "DELETE")) {
-    const sessionId = decodeURIComponent(sessionMatch[1] ?? "");
+    const sessionId = decodePathSegment(sessionMatch[1] ?? "");
     try {
       if (method === "GET") {
         json(res, 200, authorSessionForApi(sessionId));

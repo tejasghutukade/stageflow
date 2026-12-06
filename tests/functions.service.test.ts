@@ -14,7 +14,7 @@ import {
   serializeFunctionDefinition,
   serializeFunctionJsFile,
 } from "../src/config/loadFunction.js";
-import { catalogFileKind, writeCatalogFileForHttp } from "../src/server/readCatalogFile.js";
+import { catalogFileKind, writeCatalogFile } from "../src/config/catalogFile.js";
 import { readFunctionDefinitionSync } from "../src/functions/toolPolicy.js";
 import { AgentService } from "../src/agents/service.js";
 import { AgentStore } from "../src/agents/store.js";
@@ -556,7 +556,7 @@ describe("function catalog", () => {
     expect(catalogFileKind("functions/example.function.yaml", "id: example\n")).not.toBe("stage");
     expect(catalogFileKind("functions/example.function.js", "---\nid: example\n---\n")).not.toBe("stage");
     expect(catalogFileKind("functions/helper.js", "export default 1;\n")).not.toBe("stage");
-    const rejected = await writeCatalogFileForHttp({
+    const rejected = await writeCatalogFile({
       projectRoot: project,
       inputPath: "functions/example.function.yaml",
       content: "id: example\n",
@@ -565,7 +565,7 @@ describe("function catalog", () => {
     expect(rejected.ok).toBe(false);
     if (rejected.ok) return;
     expect(rejected.code).toBe("use_function_api");
-    const rejectedJs = await writeCatalogFileForHttp({
+    const rejectedJs = await writeCatalogFile({
       projectRoot: project,
       inputPath: "functions/example.function.js",
       content: "---\nid: example\n---\n",

@@ -4,6 +4,7 @@ import { EmailAccounts } from "../email/accounts.js";
 import { EmailError, type EmailMailbox } from "../email/port.js";
 import type { EmailTriggers } from "../email/triggers.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -55,13 +56,13 @@ export async function handleEmailRoutes(
       if (dispatchMatch && method === "POST") {
         const input = await body(req);
         if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length) throw new EmailError("EMAIL_INVALID_INPUT");
-        const key = decodeURIComponent(dispatchMatch[1]);
+        const key = decodePathSegment(dispatchMatch[1]);
         if (dispatchMatch[2] === "resume") json(res, 200, triggers.resume(key));
         else { triggers.cancel(key); json(res, 200, { cancelled: true }); }
         return;
       }
       if (triggerMatch) {
-        const id = decodeURIComponent(triggerMatch[1]);
+        const id = decodePathSegment(triggerMatch[1]);
         if (method === "GET") { json(res, 200, triggers.get(id)); return; }
         if (method === "PATCH") { json(res, 200, await emailCall(async () => triggers.update(id, await body(req)))); return; }
         if (method === "DELETE") { triggers.remove(id); json(res, 200, { removed: true }); return; }
@@ -87,7 +88,7 @@ export async function handleEmailRoutes(
       return;
     }
     if (match) {
-      const accountId = decodeURIComponent(match[1]);
+      const accountId = decodePathSegment(match[1]);
       if (!match[2] && method === "GET") {
         json(res, 200, accounts.get(accountId, false));
         return;

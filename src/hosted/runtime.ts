@@ -28,6 +28,7 @@ import {
   resolveDirectory,
 } from "./containment.js";
 import { HostedRuntimeError, type HostedErrorCode } from "./errors.js";
+import { isWaitUnsupportedReason } from "../hitl/waitSupport.js";
 import { HostedEventSequencer } from "./sequencer.js";
 import { translateStageEvent } from "./translate.js";
 import {
@@ -722,7 +723,7 @@ function decisionFromPipeline(result: PipelineRunResult): Decision {
     return { status: "succeeded" };
   }
   const reason = redactString(result.reason ?? "hosted run failed");
-  if (/requested wait|no HITL controller/i.test(reason)) {
+  if (isWaitUnsupportedReason(reason)) {
     return { status: "failed", code: "hitl_unsupported", reason };
   }
   if (/timed out|timeout/i.test(reason)) {

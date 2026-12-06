@@ -457,6 +457,22 @@ describe("eval routes: evals", () => {
       expect(scoped.body.footer.evals).toBe(1);
     });
 
+    it("validates a path-addressed draft of a workspace eval against the workspace, not the registered root", async () => {
+      const h = await setup();
+      await h.post("/api/evals/sample", {});
+      const detail = await h.get("/api/evals/critique-sample");
+      expect(detail.status).toBe(200);
+      const res = await h.post("/api/evals/validate", {
+        definition: detail.body.definition,
+        path: "evals/critique-sample.eval.yaml",
+      });
+      expect(res.status).toBe(200);
+      const codes = res.body.findings.map((f: { code: string }) => f.code);
+      expect(codes).not.toContain("eval.target_unresolved");
+      expect(codes).not.toContain("eval.dataset_unresolved");
+      expect(res.body.findings.filter((f: { severity: string }) => f.severity === "error")).toEqual([]);
+    });
+
     it("answers EVAL_AMBIGUOUS with project_roots and scopes with an explicit project_root", async () => {
       const h = await setup();
       const real = await realpath(h.root);
@@ -919,6 +935,16 @@ describe("eval routes: eval runs", () => {
     const again = await h.post(`/api/eval-runs/${id}/cancel`);
     expect(again.status).toBe(200);
     expect(again.body.status).toBe("cancelled");
+    const detail = await h.get(`/api/eval-runs/${id}`);
+    const progress = detail.body.progress as {
+      results_done: number;
+      results_total: number;
+      results_cancelled: number;
+      results_skipped: number;
+    };
+    expect(progress.results_cancelled).toBeGreaterThan(0);
+    expect(progress.results_done).toBeLessThan(progress.results_total);
+    expect(progress.results_done + progress.results_cancelled + progress.results_skipped).toBe(progress.results_total);
     expect((await h.post("/api/eval-runs/er_ghost/cancel")).status).toBe(404);
   });
 

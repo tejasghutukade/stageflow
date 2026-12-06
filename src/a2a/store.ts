@@ -7,7 +7,7 @@ import { a2aAwait } from "./a2aEffect.js";
 import { MESSAGE_TOMBSTONE_RETENTION_MS, TERMINAL_RETENTION_MS } from "./limits.js";
 
 
-export type TaskState = "submitted" | "working" | "input-required" | "completed" | "failed";
+export type TaskState = "submitted" | "working" | "input-required" | "completed" | "failed" | "canceled";
 
 export type TaskKind = "invoke" | "standalone";
 
@@ -239,9 +239,13 @@ export class A2aStore {
     return a2aAwait(() => this.freeze(taskId, "failed", undefined));
   }
 
-  private async freeze(taskId: string, state: "completed" | "failed", result: FrozenResult | undefined): Promise<void> {
+  async freezeCanceled(taskId: string): Promise<void> {
+    return a2aAwait(() => this.freeze(taskId, "canceled", undefined));
+  }
+
+  private async freeze(taskId: string, state: "completed" | "failed" | "canceled", result: FrozenResult | undefined): Promise<void> {
     const current = this.getTask(taskId);
-    if (!current || current.state === "completed" || current.state === "failed") return;
+    if (!current || current.state === "completed" || current.state === "failed" || current.state === "canceled") return;
     const artifactRows: A2aArtifactRow[] = [];
     if (result) {
       for (const artifact of result.artifacts) {
@@ -266,7 +270,7 @@ export class A2aStore {
     const resultJson = result ? JSON.stringify({ summary: result.summary, payload: result.payload }) : null;
     const transact = this.db.transaction(() => {
       const outcome = this.db
-        .prepare("UPDATE a2a_tasks SET state = ?, result_json = ?, updated_at = ? WHERE task_id = ? AND state NOT IN ('completed', 'failed')")
+        .prepare("UPDATE a2a_tasks SET state = ?, result_json = ?, updated_at = ? WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'canceled')")
         .run(state, resultJson, nowIso(), taskId);
       if (outcome.changes === 0) return;
       for (const row of artifactRows) {
@@ -286,7 +290,7 @@ export class A2aStore {
 
   countNonterminal(callerId: string): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM a2a_tasks WHERE caller_id = ? AND state NOT IN ('completed', 'failed')")
+      .prepare("SELECT COUNT(*) AS n FROM a2a_tasks WHERE caller_id = ? AND state NOT IN ('completed', 'failed', 'canceled')")
       .get(callerId) as { n: number };
     return row.n;
   }
@@ -308,7 +312,7 @@ export class A2aStore {
     const terminalCutoff = new Date(now.getTime() - terminalRetentionMs).toISOString();
     const messageCutoff = new Date(now.getTime() - messageRetentionMs).toISOString();
     const expiredTasks = this.db
-      .prepare("SELECT task_id FROM a2a_tasks WHERE state IN ('completed', 'failed') AND updated_at < ?")
+      .prepare("SELECT task_id FROM a2a_tasks WHERE state IN ('completed', 'failed', 'canceled') AND updated_at < ?")
       .all(terminalCutoff) as Array<{ task_id: string }>;
     for (const { task_id: taskId } of expiredTasks) {
       for (const artifact of this.listArtifacts(taskId)) {

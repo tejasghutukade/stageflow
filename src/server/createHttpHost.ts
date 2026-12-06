@@ -14,6 +14,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import type { StageflowHostBootstrap } from "./bootstrap.js";
+import type { DrainableHostHooks } from "./shutdown.js";
 import {
   allowListenAddress,
   assertAllowedHttpAccess,
@@ -173,6 +174,7 @@ export type HttpHostEnvelope = {
   store?: RunStore;
   runChangeBus: RunChangeBus;
   mcpStateless: boolean;
+  shutdownHooks?: DrainableHostHooks;
 };
 
 function resolveRequestTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -340,13 +342,24 @@ export async function createHttpHost(
   server.requestTimeout = requestTimeoutMs;
   server.maxConnections = maxConnections;
 
+  let mcpClosed: Promise<void> | undefined;
+  const closeMcp = (): Promise<void> => (mcpClosed ??= boot.mcpHandler.close());
+  const shutdownHooks: DrainableHostHooks = {
+    abortWaits: () => {
+      boot.mcpHandler.abortWaits?.();
+      boot.a2a?.abortWaits();
+    },
+    closeMcp,
+    ...(boot.evalRunManager ? { drainEvals: (timeoutMs: number) => boot.evalRunManager!.drain(timeoutMs) } : {}),
+  };
+
   server.on("close", () => {
     stopArtifactSearchRepair();
     boot.stopGcInterval();
     boot.stopScheduleSource();
     boot.stopGithubPollSource();
     boot.stopEmailSource();
-    void boot.mcpHandler.close();
+    void closeMcp();
   });
 
   if (options.bound === undefined) {
@@ -379,6 +392,7 @@ export async function createHttpHost(
     store: boot.store,
     runChangeBus: boot.runChangeBus,
     mcpStateless: boot.mcpStateless,
+    shutdownHooks,
   };
 }
 

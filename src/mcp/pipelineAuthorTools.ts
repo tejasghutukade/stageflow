@@ -12,7 +12,7 @@ import { createTask, parseCreateTaskBody } from "../config/createTask.js";
 import type { DraftFileHashes } from "../config/draftPackage.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { parseUpdateTaskBody, updateTask } from "../config/updateTask.js";
-import { writeCatalogFileForHttp } from "../server/readCatalogFile.js";
+import { catalogFileErrorStatus, writeCatalogFile } from "../config/catalogFile.js";
 import {
   readPipelineFlatSchema,
   writePipelineFlatSchema,
@@ -260,7 +260,7 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         ];
         try {
           const result = await authorDep(() =>
-            writeCatalogFileForHttp({
+            writeCatalogFile({
             inputPath: relPath,
             content,
             projectRoot: rootDir,
@@ -272,14 +272,19 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
             return textResult(
               {
                 error: result.error,
-                status: result.status,
+                status: catalogFileErrorStatus(result.code),
                 ...(result.code !== undefined ? { code: result.code } : {}),
                 ...(result.findings !== undefined ? { findings: result.findings } : {}),
               },
               true,
             );
           }
-          return textResult({ path: result.path, content: result.content, ...projectFields(fileTarget) });
+          return textResult({
+            path: result.path,
+            content: result.content,
+            ...(result.warnings !== undefined ? { warnings: result.warnings } : {}),
+            ...projectFields(fileTarget),
+          });
         } catch (err) {
           if (err instanceof CatalogPathError) {
             return textResult(

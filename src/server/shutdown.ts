@@ -17,18 +17,31 @@ export interface DrainableHost {
   stopAcceptingWork(): void;
   drainActiveStages(opts: { deadlineMs: number; isEscalated?: () => boolean }): Promise<{ forced: boolean }>;
   closeStore(): Promise<void>;
+  abortWaits?(): void;
+  drainEvals?(opts: { timeoutMs: number }): Promise<{ forced: boolean }>;
+  closeMcp?(): Promise<void>;
 }
+
+export type DrainableHostHooks = {
+  abortWaits?: () => void;
+  drainEvals?: (timeoutMs: number) => Promise<{ forced: boolean }>;
+  closeMcp?: () => Promise<void>;
+};
 
 export function makeDrainableHost(
   manager: RunManager,
   store: RunStore,
   runtime?: ManagedRuntime.ManagedRuntime<RunStoreService, never>,
+  hooks: DrainableHostHooks = {},
 ): DrainableHost {
   const closeStore = Effect.gen(function* () {
     const runStore = yield* RunStoreService;
     yield* runStore.close();
   });
   return {
+    ...(hooks.abortWaits ? { abortWaits: hooks.abortWaits } : {}),
+    ...(hooks.drainEvals ? { drainEvals: (opts: { timeoutMs: number }) => hooks.drainEvals!(opts.timeoutMs) } : {}),
+    ...(hooks.closeMcp ? { closeMcp: hooks.closeMcp } : {}),
     stopAcceptingWork: () => manager.stopAcceptingWork(),
     drainActiveStages: (opts) => manager.drainActiveStages(opts),
     closeStore: () =>
@@ -48,9 +61,10 @@ export function makeDrainableHostFromOptional(
   manager: RunManager | undefined,
   store: RunStore | undefined,
   runtime?: ManagedRuntime.ManagedRuntime<RunStoreService, never>,
+  hooks?: DrainableHostHooks,
 ): DrainableHost {
   if (manager !== undefined && store !== undefined) {
-    return makeDrainableHost(manager, store, runtime);
+    return makeDrainableHost(manager, store, runtime, hooks);
   }
   return noopDrainableHost;
 }
@@ -92,6 +106,8 @@ export type ShutdownControllerOptions = {
    * Must finish on its own; a throw does not change the exit code.
    */
   afterStageDrain?: () => Promise<void>;
+  /** Runs after active stages and eval runs have drained, before the store closes. Must be bounded. */
+  beforeStoreClose?: () => Promise<void>;
 };
 
 export function parseShutdownGraceMs(
@@ -112,6 +128,8 @@ export function workerBudgetMs(graceMs: number): number {
   return Math.max(0, graceMs - CHECKPOINT_RESERVE_MS);
 }
 
+const ignoreSignal = (): void => {};
+
 export class ShutdownController {
   private readonly server: Server;
   private readonly host: DrainableHost;
@@ -119,6 +137,7 @@ export class ShutdownController {
   private readonly log: Logger;
   private readonly installSignals: boolean;
   private readonly afterStageDrain: (() => Promise<void>) | undefined;
+  private readonly beforeStoreClose: (() => Promise<void>) | undefined;
   private draining = false;
   private drainPromise: Promise<HostDrainResult> | undefined;
   private escalated = false;
@@ -137,6 +156,7 @@ export class ShutdownController {
       options.logger ?? rootLogger.child({ component: "shutdown" });
     this.installSignals = options.installSignals !== false;
     this.afterStageDrain = options.afterStageDrain;
+    this.beforeStoreClose = options.beforeStoreClose;
   }
 
   /** True from the start of drain until after `afterStageDrain` settles. */
@@ -152,10 +172,19 @@ export class ShutdownController {
   }
 
   uninstall(): void {
+    if (!this.installed || this.drainPromise !== undefined) return;
+    this.installed = false;
+    process.off("SIGTERM", this.onSignal);
+    process.off("SIGINT", this.onSignal);
+  }
+
+  private retireSignals(): void {
     if (!this.installed) return;
     this.installed = false;
     process.off("SIGTERM", this.onSignal);
     process.off("SIGINT", this.onSignal);
+    process.on("SIGTERM", ignoreSignal);
+    process.on("SIGINT", ignoreSignal);
   }
 
   /** Deliver a SIGTERM/SIGINT-equivalent (tests and supervisors). */
@@ -257,6 +286,26 @@ export class ShutdownController {
           worker_budget_ms: workerBudgetMs(self.graceMs),
         });
 
+        const phaseLog = (phase: string, since: number) => {
+          self.log.info("host.shutdown.phase", "shutdown phase complete", {
+            phase,
+            duration_ms: Date.now() - since,
+          });
+        };
+
+        const abortStartedAt = Date.now();
+        yield* Effect.sync(() => {
+          try {
+            self.host.abortWaits?.();
+          } catch {
+            // best effort
+          }
+        });
+        if (self.host.abortWaits !== undefined) {
+          yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 25)));
+          phaseLog("abort_waits", abortStartedAt);
+        }
+
         yield* Effect.sync(() => self.host.stopAcceptingWork());
 
         yield* Effect.sync(() => {
@@ -274,6 +323,7 @@ export class ShutdownController {
             }),
         );
 
+        const stageStartedAt = Date.now();
         const stageResult = yield* Effect.tryPromise({
           try: () =>
             self.host.drainActiveStages({
@@ -283,10 +333,47 @@ export class ShutdownController {
           catch: (cause) => cause,
         });
 
+        phaseLog("stage_drain", stageStartedAt);
+
+        const evalStartedAt = Date.now();
+        const evalsForced = yield* Effect.tryPromise({
+          try: async () => {
+            const drainEvals = self.host.drainEvals;
+            if (drainEvals === undefined) return false;
+            const remaining = Math.max(0, workerDeadline - Date.now());
+            const outcome = await drainEvals.call(self.host, { timeoutMs: remaining });
+            return outcome.forced;
+          },
+          catch: (cause) => cause,
+        }).pipe(Effect.catch(() => Effect.succeed(true)));
+
+        phaseLog("eval_drain", evalStartedAt);
+
+        const beforeStoreClose = self.beforeStoreClose;
+        if (beforeStoreClose !== undefined) {
+          const flushStartedAt = Date.now();
+          yield* Effect.tryPromise({
+            try: () => beforeStoreClose(),
+            catch: (cause) => cause,
+          }).pipe(Effect.ignore);
+          phaseLog("telemetry_flush", flushStartedAt);
+        }
+
+        const closeMcp = self.host.closeMcp;
+        if (closeMcp !== undefined) {
+          const mcpStartedAt = Date.now();
+          yield* Effect.tryPromise({
+            try: () => closeMcp.call(self.host),
+            catch: (cause) => cause,
+          }).pipe(Effect.ignore);
+          phaseLog("mcp_close", mcpStartedAt);
+        }
+
         const checkpointDeadline = self.escalated
           ? Date.now() + ESCALATION_CHECKPOINT_MS
           : hardDeadline;
 
+        const storeStartedAt = Date.now();
         const storeCloseFailed = yield* Effect.tryPromise({
           try: () => self.host.closeStore(),
           catch: (cause) => cause,
@@ -302,6 +389,8 @@ export class ShutdownController {
             }),
           ),
         );
+
+        phaseLog("store_close", storeStartedAt);
 
         yield* Effect.promise(() =>
           Promise.race([serverClosed, self.waitUntil(checkpointDeadline)]),
@@ -319,9 +408,9 @@ export class ShutdownController {
           Promise.race([serverClosed, self.waitUntil(Date.now() + 100)]),
         );
 
-        self.uninstall();
+        self.retireSignals();
 
-        const forced = stageResult.forced || storeCloseFailed;
+        const forced = stageResult.forced || evalsForced || storeCloseFailed;
         const exitCode = self.escalated
           ? HOST_EXIT.ESCALATED
           : forced

@@ -94,6 +94,10 @@ export async function runRestoreCommand(
   }
 
   if (!parsed.file) {
+    if (parsed.json) {
+      out.log(JSON.stringify({ ok: false, error: "Missing <file>", code: "restore_file_missing" }));
+      return 1;
+    }
     out.error("Missing <file>");
     out.error(RESTORE_USAGE);
     return 1;
@@ -135,11 +139,21 @@ export async function runRestoreCommand(
     return 0;
   } catch (err) {
     if (err instanceof RestoreError || err instanceof StoreSchemaError) {
-      out.error(`${err.code}: ${err.message}`);
+      const prefix = `${err.code}: `;
+      const message = err.message.startsWith(prefix) ? err.message.slice(prefix.length) : err.message;
+      if (parsed.json) {
+        out.log(JSON.stringify({ ok: false, error: message, code: err.code }));
+      } else {
+        out.error(`${err.code}: ${message}`);
+      }
       return 1;
     }
     const message = err instanceof Error ? err.message : String(err);
-    out.error(message);
+    if (parsed.json) {
+      out.log(JSON.stringify({ ok: false, error: message }));
+    } else {
+      out.error(message);
+    }
     return 1;
   }
 }

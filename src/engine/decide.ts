@@ -1,6 +1,9 @@
 import { predecessorEdges } from "../config/pipelineNeeds.js";
-import { joinAllowsRun, pickStalledJoinSkips } from "../runtime/joinReadiness.js";
-import type { StageScheduleState } from "../runtime/pipelineScheduler.js";
+import {
+  joinAllowsRun,
+  pickStalledJoinSkips,
+  type StageScheduleState,
+} from "../config/joinReadiness.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StoredRunEvent } from "./events.js";

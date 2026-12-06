@@ -27,7 +27,7 @@ import {
 } from "../server/requestAuthContext.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
-import { runConsoleUrl } from "./writeTarget.js";
+import { runConsoleUrl, workspaceWireRootDefault } from "./writeTarget.js";
 import { startRunFlatSchema, taskFileSchema } from "../toolkit/runToolModes.js";
 import {
   findTokenShapedField,
@@ -53,7 +53,7 @@ function startRunDep<A>(run: () => Promise<A>): Promise<A> {
   );
 }
 
-export async function runStartRun(deps: McpToolDeps, args: unknown) {
+export async function runStartRun(deps: McpToolDeps, args: unknown, requestSignal?: AbortSignal) {
   const { manager, store } = deps;
   const parsedFlat = startRunFlatSchema.safeParse(args);
   if (!parsedFlat.success) {
@@ -127,8 +127,12 @@ export async function runStartRun(deps: McpToolDeps, args: unknown) {
       }
       let absPath = "";
       try {
+        const stageWireRoot = await workspaceWireRootDefault(deps, project_root, [
+          typeof task_path === "string" ? task_path : undefined,
+          stage,
+        ]);
         const { wireRoot, roots } = await startRunDep(() =>
-          resolveCatalogStartInput({ store: deps.store, bootCwd: deps.cwd }, project_root),
+          resolveCatalogStartInput({ store: deps.store, bootCwd: deps.cwd }, stageWireRoot),
         );
         stageProjectRoot = wireRoot.path;
         absPath = resolveCatalogRelativePath({
@@ -186,10 +190,23 @@ export async function runStartRun(deps: McpToolDeps, args: unknown) {
     if (!blocking) {
       return textResult({ runId, stageId });
     }
+    const signals = [requestSignal, deps.waitSignal].filter((s): s is AbortSignal => s !== undefined);
     const waited = await startRunDep(() =>
-      waitRun({ store, runId, timeoutMs: timeout_ms, until: "any" }),
+      waitRun({
+        store,
+        runId,
+        timeoutMs: timeout_ms,
+        until: "any",
+        ...(signals.length > 0 ? { signal: AbortSignal.any(signals) } : {}),
+      }),
     );
     if (!waited.ok) {
+      if (waited.code === "aborted" && deps.waitSignal?.aborted === true) {
+        return textResult(
+          { error: "Host is shutting down", status: 503, code: "host_shutting_down" },
+          true,
+        );
+      }
       return textResult(
         {
           error: waited.error,
@@ -251,8 +268,12 @@ export async function runStartRun(deps: McpToolDeps, args: unknown) {
   let wireRoot;
   let roots;
   try {
+    const startWireRoot = await workspaceWireRootDefault(deps, project_root, [
+      typeof pipeline === "string" ? pipeline : undefined,
+      typeof task_path === "string" ? task_path : undefined,
+    ]);
     ({ wireRoot, roots } = await startRunDep(() =>
-      resolveCatalogStartInput({ store: deps.store, bootCwd: deps.cwd }, project_root),
+      resolveCatalogStartInput({ store: deps.store, bootCwd: deps.cwd }, startWireRoot),
     ));
   } catch (err) {
     if (err instanceof CatalogPathError) {

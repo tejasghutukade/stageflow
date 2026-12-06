@@ -71,7 +71,7 @@ function waitingDetail(): RunDetail {
 }
 
 function terminalDetail(
-  status: "succeeded" | "failed" = "succeeded",
+  status: "succeeded" | "failed" | "cancelled" = "succeeded",
 ): RunDetail {
   return detail({
     status,
@@ -101,6 +101,13 @@ describe("waitRun helpers", () => {
     const proj = baseProjection({ status: "succeeded" });
     expect(classifyWaitWake(proj, "terminal", false)).toBe("already");
     expect(classifyWaitWake(proj, "terminal", true)).toBe("terminal");
+  });
+
+  it("classifyWaitWake: cancelled is terminal", () => {
+    const p = baseProjection({ status: "cancelled" });
+    expect(classifyWaitWake(p, "terminal", false)).toBe("already");
+    expect(classifyWaitWake(p, "terminal", true)).toBe("terminal");
+    expect(classifyWaitWake(p, "any", true)).toBe("terminal");
   });
 
   it("classifyWaitWake: terminal + until waiting → already / terminal", () => {

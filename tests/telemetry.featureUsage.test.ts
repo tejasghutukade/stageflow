@@ -16,7 +16,7 @@ import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
 import { FunctionStore } from "../src/functions/store.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
-import { StageHitlController } from "../src/runtime/stageHitl.js";
+import { StageHitlController } from "../src/hitl/controller.js";
 import { serveStageMcpCall, setStageMcpUpstreamForTests } from "../src/runtime/stageMcpHost.js";
 import { createRunStore, createRunStoreWithConnection, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import {

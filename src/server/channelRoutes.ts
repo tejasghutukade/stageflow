@@ -4,6 +4,7 @@ import { ChannelError } from "../channels/errors.js";
 import { channelErrorStatus } from "../channels/errorInfo.js";
 import type { ChannelService } from "../channels/service.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -65,7 +66,7 @@ export async function handleChannelRoutes(
     if (idMatch) {
       let id: string;
       try {
-        id = decodeURIComponent(idMatch[1]!);
+        id = decodePathSegment(idMatch[1]!);
       } catch {
         throw new ChannelError("CHANNEL_INVALID_INPUT");
       }

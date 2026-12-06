@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { MemoryError, type MemoryErrorCode, type MemoryHost } from "../memory/host.js";
 import { runEffect } from "../effect/runEffect.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -52,7 +53,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 function memoryId(raw: string): string {
   try {
-    return decodeURIComponent(raw);
+    return decodePathSegment(raw);
   } catch {
     throw new MemoryError("MEMORY_INVALID_ID");
   }

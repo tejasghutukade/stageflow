@@ -4,11 +4,11 @@ import {
   appendOperatorAnswer,
   appendOperatorPrompt,
   derivePendingPrompt,
-} from "../hitl/qaTrail.js";
+} from "./qaTrail.js";
 import type { RunStore } from "../runstore/port.js";
 import { deriveExecutionPatchFromEvent } from "../runstore/stageExecution.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
-import { attemptContext, type StageAttemptContext } from "./stageAttemptContext.js";
+import { attemptContext, type StageAttemptContext } from "../runtime/stageAttemptContext.js";
 import {
   AskOperatorError,
   assertAnswerMatchesPrompt,

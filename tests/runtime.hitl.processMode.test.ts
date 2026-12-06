@@ -177,6 +177,43 @@ describe("runtime HITL deliverAnswer process mode", () => {
     ).toBe("failed");
   });
 
+  it("deliverAnswer returns ok before a slow resumed worker finishes", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-slow-"));
+    const { store, run } = await createWaitingRun(root);
+    await store.createStageExecution(run.runId, "clarify");
+    await store.writeEnvelope(run.runId, "clarify", okEnvelope());
+
+    let finished = false;
+    const launch = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            finished = true;
+            resolve({ type: "succeeded" });
+          }, 1500);
+        }),
+    );
+    vi.spyOn(pipelineScheduler, "resumeRun").mockResolvedValue({
+      ok: true,
+      outcome: "succeeded",
+      runDir: run.workspaceDir,
+      runId: run.runId,
+    });
+    const manager = new RunManager({
+      agent: { openStage: vi.fn(), runStage: vi.fn() },
+      store,
+      cwd: fixtures,
+      executionMode: "process",
+      stageProcessLauncher: { launch } as unknown as StageProcessLauncher,
+      resumeAckMs: 100,
+    });
+
+    const result = await manager.deliverAnswer(run.runId, "clarify", answer);
+    expect(result).toEqual({ ok: true });
+    expect(finished).toBe(false);
+    await vi.waitFor(() => expect(finished).toBe(true), { timeout: 5000 });
+  });
+
   it("resumeRun waiting after answer is deliverAnswer ok", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-wait-"));
     const { store, run } = await createWaitingRun(root);

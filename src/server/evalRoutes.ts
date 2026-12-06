@@ -135,6 +135,7 @@ import {
 import { matchEvalTriageRoute } from "./evalTriageRoutes.js";
 import { callerIdFromRequestAuth } from "./requestAuthContext.js";
 import { isJudged, isJudgedType } from "../evals/judged.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 export type { EvalRoutesDeps };
 
@@ -442,7 +443,7 @@ async function handleEvalValidate(c: Ctx): Promise<void> {
   const body = await readBody(c);
   const input = parseDefinitionOrYaml(body);
   const wire = wireFromBody(body);
-  let projectRoot = await evalCall(() => projectRootFor(c, wire));
+  let projectRoot = await evalCall(() => projectRootFor(c, wire, wire === undefined));
   const suppliedPath = optString(body, "path");
   const datasetCases = optDatasetCases(body);
 
@@ -773,7 +774,7 @@ async function handleRunStart(c: Ctx, id: string): Promise<void> {
     audit(c, "eval_run_start", "ok", started.evalRunId);
     c.json(c.res, 202, { eval_run_id: started.evalRunId, status: "queued", run_number: started.runNumber });
   } catch (err) {
-    audit(c, "eval_run_start", "error", undefined, err instanceof EvalRunError ? err.code : "internal_error");
+    audit(c, "eval_run_start", "error", undefined, err instanceof EvalRunError || err instanceof EvalApiError ? err.code : "internal_error");
     throw err;
   }
 }
@@ -1222,7 +1223,7 @@ async function handleCalibrate(c: Ctx, id: string, graderId: string): Promise<vo
     audit(c, "eval_calibrate", "ok");
     c.json(c.res, 200, calibrationToWire(out.calibration));
   } catch (err) {
-    audit(c, "eval_calibrate", "error", undefined, err instanceof EvalRunError ? err.code : "internal_error");
+    audit(c, "eval_calibrate", "error", undefined, err instanceof EvalRunError || err instanceof EvalApiError ? err.code : "internal_error");
     throw err;
   } finally {
     c.res.off("close", onClose);
@@ -1708,7 +1709,7 @@ export async function handleEvalRoutes(
   const pathname = url.pathname;
   if (!isEvalRoutePath(pathname)) return false;
   if (pathname.startsWith("/api/evals/internal/")) return false;
-  const seg = (value: string | undefined): string => decodeURIComponent(value ?? "");
+  const seg = (value: string | undefined): string => decodePathSegment(value ?? "");
 
   const manager = deps.evalRunManager;
   const c = { ...deps, req, res, url, method, pathname } as Ctx;

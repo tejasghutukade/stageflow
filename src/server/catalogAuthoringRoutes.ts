@@ -1,0 +1,360 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createPipeline, parseCreatePipelineBody } from "../config/createPipeline.js";
+import { createStage, parseCreateStageBody } from "../config/createStage.js";
+import { createTask, parseCreateTaskBody } from "../config/createTask.js";
+import { importTaskFromIssue, parseImportTaskBody } from "../config/importTask.js";
+import { parseUpdateTaskBody, updateTask } from "../config/updateTask.js";
+import { listPipelinesMultiProject, listTasksMultiProject } from "../config/multiProjectCatalog.js";
+import { catalogPathErrorBody, CatalogPathError, resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
+import { findTaskInCatalogMulti } from "../config/findTaskInCatalog.js";
+import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
+import type { RunStore } from "../runstore/port.js";
+import { runsGetCall, readJsonBody, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
+
+export async function handleCatalogAuthoringRoutes(
+  req: IncomingMessage,
+  method: string,
+  pathname: string,
+  url: URL,
+  deps: { store: RunStore; cwd: string },
+  res: ServerResponse,
+  json: Json,
+): Promise<boolean> {
+  const { store, cwd } = deps;
+  if (method === "POST" && pathname === "/api/tasks/import") {
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const parsed = parseImportTaskBody(body);
+    if ("ok" in parsed) {
+      json(res, parsed.status, { error: parsed.error });
+      return true;
+    }
+    const writeRoot =
+      body !== null &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as { project_root?: unknown }).project_root === "string"
+        ? (body as { project_root: string }).project_root
+        : undefined;
+    let taskWriteRoot: string;
+    try {
+      const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
+        { store, bootCwd: cwd },
+        writeRoot,
+      ));
+      taskWriteRoot = selected.path;
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    const stageflowCtx = await runsGetCall(() => resolveStageflowContext(taskWriteRoot));
+    if (stageflowCtx.manifestStatus !== "ok") {
+      json(res, 400, {
+        error: "Project root not found; initialize stageflow.yaml",
+      });
+      return true;
+    }
+    const result = await runsGetCall(() => importTaskFromIssue(stageflowCtx.projectRoot, parsed));
+    if (!result.ok) {
+      json(res, result.status, { error: result.error });
+      return true;
+    }
+    json(res, 201, { task: result.task });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/tasks") {
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const writeRoot =
+      body !== null &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as { project_root?: unknown }).project_root === "string"
+        ? (body as { project_root: string }).project_root
+        : undefined;
+    let taskWriteRoot: string;
+    try {
+      const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
+        { store, bootCwd: cwd },
+        writeRoot,
+      ));
+      taskWriteRoot = selected.path;
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    const parsed = parseCreateTaskBody(body);
+    if ("ok" in parsed) {
+      json(res, parsed.status, { error: parsed.error });
+      return true;
+    }
+    const stageflowCtx = await runsGetCall(() => resolveStageflowContext(taskWriteRoot));
+    if (stageflowCtx.manifestStatus !== "ok") {
+      json(res, 400, {
+        error: "Project root not found; initialize stageflow.yaml",
+      });
+      return true;
+    }
+    const result = await runsGetCall(() => createTask(stageflowCtx.projectRoot, parsed));
+    if (!result.ok) {
+      json(res, result.status, { error: result.error });
+      return true;
+    }
+    json(res, 201, { task: result.task });
+    return true;
+  }
+
+  const taskDetailMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+  if (method === "GET" && taskDetailMatch) {
+    const taskId = decodePathSegment(taskDetailMatch[1] ?? "");
+    const projectRootFilter =
+      url.searchParams.get("project_root") ?? undefined;
+    const lookup = await runsGetCall(() => findTaskInCatalogMulti({
+      store,
+      bootCwd: cwd,
+      taskId,
+      projectRootFilter,
+    }));
+    if (!lookup.ok) {
+      if (lookup.status === 409) {
+        json(res, 409, {
+          error: lookup.error,
+          code: lookup.code,
+          project_roots: lookup.project_roots,
+        });
+        return true;
+      }
+      if (lookup.status === 400) {
+        json(res, 400, {
+          error: lookup.error,
+          code: lookup.code,
+        });
+        return true;
+      }
+      json(res, 404, { error: lookup.error });
+      return true;
+    }
+    json(res, 200, { task: lookup.task });
+    return true;
+  }
+
+  if (method === "PUT" && taskDetailMatch) {
+    const taskId = decodePathSegment(taskDetailMatch[1] ?? "");
+    const projectRootFilter =
+      url.searchParams.get("project_root") ?? undefined;
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const parsed = parseUpdateTaskBody(body);
+    if ("ok" in parsed) {
+      json(res, parsed.status, { error: parsed.error });
+      return true;
+    }
+    const result = await runsGetCall(() => updateTask({
+      store,
+      bootCwd: cwd,
+      taskId,
+      input: parsed,
+      projectRootFilter,
+    }));
+    if (!result.ok) {
+      json(res, result.status, {
+        error: result.error,
+        ...(result.code !== undefined ? { code: result.code } : {}),
+        ...(result.project_roots !== undefined
+          ? { project_roots: result.project_roots }
+          : {}),
+      });
+      return true;
+    }
+    json(res, 200, { task: result.task });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/tasks") {
+    const filter = url.searchParams.get("project_root") ?? undefined;
+    const result = await runsGetCall(() => listTasksMultiProject({
+      store,
+      bootCwd: cwd,
+      projectRootFilter: filter,
+    }));
+    if (
+      result.root_errors.some((e) => e.code === "unknown_project_root") &&
+      result.items.length === 0
+    ) {
+      json(res, 400, {
+        error: result.root_errors[0]!.message,
+        code: "unknown_project_root",
+        root_errors: result.root_errors,
+      });
+      return true;
+    }
+    json(res, 200, {
+      tasks: result.items,
+      root_errors: result.root_errors,
+      ...(result.tip !== undefined ? { tip: result.tip } : {}),
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/pipelines") {
+    const filter = url.searchParams.get("project_root") ?? undefined;
+    const result = await runsGetCall(() => listPipelinesMultiProject({
+      store,
+      bootCwd: cwd,
+      projectRootFilter: filter,
+    }));
+    if (
+      result.root_errors.some((e) => e.code === "unknown_project_root") &&
+      result.items.length === 0
+    ) {
+      json(res, 400, {
+        error: result.root_errors[0]!.message,
+        code: "unknown_project_root",
+        root_errors: result.root_errors,
+      });
+      return true;
+    }
+    json(res, 200, {
+      pipelines: result.items,
+      root_errors: result.root_errors,
+      ...(result.tip !== undefined ? { tip: result.tip } : {}),
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/stages") {
+    json(res, 404, {
+      error: "Global stage library removed; stages are pipeline-scoped",
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/stages") {
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const writeRoot =
+      body !== null &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as { project_root?: unknown }).project_root === "string"
+        ? (body as { project_root: string }).project_root
+        : undefined;
+    let stageWriteRoot: string;
+    try {
+      const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
+        { store, bootCwd: cwd },
+        writeRoot,
+      ));
+      stageWriteRoot = selected.path;
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    const parsed = parseCreateStageBody(body);
+    if ("ok" in parsed) {
+      json(res, parsed.status, { error: parsed.error });
+      return true;
+    }
+    const ctx = await runsGetCall(() => resolveStageflowContext(stageWriteRoot));
+    if (ctx.manifestStatus !== "ok") {
+      json(res, 400, {
+        error: "Project root not found; initialize stageflow.yaml",
+      });
+      return true;
+    }
+    const result = await runsGetCall(() => createStage(ctx.projectRoot, parsed));
+    if (!result.ok) {
+      json(res, result.status, { error: result.error });
+      return true;
+    }
+    json(res, 201, result.stage);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/pipelines") {
+    let body: unknown;
+    try {
+      body = await runsGetCall(() => readJsonBody(req));
+    } catch (err) {
+      if (err instanceof HttpBodyError && err.status === 413) throw err;
+      json(res, 400, { error: "Invalid JSON body" });
+      return true;
+    }
+    const writeRoot =
+      body !== null &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as { project_root?: unknown }).project_root === "string"
+        ? (body as { project_root: string }).project_root
+        : undefined;
+    let pipelineWriteRoot: string;
+    try {
+      const { wireRoot: selected } = await runsGetCall(() => resolveWritableCatalogRoot(
+        { store, bootCwd: cwd },
+        writeRoot,
+      ));
+      pipelineWriteRoot = selected.path;
+    } catch (err) {
+      if (err instanceof CatalogPathError) {
+        json(res, err.code === "catalog_root_read_only" ? 403 : 400, catalogPathErrorBody(err));
+        return true;
+      }
+      throw err;
+    }
+    const parsed = parseCreatePipelineBody(body);
+    if ("ok" in parsed) {
+      json(res, parsed.status, { error: parsed.error });
+      return true;
+    }
+    const ctx = await runsGetCall(() => resolveStageflowContext(pipelineWriteRoot));
+    if (ctx.manifestStatus !== "ok") {
+      json(res, 400, {
+        error: "Project root not found; initialize stageflow.yaml",
+      });
+      return true;
+    }
+    const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed));
+    if (!result.ok) {
+      json(res, result.status, { error: result.error });
+      return true;
+    }
+    json(res, 201, result.pipeline);
+    return true;
+  }
+
+  return false;
+}

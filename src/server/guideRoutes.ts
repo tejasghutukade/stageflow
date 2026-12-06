@@ -13,6 +13,7 @@ import {
   setGuideThreadModel,
 } from "../guide/threadStore.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -93,7 +94,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (stopMatch && method === "POST") {
-    const threadId = decodeURIComponent(stopMatch[1] ?? "");
+    const threadId = decodePathSegment(stopMatch[1] ?? "");
     const record = readGuideThread(threadId);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
@@ -103,7 +104,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (threadMatch && method === "GET") {
-    const threadId = decodeURIComponent(threadMatch[1] ?? "");
+    const threadId = decodePathSegment(threadMatch[1] ?? "");
     const record = readGuideThread(threadId);
     if (!record) {
       json(res, 404, { code: "guide.not_found", message: "" });
@@ -118,7 +119,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (threadMatch && method === "PATCH") {
-    const threadId = decodeURIComponent(threadMatch[1] ?? "");
+    const threadId = decodePathSegment(threadMatch[1] ?? "");
     const body = await readBody(req);
     if (body.__tooLarge || body.__invalid) {
       json(res, 400, { code: "guide.invalid", message: "" });
@@ -153,7 +154,7 @@ export async function handleGuideRoutes(
     return true;
   }
   if (messageMatch && method === "POST") {
-    const threadId = decodeURIComponent(messageMatch[1] ?? "");
+    const threadId = decodePathSegment(messageMatch[1] ?? "");
     const body = await readBody(req);
     if (body.__tooLarge || body.__invalid) {
       json(res, 400, { code: "guide.invalid", message: "" });

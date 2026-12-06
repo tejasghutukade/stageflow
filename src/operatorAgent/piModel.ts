@@ -15,12 +15,14 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import {
+  assemblePiSessionLoader,
+  createPiSessionContext,
+  prepareProviderForSession,
+} from "../agent/piSessionAssembly.js";
+import {
   createPiAgentSession,
-  createSealedResourceLoader,
   resolveWorkshopToolNames,
 } from "../agent/piSessionFactory.js";
-import { createPiSettingsManager } from "../agent/piSettings.js";
-import { createSessionContextWiring } from "../compaction/sessionWiring.js";
 import {
   cursorBridgePrompt,
   cursorCredentialMissingReason,
@@ -396,16 +398,12 @@ async function openDefaultPiSessionWork(
   if (!provider && !isUsableAuthFile(input.authPath)) {
     throw authNotConfiguredError(input.authPath);
   }
-  const additionalExtensionPaths: string[] = [];
-  let restoreProvider: (() => void) | undefined;
-  if (provider) {
-    const prepared = provider.prepare(input.modelId);
-    if (prepared.error) {
-      throw new Error(prepared.error);
-    }
-    additionalExtensionPaths.push(...prepared.extensionPaths);
-    restoreProvider = prepared.restore;
+  const preparedProvider = prepareProviderForSession(provider, input.modelId);
+  if (!preparedProvider.ok) {
+    throw new Error(preparedProvider.error);
   }
+  const additionalExtensionPaths = preparedProvider.extensionPaths;
+  const restoreProvider = preparedProvider.restore;
 
   await mkdir(input.agentDir, { recursive: true });
   if (input.piSessionDir) {
@@ -425,29 +423,22 @@ async function openDefaultPiSessionWork(
     await modelRuntime.setRuntimeApiKey("cursor", key);
   };
   await applyCursorRuntimeKey(input.modelId);
-  const settingsManager = createPiSettingsManager();
-  const contextWiring = createSessionContextWiring({ workingState: true });
-  const loader = createSealedResourceLoader({
+  const sessionContext = createPiSessionContext({ workingState: true });
+  const { settingsManager, contextWiring } = sessionContext;
+  const assembled = await assemblePiSessionLoader({
     cwd: input.cwd,
     agentDir: input.agentDir,
-    settingsManager,
-    systemPrompt: contextWiring.guidance ? `${input.systemPrompt}\n\n${contextWiring.guidance}` : input.systemPrompt,
-    extensionFactories: contextWiring.extensions,
-    ...(additionalExtensionPaths.length > 0
-      ? { additionalExtensionPaths }
-      : {}),
+    context: sessionContext,
+    systemPrompt: input.systemPrompt,
+    ...(additionalExtensionPaths.length > 0 ? { additionalExtensionPaths } : {}),
   });
-  await loader.reload();
-
-  const extensionErrors = loader.getExtensions().errors;
-  if (extensionErrors.length > 0) {
+  if (!assembled.ok) {
     restoreProvider?.();
     throw new Error(
-      `Failed to load Pi extension(s): ${extensionErrors
-        .map((e) => `${e.path}: ${e.error}`)
-        .join("; ")}`,
+      `Failed to load Pi extension(s): ${assembled.failure.kind === "extension_load_failed" ? assembled.failure.detail : assembled.failure.kind}`,
     );
   }
+  const loader = assembled.loader;
 
   const sessionManager = input.piSessionDir
     ? SessionManager.create(input.cwd, input.piSessionDir)

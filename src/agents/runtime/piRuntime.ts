@@ -12,12 +12,10 @@ import { Type } from "typebox";
 import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
 import { LOCAL_OWNER } from "../../owner/ownerScope.js";
-import { collectMcpExtensionToolNames, mcpToolMetadataMissing } from "../../agent/piAdapter.js";
+import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { attachIsolatedMcp } from "../../agent/piIsolatedMcp.js";
-import { warmIsolatedMcpMetadata } from "../../agent/piIsolatedMcpProbe.js";
-import { createPiAgentSession, createSealedResourceLoader } from "../../agent/piSessionFactory.js";
-import { createPiSettingsManager } from "../../agent/piSettings.js";
-import { createSessionContextWiring } from "../../compaction/sessionWiring.js";
+import { assemblePiSessionLoader, createPiSessionContext, prepareProviderForSession } from "../../agent/piSessionAssembly.js";
+import { createPiAgentSession } from "../../agent/piSessionFactory.js";
 import {
   cursorCredentialMissingReason,
   isCursorModelRef,
@@ -130,7 +128,7 @@ export type OpenSessionInput = {
 };
 
 export type OpenedSession = {
-  session: Pick<AgentSession, "prompt" | "subscribe" | "dispose"> & { abort?: AgentSession["abort"] };
+  session: Pick<AgentSession, "prompt" | "subscribe" | "dispose"> & { abort?: AgentSession["abort"]; getSessionStats?: AgentSession["getSessionStats"] };
   /** Tool names that exist on the session (builtins + MCP + delegation) for grant mapping. */
   toolNames: string[];
   shutdown(): Promise<void>;
@@ -199,14 +197,10 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   if (!provider && !isUsableAuthFile(authPath)) {
     throw new AgentError("agent.backend_unavailable", "Provider auth is not configured. Add credentials in Providers, then retry.");
   }
-  const extensionPaths: string[] = [];
-  let restoreProvider: (() => void) | undefined;
-  if (provider) {
-    const prepared = provider.prepare(modelId);
-    if (prepared.error) throw new AgentError("agent.backend_unavailable", prepared.error);
-    extensionPaths.push(...prepared.extensionPaths);
-    restoreProvider = prepared.restore;
-  }
+  const preparedProvider = prepareProviderForSession(provider, modelId);
+  if (!preparedProvider.ok) throw new AgentError("agent.backend_unavailable", preparedProvider.error);
+  const extensionPaths = preparedProvider.extensionPaths;
+  const restoreProvider = preparedProvider.restore;
   const cleanup = () => {
     restoreProvider?.();
   };
@@ -225,8 +219,6 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
       await modelRuntime.setRuntimeApiKey("cursor", key);
     }
-    const settingsManager = createPiSettingsManager();
-
     const mcpServers = Object.keys(definition.tools.mcp);
     const resolvedMcp =
       mcpServers.length > 0
@@ -241,35 +233,29 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       skillPaths.push(skill.filePath);
     }
 
-    const contextWiring = createSessionContextWiring({ workingState: input.workingState !== false });
+    const sessionContext = createPiSessionContext({ workingState: input.workingState !== false });
+    const { settingsManager, contextWiring } = sessionContext;
     const gateExtension = createAgentGateExtension(input.gate, contextWiring.isInternalTool);
-    const extensionFactories: InlineExtension[] = [
-      { name: "stageflow-agent-gate", factory: gateExtension },
-      ...contextWiring.extensions,
-      ...(attached.extensionFactories ?? []),
-    ];
-    const loader = createSealedResourceLoader({
+    const assembled = await assemblePiSessionLoader({
       cwd: projectRoot,
       agentDir: options.agentDir,
-      settingsManager,
-      systemPrompt: contextWiring.guidance ? `${input.systemPrompt}\n\n${contextWiring.guidance}` : input.systemPrompt,
+      context: sessionContext,
+      systemPrompt: input.systemPrompt,
+      leadingExtensions: [{ name: "stageflow-agent-gate", factory: gateExtension }],
+      attached,
       additionalExtensionPaths: extensionPaths,
-      ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
-      extensionFactories,
-      ...(attached.eventBus ? { eventBus: attached.eventBus } : {}),
+      additionalSkillPaths: skillPaths,
+      ...(resolvedMcp ? { warmMcp: { servers: resolvedMcp, cwd: projectRoot } } : {}),
     });
-    await loader.reload();
-    if (resolvedMcp && mcpToolMetadataMissing(loader)) {
-      await warmIsolatedMcpMetadata(resolvedMcp, { cwd: projectRoot });
-      await loader.reload();
-      if (mcpToolMetadataMissing(loader)) {
+    if (!assembled.ok) {
+      const failure = assembled.failure;
+      if (failure.kind === "mcp_warm_failed") throw failure.error;
+      if (failure.kind === "mcp_metadata_missing") {
         throw new AgentError("agent.backend_unavailable", `MCP tool metadata unavailable for: ${mcpServers.join(", ")}`);
       }
+      throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${failure.detail}`);
     }
-    const errors = loader.getExtensions().errors;
-    if (errors.length > 0) {
-      throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${errors.map((e) => `${e.path}: ${e.error}`).join("; ")}`);
-    }
+    const loader = assembled.loader;
 
     const toolNames = [...input.toolNames];
     toolNames.push(...contextWiring.toolNames);
@@ -667,6 +653,8 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       let text = "";
       let presentRaw = "";
       const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      let inflight: { inputTokens: number; outputTokens: number; costUsd: number } | undefined;
+      const statsBefore = session.getSessionStats?.();
       let startedAt = new Date();
       let compactionStartedAt: Date | undefined;
       const calls = new Map<string, { id: string; tool: string; input: Record<string, unknown> }>();
@@ -703,7 +691,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         arm();
         const e = event as Record<string, unknown> & {
           type?: string;
-          assistantMessageEvent?: { type?: string; delta?: string };
+          assistantMessageEvent?: { type?: string; delta?: string; partial?: { usage?: { input?: number; output?: number; cost?: { total?: number } } } };
           message?: { role?: string; model?: string; content?: unknown; usage?: { input: number; output: number; cost?: { total?: number } } };
           toolCallId?: string;
           toolName?: string;
@@ -711,6 +699,10 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           result?: { content?: unknown; isError?: boolean };
           isError?: boolean;
         };
+        if (e.type === "message_update") {
+          const partial = e.assistantMessageEvent?.partial?.usage;
+          if (partial) inflight = { inputTokens: partial.input ?? 0, outputTokens: partial.output ?? 0, costUsd: partial.cost?.total ?? 0 };
+        }
         if (e.type === "compaction_start") compactionStartedAt = new Date();
         else if (e.type === "compaction_end") {
           const end = event as unknown as CompactionEndSessionEvent;
@@ -738,7 +730,9 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           }
         } else if (e.type === "message_end" && e.message?.role === "assistant") {
           const u = e.message.usage;
-          const info = { inputTokens: u?.input ?? 0, outputTokens: u?.output ?? 0, costUsd: u?.cost?.total ?? 0 };
+          let info = { inputTokens: u?.input ?? 0, outputTokens: u?.output ?? 0, costUsd: u?.cost?.total ?? 0 };
+          if (inflight && info.inputTokens + info.outputTokens === 0 && info.costUsd === 0) info = inflight;
+          inflight = undefined;
           usage.inputTokens += info.inputTokens;
           usage.outputTokens += info.outputTokens;
           usage.costUsd += info.costUsd;
@@ -798,6 +792,20 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         const prompt = (fresh && prior.length > 0 ? `${replayPrompt(prior)}\n\nuser: ${user.text}` : user.text) + toolInstruction;
         await session.prompt(prompt);
       } finally {
+        if (input.signal.aborted && usage.inputTokens + usage.outputTokens === 0 && usage.costUsd === 0) {
+          if (inflight) {
+            usage.inputTokens += inflight.inputTokens;
+            usage.outputTokens += inflight.outputTokens;
+            usage.costUsd += inflight.costUsd;
+          } else {
+            const after = session.getSessionStats?.();
+            if (after && statsBefore) {
+              usage.inputTokens += Math.max(0, after.tokens.input - statsBefore.tokens.input);
+              usage.outputTokens += Math.max(0, after.tokens.output - statsBefore.tokens.output);
+              usage.costUsd += Math.max(0, after.cost - statsBefore.cost);
+            }
+          }
+        }
         if (stallTimer) clearTimeout(stallTimer);
         for (const release of toolHolds.values()) release();
         input.signal.removeEventListener("abort", onAbort);

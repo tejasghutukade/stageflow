@@ -81,9 +81,9 @@ export function registerMcpTools(
         "Start a pipeline run. pipeline: catalog-relative path or inline { id, stages: [...] } (YAML bodies, no uses: refs). task_path XOR task (inline task may set repository/ref or checkout; repository XOR checkout is task.binding_conflict). project_root, checkout (catalog-relative; prefer this name; absolute is absolute_path_not_allowed), checkout_override (alias of checkout), skip_gates, git_sha, ci_pr_url, ci_job_url, skills (name → { relativePath: utf-8 contents }; requires SKILL.md; under runs/<runId>/skills/, never the worktree). Returns { runId } or { runId, queued: true, queuePosition }. Errors: busy_capacity, busy_checkout, insufficient_disk, start.token_rejected, skills_*, inline_pipeline_too_large, catalog path-contract codes.",
       inputSchema: startRunFlatSchema,
     },
-    async (args) => {
+    async (args, ctx) => {
       try {
-        return await runStartRun(deps, args);
+        return await runStartRun(deps, args, ctx.mcpReq.signal);
       } catch (err) {
         if (err instanceof PipelineValidationError) {
           return textResult({ error: "Pipeline validation failed", validation: err.result }, true);
@@ -106,7 +106,7 @@ export function registerMcpTools(
     "wait_run",
     {
       description:
-        "Long-poll until a run is waiting for HITL and/or terminal (succeeded/failed), or timeout_ms. until=any (default) wakes on waiting or terminal. Abort cancels this wait, not the run. notifications/progress when _meta.progressToken is set.",
+        "Long-poll until a run is waiting for HITL and/or terminal (succeeded/failed/cancelled), or timeout_ms. until=any (default) wakes on waiting or terminal. Abort cancels this wait, not the run. notifications/progress when _meta.progressToken is set.",
       inputSchema: z.object({
         runId: z.string(),
         timeout_ms: z
@@ -121,12 +121,16 @@ export function registerMcpTools(
     },
     async ({ runId, timeout_ms, until }, ctx) => {
       const progressToken = ctx.mcpReq._meta?.progressToken;
+      const shuttingDown = (): boolean => deps.waitSignal?.aborted === true;
       const result = await waitRun({
         store,
         runId,
         timeoutMs: timeout_ms,
         until,
-        signal: ctx.mcpReq.signal,
+        signal:
+          deps.waitSignal === undefined
+            ? ctx.mcpReq.signal
+            : AbortSignal.any([ctx.mcpReq.signal, deps.waitSignal]),
         onProgress:
           progressToken !== undefined
             ? async (info) => {
@@ -145,6 +149,12 @@ export function registerMcpTools(
             : undefined,
       });
       if (!result.ok) {
+        if (result.code === "aborted" && shuttingDown()) {
+          return textResult(
+            { error: "Host is shutting down", status: 503, code: "host_shutting_down" },
+            true,
+          );
+        }
         return textResult(
           {
             error: result.error,

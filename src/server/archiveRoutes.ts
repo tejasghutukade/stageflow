@@ -7,6 +7,7 @@ import { readJsonBody } from "../agents/ndjson.js";
 import { runEffect } from "../effect/runEffect.js";
 import { BackupError, resolveBackupDownloadPath } from "../runstore/backup.js";
 import type { RunStore } from "../runstore/port.js";
+import { decodePathSegment } from "./routeSupport.js";
 
 type Json = (res: ServerResponse, status: number, body: unknown) => void;
 
@@ -82,7 +83,7 @@ export async function handleArchiveRoutes(
 
   const match = pathname.match(/^\/api\/archive\/([^/]+)$/);
   if (method === "GET" && match) {
-    const name = decodeURIComponent(match[1] ?? "");
+    const name = decodePathSegment(match[1] ?? "");
     try {
       const file = await archiveCall(() => resolveBackupDownloadPath(name, deps.homeDir));
       res.writeHead(200, {
@@ -93,6 +94,10 @@ export async function handleArchiveRoutes(
       createReadStream(file).pipe(res);
     } catch (err) {
       if (err instanceof BackupError) {
+        if (err.code === "backup_not_found") {
+          json(res, 404, { code: "not_found", error: err.message });
+          return true;
+        }
         json(res, 400, { code: err.code, error: err.message });
         return true;
       }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
@@ -32,7 +32,7 @@ describe("MCP write tools target the Host workspace", () => {
     await rm(unrelated, { recursive: true, force: true });
   });
 
-  async function withHost(fn: (base: string) => Promise<void>) {
+  async function withHost(fn: (base: string, store: ReturnType<typeof createRunStore>) => Promise<void>) {
     const store = createRunStore({ rootDir: path.join(home, "store") });
     const { server } = await startUiServer({
       agent: scriptedFakeAgent([]),
@@ -45,7 +45,7 @@ describe("MCP write tools target the Host workspace", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("address");
     try {
-      await fn(`http://127.0.0.1:${address.port}`);
+      await fn(`http://127.0.0.1:${address.port}`, store);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
       await store.close();
@@ -99,6 +99,56 @@ describe("MCP write tools target the Host workspace", () => {
       const read = await mcpCall(base, "read_pipeline", { path: "pipelines/read-demo.pipeline.yaml", view: "package" });
       expect(read.isError, JSON.stringify(read.content)).toBe(false);
       expect(JSON.stringify(read.payload)).toContain("read-demo");
+    });
+  });
+
+  it("read_pipeline dag and validate without project_root find a workspace pipeline even with a registered project", async () => {
+    await withHost(async (base, store) => {
+      const workspace = workspaceCatalogPath();
+      await mkdir(path.join(workspace, "pipelines"), { recursive: true });
+      await writeFile(
+        path.join(workspace, "pipelines", "dag-demo.pipeline.yaml"),
+        [
+          "id: dag-demo",
+          "stages:",
+          "  - id: only",
+          "    model: anthropic/claude-sonnet-4-5",
+          "    system_prompt: Do the thing.",
+          "    io:",
+          "      input: { schema: { type: object } }",
+          "      output: { schema: { type: object } }",
+          "",
+        ].join("\n"),
+      );
+      const registered = await mkdtemp(path.join(tmpdir(), "sf-wt-reg-"));
+      try {
+        await store.ensureProject(registered);
+        const dag = await mcpCall(base, "read_pipeline", { path: "pipelines/dag-demo.pipeline.yaml", view: "dag" });
+        expect(dag.isError, JSON.stringify(dag.content)).toBe(false);
+        expect(JSON.stringify(dag.payload)).toContain("dag-demo");
+        const validated = await mcpCall(base, "validate", {
+          kind: "pipeline",
+          pipeline: "pipelines/dag-demo.pipeline.yaml",
+        });
+        expect(validated.isError, JSON.stringify(validated.content)).toBe(false);
+        expect(JSON.stringify(validated.payload)).not.toContain("not found");
+        await mkdir(path.join(workspace, "tasks"), { recursive: true });
+        await writeFile(path.join(workspace, "tasks", "dag-task.task.yaml"), "id: dag-task\ngoal: g\n");
+        const started = await mcpCall(base, "start_run", {
+          pipeline: "pipelines/dag-demo.pipeline.yaml",
+          task_path: "tasks/dag-task.task.yaml",
+        });
+        expect(started.isError, JSON.stringify(started.content)).toBe(false);
+        expect(started.payload.project_root).toBe("workspace");
+        const registeredDag = await mcpCall(base, "read_pipeline", {
+          path: "pipelines/dag-demo.pipeline.yaml",
+          view: "dag",
+          project_root: registered,
+        });
+        expect(registeredDag.isError).toBe(true);
+      } finally {
+        await rm(registered, { recursive: true, force: true });
+      }
     });
   });
 

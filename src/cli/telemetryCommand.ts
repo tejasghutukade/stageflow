@@ -41,6 +41,7 @@ export function formatTelemetryStatus(
     `install_id: ${state.installId}`,
   ];
   if (state.locked === null && telemetryForcedOn(snapshot)) {
+    lines.splice(3, 0, "forced_on: yes (STAGEFLOW_TELEMETRY=1)");
     lines.push("note: Telemetry is forced on by STAGEFLOW_TELEMETRY=1");
   }
   return lines;
@@ -135,7 +136,7 @@ export function runTelemetryCommand(
     } catch (err) {
       if (err instanceof TelemetryConsentError && err.code === "TELEMETRY_LOCKED") {
         const locked = consent.getState().locked;
-        const cause = lockCause(snapshot, locked);
+        const cause = lockCause(snapshot, locked) ?? (telemetryForcedOn(snapshot) ? "STAGEFLOW_TELEMETRY=1, forced on" : null);
         const detail = cause ? ` (${cause})` : "";
         out.error(`Telemetry consent is locked${detail}`);
         return 1;

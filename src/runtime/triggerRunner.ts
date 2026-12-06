@@ -26,7 +26,7 @@ export async function fireTrigger(
   triggerId: string,
   store: RunStore,
   runManager: RunManager,
-  options: { cwd?: string; project_root?: string; task?: TaskFile; owner: OwnerScope },
+  options: { cwd?: string; project_root?: string; task?: TaskFile; owner: OwnerScope; dispatchKey?: string },
 ): Promise<StartRunResult> {
   const blocked = hostWorkRefusal();
   if (blocked) return blocked;
@@ -108,14 +108,20 @@ export async function fireTrigger(
     enabled: trigger.enabled,
   });
 
+  const replayed =
+    options.dispatchKey !== undefined
+      ? await store.findRunByDispatchKey?.(options.dispatchKey)
+      : undefined;
+
   const started = await runManager.startRun({
     pipeline: pipelinePath,
     task: taskInput,
     projectRoot: match.rootPath,
     owner: options.owner,
+    ...(options.dispatchKey !== undefined ? { dispatchKey: options.dispatchKey } : {}),
   });
 
-  if (started.ok) {
+  if (started.ok && replayed === undefined) {
     await store.recordTriggerFired(storeId, started.runId);
   }
 

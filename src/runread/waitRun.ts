@@ -87,7 +87,11 @@ export function isWaitingProjection(
 export function isTerminalProjection(
   projection: Pick<RunProjection, "status">,
 ): boolean {
-  return projection.status === "succeeded" || projection.status === "failed";
+  return (
+    projection.status === "succeeded" ||
+    projection.status === "failed" ||
+    projection.status === "cancelled"
+  );
 }
 
 export function classifyWaitWake(

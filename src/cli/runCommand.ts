@@ -571,6 +571,10 @@ export async function runRunCommand(
   }
 
   if (!parsed.task || !parsed.pipeline) {
+    if (parsed.json) {
+      out.log(JSON.stringify({ error: "Missing --task and/or --pipeline" }, null, 2));
+      return 1;
+    }
     out.error("Missing --task and/or --pipeline");
     out.error(RUN_USAGE);
     return 1;
