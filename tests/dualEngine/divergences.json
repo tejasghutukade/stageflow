@@ -276,11 +276,15 @@
   },
   "two-sequential-forks-join/branch-b fails last": {
     "fields": [
+      "happensBefore",
+      "stages.join-doc.attempts",
+      "stages.join-doc.envelope",
+      "stages.join-doc.final",
       "stages.path-a.final",
       "stages.path-b.final"
     ],
-    "reason": "The old engine writes `skipped` for stages downstream of a failed stage; the new engine leaves them not_started.",
-    "issue": 191
+    "reason": "The old engine skips path-a and path-b after branch-b fails, which lets join-doc run on branch-a alone; the new engine halts and never starts join-doc. path-a and path-b are also skipped versus not_started (#191).",
+    "issue": 194
   },
   "two-sequential-forks-join/root clarify fails": {
     "fields": [
