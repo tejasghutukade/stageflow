@@ -98,7 +98,7 @@ The old engine is the spec. `tests/engine.dualEngine.test.ts` runs every file in
 
 **Read the report.** The test prints one line per fixture and writes `test-results/dual-engine.json` (gitignored): a row per fixture and scenario with `agree`, `diverge(listed)`, `diverge` (a failure) or `unsupported(...)`. A fixture the current engine refuses to start with the sample task is also `unsupported`.
 
-**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). If the scenario now agrees, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
+**Divergences.** `divergences.json` maps `<fixture>/<scenario>` to `{ "fields": [...], "reason": "...", "issue": N }`. The entry passes only when exactly those fields differ (`stages.x.final`, `stages.x.attempts`, `stages.x.envelope`, `status`, `happensBefore`). `allowAgree: true` also passes when the runs match, for a difference the current engine only shows when it schedules the join before it records the failure. If the scenario now agrees and `allowAgree` is not set, the test fails with "stale divergence, remove it"; an entry for a scenario that does not exist fails too. Each entry cites the issue that will fix the new engine, and that fix removes the entry. The new engine is changed to match the old one, never the reverse.
 
 ## Not an event
 

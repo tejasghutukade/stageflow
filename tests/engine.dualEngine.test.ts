@@ -8,7 +8,7 @@ import { isPreRunRejection, loadFixture, runOnCurrentEngine, runOnNewEngine } fr
 import { scenariosFor } from "./dualEngine/scenarios.js";
 import { PIPELINES_DIR, REPO_ROOT } from "./helpers/fixturePaths.js";
 
-type Divergence = { fields: string[]; reason: string; issue: number };
+type Divergence = { fields: string[]; reason: string; issue: number; allowAgree?: boolean };
 const known = divergences as Record<string, Divergence>;
 
 type Row = { fixture: string; scenario: string; result: string };
@@ -60,7 +60,7 @@ describe("dual engine: both engines agree on every fixture", () => {
         const differing = diffs.map((d) => d.field).sort();
         if (diffs.length === 0) {
           result = "agree";
-          if (listed !== undefined) {
+          if (listed !== undefined && listed.allowAgree !== true) {
             failures.push(`${key}: stale divergence, remove it`);
           }
         } else if (
