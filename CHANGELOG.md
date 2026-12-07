@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.2] - 2026-12-07
+
+### Changed
+- Internal: the next engine handles verify repair, manual recovery, retry, resume and abandon as events.
+
 ## [0.73.1] - 2026-12-06
 
 ### Changed

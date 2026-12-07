@@ -13,8 +13,6 @@ export function unsupportedEngineFeatures(pipeline: EnginePipeline): string[] {
     for (const edge of node.needsEdges) {
       if (edge.if !== undefined) found.add("conditional_edge");
     }
-    if (node.completion !== undefined) found.add("verify");
-    if (node.recovery !== undefined) found.add("on_verify_fail");
     if (node.feedback_loop !== undefined) found.add("feedback_loop");
     if (node.routeFunction !== undefined) found.add("function_route");
     if (node.fork !== undefined) found.add("fork");

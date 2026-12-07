@@ -1,3 +1,4 @@
+import { isStageTimeoutReason } from "../agent/stageTimeout.js";
 import { predecessorEdges } from "../config/pipelineNeeds.js";
 import {
   joinAllowsRun,
@@ -6,9 +7,15 @@ import {
 } from "../config/joinReadiness.js";
 import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
+import type { RecoveryPolicy } from "../types/completion.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StageGateKind } from "../types/stage.js";
 import type { StoredRunEvent } from "./events.js";
+
+/** The reason the current engine records when an operator abandons a running stage. */
+export const STAGE_ABANDONED_REASON = "process_interrupted: operator abandoned stage";
+
+export type AttemptCarry = { failedChecks?: unknown; guidance?: string };
 
 export type EnginePipeline = { dag: RunPipelineDagSnapshot };
 
@@ -17,7 +24,7 @@ export type GateRef = { gateId: string; kind: StageGateKind; prompt: unknown };
 export type GateAnswer = { gateId: string; answer: unknown };
 
 export type Command =
-  | { type: "ScheduleStage"; stageInstanceId: string; attempt: number }
+  | { type: "ScheduleStage"; stageInstanceId: string; attempt: number; carry?: AttemptCarry }
   | {
       type: "SkipStage";
       stageInstanceId: string;
@@ -28,6 +35,7 @@ export type Command =
       type: "ResumeAttempt";
       stageInstanceId: string;
       attempt: number;
+      mode: "answers" | "continue";
       answers: GateAnswer[];
     }
   | { type: "FinishRun"; status: "succeeded" | "failed" | "cancelled" };
@@ -37,6 +45,7 @@ export type InstanceState =
   | "scheduled"
   | "running"
   | "waiting"
+  | "recovery_pending"
   | "succeeded"
   | "failed"
   | "skipped";
@@ -45,9 +54,29 @@ export type FoldedInstance = {
   state: InstanceState;
   attempt: number;
   envelope?: StageEnvelope;
-  /** Set when every gate opened since the last resume of this attempt has an answer. */
-  resume?: { answers: GateAnswer[] };
+  /**
+   * Gate answers for `mode: "answers"`, or a timeout resume for `mode: "continue"`.
+   * Set when the attempt should be continued rather than started again.
+   */
+  resume?: { mode: "answers" | "continue"; answers: GateAnswer[] };
+  failure?: { reason: string; code?: string };
+  /** Evidence for the next attempt, from a verify failure or a recovery retry. */
+  carry?: AttemptCarry;
+  verify?: { reason: string; failedChecks?: unknown };
+  /** `RecoveryDecided` stop: the stage stays failed for this run. */
+  recoveryStopped?: boolean;
+  /** Operator abandon. A later attempt outcome does not clear it. */
+  abandoned?: boolean;
+  /** Schedule even while another failure is halting the run. */
+  forceSchedule?: boolean;
+  /** Set while the stage is skipped because of this stage. */
+  skipCause?: string;
 };
+
+export function isTimeoutFailure(failure: { reason: string; code?: string } | undefined): boolean {
+  if (failure === undefined) return false;
+  return failure.code === "STAGE_TIMEOUT" || isStageTimeoutReason(failure.reason);
+}
 
 export type TrackedGate = GateRef & {
   stageInstanceId: string;
@@ -76,6 +105,8 @@ export function readGateWindows(events: readonly StoredRunEvent[]): Map<string, 
       case "AttemptSucceeded":
       case "AttemptFailed":
       case "StageSkipped":
+      case "VerifyFailed":
+      case "StageAbandoned":
         fresh(event.stageInstanceId);
         break;
       case "GateOpened": {
@@ -116,9 +147,51 @@ export type FoldedRun = {
   finished: "succeeded" | "failed" | "cancelled" | undefined;
 };
 
+function recoveryOf(
+  dag: RunPipelineDagSnapshot | undefined,
+  stageInstanceId: string,
+): RecoveryPolicy | undefined {
+  return dag?.nodes?.find((node) => node.id === stageInstanceId)?.recovery;
+}
+
+function checksCarry(include: boolean, failedChecks: unknown): AttemptCarry | undefined {
+  if (!include) return undefined;
+  return { failedChecks };
+}
+
+function reopenSkippedBecause(instances: Map<string, FoldedInstance>, root: string): void {
+  for (const [id, inst] of [...instances]) {
+    if (inst.state === "skipped" && inst.skipCause === root) {
+      instances.set(id, { state: "pending", attempt: inst.attempt });
+    }
+  }
+}
+
+function scheduleStage(stageInstanceId: string, attempt: number, carry?: AttemptCarry): Command {
+  return {
+    type: "ScheduleStage",
+    stageInstanceId,
+    attempt,
+    ...(carry !== undefined ? { carry } : {}),
+  };
+}
+
+/** Every parent skipped for this same stage. Otherwise the join was skipped for another reason. */
+function joinStallCause(pipeline: EnginePipeline, stageInstanceId: string, folded: FoldedRun): string | undefined {
+  const node = pipeline.dag.nodes.find((candidate) => candidate.id === stageInstanceId);
+  if (node === undefined) return undefined;
+  const parents = predecessorEdges(node).map((edge) => edge.id);
+  if (parents.length === 0) return undefined;
+  const causes = parents.map((id) => folded.instances.get(id)?.skipCause);
+  const first = causes[0];
+  if (first === undefined || causes.some((cause) => cause !== first)) return undefined;
+  return first;
+}
+
 /** Folds the log into per-instance state. Pure; never mutates `events`. */
 export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
   const instances = new Map<string, FoldedInstance>();
+  let dag: RunPipelineDagSnapshot | undefined;
   let cancelled = false;
   let finished: FoldedRun["finished"];
   const set = (id: string, next: FoldedInstance) => {
@@ -126,33 +199,156 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
   };
   for (const { event } of events) {
     switch (event.type) {
+      case "RunStarted":
+        dag = event.dag;
+        break;
       case "StageScheduled":
-        set(event.stageInstanceId, { state: "scheduled", attempt: event.attempt });
+      case "AttemptStarted": {
+        const previous = instances.get(event.stageInstanceId);
+        const carry =
+          previous?.carry !== undefined &&
+          (event.attempt === previous.attempt || event.attempt === previous.attempt + 1)
+            ? previous.carry
+            : undefined;
+        set(event.stageInstanceId, {
+          state: event.type === "StageScheduled" ? "scheduled" : "running",
+          attempt: event.attempt,
+          ...(carry !== undefined ? { carry } : {}),
+        });
         break;
-      case "AttemptStarted":
-        set(event.stageInstanceId, { state: "running", attempt: event.attempt });
-        break;
-      case "AttemptSucceeded":
+      }
+      case "AttemptSucceeded": {
+        const current = instances.get(event.stageInstanceId);
+        if (current?.abandoned) break;
         set(event.stageInstanceId, {
           state: "succeeded",
           attempt: event.attempt,
           envelope: event.envelope,
         });
         break;
-      case "AttemptFailed":
-        set(event.stageInstanceId, { state: "failed", attempt: event.attempt });
+      }
+      case "AttemptFailed": {
+        const current = instances.get(event.stageInstanceId);
+        if (current?.abandoned) break;
+        set(event.stageInstanceId, {
+          state: "failed",
+          attempt: event.attempt,
+          failure: {
+            reason: event.reason,
+            ...(event.code !== undefined ? { code: event.code } : {}),
+          },
+        });
         break;
+      }
       case "StageSkipped":
         set(event.stageInstanceId, {
           state: "skipped",
           attempt: instances.get(event.stageInstanceId)?.attempt ?? 0,
+          ...(event.causeStageInstanceId !== undefined ? { skipCause: event.causeStageInstanceId } : {}),
         });
         break;
+      case "VerifyFailed": {
+        if (instances.get(event.stageInstanceId)?.abandoned) break;
+        const recovery = recoveryOf(dag, event.stageInstanceId);
+        if (recovery?.mode === "repair" && event.attempt < recovery.max_attempts) {
+          const carry = checksCarry(recovery.include_failed_checks, event.failedChecks);
+          set(event.stageInstanceId, {
+            state: "pending",
+            attempt: event.attempt,
+            ...(carry !== undefined ? { carry } : {}),
+          });
+        } else if (recovery?.mode === "manual") {
+          set(event.stageInstanceId, {
+            state: "recovery_pending",
+            attempt: event.attempt,
+            verify: {
+              reason: event.reason,
+              ...(event.failedChecks !== undefined ? { failedChecks: event.failedChecks } : {}),
+            },
+          });
+        } else {
+          set(event.stageInstanceId, {
+            state: "failed",
+            attempt: event.attempt,
+            failure: { reason: event.reason },
+          });
+        }
+        break;
+      }
+      case "RecoveryDecided": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst?.state !== "recovery_pending") break;
+        if (event.action === "stop") {
+          set(event.stageInstanceId, {
+            state: "failed",
+            attempt: inst.attempt,
+            failure: { reason: inst.verify?.reason ?? "recovery stopped" },
+            recoveryStopped: true,
+          });
+          break;
+        }
+        const recovery = recoveryOf(dag, event.stageInstanceId);
+        const carry: AttemptCarry = {};
+        if (event.guidance !== undefined) carry.guidance = event.guidance;
+        if (
+          recovery?.mode === "manual" &&
+          recovery.include_failed_checks === true &&
+          inst.verify?.failedChecks !== undefined
+        ) {
+          carry.failedChecks = inst.verify.failedChecks;
+        }
+        set(event.stageInstanceId, {
+          state: "pending",
+          attempt: inst.attempt,
+          forceSchedule: true,
+          ...(Object.keys(carry).length > 0 ? { carry } : {}),
+        });
+        break;
+      }
+      case "RetryRequested": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst === undefined || inst.state !== "failed" || inst.recoveryStopped === true) break;
+        reopenSkippedBecause(instances, event.stageInstanceId);
+        set(event.stageInstanceId, {
+          state: "pending",
+          attempt: inst.attempt,
+          forceSchedule: true,
+        });
+        break;
+      }
+      case "ResumeRequested": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst === undefined || inst.attempt !== event.attempt) break;
+        const timedOut = inst.state === "failed" && isTimeoutFailure(inst.failure);
+        const interrupted = inst.state === "running";
+        if (!timedOut && !interrupted) break;
+        reopenSkippedBecause(instances, event.stageInstanceId);
+        set(event.stageInstanceId, {
+          state: "running",
+          attempt: inst.attempt,
+          resume: { mode: "continue", answers: [] },
+        });
+        break;
+      }
+      case "StageAbandoned": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst === undefined || (inst.state !== "running" && inst.state !== "scheduled")) break;
+        set(event.stageInstanceId, {
+          state: "failed",
+          attempt: inst.attempt,
+          failure: { reason: STAGE_ABANDONED_REASON },
+          abandoned: true,
+        });
+        break;
+      }
       case "RunCancelled":
         cancelled = true;
         break;
       case "RunFinished":
         finished = event.status;
+        break;
+      case "RunReopened":
+        finished = undefined;
         break;
       default:
         break;
@@ -175,7 +371,10 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
     }
     instances.set(id, {
       ...inst,
-      resume: { answers: slots.map((slot): GateAnswer => ({ gateId: slot.gateId, answer: slot.answer })) },
+      resume: {
+        mode: "answers",
+        answers: slots.map((slot): GateAnswer => ({ gateId: slot.gateId, answer: slot.answer })),
+      },
     });
   }
   return { instances, cancelled, finished };
@@ -188,8 +387,12 @@ function toScheduleState(state: InstanceState | undefined): StageScheduleState {
       return "pending";
     case "scheduled":
     case "running":
+    case "recovery_pending":
       return "active";
-    default:
+    case "waiting":
+    case "succeeded":
+    case "failed":
+    case "skipped":
       return state;
   }
 }
@@ -274,7 +477,13 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   const commands: Command[] = [];
   const kind = new Map<string, Command>();
   for (const id of skipIds) {
-    kind.set(id, { type: "SkipStage", stageInstanceId: id, reason: "join_stalled" });
+    const cause = joinStallCause(pipeline, id, folded);
+    kind.set(id, {
+      type: "SkipStage",
+      stageInstanceId: id,
+      reason: "join_stalled",
+      ...(cause !== undefined ? { causeStageInstanceId: cause } : {}),
+    });
   }
   for (const [id, cause] of upstreamFailed) {
     kind.set(id, {
@@ -285,8 +494,14 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     });
   }
   for (const id of readyIds) {
-    const attempt = (folded.instances.get(id)?.attempt ?? 0) + 1;
-    kind.set(id, { type: "ScheduleStage", stageInstanceId: id, attempt });
+    const inst = folded.instances.get(id);
+    const attempt = (inst?.attempt ?? 0) + 1;
+    kind.set(id, scheduleStage(id, attempt, inst?.carry));
+  }
+  for (const node of dag.nodes) {
+    const inst = folded.instances.get(node.id);
+    if (inst?.forceSchedule !== true || inst.state !== "pending") continue;
+    kind.set(node.id, scheduleStage(node.id, inst.attempt + 1, inst.carry));
   }
   for (const node of dag.nodes) {
     const inst = folded.instances.get(node.id);
@@ -295,13 +510,21 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
       type: "ResumeAttempt",
       stageInstanceId: node.id,
       attempt: inst.attempt,
+      mode: inst.resume.mode,
       answers: inst.resume.answers,
     });
   }
   for (const id of sortCommands(pipeline, [...kind.keys()])) commands.push(kind.get(id)!);
 
   if (commands.length > 0 || active > 0) return commands;
-  if (dag.nodes.some((n) => folded.instances.get(n.id)?.state === "waiting")) return [];
+  if (
+    dag.nodes.some((n) => {
+      const state = folded.instances.get(n.id)?.state;
+      return state === "waiting" || state === "recovery_pending";
+    })
+  ) {
+    return [];
+  }
 
   const anyFailed = dag.nodes.some((n) => states.get(n.id) === "failed");
   const anyLeft = dag.nodes.some((n) => states.get(n.id) === "pending");

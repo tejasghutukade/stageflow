@@ -42,7 +42,7 @@ export class MemoryRunEventStore implements RunEventStore {
     checkAppendRules({
       runId,
       lastSeq: last?.seq ?? 0,
-      lastEventType: last?.event.type,
+      lastEvent: last?.event,
       expectedLastSeq,
       events: parsed,
     });

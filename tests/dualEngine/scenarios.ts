@@ -1,9 +1,15 @@
+import { stageTimeoutReason } from "../../src/agent/stageTimeout.js";
 import type { EnginePipeline } from "../../src/engine/decide.js";
 import { okEnvelope } from "../helpers/envelopes.js";
 import { answerForGate, type ScriptedGate } from "./gatePrompt.js";
-import type { DualEngineScript, ScriptedAttempt } from "./script.js";
+import type { DualEngineScript, ScenarioStep, ScriptedAttempt } from "./script.js";
 
-export type Scenario = { name: string; script: DualEngineScript; maxActiveStages?: number };
+export type Scenario = {
+  name: string;
+  script: DualEngineScript;
+  maxActiveStages?: number;
+  steps?: ScenarioStep[];
+};
 
 export const failOnce = (reason = "scripted failure"): DualEngineScript[string] => [{ status: "failed", reason }];
 
@@ -116,6 +122,87 @@ export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
           asked([{ gateId: "plan-q", kind: "free_text" }], succeeded("implementation-plan")),
         ],
       },
+    },
+  ],
+  "diamond-fan-in": [
+    {
+      name: "retry root clarify",
+      script: {
+        clarify: [
+          { status: "failed", reason: "scripted failure" },
+          { status: "succeeded", envelope: okEnvelope("clarify") },
+        ],
+      },
+      steps: [{ op: "retry", stageId: "clarify" }],
+    },
+    {
+      name: "abandon research",
+      script: {
+        research: [{ status: "hold" }],
+        validation: [{ status: "succeeded", envelope: okEnvelope("validation"), delayMs: ORDER_GAP_MS }],
+      },
+      steps: [{ op: "abandon", stageId: "research" }],
+    },
+  ],
+  "parallel-retry-fanout": [
+    {
+      name: "retry implementation-plan",
+      script: {
+        "implementation-plan": [
+          { status: "failed", reason: "scripted failure" },
+          { status: "succeeded", envelope: okEnvelope("implementation-plan") },
+        ],
+      },
+      steps: [{ op: "retry", stageId: "implementation-plan" }],
+    },
+  ],
+  "verify-repair": [
+    {
+      name: "verify fails then repairs",
+      script: {
+        check: [
+          {
+            status: "verify_failed",
+            envelope: okEnvelope("check"),
+            reason: "Completion verification failed: marker",
+            failedChecks: [{ id: "marker" }],
+          },
+          { status: "succeeded", envelope: okEnvelope("check") },
+        ],
+      },
+    },
+  ],
+  "verify-manual": [
+    {
+      name: "recover after verify fails",
+      script: {
+        check: [
+          {
+            status: "verify_failed",
+            envelope: okEnvelope("check"),
+            reason: "Completion verification failed: marker",
+            failedChecks: [{ id: "marker" }],
+          },
+          { status: "succeeded", envelope: okEnvelope("check") },
+        ],
+      },
+      steps: [{ op: "recover", stageId: "check", action: "retry", guidance: "write the marker" }],
+    },
+  ],
+  "linear-explicit": [
+    {
+      name: "resume clarify after timeout",
+      script: {
+        clarify: [
+          {
+            status: "failed",
+            reason: stageTimeoutReason(1000),
+            code: "STAGE_TIMEOUT",
+            onResume: { status: "succeeded", envelope: okEnvelope("clarify") },
+          },
+        ],
+      },
+      steps: [{ op: "resume", stageId: "clarify" }],
     },
   ],
   "plan-review-proving": [

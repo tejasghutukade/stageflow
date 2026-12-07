@@ -11,7 +11,7 @@ import {
   RUN_EVENT_VERSION,
   runEventSchema,
   type NewRunEvent,
-  type RunEventType,
+  type RunEvent,
   type StoredRunEvent,
 } from "../../engine/events.js";
 
@@ -39,13 +39,24 @@ export class SqliteRunEventStore implements RunEventStore {
       return this.db.transaction((): { lastSeq: number } => {
         const last = this.db
           .prepare(
-            `SELECT seq, type FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT 1`,
+            `SELECT seq, payload_json FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT 1`,
           )
-          .get(runId) as { seq: number; type: string } | undefined;
+          .get(runId) as { seq: number; payload_json: string } | undefined;
+        let lastEvent: RunEvent | undefined;
+        if (last !== undefined) {
+          try {
+            const parsedLast = runEventSchema.safeParse(JSON.parse(last.payload_json));
+            if (!parsedLast.success) throw new RunEventStoreError("EVENT_STORAGE_FAILED", runId);
+            lastEvent = parsedLast.data;
+          } catch (error) {
+            if (error instanceof RunEventStoreError) throw error;
+            throw new RunEventStoreError("EVENT_STORAGE_FAILED", runId);
+          }
+        }
         checkAppendRules({
           runId,
           lastSeq: last?.seq ?? 0,
-          lastEventType: last?.type as RunEventType | undefined,
+          lastEvent,
           expectedLastSeq,
           events: parsed,
         });
