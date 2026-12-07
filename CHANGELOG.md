@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-06
+
+### Changed
+- Control tokens are off unless you set one, or turn generation on with `require_control_token: true` in `$STAGEFLOW_HOME/config.yaml` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`. A loopback Host no longer mints `control-token` on first start. A bind that is not loopback still refuses to start without a token. The shipped Compose file sets `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` because the process inside the container binds `0.0.0.0`.
+
 ## [0.72.1] - 2026-12-06
 
 ### Changed

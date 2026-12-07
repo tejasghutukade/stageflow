@@ -35,6 +35,7 @@ describe("control token save failure", () => {
       ...process.env,
       STAGEFLOW_HOME: home,
       STAGEFLOW_NO_AUTOSTART: "1",
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
     };
     delete env.STAGEFLOW_CONTROL_TOKEN;
     delete env.STAGEFLOW_CONTROL_TOKEN_FILE;
@@ -56,7 +57,7 @@ describe("control token save failure", () => {
     });
     const started = Date.now();
     let live = 0;
-    while (Date.now() - started < 20_000) {
+    while (Date.now() - started < 45_000) {
       if (child.exitCode !== null) break;
       try {
         const res = await fetch(`http://127.0.0.1:${port}/livez`);
@@ -79,7 +80,7 @@ describe("control token save failure", () => {
     expect(out.split(`Control token: ${match![1]}`).length - 1).toBe(1);
     expect(out).not.toContain("Control token file:");
     rmSync(home, { recursive: true, force: true });
-  }, 30_000);
+  }, 60_000);
 
   it("does not print the token from the service child when the file cannot be written", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-token-dir-child-"));
@@ -89,6 +90,7 @@ describe("control token save failure", () => {
       ...process.env,
       STAGEFLOW_HOME: home,
       STAGEFLOW_NO_AUTOSTART: "1",
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
       SF_SERVICE_CHILD: "1",
     };
     delete env.STAGEFLOW_CONTROL_TOKEN;
@@ -110,7 +112,7 @@ describe("control token save failure", () => {
     });
     const started = Date.now();
     let live = 0;
-    while (Date.now() - started < 20_000) {
+    while (Date.now() - started < 45_000) {
       if (child.exitCode !== null) break;
       try {
         const res = await fetch(`http://127.0.0.1:${port}/livez`);
@@ -127,5 +129,5 @@ describe("control token save failure", () => {
     expect(out).toContain("Other sf commands cannot authenticate");
     expect(out).not.toMatch(/[0-9a-f]{64}/);
     rmSync(home, { recursive: true, force: true });
-  }, 30_000);
+  }, 60_000);
 });

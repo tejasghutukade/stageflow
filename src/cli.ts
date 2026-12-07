@@ -909,11 +909,11 @@ async function printIfHostAlreadyRunning(options: {
   console.log(`Stageflow is already running at ${base}`);
   console.log(`Operator console: ${base}`);
   const source = activeControlTokenSource();
-  console.log(
-    source.tokenFile !== null
-      ? `Control token file: ${source.tokenFile}`
-      : "Control token: set by the operator in STAGEFLOW_CONTROL_TOKEN",
-  );
+  if (source.tokenFile !== null) {
+    console.log(`Control token file: ${source.tokenFile}`);
+  } else if (source.source === "env") {
+    console.log("Control token: set by the operator in STAGEFLOW_CONTROL_TOKEN");
+  }
   if (options.command === "ui" && !isNoOpenEnabled(options.noOpen)) {
     openBrowser(consoleOpenUrl(base, await mintConsoleLoginCodeOverHttp(base)));
   }

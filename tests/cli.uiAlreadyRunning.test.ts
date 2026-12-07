@@ -20,6 +20,7 @@ describe("sf ui when a Host is already running", () => {
   const prevHome = process.env.STAGEFLOW_HOME;
   const prevToken = process.env.STAGEFLOW_CONTROL_TOKEN;
   const prevFile = process.env.STAGEFLOW_CONTROL_TOKEN_FILE;
+  const prevRequire = process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
 
   afterEach(() => {
     setOpenBrowserForTests(undefined);
@@ -31,6 +32,8 @@ describe("sf ui when a Host is already running", () => {
     else process.env.STAGEFLOW_CONTROL_TOKEN = prevToken;
     if (prevFile === undefined) delete process.env.STAGEFLOW_CONTROL_TOKEN_FILE;
     else process.env.STAGEFLOW_CONTROL_TOKEN_FILE = prevFile;
+    if (prevRequire === undefined) delete process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
+    else process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN = prevRequire;
   });
 
   it("opens the console with the file token and does not rewrite the file", async () => {
@@ -41,6 +44,7 @@ describe("sf ui when a Host is already running", () => {
     chmodSync(tokenFile, 0o600);
     const before = statSync(tokenFile);
     process.env.STAGEFLOW_HOME = home;
+    process.env.STAGEFLOW_REQUIRE_CONTROL_TOKEN = "1";
     delete process.env.STAGEFLOW_CONTROL_TOKEN;
     delete process.env.STAGEFLOW_CONTROL_TOKEN_FILE;
     resetGlobalStageflowHomeForTests();

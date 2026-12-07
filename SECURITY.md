@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.72.x  | Yes       |
-| < 0.72  | No        |
+| 0.73.x  | Yes       |
+| < 0.73  | No        |
 ## Reporting a Vulnerability
 
 **Please do not open a public GitHub issue for security vulnerabilities.**

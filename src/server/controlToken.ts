@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
   constants as fsConstants,
+  existsSync,
   fchmodSync,
   fsyncSync,
   lstatSync,
@@ -16,6 +17,7 @@ import {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { loadHostConfig, parseBool } from "../config/hostConfig.js";
 import { SecretFromEnvError, readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 import { SF_STAGE_WORKER } from "../runtime/stageWorkerProtocol.js";
@@ -219,6 +221,7 @@ export function activeControlTokenSource(
   const file = env.STAGEFLOW_CONTROL_TOKEN_FILE?.trim();
   if (file) return { tokenFile: file };
   if (env.STAGEFLOW_CONTROL_TOKEN?.trim()) return { tokenFile: null, source: "env" };
+  if (!controlTokenRequired(env)) return { tokenFile: null };
   return { tokenFile: controlTokenFilePath(env) };
 }
 
@@ -348,20 +351,37 @@ function writeControlTokenAtomic(filePath: string, token: string): void {
 }
 
 /**
- * When the operator did not set a control token, reuse
+ * Control-token generation is off unless `STAGEFLOW_REQUIRE_CONTROL_TOKEN` is
+ * `1`/`true` or `$STAGEFLOW_HOME/config.yaml` sets `require_control_token: true`.
+ * Env wins over the file. An explicit `STAGEFLOW_CONTROL_TOKEN` / `_FILE` / named
+ * token is separate: that secret is used whether or not generation is on.
+ */
+export function controlTokenRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
+  if (raw !== undefined) return parseBool(raw, "STAGEFLOW_REQUIRE_CONTROL_TOKEN");
+  const home = resolveControlTokenHome(env);
+  if (home === undefined) return false;
+  const configFilePath = path.join(home, "config.yaml");
+  if (!existsSync(configFilePath)) return false;
+  return loadHostConfig({ env, homeDir: home, configFilePath }).requireControlToken;
+}
+
+/**
+ * When generation is on and the operator did not set a control token, reuse
  * `$STAGEFLOW_HOME/control-token` if it is a regular 0600 file owned by this
  * user and the token is valid. Otherwise mint a token in memory. The file is
  * written by `commitHostControlToken` after listen succeeds, so a failed bind
- * does not replace the live Host's token.
+ * does not replace the live Host's token. Generation is off by default.
  * `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` stays an explicit opt-in to start
- * with no token.
+ * with no token, including when generation is on.
  */
 export function ensureHostControlToken(
   env: NodeJS.ProcessEnv = process.env,
 ): EnsuredHostControlToken {
   if (
     operatorSetControlToken(env) ||
-    env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND === "1"
+    env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND === "1" ||
+    !controlTokenRequired(env)
   ) {
     return { generated: false };
   }
@@ -513,7 +533,7 @@ export function resolveClientBearerToken(
   if (driveRaw !== undefined) {
     return validateToken(driveRaw, "STAGEFLOW_CONTROL_TOKEN");
   }
-  if (env[SF_STAGE_WORKER] !== "1") {
+  if (env[SF_STAGE_WORKER] !== "1" && controlTokenRequired(env)) {
     const installed = readInstalledControlToken(env);
     if (installed !== undefined && installed.length > 0) {
       return validateToken(installed, "STAGEFLOW_CONTROL_TOKEN");
@@ -537,7 +557,7 @@ export function describeClientTokenSource(
   const file = env.STAGEFLOW_CONTROL_TOKEN_FILE?.trim();
   if (file) return `STAGEFLOW_CONTROL_TOKEN_FILE (${file})`;
   const home = resolveControlTokenHome(env);
-  if (env[SF_STAGE_WORKER] !== "1" && home !== undefined) {
+  if (env[SF_STAGE_WORKER] !== "1" && home !== undefined && controlTokenRequired(env)) {
     const installed = path.join(home, CONTROL_TOKEN_FILENAME);
     try {
       lstatSync(installed);
@@ -591,6 +611,8 @@ Set one of:
   STAGEFLOW_CONTROL_TOKEN=<at least 32 characters>
   STAGEFLOW_CONTROL_TOKEN_FILE=/path/to/secret
   STAGEFLOW_CONTROL_TOKEN_<NAME>=<at least 32 characters>
+  STAGEFLOW_REQUIRE_CONTROL_TOKEN=1
+  require_control_token: true    (in $STAGEFLOW_HOME/config.yaml)
 
 Or bind to loopback instead:
   --host 127.0.0.1   (or unset STAGEFLOW_BIND)

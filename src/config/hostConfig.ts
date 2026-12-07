@@ -39,6 +39,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_ALLOWED_HOSTS",
   "STAGEFLOW_CONTROL_TOKEN",
   "STAGEFLOW_CONTROL_TOKEN_FILE",
+  "STAGEFLOW_REQUIRE_CONTROL_TOKEN",
   "STAGEFLOW_READ_TOKEN",
   "STAGEFLOW_READ_TOKEN_FILE",
   "STAGEFLOW_ALLOW_UNKNOWN_CONFIG",
@@ -149,6 +150,7 @@ const FILE_KEY_TO_FIELD = {
   require_providers: "requireProviders",
   trust_workspace_config: "trustWorkspaceConfig",
   allow_unknown_config: "allowUnknownConfig",
+  require_control_token: "requireControlToken",
   callers: "callers",
   browser: "browser",
 } as const;
@@ -187,6 +189,7 @@ export type HostConfig = {
   requireProviders: string[];
   trustWorkspaceConfig: string[];
   allowUnknownConfig: boolean;
+  requireControlToken: boolean;
   controlToken: string | undefined;
   readToken: string | undefined;
   /** caller_id → quota; empty when unset. */
@@ -234,6 +237,7 @@ export type HostConfigPublicEcho = {
   requireProviders: string[];
   trustWorkspaceConfig: string[];
   allowUnknownConfig: boolean;
+  requireControlToken: boolean;
   callers: Record<string, CallerQuotaConfig>;
   secrets: HostConfigSecretsEcho;
 };
@@ -277,7 +281,7 @@ function parseStringList(raw: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-function parseBool(raw: string, key: string): boolean {
+export function parseBool(raw: string, key: string): boolean {
   const normalized = raw.trim().toLowerCase();
   if (normalized === "1" || normalized === "true") return true;
   if (normalized === "0" || normalized === "false" || normalized === "") {
@@ -587,6 +591,20 @@ export function loadHostConfig(options?: {
   // Env already applied above for the unknown-key scan; file cannot enable after the fact.
   void allowUnknownFromFile;
 
+  let requireControlToken = false;
+  if (file.values.requireControlToken !== undefined) {
+    requireControlToken = coerceFileBool(
+      file.values.requireControlToken,
+      "require_control_token",
+    );
+  }
+  if (env.STAGEFLOW_REQUIRE_CONTROL_TOKEN !== undefined) {
+    requireControlToken = parseBool(
+      env.STAGEFLOW_REQUIRE_CONTROL_TOKEN,
+      "STAGEFLOW_REQUIRE_CONTROL_TOKEN",
+    );
+  }
+
   const controlToken = readSecretFromEnvOrFile(env, "STAGEFLOW_CONTROL_TOKEN");
   const readToken = readSecretFromEnvOrFile(env, "STAGEFLOW_READ_TOKEN");
 
@@ -853,6 +871,7 @@ export function loadHostConfig(options?: {
     requireProviders,
     trustWorkspaceConfig,
     allowUnknownConfig,
+    requireControlToken,
     controlToken,
     readToken,
     callers,
@@ -883,6 +902,7 @@ export function redactHostConfig(config: HostConfig): HostConfigPublicEcho {
     requireProviders: [...config.requireProviders],
     trustWorkspaceConfig: [...config.trustWorkspaceConfig],
     allowUnknownConfig: config.allowUnknownConfig,
+    requireControlToken: config.requireControlToken,
     callers: { ...config.callers },
     secrets: {
       // A token minted on first start is saved after the config loads; the file variable is set by then.

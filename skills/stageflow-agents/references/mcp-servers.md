@@ -43,7 +43,7 @@ The user can paste a server, set a secret, start OAuth (open the link, paste the
 
 Base URL: `http://127.0.0.1:${STAGEFLOW_SERVICE_PORT:-3847}`.
 
-These routes do not require an `Origin` header. A Host always has a control token (generated into `$STAGEFLOW_HOME/control-token` on first start unless the operator sets one). Send `Authorization: Bearer` with that token on every call (GET needs `read`, writes need `drive`). The `sf` CLI attaches it for `sf agents`. Do not print the token. Register the project first when a call returns `unknown_project_root`; the curl is in [control-surface.md](control-surface.md#http).
+These routes do not require an `Origin` header. A control token is off unless the operator sets one or turns generation on (`require_control_token` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`). When a token is configured, send `Authorization: Bearer` on every call (GET needs `read`, writes need `drive`). The `sf` CLI attaches it for `sf agents`. Do not print the token. Register the project first when a call returns `unknown_project_root`; the curl is in [control-surface.md](control-surface.md#http).
 
 A server entry has exactly one of `command` (stdio) or `url` (`http://` or `https://`). Optional: `args` (array of strings), `env` (stdio only), `headers` (url only), `cwd`, and `httpTransport: sse` (streamable HTTP is the default and is omitted).
 

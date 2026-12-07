@@ -41,7 +41,7 @@ The well-known port is 3847 (`DEFAULT_PORT`). Override it with `--port` on `sf u
 
 `STAGEFLOW_BIND` and `--host` take an IP literal (`127.0.0.1`, `0.0.0.0`, `::`, or another address). A hostname, a URL, or `host:port` is rejected. Binding `0.0.0.0` or `::` advertises `127.0.0.1` or `[::1]` in the printed URL. The process is still reachable on the other interfaces.
 
-If `STAGEFLOW_CONTROL_TOKEN` and `_FILE` are unset, `sf ui` and `sf mcp` write `$STAGEFLOW_HOME/control-token` (mode 0600) and print `Control token: <token>` on first start. Later starts reuse it and print the file path. A non-loopback bind then has that token. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is an explicit opt-in to start with no token. The shipped compose file publishes `127.0.0.1:3847` and does not set the flag. The process inside the container binds `0.0.0.0`. The container logs print `Control token: <token>` on first start. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`.
+Control tokens are off unless the operator sets `STAGEFLOW_CONTROL_TOKEN` / `_FILE` (or a named token), or turns generation on with `require_control_token: true` in `$STAGEFLOW_HOME/config.yaml` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`. When generation is on and those token variables are unset, `sf ui` and `sf mcp` write `$STAGEFLOW_HOME/control-token` (mode 0600) and print `Control token: <token>` on first start. Later starts reuse it and print the file path. A non-loopback bind without a drive token is refused. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is an explicit opt-in to start that bind with no token. The shipped compose file publishes `127.0.0.1:3847`, sets `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`, and does not set the allow-unauthenticated flag. The process inside the container binds `0.0.0.0`. The container logs print `Control token: <token>` on first start. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`.
 
 Every request also passes a Host allow-list. Loopback (`localhost`, `127.0.0.1`, `::1`) is always allowed as the Host. An `Origin` header must match that Host header's host and port. A localhost page on another port is rejected. Requests with no Origin stay allowed. Add other names with `STAGEFLOW_ALLOWED_HOSTS` as a comma-separated list (`console.example.com` or `console.example.com:3847`). `*` is rejected.
 
@@ -59,7 +59,7 @@ Set a token when the Host is reachable beyond this machine. Generate it with `op
 | `STAGEFLOW_READ_TOKEN_FILE` | read | Same, from a file |
 | `STAGEFLOW_CONTROL_TOKEN_<NAME>` | drive, attributed | Named caller. The CLI does not send these. MCP and HTTP do, and the run is stamped with that caller id. |
 
-The CLI sends `Authorization: Bearer <token>`. It prefers the drive token. When `STAGEFLOW_CONTROL_TOKEN` is unset, it reads `$STAGEFLOW_HOME/control-token`. For GET and HEAD only, it uses the read token when no drive token is set. A Host with no token and no allow-flag opt-in generates one, so API calls need that bearer. `/livez` and `/readyz` stay open.
+The CLI sends `Authorization: Bearer <token>`. It prefers the drive token. When generation is on and `STAGEFLOW_CONTROL_TOKEN` is unset, it reads `$STAGEFLOW_HOME/control-token`. For GET and HEAD only, it uses the read token when no drive token is set. A Host with no token does not require a bearer. `/livez` and `/readyz` stay open.
 
 Export the same file for curl, MCP `headers`, and harness scripts:
 
@@ -96,9 +96,9 @@ The probe prints `bearer` when `STAGEFLOW_CONTROL_TOKEN` or `STAGEFLOW_CONTROL_T
 
 Do this when the user needs tools the CLI does not have (connections, memories, live inspection, agent and eval authoring), or the Host is in a container or on another machine. The URL is `http://127.0.0.1:3847/mcp` on this machine (core tools only). Add `?toolsets=` for evals, agents, connections, memories, or `?toolsets=all` for every Host tool. The console **Settings → MCP server** panel builds the URL from checkboxes. From another machine, use the Host's reachable URL and a drive token. Add the Host's public name to `STAGEFLOW_ALLOWED_HOSTS`. Reconnect the client after changing `toolsets`; the list is fixed for the session. Full rules: [docs/mcp.md](../../../docs/mcp.md#toolsets).
 
-Omit the `Authorization` header only when the Host started with `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1`. A normal start writes `$STAGEFLOW_HOME/control-token`; set `Authorization: Bearer <token>` from that file. Prefer an environment substitution over a literal token in a file that will be committed.
+Omit the `Authorization` header when the Host has no control token. That is the default. When generation is on, the token is in `$STAGEFLOW_HOME/control-token`; set `Authorization: Bearer <token>` from that file. Prefer an environment substitution over a literal token in a file that will be committed.
 
-There is no MCP OAuth on this Host. A client that starts an OAuth login against `/mcp` will fail. Send the bearer. A Host always has a control token (generated into `$STAGEFLOW_HOME/control-token` on first start unless the operator sets one).
+There is no MCP OAuth on this Host. A client that starts an OAuth login against `/mcp` will fail. Send the bearer when a control token is configured. Generation is off unless `require_control_token` or `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` is set, or the operator set a token.
 
 ### Cursor
 
