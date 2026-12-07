@@ -7,9 +7,14 @@ import {
 import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
+import type { StageGateKind } from "../types/stage.js";
 import type { StoredRunEvent } from "./events.js";
 
 export type EnginePipeline = { dag: RunPipelineDagSnapshot };
+
+export type GateRef = { gateId: string; kind: StageGateKind; prompt: unknown };
+
+export type GateAnswer = { gateId: string; answer: unknown };
 
 export type Command =
   | { type: "ScheduleStage"; stageInstanceId: string; attempt: number }
@@ -19,15 +24,91 @@ export type Command =
       reason: "join_stalled" | "upstream_failed";
       causeStageInstanceId?: string;
     }
+  | {
+      type: "ResumeAttempt";
+      stageInstanceId: string;
+      attempt: number;
+      answers: GateAnswer[];
+    }
   | { type: "FinishRun"; status: "succeeded" | "failed" | "cancelled" };
 
-export type InstanceState = "pending" | "scheduled" | "running" | "succeeded" | "failed" | "skipped";
+export type InstanceState =
+  | "pending"
+  | "scheduled"
+  | "running"
+  | "waiting"
+  | "succeeded"
+  | "failed"
+  | "skipped";
 
 export type FoldedInstance = {
   state: InstanceState;
   attempt: number;
   envelope?: StageEnvelope;
+  /** Set when every gate opened since the last resume of this attempt has an answer. */
+  resume?: { answers: GateAnswer[] };
 };
+
+export type TrackedGate = GateRef & {
+  stageInstanceId: string;
+  attempt: number;
+  answered: boolean;
+  answer: unknown;
+  order: number;
+};
+
+/**
+ * The current gate window of each stage instance. A new `GateOpened` after every
+ * gate in the window was answered starts the next window, which is what a later
+ * `ask_operator` in the same attempt looks like. Terminal attempts have none.
+ */
+export function readGateWindows(events: readonly StoredRunEvent[]): Map<string, TrackedGate[]> {
+  const windows = new Map<string, TrackedGate[]>();
+  let order = 0;
+  const fresh = (id: string): TrackedGate[] => {
+    const slots: TrackedGate[] = [];
+    windows.set(id, slots);
+    return slots;
+  };
+  for (const { event } of events) {
+    switch (event.type) {
+      case "AttemptStarted":
+      case "AttemptSucceeded":
+      case "AttemptFailed":
+      case "StageSkipped":
+        fresh(event.stageInstanceId);
+        break;
+      case "GateOpened": {
+        let slots = windows.get(event.stageInstanceId) ?? fresh(event.stageInstanceId);
+        if (slots.length > 0 && slots.every((slot) => slot.answered)) slots = fresh(event.stageInstanceId);
+        slots.push({
+          stageInstanceId: event.stageInstanceId,
+          attempt: event.attempt,
+          gateId: event.gateId,
+          kind: event.kind,
+          prompt: event.prompt,
+          answered: false,
+          answer: undefined,
+          order: order++,
+        });
+        break;
+      }
+      case "GateAnswered": {
+        for (const slots of windows.values()) {
+          const slot = slots.find((candidate) => candidate.gateId === event.gateId && !candidate.answered);
+          if (slot === undefined) continue;
+          slot.answered = true;
+          slot.answer = event.answer;
+          break;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return windows;
+}
 
 export type FoldedRun = {
   instances: ReadonlyMap<string, FoldedInstance>;
@@ -76,6 +157,26 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       default:
         break;
     }
+  }
+  for (const [id, slots] of readGateWindows(events)) {
+    if (slots.length === 0) continue;
+    const inst = instances.get(id);
+    if (
+      inst === undefined ||
+      inst.state === "succeeded" ||
+      inst.state === "failed" ||
+      inst.state === "skipped"
+    ) {
+      continue;
+    }
+    if (slots.some((slot) => !slot.answered)) {
+      instances.set(id, { state: "waiting", attempt: inst.attempt });
+      continue;
+    }
+    instances.set(id, {
+      ...inst,
+      resume: { answers: slots.map((slot): GateAnswer => ({ gateId: slot.gateId, answer: slot.answer })) },
+    });
   }
   return { instances, cancelled, finished };
 }
@@ -131,7 +232,9 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   for (const node of dag.nodes) {
     const inst = folded.instances.get(node.id);
     states.set(node.id, toScheduleState(inst?.state));
-    if (inst?.state === "scheduled" || inst?.state === "running") active += 1;
+    if (inst?.state === "scheduled" || (inst?.state === "running" && inst.resume === undefined)) {
+      active += 1;
+    }
     if (inst?.state === "succeeded" && inst.envelope !== undefined) {
       envelopes.set(node.id, inst.envelope);
     }
@@ -185,9 +288,20 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     const attempt = (folded.instances.get(id)?.attempt ?? 0) + 1;
     kind.set(id, { type: "ScheduleStage", stageInstanceId: id, attempt });
   }
+  for (const node of dag.nodes) {
+    const inst = folded.instances.get(node.id);
+    if (inst?.resume === undefined) continue;
+    kind.set(node.id, {
+      type: "ResumeAttempt",
+      stageInstanceId: node.id,
+      attempt: inst.attempt,
+      answers: inst.resume.answers,
+    });
+  }
   for (const id of sortCommands(pipeline, [...kind.keys()])) commands.push(kind.get(id)!);
 
   if (commands.length > 0 || active > 0) return commands;
+  if (dag.nodes.some((n) => folded.instances.get(n.id)?.state === "waiting")) return [];
 
   const anyFailed = dag.nodes.some((n) => states.get(n.id) === "failed");
   const anyLeft = dag.nodes.some((n) => states.get(n.id) === "pending");

@@ -71,6 +71,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     attempt,
     gateId: nonEmpty,
     kind: gateKind,
+    prompt: z.unknown().optional(),
   }),
   z.object({ type: z.literal("GateAnswered"), gateId: nonEmpty, answer: z.unknown() }),
   z.object({

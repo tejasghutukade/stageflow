@@ -7,6 +7,8 @@ export type NormalisedRun = {
   stages: Record<string, { final: StageFinal; attempts: number; envelope?: StageEnvelope }>;
   /** Pairs [a, b] meaning a finished before b was scheduled, for every DAG edge a → b where both ran. */
   happensBefore: Array<[string, string]>;
+  /** Kind counts of gates opened per stage. Stages that opened none are omitted. */
+  gates: Record<string, Record<string, number>>;
 };
 
 export type Difference = { field: string; current: unknown; next: unknown };
@@ -45,6 +47,9 @@ export function compareRuns(current: NormalisedRun, next: NormalisedRun): Differ
   const missingCurrent = only(right, left);
   if (missingNext.length > 0 || missingCurrent.length > 0) {
     diffs.push({ field: "happensBefore", current: only(left, right), next: only(right, left) });
+  }
+  if (!same(current.gates ?? {}, next.gates ?? {})) {
+    diffs.push({ field: "gates", current: current.gates ?? {}, next: next.gates ?? {} });
   }
   return diffs;
 }

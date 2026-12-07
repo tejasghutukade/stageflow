@@ -1,12 +1,19 @@
-import { Effect } from "effect";
-import { runEffect } from "../effect/runEffect.js";
+import { SKIP_GATES_WAIT_REASON } from "../hitl/waitSupport.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { StageEnvelope } from "../types/envelope.js";
-import { decide, foldRunState, type EnginePipeline } from "./decide.js";
+import { decide, foldRunState, type EnginePipeline, type GateAnswer, type GateRef } from "./decide.js";
+import { engineAwait } from "./engineAwait.js";
 import { EngineError } from "./errors.js";
 import { RunEventStoreError, type RunEventStore } from "./eventStore.js";
 import type { NewRunEvent, RunEvent, StoredRunEvent } from "./events.js";
 import { unsupportedEngineFeatures } from "./support.js";
+
+export type OpenedGate = GateRef;
+
+export type AttemptOutcome =
+  | { status: "succeeded"; envelope: StageEnvelope }
+  | { status: "failed"; reason: string; code?: string }
+  | { status: "waiting"; gates: OpenedGate[] };
 
 export interface StageExecutorPort {
   /**
@@ -19,10 +26,18 @@ export interface StageExecutorPort {
     stageInstanceId: string;
     attempt: number;
     signal: AbortSignal;
-  }): Promise<
-    | { status: "succeeded"; envelope: StageEnvelope }
-    | { status: "failed"; reason: string; code?: string }
-  >;
+  }): Promise<AttemptOutcome>;
+  /**
+   * Continues a parked attempt with every answer for its open gates. May return
+   * waiting again. Must tolerate a repeat of the same answers after a crash.
+   */
+  resumeAttempt(input: {
+    runId: string;
+    stageInstanceId: string;
+    attempt: number;
+    answers: GateAnswer[];
+    signal: AbortSignal;
+  }): Promise<AttemptOutcome>;
 }
 
 export type EngineRunInput = {
@@ -36,25 +51,45 @@ export type EngineRunInput = {
   clock: () => string;
   maxActiveStages: number;
   signal: AbortSignal;
+  /** A waiting outcome fails the attempt instead of opening gates. Default false. */
+  skipGates?: boolean;
 };
+
+function outcomeEvents(
+  stageInstanceId: string,
+  attempt: number,
+  result: AttemptOutcome,
+  skipGates: boolean,
+): RunEvent[] {
+  if (result.status === "succeeded") {
+    return [{ type: "AttemptSucceeded", stageInstanceId, attempt, envelope: result.envelope }];
+  }
+  if (result.status === "failed") {
+    return [
+      {
+        type: "AttemptFailed",
+        stageInstanceId,
+        attempt,
+        reason: result.reason,
+        ...(result.code !== undefined ? { code: result.code } : {}),
+      },
+    ];
+  }
+  if (skipGates) {
+    return [{ type: "AttemptFailed", stageInstanceId, attempt, reason: SKIP_GATES_WAIT_REASON }];
+  }
+  return result.gates.map((gate) => ({
+    type: "GateOpened" as const,
+    stageInstanceId,
+    attempt,
+    gateId: gate.gateId,
+    kind: gate.kind,
+    ...(gate.prompt !== undefined ? { prompt: gate.prompt } : {}),
+  }));
+}
 
 function isConflict(error: unknown): boolean {
   return error instanceof RunEventStoreError && error.code === "EVENT_SEQ_CONFLICT";
-}
-
-function preserveEngineError(cause: unknown): Error {
-  if (cause instanceof RunEventStoreError || cause instanceof EngineError) return cause;
-  if (cause instanceof Error) return cause;
-  return new Error(String(cause));
-}
-
-async function engineAwait<A>(run: () => Promise<A>): Promise<A> {
-  return runEffect(
-    Effect.tryPromise({
-      try: run,
-      catch: preserveEngineError,
-    }),
-  );
 }
 
 /**
@@ -69,8 +104,9 @@ async function engineAwait<A>(run: () => Promise<A>): Promise<A> {
  */
 export async function runEngine(
   input: EngineRunInput,
-): Promise<{ status: "succeeded" | "failed" | "cancelled" }> {
+): Promise<{ status: "succeeded" | "failed" | "cancelled" | "waiting" }> {
   const { owner, runId, pipeline, store, executor, clock, signal } = input;
+  const skipGates = input.skipGates === true;
   const unsupported = unsupportedEngineFeatures(pipeline);
   if (unsupported.length > 0) throw new EngineError("ENGINE_UNSUPPORTED_FEATURE", unsupported);
   if (!Number.isInteger(input.maxActiveStages) || input.maxActiveStages < 1) {
@@ -96,39 +132,30 @@ export async function runEngine(
     }
   };
 
-  const launch = (stageInstanceId: string, attempt: number): void => {
+  const settle = (
+    stageInstanceId: string,
+    attempt: number,
+    run: () => Promise<AttemptOutcome>,
+  ): void => {
     const key = `${stageInstanceId}#${attempt}`;
     if (inFlight.has(key)) return;
     const task = (async () => {
-      let outcome: RunEvent;
+      let recorded: RunEvent[];
       try {
-        const result = await executor.runAttempt({
-          runId,
-          stageInstanceId,
-          attempt,
-          signal: attempts.signal,
-        });
-        outcome =
-          result.status === "succeeded"
-            ? { type: "AttemptSucceeded", stageInstanceId, attempt, envelope: result.envelope }
-            : {
-                type: "AttemptFailed",
-                stageInstanceId,
-                attempt,
-                reason: result.reason,
-                ...(result.code !== undefined ? { code: result.code } : {}),
-              };
+        recorded = outcomeEvents(stageInstanceId, attempt, await run(), skipGates);
       } catch {
-        outcome = {
-          type: "AttemptFailed",
-          stageInstanceId,
-          attempt,
-          reason: "stage executor threw",
-          code: "EXECUTOR_ERROR",
-        };
+        recorded = [
+          {
+            type: "AttemptFailed",
+            stageInstanceId,
+            attempt,
+            reason: "stage executor threw",
+            code: "EXECUTOR_ERROR",
+          },
+        ];
       }
-      if (abandoned) return;
-      await appendAtTail([outcome]);
+      if (abandoned || recorded.length === 0) return;
+      await appendAtTail(recorded);
     })()
       .catch((error) => {
         fatal ??= error;
@@ -137,6 +164,22 @@ export async function runEngine(
         inFlight.delete(key);
       });
     inFlight.set(key, task);
+  };
+
+  const launch = (stageInstanceId: string, attempt: number): void => {
+    settle(stageInstanceId, attempt, () =>
+      executor.runAttempt({ runId, stageInstanceId, attempt, signal: attempts.signal }),
+    );
+  };
+
+  const resume = (
+    stageInstanceId: string,
+    attempt: number,
+    answers: GateAnswer[],
+  ): void => {
+    settle(stageInstanceId, attempt, () =>
+      executor.resumeAttempt({ runId, stageInstanceId, attempt, answers, signal: attempts.signal }),
+    );
   };
 
   let wake: () => void = () => undefined;
@@ -182,6 +225,7 @@ export async function runEngine(
       const orphans = [...folded.instances].filter(
         ([id, inst]) =>
           (inst.state === "running" || inst.state === "scheduled") &&
+          inst.resume === undefined &&
           !inFlight.has(`${id}#${inst.attempt}`),
       );
       if (orphans.length > 0) {
@@ -204,6 +248,10 @@ export async function runEngine(
       const commands = decide(pipeline, events);
       const finish = commands.find((c) => c.type === "FinishRun");
       if (finish?.type === "FinishRun") {
+        if (inFlight.size > 0) {
+          await Promise.race([...inFlight.values()]);
+          continue;
+        }
         await appendAtTail([{ type: "RunFinished", status: finish.status }]);
         return { status: finish.status };
       }
@@ -211,6 +259,7 @@ export async function runEngine(
       let slots = input.maxActiveStages - inFlight.size;
       const batch: RunEvent[] = [];
       const toLaunch: Array<[string, number]> = [];
+      const toResume: Array<[string, number, GateAnswer[]]> = [];
       for (const command of commands) {
         if (command.type === "SkipStage") {
           batch.push({
@@ -236,6 +285,8 @@ export async function runEngine(
             },
           );
           toLaunch.push([command.stageInstanceId, command.attempt]);
+        } else if (command.type === "ResumeAttempt") {
+          toResume.push([command.stageInstanceId, command.attempt, command.answers]);
         }
       }
 
@@ -249,10 +300,16 @@ export async function runEngine(
           throw error;
         }
         for (const [id, attempt] of toLaunch) launch(id, attempt);
-        continue;
       }
+      for (const [id, attempt, answers] of toResume) resume(id, attempt, answers);
+      if (batch.length > 0) continue;
 
-      if (inFlight.size === 0) throw new EngineError("ENGINE_STALLED", [runId]);
+      if (inFlight.size === 0) {
+        if ([...folded.instances.values()].some((inst) => inst.state === "waiting")) {
+          return { status: "waiting" };
+        }
+        throw new EngineError("ENGINE_STALLED", [runId]);
+      }
       await Promise.race(signal.aborted ? [...inFlight.values()] : [...inFlight.values(), aborted]);
     }
   } catch (error) {

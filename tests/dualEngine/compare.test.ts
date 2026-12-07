@@ -12,6 +12,7 @@ function run(overrides: Partial<NormalisedRun> = {}): NormalisedRun {
       c: { final: "succeeded", attempts: 1, envelope: env("c") },
     },
     happensBefore: [["a", "b"], ["a", "c"]],
+    gates: {},
     ...overrides,
   };
 }
