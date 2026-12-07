@@ -29,10 +29,7 @@ export function unsupportedEngineFeatures(pipeline: EnginePipeline): string[] {
   }
 
   // `free_text` is only the permission to ask the operator a question; every
-  // fixture stage declares it. The other kinds open gates the engine can't answer yet.
-  for (const kinds of Object.values(dag.gate_kinds ?? {})) {
-    if (kinds.some((kind) => kind !== "free_text")) found.add("gate");
-  }
+  // fixture stage declares it. Gates of every kind are events, not an unsupported feature.
 
   return [...found].sort();
 }

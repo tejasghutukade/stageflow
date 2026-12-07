@@ -18,7 +18,6 @@ import {
 
 describe("runEngine: unsupported features", () => {
   const cases: Array<[string, string]> = [
-    ["hitl-four-kinds-proving", "gate"],
     ["route-if-ops", "conditional_edge"],
     ["feedback-loop", "feedback_loop"],
     ["clone-chain-smallest", "clone"],

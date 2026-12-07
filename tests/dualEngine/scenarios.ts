@@ -1,6 +1,7 @@
 import type { EnginePipeline } from "../../src/engine/decide.js";
 import { okEnvelope } from "../helpers/envelopes.js";
-import type { DualEngineScript } from "./script.js";
+import { answerForGate, type ScriptedGate } from "./gatePrompt.js";
+import type { DualEngineScript, ScriptedAttempt } from "./script.js";
 
 export type Scenario = { name: string; script: DualEngineScript; maxActiveStages?: number };
 
@@ -45,10 +46,92 @@ function orderedFailureScenarios(failing: string, siblings: string[]): Scenario[
   ];
 }
 
+function asked(gates: ScriptedGate[], then: ScriptedAttempt, answers?: unknown[]): ScriptedAttempt {
+  return {
+    status: "waiting",
+    gates,
+    answers: answers ?? gates.map((gate) => answerForGate(gate)),
+    then,
+  };
+}
+
+function succeeded(stageId: string): ScriptedAttempt {
+  return { status: "succeeded", envelope: okEnvelope(stageId) };
+}
+
+/** One gate at a time, each answered before the next opens. */
+function askEach(stageId: string, gates: ScriptedGate[]): ScriptedAttempt {
+  return gates.reduceRight<ScriptedAttempt>((then, gate) => asked([gate], then), succeeded(stageId));
+}
+
 /** Extra scenarios for one fixture, keyed by fixture name. */
 export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
   "parallel-five-fork": [{ name: "ceiling 2", script: {}, maxActiveStages: 2 }],
   "two-sequential-forks-join": [{ name: "ceiling 1", script: {}, maxActiveStages: 1 }],
+  "hitl-four-kinds-proving": [
+    {
+      name: "each kind asks",
+      script: {
+        "hitl-four-kinds": [
+          askEach("hitl-four-kinds", [
+            { gateId: "free-text-name", kind: "free_text" },
+            { gateId: "confirm-name", kind: "confirm" },
+            { gateId: "multi-intake", kind: "multi_question" },
+            { gateId: "artifact-summary", kind: "artifact_backed" },
+          ]),
+        ],
+      },
+    },
+    {
+      name: "two gates then emit",
+      script: {
+        "hitl-four-kinds": [
+          asked(
+            [
+              { gateId: "q1", kind: "free_text" },
+              { gateId: "q2", kind: "confirm" },
+            ],
+            succeeded("hitl-four-kinds"),
+          ),
+        ],
+      },
+    },
+  ],
+  "parallel-hitl-multi-wait": [
+    {
+      name: "siblings wait",
+      script: {
+        "branch-a": [asked([{ gateId: "a", kind: "free_text" }], succeeded("branch-a"))],
+        "branch-b": [asked([{ gateId: "b", kind: "free_text" }], succeeded("branch-b"))],
+      },
+    },
+  ],
+  "parallel-hitl-fork": [
+    {
+      name: "each stage asks",
+      script: {
+        clarify: [asked([{ gateId: "clarify-q", kind: "free_text" }], succeeded("clarify"))],
+        "design-doc": [asked([{ gateId: "design-q", kind: "free_text" }], succeeded("design-doc"))],
+        "implementation-plan": [
+          asked([{ gateId: "plan-q", kind: "free_text" }], succeeded("implementation-plan")),
+        ],
+      },
+    },
+  ],
+  "plan-review-proving": [
+    {
+      name: "reject then accept",
+      script: {
+        "plan-review": [
+          asked(
+            [{ gateId: "plan-1", kind: "artifact_backed" }],
+            asked([{ gateId: "plan-2", kind: "artifact_backed" }], succeeded("plan-review")),
+            [answerForGate({ gateId: "plan-1", kind: "artifact_backed" }, "reject")],
+          ),
+        ],
+      },
+    },
+  ],
 };
 
 /**

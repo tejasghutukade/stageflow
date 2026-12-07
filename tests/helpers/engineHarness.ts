@@ -43,6 +43,7 @@ export type ScriptedExecutorOptions = {
 
 export type ScriptedExecutor = StageExecutorPort & {
   calls: Array<{ stageInstanceId: string; attempt: number }>;
+  resumes: Array<{ stageInstanceId: string; attempt: number }>;
   /** Calls that settled with a result or a throw (a hung call never counts). */
   completed: string[];
   hung: number;
@@ -54,6 +55,7 @@ export function scriptedExecutor(options: ScriptedExecutorOptions = {}): Scripte
   let concurrent = 0;
   const executor: ScriptedExecutor = {
     calls: [],
+    resumes: [],
     completed: [],
     hung: 0,
     aborted: [],
@@ -100,12 +102,16 @@ export function scriptedExecutor(options: ScriptedExecutorOptions = {}): Scripte
         concurrent -= 1;
       }
     },
+    async resumeAttempt({ stageInstanceId, attempt }) {
+      executor.resumes.push({ stageInstanceId, attempt });
+      return { status: "failed" as const, reason: "resume was not scripted" };
+    },
   };
   return executor;
 }
 
 export type ScenarioResult = {
-  status: "succeeded" | "failed" | "cancelled";
+  status: "succeeded" | "failed" | "cancelled" | "waiting";
   events: StoredRunEvent[];
   executor: ScriptedExecutor;
   store: MemoryRunEventStore;
@@ -124,6 +130,7 @@ export async function runScenario(input: {
   signal?: AbortSignal;
   store?: MemoryRunEventStore;
   runId?: string;
+  skipGates?: boolean;
 }): Promise<ScenarioResult> {
   const runId = input.runId ?? "run-1";
   const store = input.store ?? newRunStore(runId).store;
@@ -139,6 +146,7 @@ export async function runScenario(input: {
     clock: fixedClock(),
     maxActiveStages: input.maxActiveStages ?? 8,
     signal: input.signal ?? new AbortController().signal,
+    skipGates: input.skipGates === true,
   });
   const events = await store.read(LOCAL_OWNER, runId);
   return { status, events, executor, store };
