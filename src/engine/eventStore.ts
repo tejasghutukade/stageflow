@@ -52,32 +52,65 @@ export function validateNewEvents(runId: string, events: NewRunEvent[]): NewRunE
   });
 }
 
+const REOPEN_ACTION = {
+  retry: "RetryRequested",
+  recover: "RecoveryDecided",
+  resume: "ResumeRequested",
+} as const;
+
 /**
  * Shared append rules, checked in order: seq conflict, then log shape.
- * `lastEventType` is the type of the run's newest stored event, if any.
+ * `lastEvent` is the run's newest stored event, if any.
+ *
+ * After `RunFinished` with status `failed`, the only legal continuation is
+ * `RunReopened` followed, in the same append, by that reason's action
+ * (`RetryRequested`, `RecoveryDecided`, or `ResumeRequested`). After
+ * `succeeded` or `cancelled`, nothing further is accepted.
  */
 export function checkAppendRules(input: {
   runId: string;
   lastSeq: number;
-  lastEventType: RunEvent["type"] | undefined;
+  lastEvent: RunEvent | undefined;
   expectedLastSeq: number;
   events: NewRunEvent[];
 }): void {
-  const { runId, lastSeq, lastEventType, expectedLastSeq, events } = input;
+  const { runId, lastSeq, lastEvent, expectedLastSeq, events } = input;
   if (!Number.isInteger(expectedLastSeq) || expectedLastSeq < 0) {
     throw new RunEventStoreError("EVENT_INVALID", runId);
   }
   if (lastSeq !== expectedLastSeq) throw new RunEventStoreError("EVENT_SEQ_CONFLICT", runId);
-  if (lastEventType === "RunFinished") throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
-  let finished = false;
+
+  let blocked: "succeeded" | "failed" | "cancelled" | undefined =
+    lastEvent?.type === "RunFinished" ? lastEvent.status : undefined;
+  let pendingAction: RunEvent["type"] | undefined;
+
   events.forEach((entry, index) => {
     const isFirstOfRun = lastSeq === 0 && index === 0;
     const type = entry.event.type;
     if (isFirstOfRun && type !== "RunStarted") throw new RunEventStoreError("EVENT_INVALID", runId);
     if (!isFirstOfRun && type === "RunStarted") throw new RunEventStoreError("EVENT_INVALID", runId);
-    if (finished) throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
-    if (type === "RunFinished") finished = true;
+
+    if (pendingAction !== undefined) {
+      if (type !== pendingAction) throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
+      pendingAction = undefined;
+      blocked = undefined;
+      return;
+    }
+
+    if (blocked === "succeeded" || blocked === "cancelled") {
+      throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
+    }
+    if (blocked === "failed") {
+      if (type !== "RunReopened") throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
+      pendingAction = REOPEN_ACTION[entry.event.reason];
+      return;
+    }
+
+    if (type === "RunReopened") throw new RunEventStoreError("EVENT_INVALID", runId);
+    if (type === "RunFinished") blocked = entry.event.status;
   });
+
+  if (pendingAction !== undefined) throw new RunEventStoreError("EVENT_RUN_FINISHED", runId);
 }
 
 export function normalizeReadOptions(options?: { afterSeq?: number; limit?: number }): {

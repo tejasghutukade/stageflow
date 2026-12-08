@@ -46,13 +46,13 @@ describe("dual engine: both engines agree on every fixture", () => {
         const ceiling = scenario.maxActiveStages ?? 8;
         let current: NormalisedRun;
         try {
-          current = await runOnCurrentEngine(fixture, pipeline, scenario.script, ceiling);
+          current = await runOnCurrentEngine(fixture, pipeline, scenario.script, ceiling, scenario.steps);
         } catch (error) {
           if (!isPreRunRejection(error)) throw error;
           rows.push({ fixture, scenario: "*", result: "unsupported(rejected by the current engine with the sample task)" });
           return;
         }
-        const next = await runOnNewEngine(pipeline, scenario.script, ceiling);
+        const next = await runOnNewEngine(pipeline, scenario.script, ceiling, scenario.steps);
         const diffs = compareRuns(current, next);
         const key = `${fixture}/${scenario.name}`;
         const listed = known[key];

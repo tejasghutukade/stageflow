@@ -1,18 +1,20 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stageKeyedAgent } from "../helpers/stageKeyedAgent.js";
 import type { FakeAgentBehavior } from "../../src/agent/fakeAgent.js";
 import type { StagePort, StageRunInput } from "../../src/agent/port.js";
 import { loadPipeline } from "../../src/config/loadPipeline.js";
-import { foldRunState, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
+import { foldRunState, STAGE_ABANDONED_REASON, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
 import { answerGate, openGates } from "../../src/engine/gates.js";
+import { abandonStage, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
 import { runEngine, type AttemptOutcome, type StageExecutorPort } from "../../src/engine/engineLoop.js";
 import type { RunEventStore } from "../../src/engine/eventStore.js";
 import type { StoredRunEvent } from "../../src/engine/events.js";
 import { LOCAL_OWNER } from "../../src/owner/ownerScope.js";
 import { createRunStore } from "../../src/runstore/createStore.js";
 import type { RunStore } from "../../src/runstore/port.js";
+import { attemptArtifactsDir, attemptSessionPath } from "../../src/runstore/workspaceLayout.js";
 import { RunManager } from "../../src/runtime/runManager.js";
 import { PipelinePreflightError, runPipeline } from "../../src/runtime/pipelineRunner.js";
 import { PipelineValidationError } from "../../src/runtime/pipelineValidationError.js";
@@ -22,24 +24,69 @@ import { FIXTURES_ROOT, pipelinePath, SAMPLE_TASK } from "../helpers/fixturePath
 import { buildPipelineDagSnapshotFromLoaded } from "../../src/runstore/pipelineDagSnapshot.js";
 import type { NormalisedRun, StageFinal } from "./compare.js";
 import { promptForGate } from "./gatePrompt.js";
-import { scriptedAttempt, scriptHasWait, type DualEngineScript, type ScriptedAttempt } from "./script.js";
+import {
+  scriptedAttempt,
+  scriptHasHold,
+  scriptHasWait,
+  type DualEngineScript,
+  type ScenarioStep,
+  type ScriptedAttempt,
+} from "./script.js";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+async function untilDeadline(label: string, poll: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    if (await poll()) return;
+    if (Date.now() > deadline) throw new Error(label);
+    await sleep(20);
+  }
+}
+
 /** Makes each stage attempt's `next()` settle after its scripted `delayMs`. Done here, not in FakeAgentBehavior. */
-function withScriptedDelays(inner: StagePort, script: DualEngineScript): StagePort {
+function withScriptedDelays(
+  inner: StagePort,
+  script: DualEngineScript,
+  holdTarget: { store?: RunStore; runId?: string },
+  markerStages: ReadonlySet<string>,
+): StagePort {
   const opened = new Map<string, number>();
   const port: StagePort = {
     openStage(input: StageRunInput) {
       const handle = inner.openStage(input);
       const attempt = (opened.get(input.stage.id) ?? 0) + 1;
       opened.set(input.stage.id, attempt);
-      const delayMs = script[input.stage.id]?.[attempt - 1]?.delayMs ?? 0;
-      if (delayMs <= 0) return handle;
+      const scripted = script[input.stage.id]?.[attempt - 1];
+      const delayMs = scripted?.delayMs ?? 0;
+      const needsMarker = markerStages.has(input.stage.id);
+      if (scripted?.status !== "hold" && delayMs <= 0 && !needsMarker) return handle;
       return {
         stageId: handle.stageId,
         async next() {
-          await sleep(delayMs);
+          if (delayMs > 0) await sleep(delayMs);
+          if (scripted?.status === "hold") {
+            await untilDeadline(`hold timed out for ${input.stage.id}`, async () => {
+              const detail =
+                holdTarget.store !== undefined && holdTarget.runId !== undefined
+                  ? await holdTarget.store.readRun(holdTarget.runId)
+                  : undefined;
+              return detail?.stages.some((row) => row.stage_id === input.stage.id && row.status === "failed") === true;
+            });
+            return {
+              status: "completed" as const,
+              result: { ok: false as const, reason: STAGE_ABANDONED_REASON },
+            };
+          }
+          if (needsMarker && scripted?.status !== "verify_failed") {
+            const artifacts = attemptArtifactsDir(
+              input.roots.runWorkspaceDir,
+              input.stage.id,
+              input.roots.attempt ?? 1,
+            );
+            await mkdir(artifacts, { recursive: true });
+            await writeFile(path.join(artifacts, "verify-ok"), "ok");
+          }
           return handle.next();
         },
         deliverAnswer: (answer) => handle.deliverAnswer(answer),
@@ -69,9 +116,20 @@ function waitingSteps(start: ScriptedAttempt): { steps: WaitingAttempt[]; termin
   return { steps, terminal: cursor };
 }
 
+function behaviorsFor(attempt: ScriptedAttempt): FakeAgentBehavior[] {
+  if (attempt.status === "failed" && attempt.onResume !== undefined) {
+    return [{ type: "throw", message: attempt.reason }, ...behaviorsFor(attempt.onResume)];
+  }
+  return [behaviorFor(attempt)];
+}
+
 function behaviorFor(attempt: ScriptedAttempt): FakeAgentBehavior {
-  if (attempt.status === "succeeded") return { type: "emit", envelope: attempt.envelope };
-  if (attempt.status === "failed") return { type: "throw", message: attempt.reason };
+  if (attempt.status === "succeeded" || attempt.status === "verify_failed") {
+    return { type: "emit", envelope: attempt.envelope };
+  }
+  if (attempt.status === "failed" || attempt.status === "hold") {
+    return { type: "throw", message: attempt.status === "hold" ? "held" : attempt.reason };
+  }
   const { steps, terminal } = waitingSteps(attempt);
   const waitRequests: unknown[] = [];
   const expectedAnswers: unknown[] = [];
@@ -132,7 +190,20 @@ async function settle(node: ScriptedAttempt): Promise<AttemptOutcome> {
     };
   }
   if (node.status === "succeeded") return { status: "succeeded", envelope: node.envelope };
-  return { status: "failed", reason: node.reason };
+  if (node.status === "verify_failed") {
+    return {
+      status: "verify_failed",
+      envelope: node.envelope,
+      reason: node.reason,
+      ...(node.failedChecks !== undefined ? { failedChecks: node.failedChecks } : {}),
+    };
+  }
+  if (node.status === "hold") return { status: "failed", reason: STAGE_ABANDONED_REASON };
+  return {
+    status: "failed",
+    reason: node.reason,
+    ...(node.code !== undefined ? { code: node.code } : {}),
+  };
 }
 
 async function answerUntilSettled(
@@ -181,24 +252,59 @@ export async function loadFixture(fixture: string): Promise<EnginePipeline> {
   return { dag: buildPipelineDagSnapshotFromLoaded(loaded) };
 }
 
+async function untilTerminal(store: RunStore, runId: string): Promise<void> {
+  await untilDeadline(`run ${runId} did not finish`, async () => {
+    const meta = await store.readRunMeta(runId);
+    return meta.status === "succeeded" || meta.status === "failed" || meta.status === "cancelled";
+  });
+}
+
+async function untilRunning(store: RunStore, runId: string, stageId: string): Promise<void> {
+  await untilDeadline(`${stageId} did not start`, async () => {
+    const detail = await store.readRun(runId);
+    const stage = detail.stages.find((row) => row.stage_id === stageId);
+    if (stage?.status === "running") return true;
+    if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") {
+      throw new Error(`${stageId} never ran; run is ${detail.status}`);
+    }
+    return false;
+  });
+}
+
+async function seedResumeSession(store: RunStore, runId: string, stageId: string): Promise<void> {
+  const sessionFile = attemptSessionPath(store.getWorkspaceDir(runId), stageId, 1);
+  await mkdir(sessionFile.substring(0, sessionFile.lastIndexOf("/")), { recursive: true });
+  await writeFile(sessionFile, "{\"role\":\"assistant\",\"text\":\"partial\"}\n");
+}
+
 export async function runOnCurrentEngine(
   fixture: string,
   pipeline: EnginePipeline,
   script: DualEngineScript,
   maxActiveStages: number,
+  steps: readonly ScenarioStep[] = [],
 ): Promise<NormalisedRun> {
   const behaviors: Record<string, FakeAgentBehavior[]> = {};
   for (const node of pipeline.dag.nodes) {
     const attempts = script[node.id]?.length ? script[node.id]! : [scriptedAttempt(script, node.id, 1)];
-    behaviors[node.id] = attempts.map(behaviorFor);
+    behaviors[node.id] = attempts.flatMap(behaviorsFor);
   }
-  const agent = withScriptedDelays(stageKeyedAgent(behaviors), script);
+  const holdTarget: { store?: RunStore; runId?: string } = {};
+  const markerStages = new Set(
+    pipeline.dag.nodes
+      .filter((node) =>
+        node.completion?.checks.some((check) => check.type === "artifact" && check.path === "verify-ok"),
+      )
+      .map((node) => node.id),
+  );
+  const agent = withScriptedDelays(stageKeyedAgent(behaviors), script, holdTarget, markerStages);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
     const store = createRunStore({ rootDir: root });
+    holdTarget.store = store;
     let runId: string;
     let gates: Record<string, Record<string, number>> = {};
-    if (scriptHasWait(script)) {
+    if (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
       const manager = new RunManager({
         agent,
         store,
@@ -213,12 +319,39 @@ export async function runOnCurrentEngine(
       });
       if (!started.ok) throw new Error(started.reason);
       runId = started.runId;
+      holdTarget.runId = started.runId;
       try {
-        const [kinds] = await Promise.all([
-          answerUntilSettled(manager, store, pipeline, started.runId, script),
-          started.done,
-        ]);
+        const answering = scriptHasWait(script)
+          ? answerUntilSettled(manager, store, pipeline, started.runId, script)
+          : Promise.resolve({} as Record<string, string[]>);
+        const abandoning = (async () => {
+          for (const step of steps) {
+            if (step.op !== "abandon") continue;
+            await untilRunning(store, runId, step.stageId);
+            const result = await manager.abandonStage(runId, step.stageId);
+            if (!result.ok) throw new Error(result.reason);
+          }
+        })();
+        const [kinds] = await Promise.all([answering, abandoning, started.done]);
         gates = countsOf(kinds);
+        for (const step of steps) {
+          if (step.op === "abandon") continue;
+          if (step.op === "retry") {
+            const result = await manager.retryStage(runId, step.stageId);
+            if (!result.ok) throw new Error(result.reason);
+          } else if (step.op === "resume") {
+            await seedResumeSession(store, runId, step.stageId);
+            const result = await manager.resumeTimedOutStage(runId, step.stageId);
+            if (!result.ok) throw new Error(result.reason);
+          } else {
+            const result =
+              step.action === "stop"
+                ? await manager.stopManualRecovery(runId, step.stageId)
+                : await manager.recoverManualStage(runId, step.stageId, step.guidance);
+            if (!result.ok) throw new Error(result.reason);
+          }
+          await untilTerminal(store, runId);
+        }
       } catch (error) {
         await manager.cancelRun(started.runId, "harness").catch(() => undefined);
         await started.done.catch(() => undefined);
@@ -326,20 +459,35 @@ export async function newEngineLog(
   pipeline: EnginePipeline,
   script: DualEngineScript,
   maxActiveStages: number,
+  steps: readonly ScenarioStep[] = [],
 ): Promise<{ status: "succeeded" | "failed" | "cancelled"; events: StoredRunEvent[] }> {
   const queues = answerQueues(
     script,
     pipeline.dag.nodes.map((node) => node.id),
   );
+  const { store, runId } = newRunStore();
   const executor: StageExecutorPort = {
-    async runAttempt({ stageInstanceId, attempt }) {
-      return settle(scriptedAttempt(script, stageInstanceId, attempt));
+    async runAttempt({ stageInstanceId, attempt, signal }) {
+      const node = scriptedAttempt(script, stageInstanceId, attempt);
+      if (node.status === "hold") {
+        await untilDeadline(`hold timed out for ${stageInstanceId}`, async () => {
+          if (signal.aborted) return true;
+          const seen = await store.read(LOCAL_OWNER, runId);
+          return seen.some(
+            (entry) => entry.event.type === "StageAbandoned" && entry.event.stageInstanceId === stageInstanceId,
+          );
+        });
+        if (signal.aborted) return { status: "failed", reason: "aborted", code: "CANCELLED" };
+        return { status: "failed", reason: STAGE_ABANDONED_REASON };
+      }
+      return settle(node);
     },
-    async resumeAttempt({ stageInstanceId, attempt, answers }) {
-      return settle(resumeTarget(scriptedAttempt(script, stageInstanceId, attempt), answers));
+    async resumeAttempt({ stageInstanceId, attempt, mode, answers }) {
+      const node = scriptedAttempt(script, stageInstanceId, attempt);
+      if (mode === "continue" && node.status === "failed" && node.onResume !== undefined) return settle(node.onResume);
+      return settle(resumeTarget(node, answers));
     },
   };
-  const { store, runId } = newRunStore();
   const clock = fixedClock();
   let stop = false;
   let answerFailure: unknown;
@@ -366,14 +514,61 @@ export async function newEngineLog(
       maxActiveStages,
       signal: new AbortController().signal,
     };
-    let outcome = await runEngine(engineInput);
-    while (outcome.status === "waiting") {
-      if (answerFailure !== undefined) throw answerFailure;
-      await until(async () => answerFailure !== undefined || openGates(await store.read(LOCAL_OWNER, runId)).length === 0);
-      if (answerFailure !== undefined) throw answerFailure;
-      outcome = await runEngine(engineInput);
-    }
+    const drive = async () => {
+      let outcome = await runEngine(engineInput);
+      while (outcome.status === "waiting") {
+        if (answerFailure !== undefined) throw answerFailure;
+        await until(async () => answerFailure !== undefined || openGates(await store.read(LOCAL_OWNER, runId)).length === 0);
+        if (answerFailure !== undefined) throw answerFailure;
+        outcome = await runEngine(engineInput);
+      }
+      return outcome;
+    };
+    const abandoning = (async () => {
+      for (const step of steps) {
+        if (step.op !== "abandon") continue;
+        await until(async () => {
+          const seen = await store.read(LOCAL_OWNER, runId);
+          return seen.some(
+            (entry) => entry.event.type === "AttemptStarted" && entry.event.stageInstanceId === step.stageId,
+          );
+        });
+        await abandonStage({
+          store,
+          owner: LOCAL_OWNER,
+          runId,
+          stageInstanceId: step.stageId,
+          at: clock(),
+        });
+      }
+    })();
+    let outcome = (await Promise.all([drive(), abandoning]))[0];
     if (answerFailure !== undefined) throw answerFailure;
+    for (const step of steps) {
+      if (step.op === "abandon") continue;
+      const at = clock();
+      const action = {
+        store,
+        owner: LOCAL_OWNER,
+        runId,
+        stageInstanceId: step.stageId,
+        at,
+      };
+      if (step.op === "retry") await retryStage(action);
+      else if (step.op === "resume") await resumeStage(action);
+      else {
+        await decideRecovery({
+          ...action,
+          action: step.action,
+          ...(step.guidance !== undefined ? { guidance: step.guidance } : {}),
+        });
+      }
+      outcome = await drive();
+      if (answerFailure !== undefined) throw answerFailure;
+    }
+    if (outcome.status !== "succeeded" && outcome.status !== "failed" && outcome.status !== "cancelled") {
+      throw new Error(`run parked: ${outcome.status}`);
+    }
     return { status: outcome.status, events: await store.read(LOCAL_OWNER, runId) };
   } finally {
     stop = true;
@@ -385,8 +580,9 @@ export async function runOnNewEngine(
   pipeline: EnginePipeline,
   script: DualEngineScript,
   maxActiveStages: number,
-): Promise<NormalisedRun> {
-  const { status, events } = await newEngineLog(pipeline, script, maxActiveStages);
+  steps: readonly ScenarioStep[] = [],
+): Promise<NormalisedRun & { events: StoredRunEvent[] }> {
+  const { status, events } = await newEngineLog(pipeline, script, maxActiveStages, steps);
   const folded = foldRunState(events);
   const stages: NormalisedRun["stages"] = {};
   for (const node of pipeline.dag.nodes) {
@@ -405,7 +601,7 @@ export async function runOnNewEngine(
   const scheduledAt = new Map<string, number>();
   const kinds: Record<string, string[]> = {};
   events.forEach(({ event }, index) => {
-    if (event.type === "AttemptSucceeded" || event.type === "AttemptFailed") {
+    if (event.type === "AttemptSucceeded" || event.type === "AttemptFailed" || event.type === "VerifyFailed") {
       finishedAt.set(event.stageInstanceId, index);
     }
     if (event.type === "StageScheduled" && !scheduledAt.has(event.stageInstanceId)) {
@@ -421,7 +617,7 @@ export async function runOnNewEngine(
       if (a !== undefined && b !== undefined && a < b) happensBefore.push([edge.id, node.id]);
     }
   }
-  return { status, stages, happensBefore, gates: countsOf(kinds) };
+  return { status, stages, happensBefore, gates: countsOf(kinds), events };
 }
 
 /** The current engine refused to start the run (validation or preflight with the sample task); not a disagreement. */

@@ -95,6 +95,7 @@ describe("decide gates", () => {
         type: "ResumeAttempt",
         stageInstanceId: stageId,
         attempt: 1,
+        mode: "answers",
         answers: [{ gateId: "g1", answer: "one" }],
       },
     ]);
@@ -107,6 +108,7 @@ describe("decide gates", () => {
         type: "ResumeAttempt",
         stageInstanceId: stageId,
         attempt: 1,
+        mode: "answers",
         answers: [{ gateId: "g2", answer: "two" }],
       },
     ]);

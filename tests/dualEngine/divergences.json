@@ -1,4 +1,58 @@
 {
+  "home-path-absolute-verify/all succeed": {
+    "fields": [
+      "stages.home-path-verify.envelope",
+      "stages.home-path-verify.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
+  "home-path-absolute-verify/payloads are kept": {
+    "fields": [
+      "stages.home-path-verify.envelope",
+      "stages.home-path-verify.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
+  "home-path-checkout-env/all succeed": {
+    "fields": [
+      "stages.home-path-ok.envelope",
+      "stages.home-path-ok.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
+  "home-path-checkout-env/payloads are kept": {
+    "fields": [
+      "stages.home-path-ok.envelope",
+      "stages.home-path-ok.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
+  "home-path-other-absolute/all succeed": {
+    "fields": [
+      "stages.other-abs.envelope",
+      "stages.other-abs.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
+  "home-path-other-absolute/payloads are kept": {
+    "fields": [
+      "stages.other-abs.envelope",
+      "stages.other-abs.final",
+      "status"
+    ],
+    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
+    "issue": 166
+  },
   "parallel-track-fanout/report-a fails first": {
     "fields": [
       "happensBefore",

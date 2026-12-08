@@ -21,6 +21,8 @@ export const started = (): NewRunEvent =>
 export const scheduled = (stageInstanceId = "a", attempt = 1): NewRunEvent =>
   ev({ type: "StageScheduled", stageInstanceId, attempt });
 export const finished = (): NewRunEvent => ev({ type: "RunFinished", status: "succeeded" });
+const finishedFailed = (): NewRunEvent => ev({ type: "RunFinished", status: "failed" });
+const finishedCancelled = (): NewRunEvent => ev({ type: "RunFinished", status: "cancelled" });
 
 async function code(promise: Promise<unknown>): Promise<string | undefined> {
   try {
@@ -116,6 +118,88 @@ export function describeRunEventStoreConformance(
         "EVENT_RUN_FINISHED",
       );
       expect(await store.lastSeq(owner, "r2")).toBe(0);
+    });
+
+    it("reopens a failed run only with RunReopened and its action in the same append", async () => {
+      await store.append(owner, "r1", 0, [started(), finishedFailed()]);
+      expect(await code(store.append(owner, "r1", 2, [scheduled()]))).toBe("EVENT_RUN_FINISHED");
+      expect(await code(store.append(owner, "r1", 2, [ev({ type: "RunReopened", reason: "retry" })]))).toBe(
+        "EVENT_RUN_FINISHED",
+      );
+      expect(
+        await code(
+          store.append(owner, "r1", 2, [
+            ev({ type: "RunReopened", reason: "retry" }),
+            ev({ type: "ResumeRequested", stageInstanceId: "a", attempt: 1 }),
+          ]),
+        ),
+      ).toBe("EVENT_RUN_FINISHED");
+      expect(
+        await store.append(owner, "r1", 2, [
+          ev({ type: "RunReopened", reason: "retry" }),
+          ev({ type: "RetryRequested", stageInstanceId: "a", requestedBy: "operator" }),
+        ]),
+      ).toEqual({ lastSeq: 4 });
+
+      await fixture.createRun(owner, "r-recover");
+      await store.append(owner, "r-recover", 0, [started(), finishedFailed()]);
+      expect(
+        await store.append(owner, "r-recover", 2, [
+          ev({ type: "RunReopened", reason: "recover" }),
+          ev({ type: "RecoveryDecided", stageInstanceId: "a", action: "retry", guidance: "look again" }),
+        ]),
+      ).toEqual({ lastSeq: 4 });
+
+      await fixture.createRun(owner, "r-resume");
+      await store.append(owner, "r-resume", 0, [started(), finishedFailed()]);
+      expect(
+        await store.append(owner, "r-resume", 2, [
+          ev({ type: "RunReopened", reason: "resume" }),
+          ev({ type: "ResumeRequested", stageInstanceId: "a", attempt: 1 }),
+        ]),
+      ).toEqual({ lastSeq: 4 });
+
+      await fixture.createRun(owner, "r-ok");
+      await store.append(owner, "r-ok", 0, [started(), finished()]);
+      expect(
+        await code(
+          store.append(owner, "r-ok", 2, [
+            ev({ type: "RunReopened", reason: "retry" }),
+            ev({ type: "RetryRequested", stageInstanceId: "a", requestedBy: "operator" }),
+          ]),
+        ),
+      ).toBe("EVENT_RUN_FINISHED");
+
+      await fixture.createRun(owner, "r-cancel");
+      await store.append(owner, "r-cancel", 0, [started(), finishedCancelled()]);
+      expect(
+        await code(
+          store.append(owner, "r-cancel", 2, [
+            ev({ type: "RunReopened", reason: "resume" }),
+            ev({ type: "ResumeRequested", stageInstanceId: "a", attempt: 1 }),
+          ]),
+        ),
+      ).toBe("EVENT_RUN_FINISHED");
+
+      await fixture.createRun(owner, "r-same");
+      expect(
+        await code(
+          store.append(owner, "r-same", 0, [
+            started(),
+            finishedFailed(),
+            ev({ type: "RunReopened", reason: "retry" }),
+          ]),
+        ),
+      ).toBe("EVENT_RUN_FINISHED");
+      expect(await store.lastSeq(owner, "r-same")).toBe(0);
+      expect(
+        await store.append(owner, "r-same", 0, [
+          started(),
+          finishedFailed(),
+          ev({ type: "RunReopened", reason: "retry" }),
+          ev({ type: "RetryRequested", stageInstanceId: "a", requestedBy: "api" }),
+        ]),
+      ).toEqual({ lastSeq: 4 });
     });
 
     it("hides a run from another owner and from unknown ids", async () => {

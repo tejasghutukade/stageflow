@@ -1,0 +1,37 @@
+id: verify-repair
+model: anthropic/claude-sonnet-4-5
+stages:
+  - id: check
+    entry: true
+    system_prompt: Emit success. The host checks for verify-ok.
+    model: anthropic/claude-sonnet-4-5
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+    verify:
+      - id: marker
+        type: artifact
+        path: verify-ok
+        nonempty: true
+        when: [after]
+    route:
+      - to: next
+    on_verify_fail:
+      mode: repair
+      max_attempts: 2
+      retry_safety: idempotent
+      include_failed_checks: true
+  - id: next
+    system_prompt: Continue.
+    model: anthropic/claude-sonnet-4-5
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object

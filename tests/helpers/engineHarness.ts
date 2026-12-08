@@ -111,7 +111,7 @@ export function scriptedExecutor(options: ScriptedExecutorOptions = {}): Scripte
 }
 
 export type ScenarioResult = {
-  status: "succeeded" | "failed" | "cancelled" | "waiting";
+  status: "succeeded" | "failed" | "cancelled" | "waiting" | "recovery_pending";
   events: StoredRunEvent[];
   executor: ScriptedExecutor;
   store: MemoryRunEventStore;

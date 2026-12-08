@@ -5,7 +5,23 @@ import type { ScriptedGate } from "./gatePrompt.js";
 /** `delayMs` is how long the attempt takes to settle on both engines; it makes completion order explicit. */
 export type ScriptedAttempt =
   | { status: "succeeded"; envelope: StageEnvelope; delayMs?: number }
-  | { status: "failed"; reason: string; delayMs?: number }
+  | {
+      status: "failed";
+      reason: string;
+      code?: string;
+      delayMs?: number;
+      /** Same-attempt resume. A retry uses the next array entry instead. */
+      onResume?: ScriptedAttempt;
+    }
+  | {
+      status: "verify_failed";
+      envelope: StageEnvelope;
+      reason: string;
+      failedChecks?: unknown;
+      delayMs?: number;
+    }
+  /** Stays running until the stage is abandoned. */
+  | { status: "hold"; delayMs?: number }
   | {
       status: "waiting";
       gates: ScriptedGate[];
@@ -15,6 +31,12 @@ export type ScriptedAttempt =
       delayMs?: number;
     };
 
+export type ScenarioStep =
+  | { op: "retry"; stageId: string }
+  | { op: "resume"; stageId: string }
+  | { op: "abandon"; stageId: string }
+  | { op: "recover"; stageId: string; action: "retry" | "stop"; guidance?: string };
+
 /** Keyed by stage instance id; one entry per attempt (attempt 1 first). A missing entry means "succeed with okEnvelope(id)". */
 export type DualEngineScript = Record<string, ScriptedAttempt[]>;
 
@@ -23,5 +45,16 @@ export function scriptedAttempt(script: DualEngineScript, stageId: string, attem
 }
 
 export function scriptHasWait(script: DualEngineScript): boolean {
-  return Object.values(script).some((attempts) => attempts.some((attempt) => attempt.status === "waiting"));
+  return Object.values(script).some((attempts) => attempts.some((attempt) => hasStatus(attempt, "waiting")));
+}
+
+export function scriptHasHold(script: DualEngineScript): boolean {
+  return Object.values(script).some((attempts) => attempts.some((attempt) => attempt.status === "hold"));
+}
+
+function hasStatus(attempt: ScriptedAttempt, status: ScriptedAttempt["status"]): boolean {
+  if (attempt.status === status) return true;
+  if (attempt.status === "waiting") return hasStatus(attempt.then, status);
+  if (attempt.status === "failed" && attempt.onResume !== undefined) return hasStatus(attempt.onResume, status);
+  return false;
 }

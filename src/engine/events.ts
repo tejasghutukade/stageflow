@@ -59,11 +59,31 @@ export const runEventSchema = z.discriminatedUnion("type", [
     stageInstanceId: nonEmpty,
     attempt,
     reason: z.string(),
+    failedChecks: z.unknown().optional(),
   }),
   z.object({
     type: z.literal("RetryRequested"),
     stageInstanceId: nonEmpty,
     requestedBy: z.enum(["operator", "api"]),
+  }),
+  z.object({
+    type: z.literal("RecoveryDecided"),
+    stageInstanceId: nonEmpty,
+    action: z.enum(["retry", "stop"]),
+    guidance: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("ResumeRequested"),
+    stageInstanceId: nonEmpty,
+    attempt,
+  }),
+  z.object({
+    type: z.literal("StageAbandoned"),
+    stageInstanceId: nonEmpty,
+  }),
+  z.object({
+    type: z.literal("RunReopened"),
+    reason: z.enum(["retry", "recover", "resume"]),
   }),
   z.object({
     type: z.literal("GateOpened"),

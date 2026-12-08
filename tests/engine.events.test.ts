@@ -28,12 +28,28 @@ const cases: Record<RunEventType, { valid: unknown; invalid: unknown }> = {
     invalid: { type: "StageSkipped", stageInstanceId: "a", reason: "bored" },
   },
   VerifyFailed: {
-    valid: { type: "VerifyFailed", stageInstanceId: "a", attempt: 1, reason: "bad" },
+    valid: { type: "VerifyFailed", stageInstanceId: "a", attempt: 1, reason: "bad", failedChecks: [{ id: "score" }] },
     invalid: { type: "VerifyFailed", stageInstanceId: "a", reason: "bad" },
   },
   RetryRequested: {
     valid: { type: "RetryRequested", stageInstanceId: "a", requestedBy: "operator" },
     invalid: { type: "RetryRequested", stageInstanceId: "a", requestedBy: "robot" },
+  },
+  RecoveryDecided: {
+    valid: { type: "RecoveryDecided", stageInstanceId: "a", action: "retry", guidance: "try again" },
+    invalid: { type: "RecoveryDecided", stageInstanceId: "a", action: "later" },
+  },
+  ResumeRequested: {
+    valid: { type: "ResumeRequested", stageInstanceId: "a", attempt: 1 },
+    invalid: { type: "ResumeRequested", stageInstanceId: "a", attempt: 0 },
+  },
+  StageAbandoned: {
+    valid: { type: "StageAbandoned", stageInstanceId: "a" },
+    invalid: { type: "StageAbandoned" },
+  },
+  RunReopened: {
+    valid: { type: "RunReopened", reason: "retry" },
+    invalid: { type: "RunReopened", reason: "rerun" },
   },
   GateOpened: {
     valid: { type: "GateOpened", stageInstanceId: "a", attempt: 1, gateId: "g", kind: "confirm" },
