@@ -110,7 +110,14 @@ export const runEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("FunctionRouteSelected"),
     stageInstanceId: nonEmpty,
+    attempt: attempt.optional(),
     nextStageIds: z.array(nonEmpty),
+  }),
+  z.object({
+    type: z.literal("SchedulingHalted"),
+    stageInstanceId: nonEmpty,
+    code: z.enum(["ROUTE_IF_FIELD_MISSING", "FUNCTION_ROUTE_FAILED"]),
+    reason: z.string(),
   }),
   z.object({ type: z.literal("TimerFired"), timerId: nonEmpty }),
   z.object({ type: z.literal("RunCancelled"), reason: z.string().optional() }),

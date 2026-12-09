@@ -1,11 +1,14 @@
 import { isStageTimeoutReason } from "../agent/stageTimeout.js";
 import { predecessorEdges } from "../config/pipelineNeeds.js";
 import {
+  classifyInboundAfterSuccess,
+  isEagerSingleParentIfSkip,
   joinAllowsRun,
   pickStalledJoinSkips,
   type StageScheduleState,
 } from "../config/joinReadiness.js";
 import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
+import { functionSelectionReleases } from "../runtime/functionRouteSelection.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import type { RecoveryPolicy } from "../types/completion.js";
 import type { StageEnvelope } from "../types/envelope.js";
@@ -14,6 +17,8 @@ import type { StoredRunEvent } from "./events.js";
 
 /** The reason the current engine records when an operator abandons a running stage. */
 export const STAGE_ABANDONED_REASON = "process_interrupted: operator abandoned stage";
+
+export type SchedulingHaltCode = "ROUTE_IF_FIELD_MISSING" | "FUNCTION_ROUTE_FAILED";
 
 export type AttemptCarry = { failedChecks?: unknown; guidance?: string };
 
@@ -28,9 +33,11 @@ export type Command =
   | {
       type: "SkipStage";
       stageInstanceId: string;
-      reason: "join_stalled" | "upstream_failed";
+      reason: "join_stalled" | "upstream_failed" | "route_not_taken";
       causeStageInstanceId?: string;
     }
+  | { type: "SelectRoute"; stageInstanceId: string; attempt: number }
+  | { type: "HaltScheduling"; stageInstanceId: string; code: SchedulingHaltCode; reason: string }
   | {
       type: "ResumeAttempt";
       stageInstanceId: string;
@@ -71,6 +78,8 @@ export type FoldedInstance = {
   forceSchedule?: boolean;
   /** Set while the stage is skipped because of this stage. */
   skipCause?: string;
+  /** The function route's choice for this succeeded attempt. */
+  routeSelected?: string[];
 };
 
 export function isTimeoutFailure(failure: { reason: string; code?: string } | undefined): boolean {
@@ -143,6 +152,8 @@ export function readGateWindows(events: readonly StoredRunEvent[]): Map<string, 
 
 export type FoldedRun = {
   instances: ReadonlyMap<string, FoldedInstance>;
+  /** `SchedulingHalted`: no new scheduling for the rest of the run. */
+  halt: { stageInstanceId: string; code: SchedulingHaltCode; reason: string } | undefined;
   cancelled: boolean;
   finished: "succeeded" | "failed" | "cancelled" | undefined;
 };
@@ -193,6 +204,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
   const instances = new Map<string, FoldedInstance>();
   let dag: RunPipelineDagSnapshot | undefined;
   let cancelled = false;
+  let halt: FoldedRun["halt"];
   let finished: FoldedRun["finished"];
   const set = (id: string, next: FoldedInstance) => {
     instances.set(id, next);
@@ -341,6 +353,16 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
         });
         break;
       }
+      case "FunctionRouteSelected": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst?.state !== "succeeded") break;
+        if (event.attempt !== undefined && event.attempt !== inst.attempt) break;
+        set(event.stageInstanceId, { ...inst, routeSelected: [...event.nextStageIds] });
+        break;
+      }
+      case "SchedulingHalted":
+        halt ??= { stageInstanceId: event.stageInstanceId, code: event.code, reason: event.reason };
+        break;
       case "RunCancelled":
         cancelled = true;
         break;
@@ -377,7 +399,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       },
     });
   }
-  return { instances, cancelled, finished };
+  return { instances, halt, cancelled, finished };
 }
 
 function toScheduleState(state: InstanceState | undefined): StageScheduleState {
@@ -419,6 +441,43 @@ function failureAccepted(
   return false;
 }
 
+type RouteIfPass = {
+  /** Single-parent children whose `if` missed, in the order the current engine records them. */
+  skips: Array<{ id: string; cause: string }>;
+  /** The first succeeded stage with a child whose `if` field is missing from its payload. */
+  missingParentId?: string;
+};
+
+/**
+ * Evaluates every `if` edge of every succeeded stage against its payload. A miss on
+ * a child with that one parent skips it. A missing field stops the pass: the skips
+ * found before it stay, as in the current engine.
+ */
+function routeIfPass(
+  pipeline: EnginePipeline,
+  states: ReadonlyMap<string, StageScheduleState>,
+  envelopes: ReadonlyMap<string, StageEnvelope>,
+): RouteIfPass {
+  const { dag } = pipeline;
+  const skips: RouteIfPass["skips"] = [];
+  for (const parent of dag.nodes) {
+    if (states.get(parent.id) !== "succeeded") continue;
+    const envelope = envelopes.get(parent.id);
+    if (envelope === undefined) continue;
+    for (const childId of dag.childrenOf[parent.id] ?? []) {
+      const child = dag.nodes.find((node) => node.id === childId);
+      if (child === undefined) continue;
+      if (classifyInboundAfterSuccess(child, parent.id, envelope.payload) === "missing_field") {
+        return { skips, missingParentId: parent.id };
+      }
+      if (states.get(childId) === "pending" && isEagerSingleParentIfSkip(child, parent.id, envelope.payload)) {
+        skips.push({ id: childId, cause: parent.id });
+      }
+    }
+  }
+  return { skips };
+}
+
 /**
  * Pure: what the run does next, given the pipeline and its event log.
  * Commands come back ordered by `stageIndex`, then `stageInstanceId`.
@@ -447,14 +506,58 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     return active === 0 ? [{ type: "FinishRun", status: "cancelled" }] : [];
   }
 
-  const halted = dag.nodes.some(
+  const failureHalted = dag.nodes.some(
     (n) => states.get(n.id) === "failed" && !failureAccepted(pipeline, n.id, states),
   );
+  const schedulingHalted = folded.halt !== undefined;
+  const halted = failureHalted || schedulingHalted;
 
   const selections = new Map<string, string[]>();
+  for (const node of dag.nodes) {
+    const inst = folded.instances.get(node.id);
+    if (inst?.state === "succeeded" && inst.routeSelected !== undefined) {
+      selections.set(node.id, inst.routeSelected);
+    }
+  }
+
+  const routeSkips = new Map<string, string>();
+  let haltCommand: Command | undefined;
+  if (!schedulingHalted) {
+    const pass = routeIfPass(pipeline, states, envelopes);
+    for (const skip of pass.skips) if (!routeSkips.has(skip.id)) routeSkips.set(skip.id, skip.cause);
+    if (pass.missingParentId !== undefined) {
+      haltCommand = {
+        type: "HaltScheduling",
+        stageInstanceId: pass.missingParentId,
+        code: "ROUTE_IF_FIELD_MISSING",
+        reason: `stage "${pass.missingParentId}": route if field missing from payload`,
+      };
+    } else {
+      for (const node of dag.nodes) {
+        const chosen = selections.get(node.id);
+        if (node.routeFunction === undefined || chosen === undefined) continue;
+        const selected = new Set(chosen);
+        for (const childId of dag.childrenOf[node.id] ?? []) {
+          if (functionSelectionReleases(dag, childId, selected)) continue;
+          if (states.get(childId) === "pending" && !routeSkips.has(childId)) {
+            routeSkips.set(childId, node.id);
+          }
+        }
+      }
+    }
+  }
+
   const skipIds = pickStalledJoinSkips(dag, states, envelopes, selections);
   const upstreamFailed = new Map<string, string>();
   const walkStates = new Map(states);
+  const routeCascade = new Map<string, string>();
+  for (const id of routeSkips.keys()) walkStates.set(id, "skipped");
+  for (const root of sortCommands(pipeline, [...routeSkips.keys()])) {
+    skipRejectedNeedDependents(dag, root, walkStates, "skipped", (id) => {
+      walkStates.set(id, "skipped");
+      routeCascade.set(id, root);
+    });
+  }
   for (const failed of sortCommands(
     pipeline,
     dag.nodes.filter((n) => states.get(n.id) === "failed").map((n) => n.id),
@@ -464,7 +567,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
       upstreamFailed.set(id, failed);
     });
   }
-  const readyIds = halted
+  const readyIds = halted || haltCommand !== undefined
     ? []
     : dag.nodes
         .filter(
@@ -483,6 +586,14 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
       stageInstanceId: id,
       reason: "join_stalled",
       ...(cause !== undefined ? { causeStageInstanceId: cause } : {}),
+    });
+  }
+  for (const [id, cause] of [...routeSkips, ...routeCascade]) {
+    kind.set(id, {
+      type: "SkipStage",
+      stageInstanceId: id,
+      reason: "route_not_taken",
+      causeStageInstanceId: cause,
     });
   }
   for (const [id, cause] of upstreamFailed) {
@@ -514,7 +625,17 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
       answers: inst.resume.answers,
     });
   }
+  if (!schedulingHalted) {
+    for (const node of dag.nodes) {
+      const inst = folded.instances.get(node.id);
+      if (node.routeFunction === undefined || haltCommand !== undefined) continue;
+      if (inst?.state !== "succeeded" || inst.envelope?.status !== "success") continue;
+      if (inst.routeSelected !== undefined) continue;
+      kind.set(node.id, { type: "SelectRoute", stageInstanceId: node.id, attempt: inst.attempt });
+    }
+  }
   for (const id of sortCommands(pipeline, [...kind.keys()])) commands.push(kind.get(id)!);
+  if (haltCommand !== undefined) commands.push(haltCommand);
 
   if (commands.length > 0 || active > 0) return commands;
   if (
@@ -528,5 +649,5 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
 
   const anyFailed = dag.nodes.some((n) => states.get(n.id) === "failed");
   const anyLeft = dag.nodes.some((n) => states.get(n.id) === "pending");
-  return [{ type: "FinishRun", status: anyFailed || anyLeft ? "failed" : "succeeded" }];
+  return [{ type: "FinishRun", status: anyFailed || anyLeft || schedulingHalted ? "failed" : "succeeded" }];
 }

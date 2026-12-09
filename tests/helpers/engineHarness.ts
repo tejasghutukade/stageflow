@@ -1,6 +1,11 @@
 import { loadPipeline } from "../../src/config/loadPipeline.js";
 import type { EnginePipeline } from "../../src/engine/decide.js";
-import { runEngine, type StageExecutorPort } from "../../src/engine/engineLoop.js";
+import {
+  runEngine,
+  type RouteFunctionPort,
+  type RouteSelection,
+  type StageExecutorPort,
+} from "../../src/engine/engineLoop.js";
 import type { RunEventStore } from "../../src/engine/eventStore.js";
 import type { StoredRunEvent } from "../../src/engine/events.js";
 import { createMemoryRunEventStore, type MemoryRunEventStore } from "../../src/engine/memoryRunEventStore.js";
@@ -29,6 +34,8 @@ export function okEnvelope(summary: string): StageEnvelope {
 
 export type ScriptedOutcome =
   | "ok"
+  /** Succeeds with this envelope payload. */
+  | { payload: Record<string, unknown> }
   | { fail: string; code?: string }
   | "throw"
   /** The call never settles, as if the host died mid-attempt. */
@@ -93,6 +100,12 @@ export function scriptedExecutor(options: ScriptedExecutorOptions = {}): Scripte
         if (outcome === "ok") {
           return { status: "succeeded" as const, envelope: okEnvelope(`${stageInstanceId} done`) };
         }
+        if ("payload" in outcome) {
+          return {
+            status: "succeeded" as const,
+            envelope: { ...okEnvelope(`${stageInstanceId} done`), payload: outcome.payload },
+          };
+        }
         return {
           status: "failed" as const,
           reason: outcome.fail,
@@ -108,6 +121,29 @@ export function scriptedExecutor(options: ScriptedExecutorOptions = {}): Scripte
     },
   };
   return executor;
+}
+
+export type ScriptedRoutePort = RouteFunctionPort & {
+  calls: Array<{ stageInstanceId: string; attempt: number; children: string[] }>;
+};
+
+/** A routing port that answers per stage, one entry per call; a stage with none selects every child. */
+export function scriptedRoutePort(
+  answers: Record<string, Array<RouteSelection | "throw">> = {},
+): ScriptedRoutePort {
+  const counts = new Map<string, number>();
+  const port: ScriptedRoutePort = {
+    calls: [],
+    async select({ stageInstanceId, attempt, children }) {
+      port.calls.push({ stageInstanceId, attempt, children: children.map((child) => child.id) });
+      const index = counts.get(stageInstanceId) ?? 0;
+      counts.set(stageInstanceId, index + 1);
+      const answer = answers[stageInstanceId]?.[index];
+      if (answer === "throw") throw new Error("route port boom");
+      return answer ?? { status: "selected", nextStageIds: children.map((child) => child.id) };
+    },
+  };
+  return port;
 }
 
 export type ScenarioResult = {
@@ -126,6 +162,7 @@ export function newRunStore(runId = "run-1"): { store: MemoryRunEventStore; runI
 export async function runScenario(input: {
   pipeline: EnginePipeline;
   executor?: ScriptedExecutor;
+  routes?: RouteFunctionPort;
   maxActiveStages?: number;
   signal?: AbortSignal;
   store?: MemoryRunEventStore;
@@ -143,6 +180,7 @@ export async function runScenario(input: {
     revision: null,
     store: store as RunEventStore,
     executor,
+    ...(input.routes !== undefined ? { routes: input.routes } : {}),
     clock: fixedClock(),
     maxActiveStages: input.maxActiveStages ?? 8,
     signal: input.signal ?? new AbortController().signal,

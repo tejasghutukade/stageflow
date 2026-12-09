@@ -1,0 +1,8 @@
+id: pick
+name: Pick
+description: Chooses the next stages; the dual-engine harness replaces its answer.
+kind: routing
+source: |
+  export default function execute() {
+    return { nextStageIds: [] };
+  }

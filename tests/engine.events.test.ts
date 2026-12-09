@@ -72,8 +72,12 @@ const cases: Record<RunEventType, { valid: unknown; invalid: unknown }> = {
     invalid: { type: "InstancesMinted", emitterId: "a", catalogChildId: "c", instanceIds: "c~1" },
   },
   FunctionRouteSelected: {
-    valid: { type: "FunctionRouteSelected", stageInstanceId: "a", nextStageIds: ["b"] },
-    invalid: { type: "FunctionRouteSelected", stageInstanceId: "a" },
+    valid: { type: "FunctionRouteSelected", stageInstanceId: "a", attempt: 2, nextStageIds: ["b"] },
+    invalid: { type: "FunctionRouteSelected", stageInstanceId: "a", attempt: 0, nextStageIds: ["b"] },
+  },
+  SchedulingHalted: {
+    valid: { type: "SchedulingHalted", stageInstanceId: "a", code: "ROUTE_IF_FIELD_MISSING", reason: "r" },
+    invalid: { type: "SchedulingHalted", stageInstanceId: "a", code: "OTHER", reason: "r" },
   },
   TimerFired: {
     valid: { type: "TimerFired", timerId: "t" },

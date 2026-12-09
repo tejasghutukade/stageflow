@@ -1,14 +1,20 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { stageKeyedAgent } from "../helpers/stageKeyedAgent.js";
 import type { FakeAgentBehavior } from "../../src/agent/fakeAgent.js";
 import type { StagePort, StageRunInput } from "../../src/agent/port.js";
 import { loadPipeline } from "../../src/config/loadPipeline.js";
+import { loadTaskFromYaml } from "../../src/config/loadTask.js";
 import { foldRunState, STAGE_ABANDONED_REASON, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
 import { answerGate, openGates } from "../../src/engine/gates.js";
 import { abandonStage, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
-import { runEngine, type AttemptOutcome, type StageExecutorPort } from "../../src/engine/engineLoop.js";
+import {
+  runEngine,
+  type AttemptOutcome,
+  type RouteFunctionPort,
+  type StageExecutorPort,
+} from "../../src/engine/engineLoop.js";
 import type { RunEventStore } from "../../src/engine/eventStore.js";
 import type { StoredRunEvent } from "../../src/engine/events.js";
 import { LOCAL_OWNER } from "../../src/owner/ownerScope.js";
@@ -17,6 +23,8 @@ import type { RunStore } from "../../src/runstore/port.js";
 import { attemptArtifactsDir, attemptSessionPath } from "../../src/runstore/workspaceLayout.js";
 import { RunManager } from "../../src/runtime/runManager.js";
 import { PipelinePreflightError, runPipeline } from "../../src/runtime/pipelineRunner.js";
+import { runPipelineDag } from "../../src/runtime/pipelineScheduler.js";
+import { judgeFunctionRoute, type FunctionRouteInvoker } from "../../src/runtime/functionRoute.js";
 import { PipelineValidationError } from "../../src/runtime/pipelineValidationError.js";
 import type { StageEnvelope } from "../../src/types/envelope.js";
 import { fixedClock, newRunStore } from "../helpers/engineHarness.js";
@@ -31,6 +39,8 @@ import {
   type DualEngineScript,
   type ScenarioStep,
   type ScriptedAttempt,
+  type ScriptedRoute,
+  type ScriptedRoutes,
 } from "./script.js";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -277,13 +287,80 @@ async function seedResumeSession(store: RunStore, runId: string, stageId: string
   await writeFile(sessionFile, "{\"role\":\"assistant\",\"text\":\"partial\"}\n");
 }
 
+/** The first call of a stage takes the first entry. A stage with none selects every eligible child. */
+function nextRoute(routes: ScriptedRoutes | undefined, calls: Map<string, number>, stageId: string): ScriptedRoute | undefined {
+  const index = calls.get(stageId) ?? 0;
+  calls.set(stageId, index + 1);
+  return routes?.[stageId]?.[index];
+}
+
+function currentRouteInvoker(routes: ScriptedRoutes | undefined): FunctionRouteInvoker {
+  const calls = new Map<string, number>();
+  return {
+    async invoke(call) {
+      const entry = nextRoute(routes, calls, call.stageId);
+      if (entry === undefined) return { ok: true, value: { nextStageIds: call.children.map((child) => child.id) } };
+      if (entry.status === "selected") return { ok: true, value: { nextStageIds: entry.nextStageIds } };
+      if (entry.status === "answer") return { ok: true, value: entry.value };
+      return {
+        ok: false,
+        ...(entry.code !== undefined ? { code: entry.code } : {}),
+        ...(entry.message !== undefined ? { message: entry.message } : {}),
+      };
+    },
+  };
+}
+
+function newRoutePort(routes: ScriptedRoutes | undefined): RouteFunctionPort & { calls: string[] } {
+  const counts = new Map<string, number>();
+  const port: RouteFunctionPort & { calls: string[] } = {
+    calls: [],
+    async select({ stageInstanceId, children }) {
+      port.calls.push(stageInstanceId);
+      const entry = nextRoute(routes, counts, stageInstanceId);
+      const eligible = children.map((child) => child.id);
+      if (entry === undefined) return { status: "selected", nextStageIds: eligible };
+      if (entry.status === "selected") return { status: "selected", nextStageIds: entry.nextStageIds };
+      if (entry.status === "error") {
+        return {
+          status: "error",
+          ...(entry.code !== undefined ? { code: entry.code } : {}),
+          ...(entry.message !== undefined ? { message: entry.message } : {}),
+        };
+      }
+      const judged = judgeFunctionRoute(entry.value, new Set(eligible));
+      return judged.status === "selected"
+        ? { status: "selected", nextStageIds: judged.nextStageIds }
+        : {
+            status: "error",
+            ...(judged.code !== undefined ? { code: judged.code } : {}),
+            ...(judged.message !== undefined ? { message: judged.message } : {}),
+          };
+    },
+  };
+  return port;
+}
+
+/** The two halts have their own text; any other run reason is an ordinary stage failure. */
+function haltReasonOf(reason: string | undefined): string | undefined {
+  if (reason === undefined) return undefined;
+  return /route if field missing from payload$|^routing failed for stage /.test(reason) ? reason : undefined;
+}
+
 export async function runOnCurrentEngine(
   fixture: string,
   pipeline: EnginePipeline,
   script: DualEngineScript,
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
+  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean } = {},
 ): Promise<NormalisedRun> {
+  const { routes } = extras;
+  const routed = pipeline.dag.nodes.some((node) => node.routeFunction !== undefined);
+  const prepared = routed || extras.dropOutputSchemas === true;
+  if (routed && (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0)) {
+    throw new Error("a function route cannot be combined with waits, holds or steps in the harness");
+  }
   const behaviors: Record<string, FakeAgentBehavior[]> = {};
   for (const node of pipeline.dag.nodes) {
     const attempts = script[node.id]?.length ? script[node.id]! : [scriptedAttempt(script, node.id, 1)];
@@ -303,8 +380,39 @@ export async function runOnCurrentEngine(
     const store = createRunStore({ rootDir: root });
     holdTarget.store = store;
     let runId: string;
+    let reason: string | undefined;
     let gates: Record<string, Record<string, number>> = {};
-    if (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
+    if (prepared) {
+      const taskYaml = await readFile(SAMPLE_TASK, "utf8");
+      const task = loadTaskFromYaml(taskYaml, SAMPLE_TASK);
+      const loaded = await loadPipeline(pipelinePath(fixture), { cwd: FIXTURES_ROOT, projectRoot: FIXTURES_ROOT });
+      if (extras.dropOutputSchemas === true) {
+        for (const stage of loaded.stages) delete stage.payload_schema;
+      }
+      const created = await store.createRun({
+        owner: LOCAL_OWNER,
+        pipelineId: loaded.pipeline.id,
+        taskYaml,
+        taskId: task.id,
+        pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
+      });
+      const result = await runPipelineDag({
+        prepared: {
+          task,
+          loaded,
+          run: { runId: created.runId, workspaceDir: created.workspaceDir },
+          agent,
+          store,
+          cwd: FIXTURES_ROOT,
+          projectRoot: FIXTURES_ROOT,
+        },
+        maxActiveStagesPerRun: maxActiveStages,
+        executionMode: "inprocess",
+        functionRouteInvoker: currentRouteInvoker(routes),
+      });
+      runId = created.runId;
+      reason = result.reason;
+    } else if (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
       const manager = new RunManager({
         agent,
         store,
@@ -369,6 +477,7 @@ export async function runOnCurrentEngine(
         executionMode: "inprocess",
       });
       runId = result.runId;
+      reason = result.reason;
     }
     const detail = await store.readRun(runId);
     const stages: NormalisedRun["stages"] = {};
@@ -398,7 +507,8 @@ export async function runOnCurrentEngine(
       }
     }
     const status = detail.status === "succeeded" || detail.status === "cancelled" ? detail.status : "failed";
-    return { status, stages, happensBefore, gates };
+    const haltReason = haltReasonOf(reason);
+    return { status, stages, happensBefore, gates, ...(haltReason !== undefined ? { haltReason } : {}) };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -460,6 +570,7 @@ export async function newEngineLog(
   script: DualEngineScript,
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
+  routes?: ScriptedRoutes,
 ): Promise<{ status: "succeeded" | "failed" | "cancelled"; events: StoredRunEvent[] }> {
   const queues = answerQueues(
     script,
@@ -510,6 +621,7 @@ export async function newEngineLog(
       revision: null,
       store: store as RunEventStore,
       executor,
+      routes: newRoutePort(routes),
       clock,
       maxActiveStages,
       signal: new AbortController().signal,
@@ -581,8 +693,9 @@ export async function runOnNewEngine(
   script: DualEngineScript,
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
+  routes?: ScriptedRoutes,
 ): Promise<NormalisedRun & { events: StoredRunEvent[] }> {
-  const { status, events } = await newEngineLog(pipeline, script, maxActiveStages, steps);
+  const { status, events } = await newEngineLog(pipeline, script, maxActiveStages, steps, routes);
   const folded = foldRunState(events);
   const stages: NormalisedRun["stages"] = {};
   for (const node of pipeline.dag.nodes) {
@@ -609,6 +722,7 @@ export async function runOnNewEngine(
     }
     if (event.type === "GateOpened") (kinds[event.stageInstanceId] ??= []).push(event.kind);
   });
+  const halt = foldRunState(events).halt;
   const happensBefore: Array<[string, string]> = [];
   for (const node of pipeline.dag.nodes) {
     for (const edge of node.needsEdges) {
@@ -617,7 +731,14 @@ export async function runOnNewEngine(
       if (a !== undefined && b !== undefined && a < b) happensBefore.push([edge.id, node.id]);
     }
   }
-  return { status, stages, happensBefore, gates: countsOf(kinds), events };
+  return {
+    status,
+    stages,
+    happensBefore,
+    gates: countsOf(kinds),
+    ...(halt !== undefined ? { haltReason: halt.reason } : {}),
+    events,
+  };
 }
 
 /** The current engine refused to start the run (validation or preflight with the sample task); not a disagreement. */

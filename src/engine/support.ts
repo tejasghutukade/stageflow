@@ -10,11 +10,7 @@ export function unsupportedEngineFeatures(pipeline: EnginePipeline): string[] {
   const found = new Set<string>();
 
   for (const node of dag.nodes) {
-    for (const edge of node.needsEdges) {
-      if (edge.if !== undefined) found.add("conditional_edge");
-    }
     if (node.feedback_loop !== undefined) found.add("feedback_loop");
-    if (node.routeFunction !== undefined) found.add("function_route");
     if (node.fork !== undefined) found.add("fork");
     if (
       node.clone_cap !== undefined ||

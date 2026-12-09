@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.3] - 2026-12-08
+
+### Changed
+- Internal: the next engine runs conditional routes (`if`) and function routes from its event log.
+
 ## [0.73.2] - 2026-12-07
 
 ### Changed

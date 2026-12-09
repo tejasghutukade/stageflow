@@ -2,13 +2,21 @@ import { stageTimeoutReason } from "../../src/agent/stageTimeout.js";
 import type { EnginePipeline } from "../../src/engine/decide.js";
 import { okEnvelope } from "../helpers/envelopes.js";
 import { answerForGate, type ScriptedGate } from "./gatePrompt.js";
-import type { DualEngineScript, ScenarioStep, ScriptedAttempt } from "./script.js";
+import { basePayloads, functionRouteScenarios, routeIfScenarios } from "./routeScenarios.js";
+import type { DualEngineScript, ScenarioStep, ScriptedAttempt, ScriptedRoutes } from "./script.js";
 
 export type Scenario = {
   name: string;
   script: DualEngineScript;
   maxActiveStages?: number;
   steps?: ScenarioStep[];
+  routes?: ScriptedRoutes;
+  /**
+   * The current engine's output validation would fail the stage before its payload
+   * reaches routing, so its stages run without `payload_schema`. Real agents cannot
+   * send such an envelope; the scripted one can.
+   */
+  dropOutputSchemas?: boolean;
 };
 
 export const failOnce = (reason = "scripted failure"): DualEngineScript[string] => [{ status: "failed", reason }];
@@ -228,7 +236,15 @@ export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
  */
 export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenario[] {
   const { nodes } = pipeline.dag;
-  const scenarios: Scenario[] = [{ name: "all succeed", script: {} }];
+  const base = basePayloads(pipeline);
+  const withBase = (script: DualEngineScript): DualEngineScript => {
+    const out: DualEngineScript = {};
+    for (const [id, payload] of Object.entries(base)) {
+      out[id] = [{ status: "succeeded", envelope: okEnvelope(id, { payload }) }];
+    }
+    return { ...out, ...script };
+  };
+  const scenarios: Scenario[] = [{ name: "all succeed", script: withBase({}) }];
   const ordered = ORDERED_FAILURES[fixture] ?? {};
   for (const node of nodes) {
     const root = node.needsEdges.length === 0;
@@ -239,7 +255,7 @@ export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenari
     }
     scenarios.push({
       name: root ? `root ${node.id} fails` : `${node.id} fails`,
-      script: { [node.id]: failOnce() },
+      script: withBase({ [node.id]: failOnce() }),
     });
   }
   scenarios.push({
@@ -247,9 +263,19 @@ export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenari
     script: Object.fromEntries(
       nodes.map((n) => [
         n.id,
-        [{ status: "succeeded" as const, envelope: okEnvelope(n.id, { payload: { stage: n.id } }) }],
+        [
+          {
+            status: "succeeded" as const,
+            envelope: okEnvelope(n.id, { payload: { ...base[n.id], stage: n.id } }),
+          },
+        ],
       ]),
     ),
   });
-  return [...scenarios, ...(FIXTURE_SCENARIOS[fixture] ?? [])];
+  return [
+    ...scenarios,
+    ...routeIfScenarios(pipeline),
+    ...functionRouteScenarios(pipeline),
+    ...(FIXTURE_SCENARIOS[fixture] ?? []),
+  ];
 }
