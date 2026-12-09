@@ -9,7 +9,7 @@ Docker is the recommended way to run Stageflow: pull the published image and ope
 
 ## Docker (recommended)
 
-The image is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.4` is that exact release). Each release is also tagged `x.y.z` and `x.y`.
+The image is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.5` is that exact release). Each release is also tagged `x.y.z` and `x.y`.
 ```bash
 docker run --rm --name stageflow \
   -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \

@@ -47,11 +47,17 @@ const settleAfter = (stageId: string, delayMs: number): DualEngineScript[string]
     ? [{ status: "succeeded", envelope: okEnvelope(stageId) }]
     : [{ status: "succeeded", envelope: okEnvelope(stageId), delayMs }];
 
+/**
+ * The failing stage is never zero-delay. A stage that starts and fails in zero time
+ * races the zero-delay completions around it: the engines record two events at the
+ * same instant in different orders, which a real run cannot produce. In "fails first"
+ * the failure lands after ORDER_GAP_MS and the siblings after twice that.
+ */
 function orderedFailureScenarios(failing: string, siblings: string[]): Scenario[] {
-  const failsFirst: DualEngineScript = { [failing]: failOnce() };
+  const failsFirst: DualEngineScript = { [failing]: [{ status: "failed", reason: "scripted failure", delayMs: ORDER_GAP_MS }] };
   const failsLast: DualEngineScript = { [failing]: [{ status: "failed", reason: "scripted failure", delayMs: 2 * ORDER_GAP_MS }] };
   for (const sibling of siblings) {
-    failsFirst[sibling] = settleAfter(sibling, ORDER_GAP_MS);
+    failsFirst[sibling] = settleAfter(sibling, 2 * ORDER_GAP_MS);
     failsLast[sibling] = settleAfter(sibling, 0);
   }
   return [
