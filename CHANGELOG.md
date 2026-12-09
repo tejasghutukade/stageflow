@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.5] - 2026-12-09
+
+### Changed
+- Internal: the dual-engine harness never races a failure against a zero-delay completion.
+
 ## [0.73.4] - 2026-12-09
 
 ### Fixed

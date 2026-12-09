@@ -52,25 +52,5 @@
     ],
     "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
     "issue": 166
-  },
-  "parallel-track-fanout/report-a fails first": {
-    "fields": [
-      "happensBefore",
-      "stages.report-c.attempts",
-      "stages.report-c.envelope",
-      "stages.report-c.final"
-    ],
-    "reason": "The old engine has already launched report-c, so it succeeds; the new engine records the failure first and leaves report-c not_started.",
-    "issue": 196
-  },
-  "parallel-track-fanout/report-b fails first": {
-    "fields": [
-      "happensBefore",
-      "stages.report-c.attempts",
-      "stages.report-c.envelope",
-      "stages.report-c.final"
-    ],
-    "reason": "The old engine has already launched report-c, so it succeeds; the new engine records the failure first and leaves report-c not_started.",
-    "issue": 196
   }
 }
