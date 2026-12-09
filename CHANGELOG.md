@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.4] - 2026-12-09
+
+### Fixed
+- A fan-in join no longer runs after a sibling stage fails when its other parents were skipped. The failure now halts scheduling before the skipped parents are persisted.
+
 ## [0.73.3] - 2026-12-08
 
 ### Changed

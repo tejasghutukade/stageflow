@@ -1155,8 +1155,22 @@ export async function runPipelineDag(
     states.set(stageId, "failed");
     notifyRetryRootTerminal(stageId, "failed");
     await recordCloneFailureEnvelope(stageId, reason, envelope);
+    const cloneFailureContinues = cloneFailureContinuesSchedule(
+      dag,
+      stageId,
+      completedEnvelopes,
+    );
+    if (
+      !cloneFailureContinues &&
+      !retryContext &&
+      !failureIsAccepted(dag, stageId, states) &&
+      !schedulingHalted
+    ) {
+      schedulingHalted = true;
+      firstFailureReason = reason;
+    }
     await persistSkipRejected(stageId, "failed");
-    if (cloneFailureContinuesSchedule(dag, stageId, completedEnvelopes)) {
+    if (cloneFailureContinues) {
       if (firstFailureReason === undefined) {
         firstFailureReason = reason;
       }
@@ -1188,12 +1202,6 @@ export async function runPipelineDag(
         firstFailureReason = reason;
       }
       return;
-    }
-    if (!failureIsAccepted(dag, stageId, states)) {
-      if (!schedulingHalted) {
-        schedulingHalted = true;
-        firstFailureReason = reason;
-      }
     }
   };
 
