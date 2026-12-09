@@ -72,16 +72,5 @@
     ],
     "reason": "The old engine has already launched report-c, so it succeeds; the new engine records the failure first and leaves report-c not_started.",
     "issue": 196
-  },
-  "two-sequential-forks-join/branch-b fails last": {
-    "fields": [
-      "happensBefore",
-      "stages.join-doc.attempts",
-      "stages.join-doc.envelope",
-      "stages.join-doc.final"
-    ],
-    "reason": "The old engine skips path-a and path-b after branch-b fails, which lets join-doc run on branch-a alone; the new engine skips those paths too, but still never starts join-doc. A busy run can record the failure before that join is scheduled, so the two engines sometimes agree.",
-    "issue": 194,
-    "allowAgree": true
   }
 }
