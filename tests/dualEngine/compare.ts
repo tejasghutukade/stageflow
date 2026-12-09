@@ -9,6 +9,8 @@ export type NormalisedRun = {
   happensBefore: Array<[string, string]>;
   /** Kind counts of gates opened per stage. Stages that opened none are omitted. */
   gates: Record<string, Record<string, number>>;
+  /** The reason text of a scheduling halt (a missing `if` field, a failed function route), when there was one. */
+  haltReason?: string;
 };
 
 export type Difference = { field: string; current: unknown; next: unknown };
@@ -50,6 +52,9 @@ export function compareRuns(current: NormalisedRun, next: NormalisedRun): Differ
   }
   if (!same(current.gates ?? {}, next.gates ?? {})) {
     diffs.push({ field: "gates", current: current.gates ?? {}, next: next.gates ?? {} });
+  }
+  if (current.haltReason !== next.haltReason) {
+    diffs.push({ field: "haltReason", current: current.haltReason, next: next.haltReason });
   }
   return diffs;
 }

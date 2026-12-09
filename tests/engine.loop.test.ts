@@ -18,7 +18,6 @@ import {
 
 describe("runEngine: unsupported features", () => {
   const cases: Array<[string, string]> = [
-    ["route-if-ops", "conditional_edge"],
     ["feedback-loop", "feedback_loop"],
     ["clone-chain-smallest", "clone"],
   ];
@@ -47,6 +46,8 @@ describe("runEngine: unsupported features", () => {
       "parallel-five-fork",
       "parallel-track-fanout",
       "two-sequential-forks-join",
+      "route-if-ops",
+      "route-if-join",
     ]) {
       expect(unsupportedEngineFeatures(await loadEnginePipeline(fixture))).toEqual([]);
     }

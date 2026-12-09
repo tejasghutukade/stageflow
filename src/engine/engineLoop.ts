@@ -9,6 +9,7 @@ import {
   type GateAnswer,
   type GateRef,
 } from "./decide.js";
+import { eligibleRouteChildren, routingFailureText, type FunctionRouteChild } from "../runtime/functionRouteSelection.js";
 import { engineAwait } from "./engineAwait.js";
 import { EngineError } from "./errors.js";
 import { RunEventStoreError, type RunEventStore } from "./eventStore.js";
@@ -51,6 +52,27 @@ export interface StageExecutorPort {
   }): Promise<AttemptOutcome>;
 }
 
+export type RouteSelection =
+  | { status: "selected"; nextStageIds: string[] }
+  | { status: "error"; code?: string; message?: string };
+
+export interface RouteFunctionPort {
+  /**
+   * Asks the stage's routing function which children run. The answer must already
+   * be judged (shape, unknown ids, counts). After a restart the loop calls it again
+   * for a succeeded attempt that has no selection, so it must tolerate a repeat of
+   * the same (runId, stageInstanceId, attempt).
+   */
+  select(input: {
+    runId: string;
+    stageInstanceId: string;
+    attempt: number;
+    envelope: StageEnvelope;
+    children: FunctionRouteChild[];
+    signal: AbortSignal;
+  }): Promise<RouteSelection>;
+}
+
 export type EngineRunInput = {
   owner: OwnerScope;
   runId: string;
@@ -59,6 +81,8 @@ export type EngineRunInput = {
   revision: string | null;
   store: RunEventStore;
   executor: StageExecutorPort;
+  /** Required when a stage has a routing function. */
+  routes?: RouteFunctionPort;
   clock: () => string;
   maxActiveStages: number;
   signal: AbortSignal;
@@ -131,6 +155,11 @@ export async function runEngine(
   const skipGates = input.skipGates === true;
   const unsupported = unsupportedEngineFeatures(pipeline);
   if (unsupported.length > 0) throw new EngineError("ENGINE_UNSUPPORTED_FEATURE", unsupported);
+  const routes = input.routes;
+  if (routes === undefined) {
+    const routed = pipeline.dag.nodes.filter((node) => node.routeFunction !== undefined).map((node) => node.id);
+    if (routed.length > 0) throw new EngineError("ENGINE_ROUTE_PORT_MISSING", routed);
+  }
   if (!Number.isInteger(input.maxActiveStages) || input.maxActiveStages < 1) {
     throw new EngineError("ENGINE_INVALID_INPUT", ["maxActiveStages"]);
   }
@@ -178,6 +207,53 @@ export async function runEngine(
       }
       if (abandoned || recorded.length === 0) return;
       await appendAtTail(recorded);
+    })()
+      .catch((error) => {
+        fatal ??= error;
+      })
+      .finally(() => {
+        inFlight.delete(key);
+      });
+    inFlight.set(key, task);
+  };
+
+  const selectRoute = (
+    routes: RouteFunctionPort,
+    stageInstanceId: string,
+    attempt: number,
+    envelope: StageEnvelope,
+  ): void => {
+    const key = `${stageInstanceId}#${attempt}#route`;
+    if (inFlight.has(key)) return;
+    const task = (async () => {
+      let result: RouteSelection;
+      try {
+        result = await routes.select({
+          runId,
+          stageInstanceId,
+          attempt,
+          envelope,
+          children: eligibleRouteChildren(pipeline.dag, stageInstanceId, envelope.payload),
+          signal: attempts.signal,
+        });
+      } catch (error) {
+        result = {
+          status: "error",
+          code: "exception",
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+      if (abandoned || attempts.signal.aborted) return;
+      await appendAtTail([
+        result.status === "selected"
+          ? { type: "FunctionRouteSelected", stageInstanceId, attempt, nextStageIds: result.nextStageIds }
+          : {
+              type: "SchedulingHalted",
+              stageInstanceId,
+              code: "FUNCTION_ROUTE_FAILED",
+              reason: routingFailureText(stageInstanceId, result),
+            },
+      ]);
     })()
       .catch((error) => {
         fatal ??= error;
@@ -296,6 +372,7 @@ export async function runEngine(
       const batch: RunEvent[] = [];
       const toLaunch: Array<[string, number, AttemptCarry | undefined]> = [];
       const toResume: Array<[string, number, "answers" | "continue", GateAnswer[]]> = [];
+      const toSelect: Array<[string, number, StageEnvelope]> = [];
       for (const command of commands) {
         if (command.type === "SkipStage") {
           batch.push({
@@ -323,6 +400,16 @@ export async function runEngine(
           toLaunch.push([command.stageInstanceId, command.attempt, command.carry]);
         } else if (command.type === "ResumeAttempt") {
           toResume.push([command.stageInstanceId, command.attempt, command.mode, command.answers]);
+        } else if (command.type === "SelectRoute") {
+          const envelope = folded.instances.get(command.stageInstanceId)?.envelope;
+          if (envelope !== undefined) toSelect.push([command.stageInstanceId, command.attempt, envelope]);
+        } else if (command.type === "HaltScheduling") {
+          batch.push({
+            type: "SchedulingHalted",
+            stageInstanceId: command.stageInstanceId,
+            code: command.code,
+            reason: command.reason,
+          });
         }
       }
 
@@ -338,6 +425,7 @@ export async function runEngine(
         for (const [id, attempt, carry] of toLaunch) launch(id, attempt, carry);
       }
       for (const [id, attempt, mode, answers] of toResume) resume(id, attempt, mode, answers);
+      if (routes !== undefined) for (const [id, attempt, envelope] of toSelect) selectRoute(routes, id, attempt, envelope);
       if (batch.length > 0) continue;
 
       if (inFlight.size === 0) {

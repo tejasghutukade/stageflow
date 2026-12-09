@@ -58,3 +58,15 @@ function hasStatus(attempt: ScriptedAttempt, status: ScriptedAttempt["status"]):
   if (attempt.status === "failed" && attempt.onResume !== undefined) return hasStatus(attempt.onResume, status);
   return false;
 }
+
+/**
+ * What a stage's routing function answers, one entry per call (the first call first).
+ * A stage without an entry selects every eligible child. `answer` is the raw value the
+ * function returns; both engines judge it with `judgeFunctionRoute`.
+ */
+export type ScriptedRoute =
+  | { status: "selected"; nextStageIds: string[] }
+  | { status: "error"; code?: string; message?: string }
+  | { status: "answer"; value: unknown };
+
+export type ScriptedRoutes = Record<string, ScriptedRoute[]>;

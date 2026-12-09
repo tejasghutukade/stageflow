@@ -10,7 +10,8 @@ export type EngineErrorCode =
   | "ENGINE_STAGE_NOT_RETRYABLE"
   | "ENGINE_STAGE_NOT_RESUMABLE"
   | "ENGINE_STAGE_NOT_ABANDONABLE"
-  | "ENGINE_RECOVERY_NOT_PENDING";
+  | "ENGINE_RECOVERY_NOT_PENDING"
+  | "ENGINE_ROUTE_PORT_MISSING";
 
 export class EngineError extends Error {
   declare readonly _tag: "EngineError";
