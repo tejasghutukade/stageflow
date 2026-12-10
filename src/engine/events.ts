@@ -114,7 +114,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     type: z.literal("AttemptRejectedAfterSuccess"),
     stageInstanceId: nonEmpty,
     attempt,
-    code: z.enum(["FEEDBACK_MAX_REPLAYS"]),
+    code: z.enum(["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE"]),
     reason: z.string(),
   }),
   z.object({

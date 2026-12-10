@@ -68,7 +68,7 @@ export type Command =
       type: "RejectAfterSuccess";
       stageInstanceId: string;
       attempt: number;
-      code: "FEEDBACK_MAX_REPLAYS";
+      code: "FEEDBACK_MAX_REPLAYS" | "FEEDBACK_LOOP_ACTIVE";
       reason: string;
     }
   | { type: "ParkSendBack"; sourceId: string; sourceAttempt: number; loopId: string; targetId: string }
@@ -86,6 +86,10 @@ export function feedbackReplayId(sourceId: string, replayNumber: number): string
 
 export function feedbackMaxReplaysReason(maxReplays: number): string {
   return `feedback loop exceeded max_replays (${maxReplays}); require_continue`;
+}
+
+export function feedbackLoopActiveReason(otherSourceId: string): string {
+  return `run already has an active feedback loop from "${otherSourceId}"`;
 }
 
 export function feedbackAbandonReason(maxReplays: number): string {
@@ -728,6 +732,14 @@ function heldByFeedback(pipeline: EnginePipeline, folded: FoldedRun): { held: Se
 /** `AcceptSendBack`, `RejectAfterSuccess`, `ParkSendBack` or `ContinueLoop` for each succeeded loop source that needs one. */
 function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Array<[string, Command]> {
   const out: Array<[string, Command]> = [];
+  /** The source another loop already holds, or the one a command earlier in this pass is about to take. */
+  let holder = pipeline.dag.nodes.find((candidate) => {
+    const inst = folded.instances.get(candidate.id);
+    return (
+      candidate.feedback_loop !== undefined &&
+      ((folded.loops.get(candidate.id)?.active === true && inst?.state !== "failed") || inst?.state === "feedback_pending")
+    );
+  })?.id;
   for (const node of pipeline.dag.nodes) {
     const policy = node.feedback_loop;
     const inst = folded.instances.get(node.id);
@@ -737,6 +749,19 @@ function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Array<[s
     if (action?.action === "send_back") {
       if (loop?.acceptedAttempts.has(inst.attempt) === true || loop?.settledAttempts.has(inst.attempt) === true) continue;
       if (!node.ancestors.includes(action.target)) continue;
+      if (holder !== undefined && holder !== node.id) {
+        out.push([
+          node.id,
+          {
+            type: "RejectAfterSuccess",
+            stageInstanceId: node.id,
+            attempt: inst.attempt,
+            code: "FEEDBACK_LOOP_ACTIVE",
+            reason: feedbackLoopActiveReason(holder),
+          },
+        ]);
+        continue;
+      }
       const replayNumber = (loop?.replays ?? 0) + 1;
       const maxReplays = policy.max_replays + (loop?.extensions ?? 0);
       const loopId = feedbackLoopId(node.id);
@@ -753,7 +778,9 @@ function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Array<[s
             replayNumber,
           },
         ]);
+        holder = node.id;
       } else if (policy.on_max_replays === "wait_for_human") {
+        holder = node.id;
         out.push([
           node.id,
           { type: "ParkSendBack", sourceId: node.id, sourceAttempt: inst.attempt, loopId, targetId: action.target },

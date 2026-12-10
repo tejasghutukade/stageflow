@@ -129,6 +129,15 @@ describe("run event schemas", () => {
     });
   }
 
+  it("accepts both rejection codes of AttemptRejectedAfterSuccess", () => {
+    for (const code of ["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE"]) {
+      expect(
+        runEventSchema.safeParse({ type: "AttemptRejectedAfterSuccess", stageInstanceId: "a", attempt: 1, code, reason: "r" })
+          .success,
+      ).toBe(true);
+    }
+  });
+
   it("has an example for every event type", () => {
     const types = runEventSchema.options.map((o) => o.shape.type.value).sort();
     expect(Object.keys(cases).sort()).toEqual(types);

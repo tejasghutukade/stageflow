@@ -456,3 +456,61 @@ describe("decide: feedback loop edge cases", () => {
     expect(retry?.type === "ScheduleStage" ? retry.carry?.sessionMode : undefined).toBe("feedback_resume");
   });
 });
+
+describe("decide: a second loop while one is active", () => {
+  const twoSent = (pipeline: EnginePipeline, ...extra: RunEvent[]) =>
+    logOf(
+      pipeline,
+      ...ran("draft", 1, okEnvelope("draft")),
+      ...ran("check-a", 1, sendBackTo("draft")),
+      ...ran("check-b", 1, sendBackTo("draft")),
+      ...extra,
+    );
+
+  it("accepts the first send-back and rejects the other in the same pass", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop-two-sources");
+    expect(decide(pipeline, twoSent(pipeline))).toEqual([
+      {
+        type: "AcceptSendBack",
+        sourceId: "check-a",
+        sourceAttempt: 1,
+        targetId: "draft",
+        loopId: "loop:check-a",
+        replayId: "loop:check-a:1",
+        replayNumber: 1,
+      },
+      {
+        type: "RejectAfterSuccess",
+        stageInstanceId: "check-b",
+        attempt: 1,
+        code: "FEEDBACK_LOOP_ACTIVE",
+        reason: 'run already has an active feedback loop from "check-a"',
+      },
+    ]);
+  });
+
+  it("rejects a send-back that arrives while the first loop is replaying", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop-two-sources");
+    const events = logOf(
+      pipeline,
+      ...ran("draft", 1, okEnvelope("draft")),
+      ...ran("check-a", 1, sendBackTo("draft")),
+      {
+        type: "LoopSendBackAccepted",
+        sourceId: "check-a",
+        sourceAttempt: 1,
+        targetId: "draft",
+        loopId: "loop:check-a",
+        replayId: "loop:check-a:1",
+        replayNumber: 1,
+      },
+      ...ran("check-b", 1, sendBackTo("draft")),
+    );
+    const commands = decide(pipeline, events);
+    expect(commands.find((c) => c.type === "RejectAfterSuccess")).toMatchObject({
+      stageInstanceId: "check-b",
+      code: "FEEDBACK_LOOP_ACTIVE",
+    });
+    expect(commands.some((c) => c.type === "AcceptSendBack")).toBe(false);
+  });
+});

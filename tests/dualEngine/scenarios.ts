@@ -294,9 +294,12 @@ const continueFrom = (id: string, payload: Record<string, unknown>): ScriptedAtt
 export function feedbackLoopScenarios(pipeline: EnginePipeline): Scenario[] {
   const base = basePayloads(pipeline);
   const out: Scenario[] = [];
+  const multiple = pipeline.dag.nodes.filter((n) => n.feedback_loop !== undefined).length > 1;
   for (const node of pipeline.dag.nodes) {
     const policy = node.feedback_loop;
-    if (policy === undefined) continue;
+    // With several sources the other source's continue races this one's replay on the current engine
+    // (its continue clears every loop's replay context), so only the dedicated scenario below is compared.
+    if (policy === undefined || multiple) continue;
     const source = node.id;
     const payload = base[source] ?? {};
     const sendBack = () => sendBackFrom(source, policy.target, payload);
@@ -344,6 +347,24 @@ export function feedbackLoopScenarios(pipeline: EnginePipeline): Scenario[] {
         [replayed]: [succeeded(replayed), { status: "failed", reason: "scripted failure" }, succeeded(replayed)],
       },
       steps: [{ op: "retry", stageId: replayed }],
+    });
+  }
+  const sources = pipeline.dag.nodes.filter((n) => n.feedback_loop !== undefined);
+  const [first, second] = sources;
+  if (first?.feedback_loop !== undefined && second?.feedback_loop !== undefined) {
+    // The second send-back lands while the first loop's replay is still running; the current engine refuses it.
+    out.push({
+      name: `loops ${first.id} and ${second.id}: second send-back while the first loop is active`,
+      script: {
+        [first.id]: [
+          { ...sendBackFrom(first.id, first.feedback_loop.target, base[first.id] ?? {}), delayMs: ORDER_GAP_MS },
+          { ...continueFrom(first.id, base[first.id] ?? {}), delayMs: 5 * ORDER_GAP_MS },
+        ],
+        [second.id]: [
+          { ...sendBackFrom(second.id, second.feedback_loop.target, base[second.id] ?? {}), delayMs: 2 * ORDER_GAP_MS },
+          continueFrom(second.id, base[second.id] ?? {}),
+        ],
+      },
     });
   }
   return out;
@@ -411,7 +432,10 @@ function continuingLoopSources(script: DualEngineScript, loopSources: ReadonlySe
   const out: DualEngineScript = { ...script };
   for (const id of loopSources) {
     const attempts = out[id];
-    if (attempts === undefined) continue;
+    if (attempts === undefined) {
+      out[id] = [{ status: "succeeded", envelope: okEnvelope(id, { feedback_loop: { action: "continue" as const } }) }];
+      continue;
+    }
     out[id] = attempts.map((attempt) =>
       attempt.status === "succeeded" && attempt.envelope.feedback_loop === undefined
         ? { ...attempt, envelope: { ...attempt.envelope, feedback_loop: { action: "continue" as const } } }

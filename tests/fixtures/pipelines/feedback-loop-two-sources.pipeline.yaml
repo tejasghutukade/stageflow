@@ -1,0 +1,61 @@
+id: feedback-loop-two-sources
+stages:
+  - id: draft
+    entry: true
+    route:
+      - to: check-a
+      - to: check-b
+    system_prompt: Draft the work.
+    model: test/model
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: check-a
+    route:
+      - to: publish
+      - type: loop
+        to: draft
+        max_replays: 2
+        on_max_replays: require_continue
+        replay_session: resume
+    system_prompt: First review.
+    model: test/model
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: check-b
+    route:
+      - to: publish
+      - type: loop
+        to: draft
+        max_replays: 2
+        on_max_replays: require_continue
+        replay_session: resume
+    system_prompt: Second review.
+    model: test/model
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: publish
+    replay_safe: false
+    system_prompt: Publish.
+    model: test/model
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
