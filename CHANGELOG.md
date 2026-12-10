@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.6] - 2026-12-09
+
+### Changed
+- Internal: the dual-engine harness compares function-verify and browser-human-login.
+
 ## [0.73.5] - 2026-12-09
 
 ### Changed

@@ -17,6 +17,8 @@ export type Scenario = {
    * send such an envelope; the scripted one can.
    */
   dropOutputSchemas?: boolean;
+  /** What the scripted browser's `get url` answers on the current engine, one entry per page open (the last repeats). */
+  browserUrls?: string[];
 };
 
 export const failOnce = (reason = "scripted failure"): DualEngineScript[string] => [{ status: "failed", reason }];
@@ -84,8 +86,47 @@ function askEach(stageId: string, gates: ScriptedGate[]): ScriptedAttempt {
   return gates.reduceRight<ScriptedAttempt>((then, gate) => asked([gate], then), succeeded(stageId));
 }
 
+const HOME_URL = "https://app.example.test/home/feed";
+const LOGIN_URL = "https://app.example.test/login?next=%2Fhome";
+
+const loggedOut = okEnvelope("check", { payload: { logged_in: false, url: LOGIN_URL } });
+
+/** Fixtures whose generated scenarios cannot run (a login stage needs its gate answered), so only the listed ones do. */
+const LISTED_SCENARIOS_ONLY = new Set(["browser-human-login"]);
+
 /** Extra scenarios for one fixture, keyed by fixture name. */
 export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
+  "browser-human-login": [
+    {
+      name: "logged in",
+      script: { check: [{ status: "succeeded", envelope: okEnvelope("check", { payload: { logged_in: true, url: HOME_URL } }) }] },
+      browserUrls: [HOME_URL],
+    },
+    {
+      name: "logged out, login works",
+      script: {
+        check: [{ status: "succeeded", envelope: loggedOut }],
+        login: [asked([{ gateId: "login-1", kind: "confirm" }], succeeded("login"))],
+      },
+      browserUrls: [LOGIN_URL, LOGIN_URL, HOME_URL],
+    },
+    {
+      name: "login verify fails once, then repairs",
+      script: {
+        check: [{ status: "succeeded", envelope: loggedOut }],
+        login: [
+          asked([{ gateId: "login-1", kind: "confirm" }], {
+            status: "verify_failed",
+            envelope: okEnvelope("login"),
+            reason: "Completion verification failed: logged-in",
+            failedChecks: [{ id: "logged-in" }],
+          }),
+          asked([{ gateId: "login-2", kind: "confirm" }], succeeded("login")),
+        ],
+      },
+      browserUrls: [LOGIN_URL, LOGIN_URL, LOGIN_URL, LOGIN_URL, HOME_URL],
+    },
+  ],
   "parallel-five-fork": [{ name: "ceiling 2", script: {}, maxActiveStages: 2 }],
   "two-sequential-forks-join": [{ name: "ceiling 1", script: {}, maxActiveStages: 1 }],
   "hitl-four-kinds-proving": [
@@ -250,6 +291,7 @@ export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenari
     }
     return { ...out, ...script };
   };
+  if (LISTED_SCENARIOS_ONLY.has(fixture)) return FIXTURE_SCENARIOS[fixture] ?? [];
   const scenarios: Scenario[] = [{ name: "all succeed", script: withBase({}) }];
   const ordered = ORDERED_FAILURES[fixture] ?? {};
   for (const node of nodes) {

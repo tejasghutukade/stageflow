@@ -66,7 +66,7 @@ Optional: `npm run test:watch` for iterative test runs.
 
 1. Fork the repo and create a branch from `main`
 2. Make your change with a clear commit message
-3. Run `npm test`, `npm run ui:test`, and `npm run typecheck`
+3. Run `npm run typecheck` and the tests relevant to your change (`npx vitest run tests/<file>.test.ts`, `npm run ui:test` for UI work). CI runs the full suite, so you don't need to run it locally
 4. Open a pull request against `main` with a short description of what changed and why
 
 No contributor license agreement (CLA) is required.

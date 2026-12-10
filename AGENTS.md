@@ -95,7 +95,7 @@ Related docs: [evals.md](docs/evals.md), [envelopes.md](docs/envelopes.md), [hit
 ## Making changes
 
 1. Match existing patterns in the area you touch — minimal, focused diffs
-2. Run `npm test`, `npm run ui:test`, and `npm run typecheck` before finishing
+2. Run `npm run typecheck` and only the tests relevant to your change (`npx vitest run tests/<file>.test.ts`, `npm run ui:test` for UI work) before finishing. Do not run the whole suite locally: CI runs it (sharded) on every pull request, so open the PR and rely on CI for the rest
 3. No comments unless logic is non-obvious
 4. Do not commit secrets or `.env` files
 

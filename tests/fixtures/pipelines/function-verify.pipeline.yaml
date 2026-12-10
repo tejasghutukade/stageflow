@@ -16,6 +16,10 @@ stages:
       - id: score
         type: function
         function: score
+        grants:
+          - id: report
+            root: artifacts
+            path: report.json
     route:
       - to: next
     on_verify_fail:

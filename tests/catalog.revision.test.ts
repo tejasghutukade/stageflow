@@ -114,14 +114,9 @@ describe("pipeline revisions", () => {
   it("is sensitive to an attached function body", async () => {
     const entry = catalogPath("pipelines/function-verify.pipeline.yaml");
     const fn = "functions/score.function.yaml";
-    const pipeline = allFiles["pipelines/function-verify.pipeline.yaml"]!.replace(
-      "        function: score\n",
-      "        function: score\n        grants:\n          - id: report\n            type: file\n            root: artifacts\n            path: report.json\n            access: read\n",
-    );
-    const files = { ...allFiles, "pipelines/function-verify.pipeline.yaml": pipeline };
-    const base = await compilePipelineRevision(createMemoryCatalogSource(files), entry, {});
+    const base = await compilePipelineRevision(createMemoryCatalogSource(allFiles), entry, {});
     const changed = await compilePipelineRevision(
-      createMemoryCatalogSource({ ...files, [fn]: files[fn]!.replace("passed: true", "passed: false") }),
+      createMemoryCatalogSource({ ...allFiles, [fn]: allFiles[fn]!.replace("passed: true", "passed: false") }),
       entry,
       {},
     );

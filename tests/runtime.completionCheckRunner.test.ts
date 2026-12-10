@@ -404,7 +404,7 @@ describe("function-verify fixture", () => {
       name: "Score",
       kind: "verification",
       source: failSource,
-      capabilities: [],
+      capabilities: [{ id: "report", type: "file", root: "artifacts", path: "report.json", access: "read" }],
       bindings: [],
     };
     await service.create(root, definition, { source: "file" });
