@@ -8,7 +8,9 @@ import {
   type StageScheduleState,
 } from "../config/joinReadiness.js";
 import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
+import { feedbackRouteStageIds, postSourceStageIds } from "../runtime/feedbackLoopRoute.js";
 import { functionSelectionReleases } from "../runtime/functionRouteSelection.js";
+import type { FeedbackLoopContext } from "../agent/port.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
 import type { RecoveryPolicy } from "../types/completion.js";
 import type { StageEnvelope } from "../types/envelope.js";
@@ -20,7 +22,15 @@ export const STAGE_ABANDONED_REASON = "process_interrupted: operator abandoned s
 
 export type SchedulingHaltCode = "ROUTE_IF_FIELD_MISSING" | "FUNCTION_ROUTE_FAILED";
 
-export type AttemptCarry = { failedChecks?: unknown; guidance?: string };
+export type FeedbackSessionMode = "feedback_resume" | "new_session";
+
+export type AttemptCarry = {
+  failedChecks?: unknown;
+  guidance?: string;
+  /** Set for a stage replayed by a feedback loop; kept by every later attempt of the replay. */
+  feedback?: FeedbackLoopContext;
+  sessionMode?: FeedbackSessionMode;
+};
 
 export type EnginePipeline = { dag: RunPipelineDagSnapshot };
 
@@ -45,7 +55,42 @@ export type Command =
       mode: "answers" | "continue";
       answers: GateAnswer[];
     }
+  | {
+      type: "AcceptSendBack";
+      sourceId: string;
+      sourceAttempt: number;
+      targetId: string;
+      loopId: string;
+      replayId: string;
+      replayNumber: number;
+    }
+  | {
+      type: "RejectAfterSuccess";
+      stageInstanceId: string;
+      attempt: number;
+      code: "FEEDBACK_MAX_REPLAYS";
+      reason: string;
+    }
+  | { type: "ParkSendBack"; sourceId: string; sourceAttempt: number; loopId: string; targetId: string }
+  | { type: "ContinueLoop"; sourceId: string; sourceAttempt: number; loopId: string }
   | { type: "FinishRun"; status: "succeeded" | "failed" | "cancelled" };
+
+/** `loop:<sourceId>`. Deterministic, so `decide` can name the loop and its replays. */
+export function feedbackLoopId(sourceId: string): string {
+  return `loop:${sourceId}`;
+}
+
+export function feedbackReplayId(sourceId: string, replayNumber: number): string {
+  return `${feedbackLoopId(sourceId)}:${replayNumber}`;
+}
+
+export function feedbackMaxReplaysReason(maxReplays: number): string {
+  return `feedback loop exceeded max_replays (${maxReplays}); require_continue`;
+}
+
+export function feedbackAbandonReason(maxReplays: number): string {
+  return `feedback loop abandoned after max_replays (${maxReplays})`;
+}
 
 export type InstanceState =
   | "pending"
@@ -53,9 +98,13 @@ export type InstanceState =
   | "running"
   | "waiting"
   | "recovery_pending"
+  /** A send-back past `max_replays` with `wait_for_human`, until `FeedbackLoopDecided`. */
+  | "feedback_pending"
   | "succeeded"
   | "failed"
   | "skipped";
+
+export type ReplayCarry = { feedback: FeedbackLoopContext; sessionMode: FeedbackSessionMode };
 
 export type FoldedInstance = {
   state: InstanceState;
@@ -80,6 +129,40 @@ export type FoldedInstance = {
   skipCause?: string;
   /** The function route's choice for this succeeded attempt. */
   routeSelected?: string[];
+  /** Feedback context of the active replay. Every attempt of the stage in that replay carries it. */
+  replayCarry?: ReplayCarry;
+};
+
+/** What the engine hands the executor for the next attempt of this instance. */
+export function carryOf(inst: FoldedInstance | undefined): AttemptCarry | undefined {
+  if (inst === undefined) return undefined;
+  const merged: AttemptCarry = {
+    ...inst.carry,
+    ...(inst.replayCarry !== undefined
+      ? { feedback: inst.replayCarry.feedback, sessionMode: inst.replayCarry.sessionMode }
+      : {}),
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+/** One feedback loop, from its source stage. */
+export type FoldedLoop = {
+  sourceId: string;
+  loopId: string;
+  /** Accepted send-backs. The next replay number is this plus one. */
+  replays: number;
+  /** `extend` decisions: each raises the effective `max_replays` by one. */
+  extensions: number;
+  /** A replay is in progress: the stages after the source are held. */
+  active: boolean;
+  /** Source attempts that have a `LoopSendBackAccepted`. */
+  acceptedAttempts: Set<number>;
+  /** Source attempts whose send-back an operator turned into a continue. */
+  settledAttempts: Set<number>;
+  /** Per stage, the attempt whose session a resumed replay continues. */
+  origins: Map<string, number>;
+  routeStageIds: string[];
+  parked?: { sourceAttempt: number; targetId: string };
 };
 
 export function isTimeoutFailure(failure: { reason: string; code?: string } | undefined): boolean {
@@ -152,6 +235,7 @@ export function readGateWindows(events: readonly StoredRunEvent[]): Map<string, 
 
 export type FoldedRun = {
   instances: ReadonlyMap<string, FoldedInstance>;
+  loops: ReadonlyMap<string, FoldedLoop>;
   /** `SchedulingHalted`: no new scheduling for the rest of the run. */
   halt: { stageInstanceId: string; code: SchedulingHaltCode; reason: string } | undefined;
   cancelled: boolean;
@@ -173,9 +257,17 @@ function checksCarry(include: boolean, failedChecks: unknown): AttemptCarry | un
 function reopenSkippedBecause(instances: Map<string, FoldedInstance>, root: string): void {
   for (const [id, inst] of [...instances]) {
     if (inst.state === "skipped" && inst.skipCause === root) {
-      instances.set(id, { state: "pending", attempt: inst.attempt });
+      instances.set(id, {
+        state: "pending",
+        attempt: inst.attempt,
+        ...(inst.replayCarry !== undefined ? { replayCarry: inst.replayCarry } : {}),
+      });
     }
   }
+}
+
+function feedbackPolicyOf(dag: RunPipelineDagSnapshot | undefined, sourceId: string) {
+  return dag?.nodes?.find((node) => node.id === sourceId)?.feedback_loop;
 }
 
 function scheduleStage(stageInstanceId: string, attempt: number, carry?: AttemptCarry): Command {
@@ -202,12 +294,43 @@ function joinStallCause(pipeline: EnginePipeline, stageInstanceId: string, folde
 /** Folds the log into per-instance state. Pure; never mutates `events`. */
 export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
   const instances = new Map<string, FoldedInstance>();
+  const loops = new Map<string, FoldedLoop>();
   let dag: RunPipelineDagSnapshot | undefined;
   let cancelled = false;
   let halt: FoldedRun["halt"];
   let finished: FoldedRun["finished"];
+  /** Every write keeps the replay carry, so a retry or repair inside a replay is still part of it. */
   const set = (id: string, next: FoldedInstance) => {
-    instances.set(id, next);
+    const replayCarry = next.replayCarry ?? instances.get(id)?.replayCarry;
+    instances.set(id, replayCarry !== undefined ? { ...next, replayCarry } : next);
+  };
+  const loopOf = (sourceId: string): FoldedLoop => {
+    let loop = loops.get(sourceId);
+    if (loop === undefined) {
+      loop = {
+        sourceId,
+        loopId: feedbackLoopId(sourceId),
+        replays: 0,
+        extensions: 0,
+        active: false,
+        acceptedAttempts: new Set(),
+        settledAttempts: new Set(),
+        origins: new Map(),
+        routeStageIds: [],
+      };
+      loops.set(sourceId, loop);
+    }
+    return loop;
+  };
+  const endReplay = (loop: FoldedLoop) => {
+    loop.active = false;
+    delete loop.parked;
+    for (const id of loop.routeStageIds) {
+      const inst = instances.get(id);
+      if (inst?.replayCarry === undefined) continue;
+      const { replayCarry: _dropped, ...rest } = inst;
+      instances.set(id, rest);
+    }
   };
   for (const { event } of events) {
     switch (event.type) {
@@ -360,6 +483,100 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
         set(event.stageInstanceId, { ...inst, routeSelected: [...event.nextStageIds] });
         break;
       }
+      case "LoopSendBackAccepted": {
+        const source = instances.get(event.sourceId);
+        const sourceNode = dag?.nodes?.find((node) => node.id === event.sourceId);
+        const policy = sourceNode?.feedback_loop;
+        if (source?.envelope === undefined || sourceNode === undefined || policy === undefined) break;
+        const loop = loopOf(event.sourceId);
+        const route = feedbackRouteStageIds(sourceNode, event.targetId);
+        const maxReplays = policy.max_replays + loop.extensions;
+        const remaining = Math.max(0, maxReplays - event.replayNumber);
+        const sessionMode: FeedbackSessionMode =
+          policy.replay_session === "resume" ? "feedback_resume" : "new_session";
+        loop.replays = Math.max(loop.replays, event.replayNumber);
+        loop.active = true;
+        loop.acceptedAttempts.add(event.sourceAttempt);
+        loop.routeStageIds = route;
+        delete loop.parked;
+        for (const id of route) {
+          const previous = instances.get(id);
+          const attemptNumber = previous?.attempt ?? 0;
+          let prior: number | undefined = attemptNumber > 0 ? attemptNumber : undefined;
+          if (policy.replay_session === "resume") {
+            if (!loop.origins.has(id) && prior !== undefined) loop.origins.set(id, prior);
+            prior = loop.origins.get(id) ?? prior;
+          }
+          const feedback: FeedbackLoopContext = {
+            loop_id: event.loopId,
+            replay_id: event.replayId,
+            source_stage_id: event.sourceId,
+            target_stage_id: event.targetId,
+            feedback_envelope: source.envelope,
+            replay_number: event.replayNumber,
+            max_replays: maxReplays,
+            remaining_replays: remaining,
+            is_final_replay: remaining === 0,
+            replay_session: policy.replay_session,
+            route_stage_ids: route,
+            ...(prior !== undefined ? { prior_stage_attempt: prior } : {}),
+          };
+          instances.set(id, {
+            state: "pending",
+            attempt: attemptNumber,
+            replayCarry: { feedback, sessionMode },
+          });
+        }
+        break;
+      }
+      case "LoopContinued": {
+        const loop = loops.get(event.sourceId);
+        if (loop !== undefined) endReplay(loop);
+        break;
+      }
+      case "AttemptRejectedAfterSuccess": {
+        const inst = instances.get(event.stageInstanceId);
+        if (inst?.state !== "succeeded" || inst.attempt !== event.attempt) break;
+        set(event.stageInstanceId, {
+          state: "failed",
+          attempt: event.attempt,
+          failure: { reason: event.reason, code: event.code },
+        });
+        const loop = loops.get(event.stageInstanceId);
+        if (loop !== undefined) endReplay(loop);
+        break;
+      }
+      case "FeedbackLoopParked": {
+        const inst = instances.get(event.sourceId);
+        if (inst?.state !== "succeeded" || inst.attempt !== event.sourceAttempt) break;
+        loopOf(event.sourceId).parked = { sourceAttempt: event.sourceAttempt, targetId: event.targetId };
+        set(event.sourceId, { ...inst, state: "feedback_pending" });
+        break;
+      }
+      case "FeedbackLoopDecided": {
+        const inst = instances.get(event.sourceId);
+        const loop = loops.get(event.sourceId);
+        if (inst?.state !== "feedback_pending" || loop === undefined) break;
+        if (event.decision === "extend") {
+          loop.extensions += 1;
+          delete loop.parked;
+          set(event.sourceId, { ...inst, state: "succeeded" });
+        } else if (event.decision === "continue") {
+          loop.settledAttempts.add(inst.attempt);
+          endReplay(loop);
+          set(event.sourceId, { ...inst, state: "succeeded" });
+        } else {
+          const maxReplays = (feedbackPolicyOf(dag, event.sourceId)?.max_replays ?? 0) + loop.extensions;
+          const reason = event.reason?.trim();
+          endReplay(loop);
+          set(event.sourceId, {
+            state: "failed",
+            attempt: inst.attempt,
+            failure: { reason: reason !== undefined && reason !== "" ? reason : feedbackAbandonReason(maxReplays) },
+          });
+        }
+        break;
+      }
       case "SchedulingHalted":
         halt ??= { stageInstanceId: event.stageInstanceId, code: event.code, reason: event.reason };
         break;
@@ -383,12 +600,17 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       inst === undefined ||
       inst.state === "succeeded" ||
       inst.state === "failed" ||
-      inst.state === "skipped"
+      inst.state === "skipped" ||
+      inst.state === "feedback_pending"
     ) {
       continue;
     }
     if (slots.some((slot) => !slot.answered)) {
-      instances.set(id, { state: "waiting", attempt: inst.attempt });
+      instances.set(id, {
+        state: "waiting",
+        attempt: inst.attempt,
+        ...(inst.replayCarry !== undefined ? { replayCarry: inst.replayCarry } : {}),
+      });
       continue;
     }
     instances.set(id, {
@@ -399,7 +621,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       },
     });
   }
-  return { instances, halt, cancelled, finished };
+  return { instances, loops, halt, cancelled, finished };
 }
 
 function toScheduleState(state: InstanceState | undefined): StageScheduleState {
@@ -411,6 +633,8 @@ function toScheduleState(state: InstanceState | undefined): StageScheduleState {
     case "running":
     case "recovery_pending":
       return "active";
+    case "feedback_pending":
+      return "waiting";
     case "waiting":
     case "succeeded":
     case "failed":
@@ -457,6 +681,7 @@ function routeIfPass(
   pipeline: EnginePipeline,
   states: ReadonlyMap<string, StageScheduleState>,
   envelopes: ReadonlyMap<string, StageEnvelope>,
+  held: ReadonlySet<string>,
 ): RouteIfPass {
   const { dag } = pipeline;
   const skips: RouteIfPass["skips"] = [];
@@ -465,6 +690,7 @@ function routeIfPass(
     const envelope = envelopes.get(parent.id);
     if (envelope === undefined) continue;
     for (const childId of dag.childrenOf[parent.id] ?? []) {
+      if (held.has(childId)) continue;
       const child = dag.nodes.find((node) => node.id === childId);
       if (child === undefined) continue;
       if (classifyInboundAfterSuccess(child, parent.id, envelope.payload) === "missing_field") {
@@ -476,6 +702,77 @@ function routeIfPass(
     }
   }
   return { skips };
+}
+
+/**
+ * The stages a feedback loop holds: every descendant of a source whose send-back is
+ * unresolved, parked for a human, or being replayed. Held stages are neither scheduled nor skipped.
+ */
+function heldByFeedback(pipeline: EnginePipeline, folded: FoldedRun): { held: Set<string>; sources: Set<string> } {
+  const held = new Set<string>();
+  const sources = new Set<string>();
+  for (const node of pipeline.dag.nodes) {
+    if (node.feedback_loop === undefined) continue;
+    const inst = folded.instances.get(node.id);
+    const loop = folded.loops.get(node.id);
+    const unresolved =
+      inst?.state === "succeeded" &&
+      inst.envelope?.feedback_loop?.action === "send_back" &&
+      loop?.settledAttempts.has(inst.attempt) !== true;
+    if (!(loop?.active === true || inst?.state === "feedback_pending" || unresolved)) continue;
+    sources.add(node.id);
+    for (const id of postSourceStageIds(pipeline.dag, node.id)) held.add(id);
+  }
+  return { held, sources };
+}
+
+/** `AcceptSendBack`, `RejectAfterSuccess`, `ParkSendBack` or `ContinueLoop` for each succeeded loop source that needs one. */
+function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Command[] {
+  const out: Command[] = [];
+  for (const node of pipeline.dag.nodes) {
+    const policy = node.feedback_loop;
+    const inst = folded.instances.get(node.id);
+    if (policy === undefined || inst?.state !== "succeeded" || inst.envelope === undefined) continue;
+    const loop = folded.loops.get(node.id);
+    const action = inst.envelope.feedback_loop;
+    if (action?.action === "send_back") {
+      if (loop?.acceptedAttempts.has(inst.attempt) === true || loop?.settledAttempts.has(inst.attempt) === true) continue;
+      if (!node.ancestors.includes(action.target)) continue;
+      const replayNumber = (loop?.replays ?? 0) + 1;
+      const maxReplays = policy.max_replays + (loop?.extensions ?? 0);
+      const loopId = feedbackLoopId(node.id);
+      if (replayNumber <= maxReplays) {
+        out.push({
+          type: "AcceptSendBack",
+          sourceId: node.id,
+          sourceAttempt: inst.attempt,
+          targetId: action.target,
+          loopId,
+          replayId: feedbackReplayId(node.id, replayNumber),
+          replayNumber,
+        });
+      } else if (policy.on_max_replays === "wait_for_human") {
+        out.push({
+          type: "ParkSendBack",
+          sourceId: node.id,
+          sourceAttempt: inst.attempt,
+          loopId,
+          targetId: action.target,
+        });
+      } else {
+        out.push({
+          type: "RejectAfterSuccess",
+          stageInstanceId: node.id,
+          attempt: inst.attempt,
+          code: "FEEDBACK_MAX_REPLAYS",
+          reason: feedbackMaxReplaysReason(maxReplays),
+        });
+      }
+    } else if (loop?.active === true) {
+      out.push({ type: "ContinueLoop", sourceId: node.id, sourceAttempt: inst.attempt, loopId: feedbackLoopId(node.id) });
+    }
+  }
+  return out;
 }
 
 /**
@@ -511,6 +808,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   );
   const schedulingHalted = folded.halt !== undefined;
   const halted = failureHalted || schedulingHalted;
+  const { held, sources: holdingSources } = heldByFeedback(pipeline, folded);
 
   const selections = new Map<string, string[]>();
   for (const node of dag.nodes) {
@@ -523,7 +821,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   const routeSkips = new Map<string, string>();
   let haltCommand: Command | undefined;
   if (!schedulingHalted) {
-    const pass = routeIfPass(pipeline, states, envelopes);
+    const pass = routeIfPass(pipeline, states, envelopes, held);
     for (const skip of pass.skips) if (!routeSkips.has(skip.id)) routeSkips.set(skip.id, skip.cause);
     if (pass.missingParentId !== undefined) {
       haltCommand = {
@@ -538,6 +836,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
         if (node.routeFunction === undefined || chosen === undefined) continue;
         const selected = new Set(chosen);
         for (const childId of dag.childrenOf[node.id] ?? []) {
+          if (held.has(childId)) continue;
           if (functionSelectionReleases(dag, childId, selected)) continue;
           if (states.get(childId) === "pending" && !routeSkips.has(childId)) {
             routeSkips.set(childId, node.id);
@@ -573,6 +872,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
         .filter(
           (n) =>
             states.get(n.id) === "pending" &&
+            !held.has(n.id) &&
             joinAllowsRun(dag, n.id, states, envelopes, selections),
         )
         .map((n) => n.id);
@@ -580,6 +880,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   const commands: Command[] = [];
   const kind = new Map<string, Command>();
   for (const id of skipIds) {
+    if (held.has(id)) continue;
     const cause = joinStallCause(pipeline, id, folded);
     kind.set(id, {
       type: "SkipStage",
@@ -589,6 +890,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     });
   }
   for (const [id, cause] of [...routeSkips, ...routeCascade]) {
+    if (held.has(id)) continue;
     kind.set(id, {
       type: "SkipStage",
       stageInstanceId: id,
@@ -597,6 +899,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     });
   }
   for (const [id, cause] of upstreamFailed) {
+    if (held.has(id)) continue;
     kind.set(id, {
       type: "SkipStage",
       stageInstanceId: id,
@@ -607,12 +910,12 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   for (const id of readyIds) {
     const inst = folded.instances.get(id);
     const attempt = (inst?.attempt ?? 0) + 1;
-    kind.set(id, scheduleStage(id, attempt, inst?.carry));
+    kind.set(id, scheduleStage(id, attempt, carryOf(inst)));
   }
   for (const node of dag.nodes) {
     const inst = folded.instances.get(node.id);
     if (inst?.forceSchedule !== true || inst.state !== "pending") continue;
-    kind.set(node.id, scheduleStage(node.id, inst.attempt + 1, inst.carry));
+    kind.set(node.id, scheduleStage(node.id, inst.attempt + 1, carryOf(inst)));
   }
   for (const node of dag.nodes) {
     const inst = folded.instances.get(node.id);
@@ -629,9 +932,16 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     for (const node of dag.nodes) {
       const inst = folded.instances.get(node.id);
       if (node.routeFunction === undefined || haltCommand !== undefined) continue;
+      if (holdingSources.has(node.id)) continue;
       if (inst?.state !== "succeeded" || inst.envelope?.status !== "success") continue;
       if (inst.routeSelected !== undefined) continue;
       kind.set(node.id, { type: "SelectRoute", stageInstanceId: node.id, attempt: inst.attempt });
+    }
+  }
+  if (!halted) {
+    for (const command of feedbackCommands(pipeline, folded)) {
+      const id = command.type === "RejectAfterSuccess" ? command.stageInstanceId : "sourceId" in command ? command.sourceId : "";
+      if (id !== "") kind.set(id, command);
     }
   }
   for (const id of sortCommands(pipeline, [...kind.keys()])) commands.push(kind.get(id)!);
@@ -641,7 +951,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
   if (
     dag.nodes.some((n) => {
       const state = folded.instances.get(n.id)?.state;
-      return state === "waiting" || state === "recovery_pending";
+      return state === "waiting" || state === "recovery_pending" || state === "feedback_pending";
     })
   ) {
     return [];

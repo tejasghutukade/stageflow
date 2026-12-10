@@ -3,7 +3,8 @@ import type { StageEnvelope } from "../../src/types/envelope.js";
 export type StageFinal = "succeeded" | "failed" | "skipped" | "not_started";
 
 export type NormalisedRun = {
-  status: "succeeded" | "failed" | "cancelled";
+  /** `waiting` is a run parked for an operator decision (a feedback loop on `wait_for_human`). */
+  status: "succeeded" | "failed" | "cancelled" | "waiting";
   stages: Record<string, { final: StageFinal; attempts: number; envelope?: StageEnvelope }>;
   /** Pairs [a, b] meaning a finished before b was scheduled, for every DAG edge a → b where both ran. */
   happensBefore: Array<[string, string]>;
@@ -11,6 +12,13 @@ export type NormalisedRun = {
   gates: Record<string, Record<string, number>>;
   /** The reason text of a scheduling halt (a missing `if` field, a failed function route), when there was one. */
   haltReason?: string;
+  /**
+   * Per stage, the session mode of each attempt (`none` when the attempt had none).
+   * Only stages with at least one feedback session mode are listed.
+   */
+  sessionModes?: Record<string, string[]>;
+  /** Per feedback-loop source, the number of accepted replays. Sources with none are omitted. */
+  replays?: Record<string, number>;
 };
 
 export type Difference = { field: string; current: unknown; next: unknown };
@@ -52,6 +60,12 @@ export function compareRuns(current: NormalisedRun, next: NormalisedRun): Differ
   }
   if (!same(current.gates ?? {}, next.gates ?? {})) {
     diffs.push({ field: "gates", current: current.gates ?? {}, next: next.gates ?? {} });
+  }
+  if (!same(current.sessionModes ?? {}, next.sessionModes ?? {})) {
+    diffs.push({ field: "sessionModes", current: current.sessionModes ?? {}, next: next.sessionModes ?? {} });
+  }
+  if (!same(current.replays ?? {}, next.replays ?? {})) {
+    diffs.push({ field: "replays", current: current.replays ?? {}, next: next.replays ?? {} });
   }
   if (current.haltReason !== next.haltReason) {
     diffs.push({ field: "haltReason", current: current.haltReason, next: next.haltReason });

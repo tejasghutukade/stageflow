@@ -60,12 +60,40 @@ const cases: Record<RunEventType, { valid: unknown; invalid: unknown }> = {
     invalid: { type: "GateAnswered", answer: 1 },
   },
   LoopSendBackAccepted: {
-    valid: { type: "LoopSendBackAccepted", sourceId: "a", targetId: "b", pass: 1 },
-    invalid: { type: "LoopSendBackAccepted", sourceId: "a", targetId: "b", pass: 0 },
+    valid: {
+      type: "LoopSendBackAccepted",
+      sourceId: "a",
+      sourceAttempt: 1,
+      targetId: "b",
+      loopId: "loop:a",
+      replayId: "loop:a:1",
+      replayNumber: 1,
+    },
+    invalid: {
+      type: "LoopSendBackAccepted",
+      sourceId: "a",
+      sourceAttempt: 1,
+      targetId: "b",
+      loopId: "loop:a",
+      replayId: "loop:a:1",
+      replayNumber: 0,
+    },
   },
   LoopContinued: {
-    valid: { type: "LoopContinued", sourceId: "a" },
-    invalid: { type: "LoopContinued" },
+    valid: { type: "LoopContinued", sourceId: "a", sourceAttempt: 1, loopId: "loop:a", by: "envelope" },
+    invalid: { type: "LoopContinued", sourceId: "a", sourceAttempt: 1, loopId: "loop:a", by: "robot" },
+  },
+  AttemptRejectedAfterSuccess: {
+    valid: { type: "AttemptRejectedAfterSuccess", stageInstanceId: "a", attempt: 1, code: "FEEDBACK_MAX_REPLAYS", reason: "r" },
+    invalid: { type: "AttemptRejectedAfterSuccess", stageInstanceId: "a", attempt: 1, code: "OTHER", reason: "r" },
+  },
+  FeedbackLoopParked: {
+    valid: { type: "FeedbackLoopParked", sourceId: "a", sourceAttempt: 2, loopId: "loop:a", targetId: "b" },
+    invalid: { type: "FeedbackLoopParked", sourceId: "a", sourceAttempt: 0, loopId: "loop:a", targetId: "b" },
+  },
+  FeedbackLoopDecided: {
+    valid: { type: "FeedbackLoopDecided", sourceId: "a", loopId: "loop:a", decision: "extend", reason: "once more" },
+    invalid: { type: "FeedbackLoopDecided", sourceId: "a", loopId: "loop:a", decision: "retry" },
   },
   InstancesMinted: {
     valid: { type: "InstancesMinted", emitterId: "a", catalogChildId: "c", instanceIds: ["c~1"] },

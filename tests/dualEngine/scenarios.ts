@@ -276,6 +276,75 @@ export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
   ],
 };
 
+const sendBackFrom = (id: string, target: string, payload: Record<string, unknown>): ScriptedAttempt => ({
+  status: "succeeded",
+  envelope: okEnvelope(`${id}-send-back`, { payload, feedback_loop: { action: "send_back", target } }),
+});
+
+const continueFrom = (id: string, payload: Record<string, unknown>): ScriptedAttempt => ({
+  status: "succeeded",
+  envelope: okEnvelope(`${id}-continue`, { payload, feedback_loop: { action: "continue" } }),
+});
+
+/**
+ * Scenarios for every feedback-loop source: continue at once, send back once then continue,
+ * send back past `max_replays`, each operator decision for `wait_for_human`, and a replayed
+ * stage that fails once and is retried.
+ */
+export function feedbackLoopScenarios(pipeline: EnginePipeline): Scenario[] {
+  const base = basePayloads(pipeline);
+  const out: Scenario[] = [];
+  for (const node of pipeline.dag.nodes) {
+    const policy = node.feedback_loop;
+    if (policy === undefined) continue;
+    const source = node.id;
+    const payload = base[source] ?? {};
+    const sendBack = () => sendBackFrom(source, policy.target, payload);
+    const proceed = () => continueFrom(source, payload);
+    const overMax = (): ScriptedAttempt[] => Array.from({ length: policy.max_replays + 1 }, sendBack);
+    const label = `loop ${source}`;
+    out.push(
+      { name: `${label}: continue at once`, script: { [source]: [proceed()] } },
+      { name: `${label}: send back once, then continue`, script: { [source]: [sendBack(), proceed()] } },
+      { name: `${label}: send back past max_replays`, script: { [source]: overMax() } },
+    );
+    if (policy.on_max_replays === "wait_for_human") {
+      out.push(
+        {
+          name: `${label}: parked, extend`,
+          script: { [source]: [...overMax(), proceed()] },
+          steps: [{ op: "feedback-decide", stageId: source, decision: "extend", reason: "one more replay" }],
+        },
+        {
+          name: `${label}: parked, extend, send back again`,
+          script: { [source]: [...overMax(), sendBack()] },
+          steps: [{ op: "feedback-decide", stageId: source, decision: "extend" }],
+        },
+        {
+          name: `${label}: parked, continue`,
+          script: { [source]: overMax() },
+          steps: [{ op: "feedback-decide", stageId: source, decision: "continue" }],
+        },
+        {
+          name: `${label}: parked, abandon`,
+          script: { [source]: overMax() },
+          steps: [{ op: "feedback-decide", stageId: source, decision: "abandon", reason: "operator abandoned loop" }],
+        },
+      );
+    }
+    const replayed = policy.target;
+    out.push({
+      name: `${label}: replayed ${replayed} fails once, then is retried`,
+      script: {
+        [source]: [sendBack(), proceed()],
+        [replayed]: [succeeded(replayed), { status: "failed", reason: "scripted failure" }, succeeded(replayed)],
+      },
+      steps: [{ op: "retry", stageId: replayed }],
+    });
+  }
+  return out;
+}
+
 /**
  * Every fixture gets: all stages succeed; each root stage fails once; each
  * other stage fails once (this covers a fork branch and a join parent in the
@@ -284,11 +353,19 @@ export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
 export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenario[] {
   const { nodes } = pipeline.dag;
   const base = basePayloads(pipeline);
+  /** Every success from a loop source carries `feedback_loop`; the current engine fails the stage without it. */
+  const loopSources = new Set(nodes.filter((n) => n.feedback_loop !== undefined).map((n) => n.id));
+  const successFor = (id: string, payload: Record<string, unknown>): ScriptedAttempt => ({
+    status: "succeeded",
+    envelope: okEnvelope(id, {
+      payload,
+      ...(loopSources.has(id) ? { feedback_loop: { action: "continue" as const } } : {}),
+    }),
+  });
   const withBase = (script: DualEngineScript): DualEngineScript => {
     const out: DualEngineScript = {};
-    for (const [id, payload] of Object.entries(base)) {
-      out[id] = [{ status: "succeeded", envelope: okEnvelope(id, { payload }) }];
-    }
+    for (const id of loopSources) out[id] = [successFor(id, base[id] ?? {})];
+    for (const [id, payload] of Object.entries(base)) out[id] = [successFor(id, payload)];
     return { ...out, ...script };
   };
   if (LISTED_SCENARIOS_ONLY.has(fixture)) return FIXTURE_SCENARIOS[fixture] ?? [];
@@ -311,19 +388,31 @@ export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenari
     script: Object.fromEntries(
       nodes.map((n) => [
         n.id,
-        [
-          {
-            status: "succeeded" as const,
-            envelope: okEnvelope(n.id, { payload: { ...base[n.id], stage: n.id } }),
-          },
-        ],
+        [successFor(n.id, { ...base[n.id], stage: n.id })],
       ]),
     ),
   });
-  return [
+  const all = [
     ...scenarios,
     ...routeIfScenarios(pipeline),
     ...functionRouteScenarios(pipeline),
+    ...feedbackLoopScenarios(pipeline),
     ...(FIXTURE_SCENARIOS[fixture] ?? []),
   ];
+  return loopSources.size === 0 ? all : all.map((scenario) => ({ ...scenario, script: continuingLoopSources(scenario.script, loopSources) }));
+}
+
+/** A success from a loop source that names no action gets `continue`: the current engine fails it otherwise. */
+function continuingLoopSources(script: DualEngineScript, loopSources: ReadonlySet<string>): DualEngineScript {
+  const out: DualEngineScript = { ...script };
+  for (const id of loopSources) {
+    const attempts = out[id];
+    if (attempts === undefined) continue;
+    out[id] = attempts.map((attempt) =>
+      attempt.status === "succeeded" && attempt.envelope.feedback_loop === undefined
+        ? { ...attempt, envelope: { ...attempt.envelope, feedback_loop: { action: "continue" as const } } }
+        : attempt,
+    );
+  }
+  return out;
 }

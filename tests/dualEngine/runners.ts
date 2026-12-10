@@ -13,7 +13,7 @@ import { loadPipeline } from "../../src/config/loadPipeline.js";
 import { loadTaskFromYaml } from "../../src/config/loadTask.js";
 import { foldRunState, STAGE_ABANDONED_REASON, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
 import { answerGate, openGates } from "../../src/engine/gates.js";
-import { abandonStage, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
+import { abandonStage, decideFeedbackLoop, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
 import {
   runEngine,
   type AttemptOutcome,
@@ -171,6 +171,22 @@ function answerQueues(script: DualEngineScript, stageIds: readonly string[]): Ma
     queues.set(id, answers);
   }
   return queues;
+}
+
+const FEEDBACK_SESSION_MODES = new Set(["feedback_resume", "new_session"]);
+
+/**
+ * Keeps only stages that had a feedback session mode, with `none` for an attempt that had none.
+ * Other modes (a resume after answers or a timeout) are not feedback loops and are not compared.
+ */
+function sessionModesOf(byStage: Record<string, Array<string | undefined>>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const id of Object.keys(byStage).sort()) {
+    const modes = (byStage[id] ?? []).map((mode) => (mode !== undefined && FEEDBACK_SESSION_MODES.has(mode) ? mode : "none"));
+    if (modes.every((mode) => mode === "none")) continue;
+    out[id] = modes;
+  }
+  return out;
 }
 
 function countsOf(kindsByStage: Record<string, string[]>): Record<string, Record<string, number>> {
@@ -430,7 +446,14 @@ async function runOnCurrentEngineWith(
   }
   const behaviors: Record<string, FakeAgentBehavior[]> = {};
   for (const node of pipeline.dag.nodes) {
-    const attempts = script[node.id]?.length ? script[node.id]! : [scriptedAttempt(script, node.id, 1)];
+    // The new engine answers an attempt past the script with the default success; the fake agent has to be told so.
+    const scripted = script[node.id] ?? [];
+    const attempts = [
+      ...scripted,
+      ...Array.from({ length: Math.max(0, 8 - scripted.length) }, (_, i) =>
+        scriptedAttempt(script, node.id, scripted.length + i + 1),
+      ),
+    ];
     behaviors[node.id] = attempts.flatMap(behaviorsFor);
   }
   const holdTarget: { store?: RunStore; runId?: string } = {};
@@ -441,7 +464,8 @@ async function runOnCurrentEngineWith(
       )
       .map((node) => node.id),
   );
-  const agent = withScriptedDelays(stageKeyedAgent(behaviors), script, holdTarget, markerStages);
+  const keyed = stageKeyedAgent(behaviors);
+  const agent = withScriptedDelays(keyed, script, holdTarget, markerStages);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
     const store = createRunStore({ rootDir: root });
@@ -512,6 +536,15 @@ async function runOnCurrentEngineWith(
         gates = countsOf(kinds);
         for (const step of steps) {
           if (step.op === "abandon") continue;
+          if (step.op === "feedback-decide") {
+            const result = await manager.decideFeedbackLoop(runId, step.stageId, {
+              decision: step.decision,
+              ...(step.reason !== undefined ? { reason: step.reason } : {}),
+            });
+            // A 500 is the run failing after the decision (for example abandon), which is an outcome, not a harness error.
+            if (!result.ok && result.status !== 500) throw new Error(result.reason);
+            continue;
+          }
           if (step.op === "retry") {
             const result = await manager.retryStage(runId, step.stageId);
             if (!result.ok) throw new Error(result.reason);
@@ -575,9 +608,28 @@ async function runOnCurrentEngineWith(
         if (Date.parse(a.finished) <= Date.parse(b.started)) happensBefore.push([edge.id, node.id]);
       }
     }
-    const status = detail.status === "succeeded" || detail.status === "cancelled" ? detail.status : "failed";
+    const parked = detail.waiting_kind === "feedback_loop_decision";
+    const status = parked
+      ? "waiting"
+      : detail.status === "succeeded" || detail.status === "cancelled"
+        ? detail.status
+        : "failed";
     const haltReason = haltReasonOf(reason);
-    return { status, stages, happensBefore, gates, ...(haltReason !== undefined ? { haltReason } : {}) };
+    const sessionModes = sessionModesOf(Object.fromEntries(keyed.sessionModes));
+    const replays: Record<string, number> = {};
+    for (const loop of await store.listFeedbackLoops(runId)) {
+      const count = (await store.listFeedbackReplays(runId, loop.loop_id)).length;
+      if (count > 0) replays[loop.source_stage_id] = count;
+    }
+    return {
+      status,
+      stages,
+      happensBefore,
+      gates,
+      ...(haltReason !== undefined ? { haltReason } : {}),
+      ...(Object.keys(sessionModes).length > 0 ? { sessionModes } : {}),
+      ...(Object.keys(replays).length > 0 ? { replays } : {}),
+    };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -640,14 +692,20 @@ export async function newEngineLog(
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
   routes?: ScriptedRoutes,
-): Promise<{ status: "succeeded" | "failed" | "cancelled"; events: StoredRunEvent[] }> {
+): Promise<{
+  status: "succeeded" | "failed" | "cancelled" | "waiting";
+  events: StoredRunEvent[];
+  sessionModes: Record<string, string[]>;
+}> {
   const queues = answerQueues(
     script,
     pipeline.dag.nodes.map((node) => node.id),
   );
   const { store, runId } = newRunStore();
+  const sessionModes: Record<string, Array<string | undefined>> = {};
   const executor: StageExecutorPort = {
-    async runAttempt({ stageInstanceId, attempt, signal }) {
+    async runAttempt({ stageInstanceId, attempt, signal, carry }) {
+      (sessionModes[stageInstanceId] ??= []).push(carry?.sessionMode);
       const node = scriptedAttempt(script, stageInstanceId, attempt);
       if (node.status === "hold") {
         await untilDeadline(`hold timed out for ${stageInstanceId}`, async () => {
@@ -699,6 +757,10 @@ export async function newEngineLog(
       let outcome = await runEngine(engineInput);
       while (outcome.status === "waiting") {
         if (answerFailure !== undefined) throw answerFailure;
+        const seen = await store.read(LOCAL_OWNER, runId);
+        if (openGates(seen).length === 0 && [...foldRunState(seen).instances.values()].some((i) => i.state === "feedback_pending")) {
+          return outcome;
+        }
         await until(async () => answerFailure !== undefined || openGates(await store.read(LOCAL_OWNER, runId)).length === 0);
         if (answerFailure !== undefined) throw answerFailure;
         outcome = await runEngine(engineInput);
@@ -735,7 +797,17 @@ export async function newEngineLog(
         stageInstanceId: step.stageId,
         at,
       };
-      if (step.op === "retry") await retryStage(action);
+      if (step.op === "feedback-decide") {
+        await decideFeedbackLoop({
+          store,
+          owner: LOCAL_OWNER,
+          runId,
+          sourceStageId: step.stageId,
+          decision: step.decision,
+          ...(step.reason !== undefined ? { reason: step.reason } : {}),
+          at,
+        });
+      } else if (step.op === "retry") await retryStage(action);
       else if (step.op === "resume") await resumeStage(action);
       else {
         await decideRecovery({
@@ -747,10 +819,19 @@ export async function newEngineLog(
       outcome = await drive();
       if (answerFailure !== undefined) throw answerFailure;
     }
-    if (outcome.status !== "succeeded" && outcome.status !== "failed" && outcome.status !== "cancelled") {
+    if (
+      outcome.status !== "succeeded" &&
+      outcome.status !== "failed" &&
+      outcome.status !== "cancelled" &&
+      outcome.status !== "waiting"
+    ) {
       throw new Error(`run parked: ${outcome.status}`);
     }
-    return { status: outcome.status, events: await store.read(LOCAL_OWNER, runId) };
+    return {
+      status: outcome.status,
+      events: await store.read(LOCAL_OWNER, runId),
+      sessionModes: sessionModesOf(sessionModes),
+    };
   } finally {
     stop = true;
     await answering;
@@ -764,7 +845,7 @@ export async function runOnNewEngine(
   steps: readonly ScenarioStep[] = [],
   routes?: ScriptedRoutes,
 ): Promise<NormalisedRun & { events: StoredRunEvent[] }> {
-  const { status, events } = await newEngineLog(pipeline, script, maxActiveStages, steps, routes);
+  const { status, events, sessionModes } = await newEngineLog(pipeline, script, maxActiveStages, steps, routes);
   const folded = foldRunState(events);
   const stages: NormalisedRun["stages"] = {};
   for (const node of pipeline.dag.nodes) {
@@ -792,6 +873,10 @@ export async function runOnNewEngine(
     if (event.type === "GateOpened") (kinds[event.stageInstanceId] ??= []).push(event.kind);
   });
   const halt = foldRunState(events).halt;
+  const replays: Record<string, number> = {};
+  for (const { event } of events) {
+    if (event.type === "LoopSendBackAccepted") replays[event.sourceId] = (replays[event.sourceId] ?? 0) + 1;
+  }
   const happensBefore: Array<[string, string]> = [];
   for (const node of pipeline.dag.nodes) {
     for (const edge of node.needsEdges) {
@@ -806,6 +891,8 @@ export async function runOnNewEngine(
     happensBefore,
     gates: countsOf(kinds),
     ...(halt !== undefined ? { haltReason: halt.reason } : {}),
+    ...(Object.keys(sessionModes).length > 0 ? { sessionModes } : {}),
+    ...(Object.keys(replays).length > 0 ? { replays } : {}),
     events,
   };
 }

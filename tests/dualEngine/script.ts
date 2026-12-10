@@ -35,7 +35,9 @@ export type ScenarioStep =
   | { op: "retry"; stageId: string }
   | { op: "resume"; stageId: string }
   | { op: "abandon"; stageId: string }
-  | { op: "recover"; stageId: string; action: "retry" | "stop"; guidance?: string };
+  | { op: "recover"; stageId: string; action: "retry" | "stop"; guidance?: string }
+  /** The operator's decision for a loop parked by `wait_for_human`. */
+  | { op: "feedback-decide"; stageId: string; decision: "extend" | "continue" | "abandon"; reason?: string };
 
 /** Keyed by stage instance id; one entry per attempt (attempt 1 first). A missing entry means "succeed with okEnvelope(id)". */
 export type DualEngineScript = Record<string, ScriptedAttempt[]>;
