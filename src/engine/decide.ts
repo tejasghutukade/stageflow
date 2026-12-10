@@ -488,6 +488,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
         const sourceNode = dag?.nodes?.find((node) => node.id === event.sourceId);
         const policy = sourceNode?.feedback_loop;
         if (source?.envelope === undefined || sourceNode === undefined || policy === undefined) break;
+        if (loops.get(event.sourceId)?.acceptedAttempts.has(event.sourceAttempt)) break;
         const loop = loopOf(event.sourceId);
         const route = feedbackRouteStageIds(sourceNode, event.targetId);
         const maxReplays = policy.max_replays + loop.extensions;
@@ -606,11 +607,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       continue;
     }
     if (slots.some((slot) => !slot.answered)) {
-      instances.set(id, {
-        state: "waiting",
-        attempt: inst.attempt,
-        ...(inst.replayCarry !== undefined ? { replayCarry: inst.replayCarry } : {}),
-      });
+      set(id, { state: "waiting", attempt: inst.attempt });
       continue;
     }
     instances.set(id, {
@@ -718,8 +715,10 @@ function heldByFeedback(pipeline: EnginePipeline, folded: FoldedRun): { held: Se
     const unresolved =
       inst?.state === "succeeded" &&
       inst.envelope?.feedback_loop?.action === "send_back" &&
+      node.ancestors.includes(inst.envelope.feedback_loop.target) &&
       loop?.settledAttempts.has(inst.attempt) !== true;
-    if (!(loop?.active === true || inst?.state === "feedback_pending" || unresolved)) continue;
+    // A source that failed for good no longer holds: the failure rules skip what follows it.
+    if (!((loop?.active === true && inst?.state !== "failed") || inst?.state === "feedback_pending" || unresolved)) continue;
     sources.add(node.id);
     for (const id of postSourceStageIds(pipeline.dag, node.id)) held.add(id);
   }
@@ -727,8 +726,8 @@ function heldByFeedback(pipeline: EnginePipeline, folded: FoldedRun): { held: Se
 }
 
 /** `AcceptSendBack`, `RejectAfterSuccess`, `ParkSendBack` or `ContinueLoop` for each succeeded loop source that needs one. */
-function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Command[] {
-  const out: Command[] = [];
+function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Array<[string, Command]> {
+  const out: Array<[string, Command]> = [];
   for (const node of pipeline.dag.nodes) {
     const policy = node.feedback_loop;
     const inst = folded.instances.get(node.id);
@@ -742,34 +741,37 @@ function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Command[
       const maxReplays = policy.max_replays + (loop?.extensions ?? 0);
       const loopId = feedbackLoopId(node.id);
       if (replayNumber <= maxReplays) {
-        out.push({
-          type: "AcceptSendBack",
-          sourceId: node.id,
-          sourceAttempt: inst.attempt,
-          targetId: action.target,
-          loopId,
-          replayId: feedbackReplayId(node.id, replayNumber),
-          replayNumber,
-        });
+        out.push([
+          node.id,
+          {
+            type: "AcceptSendBack",
+            sourceId: node.id,
+            sourceAttempt: inst.attempt,
+            targetId: action.target,
+            loopId,
+            replayId: feedbackReplayId(node.id, replayNumber),
+            replayNumber,
+          },
+        ]);
       } else if (policy.on_max_replays === "wait_for_human") {
-        out.push({
-          type: "ParkSendBack",
-          sourceId: node.id,
-          sourceAttempt: inst.attempt,
-          loopId,
-          targetId: action.target,
-        });
+        out.push([
+          node.id,
+          { type: "ParkSendBack", sourceId: node.id, sourceAttempt: inst.attempt, loopId, targetId: action.target },
+        ]);
       } else {
-        out.push({
-          type: "RejectAfterSuccess",
-          stageInstanceId: node.id,
-          attempt: inst.attempt,
-          code: "FEEDBACK_MAX_REPLAYS",
-          reason: feedbackMaxReplaysReason(maxReplays),
-        });
+        out.push([
+          node.id,
+          {
+            type: "RejectAfterSuccess",
+            stageInstanceId: node.id,
+            attempt: inst.attempt,
+            code: "FEEDBACK_MAX_REPLAYS",
+            reason: feedbackMaxReplaysReason(maxReplays),
+          },
+        ]);
       }
     } else if (loop?.active === true) {
-      out.push({ type: "ContinueLoop", sourceId: node.id, sourceAttempt: inst.attempt, loopId: feedbackLoopId(node.id) });
+      out.push([node.id, { type: "ContinueLoop", sourceId: node.id, sourceAttempt: inst.attempt, loopId: feedbackLoopId(node.id) }]);
     }
   }
   return out;
@@ -939,10 +941,7 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     }
   }
   if (!halted) {
-    for (const command of feedbackCommands(pipeline, folded)) {
-      const id = command.type === "RejectAfterSuccess" ? command.stageInstanceId : "sourceId" in command ? command.sourceId : "";
-      if (id !== "") kind.set(id, command);
-    }
+    for (const [id, command] of feedbackCommands(pipeline, folded)) kind.set(id, command);
   }
   for (const id of sortCommands(pipeline, [...kind.keys()])) commands.push(kind.get(id)!);
   if (haltCommand !== undefined) commands.push(haltCommand);

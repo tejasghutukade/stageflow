@@ -48,6 +48,9 @@ import {
   type ScriptedRoutes,
 } from "./script.js";
 
+/** Attempts the current engine's fake agent is given per stage; a scenario that runs a stage more often needs a larger ceiling. */
+const SCRIPTED_ATTEMPT_CEILING = 8;
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function untilDeadline(label: string, poll: () => Promise<boolean>): Promise<void> {
@@ -450,7 +453,7 @@ async function runOnCurrentEngineWith(
     const scripted = script[node.id] ?? [];
     const attempts = [
       ...scripted,
-      ...Array.from({ length: Math.max(0, 8 - scripted.length) }, (_, i) =>
+      ...Array.from({ length: Math.max(0, SCRIPTED_ATTEMPT_CEILING - scripted.length) }, (_, i) =>
         scriptedAttempt(script, node.id, scripted.length + i + 1),
       ),
     ];

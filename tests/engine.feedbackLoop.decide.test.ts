@@ -343,9 +343,10 @@ describe("decide: past max_replays", () => {
     ];
     const next = decide(pipeline, logOf(pipeline, ...afterExtend));
     expect(next).toMatchObject([{ type: "ParkSendBack", sourceAttempt: 3 }]);
-    const [accept] = decide(pipeline, logOf(pipeline, ...afterExtend.slice(0, -6)));
-    expect(accept).toMatchObject({ type: "ScheduleStage", stageInstanceId: "implement", attempt: 3 });
-    expect(accept?.type === "ScheduleStage" ? accept.carry?.feedback?.max_replays : undefined).toBe(2);
+    const acceptedAt = afterExtend.findIndex((e) => e.type === "LoopSendBackAccepted" && e.replayNumber === 2);
+    const [replay] = decide(pipeline, logOf(pipeline, ...afterExtend.slice(0, acceptedAt + 1)));
+    expect(replay).toMatchObject({ type: "ScheduleStage", stageInstanceId: "implement", attempt: 3 });
+    expect(replay?.type === "ScheduleStage" ? replay.carry?.feedback?.max_replays : undefined).toBe(2);
   });
 
   it("an operator continue releases the held stages, an abandon fails the source", async () => {
@@ -387,5 +388,71 @@ describe("decide: past max_replays", () => {
       reason: " operator abandoned loop ",
     });
     expect(foldRunState(reasoned).instances.get("review")?.failure?.reason).toBe("operator abandoned loop");
+  });
+});
+
+describe("decide: feedback loop edge cases", () => {
+  it("ignores a second LoopSendBackAccepted for the same source attempt", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop");
+    const once = logOf(pipeline, ...firstSendBack(pipeline), accepted(1, 1));
+    const twice = logOf(pipeline, ...firstSendBack(pipeline), accepted(1, 1), accepted(1, 1));
+    expect(foldRunState(twice).loops.get("review")?.replays).toBe(1);
+    expect(decide(pipeline, twice)).toEqual(decide(pipeline, once));
+  });
+
+  it("skips the stages after a source that fails for good during a replay", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop");
+    const events = logOf(
+      pipeline,
+      ...firstSendBack(pipeline),
+      accepted(1, 1),
+      ...ran("implement", 2, okEnvelope("implement")),
+      { type: "StageScheduled", stageInstanceId: "review", attempt: 2 },
+      { type: "AttemptStarted", stageInstanceId: "review", attempt: 2 },
+      { type: "AttemptFailed", stageInstanceId: "review", attempt: 2, reason: "boom" },
+    );
+    expect(decide(pipeline, events)).toEqual([
+      { type: "SkipStage", stageInstanceId: "submit", reason: "upstream_failed", causeStageInstanceId: "review" },
+    ]);
+  });
+
+  it("does not hold stages for a send_back whose target is not an ancestor", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop");
+    const events = logOf(
+      pipeline,
+      ...ran("plan", 1, okEnvelope("plan")),
+      ...ran("implement", 1, okEnvelope("implement")),
+      ...ran("review", 1, sendBackTo("submit")),
+    );
+    expect(types(decide(pipeline, events))).toEqual(["ScheduleStage:submit"]);
+  });
+
+  it("keeps the replay carry through a gate, a failure and a retry", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop");
+    const events = logOf(
+      pipeline,
+      ...firstSendBack(pipeline),
+      accepted(1, 1),
+      { type: "StageScheduled", stageInstanceId: "implement", attempt: 2 },
+      { type: "AttemptStarted", stageInstanceId: "implement", attempt: 2 },
+      { type: "GateOpened", stageInstanceId: "implement", attempt: 2, gateId: "g", kind: "free_text" },
+    );
+    expect(foldRunState(events).instances.get("implement")).toMatchObject({ state: "waiting" });
+    expect(foldRunState(events).instances.get("implement")?.replayCarry?.sessionMode).toBe("feedback_resume");
+    const retried = logOf(
+      pipeline,
+      ...events.map((e) => e.event).slice(1),
+      { type: "GateAnswered", gateId: "g", answer: "yes" },
+      { type: "AttemptFailed", stageInstanceId: "implement", attempt: 2, reason: "boom" },
+      { type: "StageSkipped", stageInstanceId: "review", reason: "upstream_failed", causeStageInstanceId: "implement" },
+      { type: "StageSkipped", stageInstanceId: "submit", reason: "upstream_failed", causeStageInstanceId: "review" },
+      { type: "RunFinished", status: "failed" },
+      { type: "RunReopened", reason: "retry" },
+      { type: "RetryRequested", stageInstanceId: "implement", requestedBy: "operator" },
+    );
+    const folded = foldRunState(retried);
+    expect(folded.instances.get("review")?.replayCarry?.feedback.replay_number).toBe(1);
+    const retry = decide(pipeline, retried).find((c) => c.type === "ScheduleStage");
+    expect(retry?.type === "ScheduleStage" ? retry.carry?.sessionMode : undefined).toBe("feedback_resume");
   });
 });

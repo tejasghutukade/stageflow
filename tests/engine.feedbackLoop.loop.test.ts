@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decide, foldRunState, type AttemptCarry, type EnginePipeline } from "../src/engine/decide.js";
+import { postSourceStageIds } from "../src/runtime/feedbackLoopRoute.js";
 import { runEngine, type StageExecutorPort } from "../src/engine/engineLoop.js";
 import { EngineError } from "../src/engine/errors.js";
 import { openGates } from "../src/engine/gates.js";
@@ -121,6 +122,50 @@ describe("runEngine: feedback loops", () => {
     const executor = loopExecutor([sendBack, sendBack]);
     await runEngine(engineInput(pipeline, store, executor));
     expect(executor.calls.some((c) => c.stage === "submit")).toBe(false);
+  });
+});
+
+describe("runEngine: restart during a replay", () => {
+  it("relaunches an attempt that never recorded an outcome with its feedback carry", async () => {
+    const pipeline = await loadEnginePipeline("feedback-loop");
+    const { store } = newRunStore();
+    const at = "2026-01-01T00:00:00.000Z";
+    const stage = (stageInstanceId: string, attempt: number) =>
+      [
+        { type: "StageScheduled" as const, stageInstanceId, attempt },
+        { type: "AttemptStarted" as const, stageInstanceId, attempt },
+      ];
+    const done = (stageInstanceId: string, attempt: number, envelope: StageEnvelope) => [
+      ...stage(stageInstanceId, attempt),
+      { type: "AttemptSucceeded" as const, stageInstanceId, attempt, envelope },
+    ];
+    await store.append(
+      LOCAL_OWNER,
+      "run-1",
+      0,
+      [
+        { type: "RunStarted" as const, pipelineId: "fixture", revision: null, dag: pipeline.dag },
+        ...done("plan", 1, okEnvelope("plan")),
+        ...done("implement", 1, okEnvelope("implement")),
+        ...done("review", 1, sendBack),
+        {
+          type: "LoopSendBackAccepted" as const,
+          sourceId: "review",
+          sourceAttempt: 1,
+          targetId: "implement",
+          loopId: "loop:review",
+          replayId: "loop:review:1",
+          replayNumber: 1,
+        },
+        ...stage("implement", 2),
+      ].map((event) => ({ at, event })),
+    );
+    const executor = loopExecutor([sendBack, proceed]);
+    expect(await runEngine(engineInput(pipeline, store, executor))).toEqual({ status: "succeeded" });
+    const relaunched = executor.calls[0];
+    expect(`${relaunched?.stage}#${relaunched?.attempt}`).toBe("implement#2");
+    expect(relaunched?.carry?.sessionMode).toBe("feedback_resume");
+    expect(relaunched?.carry?.feedback).toMatchObject({ replay_number: 1, replay_id: "loop:review:1" });
   });
 });
 
@@ -286,12 +331,42 @@ describe("a parked loop survives a restart", () => {
   });
 });
 
-function assertPure(pipeline: EnginePipeline, events: readonly StoredRunEvent[]): void {
+/**
+ * Every prefix of the log: decide is deterministic and leaves its inputs alone, and its commands
+ * keep the loop rules: a held stage is never scheduled or skipped, an accepted attempt is never
+ * accepted again, and a replayed stage's carry names the replay the log last accepted.
+ */
+function assertLoopInvariants(pipeline: EnginePipeline, events: readonly StoredRunEvent[]): void {
   const frozen = deepFreeze(structuredClone(events));
   deepFreeze(pipeline);
   for (let n = 0; n <= frozen.length; n += 1) {
     const prefix = frozen.slice(0, n);
-    expect(decide(pipeline, prefix)).toEqual(decide(pipeline, prefix));
+    const commands = decide(pipeline, prefix);
+    expect(commands, `prefix ${n}`).toEqual(decide(pipeline, prefix));
+    const folded = foldRunState(prefix);
+    let lastReplayId: string | undefined;
+    for (const { event } of prefix) if (event.type === "LoopSendBackAccepted") lastReplayId = event.replayId;
+    for (const node of pipeline.dag.nodes) {
+      const loop = folded.loops.get(node.id);
+      if (node.feedback_loop === undefined || loop === undefined) continue;
+      const source = folded.instances.get(node.id);
+      if (loop.active && source?.state !== "failed") {
+        const held = new Set(postSourceStageIds(pipeline.dag, node.id));
+        for (const command of commands) {
+          if (command.type === "ScheduleStage" || command.type === "SkipStage") {
+            expect(held.has(command.stageInstanceId), `prefix ${n}: ${command.type} ${command.stageInstanceId} while held`).toBe(false);
+          }
+        }
+      }
+    }
+    for (const command of commands) {
+      if (command.type === "AcceptSendBack") {
+        expect(folded.loops.get(command.sourceId)?.acceptedAttempts.has(command.sourceAttempt), `prefix ${n}`).not.toBe(true);
+      }
+      if (command.type === "ScheduleStage" && command.carry?.feedback !== undefined) {
+        expect(command.carry.feedback.replay_id, `prefix ${n}`).toBe(lastReplayId);
+      }
+    }
   }
   expect(frozen).toEqual(events);
 }
@@ -313,14 +388,15 @@ describe("feedback-loop fixtures", () => {
     expect(unsupportedEngineFeatures(await loadEnginePipeline("clone-chain-loop-from-join"))).toContain(
       "feedback_loop_clone",
     );
+    // The other clone-chain-loop fixtures do not load in the harness (validation rejects them), so they never reach the engine.
   });
 
-  it("replays every prefix of each feedback-loop harness scenario", async () => {
+  it("keeps the loop rules on every prefix of each feedback-loop harness scenario", async () => {
     for (const fixture of fixtures) {
       const pipeline = await loadEnginePipeline(fixture);
       for (const scenario of feedbackLoopScenarios(pipeline)) {
         const { events } = await newEngineLog(pipeline, scenario.script, scenario.maxActiveStages ?? 8, scenario.steps);
-        assertPure(pipeline, events);
+        assertLoopInvariants(pipeline, events);
       }
     }
   }, 60_000);

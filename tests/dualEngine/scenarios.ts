@@ -332,6 +332,10 @@ export function feedbackLoopScenarios(pipeline: EnginePipeline): Scenario[] {
         },
       );
     }
+    out.push({
+      name: `${label}: ${source} fails during a replay`,
+      script: { [source]: [sendBack(), { status: "failed", reason: "scripted failure" }] },
+    });
     const replayed = policy.target;
     out.push({
       name: `${label}: replayed ${replayed} fails once, then is retried`,
