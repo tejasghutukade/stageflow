@@ -47,4 +47,14 @@ describe("compareRuns", () => {
     other.stages.a = { final: "succeeded", attempts: 1, envelope: { ...env("a"), payload: { v: 2 } } };
     expect(compareRuns(run(), other).map((d) => d.field)).toEqual(["stages.a.envelope"]);
   });
+
+  it("diverges on a session mode and on the number of replays", () => {
+    const modes = run({ sessionModes: { a: ["none", "feedback_resume"] } });
+    expect(compareRuns(modes, run({ sessionModes: { a: ["none", "new_session"] } })).map((d) => d.field)).toEqual([
+      "sessionModes",
+    ]);
+    expect(compareRuns(modes, modes)).toEqual([]);
+    expect(compareRuns(run({ replays: { a: 1 } }), run({ replays: { a: 2 } })).map((d) => d.field)).toEqual(["replays"]);
+    expect(compareRuns(run({ status: "waiting" }), run({ status: "failed" })).map((d) => d.field)).toEqual(["status"]);
+  });
 });

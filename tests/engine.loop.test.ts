@@ -18,7 +18,7 @@ import {
 
 describe("runEngine: unsupported features", () => {
   const cases: Array<[string, string]> = [
-    ["feedback-loop", "feedback_loop"],
+    ["clone-chain-loop-from-join", "feedback_loop_clone"],
     ["clone-chain-smallest", "clone"],
   ];
   for (const [fixture, feature] of cases) {
@@ -36,7 +36,7 @@ describe("runEngine: unsupported features", () => {
     });
   }
 
-  it("supports every linear and DAG fixture", async () => {
+  it("supports every linear, DAG and feedback-loop fixture", async () => {
     for (const fixture of [
       "linear-explicit",
       "route-linear",
@@ -48,6 +48,12 @@ describe("runEngine: unsupported features", () => {
       "two-sequential-forks-join",
       "route-if-ops",
       "route-if-join",
+      "feedback-loop",
+      "feedback-loop-wait-human",
+      "route-loop-basic",
+      "route-loop-new-session",
+      "route-loop-wait-human",
+      "route-if-all-gated-loop",
     ]) {
       expect(unsupportedEngineFeatures(await loadEnginePipeline(fixture))).toEqual([]);
     }

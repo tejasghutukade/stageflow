@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.7] - 2026-12-10
+
+### Changed
+- Internal: the next engine runs feedback loops (send back, continue, max replays, operator decisions) from its event log.
+
 ## [0.73.6] - 2026-12-09
 
 ### Changed

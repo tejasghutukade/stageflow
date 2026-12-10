@@ -2,6 +2,7 @@ import { SKIP_GATES_WAIT_REASON } from "../hitl/waitSupport.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import {
+  carryOf,
   decide,
   foldRunState,
   type AttemptCarry,
@@ -352,7 +353,7 @@ export async function runEngine(
             })),
           );
         } else {
-          for (const [id, inst] of orphans) launch(id, inst.attempt, inst.carry);
+          for (const [id, inst] of orphans) launch(id, inst.attempt, carryOf(inst));
         }
         continue;
       }
@@ -403,6 +404,40 @@ export async function runEngine(
         } else if (command.type === "SelectRoute") {
           const envelope = folded.instances.get(command.stageInstanceId)?.envelope;
           if (envelope !== undefined) toSelect.push([command.stageInstanceId, command.attempt, envelope]);
+        } else if (command.type === "AcceptSendBack") {
+          batch.push({
+            type: "LoopSendBackAccepted",
+            sourceId: command.sourceId,
+            sourceAttempt: command.sourceAttempt,
+            targetId: command.targetId,
+            loopId: command.loopId,
+            replayId: command.replayId,
+            replayNumber: command.replayNumber,
+          });
+        } else if (command.type === "RejectAfterSuccess") {
+          batch.push({
+            type: "AttemptRejectedAfterSuccess",
+            stageInstanceId: command.stageInstanceId,
+            attempt: command.attempt,
+            code: command.code,
+            reason: command.reason,
+          });
+        } else if (command.type === "ParkSendBack") {
+          batch.push({
+            type: "FeedbackLoopParked",
+            sourceId: command.sourceId,
+            sourceAttempt: command.sourceAttempt,
+            loopId: command.loopId,
+            targetId: command.targetId,
+          });
+        } else if (command.type === "ContinueLoop") {
+          batch.push({
+            type: "LoopContinued",
+            sourceId: command.sourceId,
+            sourceAttempt: command.sourceAttempt,
+            loopId: command.loopId,
+            by: "envelope",
+          });
         } else if (command.type === "HaltScheduling") {
           batch.push({
             type: "SchedulingHalted",
@@ -429,7 +464,11 @@ export async function runEngine(
       if (batch.length > 0) continue;
 
       if (inFlight.size === 0) {
-        if ([...folded.instances.values()].some((inst) => inst.state === "waiting")) {
+        if (
+          [...folded.instances.values()].some(
+            (inst) => inst.state === "waiting" || inst.state === "feedback_pending",
+          )
+        ) {
           return { status: "waiting" };
         }
         if ([...folded.instances.values()].some((inst) => inst.state === "recovery_pending")) {

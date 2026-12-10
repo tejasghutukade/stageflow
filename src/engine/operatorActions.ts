@@ -1,5 +1,6 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import {
+  feedbackLoopId,
   foldRunState,
   isTimeoutFailure,
   type FoldedInstance,
@@ -132,4 +133,53 @@ export async function decideRecovery(
 
 function retryable(inst: FoldedInstance | undefined): boolean {
   return inst?.state === "failed" && inst.recoveryStopped !== true;
+}
+
+/**
+ * Decides a feedback loop parked by `wait_for_human`. `extend` accepts the deferred
+ * send-back on the next `decide`; `continue` releases the stages after the source
+ * (`FeedbackLoopDecided` plus `LoopContinued` by `operator`, in one append);
+ * `abandon` fails the source. Does not start `runEngine` again.
+ */
+export async function decideFeedbackLoop(input: {
+  store: RunEventStore;
+  owner: OwnerScope;
+  runId: string;
+  sourceStageId: string;
+  decision: "extend" | "continue" | "abandon";
+  reason?: string;
+  at: string;
+}): Promise<void> {
+  const action: ActionInput = {
+    store: input.store,
+    owner: input.owner,
+    runId: input.runId,
+    stageInstanceId: input.sourceStageId,
+    at: input.at,
+  };
+  await appendAction(action, (events) => {
+    const { inst } = opened(events, action);
+    if (inst?.state !== "feedback_pending") {
+      throw new EngineError("ENGINE_FEEDBACK_NOT_PENDING", [input.sourceStageId]);
+    }
+    const loopId = feedbackLoopId(input.sourceStageId);
+    const decided: RunEvent = {
+      type: "FeedbackLoopDecided",
+      sourceId: input.sourceStageId,
+      loopId,
+      decision: input.decision,
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    };
+    if (input.decision !== "continue") return [decided];
+    return [
+      decided,
+      {
+        type: "LoopContinued",
+        sourceId: input.sourceStageId,
+        sourceAttempt: inst.attempt,
+        loopId,
+        by: "operator",
+      },
+    ];
+  });
 }

@@ -9,6 +9,7 @@ const PURE_RUNTIME_HELPERS = new Set([
   "../runtime/dagTraversal.js",
   "../runtime/cloneSchedule.js",
   "../runtime/functionRouteSelection.js",
+  "../runtime/feedbackLoopRoute.js",
 ]);
 const FORBIDDEN = /^(node:)?(fs|fs\/promises|child_process)$|better-sqlite3|node:sqlite/;
 
