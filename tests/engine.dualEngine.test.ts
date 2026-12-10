@@ -49,6 +49,7 @@ describe("dual engine: both engines agree on every fixture", () => {
           current = await runOnCurrentEngine(fixture, pipeline, scenario.script, ceiling, scenario.steps, {
             ...(scenario.routes !== undefined ? { routes: scenario.routes } : {}),
             ...(scenario.dropOutputSchemas === true ? { dropOutputSchemas: true } : {}),
+            ...(scenario.browserUrls !== undefined ? { browserUrls: scenario.browserUrls } : {}),
           });
         } catch (error) {
           if (!isPreRunRejection(error)) throw error;

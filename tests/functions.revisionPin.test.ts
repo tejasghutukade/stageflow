@@ -23,10 +23,7 @@ describe("function definitions come from the pinned revision", () => {
     project = await mkdtemp(path.join(tmpdir(), "sf-fnpin-"));
     await mkdir(path.join(project, "functions"), { recursive: true });
     await cp(path.join(FIXTURES_ROOT, "functions", "score.function.yaml"), functionFile());
-    const pipelineText = (await readFile(pipelinePath("function-verify"), "utf8")).replace(
-      "        function: score\n",
-      "        function: score\n        grants:\n          - id: report\n            root: artifacts\n            path: report.json\n",
-    );
+    const pipelineText = await readFile(pipelinePath("function-verify"), "utf8");
     await writeFile(path.join(project, "function-verify.pipeline.yaml"), pipelineText);
     db = new Database(":memory:");
     applyPendingMigrations(db);

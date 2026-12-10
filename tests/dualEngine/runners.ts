@@ -1,6 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { BrowserRunner, StageBrowserSupport } from "../../src/browser/browserHost.js";
+import { createLocalBrowserHost } from "../../src/browser/localBrowserHost.js";
+import { createLocalProfileStore } from "../../src/browser/localProfileStore.js";
+import { createInMemoryProfileLock } from "../../src/browser/memoryProfileLock.js";
+import { resetGlobalStageflowHomeForTests } from "../../src/project/globalHome.js";
 import { stageKeyedAgent } from "../helpers/stageKeyedAgent.js";
 import type { FakeAgentBehavior } from "../../src/agent/fakeAgent.js";
 import type { StagePort, StageRunInput } from "../../src/agent/port.js";
@@ -150,7 +155,7 @@ function behaviorFor(attempt: ScriptedAttempt): FakeAgentBehavior {
     }
   }
   const envelope =
-    terminal.status === "succeeded"
+    terminal.status === "succeeded" || terminal.status === "verify_failed"
       ? terminal.envelope
       : { status: "failure" as const, summary: terminal.reason, artifacts: [] as string[], payload: {} };
   return { type: "wait_then_emit", waitRequests, expectedAnswers, envelope };
@@ -347,13 +352,75 @@ function haltReasonOf(reason: string | undefined): string | undefined {
   return /route if field missing from payload$|^routing failed for stage /.test(reason) ? reason : undefined;
 }
 
+const TOOLCHAIN_ENV_KEYS = ["STAGEFLOW_HOME", "STAGEFLOW_TOOLCHAIN_MANIFEST"] as const;
+
+/** A scripted browser: no real `agent-browser`, a per-run socket root, and `get url` answered from `urls`. */
+async function withFakeBrowser<T>(
+  urls: readonly string[],
+  run: (browser: StageBrowserSupport) => Promise<T>,
+): Promise<T> {
+  const root = await mkdtemp(path.join(tmpdir(), "sf-db-"));
+  const saved = TOOLCHAIN_ENV_KEYS.map((key) => [key, process.env[key]] as const);
+  try {
+    const manifest = path.join(root, "toolchain.json");
+    await writeFile(manifest, JSON.stringify({ tools: { "agent-browser": { path: "/bin/true", version: "0.38.2" } } }));
+    process.env.STAGEFLOW_HOME = path.join(root, "home");
+    process.env.STAGEFLOW_TOOLCHAIN_MANIFEST = manifest;
+    resetGlobalStageflowHomeForTests();
+    let urlIndex = 0;
+    const runner: BrowserRunner = async (args) => {
+      if (args[0] === "get" && args[1] === "cdp-url") return { code: 0, stdout: "ws://127.0.0.1:41000/devtools/browser/anchor\n" };
+      if (args[0] === "open" && args[1] !== "about:blank") urlIndex += 1;
+      if (args[0] === "get" && args[1] === "url") {
+        return { code: 0, stdout: `${urls[Math.min(Math.max(urlIndex - 1, 0), urls.length - 1)]}\n` };
+      }
+      return { code: 0 };
+    };
+    const socketRoot = path.join(root, "sock");
+    return await run({
+      host: createLocalBrowserHost({ platform: "darwin", hostEnv: {}, socketRoot }),
+      profiles: createLocalProfileStore(),
+      runner,
+      locks: createInMemoryProfileLock(),
+      closeWaitMs: 100,
+      socketRoot,
+      loginCheck: { settleMs: 0 },
+      display: () => ({ hasDisplay: true, docker: false }),
+    });
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetGlobalStageflowHomeForTests();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 export async function runOnCurrentEngine(
   fixture: string,
   pipeline: EnginePipeline,
   script: DualEngineScript,
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
-  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean } = {},
+  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean; browserUrls?: string[] } = {},
+): Promise<NormalisedRun> {
+  if (extras.browserUrls === undefined) {
+    return runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, undefined);
+  }
+  return withFakeBrowser(extras.browserUrls, (browser) =>
+    runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, browser),
+  );
+}
+
+async function runOnCurrentEngineWith(
+  fixture: string,
+  pipeline: EnginePipeline,
+  script: DualEngineScript,
+  maxActiveStages: number,
+  steps: readonly ScenarioStep[] = [],
+  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean },
+  browser: StageBrowserSupport | undefined,
 ): Promise<NormalisedRun> {
   const { routes } = extras;
   const routed = pipeline.dag.nodes.some((node) => node.routeFunction !== undefined);
@@ -419,6 +486,7 @@ export async function runOnCurrentEngine(
         cwd: FIXTURES_ROOT,
         executionMode: "inprocess",
         maxActiveStagesPerRun: maxActiveStages,
+        ...(browser !== undefined ? { browser } : {}),
       });
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
@@ -475,6 +543,7 @@ export async function runOnCurrentEngine(
         cwd: FIXTURES_ROOT,
         maxActiveStagesPerRun: maxActiveStages,
         executionMode: "inprocess",
+        ...(browser !== undefined ? { browser } : {}),
       });
       runId = result.runId;
       reason = result.reason;
