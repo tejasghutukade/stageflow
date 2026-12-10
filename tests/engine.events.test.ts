@@ -96,7 +96,7 @@ const cases: Record<RunEventType, { valid: unknown; invalid: unknown }> = {
     invalid: { type: "FeedbackLoopDecided", sourceId: "a", loopId: "loop:a", decision: "retry" },
   },
   InstancesMinted: {
-    valid: { type: "InstancesMinted", emitterId: "a", catalogChildId: "c", instanceIds: ["c~1"] },
+    valid: { type: "InstancesMinted", emitterId: "a", emitterAttempt: 1, catalogChildId: "c", instanceIds: ["c~1"] },
     invalid: { type: "InstancesMinted", emitterId: "a", catalogChildId: "c", instanceIds: "c~1" },
   },
   FunctionRouteSelected: {
@@ -129,8 +129,8 @@ describe("run event schemas", () => {
     });
   }
 
-  it("accepts both rejection codes of AttemptRejectedAfterSuccess", () => {
-    for (const code of ["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE"]) {
+  it("accepts every rejection code of AttemptRejectedAfterSuccess", () => {
+    for (const code of ["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE", "CLONE_MINT_FAILED"]) {
       expect(
         runEventSchema.safeParse({ type: "AttemptRejectedAfterSuccess", stageInstanceId: "a", attempt: 1, code, reason: "r" })
           .success,

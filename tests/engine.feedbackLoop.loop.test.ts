@@ -381,13 +381,10 @@ describe("feedback-loop fixtures", () => {
     "route-if-all-gated-loop",
   ];
 
-  it("run on the engine, and the clone-chain loops are refused with feedback_loop_clone", async () => {
-    for (const fixture of fixtures) {
+  it("run on the engine, the legal clone-chain loop included", async () => {
+    for (const fixture of [...fixtures, "clone-chain-loop-from-join"]) {
       expect(unsupportedEngineFeatures(await loadEnginePipeline(fixture)), fixture).toEqual([]);
     }
-    expect(unsupportedEngineFeatures(await loadEnginePipeline("clone-chain-loop-from-join"))).toContain(
-      "feedback_loop_clone",
-    );
     // The other clone-chain-loop fixtures do not load in the harness (validation rejects them), so they never reach the engine.
   });
 

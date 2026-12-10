@@ -11,7 +11,9 @@ import type { FakeAgentBehavior } from "../../src/agent/fakeAgent.js";
 import type { StagePort, StageRunInput } from "../../src/agent/port.js";
 import { loadPipeline } from "../../src/config/loadPipeline.js";
 import { loadTaskFromYaml } from "../../src/config/loadTask.js";
-import { foldRunState, STAGE_ABANDONED_REASON, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
+import { effectiveDag, foldRunState, STAGE_ABANDONED_REASON, type EnginePipeline, type GateAnswer } from "../../src/engine/decide.js";
+import { expandJoinParent } from "../../src/config/joinReadiness.js";
+import { instancesOfDefinition } from "../../src/runstore/pipelineDagSnapshot.js";
 import { answerGate, openGates } from "../../src/engine/gates.js";
 import { abandonStage, decideFeedbackLoop, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
 import {
@@ -73,9 +75,10 @@ function withScriptedDelays(
   const port: StagePort = {
     openStage(input: StageRunInput) {
       const handle = inner.openStage(input);
-      const attempt = (opened.get(input.stage.id) ?? 0) + 1;
-      opened.set(input.stage.id, attempt);
-      const scripted = script[input.stage.id]?.[attempt - 1];
+      const instanceId = input.stageId ?? input.stage.id;
+      const attempt = (opened.get(instanceId) ?? 0) + 1;
+      opened.set(instanceId, attempt);
+      const scripted = script[instanceId]?.[attempt - 1];
       const delayMs = scripted?.delayMs ?? 0;
       const needsMarker = markerStages.has(input.stage.id);
       if (scripted?.status !== "hold" && delayMs <= 0 && !needsMarker) return handle;
@@ -84,12 +87,12 @@ function withScriptedDelays(
         async next() {
           if (delayMs > 0) await sleep(delayMs);
           if (scripted?.status === "hold") {
-            await untilDeadline(`hold timed out for ${input.stage.id}`, async () => {
+            await untilDeadline(`hold timed out for ${instanceId}`, async () => {
               const detail =
                 holdTarget.store !== undefined && holdTarget.runId !== undefined
                   ? await holdTarget.store.readRun(holdTarget.runId)
                   : undefined;
-              return detail?.stages.some((row) => row.stage_id === input.stage.id && row.status === "failed") === true;
+              return detail?.stages.some((row) => row.stage_id === instanceId && row.status === "failed") === true;
             });
             return {
               status: "completed" as const,
@@ -281,6 +284,23 @@ async function answerUntilSettled(
   }
 }
 
+/** Every DAG edge a → b, a Join's edges read through its clone instances, plus each sequential instance after the one before it. */
+function orderingPairs(dag: EnginePipeline["dag"]): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  for (const node of dag.nodes) {
+    for (const edge of node.needsEdges) {
+      for (const parent of expandJoinParent(dag, edge.id)) pairs.push([parent, node.id]);
+    }
+    const emitter = typeof node.needs === "string" ? dag.nodes.find((n) => n.id === node.needs) : undefined;
+    if (emitter?.clone_mode === "sequential" && node.definition_id !== undefined && node.definition_id !== node.id) {
+      const siblings = instancesOfDefinition(dag, node.definition_id);
+      const index = siblings.indexOf(node.id);
+      if (index > 0) pairs.push([siblings[index - 1]!, node.id]);
+    }
+  }
+  return pairs;
+}
+
 export async function loadFixture(fixture: string): Promise<EnginePipeline> {
   const loaded = await loadPipeline(pipelinePath(fixture), { cwd: FIXTURES_ROOT });
   return { dag: buildPipelineDagSnapshotFromLoaded(loaded) };
@@ -448,16 +468,17 @@ async function runOnCurrentEngineWith(
     throw new Error("a function route cannot be combined with waits, holds or steps in the harness");
   }
   const behaviors: Record<string, FakeAgentBehavior[]> = {};
-  for (const node of pipeline.dag.nodes) {
+  // Clone instances are minted while the run goes, so the script names them; the catalog child never runs.
+  for (const id of new Set([...pipeline.dag.nodes.map((node) => node.id), ...Object.keys(script)])) {
     // The new engine answers an attempt past the script with the default success; the fake agent has to be told so.
-    const scripted = script[node.id] ?? [];
+    const scripted = script[id] ?? [];
     const attempts = [
       ...scripted,
       ...Array.from({ length: Math.max(0, SCRIPTED_ATTEMPT_CEILING - scripted.length) }, (_, i) =>
-        scriptedAttempt(script, node.id, scripted.length + i + 1),
+        scriptedAttempt(script, id, scripted.length + i + 1),
       ),
     ];
-    behaviors[node.id] = attempts.flatMap(behaviorsFor);
+    behaviors[id] = attempts.flatMap(behaviorsFor);
   }
   const holdTarget: { store?: RunStore; runId?: string } = {};
   const markerStages = new Set(
@@ -467,7 +488,7 @@ async function runOnCurrentEngineWith(
       )
       .map((node) => node.id),
   );
-  const keyed = stageKeyedAgent(behaviors);
+  const keyed = stageKeyedAgent(behaviors, { stageKey: (input) => input.stageId ?? input.stage.id });
   const agent = withScriptedDelays(keyed, script, holdTarget, markerStages);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
@@ -585,9 +606,10 @@ async function runOnCurrentEngineWith(
       reason = result.reason;
     }
     const detail = await store.readRun(runId);
+    const finalDag = (await store.readRunMeta(runId)).pipeline_dag ?? pipeline.dag;
     const stages: NormalisedRun["stages"] = {};
     const times = new Map<string, { started?: string; finished?: string }>();
-    for (const node of pipeline.dag.nodes) {
+    for (const node of finalDag.nodes) {
       const snapshot = detail.stages.find((s) => s.stage_id === node.id);
       const executions = await store.listStageExecutions(runId, node.id);
       const final: StageFinal =
@@ -603,13 +625,11 @@ async function runOnCurrentEngineWith(
       if (last !== undefined) times.set(node.id, { started: executions[0]?.started_at, finished: last.finished_at });
     }
     const happensBefore: Array<[string, string]> = [];
-    for (const node of pipeline.dag.nodes) {
-      for (const edge of node.needsEdges) {
-        const a = times.get(edge.id);
-        const b = times.get(node.id);
-        if (a?.finished === undefined || b?.started === undefined) continue;
-        if (Date.parse(a.finished) <= Date.parse(b.started)) happensBefore.push([edge.id, node.id]);
-      }
+    for (const [parent, child] of orderingPairs(finalDag)) {
+      const a = times.get(parent);
+      const b = times.get(child);
+      if (a?.finished === undefined || b?.started === undefined) continue;
+      if (Date.parse(a.finished) <= Date.parse(b.started)) happensBefore.push([parent, child]);
     }
     const parked = detail.waiting_kind === "feedback_loop_decision";
     const status = parked
@@ -850,8 +870,9 @@ export async function runOnNewEngine(
 ): Promise<NormalisedRun & { events: StoredRunEvent[] }> {
   const { status, events, sessionModes } = await newEngineLog(pipeline, script, maxActiveStages, steps, routes);
   const folded = foldRunState(events);
+  const finalDag = effectiveDag(pipeline, events);
   const stages: NormalisedRun["stages"] = {};
-  for (const node of pipeline.dag.nodes) {
+  for (const node of finalDag.nodes) {
     const inst = folded.instances.get(node.id);
     const final: StageFinal =
       inst?.state === "succeeded" || inst?.state === "failed" || inst?.state === "skipped"
@@ -881,12 +902,10 @@ export async function runOnNewEngine(
     if (event.type === "LoopSendBackAccepted") replays[event.sourceId] = (replays[event.sourceId] ?? 0) + 1;
   }
   const happensBefore: Array<[string, string]> = [];
-  for (const node of pipeline.dag.nodes) {
-    for (const edge of node.needsEdges) {
-      const a = finishedAt.get(edge.id);
-      const b = scheduledAt.get(node.id);
-      if (a !== undefined && b !== undefined && a < b) happensBefore.push([edge.id, node.id]);
-    }
+  for (const [parent, child] of orderingPairs(finalDag)) {
+    const a = finishedAt.get(parent);
+    const b = scheduledAt.get(child);
+    if (a !== undefined && b !== undefined && a < b) happensBefore.push([parent, child]);
   }
   return {
     status,
