@@ -442,6 +442,7 @@ describe("providerAuth", () => {
         boot.stopGcInterval();
         boot.stopScheduleSource();
         boot.stopGithubPollSource();
+        await boot.stopTimerDriver();
         boot.stopEmailSource();
         expect(process.env[PI_CODING_AGENT_DIR_ENV]).toBeUndefined();
         expect(boot.agentDir).toBe(path.join(data, "agent"));

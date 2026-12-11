@@ -1,15 +1,6 @@
-import { Cron } from "croner";
 import { listCatalogTriggerMatches, readTriggerStoreRecord } from "../config/triggerCatalog.js";
 import type { RunStore } from "../runstore/port.js";
-import type { TriggerSchedule } from "../types/trigger.js";
-
-function computeNextRunAt(schedule: TriggerSchedule, from: Date): Date | null {
-  const job = new Cron(
-    schedule.cron,
-    schedule.timezone !== undefined ? { timezone: schedule.timezone } : {},
-  );
-  return job.nextRun(from);
-}
+import { computeNextRunAt } from "../runtime/scheduleSource.js";
 
 export async function countScheduledTriggersDueWithin(
   store: RunStore,

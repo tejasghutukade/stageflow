@@ -20,12 +20,15 @@ export interface DrainableHost {
   abortWaits?(): void;
   drainEvals?(opts: { timeoutMs: number }): Promise<{ forced: boolean }>;
   closeMcp?(): Promise<void>;
+  /** Stops the durable timer driver so no timer fires while the Host drains or after the store closes. */
+  stopTimers?(): Promise<void>;
 }
 
 export type DrainableHostHooks = {
   abortWaits?: () => void;
   drainEvals?: (timeoutMs: number) => Promise<{ forced: boolean }>;
   closeMcp?: () => Promise<void>;
+  stopTimers?: () => Promise<void>;
 };
 
 export function makeDrainableHost(
@@ -42,6 +45,7 @@ export function makeDrainableHost(
     ...(hooks.abortWaits ? { abortWaits: hooks.abortWaits } : {}),
     ...(hooks.drainEvals ? { drainEvals: (opts: { timeoutMs: number }) => hooks.drainEvals!(opts.timeoutMs) } : {}),
     ...(hooks.closeMcp ? { closeMcp: hooks.closeMcp } : {}),
+    ...(hooks.stopTimers ? { stopTimers: hooks.stopTimers } : {}),
     stopAcceptingWork: () => manager.stopAcceptingWork(),
     drainActiveStages: (opts) => manager.drainActiveStages(opts),
     closeStore: () =>
@@ -335,6 +339,13 @@ export class ShutdownController {
         }
 
         yield* Effect.sync(() => self.host.stopAcceptingWork());
+
+        const stopTimers = self.host.stopTimers;
+        if (stopTimers !== undefined) {
+          yield* Effect.promise(() =>
+            self.runBounded("timers_stop", () => stopTimers.call(self.host), hardDeadline),
+          );
+        }
 
         yield* Effect.sync(() => {
           try {

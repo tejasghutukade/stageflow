@@ -51,6 +51,9 @@ import { PublicWebChat } from "../agents/webChat/publicChat.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import { AgentScheduleSource, agentScheduleTickIntervalMsFromEnv } from "../agents/scheduleSource.js";
+import { createLocalTimerDriver } from "../timers/localTimerDriver.js";
+import { noopTimerHandler, type HostTimers } from "../timers/hostTimers.js";
+import { MemoryTimerStore } from "../timers/memoryTimerStore.js";
 import type { ConversationBackend } from "../agents/sessions.js";
 import { handleAgentAuthorRoutes } from "./agentAuthorRoutes.js";
 import { handleGuideRoutes } from "./guideRoutes.js";
@@ -237,6 +240,11 @@ export type OperatorRouteDeps = {
   consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
   /** Shared with MCP when set by bootstrap. */
   agentHost?: AgentHostContext;
+  /**
+   * The Host's durable timer store and handler slots. Omit it (tests): the agent schedule
+   * source runs its own in-memory timers and driver.
+   */
+  timers?: HostTimers;
   /** Shared with MCP when set by bootstrap. */
   functionService?: import("../functions/service.js").FunctionService;
   /** Shared with MCP when set by bootstrap. */
@@ -308,23 +316,49 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
           ...(agentConversationBackend ? { backend: agentConversationBackend } : {}),
         })
       : undefined);
-  const agentScheduleSource = agentHost
-    ? new AgentScheduleSource({
-        service: agentHost.service,
-        projectRoot: defaultAgentProjectRoot(cwd),
-        intervalMs: agentScheduleTickIntervalMsFromEnv(),
-      })
-    : undefined;
-  void agentScheduleSource?.start(async (event) => {
-    await runsGetCall(() =>
-      agentHost!.chat.send({
-        projectRoot: defaultAgentProjectRoot(cwd),
-        agentId: event.agentId,
-        text: event.message,
-        source: "schedule",
-      }),
-    );
-  });
+  const ownTimers: HostTimers | undefined =
+    agentHost && !deps.timers ? { store: new MemoryTimerStore(), poke: () => {}, agentSchedule: {} } : undefined;
+  const hostTimers = deps.timers ?? ownTimers;
+  const ownTimerDriver =
+    ownTimers !== undefined
+      ? createLocalTimerDriver({
+          store: ownTimers.store,
+          runStore: store,
+          handlers: {
+            "trigger.schedule": noopTimerHandler,
+            "trigger.github_poll": noopTimerHandler,
+            "trigger.reconcile": (timer) => (ownTimers.agentSchedule.reconcile ?? noopTimerHandler)(timer),
+            "agent.schedule": (timer) => (ownTimers.agentSchedule.fire ?? noopTimerHandler)(timer),
+          },
+        })
+      : undefined;
+  if (ownTimers !== undefined && ownTimerDriver !== undefined) ownTimers.poke = () => ownTimerDriver.poke();
+  const agentScheduleSource =
+    agentHost && hostTimers
+      ? new AgentScheduleSource({
+          service: agentHost.service,
+          projectRoot: defaultAgentProjectRoot(cwd),
+          intervalMs: agentScheduleTickIntervalMsFromEnv(),
+          timers: hostTimers.store,
+          poke: () => hostTimers.poke(),
+        })
+      : undefined;
+  if (agentScheduleSource && hostTimers) {
+    hostTimers.agentSchedule.reconcile = () => agentScheduleSource.reconcile();
+    hostTimers.agentSchedule.fire = (timer) => agentScheduleSource.fire(timer);
+  }
+  void agentScheduleSource
+    ?.start(async (event) => {
+      await runsGetCall(() =>
+        agentHost!.chat.send({
+          projectRoot: defaultAgentProjectRoot(cwd),
+          agentId: event.agentId,
+          text: event.message,
+          source: "schedule",
+        }),
+      );
+    })
+    .then(() => ownTimerDriver?.start());
   const workshopPin = deps.workshopPin;
   const operatorHost =
     workshopOperatorHost ??
@@ -761,6 +795,13 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
       if (agentScheduleSource) {
         await runsGetCall(() => agentScheduleSource.stop());
       }
+      if (hostTimers) {
+        delete hostTimers.agentSchedule.reconcile;
+        delete hostTimers.agentSchedule.fire;
+      }
+      if (ownTimerDriver) {
+        await runsGetCall(() => ownTimerDriver.stop());
+      }
       if (!injectedHost && agentHost) {
         await runsGetCall(() => agentHost.stop());
       }
@@ -802,6 +843,7 @@ async function launchUiServer(
             ? { workshopOperatorHost: options.workshopOperatorHost }
             : {}),
           ...(boot.agentHost ? { agentHost: boot.agentHost } : {}),
+          ...(boot.timers ? { timers: boot.timers } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
           artifacts: boot.artifacts,

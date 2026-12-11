@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { Octokit } from "octokit";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
@@ -10,6 +10,9 @@ import {
 import type { SecretReader } from "../channels/secretStore.js";
 import { resolveTriggerSecret } from "../config/triggerSecret.js";
 import type { RunStore } from "../runstore/port.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
+import { TimerStoreService } from "../timers/timerStoreEffect.js";
 import type { TaskFile } from "../types/task.js";
 import type { TriggerFile } from "../types/trigger.js";
 import { matchesEventFilter } from "./triggerEventMatch.js";
@@ -247,10 +250,25 @@ function runWithStore<A>(
   return runEffect(effect.pipe(Effect.provide(runStoreFromInstance(store))));
 }
 
+/** Timer id of the recurring catalog scan for GitHub poll triggers. */
+export const GITHUB_POLL_RECONCILE_TIMER_ID = "trigger.reconcile:github_poll";
+
+export function githubPollTimerId(storeId: string): string {
+  return `trigger.github_poll:${storeId}`;
+}
+
+type PollPayload = { project_root: string; triggerId: string };
+
 export type GithubPollSourceOptions = {
   store: RunStore;
   cwd?: string;
+  /** `STAGEFLOW_GITHUB_POLL_INTERVAL_MS`: how often each trigger polls. `0` disables the source. */
   intervalMs?: number;
+  /** Where the source keeps its timers. */
+  timers: TimerStore;
+  owner?: OwnerScope;
+  /** Wake the timer driver after `start` writes the first reconcile timer. */
+  poke?: () => void;
   logError?: (message: string) => void;
   env?: NodeJS.ProcessEnv;
   secrets?: SecretReader;
@@ -260,10 +278,12 @@ export type GithubPollSourceOptions = {
 
 /**
  * `TriggerSourcePort` adapter for `event`-kind triggers whose `event.source`
- * starts with `github.`. Ticks on an interval; each tick re-scans the catalog,
- * groups triggers by their distinct `event.config.repo` (one API call per repo
- * per tick regardless of how many triggers watch it), and diffs each repo's
- * PR list against a persisted ETag + cursor to find genuinely new activity.
+ * starts with `github.`, run on durable timers. A recurring `trigger.reconcile`
+ * timer keeps one `trigger.github_poll:<storeId>` timer per enabled GitHub
+ * trigger. A poll re-scans the catalog, groups triggers by their distinct
+ * `event.config.repo`, and diffs the trigger's repo PR list (for every trigger
+ * watching it) against a persisted ETag + cursor to find genuinely new activity.
+ * Two triggers on one repo poll it twice; the second poll is a cheap 304.
  *
  * The first tick for a never-before-seen repo only seeds the cursor and
  * per-PR head SHAs — it never fires for a repo's pre-existing PR history,
@@ -279,11 +299,18 @@ export class GithubPollSource implements TriggerSourcePort {
   private readonly env: NodeJS.ProcessEnv;
   private readonly secrets: SecretReader | undefined;
   private readonly createGithubClient: (token: string) => GithubPollClient;
-  private interval: NodeJS.Timeout | undefined;
-  private inFlight = false;
+  private readonly timers: TimerStore;
+  private readonly owner: OwnerScope;
+  private readonly poke: () => void;
+  private onFire: ((event: TriggerFireEvent) => Promise<void>) | undefined;
+  /** Timer ids this process has set, so a trigger that left the catalog gets cancelled. */
+  private readonly known = new Set<string>();
 
   constructor(options: GithubPollSourceOptions) {
     this.store = options.store;
+    this.timers = options.timers;
+    this.owner = options.owner ?? LOCAL_OWNER;
+    this.poke = options.poke ?? (() => {});
     this.cwd = options.cwd ?? process.cwd();
     this.intervalMs = options.intervalMs ?? DEFAULT_GITHUB_POLL_INTERVAL_MS;
     this.logError =
@@ -297,30 +324,133 @@ export class GithubPollSource implements TriggerSourcePort {
   }
 
   async start(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
-    if (this.intervalMs <= 0) return;
-    this.interval = setInterval(() => {
-      if (this.inFlight) return;
-      this.inFlight = true;
-      void this.tick(onFire)
-        .catch((err) => {
-          this.logError(
-            `github poll tick failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        })
-        .finally(() => {
-          this.inFlight = false;
-        });
-    }, this.intervalMs).unref();
+    this.onFire = onFire;
+    if (this.intervalMs <= 0) {
+      await this.cancelAll();
+      return;
+    }
+    await this.timers.set({
+      owner: this.owner,
+      timerId: GITHUB_POLL_RECONCILE_TIMER_ID,
+      kind: "trigger.reconcile",
+      dueAt: new Date(await runEffect(Clock.currentTimeMillis)).toISOString(),
+      payload: { source: "github_poll" },
+    });
+    this.poke();
   }
 
   async stop(): Promise<void> {
-    if (this.interval !== undefined) clearInterval(this.interval);
-    this.interval = undefined;
+    this.onFire = undefined;
+    this.known.clear();
+  }
+
+  private async cancelAll(): Promise<void> {
+    await this.timers.cancel(this.owner, GITHUB_POLL_RECONCILE_TIMER_ID);
+    try {
+      const matches = await listCatalogTriggerMatches({ store: this.store, bootCwd: this.cwd, sourceRootsOnly: true });
+      for (const [, group] of this.discover(matches)) {
+        for (const match of group) {
+          await this.timers.cancel(
+            this.owner,
+            githubPollTimerId(triggerStoreId(match.project_root, match.definition.id)),
+          );
+        }
+      }
+    } catch {
+      // nothing more to cancel without a readable catalog
+    }
+  }
+
+  private timerFor(match: CatalogTriggerMatch, dueAtMs: number): TimerRecord {
+    const payload: PollPayload = { project_root: match.project_root, triggerId: match.definition.id };
+    return {
+      owner: this.owner,
+      timerId: githubPollTimerId(triggerStoreId(match.project_root, match.definition.id)),
+      kind: "trigger.github_poll",
+      dueAt: new Date(dueAtMs).toISOString(),
+      payload,
+    };
   }
 
   /**
-   * One discovery + poll + fire pass. Public so tests can drive it directly
-   * instead of waiting on real interval timers.
+   * `trigger.reconcile` handler for the GitHub source: re-arm itself, record each
+   * trigger, give a trigger new to this process a poll timer due now, and cancel
+   * timers for triggers that were removed or disabled.
+   */
+  reconcile(): Effect.Effect<void, unknown, TimerStoreService | RunStoreService> {
+    const source = this;
+    return Effect.gen(function* () {
+      if (source.onFire === undefined || source.intervalMs <= 0) return;
+      const timers = yield* TimerStoreService;
+      const runStore = yield* RunStoreService;
+      const now = yield* Clock.currentTimeMillis;
+      yield* timers.set({
+        owner: source.owner,
+        timerId: GITHUB_POLL_RECONCILE_TIMER_ID,
+        kind: "trigger.reconcile",
+        dueAt: new Date(now + source.intervalMs).toISOString(),
+        payload: { source: "github_poll" },
+      });
+      const catalogTriggers = yield* Effect.tryPromise(() =>
+        listCatalogTriggerMatches({ store: source.store, bootCwd: source.cwd, sourceRootsOnly: true }),
+      );
+      const wanted = new Set<string>();
+      for (const [, group] of source.discover(catalogTriggers)) {
+        for (const match of group) {
+          const storeId = triggerStoreId(match.project_root, match.definition.id);
+          yield* runStore.upsertTrigger({ id: storeId, definitionRef: match.definition_ref, enabled: true });
+          const timerId = githubPollTimerId(storeId);
+          wanted.add(timerId);
+          // A timer this process already armed is left alone: `set` would move its due time.
+          if (!source.known.has(timerId)) yield* timers.set(source.timerFor(match, now));
+        }
+      }
+      for (const timerId of source.known) {
+        if (!wanted.has(timerId)) yield* timers.cancel(source.owner, timerId);
+      }
+      source.known.clear();
+      for (const timerId of wanted) source.known.add(timerId);
+    });
+  }
+
+  /**
+   * `trigger.github_poll` handler: re-arm for the next interval, then poll the
+   * trigger's repo (ETag, cursor and quiet baseline as before). A trigger that
+   * left the catalog, or a stopped source, is not re-armed.
+   */
+  poll(timer: TimerRecord): Effect.Effect<void, unknown, TimerStoreService | RunStoreService> {
+    const source = this;
+    return Effect.gen(function* () {
+      const onFire = source.onFire;
+      if (onFire === undefined || source.intervalMs <= 0) return;
+      const payload = timer.payload as PollPayload;
+      const catalogTriggers = yield* Effect.tryPromise(() =>
+        listCatalogTriggerMatches({ store: source.store, bootCwd: source.cwd, sourceRootsOnly: true }),
+      ).pipe(Effect.catch(() => Effect.succeed([] as CatalogTriggerMatch[])));
+      let found: { repo: string; matches: CatalogTriggerMatch[] } | undefined;
+      for (const [repo, matches] of source.discover(catalogTriggers)) {
+        if (matches.some((m) => m.project_root === payload.project_root && m.definition.id === payload.triggerId)) {
+          found = { repo, matches };
+          break;
+        }
+      }
+      if (found === undefined) {
+        source.known.delete(timer.timerId);
+        return;
+      }
+      const timers = yield* TimerStoreService;
+      const match = found.matches.find(
+        (m) => m.project_root === payload.project_root && m.definition.id === payload.triggerId,
+      )!;
+      const now = yield* Clock.currentTimeMillis;
+      yield* timers.set(source.timerFor(match, now + source.intervalMs));
+      yield* Effect.tryPromise(() => source.pollRepo(found.repo, found.matches, onFire));
+    });
+  }
+
+  /**
+   * One discovery + poll + fire pass without timers. Public so tests and
+   * one-off catch-up can drive it directly.
    */
   async tick(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
     const catalogTriggers = await listCatalogTriggerMatches({

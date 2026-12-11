@@ -69,6 +69,10 @@ import {
   githubPollIntervalMsFromEnv,
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
+import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
+import { createLocalTimerDriver, type TimerHandler } from "../timers/localTimerDriver.js";
+import { noopTimerHandler, type HostTimers } from "../timers/hostTimers.js";
+import { MemoryTimerStore } from "../timers/memoryTimerStore.js";
 import { createOAuthLoginSessionManager, type OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { createEmailHost, type EmailHost } from "../email/host.js";
 import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
@@ -237,6 +241,10 @@ export type StageflowHostBootstrap = {
   stopScheduleSource: () => void;
   /** Stops the GitHub poll-trigger loop started at boot. */
   stopGithubPollSource: () => void;
+  /** Stops the durable timer driver that runs schedule triggers, GitHub polls and agent schedules. */
+  stopTimerDriver: () => Promise<void>;
+  /** Timer store and handler slots shared with code that registers handlers after boot. */
+  timers?: HostTimers;
   /** Stops the email-trigger IMAP/IDLE listeners started at boot. */
   stopEmailSource: () => void;
   /** Connections page read model and background health checks. */
@@ -553,6 +561,7 @@ export async function bootstrapStageflowHost(
       stopGcInterval: () => {},
       stopScheduleSource: () => {},
       stopGithubPollSource: () => {},
+      stopTimerDriver: async () => {},
       stopEmailSource: () => {},
       storeFilesystem,
       serveBlocked,
@@ -580,6 +589,7 @@ export async function bootstrapStageflowHost(
   let stopGcInterval: () => void = () => {};
   let stopScheduleSource: () => void = () => {};
   let stopGithubPollSource: () => void = () => {};
+  let stopTimerDriver: () => Promise<void> = async () => {};
   let stopEmailSource: () => void = () => {};
   try {
   let rawStore: RunStore;
@@ -802,10 +812,17 @@ export async function bootstrapStageflowHost(
   };
   startup.add(() => stopGcInterval());
 
+  const timerStore = sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore();
+  let timerDriver: ReturnType<typeof createLocalTimerDriver> | undefined;
+  const pokeTimers = (): void => timerDriver?.poke();
+  const hostTimers: HostTimers = { store: timerStore, poke: pokeTimers, agentSchedule: {} };
   const scheduleSource = new ScheduleSource({
     store,
     cwd,
     intervalMs: triggerTickIntervalMsFromEnv(env),
+    timers: timerStore,
+    owner: LOCAL_OWNER,
+    poke: pokeTimers,
     logError: (message) => bootLog.error("trigger.schedule_source_failed", message),
   });
   const onTriggerFire = async (event: TriggerFireEvent) => {
@@ -833,17 +850,6 @@ export async function bootstrapStageflowHost(
       );
     }
   };
-  try {
-    // Boot-time catch-up: fire once for any schedule trigger whose next_run_at
-    // already passed while the Host was down, then reschedule from now —
-    // before starting the periodic ticker so this pass never races it.
-    await hostBootCall(() => scheduleSource.tick(onTriggerFire));
-  } catch (err) {
-    bootLog.error(
-      "trigger.schedule_catchup_failed",
-      `boot catch-up tick failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
   await hostBootCall(() => scheduleSource.start(onTriggerFire));
   stopScheduleSource = () => {
     void scheduleSource.stop();
@@ -855,6 +861,9 @@ export async function bootstrapStageflowHost(
     store,
     cwd,
     intervalMs: githubPollIntervalMsFromEnv(env),
+    timers: timerStore,
+    owner: LOCAL_OWNER,
+    poke: pokeTimers,
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
   });
@@ -863,6 +872,32 @@ export async function bootstrapStageflowHost(
     void githubPollSource.stop();
   };
   startup.add(() => stopGithubPollSource());
+
+  // Schedule triggers, GitHub polls and agent schedules run on durable timers. The driver starts
+  // last so every handler's source already has its fire callback.
+  const reconcileHandlers: Record<string, TimerHandler> = {
+    schedule: () => scheduleSource.reconcile(),
+    github_poll: () => githubPollSource.reconcile(),
+    agent_schedule: (timer) => (hostTimers.agentSchedule.reconcile ?? noopTimerHandler)(timer),
+  };
+  timerDriver = createLocalTimerDriver({
+    store: timerStore,
+    runStore: store,
+    handlers: {
+      "trigger.schedule": (timer) => scheduleSource.fire(timer),
+      "trigger.github_poll": (timer) => githubPollSource.poll(timer),
+      "trigger.reconcile": (timer) => {
+        const source = (timer.payload as { source?: string } | null)?.source;
+        return (source !== undefined ? reconcileHandlers[source] : undefined)?.(timer) ?? Effect.void;
+      },
+      "agent.schedule": (timer) => (hostTimers.agentSchedule.fire ?? noopTimerHandler)(timer),
+    },
+    logError: (message) => bootLog.error("timer.failed", message),
+  });
+  await hostBootCall(() => timerDriver!.start());
+  const startedTimerDriver = timerDriver;
+  stopTimerDriver = () => startedTimerDriver.stop();
+  startup.add(() => stopTimerDriver());
 
   const emailSource = new EmailSource({
     store,
@@ -1040,6 +1075,8 @@ export async function bootstrapStageflowHost(
     stopGcInterval,
     stopScheduleSource,
     stopGithubPollSource,
+    stopTimerDriver,
+    timers: hostTimers,
     stopEmailSource,
     email: { ...emailHost, triggers: emailTriggers, stop: stopAccountEmail },
     channels,

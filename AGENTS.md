@@ -37,6 +37,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `runtime/` | Pipeline runner, stage worker, scheduling; small gates (`admissionQueue`, `queuedDone`, `retryStartGate`, `workGate`, `stageDrain`) |
 | `hitl/` | Operator gates: controller, answer delivery, timed-out resume, wait support |
 | `engine/` | Event-sourced run engine (not the default yet): run event types, the event store interface, `decide()` and the engine loop (linear and DAG pipelines, Clone Chains and feedback loops) |
+| `timers/` | Durable timers: store interface, local driver; schedule triggers, GitHub polls and agent schedules run on them |
 | `runstore/` | SQLite run state under `$STAGEFLOW_HOME` (default `~/.stageflow/`) |
 | `runread/` | Shared run inspection helpers (`waitRun`, `readArtifact`, `waitingGates`, `tailStreamLog`, checkout views); used by MCP, HTTP, CLI, A2A, eval stage runner, debug bundle |
 | `agent/` | Pi coding agent adapter |

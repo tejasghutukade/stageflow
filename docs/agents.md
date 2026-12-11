@@ -110,7 +110,7 @@ What holds this in place:
 
 ## Schedules
 
-`schedule: { cron, timezone?, message? }`. While the Host runs, the schedule source ticks (default 30s, `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS`; `0` turns schedules off) and starts a turn when due, with `message` (default "Scheduled check-in.") as the user message. The first time a tick sees a scheduled agent it only stores the next run and does not fire. A Host that was down past a due time fires once, not once per missed occurrence. A schedule edited to fire sooner does not wait out the old next run.
+`schedule: { cron, timezone?, message? }`. While the Host runs, schedules run on durable timers (the `timers` table); a scan re-reads them (default every 30s, `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS`; `0` turns schedules off) and starts a turn when due, with `message` (default "Scheduled check-in.") as the user message. The first time a tick sees a scheduled agent it only stores the next run and does not fire. A Host that was down past a due time fires once, not once per missed occurrence. A schedule edited to fire sooner does not wait out the old next run.
 
 ## Web chat (public page)
 

@@ -350,6 +350,7 @@ export async function createHttpHost(
       boot.a2a?.abortWaits();
     },
     closeMcp,
+    stopTimers: () => boot.stopTimerDriver(),
     ...(boot.evalRunManager ? { drainEvals: (timeoutMs: number) => boot.evalRunManager!.drain(timeoutMs) } : {}),
   };
 
@@ -358,6 +359,7 @@ export async function createHttpHost(
     boot.stopGcInterval();
     boot.stopScheduleSource();
     boot.stopGithubPollSource();
+    void boot.stopTimerDriver();
     boot.stopEmailSource();
     void closeMcp();
   });
