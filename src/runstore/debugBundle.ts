@@ -17,6 +17,7 @@ import {
 import type { RunStore, StageLogEvent } from "./port.js";
 import { readStageVerificationHistory } from "./verificationHistory.js";
 import { attemptStreamLogPath } from "./workspaceLayout.js";
+import { readEngineShadowReport, type ShadowReport } from "../runtime/engineShadow.js";
 
 export const DEBUG_BUNDLE_EVENTS_MAX_BYTES = 256 * 1024;
 export const DEBUG_BUNDLE_VERIFICATION_MAX_BYTES = 256 * 1024;
@@ -75,6 +76,7 @@ export type DebugBundle = RunExportPayload & {
   diff: DebugDiffSection;
   stream_log_tails: DebugStreamLogsSection;
   host_config: HostConfigPublicEcho;
+  engine_shadow?: ShadowReport;
 };
 
 function utf8Bytes(text: string): number {
@@ -260,6 +262,7 @@ export async function buildDebugBundle(
     loadHostConfig({ env: options.env ?? process.env }),
   );
 
+  const engineShadow = await readEngineShadowReport(workspaceDir);
   const bundle: DebugBundle = {
     ...exportPayload,
     stage_events,
@@ -267,6 +270,7 @@ export async function buildDebugBundle(
     diff,
     stream_log_tails,
     host_config,
+    ...(engineShadow !== undefined ? { engine_shadow: engineShadow } : {}),
   };
 
   return redact(bundle as unknown as Record<string, unknown>, {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareRuns, type NormalisedRun } from "./compare.js";
+import { compareRuns, type NormalisedRun } from "../../src/engine/shadow/compare.js";
 
 const env = (summary: string) => ({ status: "success" as const, summary, artifacts: [], payload: { v: 1 } });
 

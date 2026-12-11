@@ -35,6 +35,7 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
+import { beginEngineShadow, engineShadowEnabled, observeRunStore } from "./engineShadow.js";
 import { PipelineValidationError } from "./pipelineValidationError.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import { checkTaskEntryInput } from "./taskInput.js";
@@ -565,16 +566,30 @@ export async function executeStages(
     executionMode,
     options?.stageProcessLauncher ?? prepared.stageProcessLauncher,
   );
-  const result = await runPipelineDag({
-    prepared,
-    maxActiveStagesPerRun,
-    resumeFromStageId: options?.resumeFromStageId,
-    initialPrior: options?.initialPrior,
-    startAtStageIndex: options?.startAtStageIndex,
-    executionMode,
-    stageProcessLauncher,
-    schedulingHalt: options?.schedulingHalt,
+  const shadow = beginEngineShadow({
+    store: prepared.store,
+    runId: prepared.run.runId,
+    workspaceDir: prepared.run.workspaceDir,
+    maxActiveStages: maxActiveStagesPerRun,
+    skipGates: prepared.skipGates === true,
   });
+  let result: PipelineRunResult;
+  try {
+    result = await runPipelineDag({
+      prepared,
+      maxActiveStagesPerRun,
+      resumeFromStageId: options?.resumeFromStageId,
+      initialPrior: options?.initialPrior,
+      startAtStageIndex: options?.startAtStageIndex,
+      executionMode,
+      stageProcessLauncher,
+      schedulingHalt: options?.schedulingHalt,
+    });
+  } catch (error) {
+    shadow.currentFinished(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+  if (result.outcome !== "waiting") shadow.currentFinished(result.reason);
   if (prepared.findings !== undefined && prepared.findings.length > 0) {
     return { ...result, findings: prepared.findings };
   }
@@ -603,9 +618,10 @@ export async function runPipeline(options: {
 }): Promise<PipelineRunResult> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
+  const store = engineShadowEnabled() ? observeRunStore(options.store) : options.store;
   const prepared = await preparePipeline({
     agent: options.agent,
-    store: options.store,
+    store,
     taskPath: options.taskPath,
     taskYaml: options.taskYaml,
     pipeline: options.pipeline,
@@ -668,11 +684,12 @@ export async function startPipeline(options: {
 }): Promise<StartedPipeline> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
+  const store = engineShadowEnabled() ? observeRunStore(options.store) : options.store;
   const prepared = await preparePipeline({
     dispatchKey: options.dispatchKey,
     submission: options.submission,
     agent: options.agent,
-    store: options.store,
+    store,
     taskPath: options.taskPath,
     taskYaml: options.taskYaml,
     pipeline: options.pipeline,

@@ -29,6 +29,13 @@ import { createRunStore } from "../../src/runstore/createStore.js";
 import type { RunStore } from "../../src/runstore/port.js";
 import { attemptArtifactsDir, attemptSessionPath } from "../../src/runstore/workspaceLayout.js";
 import { RunManager } from "../../src/runtime/runManager.js";
+import {
+  beginEngineShadow,
+  engineShadowDone,
+  engineShadowEnabled,
+  observeRunStore,
+  type ShadowReport,
+} from "../../src/runtime/engineShadow.js";
 import { PipelinePreflightError, runPipeline } from "../../src/runtime/pipelineRunner.js";
 import { runPipelineDag } from "../../src/runtime/pipelineScheduler.js";
 import { judgeFunctionRoute, type FunctionRouteInvoker } from "../../src/runtime/functionRoute.js";
@@ -443,7 +450,7 @@ export async function runOnCurrentEngine(
   maxActiveStages: number,
   steps: readonly ScenarioStep[] = [],
   extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean; browserUrls?: string[] } = {},
-): Promise<NormalisedRun> {
+): Promise<NormalisedRun & { shadow?: ShadowReport }> {
   if (extras.browserUrls === undefined) {
     return runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, undefined);
   }
@@ -460,7 +467,7 @@ async function runOnCurrentEngineWith(
   steps: readonly ScenarioStep[] = [],
   extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean },
   browser: StageBrowserSupport | undefined,
-): Promise<NormalisedRun> {
+): Promise<NormalisedRun & { shadow?: ShadowReport }> {
   const { routes } = extras;
   const routed = pipeline.dag.nodes.some((node) => node.routeFunction !== undefined);
   const prepared = routed || extras.dropOutputSchemas === true;
@@ -492,7 +499,8 @@ async function runOnCurrentEngineWith(
   const agent = withScriptedDelays(keyed, script, holdTarget, markerStages);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
-    const store = createRunStore({ rootDir: root });
+    const createdStore = createRunStore({ rootDir: root });
+    const store = engineShadowEnabled() ? observeRunStore(createdStore) : createdStore;
     holdTarget.store = store;
     let runId: string;
     let reason: string | undefined;
@@ -511,6 +519,14 @@ async function runOnCurrentEngineWith(
         taskId: task.id,
         pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
       });
+      const shadow = engineShadowEnabled()
+        ? beginEngineShadow({
+            store,
+            runId: created.runId,
+            workspaceDir: created.workspaceDir,
+            maxActiveStages,
+          })
+        : undefined;
       const result = await runPipelineDag({
         prepared: {
           task,
@@ -527,6 +543,7 @@ async function runOnCurrentEngineWith(
       });
       runId = created.runId;
       reason = result.reason;
+      if (result.outcome !== "waiting") shadow?.currentFinished(result.reason);
     } else if (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
       const manager = new RunManager({
         agent,
@@ -644,6 +661,7 @@ async function runOnCurrentEngineWith(
       const count = (await store.listFeedbackReplays(runId, loop.loop_id)).length;
       if (count > 0) replays[loop.source_stage_id] = count;
     }
+    const shadow = engineShadowEnabled() ? await engineShadowDone(runId) : undefined;
     return {
       status,
       stages,
@@ -652,6 +670,7 @@ async function runOnCurrentEngineWith(
       ...(haltReason !== undefined ? { haltReason } : {}),
       ...(Object.keys(sessionModes).length > 0 ? { sessionModes } : {}),
       ...(Object.keys(replays).length > 0 ? { replays } : {}),
+      ...(shadow !== undefined ? { shadow } : {}),
     };
   } finally {
     await rm(root, { recursive: true, force: true });
