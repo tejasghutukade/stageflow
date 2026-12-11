@@ -8,6 +8,7 @@ import {
   SANDBOX_MOUNT_PATH,
   type SandboxExecResult,
 } from "./sandboxContainer.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
 import { confineSandboxSearchPath, shellQuote } from "./sandboxFiles.js";
 
 const execFileAsync = promisify(execFile);
@@ -108,6 +109,10 @@ export function sandboxCommandRunner(target: SandboxCommandTarget): CommandRunne
       command,
       dockerBin: target.dockerBin,
     });
+}
+
+export function executorCommandRunner(executor: ToolExecutor): CommandRunner {
+  return (command) => executor.exec({ command });
 }
 
 export async function runHostShell(cwd: string, command: string): Promise<SandboxExecResult> {

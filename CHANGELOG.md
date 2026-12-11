@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.13] - 2026-12-11
+
+### Changed
+- Internal: agent file and shell tools run through a tool executor interface; no behaviour change.
+
 ## [0.73.12] - 2026-12-11
 
 ### Changed

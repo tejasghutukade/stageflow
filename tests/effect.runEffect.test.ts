@@ -122,6 +122,29 @@ describe("runEffect without a runtime", () => {
 });
 
 describe("runEffect interruption", () => {
+  it("interrupts the effect when the run signal aborts", async () => {
+    let interrupted = false;
+    const controller = new AbortController();
+    const pending = runEffect(
+      Effect.never.pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted = true;
+          }),
+        ),
+      ),
+      { signal: controller.signal },
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "aborted" });
+    expect(interrupted).toBe(true);
+  });
+
+  it("runs normally when the signal never aborts", async () => {
+    const controller = new AbortController();
+    await expect(runEffect(Effect.succeed(7), { signal: controller.signal })).resolves.toBe(7);
+  });
+
   it("rejects with an aborted error when the effect is only interrupted", async () => {
     await expect(runEffect(Effect.interrupt)).rejects.toMatchObject({ code: "aborted" });
   });

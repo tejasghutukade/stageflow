@@ -7,6 +7,7 @@ import {
   createWorkingTreeGrepTool,
   createWorkingTreeLsTool,
 } from "../src/agent/sandboxPiTools.js";
+import { localExecutorFor } from "./helpers/toolExecutors.js";
 import { grepCommand, runFind, runHostShell, runLs } from "../src/runtime/workspaceSearch.js";
 
 type SearchTool = {
@@ -29,9 +30,9 @@ describe("working tree grep, find, and ls", () => {
       await writeFile(path.join(cwd, "work", "notes.txt"), "tree-needle\n");
       await writeFile(path.join(outside, "secret.txt"), "secret-needle\n");
       await symlink(outside, path.join(cwd, "linkdir"));
-      const grep = createWorkingTreeGrepTool(cwd) as SearchTool;
-      const find = createWorkingTreeFindTool(cwd) as SearchTool;
-      const ls = createWorkingTreeLsTool(cwd) as SearchTool;
+      const grep = createWorkingTreeGrepTool({ executor: localExecutorFor(cwd) }) as SearchTool;
+      const find = createWorkingTreeFindTool({ executor: localExecutorFor(cwd) }) as SearchTool;
+      const ls = createWorkingTreeLsTool({ executor: localExecutorFor(cwd) }) as SearchTool;
 
       const grepped = await grep.execute("grep", { pattern: "tree-needle", path: "work" });
       expect(grepped.isError).toBeFalsy();

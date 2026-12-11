@@ -35,7 +35,6 @@ import path from "node:path";
 import { BROWSER_SKILL_NAME } from "../config/builtinSkills.js";
 import {
   type AgentSession,
-  createBashToolDefinition,
   type ExtensionFactory,
   type InlineExtension,
   DefaultResourceLoader,
@@ -97,18 +96,7 @@ import {
   type AskOperatorWaitBridge,
 } from "../tools/askOperator.js";
 import { createWriteStageArtifactTool } from "../tools/writeStageArtifact.js";
-import {
-  createSandboxBashTool,
-  createSandboxEditTool,
-  createSandboxFindTool,
-  createSandboxGrepTool,
-  createSandboxLsTool,
-  createWorkingTreeFindTool,
-  createWorkingTreeGrepTool,
-  createWorkingTreeLsTool,
-  createSandboxReadTool,
-  createSandboxWriteTool,
-} from "./sandboxPiTools.js";
+import { createStageFileTools } from "./stageFileTools.js";
 import { createSendEmailTool } from "../tools/sendEmail.js";
 import { createSendMessageTool } from "../tools/sendMessage.js";
 import { createMemoryStoreBashDenyExtension } from "../memory/bashDeny.js";
@@ -173,7 +161,9 @@ import { bindableFunctionsFromAttachments } from "../artifacts/bindable.js";
 import { createPublishArtifactTool } from "../tools/publishArtifact.js";
 import { genUiPublishPrompt } from "../genui/prompt.js";
 import { WORKING_STATE_GUIDANCE } from "../compaction/workingState.js";
-import { inProcessBrowserEnv, sandboxBrowserEnv } from "../runtime/sandboxContainer.js";
+import { inProcessBrowserEnv, SANDBOX_MOUNT_PATH, sandboxBrowserEnv } from "../runtime/sandboxContainer.js";
+import { createContainerToolExecutor } from "../toolExecutor/container.js";
+import { createLocalToolExecutor } from "../toolExecutor/local.js";
 export { createSealedResourceLoader } from "./piSessionFactory.js";
 
 export const STAGEFLOW_PATH_DENY_EXTENSION_NAME = "stageflow-path-deny";
@@ -1593,42 +1583,48 @@ async function prepareStageSessionWiring(
         tools.push(definition.name);
       }
     }
+    const toolWorkspaceId = `${input.runId ?? "local"}:${runtimeStageId(input)}:${roots.attempt ?? 1}`;
     if (roots.containerName !== undefined) {
       const browserEnv = sandboxBrowserEnv({ ...process.env, ...input.browserEnv });
-      const sandboxTools = {
+      const executor = createContainerToolExecutor({
+        workspace: {
+          owner: input.owner ?? LOCAL_OWNER,
+          id: toolWorkspaceId,
+          root: SANDBOX_MOUNT_PATH,
+        },
         containerName: roots.containerName,
         ...(browserEnv !== undefined ? { shellEnv: browserEnv } : {}),
         ...(roots.containerDockerBin !== undefined
           ? { dockerBin: roots.containerDockerBin }
           : {}),
-        ...(roots.readonlyDir !== undefined ? { readonlyDir: roots.readonlyDir } : {}),
-        ...(input.stage.independence === "open"
-          ? { missingFileGuidance: OPEN_CHANGE_APPROACH_INSTRUCTION }
-          : {}),
-      };
-      const sampling = { type: "json_schema", strict: "prefer" } as const;
+      });
       customTools.push(
-        defineTool({ ...createSandboxReadTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxWriteTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxEditTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxBashTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxGrepTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxFindTool(sandboxTools), constrainedSampling: sampling }),
-        defineTool({ ...createSandboxLsTool(sandboxTools), constrainedSampling: sampling }),
+        ...createStageFileTools({
+          executor,
+          ...(roots.readonlyDir !== undefined ? { readonlyDir: roots.readonlyDir } : {}),
+          ...(input.stage.independence === "open"
+            ? { missingFileGuidance: OPEN_CHANGE_APPROACH_INSTRUCTION }
+            : {}),
+        }),
       );
     } else {
-      const sampling = { type: "json_schema", strict: "prefer" } as const;
-      customTools.push(
-        defineTool({ ...createWorkingTreeGrepTool(roots.cwd), constrainedSampling: sampling }),
-        defineTool({ ...createWorkingTreeFindTool(roots.cwd), constrainedSampling: sampling }),
-        defineTool({ ...createWorkingTreeLsTool(roots.cwd), constrainedSampling: sampling }),
-      );
       const missingBrowserEnv = inProcessBrowserEnv(input.browserEnv);
-      if (missingBrowserEnv !== undefined) {
-        customTools.push(defineTool(createBashToolDefinition(roots.cwd, {
-          spawnHook: (context) => ({ ...context, env: { ...context.env, ...missingBrowserEnv } }),
-        })));
-      }
+      const executor = createLocalToolExecutor({
+        workspace: {
+          owner: input.owner ?? LOCAL_OWNER,
+          id: toolWorkspaceId,
+          root: roots.cwd,
+        },
+        ...(missingBrowserEnv !== undefined
+          ? {
+              spawnHook: (context) => ({
+                ...context,
+                env: { ...context.env, ...missingBrowserEnv },
+              }),
+            }
+          : {}),
+      });
+      customTools.push(...createStageFileTools({ executor }));
     }
     if (functionAttachments.length > 0) {
       const projectRoot = functionCatalogRoot(input);

@@ -314,8 +314,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
         | { customTools?: Array<{ name: string }> }
         | undefined
     )?.customTools?.map((tool) => tool.name);
-    expect(customNames).not.toContain("read");
-    expect(customNames).not.toContain("bash");
+    expect(customNames).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
   });
 
   it("overwrites read, write, edit, and bash with /workspace tools when a sandbox container is set", async () => {
@@ -364,8 +363,9 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     for (const name of ["grep", "find", "ls"]) {
       expect(byName.get(name)?.description).toContain("working tree");
     }
-    expect(custom.filter((tool) => tool.name === "read")).toHaveLength(0);
-    expect(custom.filter((tool) => tool.name === "bash")).toHaveLength(0);
+    for (const name of ["read", "write", "edit", "bash"]) {
+      expect(custom.filter((tool) => tool.name === name)).toHaveLength(1);
+    }
   });
 
   it("returns the first search result of a turn and can defer a later one", async () => {
