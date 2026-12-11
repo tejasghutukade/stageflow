@@ -9,6 +9,7 @@ import {
   type InboundEventStore,
 } from "../inbound/inboundEventStore.js";
 import { webhookDedupeKey } from "../inbound/webhookDedupeKey.js";
+import { sleepWithSignal } from "../effect/time.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { acceptWebhook } from "../runtime/webhookAccept.js";
 import { mapStartFailure } from "./operatorResults.js";
@@ -66,6 +67,9 @@ async function runIdForDispatchKey(store: RunStore, dispatchKey: string | undefi
   const existing = await triggerCall(async () => store.findRunByDispatchKey?.(dispatchKey));
   return existing?.runId;
 }
+
+/** How long a second delivery waits for an in-flight start before answering 202. */
+const WEBHOOK_IN_PROGRESS_WAIT_MS = 15_000;
 
 function firedBody(result: Extract<StartRunResult, { ok: true }>): Record<string, unknown> {
   return {
@@ -389,14 +393,19 @@ export async function handleTriggerRoutes(
     const inbound = ctx.inboundEvents;
 
     if (dedupe && inbound) {
-      const claim = await triggerCall(() =>
+      const claimDelivery = () =>
         inbound.claim(owner, {
           source: `webhook:${webhookSource}`,
           dedupeKey: dedupe.key,
           receivedAt: new Date().toISOString(),
           staleAfterMs: INBOUND_EVENT_STALE_AFTER_MS,
-        }),
-      );
+        });
+      let claim = await triggerCall(claimDelivery);
+      const waitUntil = Date.now() + WEBHOOK_IN_PROGRESS_WAIT_MS;
+      while (claim.status === "in_progress" && Date.now() < waitUntil) {
+        await sleepWithSignal(50);
+        claim = await triggerCall(claimDelivery);
+      }
       if (claim.status === "duplicate") {
         const runId = claim.result?.runId ?? (await runIdForDispatchKey(store, dispatchKey));
         json(res, 200, { fired: false, duplicate: true, ...(runId !== undefined ? { runId } : {}) });
@@ -406,13 +415,13 @@ export async function handleTriggerRoutes(
         json(res, 202, { fired: false, duplicate: true, in_progress: true });
         return true;
       }
-      const prior = await runIdForDispatchKey(store, dispatchKey);
-      if (prior !== undefined) {
-        await triggerCall(() => inbound.complete(owner, claim.eventId, { runId: prior }));
-        json(res, 200, { fired: false, duplicate: true, runId: prior });
-        return true;
-      }
       try {
+        const prior = await runIdForDispatchKey(store, dispatchKey);
+        if (prior !== undefined) {
+          await triggerCall(() => inbound.complete(owner, claim.eventId, { runId: prior }));
+          json(res, 200, { fired: false, duplicate: true, runId: prior });
+          return true;
+        }
         const result = await triggerCall(() =>
           fireTrigger(id, store, manager, {
             cwd,

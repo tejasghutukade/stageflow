@@ -842,6 +842,23 @@ describe("trigger HTTP routes", () => {
         const retried = await post(failBody, { "X-GitHub-Delivery": "gh-fail" });
         expect(retried.status).toBe(201);
         expect((await store.listRuns()).length).toBe(afterFail + 1);
+
+        const lookup = store.findRunByDispatchKey?.bind(store);
+        let failedLookup = false;
+        store.findRunByDispatchKey = async (key) => {
+          if (!failedLookup && key.startsWith("webhook:")) {
+            failedLookup = true;
+            throw new Error("dispatch lookup failed");
+          }
+          return lookup?.(key);
+        };
+        const stuckBody = JSON.stringify({ action: "opened", number: 15 });
+        const stuck = await post(stuckBody, { "X-GitHub-Delivery": "gh-lookup" });
+        expect(stuck.status).toBeGreaterThanOrEqual(500);
+        const runsAfterLookup = (await store.listRuns()).length;
+        const recovered = await post(stuckBody, { "X-GitHub-Delivery": "gh-lookup" });
+        expect(recovered.status).toBe(201);
+        expect((await store.listRuns()).length).toBe(runsAfterLookup + 1);
       } finally {
         await service.stop();
       }

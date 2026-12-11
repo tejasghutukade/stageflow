@@ -1,8 +1,12 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentService } from "../src/agents/service.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { dispatchAgentEmail } from "../src/agents/communications/email.js";
-import { sessionThreadKey } from "../src/agents/communications/port.js";
+import { inboundDedupeKey, sessionThreadKey } from "../src/agents/communications/port.js";
 import { parseSlackInbound, verifySlackSignature } from "../src/agents/communications/slack.js";
+import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -53,6 +57,33 @@ describe("agent communications", () => {
         { event: { type: "message", text: "automated", channel: "C1", ts: "1", bot_id: "B123" } },
       ),
     ).toEqual({ ok: true, ignored: true, reason: "bot_message" });
+  });
+
+  it("starts a turn for a delivery left in progress by a dead attempt", async () => {
+    const fixture = await agentsFixture();
+    fixtures.push(fixture);
+    const inbound = new MemoryInboundEventStore();
+    const service = new AgentService({
+      store: fixture.store,
+      inboundEvents: inbound,
+      now: () => fixture.clock.now,
+    });
+    await service.create(
+      fixture.project,
+      agentInput("inbox", { channel: { connection_id: "mail-inbox", allow_from: ["*"] } }),
+      { source: "console" },
+    );
+    await service.setEnabled(fixture.project, "inbox", true, { source: "console" });
+    const stuck = message("email:stuck");
+    await inbound.claim(LOCAL_OWNER, {
+      source: `agent:${agentProjectKey(fixture.project)}`,
+      dedupeKey: inboundDedupeKey(stuck),
+      receivedAt: fixture.clock.now.toISOString(),
+      staleAfterMs: 60_000,
+    });
+    const started = await service.receive(fixture.project, stuck);
+    expect(started).toMatchObject({ agentId: "inbox", duplicate: false });
+    expect(await service.receive(fixture.project, stuck)).toEqual({ ...started, duplicate: true });
   });
 
   it("routes a thread to one session and dedupes provider event ids (AE5)", async () => {

@@ -23,7 +23,6 @@ import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { agentThreadKey, inboundDedupeKey, sessionThreadKey, type AgentInboundMessage } from "./communications/port.js";
 import {
-  INBOUND_EVENT_STALE_AFTER_MS,
   MemoryInboundEventStore,
   type InboundClaim,
   type InboundEventStore,
@@ -1665,7 +1664,8 @@ export class AgentService {
       source: `agent:${projectKey}`,
       dedupeKey: inboundDedupeKey(message),
       receivedAt,
-      staleAfterMs: INBOUND_EVENT_STALE_AFTER_MS,
+      // The project lock is held, so an in-progress row has no live owner.
+      staleAfterMs: 0,
     });
   }
 

@@ -1413,7 +1413,7 @@ Request handling, in order:
    - `X-Gitlab-Event-UUID`
    - `Webhook-Id` (Standard Webhooks)
    - `Svix-Id`
-   The Host records that key for the trigger before it starts a run. A second delivery does not start another run: `200 { fired: false, duplicate: true, runId }` with the first run's id. A delivery that arrives while the first is still starting answers `202 { fired: false, duplicate: true, in_progress: true }`. A start that fails forgets the key, so a retry can fire. With none of these headers every delivery fires. The key is never taken from a hash of the body. The run also keeps a `dispatch_key`, so a redelivery still matches a run an older Host already started.
+   The Host records that key for the trigger before it starts a run. A second delivery does not start another run: `200 { fired: false, duplicate: true, runId }` with the first run's id. A delivery that arrives while the first is still starting waits briefly for that start to finish, and answers `202 { fired: false, duplicate: true, in_progress: true }` if it is still unfinished. A start that fails forgets the key, so a retry, including that waiting delivery, can fire. With none of these headers every delivery fires. The key is never taken from a hash of the body. The run also keeps a `dispatch_key`, so a redelivery still matches a run an older Host already started.
 
 Catalog mode:
 
