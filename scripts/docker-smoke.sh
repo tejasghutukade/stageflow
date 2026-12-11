@@ -8,7 +8,10 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Build the Stageflow Docker image (host arch), run it with a temp volume and
-control token, poll GET /livez until 200, then tear down.
+control token, poll GET /livez until 200, then tear down. Then run the two
+compose modes: default (no control token, unauthenticated bind opted in) and
+opt-in (STAGEFLOW_REQUIRE_CONTROL_TOKEN=1, which must mint a token even with
+the unauthenticated bind opted in).
 
 Options:
   --timeout SECS     Max seconds to wait for /livez (default: 120)
@@ -50,6 +53,8 @@ CONTAINER_ID=""
 VOLUME_NAME=""
 MINT_ID=""
 MINT_VOLUME=""
+OPEN_ID=""
+OPEN_VOLUME=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -140,6 +145,12 @@ cleanup() {
   fi
   if [[ -n "$MINT_VOLUME" ]]; then
     docker volume rm -f "$MINT_VOLUME" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$OPEN_ID" ]]; then
+    docker rm -f "$OPEN_ID" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$OPEN_VOLUME" ]]; then
+    docker volume rm -f "$OPEN_VOLUME" >/dev/null 2>&1 || true
   fi
   exit "$ec"
 }
@@ -263,7 +274,7 @@ fi
 
 err "OK — image boots and /livez is live"
 
-err "starting a second container with generation on and no preset control token"
+err "starting a second container with generation on, the compose unauthenticated-bind default, and no preset control token"
 MINT_VOLUME="stageflow-smoke-mint-$(date +%s)-$$"
 docker volume create "$MINT_VOLUME" >/dev/null
 MINT_ID="$(
@@ -273,6 +284,7 @@ MINT_ID="$(
     -e STAGEFLOW_CREDENTIAL_HOME=/data \
     -e TMPDIR=/tmp/stageflow \
     -e SQLITE_TMPDIR=/data/tmp \
+    -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
     -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
     -v "${MINT_VOLUME}:/data" \
     -p "0:3847" \
@@ -330,5 +342,75 @@ if [[ "$mint_health" != "200" ]]; then
   exit 1
 fi
 err "minted control token is in the logs and authenticates"
+
+set +e
+mint_anon="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 10 \
+  "http://127.0.0.1:${MINT_PORT}/api/health")"
+set -e
+if [[ "$mint_anon" != "401" ]]; then
+  err "GET /api/health with no token returned ${mint_anon:-no response}, expected 401 when the control token is on"
+  exit 1
+fi
+
+err "starting a third container with the compose defaults: no control token, unauthenticated bind opted in"
+OPEN_VOLUME="stageflow-smoke-open-$(date +%s)-$$"
+docker volume create "$OPEN_VOLUME" >/dev/null
+OPEN_ID="$(
+  docker run -d \
+    --name "stageflow-smoke-open-$$" \
+    -e STAGEFLOW_HOME=/data \
+    -e STAGEFLOW_CREDENTIAL_HOME=/data \
+    -e TMPDIR=/tmp/stageflow \
+    -e SQLITE_TMPDIR=/data/tmp \
+    -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
+    -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=0 \
+    -v "${OPEN_VOLUME}:/data" \
+    -p "127.0.0.1:0:3847" \
+    "$IMAGE"
+)"
+OPEN_PORT="$(
+  docker port "$OPEN_ID" 3847/tcp \
+    | head -n 1 \
+    | sed -E 's/.*:([0-9]+)$/\1/'
+)"
+OPEN_LIVEZ="http://127.0.0.1:${OPEN_PORT}/livez"
+open_deadline=$((SECONDS + TIMEOUT_SECS))
+open_ok=0
+while (( SECONDS < open_deadline )); do
+  set +e
+  open_http="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$OPEN_LIVEZ" 2>/dev/null)"
+  open_ec=$?
+  set -e
+  if [[ $open_ec -eq 0 && "$open_http" == "200" ]]; then
+    open_ok=1
+    break
+  fi
+  sleep 2
+done
+if [[ $open_ok -ne 1 ]]; then
+  err "timed out waiting for default-mode /livez"
+  docker logs "$OPEN_ID" >&2 || true
+  exit 1
+fi
+set +e
+open_health="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 10 \
+  "http://127.0.0.1:${OPEN_PORT}/api/health")"
+docker exec "$OPEN_ID" test -e /data/control-token
+token_file_ec=$?
+set -e
+if [[ "$open_health" != "200" ]]; then
+  err "GET /api/health with no token returned ${open_health:-no response}, expected 200 in default mode"
+  docker logs "$OPEN_ID" >&2 || true
+  exit 1
+fi
+if [[ $token_file_ec -eq 0 ]]; then
+  err "/data/control-token exists in default mode, expected no token file"
+  exit 1
+fi
+if docker logs "$OPEN_ID" 2>&1 | grep -q "Control token:"; then
+  err "container logs printed a control token in default mode"
+  exit 1
+fi
+err "default mode runs with no control token"
 
 exit 0
