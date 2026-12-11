@@ -90,7 +90,7 @@ export type StageConfig = {
   pre_emit_checks?: PreEmitCheck[];
   /** IR: inbound assignment schema. YAML: `io.input.schema`. */
   clone_input_schema?: unknown;
-  /** Optional stage wall-clock timeout in milliseconds (default 60 minutes). */
+  /** Optional stage wall-clock timeout in milliseconds (no limit when omitted). */
   timeout_ms?: number;
   skill?: string;
   email?: { accountId: string; operations: ("send" | "reply" | "getMessage" | "search" | "downloadAttachment")[] }[];

@@ -136,7 +136,7 @@ import type {
   StageRunResult,
   StageSessionMode,
 } from "./port.js";
-import { DEFAULT_STAGE_TIMEOUT_MS, runtimeStageId, runStageViaOpen } from "./port.js";
+import { runtimeStageId, runStageViaOpen } from "./port.js";
 import type { StageGateKind } from "../types/stage.js";
 import {
   addCompactionUsage,
@@ -1943,7 +1943,7 @@ export class PiAgentAdapter implements StagePort {
   constructor(private readonly modelAccess: ModelAccess = createStageModelAccess()) {}
 
   openStage(input: StageRunInput): StageHandle {
-    const timeoutMs = input.timeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS;
+    const timeoutMs = input.timeoutMs;
     const independence = stageIndependencePolicy(input.stage.independence);
     const askWaitChannel = new AskOperatorWaitChannel();
     const sessionFile = resolveStageSessionFile(input);
@@ -2103,7 +2103,8 @@ export class PiAgentAdapter implements StagePort {
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer =
+        timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs);
       try {
         const live = session;
         const capture = wiring.capture;
@@ -2125,7 +2126,7 @@ export class PiAgentAdapter implements StagePort {
         const abortPromise = new Promise<never>((_, reject) => {
           controller.signal.addEventListener("abort", () => {
             void session?.abort();
-            reject(new Error(stageTimeoutReason(timeoutMs)));
+            reject(new Error(stageTimeoutReason(timeoutMs ?? 0)));
           });
         });
         const outcome = await Promise.race([workPromise, abortPromise]);
@@ -2144,7 +2145,7 @@ export class PiAgentAdapter implements StagePort {
           usage: wiring.usage,
         };
       } finally {
-        clearTimeout(timer);
+        if (timer !== undefined) clearTimeout(timer);
       }
     };
 
