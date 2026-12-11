@@ -13,7 +13,7 @@ When a job calls `/api/*` or `/mcp` (for example a custom harness instead of `sf
 export STAGEFLOW_CONTROL_TOKEN="$(tr -d '\n' < "${STAGEFLOW_HOME:-$HOME/.stageflow}/control-token")"
 ```
 
-Do not omit `Authorization` unless the Host was started with `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` (not the shipped compose default). See [MCP — access control](mcp.md#access-control).
+Do not omit `Authorization` unless the Host was started with `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` (the shipped compose file sets it, with the port published on `127.0.0.1` only; set `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` to turn the token on). See [MCP — access control](mcp.md#access-control).
 
 Run validate and pipeline commands from the **repository root** (`$GITHUB_WORKSPACE`) with path arguments:
 

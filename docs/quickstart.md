@@ -9,10 +9,10 @@ Docker is the recommended way to run Stageflow: pull the published image and ope
 
 ## Docker (recommended)
 
-The image is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.9` is that exact release). Each release is also tagged `x.y.z` and `x.y`.
+The image is [`ghcr.io/tejasghutukade/stageflow`](https://github.com/tejasghutukade/stageflow/pkgs/container/stageflow). `0.73` is the current minor tag (`0.73.11` is that exact release). Each release is also tagged `x.y.z` and `x.y`.
 ```bash
 docker run --rm --name stageflow \
-  -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
+  -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
   ghcr.io/tejasghutukade/stageflow:0.73 \  sf ui
@@ -20,13 +20,13 @@ docker run --rm --name stageflow \
 
 Open [http://127.0.0.1:3847](http://127.0.0.1:3847). Go to **Settings → Providers** and connect a model, then **New pipeline** on the Pipelines page. Pipelines you save in the console live on the `stageflow-data` volume, under `/data`.
 
-The published port stays on `127.0.0.1`. The process inside the container still binds `0.0.0.0`, which is what Docker port publish needs. Control tokens are off unless you set one or turn generation on. `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` does that, which this command needs because the process binds `0.0.0.0`. The container logs print `Control token: <token>` on first start. Later starts reuse it and print the file path. Copy that line into the console when it asks. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. Do not publish the port on `0.0.0.0`. Pass `sf ui` because the image command is `sf mcp`.
+The published port stays on `127.0.0.1`. The process inside the container binds `0.0.0.0`, which is what Docker port publish needs, so `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` lets it start with no control token. That is safe only while the port is published on `127.0.0.1`; never use `-p 3847:3847`. To require a token, use `-e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` instead ([Docker — Turn on the control token](docker.md#turn-on-the-control-token)). Pass `sf ui` because the image command is `sf mcp`.
 
 To browse a project that is already on the machine, mount it and register that path:
 
 ```bash
 docker run --rm --name stageflow \
-  -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
+  -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
   -e STAGEFLOW_ENSURE_PROJECT_ROOTS=/project \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \

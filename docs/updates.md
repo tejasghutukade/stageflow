@@ -28,7 +28,7 @@ Open the rail item or **Settings → Updates → Release notes and update** for 
 - **Preflight** blockers and warnings, backup size estimate, and free disk space.
 - Actions: **Update** (npm global one-click), **Copy command**, **Back up now**, **Skip this version**, **Check now**, **Cancel** (only while draining).
 
-During restart the console polls `/livez`; when the version changes it reloads so UI and API match. A `rolled_back` outcome shows which step failed and the error code. The control token survives (data directory or inherited environment).
+During restart the console polls `/livez`; when the version changes it reloads so UI and API match. A `rolled_back` outcome shows which step failed and the error code. When a control token is on, it survives (data directory or inherited environment).
 
 Full-control operator auth is required for check, skip, preflight, apply, and cancel. Visitors, read tokens, A2A, and agents cannot start an update; there is no MCP tool for updates.
 
