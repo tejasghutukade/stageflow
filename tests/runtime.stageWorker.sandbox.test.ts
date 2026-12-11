@@ -9,6 +9,7 @@ import {
   createSandboxReadTool,
   createSandboxWriteTool,
 } from "../src/agent/sandboxPiTools.js";
+import { containerExecutorFor } from "./helpers/toolExecutors.js";
 import type { StageHandle, StageRunInput } from "../src/agent/port.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
@@ -347,8 +348,10 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
 
     vi.spyOn(PiAgentAdapter.prototype, "openStage").mockImplementation((input: StageRunInput) => {
       const target = {
-        containerName: input.roots.containerName ?? "",
-        dockerBin: input.roots.containerDockerBin,
+        executor: containerExecutorFor({
+          containerName: input.roots.containerName ?? "",
+          dockerBin: input.roots.containerDockerBin,
+        }),
       };
       return {
         stageId: input.stageId ?? input.stage.id,

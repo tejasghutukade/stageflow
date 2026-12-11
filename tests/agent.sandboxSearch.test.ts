@@ -9,6 +9,7 @@ import {
   createSandboxLsTool,
   createSandboxReadTool,
 } from "../src/agent/sandboxPiTools.js";
+import { containerExecutorFor } from "./helpers/toolExecutors.js";
 import { SANDBOX_MOUNT_PATH, startSandboxContainer } from "../src/runtime/sandboxContainer.js";
 
 const fakeDockerBin = fileURLToPath(
@@ -51,7 +52,7 @@ describe("sandbox grep, find, and ls", () => {
       await mkdir(path.join(workspace, "grants", "review"), { recursive: true });
       await writeFile(path.join(workspace, "work", "hello.txt"), "hello-needle\n");
       await writeFile(path.join(workspace, "grants", "review", "note.txt"), "granted-needle\n");
-      const target = { containerName, dockerBin: fakeDockerBin };
+      const target = { executor: containerExecutorFor({ containerName, dockerBin: fakeDockerBin }) };
       const grep = createSandboxGrepTool(target) as SearchTool;
       const find = createSandboxFindTool(target) as SearchTool;
       const ls = createSandboxLsTool(target) as SearchTool;
@@ -82,7 +83,7 @@ describe("sandbox grep, find, and ls", () => {
 
   it("rejects a host path, a ~ path, and a .. escape before the container runs", async () => {
     const execute = vi.fn();
-    const target = { containerName: "box", execute };
+    const target = { executor: containerExecutorFor({ containerName: "box", execute }) };
     const tools = [
       createSandboxGrepTool(target),
       createSandboxFindTool(target),
@@ -107,7 +108,10 @@ describe("sandbox grep, find, and ls", () => {
 
   it("searches the read-only mount and rejects every other path outside the workspace", async () => {
     const execute = vi.fn().mockResolvedValue({ stdout: "mounted-hit\n", stderr: "", exitCode: 0 });
-    const target = { containerName: "box", readonlyDir: "/sandbox/inputs", execute };
+    const target = {
+      executor: containerExecutorFor({ containerName: "box", execute }),
+      readonlyDir: "/sandbox/inputs",
+    };
     const grep = createSandboxGrepTool(target) as SearchTool;
     const find = createSandboxFindTool(target) as SearchTool;
     const ls = createSandboxLsTool(target) as SearchTool;
@@ -151,7 +155,7 @@ describe("sandbox grep, find, and ls", () => {
 
   it("does not let read use the read-only mount", async () => {
     const read = createSandboxReadTool({
-      containerName: "box",
+      executor: containerExecutorFor({ containerName: "box" }),
       readonlyDir: "/sandbox/inputs",
     }) as SearchTool;
     const result = await read.execute("read-ro", { path: "/sandbox/inputs/secret.txt" });

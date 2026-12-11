@@ -1,0 +1,280 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { constants } from "node:fs";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants as osConstants } from "node:os";
+import { delimiter, join } from "node:path";
+import { getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
+import { Effect } from "effect";
+import { runEffect } from "../effect/runEffect.js";
+import { withDeadline } from "../effect/time.js";
+import {
+  toolExecTimeoutError,
+  type ExecResult,
+  type ToolAccessMode,
+  type ToolExecInput,
+  type ToolExecutor,
+  type ToolWorkspace,
+} from "./types.js";
+
+export type LocalSpawnContext = {
+  command: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+};
+
+/** Runs before every command; the stage browser env is added here. */
+export type LocalSpawnHook = (context: LocalSpawnContext) => LocalSpawnContext;
+
+const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const EXIT_STDIO_GRACE_MS = 100;
+
+function toError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+function io<A>(run: () => Promise<A>): Promise<A> {
+  return runEffect(Effect.tryPromise({ try: run, catch: toError }));
+}
+
+/** The environment Pi's bash tool starts a command with: `process.env` plus Pi's bin directory on PATH. */
+export function localShellEnv(): NodeJS.ProcessEnv {
+  const binDir = join(getAgentDir(), "bin");
+  const pathKey =
+    Object.keys(process.env).find((key) => key.toLowerCase() === "path") ??
+    "PATH";
+  const currentPath = process.env[pathKey] ?? "";
+  const hasBinDir = currentPath
+    .split(delimiter)
+    .filter(Boolean)
+    .includes(binDir);
+  return {
+    ...process.env,
+    [pathKey]: hasBinDir
+      ? currentPath
+      : [binDir, currentPath].filter(Boolean).join(delimiter),
+  };
+}
+
+function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    child.kill();
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+}
+
+function running(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+/**
+ * Resolves with the exit code once the shell is gone and its pipes have gone quiet. A detached
+ * descendant that still holds a pipe does not keep the command waiting (same rule as Pi's bash tool).
+ */
+function collect(
+  child: ChildProcess,
+  onData: ((chunk: Buffer) => void) | undefined,
+): Promise<ExecResult> {
+  return new Promise((resolve, reject) => {
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    let settled = false;
+    let exited = false;
+    let exitCode: number | null = null;
+    let idleTimer: NodeJS.Timeout | undefined;
+    let stdoutEnded = child.stdout === null;
+    let stderrEnded = child.stderr === null;
+
+    const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf8");
+    const cleanup = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      child.removeListener("error", onError);
+      child.removeListener("exit", onExit);
+      child.removeListener("close", onClose);
+      child.stdout?.removeListener("end", onStdoutEnd);
+      child.stderr?.removeListener("end", onStderrEnd);
+    };
+    const finalize = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const signalCode = child.signalCode;
+      resolve({
+        stdout: text(out),
+        stderr: text(err),
+        exitCode:
+          code ??
+          (signalCode ? 128 + (osConstants.signals[signalCode] ?? 0) : 1),
+      });
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      killTree(child);
+      reject(error);
+    };
+    const armIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => finalize(exitCode), EXIT_STDIO_GRACE_MS);
+    };
+    const maybeFinalize = () => {
+      if (exited && !settled && stdoutEnded && stderrEnded) finalize(exitCode);
+    };
+    const onChunk = (stream: "stdout" | "stderr") => (chunk: Buffer) => {
+      if (exited && !settled) armIdleTimer();
+      if (onData) {
+        onData(chunk);
+        return;
+      }
+      if (stream === "stdout") {
+        outBytes += chunk.length;
+        if (outBytes > MAX_BUFFER_BYTES)
+          return fail(new Error("stdout maxBuffer length exceeded"));
+        out.push(chunk);
+      } else {
+        errBytes += chunk.length;
+        if (errBytes > MAX_BUFFER_BYTES)
+          return fail(new Error("stderr maxBuffer length exceeded"));
+        err.push(chunk);
+      }
+    };
+    const onStdoutEnd = () => {
+      stdoutEnded = true;
+      maybeFinalize();
+    };
+    const onStderrEnd = () => {
+      stderrEnded = true;
+      maybeFinalize();
+    };
+    const onError = (error: Error) => fail(error);
+    const onExit = (code: number | null) => {
+      exited = true;
+      exitCode = code;
+      maybeFinalize();
+      if (!settled) armIdleTimer();
+    };
+    const onClose = (code: number | null) => finalize(code);
+
+    child.stdout?.on("data", onChunk("stdout"));
+    child.stderr?.on("data", onChunk("stderr"));
+    child.stdout?.once("end", onStdoutEnd);
+    child.stderr?.once("end", onStderrEnd);
+    child.once("error", onError);
+    child.once("exit", onExit);
+    child.once("close", onClose);
+  });
+}
+
+const TIMED_OUT = Symbol("timed out");
+
+function execEffect(
+  input: ToolExecInput,
+  root: string,
+  spawnHook: LocalSpawnHook | undefined,
+): Effect.Effect<ExecResult, Error> {
+  const base = Effect.scoped(
+    Effect.gen(function* () {
+      const requested: LocalSpawnContext = {
+        command: input.command,
+        cwd: input.cwd ?? root,
+        env: input.env ?? localShellEnv(),
+      };
+      const context = spawnHook ? spawnHook(requested) : requested;
+      yield* Effect.tryPromise({
+        try: () => access(context.cwd, constants.F_OK),
+        catch: () =>
+          new Error(
+            `Working directory does not exist: ${context.cwd}\nCannot execute bash commands.`,
+          ),
+      });
+      const shell = getShellConfig();
+      const fromStdin = shell.commandTransport === "stdin";
+      const child = yield* Effect.acquireRelease(
+        Effect.try({
+          try: () =>
+            spawn(
+              shell.shell,
+              fromStdin ? shell.args : [...shell.args, context.command],
+              {
+                cwd: context.cwd,
+                detached: process.platform !== "win32",
+                env: context.env,
+                stdio: [fromStdin ? "pipe" : "ignore", "pipe", "pipe"],
+                windowsHide: true,
+              },
+            ),
+          catch: toError,
+        }),
+        (spawned) =>
+          Effect.sync(() => {
+            if (running(spawned)) killTree(spawned);
+          }),
+      );
+      if (fromStdin) {
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(context.command);
+      }
+      return yield* Effect.tryPromise({
+        try: () => collect(child, input.onData),
+        catch: toError,
+      });
+    }),
+  );
+  const { timeoutMs } = input;
+  if (timeoutMs === undefined) return base;
+  return withDeadline<ExecResult, Error, typeof TIMED_OUT>(
+    base,
+    timeoutMs,
+    () => TIMED_OUT,
+  ).pipe(
+    Effect.flatMap((result) =>
+      result === TIMED_OUT
+        ? Effect.fail(toolExecTimeoutError(timeoutMs))
+        : Effect.succeed(result),
+    ),
+  );
+}
+
+export function createLocalToolExecutor(options: {
+  workspace: ToolWorkspace;
+  spawnHook?: LocalSpawnHook;
+}): ToolExecutor {
+  const { workspace, spawnHook } = options;
+  return {
+    kind: "host",
+    workspace,
+    exec: (input) =>
+      runEffect(
+        execEffect(input, workspace.root, spawnHook),
+        input.signal ? { signal: input.signal } : undefined,
+      ),
+    readFile: (path) => io(() => readFile(path)),
+    writeFile: (path, content) => io(() => writeFile(path, content, "utf-8")),
+    mkdir: (path) =>
+      io(() => mkdir(path, { recursive: true }).then(() => undefined)),
+    access: (path, mode: ToolAccessMode = "read") =>
+      io(() =>
+        access(
+          path,
+          mode === "readwrite"
+            ? constants.R_OK | constants.W_OK
+            : constants.R_OK,
+        ),
+      ),
+  };
+}

@@ -1,24 +1,18 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { Effect } from "effect";
-import { runEffect } from "../effect/runEffect.js";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  copyToSandboxContainer,
-  execInSandboxContainer,
-  SANDBOX_MOUNT_PATH,
-  type SandboxExecResult,
-} from "./sandboxContainer.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { createContainerToolExecutor } from "../toolExecutor/container.js";
+import type { SandboxExecResult } from "./sandboxContainer.js";
+import { SANDBOX_MOUNT_PATH } from "./sandboxContainer.js";
+import { shellQuote } from "./shellQuote.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
+
+export { shellQuote };
 
 export class SandboxPathError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SandboxPathError";
   }
-}
-
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 function normalizeSandboxCandidate(inputPath: string): string {
@@ -72,88 +66,54 @@ function assertFilePath(containerPath: string): void {
   }
 }
 
-async function requireExec(result: SandboxExecResult, fallback: string): Promise<void> {
-  if (result.exitCode === 0) return;
-  const detail = result.stderr.trim() || result.stdout.trim();
-  throw new Error(detail || fallback);
+function isToolExecutor(target: SandboxFileTarget | ToolExecutor): target is ToolExecutor {
+  return "exec" in target;
 }
 
-function sandboxIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
-  return Effect.tryPromise({
-    try: run,
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-  });
-}
-
-async function readSandboxFileWork(
-  target: SandboxFileTarget,
-  inputPath: string,
-): Promise<string> {
-  const containerPath = confineSandboxPath(inputPath);
-  assertFilePath(containerPath);
-  const quoted = shellQuote(containerPath);
-  const result = await execInSandboxContainer({
+function executorFor(target: SandboxFileTarget | ToolExecutor): ToolExecutor {
+  if (isToolExecutor(target)) return target;
+  return createContainerToolExecutor({
+    workspace: { owner: LOCAL_OWNER, id: target.containerName, root: SANDBOX_MOUNT_PATH },
     containerName: target.containerName,
     dockerBin: target.dockerBin,
-    command: `if [ ! -f ${quoted} ]; then echo "No such file: ${containerPath}" >&2; exit 1; fi; base64 < ${quoted}`,
+    shellEnv: target.shellEnv,
   });
-  await requireExec(result, `failed to read ${containerPath}`);
-  return Buffer.from(result.stdout, "base64").toString("utf8");
 }
 
 export async function readSandboxFile(
-  target: SandboxFileTarget,
+  target: SandboxFileTarget | ToolExecutor,
   inputPath: string,
 ): Promise<string> {
-  return runEffect(sandboxIo(() => readSandboxFileWork(target, inputPath)));
+  const containerPath = confineSandboxPath(inputPath);
+  assertFilePath(containerPath);
+  return (await executorFor(target).readFile(containerPath)).toString("utf8");
 }
 
-async function writeSandboxFileWork(
-  target: SandboxFileTarget,
+async function writeConfined(executor: ToolExecutor, containerPath: string, content: string): Promise<void> {
+  await executor.mkdir(path.posix.dirname(containerPath));
+  await executor.writeFile(containerPath, content);
+}
+
+export async function writeSandboxFile(
+  target: SandboxFileTarget | ToolExecutor,
   inputPath: string,
   content: string,
 ): Promise<void> {
   const containerPath = confineSandboxPath(inputPath);
   assertFilePath(containerPath);
-  const parent = path.posix.dirname(containerPath);
-  const made = await execInSandboxContainer({
-    containerName: target.containerName,
-    dockerBin: target.dockerBin,
-    command: `mkdir -p -- ${shellQuote(parent)}`,
-  });
-  await requireExec(made, `failed to write ${containerPath}`);
-  const scratch = await mkdtemp(path.join(tmpdir(), "sf-sandbox-write-"));
-  const payload = path.join(scratch, "payload");
-  try {
-    await writeFile(payload, content);
-    await copyToSandboxContainer({
-      containerName: target.containerName,
-      dockerBin: target.dockerBin,
-      hostPath: payload,
-      containerPath,
-    });
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
+  await writeConfined(executorFor(target), containerPath, content);
 }
 
-export async function writeSandboxFile(
-  target: SandboxFileTarget,
-  inputPath: string,
-  content: string,
-): Promise<void> {
-  return runEffect(sandboxIo(() => writeSandboxFileWork(target, inputPath, content)));
-}
-
-async function editSandboxFileWork(
-  target: SandboxFileTarget,
+export async function editSandboxFile(
+  target: SandboxFileTarget | ToolExecutor,
   inputPath: string,
   edits: readonly { oldText: string; newText: string }[],
 ): Promise<void> {
   if (edits.length === 0) {
     throw new Error("edits must contain at least one replacement");
   }
-  const original = await readSandboxFile(target, inputPath);
+  const executor = executorFor(target);
+  const original = await readSandboxFile(executor, inputPath);
   const ranges: Array<{ start: number; end: number; newText: string }> = [];
   for (const edit of edits) {
     if (edit.oldText.length === 0) {
@@ -180,15 +140,7 @@ async function editSandboxFileWork(
   for (const range of ranges) {
     next = next.slice(0, range.start) + range.newText + next.slice(range.end);
   }
-  await writeSandboxFileWork(target, inputPath, next);
-}
-
-export async function editSandboxFile(
-  target: SandboxFileTarget,
-  inputPath: string,
-  edits: readonly { oldText: string; newText: string }[],
-): Promise<void> {
-  return runEffect(sandboxIo(() => editSandboxFileWork(target, inputPath, edits)));
+  await writeSandboxFile(executor, inputPath, next);
 }
 
 export function sliceSandboxLines(text: string, offset?: number, limit?: number): string {
@@ -209,27 +161,16 @@ export function formatSandboxBashResult(result: SandboxExecResult): string {
   return parts.join("\n");
 }
 
-async function runSandboxBashWork(
-  target: SandboxFileTarget,
+export async function runSandboxBash(
+  target: SandboxFileTarget | ToolExecutor,
   command: string,
   timeoutMs?: number,
 ): Promise<string> {
-  const result = await execInSandboxContainer({
-    containerName: target.containerName,
-    dockerBin: target.dockerBin,
+  const result = await executorFor(target).exec({
     command,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-    ...(target.shellEnv !== undefined ? { env: target.shellEnv } : {}),
   });
   return formatSandboxBashResult(result);
-}
-
-export async function runSandboxBash(
-  target: SandboxFileTarget,
-  command: string,
-  timeoutMs?: number,
-): Promise<string> {
-  return runEffect(sandboxIo(() => runSandboxBashWork(target, command, timeoutMs)));
 }
 
 function countOccurrences(haystack: string, needle: string): number {

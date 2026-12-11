@@ -5,26 +5,28 @@ import {
   runSandboxBash,
   sliceSandboxLines,
   writeSandboxFile,
-  type SandboxFileTarget,
 } from "../runtime/sandboxFiles.js";
 import {
+  executorCommandRunner,
   resolveHostSearchPath,
   resolveSandboxSearchPath,
   runFind,
   runGrep,
-  runHostShell,
   runLs,
-  sandboxCommandRunner,
+  type CommandRunner,
   type FindQuery,
   type GrepQuery,
   type LsQuery,
 } from "../runtime/workspaceSearch.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
 
-export type SandboxPiToolOptions = SandboxFileTarget & {
+export type SandboxPiToolOptions = {
+  executor: ToolExecutor;
   readonlyDir?: string;
   missingFileGuidance?: string;
-  execute?: Parameters<typeof sandboxCommandRunner>[0]["execute"];
 };
+
+export type WorkingTreeToolOptions = { executor: ToolExecutor };
 
 function textResult(text: string, isError = false) {
   return {
@@ -59,7 +61,7 @@ export function createSandboxReadTool(options: SandboxPiToolOptions) {
       params: { path: string; offset?: number; limit?: number },
     ) => {
       try {
-        const text = await readSandboxFile(options, params.path);
+        const text = await readSandboxFile(options.executor, params.path);
         return textResult(sliceSandboxLines(text, params.offset, params.limit));
       } catch (err) {
         return failure(err);
@@ -82,7 +84,7 @@ export function createSandboxWriteTool(options: SandboxPiToolOptions) {
     }),
     execute: async (_toolCallId: string, params: { path: string; content: string }) => {
       try {
-        await writeSandboxFile(options, params.path, params.content);
+        await writeSandboxFile(options.executor, params.path, params.content);
         return textResult(`Successfully wrote to ${params.path}`);
       } catch (err) {
         return failure(err);
@@ -116,7 +118,7 @@ export function createSandboxEditTool(options: SandboxPiToolOptions) {
       params: { path: string; edits: Array<{ oldText: string; newText: string }> },
     ) => {
       try {
-        await editSandboxFile(options, params.path, params.edits);
+        await editSandboxFile(options.executor, params.path, params.edits);
         return textResult(`Successfully edited ${params.path}`);
       } catch (err) {
         return failure(err);
@@ -148,7 +150,7 @@ export function createSandboxBashTool(options: SandboxPiToolOptions) {
     ) => {
       try {
         const text = await runSandboxBash(
-          options,
+          options.executor,
           params.command,
           params.timeout !== undefined ? params.timeout * 1000 : undefined,
         );
@@ -172,16 +174,25 @@ function searchPath(options: SandboxPiToolOptions, inputPath: string | undefined
   return resolveSandboxSearchPath(inputPath, options.readonlyDir);
 }
 
-function hostRunner(cwd: string) {
-  return (command: string) => runHostShell(cwd, command);
+function hostRunner(executor: ToolExecutor): CommandRunner {
+  const run = executorCommandRunner(executor);
+  return async (command) => {
+    try {
+      return await run(command);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`search could not run: ${message}`);
+    }
+  };
 }
 
 function workingTreeDescription(action: string): string {
   return `${action} Paths stay inside this stage's working tree. A host path, a ~ path, and a path that escapes the tree are rejected.`;
 }
 
-export function createWorkingTreeGrepTool(cwd: string) {
-  const run = hostRunner(cwd);
+export function createWorkingTreeGrepTool({ executor }: WorkingTreeToolOptions) {
+  const cwd = executor.workspace.root;
+  const run = hostRunner(executor);
   return {
     name: "grep",
     label: "grep",
@@ -208,8 +219,9 @@ export function createWorkingTreeGrepTool(cwd: string) {
   };
 }
 
-export function createWorkingTreeFindTool(cwd: string) {
-  const run = hostRunner(cwd);
+export function createWorkingTreeFindTool({ executor }: WorkingTreeToolOptions) {
+  const cwd = executor.workspace.root;
+  const run = hostRunner(executor);
   return {
     name: "find",
     label: "find",
@@ -232,8 +244,9 @@ export function createWorkingTreeFindTool(cwd: string) {
   };
 }
 
-export function createWorkingTreeLsTool(cwd: string) {
-  const run = hostRunner(cwd);
+export function createWorkingTreeLsTool({ executor }: WorkingTreeToolOptions) {
+  const cwd = executor.workspace.root;
+  const run = hostRunner(executor);
   return {
     name: "ls",
     label: "ls",
@@ -256,7 +269,7 @@ export function createWorkingTreeLsTool(cwd: string) {
 }
 
 export function createSandboxGrepTool(options: SandboxPiToolOptions) {
-  const run = sandboxCommandRunner(options);
+  const run = executorCommandRunner(options.executor);
   return {
     name: "grep",
     label: "grep",
@@ -289,7 +302,7 @@ export function createSandboxGrepTool(options: SandboxPiToolOptions) {
 }
 
 export function createSandboxFindTool(options: SandboxPiToolOptions) {
-  const run = sandboxCommandRunner(options);
+  const run = executorCommandRunner(options.executor);
   return {
     name: "find",
     label: "find",
@@ -316,7 +329,7 @@ export function createSandboxFindTool(options: SandboxPiToolOptions) {
 }
 
 export function createSandboxLsTool(options: SandboxPiToolOptions) {
-  const run = sandboxCommandRunner(options);
+  const run = executorCommandRunner(options.executor);
   return {
     name: "ls",
     label: "ls",

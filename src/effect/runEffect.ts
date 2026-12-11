@@ -1,8 +1,11 @@
 import { Cause, Effect, Exit, type ManagedRuntime } from "effect";
 import { abortedError } from "./time.js";
 
-export async function runEffect<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
-  const exit = await Effect.runPromiseExit(effect);
+export async function runEffect<A, E>(
+  effect: Effect.Effect<A, E>,
+  options?: Effect.RunOptions,
+): Promise<A> {
+  const exit = await Effect.runPromiseExit(effect, options);
   if (Exit.isSuccess(exit)) {
     return exit.value;
   }

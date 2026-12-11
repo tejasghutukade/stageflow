@@ -272,7 +272,7 @@ function sandboxContainerIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
   });
 }
 
-async function execInSandboxContainerWork(params: {
+export async function execInSandboxContainerWork(params: {
   containerName: string;
   command: string;
   dockerBin?: string;
