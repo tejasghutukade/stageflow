@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.js";
+import { applyPendingMigrations, CURRENT_SCHEMA_VERSION, STORE_MIGRATIONS } from "../src/runstore/sqlite/migrations/index.js";
 import { SqliteTimerStore } from "../src/runstore/sqlite/timerStore.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import { timerStoreConformance } from "./helpers/timerStoreConformance.js";
@@ -25,13 +25,10 @@ describe("timers migration", () => {
 
   it("upgrades a store at the previous schema version (0.71.x: version 35 and below)", () => {
     const db = new Database(":memory:");
-    // Apply everything below the timers migration, as an older store would have it.
-    applyPendingMigrations(db, { migrations: undefined });
-    db.exec("DROP TABLE timers");
-    db.prepare("DELETE FROM schema_migrations WHERE version = 36").run();
-    db.pragma("user_version = 35");
+    applyPendingMigrations(db, { migrations: STORE_MIGRATIONS.filter((migration) => migration.version <= 35) });
+    expect(db.pragma("user_version", { simple: true })).toBe(35);
     applyPendingMigrations(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(36);
+    expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     expect(() => db.prepare("SELECT * FROM timers").all()).not.toThrow();
   });
 });

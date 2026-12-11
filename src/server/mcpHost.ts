@@ -141,6 +141,7 @@ async function launchMcpServer(
           ...(boot.channels ? { channels: boot.channels } : {}),
           ...(boot.secretSource ? { secretSource: boot.secretSource } : {}),
           ...(boot.secrets ? { secrets: boot.secrets } : {}),
+          ...(boot.inboundEvents ? { inboundEvents: boot.inboundEvents } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
           modelAccess: boot.modelAccess,

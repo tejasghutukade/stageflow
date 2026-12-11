@@ -22,6 +22,14 @@ import { attachmentIssuesFromFiles, readFunctionFile } from "../config/loadFunct
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { agentThreadKey, inboundDedupeKey, sessionThreadKey, type AgentInboundMessage } from "./communications/port.js";
+import {
+  MemoryInboundEventStore,
+  type InboundClaim,
+  type InboundEventStore,
+} from "../inbound/inboundEventStore.js";
+import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
+import { getRequestOwner } from "../owner/context.js";
+import { LOCAL_OWNER, OwnerScopeError, type OwnerScope } from "../owner/ownerScope.js";
 import { generateAgentId } from "./agentId.js";
 import { newWebChatSlug } from "./webChat/slug.js";
 import { ApprovalBroker } from "./approvalBroker.js";
@@ -183,6 +191,7 @@ export class AgentService {
   readonly deliveries: DeliveryLedger;
   /** Next-run bookkeeping, for the scheduler. */
   readonly schedules: ScheduleLedger;
+  private readonly inboundEvents: InboundEventStore;
 
   constructor(options: {
     store: AgentStore;
@@ -192,9 +201,17 @@ export class AgentService {
     /** How long a file must be unchanged before its stamp is trusted (default 2 s). */
     treeTrustMs?: number;
     getConsumerPublication?: () => ConsumerPublicationGuard | undefined;
+    inboundEvents?: InboundEventStore;
   }) {
     this.store = options.store;
     this.connection = options.connection;
+    this.inboundEvents =
+      options.inboundEvents ??
+      (options.connection !== undefined
+        ? new SqliteInboundEventStore(options.connection)
+        : options.store?.connection !== undefined
+          ? new SqliteInboundEventStore(options.store.connection)
+          : new MemoryInboundEventStore());
     this.treeTrustMs = options.treeTrustMs ?? 2_000;
     this.environment = options.environment ?? NO_ENVIRONMENT;
     this.getConsumerPublication = options.getConsumerPublication;
@@ -1633,11 +1650,41 @@ export class AgentService {
     });
   }
 
+  private inboundOwner(): OwnerScope {
+    try {
+      return getRequestOwner();
+    } catch (err) {
+      if (err instanceof OwnerScopeError && err.code === "OWNER_SCOPE_MISSING") return LOCAL_OWNER;
+      throw err;
+    }
+  }
+
+  private claimInbound(projectKey: string, message: AgentInboundMessage, receivedAt: string): Promise<InboundClaim> {
+    return this.inboundEvents.claim(this.inboundOwner(), {
+      source: `agent:${projectKey}`,
+      dedupeKey: inboundDedupeKey(message),
+      receivedAt,
+      // The project lock is held, so an in-progress row has no live owner.
+      staleAfterMs: 0,
+    });
+  }
+
+  private async releaseInbound(owner: OwnerScope, eventId: string, err: unknown): Promise<void> {
+    const error_code = err instanceof AgentError ? err.code : "agent.receive_failed";
+    await this.inboundEvents.complete(owner, eventId, { fired: false, error_code });
+  }
+
   async noteInbound(projectRoot: string, message: AgentInboundMessage): Promise<{ duplicate: boolean }> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      return { duplicate: !this.store.rememberInboundEvent(projectKey, inboundDedupeKey(message), this.iso()) };
+      const owner = this.inboundOwner();
+      const claim = await this.claimInbound(projectKey, message, this.iso());
+      if (claim.status === "fresh") {
+        await this.inboundEvents.complete(owner, claim.eventId, { fired: false });
+        return { duplicate: false };
+      }
+      return { duplicate: true };
     });
   }
 
@@ -1656,50 +1703,59 @@ export class AgentService {
       const existing = this.store.findSessionByThread(projectKey, target.agentId, threadKey) ?? this.sessionKeyedByThreadOnly(projectKey, target.agentId, message, threadKey);
       // Channel threads never continue an eval session, and this path never opens one.
       if (existing && isEvalSession(existing)) throw new AgentError("agent.session_not_found");
-      if (!this.store.rememberInboundEvent(projectKey, inboundDedupeKey(message), now)) {
+      const owner = this.inboundOwner();
+      const claim = await this.claimInbound(projectKey, message, now);
+      if (claim.status !== "fresh") {
         if (!existing) throw new AgentError("agent.session_not_found");
         return { agentId: target.agentId, sessionId: existing.id, duplicate: true };
       }
-      const definition = existing ? await this.effectiveDefinition(projectRoot, existing) : null;
-      const stalePinned = Boolean(definition && stageflowStaleIssues(definition).length > 0);
-      // Roll onto a new session at a turn or idle limit, unless the thread is over its cost cap for the last 24 hours.
-      const accountRemapped = Boolean(
-        existing &&
-          identity?.boundAccountId &&
-          identity.sessionBoundAccountId &&
-          identity.boundAccountId !== identity.sessionBoundAccountId,
-      );
-      const rollOver = Boolean(
-        stalePinned ||
-          accountRemapped ||
-          (existing &&
-            definition &&
-            !this.threadCostBlocked(definition, existing) &&
-            this.turnOrTimeLimit(definition, existing) !== null),
-      );
-      if (existing && !rollOver) {
-        return { agentId: target.agentId, sessionId: existing.id, duplicate: false };
+      try {
+        const definition = existing ? await this.effectiveDefinition(projectRoot, existing) : null;
+        const stalePinned = Boolean(definition && stageflowStaleIssues(definition).length > 0);
+        // Roll onto a new session at a turn or idle limit, unless the thread is over its cost cap for the last 24 hours.
+        const accountRemapped = Boolean(
+          existing &&
+            identity?.boundAccountId &&
+            identity.sessionBoundAccountId &&
+            identity.boundAccountId !== identity.sessionBoundAccountId,
+        );
+        const rollOver = Boolean(
+          stalePinned ||
+            accountRemapped ||
+            (existing &&
+              definition &&
+              !this.threadCostBlocked(definition, existing) &&
+              this.turnOrTimeLimit(definition, existing) !== null),
+        );
+        if (existing && !rollOver) {
+          await this.inboundEvents.complete(owner, claim.eventId, { sessionId: existing.id });
+          return { agentId: target.agentId, sessionId: existing.id, duplicate: false };
+        }
+        const session: AgentSession = {
+          id: id("ses"),
+          agentId: target.agentId,
+          revision: target.revision,
+          backend: target.definition.model.backend,
+          status: "open",
+          source: message.provider,
+          sourceRef: message.from ?? null,
+          threadKey,
+          ...(existing && !accountRemapped ? { rolledFromSessionId: existing.id } : {}),
+          title: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        // The thread index allows one session. A session past its turns or minutes gives the key up.
+        this.store.transaction(() => {
+          if (existing) this.store.clearSessionThread(existing.id, now);
+          this.store.insertSession(projectKey, session);
+        });
+        await this.inboundEvents.complete(owner, claim.eventId, { sessionId: session.id });
+        return { agentId: target.agentId, sessionId: session.id, duplicate: false };
+      } catch (err) {
+        await this.releaseInbound(owner, claim.eventId, err);
+        throw err;
       }
-      const session: AgentSession = {
-        id: id("ses"),
-        agentId: target.agentId,
-        revision: target.revision,
-        backend: target.definition.model.backend,
-        status: "open",
-        source: message.provider,
-        sourceRef: message.from ?? null,
-        threadKey,
-        ...(existing && !accountRemapped ? { rolledFromSessionId: existing.id } : {}),
-        title: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      // The thread index allows one session. A session past its turns or minutes gives the key up.
-      this.store.transaction(() => {
-        if (existing) this.store.clearSessionThread(existing.id, now);
-        this.store.insertSession(projectKey, session);
-      });
-      return { agentId: target.agentId, sessionId: session.id, duplicate: false };
     });
   }
 

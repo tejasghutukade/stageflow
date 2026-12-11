@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { getRequestOwner } from "../owner/context.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import {
+  INBOUND_EVENT_STALE_AFTER_MS,
+  type InboundEventStore,
+} from "../inbound/inboundEventStore.js";
+import { webhookDedupeKey } from "../inbound/webhookDedupeKey.js";
+import { sleepWithSignal } from "../effect/time.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { acceptWebhook } from "../runtime/webhookAccept.js";
 import { mapStartFailure } from "./operatorResults.js";
@@ -21,7 +28,7 @@ import {
   callerIdFromRequestAuth,
   getRequestAuth,
 } from "./requestAuthContext.js";
-import type { RunManager } from "../runtime/runManager.js";
+import type { RunManager, StartRunResult } from "../runtime/runManager.js";
 import type { RunStore } from "../runstore/port.js";
 import {
   findCatalogTrigger,
@@ -54,6 +61,29 @@ import type { TaskFile } from "../types/task.js";
 import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
+
+async function runIdForDispatchKey(store: RunStore, dispatchKey: string | undefined): Promise<string | undefined> {
+  if (dispatchKey === undefined) return undefined;
+  const existing = await triggerCall(async () => store.findRunByDispatchKey?.(dispatchKey));
+  return existing?.runId;
+}
+
+/** How long a second delivery waits for an in-flight start before answering 202. */
+const WEBHOOK_IN_PROGRESS_WAIT_MS = 15_000;
+
+function firedBody(result: Extract<StartRunResult, { ok: true }>): Record<string, unknown> {
+  return {
+    fired: true,
+    runId: result.runId,
+    ...(result.queued === true
+      ? {
+          queued: true,
+          queuePosition: result.queuePosition,
+          ...(result.queuedCode !== undefined ? { queuedCode: result.queuedCode } : {}),
+        }
+      : {}),
+  };
+}
 
 function triggerCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -119,6 +149,7 @@ export type TriggerRoutesCtx = {
   readRawBody: (req: IncomingMessage) => Promise<Buffer>;
   auditLog: Logger;
   secrets?: SecretReader & SecretWriter;
+  inboundEvents?: InboundEventStore;
 };
 
 export async function handleTriggerRoutes(
@@ -348,27 +379,105 @@ export async function handleTriggerRoutes(
       return true;
     }
 
-    const idempotencyHeader = req.headers["idempotency-key"];
-    const idempotencyKey = (Array.isArray(idempotencyHeader) ? idempotencyHeader[0] : idempotencyHeader)?.trim();
-    if (idempotencyKey !== undefined && (idempotencyKey === "" || idempotencyKey.length > 255)) {
-      json(res, 400, { error: "Idempotency-Key must be 1 to 255 characters" });
+    const dedupe = webhookDedupeKey(req.headers);
+    if (dedupe && "error" in dedupe) {
+      json(res, 400, { error: dedupe.error });
       return true;
     }
+    const webhookSource = triggerStoreId(located.match.project_root, located.match.definition.id);
     const dispatchKey =
-      idempotencyKey === undefined
+      dedupe === undefined
         ? undefined
-        : `webhook:${createHash("sha256")
-            .update(`${triggerStoreId(located.match.project_root, located.match.definition.id)}\n${idempotencyKey}`)
-            .digest("hex")}`;
-    const duplicate =
-      dispatchKey !== undefined && (await triggerCall(async () => store.findRunByDispatchKey?.(dispatchKey))) !== undefined;
+        : `webhook:${createHash("sha256").update(`${webhookSource}\n${dedupe.key}`).digest("hex")}`;
+    const owner = getRequestOwner();
+    const inbound = ctx.inboundEvents;
 
+    if (dedupe && inbound) {
+      const claimDelivery = () =>
+        inbound.claim(owner, {
+          source: `webhook:${webhookSource}`,
+          dedupeKey: dedupe.key,
+          receivedAt: new Date().toISOString(),
+          staleAfterMs: INBOUND_EVENT_STALE_AFTER_MS,
+        });
+      let claim = await triggerCall(claimDelivery);
+      const waitUntil = Date.now() + WEBHOOK_IN_PROGRESS_WAIT_MS;
+      while (claim.status === "in_progress" && Date.now() < waitUntil) {
+        await sleepWithSignal(50);
+        claim = await triggerCall(claimDelivery);
+      }
+      if (claim.status === "duplicate") {
+        const runId = claim.result?.runId ?? (await runIdForDispatchKey(store, dispatchKey));
+        json(res, 200, { fired: false, duplicate: true, ...(runId !== undefined ? { runId } : {}) });
+        return true;
+      }
+      if (claim.status === "in_progress") {
+        json(res, 202, { fired: false, duplicate: true, in_progress: true });
+        return true;
+      }
+      try {
+        const prior = await runIdForDispatchKey(store, dispatchKey);
+        if (prior !== undefined) {
+          await triggerCall(() => inbound.complete(owner, claim.eventId, { runId: prior }));
+          json(res, 200, { fired: false, duplicate: true, runId: prior });
+          return true;
+        }
+        const result = await triggerCall(() =>
+          fireTrigger(id, store, manager, {
+            cwd,
+            task: accepted.task,
+            project_root: located.match.project_root,
+            owner,
+            ...(dispatchKey !== undefined ? { dispatchKey } : {}),
+          }),
+        );
+        if (!result.ok) {
+          await triggerCall(() =>
+            inbound.complete(owner, claim.eventId, {
+              fired: false,
+              error_code: result.code ?? "trigger.fire_failed",
+            }),
+          );
+          writeAudit(auditLog, {
+            caller_id: callerId,
+            surface: "webhook",
+            action: "trigger_webhook",
+            outcome: "error",
+            error_code: result.code,
+          });
+          json(res, result.status ?? 500, mapStartFailure(result));
+          return true;
+        }
+        await triggerCall(() => inbound.complete(owner, claim.eventId, { runId: result.runId }));
+        writeAudit(auditLog, {
+          caller_id: callerId,
+          surface: "webhook",
+          action: "trigger_webhook",
+          target_run_id: result.runId,
+          outcome: "ok",
+        });
+        json(res, 201, firedBody(result));
+        return true;
+      } catch (err) {
+        await inbound.complete(owner, claim.eventId, {
+          fired: false,
+          error_code: "trigger.fire_failed",
+        });
+        throw err;
+      }
+    }
+
+    const duplicateRunId = await runIdForDispatchKey(store, dispatchKey);
+    if (duplicateRunId !== undefined) {
+      json(res, 200, { fired: false, duplicate: true, runId: duplicateRunId });
+      return true;
+    }
     const result = await triggerCall(() =>
       fireTrigger(id, store, manager, {
         cwd,
         task: accepted.task,
         project_root: located.match.project_root,
-        owner: LOCAL_OWNER,
+        owner,
         ...(dispatchKey !== undefined ? { dispatchKey } : {}),
       }),
     );
@@ -390,20 +499,7 @@ export async function handleTriggerRoutes(
       target_run_id: result.runId,
       outcome: "ok",
     });
-    json(res, 201, {
-      fired: true,
-      runId: result.runId,
-      ...(duplicate ? { duplicate: true } : {}),
-      ...(result.queued === true
-        ? {
-            queued: true,
-            queuePosition: result.queuePosition,
-            ...(result.queuedCode !== undefined
-              ? { queuedCode: result.queuedCode }
-              : {}),
-          }
-        : {}),
-    });
+    json(res, 201, firedBody(result));
     return true;
   }
 

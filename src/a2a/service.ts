@@ -179,6 +179,8 @@ export class A2aInvocations {
    * (caller, messageId) dedup shared by invoke and answer: a resend of a message already recorded with
    * the same content hash replays its prior outcome; a resend with different content is a conflict.
    * Returns undefined only for a message this caller has not sent before.
+   * This stays off InboundEventStore. A duplicate has to return the earlier task, and the same id
+   * with different content is a conflict. A dedupe row that only records "seen" cannot do either.
    */
   private async replayOrThrow(caller: Caller, messageId: string, hash: string, conflictMessage: string): Promise<PublicTask | undefined> {
     const existing = this.store.getMessage(caller.id, messageId);

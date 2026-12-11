@@ -67,7 +67,10 @@ type Options = {
   checkpoint?: (point: "beforeRun" | "afterRun", dispatch: EmailDispatch) => Promise<void>;
 };
 
-/** Durable rule evaluation and dispatch above the normal run execution path. */
+/**
+ * Durable rule evaluation and dispatch above the normal run execution path.
+ * One email can fire several rules, so these records stay off InboundEventStore.
+ */
 export class EmailTriggers {
   private readonly db: Database.Database;
   private readonly now: () => Date;

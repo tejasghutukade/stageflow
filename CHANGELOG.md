@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.14] - 2026-12-11
+
+### Added
+- Webhook deliveries are deduped by the first header present: `Idempotency-Key`, `X-GitHub-Delivery`, `X-Gitlab-Event-UUID`, `Webhook-Id`, or `Svix-Id`. A repeat answers `200` with the first run id and does not start another run. A delivery still in progress answers `202`. A failed start forgets the key so a retry can fire. A second delivery waits briefly for an in-flight start before answering `202`. An agent delivery left in progress by a dead attempt starts a turn on the next delivery. Agent inbound messages use the same `inbound_events` table (schema version 37). Rows older than 30 days are pruned.
+
 ## [0.73.13] - 2026-12-11
 
 ### Changed
