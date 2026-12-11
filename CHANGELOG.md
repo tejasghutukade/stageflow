@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.9] - 2026-12-11
+## [0.73.10] - 2026-12-11
 
 ### Changed
 - A stage with no `timeout_ms` is no longer stopped after 60 minutes. Stageflow imposes no time limit unless the stage sets `timeout_ms`; with it set, behavior is unchanged. A run keeps the catalog revision it started with, so a run started before this change keeps the 60-minute limit; start a new run to get the new behavior.
+
+## [0.73.9] - 2026-12-11
+
+### Changed
+- Docker: the compose file and the `docker run` examples start the Host with no control token. The console, MCP and `sf` clients connect without one. Compose sets `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` (safe only while the port is published on `127.0.0.1`, which it still is) and `STAGEFLOW_REQUIRE_CONTROL_TOKEN=0`. To turn the token back on, set `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` in `.env`.
+- `STAGEFLOW_REQUIRE_CONTROL_TOKEN` set to true in the environment now wins over `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1`: the Host generates the token instead of skipping it. A config-file `require_control_token: true` still yields to the opt-in. This only adds a token, so it cannot weaken a setup.
+- `scripts/docker-smoke.sh` checks both the default (no token) and the opt-in (token on, with the unauthenticated bind also set).
+
+### Docs
+- Docker: new "Control token" and "Turn on the control token" sections cover what the default protects (loopback publish, `Host` and `Origin` checks) and what it does not (other local processes, code in a stage), the volume-recreation caveat, and that `/data/control-token` is readable by the stage worker user.
 
 ## [0.73.8] - 2026-12-10
 

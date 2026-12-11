@@ -33,7 +33,7 @@ The compose service runs `command: ["sf", "ui"]` on purpose: operator console **
 
 ### Checklist
 
-1. **Control token in the container logs.** The compose file publishes `127.0.0.1:3847:3847`. The process inside the container still binds `0.0.0.0`, which is what Docker port publish needs. Keep the publish address on `127.0.0.1`. Control tokens are off unless you set one or turn generation on. Compose sets `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` because that bind is not loopback. The container logs print `Control token: <token>` only on first start (`docker compose logs`). Later starts reuse it and print the file path. Copy that line into the console when it asks. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. The token is not in the page or the URL. To choose the secret yourself, set `STAGEFLOW_CONTROL_TOKEN` (≥32 characters, no whitespace) or `STAGEFLOW_CONTROL_TOKEN_FILE`; the Host then uses that value and does not print it.
+1. **No control token by default.** The compose file publishes `127.0.0.1:3847:3847`. The process inside the container binds `0.0.0.0`, which is what Docker port publish needs, so compose sets `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` and leaves `STAGEFLOW_REQUIRE_CONTROL_TOKEN` at `0`. The console, an MCP connection and `sf` clients connect with no token. Keep the publish address on `127.0.0.1`: see [Control token](#control-token) for what that does and does not protect, and [Turn on the control token](#turn-on-the-control-token) to require one.
 
 2. **Create `.env` from [`.env.example`](../.env.example)** at the repo root. Fill provider and GitHub vars as needed (see below). Compose loads `.env` automatically; do not commit `.env`.
 
@@ -51,9 +51,30 @@ The compose service runs `command: ["sf", "ui"]` on purpose: operator console **
    # → {"ok":true,"status":"live",…}
    ```
 
-5. **Open the console** at [http://127.0.0.1:3847](http://127.0.0.1:3847). The container logs print `Control token: <token>` on first start. Copy it into the console prompt. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. API calls need that bearer. `/livez` and `/readyz` stay open.
+5. **Open the console** at [http://127.0.0.1:3847](http://127.0.0.1:3847). There is no token prompt in the default mode. `/livez` and `/readyz` are open in either mode.
 
-The generated token is already a mode `0600` file at `/data/control-token` inside the container. It is printed on first start; later starts reuse it and print the file path. To choose the secret yourself and keep it out of the process environment, bind-mount a file:
+### Control token {#control-token}
+
+The default Host has no control token, so any client that can reach `127.0.0.1:3847` can call `/api/*` and `/mcp`. What stays protected:
+
+- The published port is on `127.0.0.1` only, so other machines cannot reach it.
+- Every `/api` and `/mcp` request must carry a `Host` header of `localhost`, `127.0.0.1` or `::1` (plus anything in `STAGEFLOW_ALLOWED_HOSTS`), which blocks DNS rebinding. When a browser sends `Origin`, it must match `Host`, which blocks cross-site requests from a web page.
+
+What stays open: any process on this machine can call the API, and so can code running inside a stage. Turn the token on when other people or untrusted programs share the machine.
+
+`STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is safe only while the port is published on `127.0.0.1`. With `-p 3847:3847` (all interfaces) anyone on the network can call the API: the `Host` check does not stop a non-browser client, which can send any `Host` header. If the port is reachable beyond this machine, set `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` or `STAGEFLOW_CONTROL_TOKEN` and drop the opt-in.
+
+### Turn on the control token {#turn-on-the-control-token}
+
+Put this in `.env` at the repo root (or export it), then `docker compose up -d`:
+
+```bash
+STAGEFLOW_REQUIRE_CONTROL_TOKEN=1
+```
+
+The token wins over `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1`, so compose needs no other change. The container logs print `Control token: <token>` on first start (`docker compose logs`). Later starts reuse it and print the file path. Copy that line into the console when it asks. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. API and MCP calls then send `Authorization: Bearer <token>`. The token is not in the page or the URL.
+
+The generated token is a mode `0600` file at `/data/control-token` on the data volume. Recreating the volume (`docker compose down -v`) creates a new token, and saved client config that holds the old one stops working until you copy the new one. To choose the secret yourself and keep it stable, set `STAGEFLOW_CONTROL_TOKEN` (32+ characters, no whitespace) or bind-mount a file:
 
 ```bash
 openssl rand -hex 32 > .stageflow-control-token
@@ -61,6 +82,8 @@ chmod 600 .stageflow-control-token
 # Bind-mount that file and set STAGEFLOW_CONTROL_TOKEN_FILE to its path
 # inside the container. The Host does not print a token you set yourself.
 ```
+
+`/data/control-token` is readable by the stage worker user inside the container, so the token is **not** a boundary against code running inside a stage. Use the [stage container sandbox](#stage-sandbox-in-compose) when a stage runs untrusted code.
 
 ### Provider boot (Compose)
 
@@ -119,25 +142,27 @@ Automated gate that the image boots and becomes live — **not** `sf doctor`. Fr
 ./scripts/docker-smoke.sh
 # → builds with STAGEFLOW_BUILD_SHA from git, runs with a temp volume +
 #   32+ char control token, polls http://127.0.0.1:<port>/livez until 200,
-#   tears down container/volume, exits 0
+#   then starts the compose default (no token) and the opt-in
+#   (STAGEFLOW_REQUIRE_CONTROL_TOKEN=1) and checks both,
+#   tears down containers/volumes, exits 0
 ```
 
 Mandatory bar: `GET /livez` → 200. Optional stretch flags: `--readyz`, `--check-build-sha` (asserts `/api/health` `build_sha` matches the baked SHA when the control token is sent). CI runs the same script from the `docker-smoke` job in `.github/workflows/ci.yml` when packaging-related paths change on a PR (always on `main`).
 
 ## Pull and run (GHCR) {#pull-and-run-ghcr}
 
-Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.9` is that exact release).
+Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.10` is that exact release).
 This starts the console on this machine. The `stageflow-data` volume keeps providers and pipelines you save in the console. Pass `sf ui` because the image command is `sf mcp`. This command does not mount the Docker socket, so stage file tools run in the Stageflow container. [Compose from a checkout](#local-try-compose) is what turns the stage sandbox on.
 
 ```bash
 docker run --rm --name stageflow \
-  -e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 \
+  -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
   ghcr.io/tejasghutukade/stageflow:0.73 \  sf ui
 ```
 
-Open [http://127.0.0.1:3847](http://127.0.0.1:3847). The published port stays on `127.0.0.1`. The process inside the container still binds `0.0.0.0`. Control tokens are off unless you set one or turn generation on; `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` does that here. The container logs print `Control token: <token>` on first start. Later starts reuse it and print the file path. Copy that into the console prompt. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`.
+Open [http://127.0.0.1:3847](http://127.0.0.1:3847). The published port stays on `127.0.0.1`. The process inside the container binds `0.0.0.0`, so `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` lets it start with no control token. That is safe only while the port is published on `127.0.0.1`: keep `-p 127.0.0.1:3847:3847`, never `-p 3847:3847`. To require a token instead, replace that line with `-e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` (see [Turn on the control token](#turn-on-the-control-token)).
 
 Live HTML preview and HTML cards need the sandbox origin. It is not available by default in a container: the process binds `0.0.0.0`, so auto-pick stays off and `sandbox_origin` on `GET /api/health` is null until you pin a port. The console keeps the scriptless preview. To turn the shell on, set `STAGEFLOW_SANDBOX_PORT` to a free port inside the container and publish that port on `127.0.0.1` the same way as `3847` (`-p 127.0.0.1:<host-port>:<STAGEFLOW_SANDBOX_PORT>`). The listener then binds `0.0.0.0` inside the container so the published mapping reaches it. The browser origin of the console has to be one of the origins the shell will frame, which for this published mapping is `http://127.0.0.1:3847` when the console port is published as `3847`. The sandbox port is a second published port. Do not add it to `STAGEFLOW_ALLOWED_HOSTS`. For public web chat on a separate host, also set `STAGEFLOW_SANDBOX_PUBLIC_ORIGIN` to the HTTPS origin where visitors reach this published sandbox port. See [Live HTML artifacts: the sandbox origin](artifacts.md#live-html-sandbox).
 

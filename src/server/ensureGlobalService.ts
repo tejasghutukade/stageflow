@@ -11,6 +11,7 @@ import {
   assertBindAllowed,
   BindRefusedError,
   controlTokenRequired,
+  generationOverridesUnauthenticatedBind,
   hasDriveToken,
   loadControlTokens,
 } from "./controlToken.js";
@@ -284,7 +285,8 @@ export async function ensureGlobalService(
     const childGeneratesToken =
       controlTokenRequired(env) &&
       !hasDriveToken(tokens) &&
-      env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND !== "1";
+      (env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND !== "1" ||
+        generationOverridesUnauthenticatedBind(env));
     if (!childGeneratesToken) {
       assertBindAllowed(bind, tokens, env);
     }

@@ -4,6 +4,7 @@ import { lstatSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { ensureGlobalHome, resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -299,17 +300,48 @@ describe("ensureHostControlToken", () => {
     expect(await readFile(target, "utf8")).toBe(`${DRIVE}\n`);
   });
 
-  it("does not generate when unauthenticated bind is explicitly opted in", async () => {
+  it("does not generate when unauthenticated bind is opted in and generation is not on", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "sf-allow-bind-"));
     const env: NodeJS.ProcessEnv = {
       STAGEFLOW_HOME: dir,
       STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1",
-      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
     };
     expect(ensureHostControlToken(env).generated).toBe(false);
     await expect(stat(path.join(dir, CONTROL_TOKEN_FILENAME))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("does not generate when the config file turns generation on and unauthenticated bind is opted in", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-allow-bind-cfg-"));
+    await writeFile(path.join(dir, "config.yaml"), "require_control_token: true\n", "utf8");
+    const env: NodeJS.ProcessEnv = {
+      STAGEFLOW_HOME: dir,
+      STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1",
+    };
+    expect(ensureHostControlToken(env).generated).toBe(false);
+  });
+
+  it("generates when STAGEFLOW_REQUIRE_CONTROL_TOKEN=1 even with unauthenticated bind opted in", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-allow-bind-req-"));
+    for (const order of [
+      { STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" },
+      { STAGEFLOW_REQUIRE_CONTROL_TOKEN: "true", STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1" },
+    ]) {
+      const ensured = ensureHostControlToken({ STAGEFLOW_HOME: dir, ...order });
+      expect(ensured.generated).toBe(true);
+      expect(ensured.token).toMatch(/^[0-9a-f]{64}$/);
+    }
+  });
+
+  it("does not generate when STAGEFLOW_REQUIRE_CONTROL_TOKEN=0 and unauthenticated bind is opted in", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-allow-bind-zero-"));
+    const env: NodeJS.ProcessEnv = {
+      STAGEFLOW_HOME: dir,
+      STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1",
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "0",
+    };
+    expect(ensureHostControlToken(env).generated).toBe(false);
   });
 
   it("does not mint or reuse a token file unless generation is turned on", async () => {
@@ -678,5 +710,49 @@ describe("control token reuse edges", () => {
       else process.env.STAGEFLOW_HOME = prev;
       resetGlobalStageflowHomeForTests();
     }
+  });
+});
+
+describe("docker-compose.yml control token modes", () => {
+  const compose = parseYaml(readFileSync("docker-compose.yml", "utf8")) as {
+    services: { stageflow: { environment: Record<string, string>; ports: string[] } };
+  };
+
+  function containerEnv(dotenv: Record<string, string>, dir: string): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { STAGEFLOW_HOME: dir };
+    for (const key of [
+      "STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND",
+      "STAGEFLOW_REQUIRE_CONTROL_TOKEN",
+    ]) {
+      const raw = String(compose.services.stageflow.environment[key]);
+      const match = /^\$\{([A-Z_]+):-(.*)\}$/.exec(raw);
+      env[key] = match === null ? raw : (dotenv[match[1]!] ?? match[2]!);
+    }
+    return env;
+  }
+
+  it("publishes on loopback only", () => {
+    expect(compose.services.stageflow.ports).toEqual(["127.0.0.1:3847:3847"]);
+  });
+
+  it("starts with no token by default and allows the 0.0.0.0 bind", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-compose-default-"));
+    const env = containerEnv({}, dir);
+    expect(ensureHostControlToken(env)).toEqual({ generated: false });
+    expect(() => assertBindAllowed("0.0.0.0", loadControlTokens(env), env)).not.toThrow();
+  });
+
+  it("mints and reuses a token when .env sets STAGEFLOW_REQUIRE_CONTROL_TOKEN=1", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-compose-optin-"));
+    const env = containerEnv({ STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" }, dir);
+    const ensured = ensureHostControlToken(env);
+    expect(ensured.generated).toBe(true);
+    expect(ensured.filePath).toBe(path.join(dir, CONTROL_TOKEN_FILENAME));
+    commitHostControlToken(ensured, env);
+    expect((await readFile(path.join(dir, CONTROL_TOKEN_FILENAME), "utf8")).trim()).toBe(
+      ensured.token,
+    );
+    const again = ensureHostControlToken(containerEnv({ STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" }, dir));
+    expect(again).toMatchObject({ generated: false, token: ensured.token });
   });
 });

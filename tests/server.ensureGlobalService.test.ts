@@ -260,6 +260,33 @@ describe("ensureGlobalService", () => {
     });
   });
 
+  it("spawns a non-loopback host when generation is on and unauthenticated bind is opted in", async () => {
+    await withIsolatedHome(async () => {
+      const probeResults: ServiceProbeResult[] = ["unreachable", "up"];
+      let probeIndex = 0;
+      let spawnCalls = 0;
+      const result = await ensureGlobalService({
+        cliEntry,
+        probeHost: async () =>
+          probeResults[Math.min(probeIndex++, probeResults.length - 1)]!,
+        spawnFn: (() => {
+          spawnCalls += 1;
+          return { unref: () => undefined } as unknown as ReturnType<typeof spawn>;
+        }) as unknown as typeof spawn,
+        pollIntervalMs: 1,
+        timeoutMs: 1000,
+        env: {
+          STAGEFLOW_BIND: "0.0.0.0",
+          STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: "1",
+          STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1",
+        },
+      });
+
+      expect(result).toEqual({ ok: true, alreadyRunning: false });
+      expect(spawnCalls).toBe(1);
+    });
+  });
+
   it("refuses a non-loopback host with no token when generation is off", async () => {
     await withIsolatedHome(async () => {
       let spawnCalls = 0;
