@@ -57,7 +57,7 @@ Every stage body must have \`io.input.schema\` and \`io.output.schema\` (both re
 
 \`verify\` is one list on the stage body. Each item has \`id\`, \`type\`, and \`when\` (\`[emit]\`, \`[after]\` or both).
 - Emit-phase (soft, in the same session; the agent can fix and retry): \`gate\` (the last \`ask_operator\` exchange of that kind this attempt must be accepted), \`artifact\` with \`basename\` (the name must be in the envelope's artifacts list).
-- After-phase (Stageflow checks after the agent claims success): \`command\` (runs \`bash -c\`, needs exit 0), \`artifact\` with \`path\` and optional \`nonempty\`, \`checklist\` (agent attestation, not proof), \`payload_schema\`, \`checkout_changes\` (the checkout really changed), \`browser_login\`.
+- After-phase (Stageflow checks after the agent claims success): \`command\` (runs \`bash -c\`, needs exit 0), \`artifact\` with \`path\` and optional \`nonempty\`, \`checklist\` (agent attestation, not proof), \`payload_schema\`, \`checkout_changes\` (the checkout really changed since the stage first started; retries keep that baseline, a feedback replay starts fresh), \`browser_login\`.
 - Defaults: \`gate\` is emit; \`command\`, \`checklist\`, \`payload_schema\`, \`checkout_changes\` are after; \`artifact\` must set \`when\`.
 
 \`on_verify_fail\` sits on the pipeline entry and needs at least one after-phase check:

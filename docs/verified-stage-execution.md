@@ -86,7 +86,7 @@ verify:
 | `checklist` | `id`, `items` | The agent gives a structured attestation that it considered every listed item. This is visible and recorded, but is not independent verification. After-only. |
 | `payload_schema` | `id` | After-only re-check of the captured payload against `io.output.schema`. Emit-time payload validation already runs when that schema is present. |
 | `gate` | `id`, `kind` | Emit: last `ask_operator` exchange of this kind in this attempt. After: relevant operator interaction over the run so far. The stage must declare the matching `gate_kinds` value. |
-| `checkout_changes` | `id` | Stageflow compares checkout state before and after the attempt and requires a real change. Optional `path_fields` reconciles actual changes with required string-array fields in `io.output.schema`. After-only. |
+| `checkout_changes` | `id` | Stageflow compares checkout state against a baseline taken when the stage first started and requires a real change. Retries, resumes and repairs of the stage keep that baseline (`stages/<stage>/completion-checkout-baseline.json`), so edits an earlier attempt made still count; a feedback-loop replay and each clone instance start from a fresh one. The failure message names claimed paths that did not change since then. Optional `path_fields` reconciles actual changes with required string-array fields in `io.output.schema`. After-only. |
 
 `gate.kind` is one of `free_text`, `confirm`, `multi_question`, or
 `artifact_backed`.

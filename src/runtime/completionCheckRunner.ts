@@ -94,6 +94,8 @@ export type CompletionCheckRunnerInput = {
   checkout?: CheckoutCapability;
   /** Why the runtime could not establish the required pre-stage baseline. */
   checkoutError?: string;
+  /** Names the baseline in failure messages, e.g. `stage implement first started (attempt 1)`. */
+  checkoutBaselineLabel?: string;
   checklistAttestations?: readonly ChecklistAttestation[];
   /** Re-runs the Host login check against the stage's own browser session. */
   browserLogin?: () => Promise<{
@@ -527,7 +529,7 @@ async function runCheckoutChangesCheck(
       changes,
       ...(check.path_fields !== undefined ? { claimed_paths: paths } : {}),
     };
-    if (changes.length === 0) return result(check, "failed", evidence, "checkout has no changes from this attempt");
+    if (changes.length === 0) return result(check, "failed", evidence, `checkout has no changes since ${input.checkoutBaselineLabel ?? "this attempt started"}`);
     if (invalid.length > 0) return result(check, "failed", evidence, `invalid claimed checkout paths: ${invalid.join(", ")}`);
     if (check.path_fields !== undefined) {
       const claimed = new Set(paths);
@@ -537,7 +539,16 @@ async function runCheckoutChangesCheck(
       if (missing.length > 0) evidence.missing_claimed_paths = missing;
       if (unclaimed.length > 0) evidence.unclaimed_changed_paths = unclaimed;
       if (missing.length > 0 || unclaimed.length > 0) {
-        return result(check, "failed", evidence, "claimed checkout paths do not match observed changes");
+        const since = input.checkoutBaselineLabel ?? "this attempt started";
+        const parts = [
+          ...(missing.length > 0
+            ? [`claimed but unchanged since ${since}: ${missing.join(", ")}`]
+            : []),
+          ...(unclaimed.length > 0
+            ? [`changed but not claimed: ${unclaimed.join(", ")}`]
+            : []),
+        ];
+        return result(check, "failed", evidence, `claimed checkout paths do not match observed changes (${parts.join("; ")})`);
       }
     }
     return result(check, "passed", evidence);
