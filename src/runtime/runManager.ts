@@ -5,6 +5,15 @@ import { QueuedDoneRegistry } from "./queuedDone.js";
 import { RetryStartGate } from "./retryStartGate.js";
 import { WorkGate } from "./workGate.js";
 import { drainActiveStages as drainStageProcesses } from "./stageDrain.js";
+import {
+  dropEngineShadowAction,
+  engineShadowEnabled,
+  finishEngineShadow,
+  interruptEngineShadows,
+  noteEngineShadowAction,
+  noteEngineShadowResume,
+  observeRunStore,
+} from "./engineShadow.js";
 import { constants } from "node:fs";
 import { RunSubmissionExistsError, type RunSubmission, type RunSubmissionRecord } from "../runstore/submission.js";
 import { access, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -512,6 +521,7 @@ export class RunManager {
       onBeforeQueuedMaterialize?: (runId: string) => void | Promise<void>;
     },
   ) {
+    if (engineShadowEnabled()) options.store = observeRunStore(options.store);
     this.cwd = options.cwd ?? process.cwd();
     this.projectRoot = options.projectRoot ?? this.cwd;
     this.isGitProject = options.isGitProject ?? false;
@@ -591,7 +601,8 @@ export class RunManager {
   async drainActiveStages(options: {
     deadlineMs: number;
     isEscalated?: () => boolean;
-  }): Promise<{ forced: boolean }> {
+  }  ): Promise<{ forced: boolean }> {
+    interruptEngineShadows();
     return drainStageProcesses(
       {
         store: this.options.store,
@@ -1912,7 +1923,13 @@ export class RunManager {
     stageId: string,
     options?: { awaitRoot?: boolean },
   ): Promise<RetryStageResult> {
-    return this.retryStageInternal(runId, stageId, options?.awaitRoot !== false);
+    noteEngineShadowAction(runId, { type: "retry", stageId });
+    const result = await this.retryStageInternal(runId, stageId, options?.awaitRoot !== false);
+    if (!result.ok) {
+      dropEngineShadowAction(runId, "retry", stageId);
+      finishEngineShadow(runId);
+    }
+    return result;
   }
 
   async resumeTimedOutStage(
@@ -1922,7 +1939,9 @@ export class RunManager {
   ): Promise<RetryStageResult> {
     const blocked = this.refuseNewWork();
     if (blocked) return blocked;
-    return await resumeTimedOutWait(
+    noteEngineShadowAction(runId, { type: "resume", stageId });
+    try {
+      return await resumeTimedOutWait(
       {
         store: this.options.store,
         guard: this.resumeGuard,
@@ -1962,6 +1981,9 @@ export class RunManager {
       stageId,
       options,
     );
+    } finally {
+      finishEngineShadow(runId);
+    }
   }
 
   async recoverManualStage(
@@ -2460,6 +2482,7 @@ export class RunManager {
         if (insertedForResume) {
           this.removeActiveEntry(runId, false);
         }
+        finishEngineShadow(runId);
         return {
           ok: true,
           effect: "abandoned",
@@ -2498,6 +2521,7 @@ export class RunManager {
       });
       this.registerResumeUntrack(runId, done);
       const rest = await done;
+      if (rest.outcome !== "waiting") finishEngineShadow(runId, rest.reason);
       if (rest.outcome === "failed") {
         return {
           ok: false,
@@ -3875,6 +3899,7 @@ export class RunManager {
       const runProjectRoot = meta.project_root ?? this.projectRoot;
       const { meta: loadedMeta, task, loaded, workspaceDir } =
         await loadRunContext(this.options.store, runId, this.cwd);
+      noteEngineShadowResume(workspaceDir, runId, loadedMeta.pipeline_id);
       const promise = runPipelineDag({
         prepared: {
           task,
@@ -3895,6 +3920,9 @@ export class RunManager {
         stageProcessLauncher: this.stageProcessLauncher,
         initialSchedule: hydrated,
         schedulingHalt: this.workGate.ensureHalt(runId),
+      }).then((result) => {
+        if (result.outcome !== "waiting") finishEngineShadow(runId, result.reason);
+        return result;
       }).finally(() => {
         void syncRunStatusFromStages(this.options.store, runId).catch(() => {});
       });

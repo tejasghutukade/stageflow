@@ -19,6 +19,7 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { StageHitlController } from "../hitl/controller.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
+import { finishEngineShadow } from "./engineShadow.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import {
   assertStageRetryEligible,
@@ -304,6 +305,7 @@ export class RunRetryCoordinator {
       rejectPendingRootWaiters(new RetryCoordinatorInactiveError(runId));
       rejectPendingEnqueues(new RetryCoordinatorInactiveError(runId));
       this.sessions.delete(runId);
+      finishEngineShadow(runId);
     });
 
     this.sessions.set(runId, {

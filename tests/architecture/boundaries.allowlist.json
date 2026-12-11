@@ -254,6 +254,7 @@
     "src/runtime/containerLimits.ts",
     "src/runtime/credentialBinding.ts",
     "src/runtime/credentialMaterialisation.ts",
+    "src/runtime/engineShadow.ts",
     "src/runtime/gitCheckoutCapability.ts",
     "src/runtime/gitWorktreeCheckout.ts",
     "src/runtime/pipelineRunner.ts",

@@ -131,6 +131,10 @@
   "src/runtime/containerLimits.ts": {
     "cached": "host-constant"
   },
+  "src/runtime/engineShadow.ts": {
+    "shadowSessions": "run-keyed",
+    "shadowWrappers": "run-keyed"
+  },
   "src/runtime/hostWorkGate.ts": {
     "block": "host-constant"
   },
