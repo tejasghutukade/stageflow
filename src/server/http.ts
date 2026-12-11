@@ -358,7 +358,10 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
         }),
       );
     })
-    .then(() => ownTimerDriver?.start());
+    .then(() => ownTimerDriver?.start())
+    .catch((err: unknown) => {
+      console.error(`agent schedule start failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
   const workshopPin = deps.workshopPin;
   const operatorHost =
     workshopOperatorHost ??

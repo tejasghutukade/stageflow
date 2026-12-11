@@ -276,6 +276,29 @@ describe("GitHub poll triggers on durable timers", () => {
     }
   });
 
+  it("a later reconcile does not set an armed poll timer again", async () => {
+    const env = await setup([{ name: "github.trigger.yaml", body: await fixtureBody(githubFixture) }]);
+    try {
+      const timers = new MemoryTimerStore();
+      const pollSets: string[] = [];
+      const originalSet = timers.set.bind(timers);
+      timers.set = async (timer) => {
+        if (timer.kind === "trigger.github_poll") pollSets.push(timer.dueAt);
+        return originalSet(timer);
+      };
+      const { source } = pollSource(env, timers, 60_000);
+      await source.start(async () => {});
+      const reconcile = { "trigger.reconcile": () => source.reconcile() };
+      const now = Date.now();
+      await runDueTimers({ timers, runStore: env.store, handlers: reconcile, nowIso: new Date(now + 5_000).toISOString() });
+      expect(pollSets, "first reconcile arms the new trigger").toHaveLength(1);
+      await runDueTimers({ timers, runStore: env.store, handlers: reconcile, nowIso: new Date(now + 70_000).toISOString() });
+      expect(pollSets, "second reconcile leaves it alone").toHaveLength(1);
+    } finally {
+      await env.cleanup();
+    }
+  });
+
   it("an interval of 0 creates no timers and cancels the ones that exist", async () => {
     const env = await setup([{ name: "github.trigger.yaml", body: await fixtureBody(githubFixture) }]);
     try {
@@ -338,6 +361,70 @@ describe("agent schedules on durable timers", () => {
     time.advance(24 * 60 * 60 * 1000);
     await run();
     expect(onFire, "a disabled agent never fires again").toHaveBeenCalledOnce();
+  });
+
+  it("does not hold the driver while a scheduled turn runs, and does not start a second turn on top of it", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    const timers = new MemoryTimerStore();
+    const source = new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 100 * 24 * 3_600_000, now: () => time.now });
+    let finish!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const onFire = vi.fn(() => turn);
+    const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handlers = { "trigger.reconcile": () => source.reconcile(), "agent.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
+    const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
+    try {
+      await source.start(onFire);
+      await run();
+      time.advance(24 * 60 * 60 * 1000);
+      await run(); // returns although the turn has not finished
+      expect(onFire).toHaveBeenCalledOnce();
+      expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-17T09:00:00.000Z");
+      time.advance(24 * 60 * 60 * 1000);
+      await run();
+      expect(onFire, "the previous turn is still running").toHaveBeenCalledOnce();
+      expect(logError).toHaveBeenCalledWith(expect.stringContaining("previous turn still running"));
+      finish();
+      await turn;
+      await new Promise((resolve) => setImmediate(resolve));
+      time.advance(24 * 60 * 60 * 1000);
+      await run();
+      expect(onFire).toHaveBeenCalledTimes(2);
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
+  it("reconcile moves a schedule edited to fire sooner up, and cancels the timer of a disabled agent", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    const timers = new MemoryTimerStore();
+    const source = new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 60_000, now: () => time.now });
+    const handlers = { "trigger.reconcile": () => source.reconcile(), "agent.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
+    const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
+    await source.start(async () => undefined);
+    await run();
+    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+
+    service.schedules.setNextRun(project, "digest", "2026-10-20T09:00:00.000Z"); // a later stored run than the cron gives
+    time.advance(60_000);
+    await run();
+    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+
+    await service.setEnabled(project, "digest", false, { source: "console" });
+    time.advance(60_000);
+    await run();
+    // Only the next reconcile is left; the agent's timer is gone.
+    expect(await timers.nextDueAt()).toBe(new Date(time.now.getTime() + 60_000).toISOString());
   });
 
   it("an interval of 0 creates no timers", async () => {

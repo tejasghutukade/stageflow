@@ -75,6 +75,8 @@ export class AgentScheduleSource {
   private onFire: ((event: AgentScheduleFireEvent) => Promise<void>) | undefined;
   /** Timer ids this process has set, so an agent whose schedule went away gets cancelled. */
   private readonly known = new Set<string>();
+  /** Agents with a scheduled turn still in flight. */
+  private readonly running = new Set<string>();
 
   constructor(options: AgentScheduleSourceOptions) {
     this.timers = options.timers;
@@ -221,17 +223,25 @@ export class AgentScheduleSource {
         );
       }
       if (following) yield* timers.set(source.agentTimer(agentId, following));
-      yield* Effect.promise(async () => {
-        try {
-          await onFire({ agentId, message: candidate.schedule.message ?? "Scheduled check-in." });
-        } catch (err) {
+      // The turn runs detached: awaiting a whole model turn here would hold the driver's single
+      // fiber and delay every schedule trigger and GitHub poll behind it. A turn still running
+      // when the next occurrence is due is not started a second time.
+      if (following) source.service.schedules.setNextRun(source.projectRoot, agentId, following.toISOString());
+      if (source.running.has(agentId)) {
+        source.logError(`scheduled turn skipped for agent "${agentId}": previous turn still running`);
+        return;
+      }
+      source.running.add(agentId);
+      void Promise.resolve()
+        .then(() => onFire({ agentId, message: candidate.schedule.message ?? "Scheduled check-in." }))
+        .catch((err: unknown) => {
           source.logError(
             `scheduled turn failed for agent "${agentId}": ${err instanceof Error ? err.message : String(err)}`,
           );
-        } finally {
-          if (following) source.service.schedules.setNextRun(source.projectRoot, agentId, following.toISOString());
-        }
-      });
+        })
+        .finally(() => {
+          source.running.delete(agentId);
+        });
     });
   }
 

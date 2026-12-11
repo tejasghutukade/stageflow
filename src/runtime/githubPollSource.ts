@@ -19,6 +19,8 @@ import { matchesEventFilter } from "./triggerEventMatch.js";
 import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
 
 export const DEFAULT_GITHUB_POLL_INTERVAL_MS = 60_000;
+/** A hung GitHub request must not hold the timer driver's fiber. */
+const GITHUB_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_GITHUB_TOKEN_SECRET = "GITHUB_TOKEN";
 
 const GITHUB_REPO_RE = /^[^\s/]+\/[^\s/]+$/;
@@ -78,6 +80,7 @@ export function defaultCreateGithubClient(token: string): GithubPollClient {
           sort: "updated",
           direction: "desc",
           per_page: 30,
+          request: { signal: AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS) },
           ...(etag !== undefined ? { headers: { "If-None-Match": etag } } : {}),
         });
       } catch (err) {
