@@ -7,10 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.73.11] - 2026-12-11
+## [0.73.12] - 2026-12-11
 
 ### Changed
 - Schedule triggers, GitHub polls and agent schedules run on durable timers; an overdue schedule fires once after a restart. Behavior for a local user is unchanged: `STAGEFLOW_TRIGGER_TICK_INTERVAL_MS`, `STAGEFLOW_GITHUB_POLL_INTERVAL_MS` and `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS` still set how often the catalog is re-scanned (GitHub: how often each trigger polls), and `0` still turns a source off. The store gets a `timers` table (schema version 36).
+
+## [0.73.11] - 2026-12-11
+
+### Fixed
+- `checkout_changes` judges a stage against the checkout as it was when the stage first started, not when the current attempt started. Retries, resumes and repairs of a stage no longer fail because an earlier attempt already made the edits. A feedback-loop replay of a stage and each clone instance still start from a fresh baseline. The failure message now names the claimed paths that did not change and the baseline they were judged against. This is Host code, so retries of runs already stored use it too: the first retry after the upgrade reuses the earliest attempt's `completion-checkout-before.json` when no stage-level baseline exists yet.
 
 ## [0.73.10] - 2026-12-11
 
