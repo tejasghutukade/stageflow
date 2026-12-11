@@ -4,6 +4,7 @@ import type { StageEnvelope } from "../types/envelope.js";
 import {
   carryOf,
   decide,
+  effectiveDag,
   foldRunState,
   type AttemptCarry,
   type EnginePipeline,
@@ -220,6 +221,7 @@ export async function runEngine(
 
   const selectRoute = (
     routes: RouteFunctionPort,
+    dag: EnginePipeline["dag"],
     stageInstanceId: string,
     attempt: number,
     envelope: StageEnvelope,
@@ -234,7 +236,7 @@ export async function runEngine(
           stageInstanceId,
           attempt,
           envelope,
-          children: eligibleRouteChildren(pipeline.dag, stageInstanceId, envelope.payload),
+          children: eligibleRouteChildren(dag, stageInstanceId, envelope.payload),
           signal: attempts.signal,
         });
       } catch (error) {
@@ -414,6 +416,14 @@ export async function runEngine(
             replayId: command.replayId,
             replayNumber: command.replayNumber,
           });
+        } else if (command.type === "MintInstances") {
+          batch.push({
+            type: "InstancesMinted",
+            emitterId: command.emitterId,
+            emitterAttempt: command.emitterAttempt,
+            catalogChildId: command.catalogChildId,
+            instanceIds: command.instanceIds,
+          });
         } else if (command.type === "RejectAfterSuccess") {
           batch.push({
             type: "AttemptRejectedAfterSuccess",
@@ -460,7 +470,10 @@ export async function runEngine(
         for (const [id, attempt, carry] of toLaunch) launch(id, attempt, carry);
       }
       for (const [id, attempt, mode, answers] of toResume) resume(id, attempt, mode, answers);
-      if (routes !== undefined) for (const [id, attempt, envelope] of toSelect) selectRoute(routes, id, attempt, envelope);
+      if (routes !== undefined) {
+        const dag = effectiveDag(pipeline, events);
+        for (const [id, attempt, envelope] of toSelect) selectRoute(routes, dag, id, attempt, envelope);
+      }
       if (batch.length > 0) continue;
 
       if (inFlight.size === 0) {

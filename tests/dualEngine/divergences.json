@@ -144,5 +144,17 @@
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After an abandon the current engine halts scheduling and leaves the stages after the source not started. The new engine fails the source by the normal failure rules, which skip them with upstream_failed.",
     "issue": 161
+  },
+  "clone-chain-loop-from-join/loop gather: send back once, then continue": {
+    "fields": [
+      "stages.handle-item~1.envelope",
+      "stages.handle-item~1.final",
+      "stages.handle-item~2.envelope",
+      "stages.handle-item~2.final",
+      "stages.handle-item~3.envelope",
+      "stages.handle-item~3.final"
+    ],
+    "reason": "Intentional, decided in #162, stays until the current engine is retired. When a replay mints a new cohort, the current engine marks every instance of the old cohort skipped, including the ones that succeeded. The new engine keeps a succeeded instance as it was and skips only the others with superseded; the Join waits on the new cohort.",
+    "issue": 162
   }
 }

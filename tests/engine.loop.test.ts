@@ -17,26 +17,28 @@ import {
 } from "./helpers/engineHarness.js";
 
 describe("runEngine: unsupported features", () => {
-  const cases: Array<[string, string]> = [
-    ["clone-chain-loop-from-join", "feedback_loop_clone"],
-    ["clone-chain-smallest", "clone"],
-  ];
-  for (const [fixture, feature] of cases) {
-    it(`${fixture} throws ENGINE_UNSUPPORTED_FEATURE and leaves the log empty`, async () => {
-      const pipeline = await loadEnginePipeline(fixture);
-      expect(unsupportedEngineFeatures(pipeline)).toContain(feature);
-      const { store, runId } = newRunStore();
-      const executor = scriptedExecutor();
-      const error = await runScenario({ pipeline, store, executor }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(EngineError);
-      expect((error as EngineError).code).toBe("ENGINE_UNSUPPORTED_FEATURE");
-      expect((error as EngineError).details).toContain(feature);
-      expect(await store.read(LOCAL_OWNER, runId)).toEqual([]);
-      expect(executor.calls).toEqual([]);
-    });
-  }
+  it("refuses a legacy fork snapshot with ENGINE_UNSUPPORTED_FEATURE and leaves the log empty", async () => {
+    const base = await loadEnginePipeline("linear-explicit");
+    const pipeline = {
+      dag: {
+        ...base.dag,
+        nodes: base.dag.nodes.map((node, index) =>
+          index === 0 ? { ...node, fork: { select: "one" as const, allow_none: false } } : node,
+        ),
+      },
+    };
+    expect(unsupportedEngineFeatures(pipeline)).toEqual(["fork"]);
+    const { store, runId } = newRunStore();
+    const executor = scriptedExecutor();
+    const error = await runScenario({ pipeline, store, executor }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect((error as EngineError).code).toBe("ENGINE_UNSUPPORTED_FEATURE");
+    expect((error as EngineError).details).toContain("fork");
+    expect(await store.read(LOCAL_OWNER, runId)).toEqual([]);
+    expect(executor.calls).toEqual([]);
+  });
 
-  it("supports every linear, DAG and feedback-loop fixture", async () => {
+  it("supports every linear, DAG, feedback-loop and Clone Chain fixture", async () => {
     for (const fixture of [
       "linear-explicit",
       "route-linear",
@@ -54,6 +56,10 @@ describe("runEngine: unsupported features", () => {
       "route-loop-new-session",
       "route-loop-wait-human",
       "route-if-all-gated-loop",
+      "clone-chain-smallest",
+      "clone-chain-parallel",
+      "clone-chain-sequential",
+      "clone-chain-loop-from-join",
     ]) {
       expect(unsupportedEngineFeatures(await loadEnginePipeline(fixture))).toEqual([]);
     }

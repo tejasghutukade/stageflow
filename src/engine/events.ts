@@ -51,7 +51,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("StageSkipped"),
     stageInstanceId: nonEmpty,
-    reason: z.enum(["route_not_taken", "join_stalled", "upstream_failed", "operator"]),
+    reason: z.enum(["route_not_taken", "join_stalled", "upstream_failed", "operator", "superseded"]),
     causeStageInstanceId: nonEmpty.optional(),
   }),
   z.object({
@@ -114,7 +114,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
     type: z.literal("AttemptRejectedAfterSuccess"),
     stageInstanceId: nonEmpty,
     attempt,
-    code: z.enum(["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE"]),
+    code: z.enum(["FEEDBACK_MAX_REPLAYS", "FEEDBACK_LOOP_ACTIVE", "CLONE_MINT_FAILED"]),
     reason: z.string(),
   }),
   z.object({
@@ -134,6 +134,7 @@ export const runEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("InstancesMinted"),
     emitterId: nonEmpty,
+    emitterAttempt: attempt,
     catalogChildId: nonEmpty,
     instanceIds: z.array(nonEmpty),
   }),

@@ -7,11 +7,20 @@ import {
   pickStalledJoinSkips,
   type StageScheduleState,
 } from "../config/joinReadiness.js";
-import { skipRejectedNeedDependents } from "../runtime/cloneSchedule.js";
+import {
+  cloneFailFastSkipIds,
+  cloneFailureContinuesSchedule,
+  cloneScheduleAllowsRun,
+  mint,
+  skipRejectedNeedDependents,
+  type MintResult,
+} from "../runtime/cloneSchedule.js";
 import { feedbackRouteStageIds, postSourceStageIds } from "../runtime/feedbackLoopRoute.js";
 import { functionSelectionReleases } from "../runtime/functionRouteSelection.js";
 import type { FeedbackLoopContext } from "../agent/port.js";
 import type { RunPipelineDagSnapshot } from "../runstore/port.js";
+import { appendCloneInstances } from "../runstore/pipelineDagSnapshot.js";
+import { cloneInstanceOrdinal } from "../runstore/stageInstanceId.js";
 import type { RecoveryPolicy } from "../types/completion.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StageGateKind } from "../types/stage.js";
@@ -43,7 +52,7 @@ export type Command =
   | {
       type: "SkipStage";
       stageInstanceId: string;
-      reason: "join_stalled" | "upstream_failed" | "route_not_taken";
+      reason: "join_stalled" | "upstream_failed" | "route_not_taken" | "superseded";
       causeStageInstanceId?: string;
     }
   | { type: "SelectRoute"; stageInstanceId: string; attempt: number }
@@ -68,12 +77,54 @@ export type Command =
       type: "RejectAfterSuccess";
       stageInstanceId: string;
       attempt: number;
-      code: "FEEDBACK_MAX_REPLAYS" | "FEEDBACK_LOOP_ACTIVE";
+      code: "FEEDBACK_MAX_REPLAYS" | "FEEDBACK_LOOP_ACTIVE" | "CLONE_MINT_FAILED";
       reason: string;
     }
   | { type: "ParkSendBack"; sourceId: string; sourceAttempt: number; loopId: string; targetId: string }
   | { type: "ContinueLoop"; sourceId: string; sourceAttempt: number; loopId: string }
+  | {
+      type: "MintInstances";
+      emitterId: string;
+      emitterAttempt: number;
+      catalogChildId: string;
+      instanceIds: string[];
+    }
   | { type: "FinishRun"; status: "succeeded" | "failed" | "cancelled" };
+
+/** One `InstancesMinted`: the clone instances of one successful emitter attempt. */
+export type FoldedCohort = {
+  emitterId: string;
+  emitterAttempt: number;
+  catalogChildId: string;
+  instanceIds: string[];
+  /** `<emitterId>:<emitterAttempt>`, the `active_fork_generation_id` a replayed Join carries. */
+  generationId: string;
+};
+
+export function cloneGenerationId(emitterId: string, emitterAttempt: number): string {
+  return `${emitterId}:${emitterAttempt}`;
+}
+
+type MintedEvent = Extract<StoredRunEvent["event"], { type: "InstancesMinted" }>;
+
+function applyMinted(dag: RunPipelineDagSnapshot, event: MintedEvent): RunPipelineDagSnapshot {
+  const startAt = cloneInstanceOrdinal(event.instanceIds[0] ?? "", event.catalogChildId);
+  return appendCloneInstances(dag, {
+    catalogId: event.catalogChildId,
+    predecessorId: event.emitterId,
+    count: event.instanceIds.length,
+    ...(startAt !== undefined ? { startAt } : {}),
+  }).snapshot;
+}
+
+/** The DAG the run is working on: `pipeline.dag` plus every `InstancesMinted`, in log order. */
+export function effectiveDag(pipeline: EnginePipeline, events: readonly StoredRunEvent[]): RunPipelineDagSnapshot {
+  let dag = pipeline.dag;
+  for (const { event } of events) {
+    if (event.type === "InstancesMinted") dag = applyMinted(dag, event);
+  }
+  return dag;
+}
 
 /** `loop:<sourceId>`. Deterministic, so `decide` can name the loop and its replays. */
 export function feedbackLoopId(sourceId: string): string {
@@ -239,6 +290,8 @@ export function readGateWindows(events: readonly StoredRunEvent[]): Map<string, 
 
 export type FoldedRun = {
   instances: ReadonlyMap<string, FoldedInstance>;
+  /** Clone cohorts in the order they were minted. */
+  cohorts: readonly FoldedCohort[];
   loops: ReadonlyMap<string, FoldedLoop>;
   /** `SchedulingHalted`: no new scheduling for the rest of the run. */
   halt: { stageInstanceId: string; code: SchedulingHaltCode; reason: string } | undefined;
@@ -299,6 +352,7 @@ function joinStallCause(pipeline: EnginePipeline, stageInstanceId: string, folde
 export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
   const instances = new Map<string, FoldedInstance>();
   const loops = new Map<string, FoldedLoop>();
+  const cohorts: FoldedCohort[] = [];
   let dag: RunPipelineDagSnapshot | undefined;
   let cancelled = false;
   let halt: FoldedRun["halt"];
@@ -582,6 +636,34 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
         }
         break;
       }
+      case "InstancesMinted": {
+        if (dag === undefined) break;
+        dag = applyMinted(dag, event);
+        const generationId = cloneGenerationId(event.emitterId, event.emitterAttempt);
+        cohorts.push({
+          emitterId: event.emitterId,
+          emitterAttempt: event.emitterAttempt,
+          catalogChildId: event.catalogChildId,
+          instanceIds: [...event.instanceIds],
+          generationId,
+        });
+        for (const node of dag.nodes) {
+          const inst = instances.get(node.id);
+          if (node.needs !== event.catalogChildId || inst?.replayCarry === undefined) continue;
+          instances.set(node.id, {
+            ...inst,
+            replayCarry: {
+              ...inst.replayCarry,
+              feedback: {
+                ...inst.replayCarry.feedback,
+                active_fork_generation_id: generationId,
+                active_fork_clone_stage_ids: [...event.instanceIds],
+              },
+            },
+          });
+        }
+        break;
+      }
       case "SchedulingHalted":
         halt ??= { stageInstanceId: event.stageInstanceId, code: event.code, reason: event.reason };
         break;
@@ -622,7 +704,7 @@ export function foldRunState(events: readonly StoredRunEvent[]): FoldedRun {
       },
     });
   }
-  return { instances, loops, halt, cancelled, finished };
+  return { instances, cohorts, loops, halt, cancelled, finished };
 }
 
 function toScheduleState(state: InstanceState | undefined): StageScheduleState {
@@ -804,15 +886,97 @@ function feedbackCommands(pipeline: EnginePipeline, folded: FoldedRun): Array<[s
   return out;
 }
 
+function mintCommands(
+  pipeline: EnginePipeline,
+  folded: FoldedRun,
+  states: ReadonlyMap<string, StageScheduleState>,
+): Command[] {
+  const { dag } = pipeline;
+  const out: Command[] = [];
+  for (const node of dag.nodes) {
+    if (node.clone_array_field === undefined) continue;
+    const inst = folded.instances.get(node.id);
+    if (inst?.state !== "succeeded" || inst.envelope === undefined || inst.envelope.status !== "success") continue;
+    if (folded.cohorts.some((c) => c.emitterId === node.id && c.emitterAttempt === inst.attempt)) continue;
+    let result: MintResult;
+    try {
+      result = mint(dag, node.id, inst.envelope);
+    } catch (error) {
+      result = { kind: "error", reason: error instanceof Error ? error.message : String(error) };
+    }
+    if (result.kind === "none") continue;
+    if (result.kind === "error") {
+      out.push({
+        type: "RejectAfterSuccess",
+        stageInstanceId: node.id,
+        attempt: inst.attempt,
+        code: "CLONE_MINT_FAILED",
+        reason: result.reason,
+      });
+      continue;
+    }
+    if (node.routeFunction !== undefined && inst.routeSelected?.includes(result.catalogChildId) !== true) continue;
+    out.push({
+      type: "MintInstances",
+      emitterId: node.id,
+      emitterAttempt: inst.attempt,
+      catalogChildId: result.catalogChildId,
+      instanceIds: result.instanceIds,
+    });
+    for (const cohort of folded.cohorts) {
+      if (cohort.emitterId !== node.id) continue;
+      for (const id of cohort.instanceIds) {
+        const state = states.get(id);
+        if (state === "pending" || state === "failed") {
+          out.push({ type: "SkipStage", stageInstanceId: id, reason: "superseded" });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The stages an emitter's cohort holds: its clone children, and the Joins reading them,
+ * until the emitter's current success has minted. A replayed Join must not run on the old cohort.
+ */
+function heldByCohort(pipeline: EnginePipeline, folded: FoldedRun): Set<string> {
+  const { dag } = pipeline;
+  const held = new Set<string>();
+  for (const node of dag.nodes) {
+    if (node.clone_array_field === undefined) continue;
+    const inst = folded.instances.get(node.id);
+    const settled =
+      inst?.state === "succeeded" &&
+      (inst.envelope?.status !== "success" || folded.cohorts.some((c) => c.emitterId === node.id && c.emitterAttempt === inst.attempt));
+    if (settled) continue;
+    const definitions = new Set<string>();
+    for (const childId of dag.childrenOf[node.id] ?? []) {
+      held.add(childId);
+      definitions.add(dag.nodes.find((n) => n.id === childId)?.definition_id ?? childId);
+    }
+    for (const candidate of dag.nodes) {
+      if (predecessorEdges(candidate).some((edge) => definitions.has(edge.id))) held.add(candidate.id);
+    }
+  }
+  return held;
+}
+
+/** The first instance of each cohort starts without waiting for the cohort before it. */
+function cohortStarters(folded: FoldedRun): Set<string> {
+  return new Set(folded.cohorts.flatMap((cohort) => cohort.instanceIds.slice(0, 1)));
+}
+
 /**
  * Pure: what the run does next, given the pipeline and its event log.
  * Commands come back ordered by `stageIndex`, then `stageInstanceId`.
  * No concurrency limit here; the engine loop applies it.
  */
-export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent[]): Command[] {
-  const { dag } = pipeline;
+export function decide(input: EnginePipeline, events: readonly StoredRunEvent[]): Command[] {
   const folded = foldRunState(events);
   if (folded.finished !== undefined) return [];
+  const pipeline: EnginePipeline = { dag: effectiveDag(input, events) };
+  const { dag } = pipeline;
 
   const states = new Map<string, StageScheduleState>();
   const envelopes = new Map<string, StageEnvelope>();
@@ -832,8 +996,14 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
     return active === 0 ? [{ type: "FinishRun", status: "cancelled" }] : [];
   }
 
+  const mints = mintCommands(pipeline, folded, states);
+  if (mints.length > 0) return mints;
+
   const failureHalted = dag.nodes.some(
-    (n) => states.get(n.id) === "failed" && !failureAccepted(pipeline, n.id, states),
+    (n) =>
+      states.get(n.id) === "failed" &&
+      !cloneFailureContinuesSchedule(dag, n.id, envelopes) &&
+      !failureAccepted(pipeline, n.id, states),
   );
   const schedulingHalted = folded.halt !== undefined;
   const halted = failureHalted || schedulingHalted;
@@ -895,6 +1065,20 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
       upstreamFailed.set(id, failed);
     });
   }
+  const cloneSkipped = new Set<string>();
+  for (const failed of sortCommands(
+    pipeline,
+    dag.nodes.filter((n) => states.get(n.id) === "failed").map((n) => n.id),
+  )) {
+    if (!cloneFailureContinuesSchedule(dag, failed, envelopes)) continue;
+    for (const id of cloneFailFastSkipIds(dag, failed, envelopes)) {
+      if (states.get(id) !== "pending" || upstreamFailed.has(id)) continue;
+      upstreamFailed.set(id, failed);
+      cloneSkipped.add(id);
+    }
+  }
+  const cohortHold = heldByCohort(pipeline, folded);
+  const starters = cohortStarters(folded);
   const readyIds = halted || haltCommand !== undefined
     ? []
     : dag.nodes
@@ -902,7 +1086,10 @@ export function decide(pipeline: EnginePipeline, events: readonly StoredRunEvent
           (n) =>
             states.get(n.id) === "pending" &&
             !held.has(n.id) &&
-            joinAllowsRun(dag, n.id, states, envelopes, selections),
+            !cohortHold.has(n.id) &&
+            !cloneSkipped.has(n.id) &&
+            joinAllowsRun(dag, n.id, states, envelopes, selections) &&
+            (starters.has(n.id) || cloneScheduleAllowsRun(dag, n.id, states, envelopes)),
         )
         .map((n) => n.id);
 

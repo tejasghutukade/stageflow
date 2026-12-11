@@ -394,6 +394,12 @@ export function scenariosFor(fixture: string, pipeline: EnginePipeline): Scenari
     return { ...out, ...script };
   };
   if (LISTED_SCENARIOS_ONLY.has(fixture)) return FIXTURE_SCENARIOS[fixture] ?? [];
+  if (nodes.some((n) => n.clone_array_field !== undefined)) {
+    return cloneChainScenarios(pipeline, CLONE_STAGE_PAYLOADS[fixture]).map((scenario) => ({
+      ...scenario,
+      script: continuingLoopSources(scenario.script, loopSources),
+    }));
+  }
   const scenarios: Scenario[] = [{ name: "all succeed", script: withBase({}) }];
   const ordered = ORDERED_FAILURES[fixture] ?? {};
   for (const node of nodes) {
@@ -441,6 +447,124 @@ function continuingLoopSources(script: DualEngineScript, loopSources: ReadonlySe
         ? { ...attempt, envelope: { ...attempt.envelope, feedback_loop: { action: "continue" as const } } }
         : attempt,
     );
+  }
+  return out;
+}
+
+/** Payloads a stage after a Join needs to pass its output schema, by fixture and stage. */
+const CLONE_STAGE_PAYLOADS: Record<string, Record<string, Record<string, unknown>>> = {
+  "clone-chain-join-outbound": { gather: { digest: "digest" } },
+};
+
+/** `n` Clone Array elements. Every key a fixture's item schema asks for is present, so each schema accepts them. */
+export const cloneItems = (n: number): Array<Record<string, unknown>> =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `item-${i + 1}`,
+    title: `Item ${i + 1}`,
+    body: `Body ${i + 1}`,
+    label: `Label ${i + 1}`,
+  }));
+
+const emitterEnvelope = (id: string, field: string, count: number) =>
+  okEnvelope(id, { payload: { [field]: cloneItems(count) } });
+
+/**
+ * Scenarios for every Clone Chain in the pipeline: all succeed; each chain's second instance fails
+ * (parallel: with the siblings finishing first or last; sequential: the later instances and the Join
+ * are skipped); that failure retried; an empty Clone Array. A Join that loops back before the emitter
+ * sends back once and continues, which mints a second cohort. Stages run through their output schemas,
+ * so every scripted instance carries the payload its schema asks for.
+ */
+export function cloneChainScenarios(pipeline: EnginePipeline, stagePayloads: Record<string, Record<string, unknown>> = {}): Scenario[] {
+  const { nodes, childrenOf } = pipeline.dag;
+  const emitters = nodes.filter((n) => n.clone_array_field !== undefined);
+  const chains = emitters.map((emitter) => {
+    const child = (childrenOf[emitter.id] ?? [])[0]!;
+    const count = Math.min(3, emitter.clone_cap ?? 3);
+    return { emitter, field: emitter.clone_array_field!, child, count, mode: emitter.clone_mode! };
+  });
+  const instanceOk = (id: string): ScriptedAttempt => ({
+    status: "succeeded",
+    envelope: okEnvelope(id, { payload: { id } }),
+  });
+  const baseScript = (cohorts = 1, emitterRuns = 1): DualEngineScript => {
+    const script: DualEngineScript = {};
+    for (const [id, payload] of Object.entries(stagePayloads)) {
+      script[id] = [{ status: "succeeded", envelope: okEnvelope(id, { payload }) }];
+    }
+    for (const chain of chains) {
+      script[chain.emitter.id] = Array.from({ length: emitterRuns }, () => ({
+        status: "succeeded" as const,
+        envelope: emitterEnvelope(chain.emitter.id, chain.field, chain.count),
+      }));
+      for (let k = 1; k <= chain.count * cohorts; k += 1) script[`${chain.child}~${k}`] = [instanceOk(`${chain.child}~${k}`)];
+    }
+    return script;
+  };
+  const out: Scenario[] = [{ name: "all succeed", script: baseScript() }];
+  for (const chain of chains) {
+    const failing = `${chain.child}~${Math.min(2, chain.count)}`;
+    const others = Array.from({ length: chain.count }, (_, i) => `${chain.child}~${i + 1}`).filter((id) => id !== failing);
+    const retried: DualEngineScript = {
+      ...baseScript(),
+      [failing]: [{ status: "failed", reason: "scripted failure", delayMs: ORDER_GAP_MS }, instanceOk(failing)],
+    };
+    if (chain.mode === "parallel" && others.length > 0) {
+      out.push(
+        {
+          name: `${failing} fails first`,
+          script: {
+            ...baseScript(),
+            [failing]: [{ status: "failed", reason: "scripted failure", delayMs: ORDER_GAP_MS }],
+            ...Object.fromEntries(others.map((id) => [id, [{ ...instanceOk(id), delayMs: 2 * ORDER_GAP_MS }]])),
+          },
+        },
+        {
+          name: `${failing} fails last`,
+          script: {
+            ...baseScript(),
+            [failing]: [{ status: "failed", reason: "scripted failure", delayMs: 2 * ORDER_GAP_MS }],
+          },
+        },
+      );
+    } else {
+      out.push({
+        name: `${failing} fails`,
+        script: { ...baseScript(), [failing]: [{ status: "failed", reason: "scripted failure", delayMs: ORDER_GAP_MS }] },
+      });
+    }
+    out.push({ name: `${failing} fails, then is retried`, script: retried, steps: [{ op: "retry", stageId: failing }] });
+  }
+  const [first] = chains;
+  if (first !== undefined) {
+    out.push({
+      name: `${first.emitter.id} emits an empty array`,
+      script: {
+        ...baseScript(),
+        [first.emitter.id]: [{ status: "succeeded", envelope: emitterEnvelope(first.emitter.id, first.field, 0) }],
+        // Another chain's emitter settles after the failure lands, so both engines see the run halted before it mints.
+        ...Object.fromEntries(
+          chains
+            .slice(1)
+            .map((chain) => [
+              chain.emitter.id,
+              [{ status: "succeeded" as const, envelope: emitterEnvelope(chain.emitter.id, chain.field, chain.count), delayMs: 2 * ORDER_GAP_MS }],
+            ]),
+        ),
+      },
+      dropOutputSchemas: true,
+    });
+  }
+  for (const source of nodes.filter((n) => n.feedback_loop !== undefined)) {
+    const policy = source.feedback_loop!;
+    const payload = {};
+    out.push({
+      name: `loop ${source.id}: send back once, then continue`,
+      script: {
+        ...baseScript(2, 2),
+        [source.id]: [sendBackFrom(source.id, policy.target, payload), continueFrom(source.id, payload)],
+      },
+    });
   }
   return out;
 }
