@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.12] - 2026-12-11
+
+### Changed
+- Schedule triggers, GitHub polls and agent schedules run on durable timers; an overdue schedule fires once after a restart. Behavior for a local user is unchanged: `STAGEFLOW_TRIGGER_TICK_INTERVAL_MS`, `STAGEFLOW_GITHUB_POLL_INTERVAL_MS` and `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS` still set how often the catalog is re-scanned (GitHub: how often each trigger polls), and `0` still turns a source off. The store gets a `timers` table (schema version 36).
+
 ## [0.73.11] - 2026-12-11
 
 ### Fixed

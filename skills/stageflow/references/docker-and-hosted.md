@@ -15,7 +15,7 @@ This skill was checked against Stageflow 0.57.0. The image is published when tha
 
 ## Published image
 
-The image is `ghcr.io/tejasghutukade/stageflow`. Each release is tagged `x.y.z` and `x.y` (same digest, linux/amd64 and linux/arm64). For this release that is `0.73.11` and `0.73`. Prefer a digest pin (`ghcr.io/tejasghutukade/stageflow@sha256:…`) for anything you will run again. The image is signed with keyless cosign on that digest.
+The image is `ghcr.io/tejasghutukade/stageflow`. Each release is tagged `x.y.z` and `x.y` (same digest, linux/amd64 and linux/arm64). For this release that is `0.73.12` and `0.73`. Prefer a digest pin (`ghcr.io/tejasghutukade/stageflow@sha256:…`) for anything you will run again. The image is signed with keyless cosign on that digest.
 The image already contains the CLI at `/usr/local/bin/sf`, the console assets, and the eval engine (promptfoo, about 1.2 GB under `/data/eval-engine/`). It does not contain a browser, `gh`, or your project's pipelines. It does not mount a Docker socket, so stage shell tools run inside this container.
 
 Defaults baked into the image:
@@ -39,13 +39,13 @@ A new volume is seeded from the image, including the baked eval engine. A bind m
 Local console, port published only on this machine. The published port stays on `127.0.0.1`. The process inside binds `0.0.0.0`, so `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` lets it start with no control token. That is safe only while the port is published on `127.0.0.1`; never use `-p 3847:3847` with it. To require a token, use `-e STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` instead of the opt-in; it wins when both are set.
 
 ```bash
-docker pull ghcr.io/tejasghutukade/stageflow:0.73.11
+docker pull ghcr.io/tejasghutukade/stageflow:0.73.12
 docker run --rm --name stageflow \
   -e STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1 \
   -e STAGEFLOW_PROVIDER_OPENROUTER_API_KEY \
   -p 127.0.0.1:3847:3847 \
   -v stageflow-data:/data \
-  ghcr.io/tejasghutukade/stageflow:0.73.11 \
+  ghcr.io/tejasghutukade/stageflow:0.73.12 \
   sf ui
 ```
 
@@ -63,8 +63,8 @@ When the port is not limited to this machine, set a token yourself and publish d
 
 ```bash
 export STAGEFLOW_CONTROL_TOKEN="$(openssl rand -hex 32)"
-docker pull ghcr.io/tejasghutukade/stageflow:0.73.11
-DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/tejasghutukade/stageflow:0.73.11)"
+docker pull ghcr.io/tejasghutukade/stageflow:0.73.12
+DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/tejasghutukade/stageflow:0.73.12)"
 docker run --rm --name stageflow \
   -e STAGEFLOW_CONTROL_TOKEN \
   -p 3847:3847 \
@@ -85,7 +85,7 @@ This is the standing Host without a Stageflow checkout. Save it where the user w
 ```yaml
 services:
   stageflow:
-    image: ghcr.io/tejasghutukade/stageflow:0.73.11
+    image: ghcr.io/tejasghutukade/stageflow:0.73.12
     command: ["sf", "ui"]
     ports:
       - "127.0.0.1:3847:3847"
@@ -118,7 +118,7 @@ After `curl -fsS http://127.0.0.1:3847/livez` returns 200, connect the harness a
 
 The Stageflow repository ships a `docker-compose.yml` that builds the image from the checkout and also builds a `stageflow-bash` sandbox. That file sets `image: ghcr.io/tejasghutukade/stageflow:local`, `command: ["sf", "ui"]`, the same localhost publish, and a Docker socket mount so stage shell tools can start sandbox containers. Mounting `/var/run/docker.sock` is root on the host. That file runs with no control token by default; set `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` in `.env` to turn it on. The container logs then print `Control token: <token>` on first start. Later starts reuse it and print the file path. If the logs don't show it (for example after a restart, when the token is reused), run `docker exec <container> cat /data/control-token`. Use it only when the user has a checkout and asked for that sandbox. It is not the path for a customer who installed this skill into their own project.
 
-To point that file at a published image instead of a local build, set the service `image` to `ghcr.io/tejasghutukade/stageflow:0.73.11` (or a digest) and remove the `build` key. Keep the socket mount only if you still want the sandbox.
+To point that file at a published image instead of a local build, set the service `image` to `ghcr.io/tejasghutukade/stageflow:0.73.12` (or a digest) and remove the `build` key. Keep the socket mount only if you still want the sandbox.
 A browser stage needs a second image. The published image has no Chromium. Build the recipe `docker/Dockerfile.browser` from a checkout with `BASE_IMAGE` set to the published digest, and mount a Host config file at `/data/config.yaml` that sets `browser.executable_path`. Do not put browser paths in pipeline YAML.
 
 ## Commands inside the container

@@ -157,6 +157,7 @@ describe("Host boot integrity", () => {
       expect(seen.some((s) => /integrity_check/i.test(s))).toBe(false);
       expect(seen.some((s) => /quick_check/i.test(s))).toBe(true);
 
+      await boot.stopTimerDriver();
       await boot.store!.close();
       boot.stopGcInterval();
       boot.stopScheduleSource();

@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Clock, Duration, Effect, Exit } from "effect";
 
 export function abortedError(): Error & { code: "aborted" } {
   return Object.assign(new Error("aborted"), { code: "aborted" as const });
@@ -35,12 +35,22 @@ export function withDeadline<A, E, B>(
   );
 }
 
+const defaultClock = Effect.runSync(Clock.clockWith(Effect.succeed));
+
+/**
+ * Sleep that never keeps the process alive. Under a non-default clock (the
+ * `TestClock` in tests) it sleeps on that clock so time can be advanced by hand.
+ */
 export function unrefSleep(ms: number): Effect.Effect<void> {
-  return Effect.callback((resume) => {
-    const timer = setTimeout(() => resume(Effect.void), ms);
-    timer.unref?.();
-    return Effect.sync(() => {
-      clearTimeout(timer);
-    });
-  });
+  return Clock.clockWith((clock) =>
+    clock !== defaultClock
+      ? clock.sleep(Duration.millis(ms))
+      : Effect.callback<void>((resume) => {
+          const timer = setTimeout(() => resume(Effect.void), ms);
+          timer.unref?.();
+          return Effect.sync(() => {
+            clearTimeout(timer);
+          });
+        }),
+  );
 }
