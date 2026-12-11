@@ -83,7 +83,6 @@ import {
   writeClaudeSessionMarker,
 } from "./claudeSession.js";
 import {
-  DEFAULT_STAGE_TIMEOUT_MS,
   runStageViaOpen,
   runtimeStageId,
   type StagePort,
@@ -335,9 +334,10 @@ async function runTurn(
   resumeSessionId: string | undefined,
   usage: StageUsage,
 ): Promise<ClaudeTurnOutcome> {
-  const timeoutMs = input.timeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS;
+  const timeoutMs = input.timeoutMs;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer =
+    timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs);
   const activityMapper = createClaudeActivityMapper();
   const emitCapture: EmitCapture = {};
   const askCapture: AskOperatorCapture = {};
@@ -560,7 +560,7 @@ async function runTurn(
         kind: "completed",
         result: {
           ok: false,
-          reason: stageTimeoutReason(timeoutMs),
+          reason: stageTimeoutReason(timeoutMs ?? 0),
           envelope: emitCapture.envelope,
           usage,
         },
@@ -571,7 +571,7 @@ async function runTurn(
         kind: "completed",
         result: {
           ok: false,
-          reason: stageTimeoutReason(timeoutMs),
+          reason: stageTimeoutReason(timeoutMs ?? 0),
           envelope: emitCapture.envelope,
           usage,
         },
@@ -587,7 +587,7 @@ async function runTurn(
       },
     };
   } finally {
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
     input.onActivity?.({ event: "agent_end" });
   }
 }

@@ -237,5 +237,3 @@ export function createCompletedOnlyStageHandle(options: {
     },
   };
 }
-
-export const DEFAULT_STAGE_TIMEOUT_MS = 60 * 60 * 1000;

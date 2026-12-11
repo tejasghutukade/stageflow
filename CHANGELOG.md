@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.9] - 2026-12-11
+
+### Changed
+- A stage with no `timeout_ms` is no longer stopped after 60 minutes. Stageflow imposes no time limit unless the stage sets `timeout_ms`; with it set, behavior is unchanged. A run keeps the catalog revision it started with, so a run started before this change keeps the 60-minute limit; start a new run to get the new behavior.
+
 ## [0.73.8] - 2026-12-10
 
 ### Changed
