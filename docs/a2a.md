@@ -212,7 +212,7 @@ The message carries one structured data part, mirroring the MCP tool's call shap
 | Terminal retention | Completed/failed tasks and their frozen artifacts are deleted 30 days after they finished |
 | Message tombstones | Deduplication records for a given message ID are kept 90 days, then a resend of that ID is treated as new |
 
-Retention runs on an hourly sweep while the host is up (`A2aHost.pruneExpired`); nothing is deleted eagerly on every request. Nonterminal tasks are never auto-deleted — a stuck task is an operator-visible signal, not silent cleanup.
+Retention runs on an hourly sweep while the host is up (`A2aHost.pruneExpired`); nothing is deleted eagerly on every request. Nonterminal tasks are never auto-deleted — a stuck task is an operator-visible signal, not silent cleanup. A2A does not use the shared inbound-event store: a repeat has to return the earlier task, and the same message id with different content is a conflict.
 
 ## Deploying behind a gateway
 

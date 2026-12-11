@@ -266,6 +266,8 @@ export type OperatorRouteDeps = {
   secretSource?: import("../secrets/secretSource.js").SecretSource;
   /** Channel-namespace secrets for trigger routes. */
   secrets?: import("../channels/secretStore.js").ChannelSecretStore;
+  /** Delivery dedupe for webhook triggers. */
+  inboundEvents?: import("../inbound/inboundEventStore.js").InboundEventStore;
   /** Host memories. Guide and MCP use the same host the console does. */
   memories?: MemoryHost;
   /** Filled as the sandbox listener starts; Guide reads cardsReachable for HTML cards. */
@@ -741,6 +743,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
             readRawBody,
             auditLog,
             ...(deps.secrets ? { secrets: deps.secrets } : {}),
+            ...(deps.inboundEvents ? { inboundEvents: deps.inboundEvents } : {}),
           }))
         ) {
           return true;
@@ -858,6 +861,7 @@ async function launchUiServer(
           ...(boot.channels ? { channels: boot.channels } : {}),
           ...(boot.secretSource ? { secretSource: boot.secretSource } : {}),
           ...(boot.secrets ? { secrets: boot.secrets } : {}),
+          ...(boot.inboundEvents ? { inboundEvents: boot.inboundEvents } : {}),
           ...(boot.memories ? { memories: boot.memories } : {}),
           ...(boot.sandboxAdvertised ? { sandboxAdvertised: boot.sandboxAdvertised } : {}),
           ...(options.agentConversationBackend

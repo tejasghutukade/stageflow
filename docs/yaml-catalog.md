@@ -1407,7 +1407,13 @@ Request handling, in order:
 4. Body parsed as JSON (only after the signature check, so a tampered-but-still-valid-JSON body fails on signature rather than slipping through because it happened to parse) → malformed JSON, or a non-object body, is `400`.
 5. `event.match` evaluated against the parsed payload, using the same subset-match `matchesEventFilter` the GitHub poller uses (`src/runtime/triggerEventMatch.ts`) → no match is `200 { fired: false }` — accepted but deliberately not fired, since a webhook provider often disables or retry-storms a subscription that doesn't return 2xx.
 6. Match → fires, same either/or rule as every other fire path: a catalog-mode trigger runs its fixed task; a dynamic-mode trigger runs with a `TaskFile` built from the payload (`input` carrying it as-is) → `201 { fired: true, runId }` (plus `queued`/`queuePosition` when the run queues, same shape as `/fire`).
-7. Optional `Idempotency-Key` request header (1 to 255 characters; longer or empty is `400`). The Host remembers the key per trigger. A second delivery with the same key does not start another run: it answers `201 { fired: true, runId, duplicate: true }` with the first run's id. Without the header every delivery fires, as before. Use the provider's delivery id (for example GitHub's `X-GitHub-Delivery` value) as the key.
+7. Dedupe key, first header that is present:
+   - `Idempotency-Key` (1 to 255 characters; longer or empty is `400`)
+   - `X-GitHub-Delivery`
+   - `X-Gitlab-Event-UUID`
+   - `Webhook-Id` (Standard Webhooks)
+   - `Svix-Id`
+   The Host records that key for the trigger before it starts a run. A second delivery does not start another run: `200 { fired: false, duplicate: true, runId }` with the first run's id. A delivery that arrives while the first is still starting answers `202 { fired: false, duplicate: true, in_progress: true }`. A start that fails forgets the key, so a retry can fire. With none of these headers every delivery fires. The key is never taken from a hash of the body. The run also keeps a `dispatch_key`, so a redelivery still matches a run an older Host already started.
 
 Catalog mode:
 

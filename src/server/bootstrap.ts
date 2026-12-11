@@ -70,6 +70,8 @@ import {
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
 import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
+import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
+import { MemoryInboundEventStore, type InboundEventStore } from "../inbound/inboundEventStore.js";
 import { createLocalTimerDriver, type TimerHandler } from "../timers/localTimerDriver.js";
 import { noopTimerHandler, type HostTimers } from "../timers/hostTimers.js";
 import { MemoryTimerStore } from "../timers/memoryTimerStore.js";
@@ -253,6 +255,8 @@ export type StageflowHostBootstrap = {
   secretSource?: import("../secrets/secretSource.js").SecretSource;
   /** Channel-namespace sync view of `secretSource` for trigger routes. */
   secrets?: import("../channels/secretStore.js").ChannelSecretStore;
+  /** Webhook and agent delivery dedupe. Same database as the run store when SQLite is open. */
+  inboundEvents?: InboundEventStore;
   /** Saved browser logins: the console list and the Delete and Switch back actions. */
   browserProfiles?: ProfileCatalog;
   /** Named markdown pages under `$STAGEFLOW_HOME/memories`. */
@@ -813,6 +817,9 @@ export async function bootstrapStageflowHost(
   startup.add(() => stopGcInterval());
 
   const timerStore = sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore();
+  const inboundEvents: InboundEventStore = sqliteConnection
+    ? new SqliteInboundEventStore(sqliteConnection)
+    : new MemoryInboundEventStore();
   let timerDriver: ReturnType<typeof createLocalTimerDriver> | undefined;
   const pokeTimers = (): void => timerDriver?.poke();
   const hostTimers: HostTimers = { store: timerStore, poke: pokeTimers, agentSchedule: {} };
@@ -1082,6 +1089,7 @@ export async function bootstrapStageflowHost(
     channels,
     secretSource,
     secrets: channelSecrets,
+    inboundEvents,
     browserProfiles: createHostProfileCatalog({
       support: stageBrowser,
       scope: LOCAL_OWNER.id,

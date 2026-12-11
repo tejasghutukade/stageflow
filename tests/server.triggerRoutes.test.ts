@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -659,9 +659,9 @@ describe("trigger HTTP routes", () => {
         const firstBody = (await first.json()) as { fired: boolean; runId: string; duplicate?: boolean };
         expect(firstBody.duplicate).toBeUndefined();
         const replay = await deliver("delivery-1");
-        expect(replay.status).toBe(201);
+        expect(replay.status).toBe(200);
         const replayBody = (await replay.json()) as { fired: boolean; runId: string; duplicate?: boolean };
-        expect(replayBody).toMatchObject({ fired: true, runId: firstBody.runId, duplicate: true });
+        expect(replayBody).toMatchObject({ fired: false, runId: firstBody.runId, duplicate: true });
         expect((await store.listRuns()).length).toBe(keyedRuns + 1);
         const other = await deliver("delivery-2");
         const otherBody = (await other.json()) as { runId: string };
@@ -741,6 +741,107 @@ describe("trigger HTTP routes", () => {
         const matchedTask = await store.readTaskYaml(matchedFired.runId);
         expect(matchedTask).toContain("number: 11");
         expect(matchedTask).toContain("action: opened");
+      } finally {
+        await service.stop();
+      }
+    } finally {
+      if (priorSecret === undefined) delete process.env.WEBHOOK_SECRET;
+      else process.env.WEBHOOK_SECRET = priorSecret;
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
+  it("dedupes provider delivery ids, fires every delivery with no id, and retries a failed start", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    const secret = "webhook-test-secret-please-ignore";
+    const priorSecret = process.env.WEBHOOK_SECRET;
+    process.env.WEBHOOK_SECRET = secret;
+    try {
+      await seedCatalog(root);
+      await writeFile(
+        path.join(root, "triggers", "webhook-catalog.trigger.yaml"),
+        await readFile(webhookCatalogFixture, "utf8"),
+      );
+      clearFindProjectRootCacheForTests();
+      const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-webhook-dedupe-"));
+      bindStageflowHomeForTests(homeRoot);
+      const store = createRunStore({ rootDir: homeRoot });
+      await store.ensureProject(root);
+      const service = await startTestService(
+        store,
+        scriptedFakeAgent(Array.from({ length: 8 }, () => successEnvelope("clarified"))),
+        root,
+      );
+      const post = (payload: string, headers: Record<string, string> = {}) =>
+        fetch(`${service.baseUrl}/api/triggers/webhook-catalog/webhook`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-signature": sign(secret, payload),
+            ...headers,
+          },
+          body: payload,
+        });
+      try {
+        const githubBody = JSON.stringify({ action: "opened", number: 9 });
+        const before = (await store.listRuns()).length;
+        const github = await post(githubBody, { "X-GitHub-Delivery": "gh-1" });
+        expect(github.status).toBe(201);
+        const githubJson = (await github.json()) as { runId: string };
+        const githubAgain = await post(githubBody, { "X-GitHub-Delivery": "gh-1" });
+        expect(githubAgain.status).toBe(200);
+        expect(await githubAgain.json()).toMatchObject({
+          fired: false,
+          duplicate: true,
+          runId: githubJson.runId,
+        });
+        expect((await store.listRuns()).length).toBe(before + 1);
+
+        const hookBody = JSON.stringify({ action: "opened", number: 10 });
+        const hook = await post(hookBody, { "Webhook-Id": "wh-1" });
+        expect(hook.status).toBe(201);
+        const hookJson = (await hook.json()) as { runId: string };
+        const hookAgain = await post(hookBody, { "Webhook-Id": "wh-1" });
+        expect(hookAgain.status).toBe(200);
+        expect(await hookAgain.json()).toMatchObject({
+          fired: false,
+          duplicate: true,
+          runId: hookJson.runId,
+        });
+
+        const plain = JSON.stringify({ action: "opened", number: 12 });
+        const open = await post(plain);
+        const openAgain = await post(plain);
+        expect(open.status).toBe(201);
+        expect(openAgain.status).toBe(201);
+        expect(((await open.json()) as { runId: string }).runId).not.toBe(
+          ((await openAgain.json()) as { runId: string }).runId,
+        );
+
+        const raceBody = JSON.stringify({ action: "opened", number: 13 });
+        const beforeRace = (await store.listRuns()).length;
+        const [left, right] = await Promise.all([
+          post(raceBody, { "X-GitHub-Delivery": "gh-race" }),
+          post(raceBody, { "X-GitHub-Delivery": "gh-race" }),
+        ]);
+        const codes = [left.status, right.status];
+        expect(codes.filter((code) => code === 201)).toHaveLength(1);
+        expect(codes.filter((code) => code === 200 || code === 202)).toHaveLength(1);
+        expect((await store.listRuns()).length).toBe(beforeRace + 1);
+
+        const pipeline = path.join(root, "pipelines", "hello.pipeline.yaml");
+        const hidden = `${pipeline}.bak`;
+        await rename(pipeline, hidden);
+        const failBody = JSON.stringify({ action: "opened", number: 14 });
+        const failed = await post(failBody, { "X-GitHub-Delivery": "gh-fail" });
+        expect(failed.status).toBeGreaterThanOrEqual(400);
+        const afterFail = (await store.listRuns()).length;
+        expect(afterFail).toBe(beforeRace + 1);
+        await rename(hidden, pipeline);
+        const retried = await post(failBody, { "X-GitHub-Delivery": "gh-fail" });
+        expect(retried.status).toBe(201);
+        expect((await store.listRuns()).length).toBe(afterFail + 1);
       } finally {
         await service.stop();
       }

@@ -373,6 +373,10 @@ function decodeCursor(cursor: string): [string, string] | undefined {
 export class AgentStore {
   constructor(private readonly db: Database.Database) {}
 
+  get connection(): Database.Database {
+    return this.db;
+  }
+
   transaction<T>(work: () => T): T {
     return this.db.transaction(work)();
   }
@@ -1128,17 +1132,6 @@ export class AgentStore {
   }
 
   /* ---------- communications and schedules ---------- */
-
-  /** True the first time a provider event is seen for this project. */
-  rememberInboundEvent(projectKey: string, dedupeKey: string, now: string): boolean {
-    return (
-      this.db
-        .prepare(
-          `INSERT OR IGNORE INTO agent_inbound_events (project_key, dedupe_key, received_at) VALUES (?, ?, ?)`,
-        )
-        .run(projectKey, dedupeKey, now).changes === 1
-    );
-  }
 
   getOutboundState(sessionId: string, operationKey: string): OutboundSendState | undefined {
     const row = this.db

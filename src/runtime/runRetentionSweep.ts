@@ -20,6 +20,8 @@ import {
 import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
+import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
+import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 
 // Slot 6: $STAGEFLOW_HOME/cache is shared dependency state — never walk or
@@ -447,6 +449,9 @@ export async function runRetentionSweep(
       if (db) {
         pruneFunctionInvocations(db, now, env);
         expireDueSessionArtifacts(db, now.toISOString());
+        new SqliteInboundEventStore(db).pruneOlderThan(
+          new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
+        );
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

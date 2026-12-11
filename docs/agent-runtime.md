@@ -177,7 +177,7 @@ When the Host starts, any turn that was `running` or `waiting` is marked failed 
 
 ## Where state lives
 
-Definitions: `agents/<id>.agent.yaml` in the project. Everything else is in the run store SQLite database under `$STAGEFLOW_HOME`, in the `agent_*` tables: `agent_definitions`, `agent_revisions`, `agent_sessions`, `agent_messages`, `agent_turns`, `agent_spans`, `agent_eval_scores`, `agent_approvals`, `agent_executed_payloads` (the remembered approved calls), `agent_outbound_sends`, `agent_inbound_events` (dedupe of provider events), `agent_schedules` (next run per agent) and `agent_deliveries` (channel replies). See [Data directory](data-directory.md).
+Definitions: `agents/<id>.agent.yaml` in the project. Everything else is in the run store SQLite database under `$STAGEFLOW_HOME`, in the `agent_*` tables: `agent_definitions`, `agent_revisions`, `agent_sessions`, `agent_messages`, `agent_turns`, `agent_spans`, `agent_eval_scores`, `agent_approvals`, `agent_executed_payloads` (the remembered approved calls), `agent_outbound_sends`, `agent_schedules` (next run per agent) and `agent_deliveries` (channel replies). Provider-event dedupe is `inbound_events`, shared with webhook deliveries. See [Data directory](data-directory.md).
 
 ## Environment variables
 
