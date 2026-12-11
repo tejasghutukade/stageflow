@@ -659,7 +659,7 @@ stages:
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
       context: context(),
-      timeoutMs: 40,
+      timeoutMs: 5_000,
     });
     expect(result).toMatchObject({ status: "failed", code: "timed_out" });
     expect(agent.closes).toBeGreaterThan(0);
