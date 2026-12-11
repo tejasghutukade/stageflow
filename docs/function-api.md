@@ -7,7 +7,7 @@ title: Functions API
 
 The console, the HTTP API and the MCP tools all write functions through one service, so every path applies the same validation, revision and conflict checks. This page lists the REST routes, the request and response shapes, and the errors. The MCP tools are in the [MCP guide](mcp.md#function-tools). For what a function is, start at [Functions](functions.md).
 
-Every `/api/*` request needs `Authorization: Bearer <token>` unless the Host was started with `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` (see [Docker](docker.md)). Bodies are JSON, at most 256 KiB.
+Every `/api/*` request needs `Authorization: Bearer <token>` unless the Host has no control token, as in the shipped compose file (see [Docker](docker.md#control-token)). Bodies are JSON, at most 256 KiB.
 
 By default a request works on the Host's own project. Add `?project_root=<path>` to work on another registered project. A write needs a project root the Host is allowed to write to.
 

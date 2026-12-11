@@ -2,12 +2,14 @@
 #
 # Published on 127.0.0.1 only. The process still binds 0.0.0.0 inside the
 # container; that is what Docker port publish needs.
-# Control tokens are off unless configured. This file turns generation on
-# (`STAGEFLOW_REQUIRE_CONTROL_TOKEN=1`) because the process binds 0.0.0.0.
-# Logs print `Control token: …` on first start. Later starts reuse it and
+# No control token by default, so the console, MCP and `sf` clients connect
+# without one. `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` is what lets the
+# 0.0.0.0 bind start without a token; it is safe only while the port stays on
+# 127.0.0.1. Do not publish this port beyond localhost.
+# To turn the token on, set `STAGEFLOW_REQUIRE_CONTROL_TOKEN=1` in `.env`.
+# Logs then print `Control token: …` on first start. Later starts reuse it and
 # print the file path. If the logs don't show it, run
 # `docker exec <container> cat /data/control-token`.
-# Do not publish this port beyond localhost.
 #
 # Shell environment overrides values from `.env`. Empty exported GITHUB_TOKEN /
 # GH_TOKEN blanks the container token — prefer:
@@ -37,7 +39,8 @@ services:
       - "127.0.0.1:3847:3847"
     environment:
       STAGEFLOW_HOME: /data
-      STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1"
+      STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND: ${STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND:-1}
+      STAGEFLOW_REQUIRE_CONTROL_TOKEN: ${STAGEFLOW_REQUIRE_CONTROL_TOKEN:-0}
       OPENUI_TELEMETRY_DISABLED: "1"
       DO_NOT_TRACK: "1"
       STAGEFLOW_CREDENTIAL_HOME: /data

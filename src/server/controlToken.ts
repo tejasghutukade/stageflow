@@ -366,6 +366,13 @@ export function controlTokenRequired(env: NodeJS.ProcessEnv = process.env): bool
   return loadHostConfig({ env, homeDir: home, configFilePath }).requireControlToken;
 }
 
+export function generationOverridesUnauthenticatedBind(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.STAGEFLOW_REQUIRE_CONTROL_TOKEN;
+  return raw !== undefined && parseBool(raw, "STAGEFLOW_REQUIRE_CONTROL_TOKEN");
+}
+
 /**
  * When generation is on and the operator did not set a control token, reuse
  * `$STAGEFLOW_HOME/control-token` if it is a regular 0600 file owned by this
@@ -373,14 +380,16 @@ export function controlTokenRequired(env: NodeJS.ProcessEnv = process.env): bool
  * written by `commitHostControlToken` after listen succeeds, so a failed bind
  * does not replace the live Host's token. Generation is off by default.
  * `STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND=1` stays an explicit opt-in to start
- * with no token, including when generation is on.
+ * with no token, including when generation is on through the config file.
+ * `STAGEFLOW_REQUIRE_CONTROL_TOKEN` set to true in the environment wins over it.
  */
 export function ensureHostControlToken(
   env: NodeJS.ProcessEnv = process.env,
 ): EnsuredHostControlToken {
   if (
     operatorSetControlToken(env) ||
-    env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND === "1" ||
+    (env.STAGEFLOW_ALLOW_UNAUTHENTICATED_BIND === "1" &&
+      !generationOverridesUnauthenticatedBind(env)) ||
     !controlTokenRequired(env)
   ) {
     return { generated: false };
