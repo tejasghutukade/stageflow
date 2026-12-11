@@ -17,7 +17,7 @@ import {
 import { catalogFileKind, writeCatalogFile } from "../src/config/catalogFile.js";
 import { readFunctionDefinitionSync } from "../src/functions/toolPolicy.js";
 import { AgentService } from "../src/agents/service.js";
-import { AgentStore } from "../src/agents/store.js";
+import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { FunctionError, FunctionService } from "../src/functions/service.js";
 import { FunctionStore } from "../src/functions/store.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
@@ -116,7 +116,11 @@ describe("function catalog", () => {
       store: new FunctionStore(connection),
       now: () => clock.now,
     });
-    const agents = new AgentService({ store: new AgentStore(connection), now: () => clock.now });
+    const agents = new AgentService({
+      store: new SqliteAgentStore(connection),
+      now: () => clock.now,
+      functions: { pinSession: (root, sessionId, ids) => service.pinSession(root, sessionId, ids) },
+    });
     return { project, clock, service, agents };
   }
 

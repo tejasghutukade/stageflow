@@ -122,7 +122,7 @@ describe("reply delivery", () => {
     expect(sends).toHaveLength(1);
     const detail = await turnOf();
     expect(detail.turns[0]).toMatchObject({ status: "failed", errorCode: "agent.reply_undelivered" });
-    delivery.markDelivered(detail.turns[0]!.id);
+    await delivery.markDelivered(detail.turns[0]!.id);
     const confirmed = await turnOf();
     expect(confirmed.deliveries[0]!.state).toBe("delivered");
     expect(confirmed.turns[0]).toMatchObject({ status: "succeeded", errorCode: null });
@@ -183,8 +183,8 @@ describe("reply delivery", () => {
     await router.deliver(inbound("1"));
     await vi.waitFor(async () => expect((await turnOf()).deliveries[0]?.state).toBe("delivered"));
     const turnId = (await turnOf()).turns[0]!.id;
-    service.deliveries.patch(turnId, { state: "sending" });
-    delivery.start(60_000);
+    await service.deliveries.patch(turnId, { state: "sending" });
+    await delivery.start(60_000);
     delivery.stop();
     const detail = await turnOf();
     expect(detail.deliveries[0]).toMatchObject({ state: "unknown", errorCode: "CHANNEL_SEND_OUTCOME_UNKNOWN" });

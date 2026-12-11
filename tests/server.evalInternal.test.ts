@@ -30,7 +30,7 @@ async function start(evalServices: Parameters<typeof createOperatorRoutes>[0]["e
     beforeBrowserTeardown: () => () => undefined,
     onShutdown: () => () => undefined,
   } as unknown as RunManager;
-  const routes = createOperatorRoutes({
+  const routes = await createOperatorRoutes({
     manager,
     store: {} as unknown as RunStore,
     cwd: process.cwd(),

@@ -168,15 +168,15 @@ export class AgentScheduleSource {
           );
           continue;
         }
-        const stored = source.service.schedules.nextRun(source.projectRoot, candidate.agentId);
+        const stored = yield* Effect.promise(() => source.service.schedules.nextRun(source.projectRoot, candidate.agentId));
         let dueAt: Date | null;
         if (stored === undefined || Number.isNaN(Date.parse(stored))) {
           dueAt = following;
-          if (following) source.service.schedules.setNextRun(source.projectRoot, candidate.agentId, following.toISOString());
+          if (following) yield* Effect.promise(() => source.service.schedules.setNextRun(source.projectRoot, candidate.agentId, following.toISOString()));
         } else if (Date.parse(stored) > now.getTime() && following && following.getTime() < Date.parse(stored)) {
           // A schedule edited to fire sooner must not wait out the old next run.
           dueAt = following;
-          source.service.schedules.setNextRun(source.projectRoot, candidate.agentId, following.toISOString());
+          yield* Effect.promise(() => source.service.schedules.setNextRun(source.projectRoot, candidate.agentId, following.toISOString()));
         } else {
           dueAt = new Date(stored);
         }
@@ -226,7 +226,7 @@ export class AgentScheduleSource {
       // The turn runs detached: awaiting a whole model turn here would hold the driver's single
       // fiber and delay every schedule trigger and GitHub poll behind it. A turn still running
       // when the next occurrence is due is not started a second time.
-      if (following) source.service.schedules.setNextRun(source.projectRoot, agentId, following.toISOString());
+      if (following) yield* Effect.promise(() => source.service.schedules.setNextRun(source.projectRoot, agentId, following.toISOString()));
       if (source.running.has(agentId)) {
         source.logError(`scheduled turn skipped for agent "${agentId}": previous turn still running`);
         return;
@@ -254,7 +254,7 @@ export class AgentScheduleSource {
     const now = this.now();
     let earliest: number | undefined;
     for (const candidate of await this.service.scheduledAgents(this.projectRoot)) {
-      const stored = this.service.schedules.nextRun(this.projectRoot, candidate.agentId);
+      const stored = await this.service.schedules.nextRun(this.projectRoot, candidate.agentId);
       let at = stored === undefined ? NaN : Date.parse(stored);
       if (Number.isNaN(at)) {
         try {
@@ -285,15 +285,15 @@ export class AgentScheduleSource {
         );
         continue;
       }
-      const stored = this.service.schedules.nextRun(this.projectRoot, candidate.agentId);
+      const stored = await this.service.schedules.nextRun(this.projectRoot, candidate.agentId);
       if (stored === undefined) {
-        if (following) this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
+        if (following) await this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
         continue;
       }
       if (Date.parse(stored) > now.getTime()) {
         // A schedule edited to fire sooner must not wait out the old next run.
         if (following && following.getTime() < Date.parse(stored)) {
-          this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
+          await this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
         }
         continue;
       }
@@ -307,7 +307,7 @@ export class AgentScheduleSource {
           `scheduled turn failed for agent "${candidate.agentId}": ${err instanceof Error ? err.message : String(err)}`,
         );
       } finally {
-        if (following) this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
+        if (following) await this.service.schedules.setNextRun(this.projectRoot, candidate.agentId, following.toISOString());
       }
     }
   }

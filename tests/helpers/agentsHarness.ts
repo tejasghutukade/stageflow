@@ -4,14 +4,16 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import { AgentService, type AgentEnvironment } from "../../src/agents/service.js";
 import type { ConversationBackend } from "../../src/agents/sessions.js";
-import { AgentStore } from "../../src/agents/store.js";
+import { purgeSessionArtifacts } from "../../src/artifacts/sessionScope.js";
+import { SqliteInboundEventStore } from "../../src/runstore/sqlite/inboundEventStore.js";
+import { SqliteAgentStore } from "../../src/runstore/sqlite/agentStore.js";
 import { createRunStoreWithConnection } from "../../src/runstore/createStore.js";
 
 export type AgentsFixture = {
   home: string;
   project: string;
   connection: Database.Database;
-  store: AgentStore;
+  store: SqliteAgentStore;
   service: AgentService;
   clock: { now: Date; advance(ms: number): void };
   writeAgentFile(id: string, yaml: string): Promise<void>;
@@ -30,10 +32,12 @@ export async function agentsFixture(options: { environment?: AgentEnvironment } 
       clock.now = new Date(clock.now.getTime() + ms);
     },
   };
-  const store = new AgentStore(connection);
+  const store = new SqliteAgentStore(connection);
   const service = new AgentService({
     store,
     now: () => clock.now,
+    inboundEvents: new SqliteInboundEventStore(connection),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(connection, ids),
     ...(options.environment ? { environment: options.environment } : {}),
   });
   return {
@@ -94,7 +98,7 @@ export function scriptedBackend(
           const bound = input.consumerTools?.find((entry) => entry.grantId === tool);
           const output = bound ? await bound.execute(toolInput, input.signal) : await (run ?? (() => `ran ${tool}`))();
           outputs.push(output);
-          input.hooks.toolFinished(call, { ok: true, output });
+          await input.hooks.toolFinished(call, { ok: true, output });
           return { ran: true, output };
         },
       };
@@ -109,7 +113,7 @@ export function scriptedBackend(
       const middle = Math.ceil(text.length / 2);
       input.onDelta(text.slice(0, middle));
       input.onDelta(text.slice(middle));
-      input.hooks.modelFinished({ startedAt: new Date(), endedAt: new Date(), ...usage });
+      await input.hooks.modelFinished({ startedAt: new Date(), endedAt: new Date(), ...usage });
       return { text, usage, toolOutputs: outputs };
     },
   };

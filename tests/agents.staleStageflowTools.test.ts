@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { agentProjectKey } from "../src/agents/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { parseAgentDefinition, serializeAgentDefinition, type AgentDefinition } from "../src/config/loadAgent.js";
 import { checkAgentCaller } from "../src/toolkit/guard.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
@@ -23,9 +24,9 @@ function definitionBody(id: string, overrides: Record<string, unknown> = {}): Ag
   return parsed.value;
 }
 
-function patchRevision(fixture: AgentsFixture, agentId: string, revision: number, mutate: (definition: AgentDefinition) => AgentDefinition): void {
+async function patchRevision(fixture: AgentsFixture, agentId: string, revision: number, mutate: (definition: AgentDefinition) => AgentDefinition): Promise<void> {
   const projectKey = agentProjectKey(fixture.project);
-  const existing = fixture.store.getRevision(projectKey, agentId, revision);
+  const existing = await fixture.store.getRevision(LOCAL_OWNER, projectKey, agentId, revision);
   if (!existing) throw new Error("missing revision");
   const definition = mutate(existing.definition);
   fixture.connection
@@ -35,15 +36,15 @@ function patchRevision(fixture: AgentsFixture, agentId: string, revision: number
     .run(JSON.stringify(definition), serializeAgentDefinition(definition), projectKey, agentId, revision);
 }
 
-function appendRevision(fixture: AgentsFixture, agentId: string, mutate: (definition: AgentDefinition) => AgentDefinition): number {
+async function appendRevision(fixture: AgentsFixture, agentId: string, mutate: (definition: AgentDefinition) => AgentDefinition): Promise<number> {
   const projectKey = agentProjectKey(fixture.project);
-  const row = fixture.store.getDefinition(projectKey, agentId);
+  const row = await fixture.store.getDefinition(LOCAL_OWNER, projectKey, agentId);
   const current = row?.currentRevision ?? 0;
   const base =
-    current > 0 ? fixture.store.getRevision(projectKey, agentId, current)?.definition : definitionBody(agentId);
+    current > 0 ? (await fixture.store.getRevision(LOCAL_OWNER, projectKey, agentId, current))?.definition : definitionBody(agentId);
   if (!base) throw new Error("missing definition");
   const definition = mutate(base);
-  return fixture.store.appendRevision(projectKey, {
+  return fixture.store.appendRevision(LOCAL_OWNER, projectKey, {
     definition,
     yaml: serializeAgentDefinition(definition),
     source: "console",
@@ -97,7 +98,7 @@ describe("stale Stageflow tool names", () => {
     await service.create(project, agentInput("helper", { tools: { stageflow: { tools: ["get_run"] } } }), { source: "console" });
     await service.setEnabled(project, "helper", true, { source: "console" });
     const session = await service.openSession(project, "helper", { source: "console" });
-    patchRevision(fixture, "helper", session.revision, (definition) => ({
+    await patchRevision(fixture, "helper", session.revision, (definition) => ({
       ...definition,
       approvals: { ...definition.approvals, ask_first: ["stageflow.enable_agent"] },
     }));
@@ -125,7 +126,7 @@ describe("stale Stageflow tool names", () => {
     await service.create(project, agentInput("helper", { tools: { stageflow: { tools: ["get_run"] } } }), { source: "console" });
     await service.setEnabled(project, "helper", true, { source: "console" });
     const stale = await service.openSession(project, "helper", { source: "console" });
-    patchRevision(fixture, "helper", stale.revision, (definition) => ({
+    await patchRevision(fixture, "helper", stale.revision, (definition) => ({
       ...definition,
       approvals: { ...definition.approvals, ask_first: ["stageflow.enable_agent"] },
     }));
@@ -162,11 +163,11 @@ describe("stale Stageflow tool names", () => {
       threadKey: "imessage\0conn_im\0thread1",
     });
     const active = await service.beginTurn(project, session.id, { text: "Ping" });
-    patchRevision(fixture, "im_helper", session.revision, (definition) => ({
+    await patchRevision(fixture, "im_helper", session.revision, (definition) => ({
       ...definition,
       approvals: { ...definition.approvals, ask_first: ["stageflow.enable_agent"] },
     }));
-    service.recoverInterruptedTurns();
+    await service.recoverInterruptedTurns();
     expect(await service.resumableTurns(project)).toEqual([]);
     const failed = (await service.getSession(project, session.id)).turns.find((turn) => turn.id === active.turn.id);
     expect(failed?.errorCode).toBe("agent.stale_stageflow_tools");
@@ -176,7 +177,7 @@ describe("stale Stageflow tool names", () => {
     const fixture = await setup();
     const { service, project } = fixture;
     await service.create(project, agentInput("helper", { tools: { stageflow: { tools: ["delete_runs"] } } }), { source: "console" });
-    const staleRevision = appendRevision(fixture, "helper", (definition) => ({
+    const staleRevision = await appendRevision(fixture, "helper", (definition) => ({
       ...definition,
       tools: { ...definition.tools, stageflow: { ...definition.tools.stageflow, tools: ["delete_run"] } },
     }));
@@ -196,11 +197,11 @@ describe("stale Stageflow tool names", () => {
     const fixture = await setup();
     const { service, project } = fixture;
     await service.create(project, agentInput("helper", { tools: { stageflow: { tools: ["get_run"] } } }), { source: "console" });
-    const staleRevision = appendRevision(fixture, "helper", (definition) => ({
+    const staleRevision = await appendRevision(fixture, "helper", (definition) => ({
       ...definition,
       tools: { ...definition.tools, stageflow: { ...definition.tools.stageflow, tools: ["list_runs"] } },
     }));
-    appendRevision(fixture, "helper", (definition) => ({
+    await appendRevision(fixture, "helper", (definition) => ({
       ...definition,
       tools: { ...definition.tools, stageflow: { ...definition.tools.stageflow, tools: ["get_run"] } },
     }));

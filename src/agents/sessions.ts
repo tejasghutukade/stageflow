@@ -261,9 +261,9 @@ export class AgentConversation {
     const capture = external ? "off" as const : definition.observability.capture;
     const rootId = spanId();
     const startedAt = new Date();
-    const record = (draft: Parameters<typeof prepareSpan>[1]) => {
+    const record = async (draft: Parameters<typeof prepareSpan>[1]) => {
       const span = prepareSpan(capture, draft);
-      if (span) service.recordSpan(input.projectRoot, span);
+      if (span) await service.recordSpan(input.projectRoot, span);
     };
     const toolStarts = new Map<string, Date>();
     const childSessions = new Map<string, string>();
@@ -279,7 +279,7 @@ export class AgentConversation {
         const decision = gate.decide(call, definition);
         if (gate.recordOf(call.id)?.policyOutcome === "would_ask_first") {
           const at = new Date();
-          record({
+          await record({
             turnId: turn.id,
             parentSpanId: rootId,
             name: `approval ${call.tool}`,
@@ -366,7 +366,7 @@ export class AgentConversation {
       } else {
         outcome = parked === "inactive" ? "aborted" : parked;
       }
-      record({
+      await record({
         turnId: turn.id,
         parentSpanId: rootId,
         name: `approval ${call.tool}`,
@@ -396,7 +396,7 @@ export class AgentConversation {
       toolStarted: (call) => {
         toolStarts.set(call.id, new Date());
       },
-      toolFinished: (call, result) => {
+      toolFinished: async (call, result) => {
         if (result.ok) {
           for (let index = uiParts.length - 1; index >= 0; index -= 1) {
             if (uiParts[index]?.kind === UI_PART_KIND_ERROR) uiParts.splice(index, 1);
@@ -415,7 +415,7 @@ export class AgentConversation {
         }
         if (active.session.source === EVAL_SESSION_SOURCE) this.options.evalGates?.get(sessionId)?.observeFinished(call, result);
         const isAgent = call.tool.startsWith("agent:");
-        record({
+        await record({
           turnId: turn.id,
           parentSpanId: rootId,
           name: isAgent ? `invoke_agent ${call.tool.slice(6)}` : `execute_tool ${call.tool}`,
@@ -432,8 +432,8 @@ export class AgentConversation {
           output: result.output,
         });
       },
-      modelFinished: (info) => {
-        record({
+      modelFinished: async (info) => {
+        await record({
           turnId: turn.id,
           parentSpanId: rootId,
           name: "chat",
@@ -536,7 +536,7 @@ export class AgentConversation {
       stream.discard();
       const stepUp = error instanceof ConsumerStepUpRequired ? error.reply : undefined;
       if (stepUp) {
-        record({ turnId: turn.id, name: `invoke_agent ${definition.id}`, kind: "agent", status: "error", startedAt, endedAt: new Date(), attributes: { "error.type": "identity.step_up_required" } });
+        await record({ turnId: turn.id, name: `invoke_agent ${definition.id}`, kind: "agent", status: "error", startedAt, endedAt: new Date(), attributes: { "error.type": "identity.step_up_required" } });
         const detail = await service.completeTurn(input.projectRoot, turn.id, {
           status: "failed",
           errorCode: "identity.step_up_required",
@@ -546,7 +546,7 @@ export class AgentConversation {
         return detail;
       }
       const code = isAgentError(error) ? error.code : "agent.backend_failed";
-      record({ turnId: turn.id, name: `invoke_agent ${definition.id}`, kind: "agent", status: "error", startedAt, endedAt: new Date(), attributes: { "error.type": code } });
+      await record({ turnId: turn.id, name: `invoke_agent ${definition.id}`, kind: "agent", status: "error", startedAt, endedAt: new Date(), attributes: { "error.type": code } });
       await service.completeTurn(input.projectRoot, turn.id, { status: "failed", errorCode: code });
       this.exportLive(input.projectRoot, active.session, definition, turn.id);
       throw error;
@@ -554,7 +554,7 @@ export class AgentConversation {
 
     const cancelled = controller.signal.aborted;
     const usage: RuntimeUsage | undefined = result.usage;
-    const endRoot = (status: "ok" | "error" | "cancelled") => {
+    const endRoot = async (status: "ok" | "error" | "cancelled") => {
       const rootSpan = prepareSpan(capture, {
         turnId: turn.id,
         name: `invoke_agent ${definition.id}`,
@@ -571,13 +571,13 @@ export class AgentConversation {
         input: input.text,
         output: result.text,
       });
-      if (rootSpan) service.recordSpan(input.projectRoot, { ...rootSpan, id: rootId });
+      if (rootSpan) await service.recordSpan(input.projectRoot, { ...rootSpan, id: rootId });
     };
 
     const guard = stream.release(result.text);
     if (!guard.ok) {
-      record({ turnId: turn.id, parentSpanId: rootId, name: "guardrail", kind: "guardrail", status: "error", startedAt: new Date(), endedAt: new Date(), attributes: { "stageflow.guardrail.pattern": guard.pattern } });
-      endRoot("error");
+      await record({ turnId: turn.id, parentSpanId: rootId, name: "guardrail", kind: "guardrail", status: "error", startedAt: new Date(), endedAt: new Date(), attributes: { "stageflow.guardrail.pattern": guard.pattern } });
+      await endRoot("error");
       await service.completeTurn(input.projectRoot, turn.id, {
         status: "failed",
         errorCode: "agent.guardrail_blocked",
@@ -590,7 +590,7 @@ export class AgentConversation {
     const evalScores = await this.score(input.projectRoot, definition, turn.id, rootId, result, controller.signal, external || cancelled || stopReason !== undefined || isEvalSession(active.session));
     await assertDelivery();
     const failed = stopReason !== undefined;
-    endRoot(cancelled ? "cancelled" : failed ? "error" : "ok");
+    await endRoot(cancelled ? "cancelled" : failed ? "error" : "ok");
     const detail = await service.completeTurn(input.projectRoot, turn.id, {
       status: failed ? "failed" : cancelled ? "cancelled" : "succeeded",
       ...(failed ? { errorCode: stopReason!.code } : {}),
@@ -673,7 +673,7 @@ export class AgentConversation {
         turnId, parentSpanId: rootId, name: "eval groundedness", kind: "guardrail", status: "ok", startedAt, endedAt: new Date(),
         attributes: { "gen_ai.evaluation.name": "groundedness", "gen_ai.evaluation.score.value": score },
       });
-      if (span) service.recordSpan(projectRoot, span);
+      if (span) await service.recordSpan(projectRoot, span);
       return [{ metric: "groundedness", score }];
     } catch (error) {
       this.options.logError?.(`groundedness eval failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -688,7 +688,7 @@ export class AgentConversation {
       || !definition.observability.otlp || definition.observability.capture === "off") return;
     void (async () => {
       try {
-        await sink(this.options.service.exportTurnOtlp(projectRoot, turnId));
+        await sink(await this.options.service.exportTurnOtlp(projectRoot, turnId));
       } catch (error) {
         this.options.logError?.(`OTLP export failed: ${error instanceof Error ? error.message : String(error)}`);
       }

@@ -205,7 +205,7 @@ describe("resuming an always-on conversation", () => {
     const routed = await service.receive(project, inbound);
     // The Host went down while this turn was running.
     await service.beginTurn(project, routed.sessionId, { text: inbound.text, author: inbound.from ?? null });
-    expect(service.recoverInterruptedTurns()).toBe(0);
+    expect(await service.recoverInterruptedTurns()).toBe(0);
 
     const replies: string[] = [];
     const chat = new AgentChatController({ service, backend: scriptedBackend((m) => `yes, ${m.length} message(s)`) });
@@ -226,7 +226,7 @@ describe("resuming an always-on conversation", () => {
     await service.setEnabled(project, "brief", true, { source: "console" });
     const routed = await service.receive(project, { provider: "imessage", connectionId: "line", eventId: "imessage:9", threadId: "+1", text: "hi", from: "+14155550123", replyTo: "+14155550123" });
     await service.beginTurn(project, routed.sessionId, { text: "hi" });
-    service.recoverInterruptedTurns();
+    await service.recoverInterruptedTurns();
     expect(await service.resumableTurns(project)).toEqual([]);
   });
 });

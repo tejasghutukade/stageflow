@@ -347,14 +347,14 @@ describe("agent schedules on durable timers", () => {
     await source.start(onFire);
     await run();
     expect(onFire).not.toHaveBeenCalled();
-    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
     expect(await timers.nextDueAt()).toBe("2026-10-16T09:00:00.000Z");
 
     time.advance(3 * 24 * 60 * 60 * 1000); // the Host was "down" for three missed runs
     await run();
     expect(onFire).toHaveBeenCalledOnce();
     expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest" });
-    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-19T09:00:00.000Z");
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-19T09:00:00.000Z");
     expect(await timers.nextDueAt()).toBe("2026-10-19T09:00:00.000Z");
 
     await service.setEnabled(project, "digest", false, { source: "console" });
@@ -385,7 +385,7 @@ describe("agent schedules on durable timers", () => {
       time.advance(24 * 60 * 60 * 1000);
       await run(); // returns although the turn has not finished
       expect(onFire).toHaveBeenCalledOnce();
-      expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-17T09:00:00.000Z");
+      expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-17T09:00:00.000Z");
       time.advance(24 * 60 * 60 * 1000);
       await run();
       expect(onFire, "the previous turn is still running").toHaveBeenCalledOnce();
@@ -413,12 +413,12 @@ describe("agent schedules on durable timers", () => {
     const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
     await source.start(async () => undefined);
     await run();
-    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
 
-    service.schedules.setNextRun(project, "digest", "2026-10-20T09:00:00.000Z"); // a later stored run than the cron gives
+    await service.schedules.setNextRun(project, "digest", "2026-10-20T09:00:00.000Z"); // a later stored run than the cron gives
     time.advance(60_000);
     await run();
-    expect(service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
 
     await service.setEnabled(project, "digest", false, { source: "console" });
     time.advance(60_000);

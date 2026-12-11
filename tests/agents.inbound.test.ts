@@ -473,7 +473,7 @@ describe("agent inbound webhooks", () => {
     };
     const routed = await service.receive(project, inbound);
     await service.beginTurn(project, routed.sessionId, { text: inbound.text, author: inbound.from });
-    service.recoverInterruptedTurns();
+    await service.recoverInterruptedTurns();
     const unauthRouter = new AgentInboundRouter({
       service,
       chat: new AgentChatController({ service, backend: scriptedBackend(() => "no") }),
@@ -506,7 +506,7 @@ describe("agent inbound webhooks", () => {
     };
     const routed = await service.receive(project, inbound);
     await service.beginTurn(project, routed.sessionId, { text: inbound.text, author: inbound.from });
-    expect(service.recoverInterruptedTurns()).toBe(0);
+    expect(await service.recoverInterruptedTurns()).toBe(0);
     mapped = false;
     expect(await router.resumeInterrupted()).toBe(1);
     const detail = await service.getSession(project, routed.sessionId);

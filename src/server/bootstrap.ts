@@ -946,7 +946,7 @@ export async function bootstrapStageflowHost(
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
   const agentHost =
     sqliteConnection !== undefined
-      ? createAgentHostContext({
+      ? await createAgentHostContext({
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),

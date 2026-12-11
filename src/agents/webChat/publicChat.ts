@@ -192,7 +192,7 @@ export class PublicWebChat {
       const protectedChat = target.definition.web_chat.access === "authenticated";
       const visitor = protectedChat ? this.consumerSession(req, target) : this.visitorOf(req);
       if (parts.length === 2) return await this.collection(req, res, method, target, visitor);
-      const session = this.ownedSession(target, visitor, decodeURIComponent(threadId!));
+      const session = await this.ownedSession(target, visitor, decodeURIComponent(threadId!));
       if (protectedChat) await this.validateProtectedSession(target, visitor, session);
       if (artifactRoute) {
         if (method !== "GET") throw new WebChatError("web_chat.invalid");
@@ -287,7 +287,7 @@ export class PublicWebChat {
   private async collection(req: IncomingMessage, res: ServerResponse, method: string, target: Resolved, visitor: string): Promise<boolean> {
     const { service, projectRoot } = this.options;
     if (method === "GET") {
-      const sessions = service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
+      const sessions = await service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
       if (target.definition.web_chat.access === "authenticated") {
         for (const session of sessions) await this.validateProtectedSession(target, visitor, session);
       }
@@ -295,7 +295,7 @@ export class PublicWebChat {
     }
     if (method !== "POST") throw new WebChatError("web_chat.invalid");
     this.throttle(target.definition.web_chat.slug ?? "", visitor, req, target, "thread");
-    const existing = service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
+    const existing = await service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
     if (existing.length >= MAX_THREADS) {
       throw new WebChatError("web_chat.limit_reached", undefined, "You have too many conversations. Please reuse an earlier one.");
     }
@@ -364,8 +364,8 @@ export class PublicWebChat {
     return this.json(res, 200, view);
   }
 
-  private ownedSession(target: Resolved, visitor: string, threadId: string): AgentSession {
-    const found = this.options.service.listSessionsForRef(this.options.projectRoot, target.agentId, this.source(target), visitor, 500).find((session) => session.id === threadId);
+  private async ownedSession(target: Resolved, visitor: string, threadId: string): Promise<AgentSession> {
+    const found = (await this.options.service.listSessionsForRef(this.options.projectRoot, target.agentId, this.source(target), visitor, 500)).find((session) => session.id === threadId);
     if (!found) throw new WebChatError("web_chat.unavailable");
     return found;
   }
@@ -400,15 +400,17 @@ export class PublicWebChat {
     // An operator may need to approve a tool: tell the visitor once per pending approval, never what it is.
     let announced: string | null = null;
     const watcher = setInterval(() => {
-      try {
-        const pending = service.pendingApprovalFor(projectRoot, session.id);
-        if (pending && pending !== announced) {
-          announced = pending;
-          write({ type: "waiting" });
+      void (async () => {
+        try {
+          const pending = await service.pendingApprovalFor(projectRoot, session.id);
+          if (pending && pending !== announced) {
+            announced = pending;
+            write({ type: "waiting" });
+          }
+        } catch {
+          // a lookup failure must not fail the turn
         }
-      } catch {
-        // a lookup failure must not fail the turn
-      }
+      })();
     }, WAIT_POLL_MS);
 
     try {

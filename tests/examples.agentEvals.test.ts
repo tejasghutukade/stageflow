@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { AgentService } from "../src/agents/service.js";
-import { AgentStore } from "../src/agents/store.js";
+import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { checkDatasetAgainstAgent } from "../src/config/datasetAgentCheck.js";
 import { installEvalSample } from "../src/config/installEvalSample.js";
 import { loadDatasetFile } from "../src/config/loadDataset.js";
@@ -38,7 +38,7 @@ async function agentProject(manifest: string | null = MANIFEST) {
   const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
   await store.ensureProject(root);
   cleanups.push(() => store.close());
-  const service = new AgentService({ store: new AgentStore(connection) });
+  const service = new AgentService({ store: new SqliteAgentStore(connection) });
   return { root, service };
 }
 

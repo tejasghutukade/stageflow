@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { fitHistory } from "../src/agents/historyFit.js";
 import { otlpSinkFromEnv } from "../src/agents/otlpSink.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -122,11 +123,11 @@ describe("ask-first approvals", () => {
     void chat.send({ projectRoot: project, agentId: "helper", text: "go", onSessionOpened: (id) => (sessionId = id) }).catch(() => undefined);
     await vi.waitFor(async () => expect((await service.pendingApprovals(project)).length).toBe(1));
     await vi.waitFor(async () => expect((await service.getSession(project, sessionId)).turns[0]?.status).toBe("waiting"));
-    expect(service.recoverInterruptedTurns()).toBe(1);
+    expect(await service.recoverInterruptedTurns()).toBe(1);
     const detail = await service.getSession(project, sessionId);
     expect(detail.turns[0]).toMatchObject({ status: "failed", errorCode: "agent.host_restarted" });
     expect(detail.session.status).toBe("open");
-    expect(store.getPendingApproval(sessionId)).toBeUndefined();
+    expect(await store.getPendingApproval(LOCAL_OWNER, sessionId)).toBeUndefined();
   });
 });
 

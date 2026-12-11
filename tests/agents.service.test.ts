@@ -354,7 +354,7 @@ describe("AgentService sessions", () => {
     await service.setEnabled(project, "helper", true, { source: "console" });
     const session = await service.openSession(project, "helper", { source: "console" });
     const turn = await service.beginTurn(project, session.id, { text: "hi" });
-    expect(service.recoverInterruptedTurns()).toBe(1);
+    expect(await service.recoverInterruptedTurns()).toBe(1);
     const detail = await service.getSession(project, session.id);
     expect(detail.session.status).toBe("open");
     expect(detail.turns[0]).toMatchObject({ id: turn.turn.id, status: "failed", errorCode: "agent.host_restarted" });
