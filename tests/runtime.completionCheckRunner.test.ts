@@ -143,6 +143,26 @@ describe("runCompletionContract", () => {
     });
   });
 
+  it("names claimed paths that did not change and the baseline they are judged against", async () => {
+    const artifactsDir = await mkdtemp(path.join(tmpdir(), "sf-completion-unchanged-"));
+    const outcome = await runCompletionContract({
+      contract: {
+        checks: [{ id: "changes", type: "checkout_changes", path_fields: ["changed_files"] }],
+      } as CompletionContract,
+      envelope: envelope({ changed_files: ["src/app.ts", "src/stale.ts"] }),
+      artifactsDir,
+      commandWorkingDirectory: artifactsDir,
+      gates: fakeGates([]),
+      checkoutBefore: before,
+      checkout: fakeCheckout([{ path: "src/app.ts", status: "modified" }]),
+      checkoutBaselineLabel: "stage implement first started (attempt 1)",
+    });
+
+    expect(outcome.checks[0]?.message).toContain(
+      "claimed but unchanged since stage implement first started (attempt 1): src/stale.ts",
+    );
+  });
+
   it("runs later checks after failures so repair receives every failure", async () => {
     const artifactsDir = await mkdtemp(path.join(tmpdir(), "sf-completion-fail-"));
     const command = fakeCommand({ exit_code: 1, stderr: "test failed" });

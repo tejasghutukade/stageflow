@@ -22,8 +22,7 @@ import {
   type GateDecisionProvider,
 } from "./completionCheckRunner.js";
 import {
-  readCompletionCheckoutBaseline,
-  writeCompletionCheckoutBaseline,
+  resolveStageCheckoutBaseline,
 } from "./completionCheckoutBaseline.js";
 import { createGitCheckoutCapability } from "./gitCheckoutCapability.js";
 import type { BrowserRunner } from "../browser/browserHost.js";
@@ -102,6 +101,8 @@ export function createVerifiedStageExecution(options: {
     options?: LoginCheckOptions;
   };
   functions?: FunctionCheckScope;
+  /** A feedback-loop replay launch: judge it from where it starts, not from the earlier pass. */
+  replayLaunch?: boolean;
 }): VerifiedStageExecution {
   const { store, runId, stageId, attempt, stage, dag, roots, commandEnv } =
     options;
@@ -109,6 +110,7 @@ export function createVerifiedStageExecution(options: {
   let checkout: CheckoutCapability | undefined;
   let checkoutBefore: CheckoutSnapshot | undefined;
   let checkoutError: string | undefined;
+  let checkoutBaselineLabel: string | undefined;
 
   return {
     async prepare() {
@@ -121,20 +123,15 @@ export function createVerifiedStageExecution(options: {
       }
       checkout = createGitCheckoutCapability(roots.checkoutRoot);
       try {
-        checkoutBefore = await readCompletionCheckoutBaseline(
-          roots.runWorkspaceDir,
+        const baseline = await resolveStageCheckoutBaseline({
+          workspaceDir: roots.runWorkspaceDir,
           stageId,
           attempt,
-        );
-        if (checkoutBefore === undefined) {
-          checkoutBefore = await checkout.capture();
-          await writeCompletionCheckoutBaseline(
-            roots.runWorkspaceDir,
-            stageId,
-            attempt,
-            checkoutBefore,
-          );
-        }
+          replayLaunch: options.replayLaunch === true,
+          capture: () => checkout!.capture(),
+        });
+        checkoutBefore = baseline.snapshot;
+        checkoutBaselineLabel = `stage ${stageId} first started (attempt ${baseline.attempt})`;
       } catch (error) {
         checkoutError = `could not capture checkout baseline: ${error instanceof Error ? error.message : String(error)}`;
       }
@@ -170,6 +167,7 @@ export function createVerifiedStageExecution(options: {
           checkout,
           checkoutBefore,
           checkoutError,
+          checkoutBaselineLabel,
           checklistAttestations: candidate.envelope.checklist_attestations,
           ...(options.functions !== undefined
             ? {

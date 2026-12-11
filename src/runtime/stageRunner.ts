@@ -430,6 +430,7 @@ export async function runStage(
     dag,
     roots,
     commandEnv: stageEnv ?? process.env,
+    replayLaunch: feedbackLoopContext !== undefined,
     ...(stage.browser?.check !== undefined
       ? {
           browserLogin: {
