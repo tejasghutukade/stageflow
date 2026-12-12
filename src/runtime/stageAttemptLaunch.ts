@@ -36,6 +36,11 @@ import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { isRunStageWaiting, runStage } from "./stageRunner.js";
+import { buildInprocessStageEnv, workerFallbackReason } from "./inprocessStage.js";
+import { logger } from "../logging/logger.js";
+import type { SchedulingHalt } from "./workGate.js";
+
+type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
 
 export type StageAttemptActiveCount = { n: number };
 
@@ -66,7 +71,7 @@ export type StageAttemptLaunchInput = {
   hitl?: StageHitlController;
   completedEnvelopes?: Map<string, StageEnvelope>;
   feedbackSchedule: ReplayScheduleHandle;
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
   stageProcessLauncher?: StageProcessLauncher;
   functionRouteInvoker?: FunctionRouteInvoker;
   /** In-process runs return when the stage opens a gate, instead of blocking on the operator. */
@@ -205,7 +210,22 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
     return;
   }
 
-  if (input.executionMode === "process") {
+  const workerReason =
+    input.stageProcessLauncher === undefined
+      ? undefined
+      : await workerFallbackReason(input.executionMode, {
+          stage,
+          pipelineAgent: input.loaded.pipeline.agent,
+          projectRoot: input.factoryCwd,
+        });
+  if (workerReason !== undefined) {
+    logger.info(
+      "stage.inprocess.worker",
+      `stage runs in a stage worker in inprocess mode: ${workerReason}`,
+      { run_id: run.runId, stage_id: stageId, attempt },
+    );
+  }
+  if (input.executionMode === "process" || workerReason !== undefined) {
     const launcher = input.stageProcessLauncher;
     if (!launcher) {
       cleanupAttemptCredentials();
@@ -300,6 +320,28 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
     return;
   }
 
+  const loopEnv =
+    input.executionMode === "inprocess"
+      ? buildInprocessStageEnv({
+          hostEnv: process.env,
+          grants,
+          attemptHome,
+          ...(browserEnv !== undefined ? { browserEnv } : {}),
+          binding: input.stageBinding,
+        })
+      : undefined;
+  for (const warning of loopEnv?.warnings ?? []) {
+    logger.warn("stage.env.passthrough", warning, {
+      run_id: run.runId,
+      stage_id: stageId,
+    });
+  }
+  const stageAborts = optionsHalt
+    ? (optionsHalt.stageAborts ??= new Map())
+    : undefined;
+  const stageAbort = loopEnv !== undefined ? new AbortController() : undefined;
+  if (stageAbort !== undefined) stageAborts?.set(stageId, stageAbort);
+
   const result = await runStage({
     agent: input.agent,
     store,
@@ -317,12 +359,14 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
     ...(input.completedEnvelopes !== undefined ? { completedEnvelopes: input.completedEnvelopes } : {}),
     skipGates: input.prepared.skipGates,
     ...(input.prepared.browser !== undefined ? { browser: input.prepared.browser } : {}),
-    stageEnv: {
+    stageEnv: loopEnv?.env ?? {
       ...input.stageBinding.env,
       ...grants.env,
       ...browserEnv,
       HOME: attemptHome,
     },
+    ...(loopEnv !== undefined ? { execEnv: loopEnv.env } : {}),
+    ...(stageAbort !== undefined ? { abortSignal: stageAbort.signal } : {}),
     ...(sessionMode !== undefined ? { sessionMode } : {}),
     ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
     ...(resumeToken !== undefined ? { resumeToken } : {}),
@@ -333,6 +377,10 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
       : {}),
     ...(input.prepared.artifacts ? { artifacts: input.prepared.artifacts } : {}),
     ...(input.prepared.channelHost ? { channelHost: input.prepared.channelHost } : {}),
+  }).finally(() => {
+    if (stageAbort !== undefined && stageAborts?.get(stageId) === stageAbort) {
+      stageAborts.delete(stageId);
+    }
   });
   cleanupAttemptCredentials();
 
@@ -353,7 +401,11 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
     if (await input.retryBlockedStage(stageId, await input.noteBlockedBrowserStage(stage, result.envelope))) {
       return;
     }
-    await input.onStageFailure(stageId, result.reason ?? "stage failed", result.envelope);
+    await input.onStageFailure(
+      stageId,
+      optionsHalt?.abandoned?.get(stageId) ?? result.reason ?? "stage failed",
+      result.envelope,
+    );
     return;
   }
   if (result.envelope) {

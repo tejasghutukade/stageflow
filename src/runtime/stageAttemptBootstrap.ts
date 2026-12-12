@@ -149,6 +149,8 @@ export type StageAttemptOpenInput = {
   stageId?: string;
   feedbackLoopContext?: FeedbackLoopContext;
   stageEnv?: Record<string, string>;
+  /** Set in `inprocess` mode: the curated environment every host tool command runs with. */
+  execEnv?: Record<string, string>;
   trustWorkspaceConfig?: string[];
   bindingKind?: DerivedBindingKind;
   /** Host-owned email bag; CLI in-process path falls back to createEmailHost. */
@@ -383,6 +385,7 @@ async function openStageWithOperatorCatalog(
     bindingKind: DerivedBindingKind;
     trustWorkspaceConfig: string[];
     stageEnv?: Record<string, string>;
+    execEnv?: Record<string, string>;
     store: RunStore;
     runId: string;
     pipelinePath?: string;
@@ -565,6 +568,9 @@ async function openStageWithOperatorCatalog(
             : {}),
           ...(stageBrowserEnvOf(resolveOptions.stageEnv) !== undefined
             ? { browserEnv: stageBrowserEnvOf(resolveOptions.stageEnv)! }
+            : {}),
+          ...(resolveOptions.execEnv !== undefined
+            ? { execEnv: resolveOptions.execEnv }
             : {}),
           ...(workerMcpServers !== undefined ? { resolvedMcpServers: workerMcpServers } : {}),
           onResolvedModel: async (info) => {
@@ -924,6 +930,7 @@ export async function openStageAttempt(
       bindingKind,
       trustWorkspaceConfig,
       stageEnv: input.stageEnv,
+      ...(input.execEnv !== undefined ? { execEnv: input.execEnv } : {}),
       store: input.store,
       runId: input.runId,
       pipelinePath: meta.pipeline_path,

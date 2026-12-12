@@ -103,6 +103,10 @@ export type RunStageOptions = {
   feedbackLoopContext?: FeedbackLoopContext;
   resumeToken?: string;
   stageEnv?: Record<string, string>;
+  /** `inprocess` mode: the curated environment every host tool command runs with. */
+  execEnv?: Record<string, string>;
+  /** `inprocess` mode: aborting closes the stage session and kills the tool processes it started. */
+  abortSignal?: AbortSignal;
   /** Test seam for the Host login check run by a `browser_login` verify item. */
   browser?: Pick<StageBrowserSupport, "runner" | "loginCheck">;
   functionRouteInvoker?: FunctionRouteInvoker;
@@ -345,6 +349,8 @@ export async function runStage(
     feedbackLoopContext,
     resumeToken,
     stageEnv,
+    execEnv,
+    abortSignal,
     browser: browserSeams,
     beforeVerify,
   } = options;
@@ -491,6 +497,7 @@ export async function runStage(
       ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
       ...(resumeToken !== undefined ? { resumeToken } : {}),
       ...(stageEnv !== undefined ? { stageEnv } : {}),
+      ...(execEnv !== undefined ? { execEnv } : {}),
       ...(options.artifacts ? { artifacts: options.artifacts } : {}),
       ...(options.channelHost ? { channelHost: options.channelHost } : {}),
       onActivity: (event) => {
@@ -520,6 +527,12 @@ export async function runStage(
         yield* stagePort.close(handle, options);
       }).pipe(Effect.provide(stagePortLayer)),
     ).catch(() => undefined);
+
+  const onAbort = () => {
+    void closeHandle();
+  };
+  if (abortSignal?.aborted) onAbort();
+  else abortSignal?.addEventListener("abort", onAbort, { once: true });
 
   let outcome: RunStageYieldLoopResult;
   try {
@@ -583,6 +596,17 @@ export async function runStage(
       : { ...outcome, reason: `${outcome.reason}; ${reason}` };
   }
 
+  if (abortSignal?.aborted && !isRunStageWaiting(outcome)) {
+    outcome = {
+      ok: false,
+      reason:
+        typeof abortSignal.reason === "string" && abortSignal.reason !== ""
+          ? abortSignal.reason
+          : "stage aborted",
+      ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}),
+    };
+  }
+
   if (isRunStageWaiting(outcome)) {
     await activityChain;
     if (options.keepHandleOnWait === true) return { waiting: true };
@@ -640,6 +664,7 @@ export async function runStage(
     }
     return finalized;
   } finally {
+    abortSignal?.removeEventListener("abort", onAbort);
     const timedOut = isStageTimeoutReason(
       outcome.ok ? undefined : outcome.reason,
     );

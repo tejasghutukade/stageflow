@@ -96,6 +96,7 @@ import { syncRunStatusFromStages } from "./stageRecovery.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import { launchStageAttempt } from "./stageAttemptLaunch.js";
+import type { SchedulingHalt } from "./workGate.js";
 import type { StageHitlController } from "../hitl/controller.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import { stageBindingEnvFromRun } from "./stageRoots.js";
@@ -103,6 +104,8 @@ import { finaliseStoredRunManifest } from "../runstore/runManifest.js";
 
 /** A stage blocked by a site gets one more attempt, in the operator's own browser. */
 const BLOCKED_STAGE_MAX_ATTEMPTS = 2;
+
+type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
 
 type SchedulerPreparedPipeline = {
   task: TaskFile;
@@ -347,7 +350,7 @@ export type ResumeRunOptions = {
   initialPrior?: StageEnvelope | null;
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
   functionRouteInvoker?: FunctionRouteInvoker;
 };
 
@@ -459,7 +462,7 @@ export type RunPipelineDagOptions = {
     ) => Promise<ResolveFeedbackLoopDecisionResult>;
   }) => Promise<void>;
   /** Live cancel flag — when set, launchStage/startStage stop. */
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
   functionRouteInvoker?: FunctionRouteInvoker;
 };
 
@@ -529,7 +532,7 @@ export type RetryRunOptions = {
   mutationQueue?: RetryMutationQueue;
   onLoopTick?: () => void | Promise<void>;
   onRetryRootTerminal?: OnRetryRootTerminal;
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
 };
 
 export async function retryRun(

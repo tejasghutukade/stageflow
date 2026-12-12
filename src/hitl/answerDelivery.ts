@@ -53,6 +53,8 @@ export type AnswerDeliveryPorts = {
     runId: string,
     done: Promise<AnswerResumeAdapterResult>,
   ) => void;
+  /** `inprocess` mode: whether this stage's loop runs in a stage worker. Defaults to `executionMode === "process"`. */
+  runsInWorker?: () => Promise<boolean>;
   resumeViaSubprocess: () => Promise<AnswerResumeAdapterResult>;
   reconstructAndContinue: () => Promise<AnswerResumeAdapterResult>;
 };
@@ -139,10 +141,12 @@ export async function deliverOperatorAnswer(
       return { ok: true };
     }
 
-    const done =
-      ports.executionMode === "process"
-        ? ports.resumeViaSubprocess()
-        : ports.reconstructAndContinue();
+    const inWorker = ports.runsInWorker
+      ? await ports.runsInWorker()
+      : ports.executionMode === "process";
+    const done = inWorker
+      ? ports.resumeViaSubprocess()
+      : ports.reconstructAndContinue();
     ports.registerResumeUntrack(runId, done);
     const ackMs = ports.resumeAckMs ?? RESUME_ACK_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;

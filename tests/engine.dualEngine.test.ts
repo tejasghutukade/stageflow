@@ -33,16 +33,6 @@ const SCRIPTED_VERIFY: Record<string, Divergence> = {
     reason: "scripted executor skips verify",
     issue: 167,
   },
-  "home-path-other-absolute/all succeed": {
-    fields: ["stages.other-abs.envelope", "stages.other-abs.final", "status"],
-    reason: "scripted executor skips verify",
-    issue: 167,
-  },
-  "home-path-other-absolute/payloads are kept": {
-    fields: ["stages.other-abs.envelope", "stages.other-abs.final", "status"],
-    reason: "scripted executor skips verify",
-    issue: 167,
-  },
 };
 const compared = { ...SCRIPTED_VERIFY, ...known };
 
