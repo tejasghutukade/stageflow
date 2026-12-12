@@ -10,7 +10,6 @@ import { artifactIdFromRelative, artifactStorageKey, stageOwnerKey } from "../sr
 import { ArtifactPublishError, STATIC_CONTENT_MAX_BYTES } from "../src/artifacts/limits.js";
 import {
   setPublishCommitFailureForTests,
-  setPublishRenameFailureForTests,
   setPublishWriteFailureForTests,
   STALE_STAGING_DIRECTORY_MS,
 } from "../src/artifacts/store.js";
@@ -38,7 +37,6 @@ const previousKeep = process.env.STAGEFLOW_ARTIFACT_VERSIONS_KEEP;
 
 afterEach(async () => {
   setPublishWriteFailureForTests(false);
-  setPublishRenameFailureForTests(false);
   setPublishCommitFailureForTests(false);
   setPublishVersionInsertFailureForTests(false);
   setArtifactKeyOperationTraceForTests(undefined);
@@ -721,29 +719,6 @@ describe("publish and version artifacts", () => {
     expect(again.filter((response) => response.body.unchanged === true)).toHaveLength(5);
     const storageKey = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "existing-same");
     expect(await directoryNames(storageKey)).toEqual(["v1", "v2"]);
-  });
-
-  it("leaves no row or directory when rename fails after staging", async () => {
-    const { store, project } = await openStore();
-    const first = await publish(store, project, { content: "kept" });
-    expect(first.status).toBe(200);
-    setPublishRenameFailureForTests(true);
-    const failed = await publish(store, project, { content: "lost" });
-    expect(failed.status).toBe(500);
-    const db = sqliteConnectionFromStore(store)!;
-    const storageKey = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "weekly");
-    const rows = db.prepare(`SELECT version, content_hash FROM artifact_versions WHERE key = ?`).all(storageKey) as Array<{
-      version: number;
-    }>;
-    expect(rows).toHaveLength(1);
-    expect(await directoryNames(storageKey)).toEqual(["v1"]);
-    const content = await call(
-      store,
-      "GET",
-      `/api/artifacts/stage:sales:summarize/weekly/content?project_root=${encodeURIComponent(project)}&version=1`,
-    );
-    expect(content.status).toBe(200);
-    expect(Buffer.isBuffer(content.raw) ? content.raw.toString("utf8") : String(content.raw)).toBe("kept");
   });
 
   it("rejects owner ids that are not catalog or agent ids", async () => {

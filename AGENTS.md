@@ -52,6 +52,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `envelope/` | Envelope schema and validation |
 | `secrets/` | Secret source interface and the file implementation; Stageflow-owned secret files are read and written only here |
 | `models/` | Model catalog and model access. `modelAccess.ts`: the only way to open a Pi model runtime; takes an owner. `localModelAccess.ts` is the local implementation and the only `ModelRuntime.create` call (`tests/architecture.boundaries.test.ts`, rule `model_runtime`) |
+| `blobs/` | File content the Host stores and serves: `BlobStore` interface (`blobStore.ts`), `LocalBlobStore` (keeps each namespace in today's directory; the only place blob I/O lives), `MemoryBlobStore` for tests. Keys are `<namespace>/<path>` (`blobKey.ts`). Artifact content is the first user (`artifacts/store.ts`) |
 | `owner/` | Owner scope: the one owner type, its resolver and request context. Code below the HTTP/MCP layer takes an owner as an argument |
 
 Entry point: `src/cli.ts`. Library exports: `src/index.ts`.
