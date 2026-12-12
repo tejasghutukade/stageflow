@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { createHash } from "node:crypto";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
@@ -15,7 +15,6 @@ import { artifactStorageKey, stageOwnerKey } from "../src/artifacts/keys.js";
 import {
   approveOrigins,
   declaredOriginCount,
-  deleteOriginApprovals,
   isApproved,
   listOriginApprovals,
   normalizeOrigins,
@@ -87,7 +86,7 @@ async function publishHtml(
 ) {
   const db = sqliteConnectionFromStore(store)!;
   const roots = await catalogRootsForArtifacts(store);
-  return publishArtifact(db, {
+  return publishArtifact(sqlitePublishStores(db), {
     owner: OWNER,
     projectRoot: project,
     id,
@@ -201,7 +200,7 @@ describe("origin approvals", () => {
     await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, plain, { originsHash: originsHash({}), by: "console" })).rejects.toEqual(
       expect.objectContaining({ status: 400, code: "artifact.invalid_shape", message: "no origins to approve" }),
     );
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: OWNER,
       projectRoot: project,
       id: "note",
@@ -215,7 +214,7 @@ describe("origin approvals", () => {
     await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, note, { originsHash: "a".repeat(64), by: "api" })).rejects.toEqual(
       expect.objectContaining({ message: "no origins to approve" }),
     );
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: OWNER,
       projectRoot: project,
       id: "secret",
@@ -265,7 +264,7 @@ describe("origin approvals", () => {
 
     (await approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, { originsHash: hash, by: "cli" }));
     const roots = await catalogRootsForArtifacts(store);
-    await deletePublishedArtifact(db, OWNER_KEY, "page", project, roots);
+    await deletePublishedArtifact(sqliteArtifactStore(db), OWNER_KEY, "page", project, roots);
     expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key))).toEqual([]);
 
     const now = "2026-11-25T00:00:00.000Z";
@@ -287,7 +286,7 @@ describe("origin approvals", () => {
        VALUES ('indexed-live', ?, '{}', ?, 'api')`,
     ).run("b".repeat(64), now);
     await indexDeclaredDeliverables({
-      db,
+      artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",
       stageId: "summarize",
@@ -295,7 +294,6 @@ describe("origin approvals", () => {
       envelope: { status: "failed", artifacts: [] } as never,
     });
     expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "indexed-live"))).toEqual([]);
-    deleteOriginApprovals(db, []);
   });
 
   it("adds migration 030 on a fresh store and on a store at version 29", async () => {
@@ -426,7 +424,7 @@ describe("origin approval is operator-only", () => {
       attempt: 1,
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: OWNER, projectRoot: project, source: {} },
           body,
         ),
@@ -448,7 +446,7 @@ describe("origin approval is operator-only", () => {
       stageflowHome: project,
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess" } },
           body,
         ),

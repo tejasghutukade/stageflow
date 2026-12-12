@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -36,7 +37,7 @@ describe("published_artifacts JSON field", () => {
     if (!db) return;
     const roots = await catalogRootsForArtifacts(store);
     await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
@@ -48,7 +49,7 @@ describe("published_artifacts JSON field", () => {
       { stage_id: "publish-note", status: "succeeded" as const },
       { stage_id: "clarify", status: "succeeded" as const },
     ];
-    const attached = withPublishedArtifacts(store, "run-9", stages);
+    const attached = await withPublishedArtifacts(store, "run-9", stages);
     expect(attached[0]).toMatchObject({
       stage_id: "publish-note",
       published_artifacts: [
@@ -62,7 +63,7 @@ describe("published_artifacts JSON field", () => {
     });
     expect(attached[1]).toEqual(stages[1]);
     expect("published_artifacts" in attached[1]!).toBe(false);
-    expect(withPublishedArtifacts(store, "run-other", stages)).toEqual(stages);
+    expect(await withPublishedArtifacts(store, "run-other", stages)).toEqual(stages);
   });
 
   it("keeps each run's published list when a later run republishes", async () => {
@@ -82,7 +83,7 @@ describe("published_artifacts JSON field", () => {
     const stages = [{ stage_id: "publish-note", status: "succeeded" as const }];
     const publish = (runId: string, bytes: string) =>
       publishSessionArtifact(
-        { db, roots },
+        { stores: sqlitePublishStores(db), roots },
         {
           owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
           projectRoot: project,
@@ -90,16 +91,16 @@ describe("published_artifacts JSON field", () => {
         },
         { id: "same", kind: "static.markdown", title: "Same", bytes: Buffer.from(bytes) },
       );
-    const listed = (runId: string) => withPublishedArtifacts(store, runId, stages)[0]?.published_artifacts;
+    const listed = async (runId: string) => (await withPublishedArtifacts(store, runId, stages))[0]?.published_artifacts;
     await publish("run1", "v1");
     const before = db.prepare(`SELECT version, source_run_id, source_attempt FROM artifact_versions ORDER BY version`).all();
     const second = await publish("run2", "v1");
     expect(second.unchanged).toBe(true);
     expect(db.prepare(`SELECT version, source_run_id, source_attempt FROM artifact_versions ORDER BY version`).all()).toEqual(before);
-    expect(listed("run1")).toEqual([
+    expect(await listed("run1")).toEqual([
       { key: "stage:publish-note:publish-note/same", version: 1, kind: "static.markdown", title: "Same" },
     ]);
-    expect(listed("run2")).toEqual([
+    expect(await listed("run2")).toEqual([
       { key: "stage:publish-note:publish-note/same", version: 1, kind: "static.markdown", title: "Same" },
     ]);
     const third = await publish("run3", "v2");
@@ -109,13 +110,13 @@ describe("published_artifacts JSON field", () => {
       { version: 1, source_run_id: "run1" },
       { version: 2, source_run_id: "run3" },
     ]);
-    expect(listed("run1")).toEqual([
+    expect(await listed("run1")).toEqual([
       { key: "stage:publish-note:publish-note/same", version: 1, kind: "static.markdown", title: "Same" },
     ]);
-    expect(listed("run2")).toEqual([
+    expect(await listed("run2")).toEqual([
       { key: "stage:publish-note:publish-note/same", version: 1, kind: "static.markdown", title: "Same" },
     ]);
-    expect(listed("run3")).toEqual([
+    expect(await listed("run3")).toEqual([
       { key: "stage:publish-note:publish-note/same", version: 2, kind: "static.markdown", title: "Same" },
     ]);
   });

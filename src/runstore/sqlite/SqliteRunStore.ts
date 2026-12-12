@@ -53,6 +53,7 @@ import {
   type RunPipelineDagSnapshot,
   type RunStatRow,
   type RunStatus,
+  type RunIdentity,
   type RunStore,
   type RunTerminalHook,
   type RunSummary,
@@ -94,9 +95,9 @@ import { nextFinishedAt } from "../runStatusClock.js";
 import type { ArtifactExpiredReason } from "../../artifacts/record.js";
 import { indexDeclaredDeliverables } from "../../artifacts/indexDeclared.js";
 import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
-import { repairDirtyArtifactSearch } from "../../artifacts/search.js";
 import { HOST_ARTIFACT_OWNER } from "../../artifacts/store.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
+import { readRunIdentityRow } from "./runIdentity.js";
 import {
   expireIndexedRun,
   expireSlimmedIndexed,
@@ -870,11 +871,11 @@ export class SqliteRunStore implements RunStore {
       workspaceDirForRun,
       now,
       {
-        recoverRefreshing: () => {
-          if (this.artifactRefresh) this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep");
-          else recoverRefreshingArtifacts(this.db, "sweep");
-        },
-        repairSearch: () => repairDirtyArtifactSearch(this.db, workspaceDirForRun),
+        recoverRefreshing: () =>
+          this.artifactRefresh
+            ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep")
+            : recoverRefreshingArtifacts(this.db, "sweep"),
+        repairSearch: () => this.artifacts().reindexDirty(HOST_ARTIFACT_OWNER, { workspaceDirForRun }),
       },
       limit,
       this.indexedRepairAfterKey,
@@ -931,6 +932,11 @@ export class SqliteRunStore implements RunStore {
   async readRunMeta(runId: string): Promise<RunMeta> {
     await this.ready();
     return this.runMetaFromRow(this.getRunRow(runId));
+  }
+
+  async readRunIdentity(runId: string): Promise<RunIdentity | undefined> {
+    await this.ready();
+    return readRunIdentityRow(this.db, runId);
   }
 
   async readRunOrigin(runId: string): Promise<string | null> {
@@ -1284,7 +1290,7 @@ export class SqliteRunStore implements RunStore {
     await this.updateStageExecution(runId, stageId, attempt, { envelope });
     try {
       await indexDeclaredDeliverables({
-        db: this.db,
+        artifacts: this.artifacts(),
         store: this,
         runId,
         stageId,

@@ -54,7 +54,7 @@ export type Surface = {
    */
   owner?: ArtifactOwner;
   /** True when artifacts this surface writes are hidden (an eval session). Set by the caller; absent means visible. */
-  hiddenArtifacts?: (db: Database.Database) => boolean;
+  hiddenArtifacts?: (db: Database.Database) => Promise<boolean>;
   projectRoot: string;
   policy: SurfacePolicy;
   /** The per-reply card count. */

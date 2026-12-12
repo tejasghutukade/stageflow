@@ -1,4 +1,3 @@
-import type Database from "better-sqlite3";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { removeStoredVersion } from "./store.js";
 import type { ArtifactStorePort, ArtifactVersionRow } from "./storePort.js";
@@ -59,7 +58,8 @@ export function readArtifactVersionRow(
 }
 
 export async function pruneArtifactVersions(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   storageKey: string,
   currentVersion: number,
   keep: number,
@@ -69,20 +69,16 @@ export async function pruneArtifactVersions(
     pruneFailure = undefined;
     fail();
   }
-  const rows = db
-    .prepare(
-      `SELECT version, pinned, storage FROM artifact_versions WHERE key = ? ORDER BY version DESC`,
-    )
-    .all(storageKey) as Array<{ version: number; pinned: number; storage: string | null }>;
+  const rows = await store.listVersionsForPrune(owner, storageKey);
   const keepSet = new Set<number>();
   for (const row of rows.slice(0, keep)) keepSet.add(row.version);
   for (const row of rows) {
-    if (row.pinned === 1) keepSet.add(row.version);
+    if (row.pinned) keepSet.add(row.version);
   }
   keepSet.add(currentVersion);
   for (const row of rows) {
     if (keepSet.has(row.version) || row.version === currentVersion) continue;
-    db.prepare(`DELETE FROM artifact_versions WHERE key = ? AND version = ?`).run(storageKey, row.version);
+    await store.deleteVersionRow(owner, storageKey, row.version);
     if (row.storage === "store") {
       try {
         await removeStoredVersion(storageKey, row.version);

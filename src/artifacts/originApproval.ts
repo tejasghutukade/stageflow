@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type Database from "better-sqlite3";
 import { canonicalJson } from "../evals/canonical.js";
 import { normalizeCspOrigin, parseStoredHtmlManifest, type HtmlCsp } from "./htmlManifest.js";
 import { isLiveHtmlKind } from "./kinds.js";
@@ -178,18 +177,4 @@ export async function revokeOrigins(
   const current = isLiveHtmlKind(head.kind) ? await readVersionCsp(store, owner, storageKey, head.current_version) : undefined;
   const origins = current === undefined ? null : await readOriginApprovalView(store, owner, storageKey, current);
   return { revoked, origins };
-}
-
-export function deleteOriginApprovals(db: Database.Database, keys: readonly string[]): void {
-  const chunkSize = 80;
-  for (let offset = 0; offset < keys.length; offset += chunkSize) {
-    const slice = keys.slice(offset, offset + chunkSize);
-    if (slice.length === 0) continue;
-    const params: Record<string, string> = {};
-    slice.forEach((key, index) => {
-      params[`k${index}`] = key;
-    });
-    const names = slice.map((_, index) => `@k${index}`).join(", ");
-    db.prepare(`DELETE FROM artifact_origin_approvals WHERE artifact_key IN (${names})`).run(params);
-  }
 }

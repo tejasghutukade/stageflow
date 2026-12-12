@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
@@ -225,7 +225,7 @@ describe("artifact search", () => {
     expect(await titles(db, "htmlbodytoken")).toEqual([]);
     expect(await titles(db, "imagebodytoken")).toEqual([]);
 
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "fields",
@@ -275,7 +275,7 @@ describe("artifact search", () => {
   it("replaces the index on publish, and removes it on delete, expire, and hide in one transaction", async () => {
     const opened = await openStore();
     const roots = opened.roots;
-    const published = await publishArtifact(opened.db, {
+    const published = await publishArtifact(sqlitePublishStores(opened.db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "weekly",
@@ -286,7 +286,7 @@ describe("artifact search", () => {
       roots,
     });
     expect(published.version).toBe(1);
-    const next = await publishArtifact(opened.db, {
+    const next = await publishArtifact(sqlitePublishStores(opened.db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "weekly",
@@ -304,11 +304,11 @@ describe("artifact search", () => {
       throw new Error("after unindex");
     });
     await expect(
-      deletePublishedArtifact(opened.db, "stage:sales:summarize", "weekly", opened.project, roots),
+      deletePublishedArtifact(sqliteArtifactStore(opened.db), "stage:sales:summarize", "weekly", opened.project, roots),
     ).rejects.toThrow(/after unindex/);
     expect(await titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
     resetArtifactSearchForTests();
-    await deletePublishedArtifact(opened.db, "stage:sales:summarize", "weekly", opened.project, roots);
+    await deletePublishedArtifact(sqliteArtifactStore(opened.db), "stage:sales:summarize", "weekly", opened.project, roots);
     expect(await titles(opened.db, "newbodytoken")).toEqual([]);
 
     const stageId = "summarize";
@@ -360,7 +360,7 @@ describe("artifact search", () => {
   it("repairs a dirty key after an index write failure", async () => {
     const opened = await openStore();
     setArtifactSearchWriteFailureForTests(true);
-    await publishArtifact(opened.db, {
+    await publishArtifact(sqlitePublishStores(opened.db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "dirty",
@@ -486,7 +486,7 @@ describe("artifact search", () => {
 
   it("recreates a dropped FTS table, marks every row dirty, and restores body search", async () => {
     const opened = await openStore();
-    await publishArtifact(opened.db, {
+    await publishArtifact(sqlitePublishStores(opened.db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "rebuilt",

@@ -3,7 +3,6 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
-import type Database from "better-sqlite3";
 import { TOOL_OUTPUT_ARTIFACT_DIR } from "../agent/toolOutputSpill.js";
 import { WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
 import { acceptArtifactListedPath } from "../runtime/artifactPath.js";
@@ -18,15 +17,9 @@ import {
 import type { StageEnvelope } from "../types/envelope.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { contentTypeForKind, inferStaticKind } from "./kinds.js";
-import { deleteOriginApprovals } from "./originApproval.js";
-import {
-  artifactSearchBodyKind,
-  artifactSearchOwnerText,
-  extractSearchBody,
-  readBoundedSearchFile,
-  syncArtifactSearch,
-  unindexArtifactSearch,
-} from "./search.js";
+import { artifactSearchBodyKind, extractSearchBody, readBoundedSearchFile } from "./search.js";
+import { HOST_ARTIFACT_OWNER } from "./store.js";
+import type { ArtifactStorePort, IndexedWriteRow } from "./storePort.js";
 import {
   ArtifactKeyError,
   artifactIdFromRelative,
@@ -51,25 +44,7 @@ export function setArtifactHashMaxBytesForTests(bytes: number | undefined): void
   hashMaxBytes = bytes ?? ARTIFACT_HASH_MAX_BYTES;
 }
 
-type RunIndexRow = {
-  pipeline_id: string;
-  project_root: string | null;
-  status: string;
-  finished_at: string | null;
-};
-
-type PreparedArtifact = {
-  id: string;
-  title: string;
-  relative: string;
-  kind: string;
-  contentType: string;
-  size: number;
-  hash: string | null;
-  key: string;
-  body: string;
-  bodyIncomplete: boolean;
-};
+type PreparedArtifact = IndexedWriteRow;
 
 function exclusionReason(relativePath: string): string | undefined {
   let segments: string[];
@@ -119,50 +94,8 @@ async function sizeAndHash(absolute: string): Promise<{ size: number; hash: stri
   return { size: info.size, hash: digest.digest("hex") };
 }
 
-function deleteIndexed(
-  db: Database.Database,
-  clause: string,
-  params: Record<string, string | number>,
-  keepIds: readonly string[],
-): void {
-  const keep =
-    keepIds.length === 0
-      ? ""
-      : ` AND id NOT IN (${keepIds.map((_, index) => `@keep${index}`).join(", ")})`;
-  const keepParams: Record<string, string> = {};
-  keepIds.forEach((id, index) => {
-    keepParams[`keep${index}`] = id;
-  });
-  const bound = { ...params, ...keepParams };
-  const keys = db
-    .prepare(`SELECT key FROM artifacts WHERE origin = 'indexed' AND ${clause}${keep}`)
-    .all(bound) as { key: string }[];
-  for (const row of keys) unindexArtifactSearch(db, row.key);
-  if (keys.length > 0) {
-    const names = keys.map((_, index) => `@snap${index}`).join(", ");
-    const snapParams: Record<string, string> = {};
-    keys.forEach((row, index) => {
-      snapParams[`snap${index}`] = row.key;
-    });
-    db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key IN (${names})`).run(snapParams);
-    deleteOriginApprovals(db, keys.map((row) => row.key));
-  }
-  db.prepare(`DELETE FROM artifacts WHERE origin = 'indexed' AND ${clause}${keep}`).run(bound);
-}
-
-function clearAttemptRows(db: Database.Database, runId: string, stageId: string, attempt: number): void {
-  db.transaction(() => {
-    deleteIndexed(
-      db,
-      `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt = @attempt`,
-      { run_id: runId, stage_id: stageId, attempt },
-      [],
-    );
-  })();
-}
-
 export async function indexDeclaredDeliverables(input: {
-  db: Database.Database;
+  artifacts: ArtifactStorePort;
   store: RunStore;
   runId: string;
   stageId: string;
@@ -170,15 +103,21 @@ export async function indexDeclaredDeliverables(input: {
   envelope: StageEnvelope;
 }): Promise<void> {
   if (input.envelope.status !== "success" || input.envelope.artifacts.length === 0) {
-    clearAttemptRows(input.db, input.runId, input.stageId, input.attempt);
+    await input.artifacts.clearIndexedAttempt(HOST_ARTIFACT_OWNER, {
+      runId: input.runId,
+      stageId: input.stageId,
+      attempt: input.attempt,
+    });
     return;
   }
-  const run = input.db
-    .prepare(
-      `SELECT pipeline_id, project_root, status, finished_at FROM runs WHERE run_id = ?`,
-    )
-    .get(input.runId) as RunIndexRow | undefined;
-  if (run === undefined) return;
+  const identity = await input.store.readRunIdentity(input.runId);
+  if (identity === undefined) return;
+  const run = {
+    pipeline_id: identity.pipelineId,
+    project_root: identity.projectRoot,
+    status: identity.status,
+    finished_at: identity.finishedAt,
+  };
   let ownerKey: string;
   try {
     ownerKey = stageOwnerKey(run.pipeline_id, input.stageId);
@@ -222,35 +161,17 @@ export async function indexDeclaredDeliverables(input: {
   prepared.forEach((row, index) => {
     row.title = titles[index] ?? row.title;
   });
-  const keepIds = prepared.map((row) => row.id);
 
-  input.db.transaction(() => {
-    for (const row of prepared) {
-      writeRow(input.db, {
-        row,
-        pipelineId: run.pipeline_id,
-        stageId: input.stageId,
-        projectId: project.id,
-        runId: input.runId,
-        attempt: input.attempt,
-        now,
-        expires,
-      });
-    }
-    const scope = { run_id: input.runId, stage_id: input.stageId, attempt: input.attempt };
-    deleteIndexed(
-      input.db,
-      `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt = @attempt`,
-      scope,
-      keepIds,
-    );
-    deleteIndexed(
-      input.db,
-      `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt < @attempt`,
-      scope,
-      keepIds,
-    );
-  })();
+  await input.artifacts.writeIndexedAttempt(HOST_ARTIFACT_OWNER, {
+    runId: input.runId,
+    stageId: input.stageId,
+    attempt: input.attempt,
+    rows: prepared,
+    pipelineId: run.pipeline_id,
+    projectId: project.id,
+    now,
+    expiresAt: expires,
+  });
 }
 
 async function prepareOne(input: {
@@ -305,138 +226,4 @@ async function prepareOne(input: {
     body,
     bodyIncomplete,
   };
-}
-
-function writeRow(
-  db: Database.Database,
-  input: {
-    row: PreparedArtifact;
-    pipelineId: string;
-    stageId: string;
-    projectId: string;
-    runId: string;
-    attempt: number;
-    now: string;
-    expires: string | null;
-  },
-): void {
-  const row = input.row;
-  db.prepare(
-    `INSERT INTO artifacts (
-       key, owner_kind, owner_pipeline, owner_stage, owner_agent, project_root_id, id,
-       title, description, tags_json, summary, kind, origin, current_version,
-       source_run_id, source_stage_id, source_attempt, source_session_id, hidden,
-       expires_at, status, expired_at, expired_reason, created_at, updated_at, deleted_at
-     ) VALUES (
-       @key, 'stage', @pipeline, @stage, NULL, @project, @id,
-       @title, NULL, '[]', NULL, @kind, 'indexed', 1,
-       @run_id, @stage_id, @attempt, NULL, 0,
-       @expires_at, 'available', NULL, NULL, @now, @now, NULL
-     )
-     ON CONFLICT(key) DO UPDATE SET
-       title = excluded.title,
-       kind = excluded.kind,
-       origin = 'indexed',
-       current_version = 1,
-       source_run_id = excluded.source_run_id,
-       source_stage_id = excluded.source_stage_id,
-       source_attempt = excluded.source_attempt,
-       source_session_id = NULL,
-       hidden = 0,
-       expires_at = COALESCE(artifacts.expires_at, excluded.expires_at),
-       status = 'available',
-       expired_at = NULL,
-       expired_reason = NULL,
-       updated_at = excluded.updated_at,
-       deleted_at = NULL
-     WHERE artifacts.origin = 'indexed'
-       AND (
-         artifacts.source_run_id != excluded.source_run_id
-         OR artifacts.source_stage_id != excluded.source_stage_id
-         OR artifacts.source_attempt IS NULL
-         OR artifacts.source_attempt <= excluded.source_attempt
-       )`,
-  ).run({
-    key: row.key,
-    pipeline: input.pipelineId,
-    stage: input.stageId,
-    project: input.projectId,
-    id: row.id,
-    title: row.title,
-    kind: row.kind,
-    run_id: input.runId,
-    stage_id: input.stageId,
-    attempt: input.attempt,
-    expires_at: input.expires,
-    now: input.now,
-  });
-  const stored = db
-    .prepare(`SELECT origin, source_run_id, source_attempt FROM artifacts WHERE key = ?`)
-    .get(row.key) as { origin: string; source_run_id: string | null; source_attempt: number | null } | undefined;
-  if (stored?.origin !== "indexed") return;
-  if (stored.source_run_id !== input.runId || stored.source_attempt !== input.attempt) return;
-  db.prepare(
-    `INSERT INTO artifact_versions (
-       key, version, content_type, size_bytes, content_hash, manifest_json, library,
-       library_version, source_run_id, source_stage_id, source_attempt, source_session_id,
-       created_at, pinned, relative_path
-     ) VALUES (
-       @key, 1, @content_type, @size_bytes, @content_hash, NULL, NULL,
-       NULL, @run_id, @stage_id, @attempt, NULL,
-       @now, 0, @relative_path
-     )
-     ON CONFLICT(key, version) DO UPDATE SET
-       content_type = excluded.content_type,
-       size_bytes = excluded.size_bytes,
-       content_hash = excluded.content_hash,
-       source_run_id = excluded.source_run_id,
-       source_stage_id = excluded.source_stage_id,
-       source_attempt = excluded.source_attempt,
-       relative_path = excluded.relative_path`,
-  ).run({
-    key: row.key,
-    content_type: row.contentType,
-    size_bytes: row.size,
-    content_hash: row.hash,
-    run_id: input.runId,
-    stage_id: input.stageId,
-    attempt: input.attempt,
-    now: input.now,
-    relative_path: row.relative,
-  });
-  const storedNow = db
-    .prepare(
-      `SELECT owner_kind, owner_pipeline, owner_stage, owner_agent, hidden, status, deleted_at
-       FROM artifacts WHERE key = ?`,
-    )
-    .get(row.key) as
-    | {
-        owner_kind: string;
-        owner_pipeline: string | null;
-        owner_stage: string | null;
-        owner_agent: string | null;
-        hidden: number;
-        status: string | null;
-        deleted_at: string | null;
-      }
-    | undefined;
-  if (storedNow === undefined) return;
-  syncArtifactSearch(
-    db,
-    {
-      key: row.key,
-      title: row.title,
-      description: null,
-      tagsJson: "[]",
-      summary: null,
-      ownerText: artifactSearchOwnerText(storedNow),
-      projectRootId: input.projectId,
-      kind: row.kind,
-      body: row.body,
-      hidden: storedNow.hidden,
-      status: storedNow.status,
-      deleted: storedNow.deleted_at != null,
-    },
-    { bodyIncomplete: row.bodyIncomplete },
-  );
 }

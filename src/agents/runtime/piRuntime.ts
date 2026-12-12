@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../../runstore/sqlite/artifactStore.js";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -545,7 +546,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       key: surfaceKey("agent", input.sessionId),
       id: input.sessionId,
       owner: { kind: "agent", agent: definition.id },
-      hiddenArtifacts: (db) => agentSessionIsEval(db, input.sessionId),
+      hiddenArtifacts: (db) => agentSessionIsEval(sqlitePublishStores(db).agents, input.sessionId),
       projectRoot,
       policy: {
         ...uiPolicy(definition.ui, htmlSignal(options.htmlCardsAvailable)),

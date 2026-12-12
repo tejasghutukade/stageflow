@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { publishedArtifactsForRun } from "../artifacts/sessionPublish.js";
 import { projectRun } from "../projection/projectRun.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -183,16 +184,16 @@ async function formatRunCompletionJsonWithCost(
   });
 }
 
-export function withPublishedArtifacts<T extends { stage_id: string }>(
+export async function withPublishedArtifacts<T extends { stage_id: string }>(
   store: Pick<RunStore, "readRun"> | undefined,
   runId: string,
   stages: T[],
-): Array<T & { published_artifacts?: { key: string; version: number; kind: string; title: string }[] }> {
+): Promise<Array<T & { published_artifacts?: { key: string; version: number; kind: string; title: string }[] }>> {
   const db = store ? sqliteConnectionFromStore(store as RunStore) : undefined;
   if (!db) return stages;
-  let grouped: ReturnType<typeof publishedArtifactsForRun>;
+  let grouped: Awaited<ReturnType<typeof publishedArtifactsForRun>>;
   try {
-    grouped = publishedArtifactsForRun(db, runId);
+    grouped = await publishedArtifactsForRun(sqlitePublishStores(db), runId);
   } catch {
     return stages;
   }
@@ -212,7 +213,7 @@ async function formatRunCompletionJsonWithStages(
   return stringify({
     ...baseRunCompletionPayload(result),
     ...(detail.total_cost_usd !== undefined ? { total_cost_usd: detail.total_cost_usd } : {}),
-    stages: withPublishedArtifacts(store, result.runId, projection.stages),
+    stages: await withPublishedArtifacts(store, result.runId, projection.stages),
   });
 }
 

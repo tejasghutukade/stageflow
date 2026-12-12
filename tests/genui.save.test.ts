@@ -205,7 +205,7 @@ describe("agent save_card", () => {
     const owned = async () => (await listArtifacts(sqliteArtifactStore(fx.connection), HOST_ARTIFACT_OWNER, { projectRoot: fx.project, limit: 50, owner: "agent:saver" }, roots())).artifacts.filter((record) => record.title === "Doomed");
     const before = await save();
     const id = before.key.slice(before.key.indexOf("/") + 1);
-    await deletePublishedArtifact(fx.connection, "agent:saver", id, fx.project, roots());
+    await deletePublishedArtifact(sqliteArtifactStore(fx.connection), "agent:saver", id, fx.project, roots());
     expect(await owned()).toEqual([]);
     expect((await save()).key).toBe(before.key);
     expect(await owned()).toHaveLength(1);

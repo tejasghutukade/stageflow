@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import * as childProcess from "node:child_process";
@@ -398,8 +399,8 @@ connections:
         publishSource: "api" as const,
         roots,
       };
-      await publishArtifact(db, body);
-      await publishArtifact(db, body);
+      await publishArtifact(sqlitePublishStores(db), body);
+      await publishArtifact(sqlitePublishStores(db), body);
       await emitter.flush();
       expect(featureEvents("artifact")).toEqual([{ name: "feature_used", properties: { feature: "artifact" } }]);
       expect(JSON.stringify(sink.events)).not.toContain(SECRET);

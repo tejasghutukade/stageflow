@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { Cause, Effect, Exit } from "effect";
 import { ownerScope } from "../owner/ownerScope.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
@@ -825,7 +826,7 @@ export async function openStageAttempt(
           return Promise.reject(new SessionPublishError("artifact.invalid_shape", "artifact publish is not available"));
         }
         return publishSessionArtifact(
-          { db, roots, catalog: artifacts.catalog, programs: artifacts.programs },
+          { stores: sqlitePublishStores(db), roots, catalog: artifacts.catalog, programs: artifacts.programs },
           publishContext,
           body,
         );
@@ -834,7 +835,7 @@ export async function openStageAttempt(
         if (!db) {
           throw new SessionPublishError("artifact.invalid_shape", "published artifacts cannot be verified");
         }
-        return listPublishedIdsForAttempt(db, { runId: input.runId, stageId, attempt });
+        return listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: input.runId, stageId, attempt });
       };
     }
   }
