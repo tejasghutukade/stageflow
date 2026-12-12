@@ -554,13 +554,22 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
     it("stores refresh results, ends stuck refreshes and caps variants", async () => {
       const { store, seed } = await create();
       const { argsHash } = await import("../../src/artifacts/manifest.js");
-      const binding = { id: "rows", function: "f", args: {} };
+      const binding = { id: "rows", function: "revenue_by_week", args: {} };
       const hash = argsHash({});
       const project = { projectRoot: PROJECT, projectId: PROJECT };
       seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("live3", "board", { kind: "live.declarative", updated_at: "2026-10-01T00:00:00.000Z" }),
-        versions: [versionRow("live3", 1, { manifest_json: JSON.stringify({ kind: "live.declarative", bindings: [binding] }) })],
+        versions: [
+          versionRow("live3", 1, {
+            manifest_json: JSON.stringify({
+              kind: "live.declarative",
+              format: "openui-lang",
+              library: { name: "stageflow", version: "1.0.0" },
+              bindings: [binding],
+            }),
+          }),
+        ],
       });
       expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ kind: "live.declarative", current_version: 1, live_status: null });
       expect(await store.getLiveRow(OTHER, "live3")).toBeUndefined();
