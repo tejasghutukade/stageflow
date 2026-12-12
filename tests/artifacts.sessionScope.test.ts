@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -185,15 +185,15 @@ describe("session artifacts", () => {
       manifest: manifest('root = TextContent("card")'),
       sessionId: "eval-1",
       owner: { kind: "agent", agent: "helper" },
-      hidden: agentSessionIsEval(db, "eval-1"),
+      hidden: await agentSessionIsEval(sqlitePublishStores(db).agents, "eval-1"),
       presentedInMessage: 1,
       allowedKinds: ["live.declarative"],
       sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
-    expect(agentSessionIsEval(db, "eval-1")).toBe(true);
-    expect(agentSessionIsEval(db, "sess-1")).toBe(false);
+    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, "eval-1")).toBe(true);
+    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, "sess-1")).toBe(false);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts).toEqual([]);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
     const removed = await purgeSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ["eval-1"]);

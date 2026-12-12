@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { createHash } from "node:crypto";
 import { createGunzip, gzipSync } from "node:zlib";
@@ -209,7 +209,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -248,7 +248,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -329,7 +329,7 @@ describe("backup and restore published artifacts", () => {
     const restored = createRunStoreWithConnection({ rootDir: restoreRoot, openerMode: "migrate" });
     const tamperHashDir = path.join(restoreRoot, "artifacts", artifactKeyHash(tamperKey), "v1");
     writeFileSync(path.join(tamperHashDir, "body.md"), "changed\n");
-    const doctor = await publishedArtifactStoreDoctorCheck(sqliteConnectionFromStore(restored.store), restoreRoot);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnectionFromStore(restored.store)!), restoreRoot);
     expect(doctor.status).toBe("warn");
     expect(doctor.code).toMatch(/artifact_/);
     await restored.store.close();
@@ -368,7 +368,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: source.project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(source.db, {
+    await publishArtifact(sqlitePublishStores(source.db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "incoming",
@@ -442,7 +442,7 @@ describe("backup and restore published artifacts", () => {
     mkdirSync(staging, { recursive: true });
     const old = new Date(Date.now() - 60 * 60 * 1000);
     utimesSync(staging, old, old);
-    const doctor = await publishedArtifactStoreDoctorCheck(db, home);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(db), home);
     expect(doctor.status).toBe("warn");
     expect(doctor.issues?.map((issue) => issue.code)).toEqual([
       "artifact_hash_mismatch",

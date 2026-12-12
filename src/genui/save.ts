@@ -1,10 +1,12 @@
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { scrubSecrets } from "../compaction/scrub.js";
 import { LIBRARY_NAME, LIBRARY_VERSION, OPENUI_LANG_FORMAT } from "../artifacts/library/index.js";
 import { ARTIFACT_TITLE_MAX_CHARS, ArtifactPublishError } from "../artifacts/limits.js";
 import { publishArtifact } from "../artifacts/publish.js";
-import { artifactOwnerKey, ownerMatchSql, type ArtifactOwner } from "../artifacts/owners.js";
+import { artifactOwnerKey, type ArtifactOwner } from "../artifacts/owners.js";
 import { sessionArtifactExpiresAt } from "../artifacts/sessionScope.js";
 import { UI_PART_KIND_ARTIFACT_REF, UI_PART_SCHEMA_VERSION, type UiPartArtifactRef, type UiPartEnvelope } from "../artifacts/uiPart.js";
 import type { UiPartCard } from "../artifacts/uiPartCard.js";
@@ -38,14 +40,6 @@ export function cardArtifactId(surfaceId: string, cardId: string, generation = 0
 /** Deleted or expired saves stay reserved; past this many, a save gets a random id. */
 const CARD_ID_GENERATIONS = 16;
 
-type SavedRow = { id: string; current_version: number; project_root_id: string; title: string; deleted_at: string | null; status: string | null };
-
-function savedCardRow(db: Database.Database, owner: ArtifactOwner, id: string): SavedRow | undefined {
-  const columns = `SELECT id, current_version, project_root_id, title, deleted_at, status FROM artifacts`;
-  const order = `ORDER BY deleted_at IS NULL DESC LIMIT 1`;
-  const match = ownerMatchSql(owner);
-  return db.prepare(`${columns} WHERE ${match.sql} AND id = @id ${order}`).get({ ...match.params, id }) as SavedRow | undefined;
-}
 
 function hashPath(ownerKey: string, id: string, projectId: string): string {
   const params = new URLSearchParams({ project_root: projectId });
@@ -102,7 +96,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   let id: string | undefined;
   for (let generation = 0; generation < CARD_ID_GENERATIONS && id === undefined; generation += 1) {
     const candidate = cardArtifactId(surface.id, cardId, generation);
-    const existing = savedCardRow(db, owner, candidate);
+    const existing = await sqliteArtifactStore(db).findSavedArtifact(HOST_ARTIFACT_OWNER, { artifactOwner: owner, id: candidate });
     if (!existing) id = candidate;
     else if (existing.deleted_at === null && (existing.status ?? "available") === "available") {
       return artifactRef(`${ownerKey}/${existing.id}`, existing.current_version, existing.title, store.consoleUrl(hashPath(ownerKey, existing.id, existing.project_root_id)));
@@ -111,7 +105,8 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   id ??= `card_${randomBytes(8).toString("hex")}`;
   const manifest = cardArtifactManifest(card);
   try {
-    const published = await runGenUiPort(() => publishArtifact(db, {
+    const hidden = (await surface.hiddenArtifacts?.(db)) ?? false;
+    const published = await runGenUiPort(() => publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: surface.projectRoot,
       id,
@@ -122,7 +117,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
       publishSource: "api",
       source: { kind: owner.kind, sessionId: surface.id },
       ...(surface.policy.visitorSession ? { scope: "session" as const, expiresAt: sessionArtifactExpiresAt(Date.now()) } : {}),
-      ...(surface.hiddenArtifacts?.(db) ? { hidden: true, ownerNamespace: "eval" as const } : {}),
+      ...(hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
       roots: store.roots,
     }));
     return artifactRef(published.key, published.version, title, store.consoleUrl(published.url));

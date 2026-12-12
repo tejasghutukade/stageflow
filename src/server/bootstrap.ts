@@ -670,7 +670,7 @@ export async function bootstrapStageflowHost(
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
-      artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection);
+      await artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection);
       await hostBootCall(() =>
         repairArtifactSearchOnHostStart(sqliteConnection, (runId) =>
           store.getWorkspaceDir(runId),

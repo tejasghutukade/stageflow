@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import Database from "better-sqlite3";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -88,7 +89,7 @@ async function publish(home: string, project: string, input: Omit<PublishRequest
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("expected a sqlite store");
     const roots = await catalogRootsForArtifacts(store);
-    return await publishArtifact(db, { roots, projectRoot: project, publishSource: "api", ...input });
+    return await publishArtifact(sqlitePublishStores(db), { roots, projectRoot: project, publishSource: "api", ...input });
   } finally {
     await store.close();
   }

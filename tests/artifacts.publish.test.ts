@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { createHash } from "node:crypto";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { existsSync } from "node:fs";
@@ -277,7 +278,7 @@ describe("publish and version artifacts", () => {
     const roots = await catalogRootsForArtifacts(store);
     setPublishVersionInsertFailureForTests(true);
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",

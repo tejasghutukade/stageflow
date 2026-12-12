@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { ARTIFACT_TITLE_MAX_CHARS, ArtifactPublishError } from "../artifacts/limits.js";
 import { artifactStorageKey, publicArtifactKey } from "../artifacts/keys.js";
 import { parseOwnerKey, type ArtifactOwner } from "../artifacts/owners.js";
@@ -137,7 +137,7 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
     const title = presentedTitle(input.title, manifest, program);
     const artifactManifest = entry.toArtifactManifest(manifest, program);
     const published = await runGenUiPort(() =>
-      publishArtifact(input.db, {
+      publishArtifact(sqlitePublishStores(input.db), {
         owner,
         projectRoot: input.projectRoot,
         id: newSessionArtifactId(),

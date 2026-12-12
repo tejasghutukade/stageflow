@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.23] - 2026-12-12
+
+### Changed
+- Internal: every artifact table read and write goes through the artifact store interface: publish, in-session publish, declared-deliverable indexing, refresh, binding queries and search index upkeep included. Agent and run lookups go through the agent store and a new `RunStore.readRunIdentity`. Artifact primary keys include the owner scope (schema version 41). No behaviour change.
+
 ## [0.73.22] - 2026-12-12
 
 ### Changed

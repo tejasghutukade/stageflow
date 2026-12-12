@@ -1,4 +1,5 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { LiveBinding } from "./manifest.js";
 import type { ArtifactOwner } from "./owners.js";
 import type { ArtifactExpiredReason, ArtifactRow, ArtifactStatus } from "./record.js";
 
@@ -154,6 +155,139 @@ export type IndexedRepairRow = IndexedFileRow & {
   joined_run_id: string | null;
 };
 
+/** What a publish learns about the artifact it is about to replace. */
+export type PublishedHeadRow = {
+  origin: string;
+  kind: string;
+  current_version: number;
+  content_hash: string | null;
+  storage: string | null;
+};
+
+/** The text the search index holds for one artifact. */
+export type ArtifactSearchFields = {
+  title: string;
+  description: string | null;
+  tagsJson: string;
+  summary: string | null;
+  ownerText: string;
+  projectRootId: string;
+  kind: string;
+  body: string;
+};
+
+/** The row a stage attempt leaves for each artifact it publishes. */
+export type AttemptPublishInput = { runId: string; stageId: string; attempt: number; unchanged: boolean; createdAt: string };
+
+/** Fields a publish writes to the artifact row. */
+export type PublishRowFields = {
+  title: string;
+  description: string | null;
+  tagsJson: string;
+  summary: string | null;
+  scope: "project" | "session";
+  expiresAt: string | null;
+  now: string;
+};
+
+export type PublishProvenanceFields = {
+  source: string;
+  sourceRunId: string | null;
+  sourceStageId: string | null;
+  sourceAttempt: number | null;
+  sourceSessionId: string | null;
+  hidden: number;
+};
+
+/** One new version of a published artifact, written with everything that must change with it. */
+export type CommitVersionInput = {
+  storageKey: string;
+  version: number;
+  id: string;
+  projectRootId: string;
+  /** The owner columns of a new artifact row: `owner_kind`, `owner_pipeline`, `owner_stage`, `owner_agent`. */
+  ownerColumns: { owner_kind: string; owner_pipeline: string | null; owner_stage: string | null; owner_agent: string | null };
+  kind: string;
+  row: PublishRowFields;
+  provenance: PublishProvenanceFields;
+  versionRow: { contentType: string; sizeBytes: number; contentHash: string; manifestJson: string; relativePath: string };
+  attempt: AttemptPublishInput | null;
+  search: ArtifactSearchFields;
+  /** The live bindings of the new version, or null when it is not live. Snapshots that no longer apply are dropped. */
+  liveBindings: readonly LiveBinding[] | null;
+  /** Test hook: fail after the rows are written, to prove nothing is kept. */
+  failAfterInsert?: boolean;
+};
+
+export type VersionPruneRow = { version: number; pinned: boolean; storage: string | null };
+
+/** One artifact version a run published or indexed, for the run's artifact list. */
+export type PublishedRunRow = {
+  owner_kind: string;
+  owner_pipeline: string | null;
+  owner_stage: string | null;
+  owner_agent: string | null;
+  id: string;
+  title: string;
+  kind: string;
+  version: number;
+  stage_id: string;
+  manifest_json: string | null;
+  storage_key: string;
+};
+
+/** One declared deliverable of a stage attempt, ready to index. */
+export type IndexedWriteRow = {
+  key: string;
+  id: string;
+  title: string;
+  relative: string;
+  kind: string;
+  contentType: string;
+  size: number;
+  hash: string | null;
+  body: string;
+  bodyIncomplete: boolean;
+};
+
+export type StageAttemptRef = { runId: string; stageId: string; attempt: number };
+
+/** A live artifact's row with its current manifest, as refresh and binding queries read it. */
+export type LiveArtifactRow = {
+  kind: string;
+  owner_kind: string;
+  owner_pipeline: string | null;
+  owner_stage: string | null;
+  owner_agent: string | null;
+  project_root_id: string;
+  current_version: number;
+  status: string | null;
+  expired_reason: string | null;
+  manifest_json: string | null;
+  live_status: string | null;
+  last_refreshed_at: string | null;
+  last_error_code: string | null;
+  deleted_at: string | null;
+};
+
+/** The project a refresh was asked for. A stored row of another project counts as missing. */
+export type RefreshProject = { projectRoot: string; projectId?: string };
+
+export type RefreshWriteOutcome =
+  | { kind: "missing" }
+  | { kind: "superseded" }
+  | { kind: "stored"; status: "fresh" | "stale" | "error"; last_refreshed_at: string | null };
+
+/** An artifact of one owner and id in any state, as the save-card path checks for a repeat save. */
+export type SavedArtifactRow = {
+  id: string;
+  current_version: number;
+  project_root_id: string;
+  title: string;
+  deleted_at: string | null;
+  status: string | null;
+};
+
 export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
 
 export interface ArtifactStorePort {
@@ -194,6 +328,13 @@ export interface ArtifactStorePort {
   /** Every version whose content lives in the artifact store (not in a run workspace). */
   listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]>;
 
+  /**
+   * Rebuilds up to `limit` search entries from the repair queue (the store's own batch size when
+   * omitted). Bodies of indexed artifacts are read from run workspaces through `workspaceDirForRun`.
+   * Returns how many entries it examined. A store with no search index returns 0.
+   */
+  reindexDirty(owner: OwnerScope, options?: { limit?: number; workspaceDirForRun?: (runId: string) => string }): Promise<number>;
+
   /** Artifacts waiting for a search index repair. Zero for a store with no search index. */
   countPendingSearch(owner: OwnerScope): Promise<number>;
 
@@ -217,6 +358,128 @@ export interface ArtifactStorePort {
 
   /** A page of available indexed rows of finished or vanished runs, after a key. */
   listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]>;
+
+  /** The head of one storage key as a publish sees it, or undefined for a new artifact. */
+  getPublishedHead(owner: OwnerScope, storageKey: string): Promise<PublishedHeadRow | undefined>;
+
+  /** Highest version number written for the key, 0 when none. */
+  maxVersion(owner: OwnerScope, storageKey: string): Promise<number>;
+
+  hasVersion(owner: OwnerScope, storageKey: string, version: number): Promise<boolean>;
+
+  /**
+   * A republish of identical content: updates the row's title, tags, scope and expiry, clears
+   * expiry state, records the attempt, and refreshes search, in one step.
+   */
+  republishUnchanged(
+    owner: OwnerScope,
+    input: { storageKey: string; row: PublishRowFields; attempt: AttemptPublishInput | null; version: number; search: ArtifactSearchFields },
+  ): Promise<void>;
+
+  /**
+   * Writes one new version: the artifact row (inserted or updated), the version row, the attempt
+   * row, the search entry and the live snapshot reconcile, all or nothing. Throws an error with
+   * code `ARTIFACT_VERSION_CONFLICT` when the version number is taken.
+   */
+  commitVersion(owner: OwnerScope, input: CommitVersionInput): Promise<void>;
+
+  /** Versions of a key with the facts pruning decides on, newest first. */
+  listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]>;
+
+  deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void>;
+
+  /** Storage keys (or legacy bare ids) a stage attempt published, in key order. */
+  listAttemptPublishKeys(owner: OwnerScope, attempt: StageAttemptRef): Promise<string[]>;
+
+  /** Whether any of these storage keys has an artifact row. */
+  hasArtifactKey(owner: OwnerScope, keys: readonly string[]): Promise<boolean>;
+
+  /**
+   * Versions a run published, plus versions its attempts recorded. `run` is the run's project and
+   * pipeline, used to match legacy attempt rows that hold a bare id; undefined when the run is gone.
+   */
+  listPublishedForRun(
+    owner: OwnerScope,
+    input: { runId: string; run: { projectRoot: string | null; pipelineId: string } | undefined },
+  ): Promise<PublishedRunRow[]>;
+
+  /** Removes the indexed artifacts of one stage attempt and their search, snapshots and approvals. */
+  clearIndexedAttempt(owner: OwnerScope, attempt: StageAttemptRef): Promise<void>;
+
+  /**
+   * Indexes a stage attempt's declared deliverables in one step: writes each row and its version 1
+   * (a newer attempt of the same stage wins), refreshes search, and removes indexed rows of this or
+   * an earlier attempt that are no longer declared.
+   */
+  writeIndexedAttempt(
+    owner: OwnerScope,
+    input: StageAttemptRef & { rows: readonly IndexedWriteRow[]; pipelineId: string; projectId: string; now: string; expiresAt: string | null },
+  ): Promise<void>;
+
+  /** A live artifact's row and current manifest, deleted rows included. */
+  getLiveRow(owner: OwnerScope, storageKey: string): Promise<LiveArtifactRow | undefined>;
+
+  /** One snapshot row, or undefined. */
+  getSnapshot(owner: OwnerScope, storageKey: string, bindingId: string, argsHash: string): Promise<ArtifactSnapshotRow | undefined>;
+
+  /** Marks a refresh as running: live status `refreshing`, last error cleared. */
+  markRefreshing(owner: OwnerScope, storageKey: string, now: string): Promise<void>;
+
+  /**
+   * Stores a refresh's results in one step, unless the artifact was deleted, moved project, or got a
+   * new version since the refresh started. Sets the live status from the snapshots that now exist.
+   */
+  storeRefresh(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      fetchedAt: string;
+      results: ReadonlyArray<{ bindingId: string; argsHash: string; valueJson: string; durationMs: number }>;
+      bindings: readonly LiveBinding[];
+      failed: boolean;
+      lastErrorCode: string | null;
+    },
+  ): Promise<RefreshWriteOutcome>;
+
+  /** Ends a refresh that did not finish: a `refreshing` status becomes stale or error. */
+  forceRefreshTerminal(owner: OwnerScope, storageKey: string): Promise<void>;
+
+  /**
+   * Ends refreshes left `refreshing` by a crash. `startup` takes every one. `sweep` takes only those
+   * not updated since `staleBefore` and not in `heldKeys`. Returns how many changed.
+   */
+  recoverRefreshing(
+    owner: OwnerScope,
+    input: { scope: "startup" } | { scope: "sweep"; staleBefore: string; heldKeys: readonly string[] },
+  ): Promise<number>;
+
+  /**
+   * Stores one variant snapshot (non-default arguments) in one step, evicting the oldest variant
+   * of the binding past `variantCap`. Same missing and superseded rules as `storeRefresh`.
+   */
+  storeVariantSnapshot(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      bindingId: string;
+      defaultArgsHash: string;
+      argsHash: string;
+      valueJson: string;
+      durationMs: number;
+      fetchedAt: string;
+      variantCap: number;
+    },
+  ): Promise<"stored" | "missing" | "superseded">;
+
+  /**
+   * The row of this artifact owner and id in any project, deleted or not, preferring one that is
+   * not deleted. Hidden and eval rows count too.
+   */
+  findSavedArtifact(owner: OwnerScope, query: { artifactOwner: ArtifactOwner; id: string }): Promise<SavedArtifactRow | undefined>;
 
   /** Hidden, deleted-state, kind and current version of one storage key. */
   getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined>;
@@ -251,6 +514,9 @@ export interface ArtifactStorePort {
   /** Storage keys of the session artifacts created in any of these sessions. */
   listSessionArtifactKeys(owner: OwnerScope, sessionIds: readonly string[]): Promise<string[]>;
 
-  /** Deletes one artifact's rows (versions, snapshots, attempt publishes, approvals, search) in one step. */
-  deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void>;
+  /**
+   * Deletes one artifact's rows (versions, snapshots, approvals, search, and by default attempt
+   * publishes) in one step. A delete by the owner keeps the attempt publishes.
+   */
+  deleteArtifactRows(owner: OwnerScope, storageKey: string, options?: { keepAttemptPublishes?: boolean }): Promise<void>;
 }

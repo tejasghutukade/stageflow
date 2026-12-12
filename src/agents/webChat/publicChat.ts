@@ -15,7 +15,7 @@ import { webChatVisitorAssistantText, webChatVisitorParts } from "../../channels
 import type { StepUpOutcome } from "../../identity/stepUp.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPart.js";
 import { UI_PART_KIND_ARTIFACT_REF } from "../../artifacts/uiPart.js";
-import { sqliteArtifactStore } from "../../runstore/sqlite/artifactStore.js";
+import type { ArtifactStorePort } from "../../artifacts/storePort.js";
 import { readVisitorArtifact, sessionArtifactVisible, type VisitorArtifactView } from "./visitorArtifacts.js";
 
 const SOURCE = "web_public";
@@ -36,7 +36,7 @@ export type PublicChatOptions = {
   sandboxOrigins?: () => readonly string[];
   /** Session-artifact lookup. Absent means visitors see no artifact refs and the read route answers 404. */
   artifacts?: {
-    db: import("better-sqlite3").Database;
+    store: ArtifactStorePort;
   };
   now?: () => number;
   logError?: (message: string) => void;
@@ -343,15 +343,15 @@ export class PublicWebChat {
   }
 
   private async artifactVisible(sessionId: string, part: UiPartArtifactRef): Promise<boolean> {
-    const db = this.options.artifacts?.db;
-    if (!db) return false;
-    return sessionArtifactVisible(sqliteArtifactStore(db), sessionId, part, new Date(this.now()).toISOString());
+    const store = this.options.artifacts?.store;
+    if (!store) return false;
+    return sessionArtifactVisible(store, sessionId, part, new Date(this.now()).toISOString());
   }
 
   private async artifact(req: IncomingMessage, res: ServerResponse, target: Resolved, session: AgentSession, ref: string): Promise<boolean> {
     if (!this.visitorSeesArtifacts(target)) throw new WebChatError("web_chat.unavailable");
-    const db = this.options.artifacts?.db;
-    if (!db) throw new WebChatError("web_chat.unavailable");
+    const store = this.options.artifacts?.store;
+    if (!store) throw new WebChatError("web_chat.unavailable");
     const versionParam = new URL(req.url ?? "/", "http://local").searchParams.get("version");
     let version: number | undefined;
     if (versionParam !== null) {
@@ -361,7 +361,7 @@ export class PublicWebChat {
     }
     let view: VisitorArtifactView | null;
     try {
-      view = await readVisitorArtifact(sqliteArtifactStore(db), db, session.id, ref, version, new Date(this.now()).toISOString());
+      view = await readVisitorArtifact(store, session.id, ref, version, new Date(this.now()).toISOString());
     } catch {
       view = null;
     }

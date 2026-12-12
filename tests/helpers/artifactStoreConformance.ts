@@ -356,6 +356,296 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
       expect(await store.listOriginApprovals(LOCAL_OWNER, "live1")).toEqual([]);
     });
 
+    it("publishes versions atomically", async () => {
+      const { store } = await create();
+      const commit = (version: number, extra: Record<string, unknown> = {}) =>
+        store.commitVersion(LOCAL_OWNER, {
+          storageKey: "pub1",
+          version,
+          id: "doc",
+          projectRootId: PROJECT,
+          ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+          kind: "static.markdown",
+          row: { title: `Doc v${version}`, description: null, tagsJson: '["a"]', summary: null, scope: "project", expiresAt: null, now: `2026-10-15T12:00:0${version}.000Z` },
+          provenance: { source: "api", sourceRunId: null, sourceStageId: null, sourceAttempt: null, sourceSessionId: null, hidden: 0 },
+          versionRow: { contentType: "text/markdown", sizeBytes: version * 5, contentHash: `hash-${version}`, manifestJson: '{"kind":"static.markdown"}', relativePath: "body.md" },
+          attempt: null,
+          search: { title: `Doc v${version}`, description: null, tagsJson: '["a"]', summary: null, ownerText: "stage:sales:report sales report", projectRootId: PROJECT, kind: "static.markdown", body: "" },
+          liveBindings: null,
+          ...extra,
+        });
+      expect(await store.getPublishedHead(LOCAL_OWNER, "pub1")).toBeUndefined();
+      expect(await store.maxVersion(LOCAL_OWNER, "pub1")).toBe(0);
+      await commit(1);
+      expect(await store.getPublishedHead(LOCAL_OWNER, "pub1")).toEqual({
+        origin: "published",
+        kind: "static.markdown",
+        current_version: 1,
+        content_hash: "hash-1",
+        storage: "store",
+      });
+      expect(await store.hasVersion(LOCAL_OWNER, "pub1", 1)).toBe(true);
+      expect(await store.hasVersion(LOCAL_OWNER, "pub1", 2)).toBe(false);
+      await commit(2);
+      expect(await store.maxVersion(LOCAL_OWNER, "pub1")).toBe(2);
+      expect((await store.listVersions(LOCAL_OWNER, "pub1")).map((row) => row.version)).toEqual([2, 1]);
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["doc"]);
+      const [row] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(row).toMatchObject({ title: "Doc v2", current_version: 2, size_bytes: 10, status: "available" });
+
+      await expect(commit(2)).rejects.toMatchObject({ code: "ARTIFACT_VERSION_CONFLICT" });
+      await expect(commit(3, { failAfterInsert: true })).rejects.toThrow(/injected/);
+      expect(await store.hasVersion(LOCAL_OWNER, "pub1", 3)).toBe(false);
+      expect(await store.getPublishedHead(LOCAL_OWNER, "pub1")).toMatchObject({ current_version: 2 });
+
+      expect(await store.getPublishedHead(OTHER, "pub1")).toBeUndefined();
+      expect(await store.maxVersion(OTHER, "pub1")).toBe(0);
+      expect(await store.hasVersion(OTHER, "pub1", 1)).toBe(false);
+    });
+
+    it("republishes identical content in place and prunes old versions", async () => {
+      const { store, seed } = await create();
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("pub2", "doc", { current_version: 3, status: "expired", expired_at: NOW, expired_reason: "run_slimmed", title: "old" }),
+        versions: [versionRow("pub2", 1), versionRow("pub2", 2, { pinned: true }), versionRow("pub2", 3)],
+      });
+      await store.republishUnchanged(LOCAL_OWNER, {
+        storageKey: "pub2",
+        version: 3,
+        row: { title: "new", description: "d", tagsJson: '["t"]', summary: "s", scope: "project", expiresAt: null, now: "2026-10-16T00:00:00.000Z" },
+        attempt: null,
+        search: { title: "new", description: "d", tagsJson: '["t"]', summary: "s", ownerText: "x", projectRootId: PROJECT, kind: "static.markdown", body: "" },
+      });
+      const [row] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(row).toMatchObject({ title: "new", description: "d", summary: "s", status: "available", expired_at: null, expired_reason: null, updated_at: "2026-10-16T00:00:00.000Z" });
+      expect(await store.listVersionsForPrune(LOCAL_OWNER, "pub2")).toEqual([
+        { version: 3, pinned: false, storage: "store" },
+        { version: 2, pinned: true, storage: "store" },
+        { version: 1, pinned: false, storage: "store" },
+      ]);
+      await store.deleteVersionRow(LOCAL_OWNER, "pub2", 1);
+      expect((await store.listVersions(LOCAL_OWNER, "pub2")).map((item) => item.version)).toEqual([3, 2]);
+      await store.deleteVersionRow(OTHER, "pub2", 2);
+      expect((await store.listVersions(LOCAL_OWNER, "pub2")).map((item) => item.version)).toEqual([3, 2]);
+      expect(await store.listVersionsForPrune(OTHER, "pub2")).toEqual([]);
+    });
+
+    it("drops live snapshots a new version no longer asks for", async () => {
+      const { store, seed } = await create();
+      const binding = (id: string, fn: string) => ({ id, function: fn, args: {} });
+      const snapshot = (id: string, hash: string): ArtifactSnapshotRow => ({ binding_id: id, args_hash: hash, value_json: "1", fetched_at: NOW, duration_ms: 1, status: "ok", error_code: null });
+      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const same = argsHash({});
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("live2", "board", { kind: "live.declarative", live_status: "fresh" }),
+        versions: [versionRow("live2", 1, { manifest_json: JSON.stringify({ kind: "live.declarative", bindings: [binding("a", "f1"), binding("b", "f2")] }) })],
+        snapshots: [snapshot("a", same), snapshot("b", same)],
+      });
+      await store.commitVersion(LOCAL_OWNER, {
+        storageKey: "live2",
+        version: 2,
+        id: "board",
+        projectRootId: PROJECT,
+        ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+        kind: "live.declarative",
+        row: { title: "board", description: null, tagsJson: "[]", summary: null, scope: "project", expiresAt: null, now: NOW },
+        provenance: { source: "api", sourceRunId: null, sourceStageId: null, sourceAttempt: null, sourceSessionId: null, hidden: 0 },
+        versionRow: { contentType: "application/json", sizeBytes: 1, contentHash: "h2", manifestJson: "{}", relativePath: "body.json" },
+        attempt: null,
+        search: { title: "board", description: null, tagsJson: "[]", summary: null, ownerText: "x", projectRootId: PROJECT, kind: "live.declarative", body: "" },
+        liveBindings: [binding("a", "f1")],
+      });
+      expect((await store.listSnapshots(LOCAL_OWNER, "live2")).map((row) => row.binding_id)).toEqual(["a"]);
+      await store.commitVersion(LOCAL_OWNER, {
+        storageKey: "live2",
+        version: 3,
+        id: "board",
+        projectRootId: PROJECT,
+        ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+        kind: "static.markdown",
+        row: { title: "board", description: null, tagsJson: "[]", summary: null, scope: "project", expiresAt: null, now: NOW },
+        provenance: { source: "api", sourceRunId: null, sourceStageId: null, sourceAttempt: null, sourceSessionId: null, hidden: 0 },
+        versionRow: { contentType: "text/markdown", sizeBytes: 1, contentHash: "h3", manifestJson: "{}", relativePath: "body.md" },
+        attempt: null,
+        search: { title: "board", description: null, tagsJson: "[]", summary: null, ownerText: "x", projectRootId: PROJECT, kind: "static.markdown", body: "" },
+        liveBindings: null,
+      });
+      expect(await store.listSnapshots(LOCAL_OWNER, "live2")).toEqual([]);
+    });
+
+    it("records attempt publishes and lists a run's published versions", async () => {
+      const { store } = await create();
+      const key = "proj::stage:sales:report/doc";
+      const commit = (version: number, attempt: number, runId = "run-1") =>
+        store.commitVersion(LOCAL_OWNER, {
+          storageKey: key,
+          version,
+          id: "doc",
+          projectRootId: PROJECT,
+          ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+          kind: "static.markdown",
+          row: { title: "Doc", description: null, tagsJson: "[]", summary: null, scope: "project", expiresAt: null, now: NOW },
+          provenance: { source: "stage", sourceRunId: runId, sourceStageId: "report", sourceAttempt: attempt, sourceSessionId: null, hidden: 0 },
+          versionRow: { contentType: "text/markdown", sizeBytes: 1, contentHash: `h${version}`, manifestJson: '{"kind":"static.table"}', relativePath: "body.md" },
+          attempt: { runId, stageId: "report", attempt, unchanged: false, createdAt: NOW },
+          search: { title: "Doc", description: null, tagsJson: "[]", summary: null, ownerText: "x", projectRootId: PROJECT, kind: "static.markdown", body: "" },
+          liveBindings: null,
+        });
+      await commit(1, 1);
+      await commit(2, 2);
+      expect(await store.listAttemptPublishKeys(LOCAL_OWNER, { runId: "run-1", stageId: "report", attempt: 2 })).toEqual([key]);
+      expect(await store.listAttemptPublishKeys(LOCAL_OWNER, { runId: "run-1", stageId: "report", attempt: 3 })).toEqual([]);
+      expect(await store.listAttemptPublishKeys(OTHER, { runId: "run-1", stageId: "report", attempt: 2 })).toEqual([]);
+      expect(await store.hasArtifactKey(LOCAL_OWNER, ["nope", key])).toBe(true);
+      expect(await store.hasArtifactKey(LOCAL_OWNER, ["nope"])).toBe(false);
+      expect(await store.hasArtifactKey(OTHER, [key])).toBe(false);
+      const rows = await store.listPublishedForRun(LOCAL_OWNER, { runId: "run-1", run: { projectRoot: PROJECT, pipelineId: "sales" } });
+      expect(rows.map((row) => [row.stage_id, row.id, row.version, row.storage_key])).toEqual([
+        ["report", "doc", 1, key],
+        ["report", "doc", 2, key],
+      ]);
+      expect(rows[0]?.manifest_json).toBe('{"kind":"static.table"}');
+      expect(await store.listPublishedForRun(LOCAL_OWNER, { runId: "run-2", run: undefined })).toEqual([]);
+      expect(await store.listPublishedForRun(OTHER, { runId: "run-1", run: { projectRoot: PROJECT, pipelineId: "sales" } })).toEqual([]);
+    });
+
+    it("indexes a stage attempt's deliverables and replaces an earlier attempt", async () => {
+      const { store } = await create();
+      const deliverable = (id: string) => ({
+        key: `proj::stage:sales:report/${id}`,
+        id,
+        title: `${id}.md`,
+        relative: `${id}.md`,
+        kind: "static.markdown",
+        contentType: "text/markdown",
+        size: 3,
+        hash: "abc",
+        body: "",
+        bodyIncomplete: false,
+      });
+      const write = (attempt: number, ids: string[]) =>
+        store.writeIndexedAttempt(LOCAL_OWNER, {
+          runId: "run-1",
+          stageId: "report",
+          attempt,
+          rows: ids.map(deliverable),
+          pipelineId: "sales",
+          projectId: PROJECT,
+          now: NOW,
+          expiresAt: "2026-12-01T00:00:00.000Z",
+        });
+      await write(1, ["a", "b"]);
+      expect((await listIds(store, LOCAL_OWNER)).sort()).toEqual(["a", "b"]);
+      const [a] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "a" });
+      expect(a).toMatchObject({ origin: "indexed", current_version: 1, source_attempt: 1, expires_at: "2026-12-01T00:00:00.000Z" });
+      expect(await store.getVersion(LOCAL_OWNER, deliverable("a").key, 1)).toMatchObject({ relative_path: "a.md", content_hash: "abc", size_bytes: 3 });
+      await write(2, ["a"]);
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["a"]);
+      const [again] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "a" });
+      expect(again?.source_attempt).toBe(2);
+      await store.clearIndexedAttempt(OTHER, { runId: "run-1", stageId: "report", attempt: 2 });
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["a"]);
+      await store.clearIndexedAttempt(LOCAL_OWNER, { runId: "run-1", stageId: "report", attempt: 2 });
+      expect(await listIds(store, LOCAL_OWNER)).toEqual([]);
+    });
+
+    it("stores refresh results, ends stuck refreshes and caps variants", async () => {
+      const { store, seed } = await create();
+      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const binding = { id: "rows", function: "f", args: {} };
+      const hash = argsHash({});
+      const project = { projectRoot: PROJECT, projectId: PROJECT };
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("live3", "board", { kind: "live.declarative", updated_at: "2026-10-01T00:00:00.000Z" }),
+        versions: [versionRow("live3", 1, { manifest_json: JSON.stringify({ kind: "live.declarative", bindings: [binding] }) })],
+      });
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ kind: "live.declarative", current_version: 1, live_status: null });
+      expect(await store.getLiveRow(OTHER, "live3")).toBeUndefined();
+
+      await store.markRefreshing(LOCAL_OWNER, "live3", "2026-10-01T00:00:00.000Z");
+      expect((await store.getLiveRow(LOCAL_OWNER, "live3"))?.live_status).toBe("refreshing");
+      expect(await store.recoverRefreshing(OTHER, { scope: "startup" })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "sweep", staleBefore: "2026-09-01T00:00:00.000Z", heldKeys: [] })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "sweep", staleBefore: "2026-12-01T00:00:00.000Z", heldKeys: ["live3"] })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "startup" })).toBe(1);
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "error", last_error_code: "artifact.refresh_failed" });
+
+      const write = (startedVersion: number, projectRoot = PROJECT) =>
+        store.storeRefresh(LOCAL_OWNER, "live3", {
+          project: { projectRoot, projectId: projectRoot },
+          startedVersion,
+          fetchedAt: NOW,
+          results: [{ bindingId: "rows", argsHash: hash, valueJson: '{"n":1}', durationMs: 4.4 }],
+          bindings: [binding],
+          failed: false,
+          lastErrorCode: null,
+        });
+      expect(await write(2)).toEqual({ kind: "superseded" });
+      expect(await write(1, "elsewhere")).toEqual({ kind: "missing" });
+      expect(await write(1)).toEqual({ kind: "stored", status: "fresh", last_refreshed_at: NOW });
+      expect(await store.getSnapshot(LOCAL_OWNER, "live3", "rows", hash)).toMatchObject({ value_json: '{"n":1}', duration_ms: 4, status: "ok" });
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "fresh", last_refreshed_at: NOW, last_error_code: null });
+
+      await store.markRefreshing(LOCAL_OWNER, "live3", NOW);
+      await store.forceRefreshTerminal(LOCAL_OWNER, "live3");
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "stale", last_error_code: "artifact.refresh_failed" });
+
+      const variant = (argsHashValue: string, at: string) =>
+        store.storeVariantSnapshot(LOCAL_OWNER, "live3", {
+          project,
+          startedVersion: 1,
+          bindingId: "rows",
+          defaultArgsHash: hash,
+          argsHash: argsHashValue,
+          valueJson: "1",
+          durationMs: 1,
+          fetchedAt: at,
+          variantCap: 2,
+        });
+      expect(await variant("v1", "2026-10-15T12:00:01.000Z")).toBe("stored");
+      expect(await variant("v2", "2026-10-15T12:00:02.000Z")).toBe("stored");
+      expect(await variant("v3", "2026-10-15T12:00:03.000Z")).toBe("stored");
+      expect((await store.listSnapshots(LOCAL_OWNER, "live3")).map((row) => row.args_hash).sort()).toEqual([hash, "v2", "v3"].sort());
+      expect(
+        await store.storeVariantSnapshot(LOCAL_OWNER, "live3", {
+          project,
+          startedVersion: 9,
+          bindingId: "rows",
+          defaultArgsHash: hash,
+          argsHash: "v4",
+          valueJson: "1",
+          durationMs: 1,
+          fetchedAt: NOW,
+          variantCap: 2,
+        }),
+      ).toBe("superseded");
+    });
+
+    it("finds a saved artifact in any state, preferring one not deleted", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/card", "card", { project_root_id: "p1", deleted_at: NOW }) });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/card", "card", { project_root_id: "p2", hidden: 1 }) });
+      expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "card" })).toMatchObject({ project_root_id: "p2", deleted_at: null });
+      expect(await store.findSavedArtifact(OTHER, { artifactOwner: STAGE_OWNER, id: "card" })).toBeUndefined();
+      expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "none" })).toBeUndefined();
+    });
+
+    it("lets two owners hold the same storage key", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("shared", "doc", { title: "mine" }), versions: [versionRow("shared", 1)] });
+      seed({ owner: OTHER, artifact: artifactRow("shared", "doc", { title: "theirs" }), versions: [versionRow("shared", 1, { size_bytes: 99 })] });
+      const [mine] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      const [theirs] = await store.findArtifacts(OTHER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(mine).toMatchObject({ title: "mine", size_bytes: 10 });
+      expect(theirs).toMatchObject({ title: "theirs", size_bytes: 99 });
+      await store.deleteArtifactRows(OTHER, "shared");
+      expect(await store.findArtifacts(OTHER, { artifactOwner: STAGE_OWNER, id: "doc" })).toEqual([]);
+      expect((await store.listVersions(LOCAL_OWNER, "shared")).map((row) => row.version)).toEqual([1]);
+    });
+
     it("isolates one owner's rows from another on every method", async () => {
       const { store, seed } = await create();
       seed({
