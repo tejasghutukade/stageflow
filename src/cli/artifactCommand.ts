@@ -1064,12 +1064,12 @@ async function runOriginsSubcommand(
           return reportCommandError("Approval cancelled.", "artifact.confirmation_required", parsed.json, out);
         }
       }
-      const approved = approveOrigins(db, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
+      const approved = await approveOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
       if (parsed.json) out.log(JSON.stringify(approved));
       else out.log(`Approved ${approved.origins.hash}`);
       return 0;
     }
-    const revoked = revokeOrigins(db, storageKey, parsed.hash);
+    const revoked = await revokeOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, parsed.hash);
     if (parsed.json) out.log(JSON.stringify(revoked));
     else out.log(`Revoked ${revoked.revoked} origin approval${revoked.revoked === 1 ? "" : "s"}`);
     return 0;

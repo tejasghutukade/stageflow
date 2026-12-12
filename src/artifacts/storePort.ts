@@ -1,6 +1,6 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactOwner } from "./owners.js";
-import type { ArtifactRow, ArtifactStatus } from "./record.js";
+import type { ArtifactExpiredReason, ArtifactRow, ArtifactStatus } from "./record.js";
 
 /**
  * Artifact rows behind one interface. Every method is async and takes the owner scope first.
@@ -113,6 +113,47 @@ export type SessionArtifactRow = {
   source_session_id: string | null;
 };
 
+/** What the approval and revoke paths need to know about an artifact before they act. */
+export type ArtifactHeadRow = {
+  hidden: number;
+  deleted_at: string | null;
+  kind: string;
+  current_version: number;
+};
+
+export type OriginApprovalRow = {
+  artifact_key: string;
+  origins_hash: string;
+  origins_json: string;
+  approved_at: string;
+  approved_by: "console" | "cli" | "api";
+};
+
+/** A stored version, as the store check reads it. */
+export type StoredVersionRow = {
+  key: string;
+  version: number;
+  content_hash: string | null;
+  relative_path: string | null;
+  manifest_json: string | null;
+};
+
+/** Where an indexed artifact's current file should be in its run workspace. */
+export type IndexedFileRow = {
+  key: string;
+  source_stage_id: string | null;
+  source_attempt: number | null;
+  relative_path: string | null;
+};
+
+export type IndexedFileKindRow = IndexedFileRow & { kind: string };
+
+export type IndexedRepairRow = IndexedFileRow & {
+  source_run_id: string;
+  /** The run's id when the run still exists, else null. */
+  joined_run_id: string | null;
+};
+
 export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
 
 export interface ArtifactStorePort {
@@ -146,6 +187,54 @@ export interface ArtifactStorePort {
 
   /** When the origins with this hash were approved for the key, if they were. */
   getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined>;
+
+  /** Artifacts that are not deleted. Zero when the store has no artifact tables yet. */
+  countArtifacts(owner: OwnerScope): Promise<number>;
+
+  /** Every version whose content lives in the artifact store (not in a run workspace). */
+  listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]>;
+
+  /** Artifacts waiting for a search index repair. Zero for a store with no search index. */
+  countPendingSearch(owner: OwnerScope): Promise<number>;
+
+  /** Sets the purge time of the run's indexed artifacts that have none. */
+  stampIndexedExpiry(owner: OwnerScope, runId: string, expiresAt: string): Promise<void>;
+
+  /** Expires the run's available indexed artifacts and drops them from search. */
+  expireIndexedRun(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void>;
+
+  /** The run's available indexed artifacts, with their current file path. */
+  listAvailableIndexed(owner: OwnerScope, runId: string): Promise<IndexedFileRow[]>;
+
+  /** Expires these keys when they are available and indexed, and drops them from search. */
+  expireIndexedKeys(owner: OwnerScope, keys: readonly string[], reason: ArtifactExpiredReason, now: string): Promise<void>;
+
+  /** Rows among these keys that were expired as slimmed, with their kind and file path. */
+  listSlimmedIndexed(owner: OwnerScope, keys: readonly string[]): Promise<IndexedFileKindRow[]>;
+
+  /** Makes these slimmed rows available again and reindexes each with its search body, in one step. */
+  restoreSlimmedIndexed(owner: OwnerScope, keys: readonly string[], bodies: ReadonlyMap<string, string>): Promise<void>;
+
+  /** A page of available indexed rows of finished or vanished runs, after a key. */
+  listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]>;
+
+  /** Hidden, deleted-state, kind and current version of one storage key. */
+  getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined>;
+
+  /** Every approval of the key, newest first. */
+  listOriginApprovals(owner: OwnerScope, storageKey: string): Promise<OriginApprovalRow[]>;
+
+  /**
+   * Records an approval (a repeat replaces the earlier one) and keeps only the newest `cap`
+   * approvals of the key, in one step.
+   */
+  approveOrigins(
+    owner: OwnerScope,
+    input: { storageKey: string; hash: string; originsJson: string; approvedAt: string; by: OriginApprovalRow["approved_by"]; cap: number },
+  ): Promise<void>;
+
+  /** Removes one approval, or every approval of the key when no hash is given. Returns how many went. */
+  revokeOrigins(owner: OwnerScope, storageKey: string, hash?: string): Promise<number>;
 
   /** Session artifacts of this session that count against its cap: not deleted and still available. */
   countSessionArtifacts(owner: OwnerScope, sessionId: string): Promise<number>;

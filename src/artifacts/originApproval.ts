@@ -5,7 +5,7 @@ import { normalizeCspOrigin, parseStoredHtmlManifest, type HtmlCsp } from "./htm
 import { isLiveHtmlKind } from "./kinds.js";
 import { ArtifactPublishError } from "./limits.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import type { ArtifactStorePort } from "./storePort.js";
+import type { ArtifactHeadRow, ArtifactStorePort, OriginApprovalRow } from "./storePort.js";
 
 export const ORIGIN_APPROVAL_CAP = 8;
 
@@ -26,20 +26,9 @@ export type ArtifactOriginView = NormalizedOrigins & {
   approved_at: string | null;
 };
 
-export type OriginApprovalRecord = {
-  artifact_key: string;
-  origins_hash: string;
-  origins_json: string;
-  approved_at: string;
-  approved_by: OriginApprover;
-};
+export type OriginApprovalRecord = OriginApprovalRow;
 
-type ArtifactHead = {
-  hidden: number;
-  deleted_at: string | null;
-  kind: string;
-  current_version: number;
-};
+type ArtifactHead = ArtifactHeadRow;
 
 function normalizeList(values: readonly string[] | undefined): string[] {
   const out = new Set<string>();
@@ -79,20 +68,6 @@ function originView(csp: HtmlCsp | null | undefined, approvedAt: string | undefi
   return { ...lists, hash, approved: approvedAt !== undefined, approved_at: approvedAt ?? null };
 }
 
-export function originApprovalView(
-  db: Database.Database,
-  storageKey: string,
-  csp: HtmlCsp | null | undefined,
-): ArtifactOriginView {
-  if (declaredOriginCount(csp) === 0) return originView(csp, undefined);
-  const row = db
-    .prepare(
-      `SELECT approved_at FROM artifact_origin_approvals WHERE artifact_key = ? AND origins_hash = ?`,
-    )
-    .get(storageKey, originsHash(csp)) as { approved_at: string } | undefined;
-  return originView(csp, row?.approved_at);
-}
-
 /** The same view, read through the store. */
 export async function readOriginApprovalView(
   store: ArtifactStorePort,
@@ -105,22 +80,21 @@ export async function readOriginApprovalView(
   return originView(csp, approval?.approvedAt);
 }
 
-export function listOriginApprovals(db: Database.Database, storageKey: string): OriginApprovalRecord[] {
-  return db
-    .prepare(
-      `SELECT artifact_key, origins_hash, origins_json, approved_at, approved_by
-       FROM artifact_origin_approvals
-       WHERE artifact_key = ?
-       ORDER BY approved_at DESC, origins_hash DESC`,
-    )
-    .all(storageKey) as OriginApprovalRecord[];
+export function listOriginApprovals(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  storageKey: string,
+): Promise<OriginApprovalRecord[]> {
+  return store.listOriginApprovals(owner, storageKey);
 }
 
-export function isApproved(db: Database.Database, storageKey: string, hash: string): boolean {
-  const row = db
-    .prepare(`SELECT 1 AS ok FROM artifact_origin_approvals WHERE artifact_key = ? AND origins_hash = ?`)
-    .get(storageKey, hash) as { ok: number } | undefined;
-  return row !== undefined;
+export async function isApproved(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  storageKey: string,
+  hash: string,
+): Promise<boolean> {
+  return (await store.getOriginApproval(owner, storageKey, hash)) !== undefined;
 }
 
 function notFound(message = "Artifact not found"): never {
@@ -142,95 +116,68 @@ function mismatch(hash: string): never {
   );
 }
 
-function loadHead(db: Database.Database, storageKey: string): ArtifactHead {
-  const row = db
-    .prepare(`SELECT hidden, deleted_at, kind, current_version FROM artifacts WHERE key = ?`)
-    .get(storageKey) as ArtifactHead | undefined;
+async function loadHead(store: ArtifactStorePort, owner: OwnerScope, storageKey: string): Promise<ArtifactHead> {
+  const row = await store.getArtifactHead(owner, storageKey);
   if (row === undefined || row.hidden !== 0 || row.deleted_at !== null || storageKey.includes("::eval:")) {
     notFound();
   }
   return row!;
 }
 
-function readVersionCsp(db: Database.Database, storageKey: string, version: number): HtmlCsp | undefined {
-  const row = db
-    .prepare(`SELECT manifest_json FROM artifact_versions WHERE key = ? AND version = ?`)
-    .get(storageKey, version) as { manifest_json: string | null } | undefined;
+async function readVersionCsp(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  storageKey: string,
+  version: number,
+): Promise<HtmlCsp | undefined> {
+  const row = await store.getVersion(owner, storageKey, version);
   if (row === undefined) return undefined;
   return parseStoredHtmlManifest(row.manifest_json)?.csp ?? {};
 }
 
-function evictOldest(db: Database.Database, storageKey: string): void {
-  db.prepare(
-    `DELETE FROM artifact_origin_approvals
-     WHERE artifact_key = @key
-       AND origins_hash IN (
-         SELECT origins_hash FROM artifact_origin_approvals
-         WHERE artifact_key = @key
-         ORDER BY approved_at DESC, origins_hash DESC
-         LIMIT -1 OFFSET ${ORIGIN_APPROVAL_CAP}
-       )`,
-  ).run({ key: storageKey });
-}
-
-export function approveOrigins(
-  db: Database.Database,
+export async function approveOrigins(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   storageKey: string,
   input: { originsHash: string; version?: number; by: OriginApprover },
-): { origins: ArtifactOriginView; approved: true; approved_at: string } {
+): Promise<{ origins: ArtifactOriginView; approved: true; approved_at: string }> {
   if (!ORIGIN_APPROVERS.includes(input.by)) invalidShape("approved_by is not valid");
   if (!/^[a-f0-9]{64}$/.test(input.originsHash)) invalidShape("origins_hash is not valid");
-  const head = loadHead(db, storageKey);
+  const head = await loadHead(store, owner, storageKey);
   if (!isLiveHtmlKind(head.kind)) invalidShape("no origins to approve");
   const version = input.version ?? head.current_version;
-  const csp = readVersionCsp(db, storageKey, version);
+  const csp = await readVersionCsp(store, owner, storageKey, version);
   if (csp === undefined) notFound("Artifact version not found");
   if (declaredOriginCount(csp) === 0) invalidShape("no origins to approve");
   const hash = originsHash(csp);
   if (hash !== input.originsHash) mismatch(hash);
   const approvedAt = new Date().toISOString();
-  const originsJson = canonicalJson(normalizeOrigins(csp));
-  db.transaction(() => {
-    db.prepare(
-      `INSERT INTO artifact_origin_approvals (artifact_key, origins_hash, origins_json, approved_at, approved_by)
-       VALUES (@key, @hash, @json, @at, @by)
-       ON CONFLICT (artifact_key, origins_hash) DO UPDATE SET
-         origins_json = excluded.origins_json,
-         approved_at = excluded.approved_at,
-         approved_by = excluded.approved_by`,
-    ).run({
-      key: storageKey,
-      hash,
-      json: originsJson,
-      at: approvedAt,
-      by: input.by,
-    });
-    evictOldest(db, storageKey);
-  }).immediate();
+  await store.approveOrigins(owner, {
+    storageKey,
+    hash,
+    originsJson: canonicalJson(normalizeOrigins(csp)),
+    approvedAt,
+    by: input.by,
+    cap: ORIGIN_APPROVAL_CAP,
+  });
   return {
-    origins: originApprovalView(db, storageKey, csp),
+    origins: await readOriginApprovalView(store, owner, storageKey, csp),
     approved: true,
     approved_at: approvedAt,
   };
 }
 
-export function revokeOrigins(
-  db: Database.Database,
+export async function revokeOrigins(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   storageKey: string,
   hash?: string,
-): { revoked: number; origins: ArtifactOriginView | null } {
-  const head = loadHead(db, storageKey);
-  const result = db.transaction(() => {
-    if (hash !== undefined) {
-      return db
-        .prepare(`DELETE FROM artifact_origin_approvals WHERE artifact_key = ? AND origins_hash = ?`)
-        .run(storageKey, hash);
-    }
-    return db.prepare(`DELETE FROM artifact_origin_approvals WHERE artifact_key = ?`).run(storageKey);
-  }).immediate();
-  const current = isLiveHtmlKind(head.kind) ? readVersionCsp(db, storageKey, head.current_version) : undefined;
-  const origins = current === undefined ? null : originApprovalView(db, storageKey, current);
-  return { revoked: result.changes, origins };
+): Promise<{ revoked: number; origins: ArtifactOriginView | null }> {
+  const head = await loadHead(store, owner, storageKey);
+  const revoked = await store.revokeOrigins(owner, storageKey, hash);
+  const current = isLiveHtmlKind(head.kind) ? await readVersionCsp(store, owner, storageKey, head.current_version) : undefined;
+  const origins = current === undefined ? null : await readOriginApprovalView(store, owner, storageKey, current);
+  return { revoked, origins };
 }
 
 export function deleteOriginApprovals(db: Database.Database, keys: readonly string[]): void {

@@ -326,6 +326,36 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
       expect(await store.listSessionArtifactKeys(LOCAL_OWNER, ["sess-1"])).toEqual(["s3"]);
     });
 
+    it("approves origins with a cap, lists newest first, and revokes", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("live1", "board", { kind: "live.html" }), versions: [versionRow("live1", 1)] });
+      expect(await store.getArtifactHead(LOCAL_OWNER, "live1")).toEqual({
+        hidden: 0,
+        deleted_at: null,
+        kind: "live.html",
+        current_version: 1,
+      });
+      expect(await store.getArtifactHead(LOCAL_OWNER, "nope")).toBeUndefined();
+      expect(await store.getArtifactHead(OTHER, "live1")).toBeUndefined();
+      const approve = (hash: string, at: string, by: "console" | "cli" | "api" = "console") =>
+        store.approveOrigins(LOCAL_OWNER, { storageKey: "live1", hash, originsJson: `{"h":"${hash}"}`, approvedAt: at, by, cap: 2 });
+      await approve("h1", "2026-10-15T12:00:01.000Z");
+      await approve("h2", "2026-10-15T12:00:02.000Z");
+      await approve("h3", "2026-10-15T12:00:03.000Z");
+      expect((await store.listOriginApprovals(LOCAL_OWNER, "live1")).map((row) => row.origins_hash)).toEqual(["h3", "h2"]);
+      expect(await store.getOriginApproval(LOCAL_OWNER, "live1", "h1")).toBeUndefined();
+      await approve("h2", "2026-10-15T12:00:09.000Z", "api");
+      const [first, second] = await store.listOriginApprovals(LOCAL_OWNER, "live1");
+      expect(first).toMatchObject({ origins_hash: "h2", approved_at: "2026-10-15T12:00:09.000Z", approved_by: "api", artifact_key: "live1" });
+      expect(second?.origins_hash).toBe("h3");
+      expect(await store.listOriginApprovals(OTHER, "live1")).toEqual([]);
+      expect(await store.revokeOrigins(OTHER, "live1")).toBe(0);
+      expect(await store.revokeOrigins(LOCAL_OWNER, "live1", "nothing")).toBe(0);
+      expect(await store.revokeOrigins(LOCAL_OWNER, "live1", "h3")).toBe(1);
+      expect(await store.revokeOrigins(LOCAL_OWNER, "live1")).toBe(1);
+      expect(await store.listOriginApprovals(LOCAL_OWNER, "live1")).toEqual([]);
+    });
+
     it("isolates one owner's rows from another on every method", async () => {
       const { store, seed } = await create();
       seed({

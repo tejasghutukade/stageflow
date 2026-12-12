@@ -1,9 +1,13 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { artifactOwnerKey, ownerSearchText, type ArtifactOwner } from "./owners.js";
-import type { ArtifactRow } from "./record.js";
+import type { ArtifactExpiredReason, ArtifactRow } from "./record.js";
 import { artifactSearchTerms } from "./search.js";
 import type {
   ArtifactContentRow,
+  ArtifactHeadRow,
+  IndexedFileKindRow,
+  IndexedFileRow,
+  IndexedRepairRow,
   ArtifactListFilter,
   ArtifactOwnerFilter,
   ArtifactPageQuery,
@@ -13,8 +17,10 @@ import type {
   ArtifactStorePort,
   ArtifactVersionRow,
   ArtifactVersionSummaryRow,
+  OriginApprovalRow,
   PromoteSessionOutcome,
   SessionArtifactRow,
+  StoredVersionRow,
 } from "./storePort.js";
 
 /** The artifact table row, before the current version's file fields are joined on. */
@@ -26,12 +32,14 @@ type Entry = {
   artifact: MemoryArtifactInput;
   versions: MemoryVersionInput[];
   snapshots: ArtifactSnapshotRow[];
-  approvals: Map<string, string>;
+  approvals: Map<string, OriginApprovalRow>;
 };
 
 export type MemoryArtifactStoreOptions = {
   /** Whether a session is an eval session. Artifacts created in one stay hidden. Default: none are. */
   isEvalSession?: (sessionId: string) => boolean;
+  /** The status of a run, or undefined when the run is gone. Default: every run exists and has finished. */
+  runStatus?: (runId: string) => string | undefined;
 };
 
 /** Artifact rows in memory, for tests and for hosts that keep nothing on disk. Search is a substring match. */
@@ -51,7 +59,12 @@ export class MemoryArtifactStore implements ArtifactStorePort {
       artifact: { ...artifact },
       versions: versions.map((version) => ({ ...version })),
       snapshots: (extra.snapshots ?? []).map((snapshot) => ({ ...snapshot })),
-      approvals: new Map(Object.entries(extra.approvals ?? {})),
+      approvals: new Map(
+        Object.entries(extra.approvals ?? {}).map(([hash, approvedAt]) => [
+          hash,
+          { artifact_key: artifact.key, origins_hash: hash, origins_json: "{}", approved_at: approvedAt, approved_by: "console" as const },
+        ]),
+      ),
     });
   }
 
@@ -210,8 +223,153 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   }
 
   async getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined> {
-    const approvedAt = this.entries(owner).get(storageKey)?.approvals.get(hash);
-    return approvedAt === undefined ? undefined : { approvedAt };
+    const approval = this.entries(owner).get(storageKey)?.approvals.get(hash);
+    return approval === undefined ? undefined : { approvedAt: approval.approved_at };
+  }
+
+  private currentPath(entry: Entry): string | null {
+    return entry.versions.find((version) => version.version === entry.artifact.current_version)?.relative_path ?? null;
+  }
+
+  private indexedRow(entry: Entry): IndexedFileRow {
+    return {
+      key: entry.artifact.key,
+      source_stage_id: entry.artifact.source_stage_id,
+      source_attempt: entry.artifact.source_attempt,
+      relative_path: this.currentPath(entry),
+    };
+  }
+
+  async stampIndexedExpiry(owner: OwnerScope, runId: string, expiresAt: string): Promise<void> {
+    for (const entry of this.all(owner)) {
+      const { artifact } = entry;
+      if (artifact.origin === "indexed" && artifact.source_run_id === runId && artifact.expires_at === null && artifact.deleted_at === null) {
+        entry.artifact = { ...artifact, expires_at: expiresAt };
+      }
+    }
+  }
+
+  async expireIndexedRun(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void> {
+    for (const entry of this.all(owner)) {
+      const { artifact } = entry;
+      if (artifact.origin === "indexed" && artifact.source_run_id === runId && artifact.status === "available" && artifact.deleted_at === null) {
+        entry.artifact = { ...artifact, status: "expired", expired_at: artifact.expired_at ?? now, expired_reason: artifact.expired_reason ?? reason };
+      }
+    }
+  }
+
+  async listAvailableIndexed(owner: OwnerScope, runId: string): Promise<IndexedFileRow[]> {
+    return this.all(owner)
+      .filter(({ artifact }) => artifact.origin === "indexed" && artifact.source_run_id === runId && artifact.status === "available" && artifact.deleted_at === null)
+      .map((entry) => this.indexedRow(entry));
+  }
+
+  async expireIndexedKeys(owner: OwnerScope, keys: readonly string[], reason: ArtifactExpiredReason, now: string): Promise<void> {
+    for (const key of keys) {
+      const entry = this.entries(owner).get(key);
+      if (entry === undefined) continue;
+      const { artifact } = entry;
+      if (artifact.origin === "indexed" && artifact.status === "available" && artifact.deleted_at === null) {
+        entry.artifact = { ...artifact, status: "expired", expired_at: artifact.expired_at ?? now, expired_reason: artifact.expired_reason ?? reason };
+      }
+    }
+  }
+
+  async listSlimmedIndexed(owner: OwnerScope, keys: readonly string[]): Promise<IndexedFileKindRow[]> {
+    const rows: IndexedFileKindRow[] = [];
+    for (const key of keys) {
+      const entry = this.entries(owner).get(key);
+      if (entry === undefined) continue;
+      const { artifact } = entry;
+      if (artifact.status === "expired" && artifact.expired_reason === "run_slimmed" && artifact.deleted_at === null) {
+        rows.push({ ...this.indexedRow(entry), kind: artifact.kind });
+      }
+    }
+    return rows;
+  }
+
+  async restoreSlimmedIndexed(owner: OwnerScope, keys: readonly string[]): Promise<void> {
+    for (const key of keys) {
+      const entry = this.entries(owner).get(key);
+      if (entry === undefined) continue;
+      const { artifact } = entry;
+      if (artifact.origin === "indexed" && artifact.status === "expired" && artifact.expired_reason === "run_slimmed" && artifact.deleted_at === null) {
+        entry.artifact = { ...artifact, status: "available", expired_at: null, expired_reason: null };
+      }
+    }
+  }
+
+  async listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]> {
+    const rows: IndexedRepairRow[] = [];
+    for (const entry of [...this.all(owner)].sort((a, b) => compare(a.artifact.key, b.artifact.key))) {
+      const { artifact } = entry;
+      if (artifact.origin !== "indexed" || artifact.status !== "available" || artifact.deleted_at !== null || artifact.key <= afterKey) continue;
+      const runId = artifact.source_run_id ?? "";
+      const status = this.options.runStatus ? this.options.runStatus(runId) : "succeeded";
+      if (status !== undefined && !["succeeded", "failed", "cancelled"].includes(status)) continue;
+      rows.push({ ...this.indexedRow(entry), source_run_id: runId, joined_run_id: status === undefined ? null : runId });
+      if (rows.length >= limit) break;
+    }
+    return rows;
+  }
+
+  async countArtifacts(owner: OwnerScope): Promise<number> {
+    return this.all(owner).filter(({ artifact }) => artifact.deleted_at === null).length;
+  }
+
+  async listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]> {
+    return this.all(owner).flatMap(({ artifact, versions }) =>
+      versions
+        .filter((version) => (version.storage ?? "store") === "store")
+        .map((version) => ({
+          key: artifact.key,
+          version: version.version,
+          content_hash: version.content_hash,
+          relative_path: version.relative_path,
+          manifest_json: version.manifest_json,
+        })),
+    );
+  }
+
+  async countPendingSearch(): Promise<number> {
+    return 0;
+  }
+
+  async getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined> {
+    const row = this.entries(owner).get(storageKey)?.artifact;
+    if (row === undefined) return undefined;
+    return { hidden: row.hidden, deleted_at: row.deleted_at, kind: row.kind, current_version: row.current_version };
+  }
+
+  async listOriginApprovals(owner: OwnerScope, storageKey: string): Promise<OriginApprovalRow[]> {
+    return newestFirst([...(this.entries(owner).get(storageKey)?.approvals.values() ?? [])]);
+  }
+
+  async approveOrigins(
+    owner: OwnerScope,
+    input: { storageKey: string; hash: string; originsJson: string; approvedAt: string; by: OriginApprovalRow["approved_by"]; cap: number },
+  ): Promise<void> {
+    const entry = this.entries(owner).get(input.storageKey);
+    if (entry === undefined) return;
+    entry.approvals.set(input.hash, {
+      artifact_key: input.storageKey,
+      origins_hash: input.hash,
+      origins_json: input.originsJson,
+      approved_at: input.approvedAt,
+      approved_by: input.by,
+    });
+    for (const row of newestFirst([...entry.approvals.values()]).slice(Math.max(0, Math.trunc(input.cap)))) {
+      entry.approvals.delete(row.origins_hash);
+    }
+  }
+
+  async revokeOrigins(owner: OwnerScope, storageKey: string, hash?: string): Promise<number> {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry === undefined) return 0;
+    if (hash !== undefined) return entry.approvals.delete(hash) ? 1 : 0;
+    const count = entry.approvals.size;
+    entry.approvals.clear();
+    return count;
   }
 
   async countSessionArtifacts(owner: OwnerScope, sessionId: string): Promise<number> {
@@ -289,6 +447,12 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   async deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void> {
     this.owners.get(owner.id)?.delete(storageKey);
   }
+}
+
+function newestFirst(rows: OriginApprovalRow[]): OriginApprovalRow[] {
+  return rows.sort((a, b) =>
+    a.approved_at === b.approved_at ? compare(b.origins_hash, a.origins_hash) : compare(b.approved_at, a.approved_at),
+  );
 }
 
 function compare(a: string, b: string): number {

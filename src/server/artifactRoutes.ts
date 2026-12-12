@@ -543,7 +543,7 @@ export async function handleArtifactRoutes(
       const storageKey = storageKeyFor(artifact);
       if (approve) {
         const body = approveBody(await readLimitedJson(req, MAX_LIVE_POST_BODY_BYTES));
-        const approved = approveOrigins(db, storageKey, { ...body, by: "api" });
+        const approved = await approveOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, { ...body, by: "api" });
         json(res, 200, approved);
         return true;
       }
@@ -553,7 +553,7 @@ export async function handleArtifactRoutes(
           { path: "origins_hash", message: "must be a sha256 hex digest" },
         ]);
       }
-      const revoked = revokeOrigins(db, storageKey, hash !== null && hash !== "" ? hash : undefined);
+      const revoked = await revokeOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, hash !== null && hash !== "" ? hash : undefined);
       json(res, 200, revoked);
       return true;
     }

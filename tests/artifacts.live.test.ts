@@ -31,7 +31,8 @@ import { validateLiveManifest } from "../src/artifacts/manifest.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { listArtifacts, readArtifact } from "../src/artifacts/query.js";
 import { deletePublishedArtifact, publishArtifact } from "../src/artifacts/publish.js";
-import { scrubSnapshotValue, SNAPSHOT_MAX_DEPTH } from "../src/artifacts/refresh.js";
+import { recoverRefreshingArtifacts, scrubSnapshotValue, SNAPSHOT_MAX_DEPTH } from "../src/artifacts/refresh.js";
+import { repairDirtyArtifactSearch } from "../src/artifacts/search.js";
 import { publishSessionArtifact } from "../src/artifacts/sessionPublish.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
 import { createFunctionInvoker, type FunctionCallInput, type FunctionRunView } from "../src/functions/invoke.js";
@@ -1012,7 +1013,15 @@ describe("live artifact fix pass", () => {
     db.prepare(
       `UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`,
     ).run(key);
-    await repairMissingIndexed(db, () => project, "2026-11-24T00:00:00.000Z", 10, "");
+    await repairMissingIndexed(
+      sqliteArtifactStore(db),
+      HOST_ARTIFACT_OWNER,
+      () => project,
+      "2026-11-24T00:00:00.000Z",
+      { recoverRefreshing: () => recoverRefreshingArtifacts(db, "sweep"), repairSearch: () => repairDirtyArtifactSearch(db, () => project) },
+      10,
+      "",
+    );
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     const deep = await services.refresh.refreshArtifact(
       db,

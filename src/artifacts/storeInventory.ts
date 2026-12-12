@@ -4,8 +4,9 @@ import { liveIdentityHash, parseStoredLiveManifest } from "./manifest.js";
 import { createReadStream } from "node:fs";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import type Database from "better-sqlite3";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { DiskBreakdown } from "../runstore/diskUsage.js";
+import type { ArtifactStorePort, StoredVersionRow } from "./storePort.js";
 import { STALE_STAGING_DIRECTORY_MS, artifactKeyHash, artifactStoreRoot } from "./store.js";
 
 export const PUBLISHED_VERSION_DIR = /^v\d+$/;
@@ -126,13 +127,7 @@ async function walkBackupTree(
   }
 }
 
-export type PublishedArtifactVersionRow = {
-  key: string;
-  version: number;
-  content_hash: string | null;
-  relative_path: string | null;
-  manifest_json?: string | null;
-};
+export type PublishedArtifactVersionRow = StoredVersionRow;
 
 export type PublishedArtifactDriftIssue =
   | { kind: "missing_content"; key: string; version: number; path: string }
@@ -150,17 +145,9 @@ export type PublishedArtifactStoreReport = {
   stale_staging: PublishedArtifactDriftIssue[];
 };
 
-function hasArtifactTables(db: Database.Database): boolean {
-  const row = db
-    .prepare(
-      `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'artifacts'`,
-    )
-    .get() as { ok: number } | undefined;
-  return row?.ok === 1;
-}
-
 export async function readPublishedArtifactStoreReport(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   homeDir: string = artifactStoreRoot().replace(/[/\\]artifacts$/, ""),
   now = Date.now(),
 ): Promise<PublishedArtifactStoreReport> {
@@ -174,21 +161,8 @@ export async function readPublishedArtifactStoreReport(
     orphan_directories: [],
     stale_staging: [],
   };
-  if (!hasArtifactTables(db)) return empty;
-
-  const artifact_count = (
-    db.prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE deleted_at IS NULL`).get() as {
-      c: number;
-    }
-  ).c;
-
-  const versionRows = db
-    .prepare(
-      `SELECT key, version, content_hash, relative_path, storage, manifest_json
-       FROM artifact_versions
-       WHERE COALESCE(storage, 'store') = 'store'`,
-    )
-    .all() as PublishedArtifactVersionRow[];
+  const artifact_count = await store.countArtifacts(owner);
+  const versionRows = await store.listStoredVersions(owner);
 
   const version_count = versionRows.length;
   const keyedVersions = new Map<string, Set<number>>();
@@ -319,10 +293,11 @@ export type RestoreIntegrityFinding = {
 };
 
 export async function verifyPublishedArtifactIntegrityAfterRestore(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   homeDir: string,
 ): Promise<RestoreIntegrityFinding[]> {
-  const report = await readPublishedArtifactStoreReport(db, homeDir);
+  const report = await readPublishedArtifactStoreReport(store, owner, homeDir);
   const findings: RestoreIntegrityFinding[] = [];
   for (const issue of report.missing_content) {
     if (issue.kind !== "missing_content") continue;

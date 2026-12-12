@@ -2,7 +2,8 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
-import { artifactSearchPendingCount } from "../artifacts/search.js";
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import {
   readPublishedArtifactStoreReport,
   type PublishedArtifactStoreReport,
@@ -62,7 +63,7 @@ function publishedArtifactStoreDoctorCheckEffect(
 ): Effect.Effect<ArtifactStoreDoctorLine, Error> {
   return Effect.gen(function* () {
   const report = yield* Effect.tryPromise({
-    try: () => readPublishedArtifactStoreReport(connection, homeDir),
+    try: () => readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, homeDir),
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
   });
   const id = "published_artifact_store";
@@ -108,8 +109,8 @@ export async function publishedArtifactStoreDoctorCheck(
   return runEffect(publishedArtifactStoreDoctorCheckEffect(connection, homeDir));
 }
 
-export function artifactSearchDoctorCheck(connection: Database.Database): ArtifactStoreDoctorLine {
-  const pending = artifactSearchPendingCount(connection);
+export async function artifactSearchDoctorCheck(connection: Database.Database): Promise<ArtifactStoreDoctorLine> {
+  const pending = await sqliteArtifactStore(connection).countPendingSearch(HOST_ARTIFACT_OWNER);
   return {
     id: "artifact_search_index",
     status: pending > 0 ? "warn" : "pass",
@@ -123,7 +124,7 @@ export function publishedArtifactStoreReportForApi(
 ): Promise<PublishedArtifactStoreReport> {
   return runEffect(
     Effect.tryPromise({
-      try: () => readPublishedArtifactStoreReport(connection, homeDir),
+      try: () => readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, homeDir),
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
   );

@@ -506,7 +506,7 @@ export async function runDoctorChecks(options?: {
         ...(artifact.code !== undefined ? { code: artifact.code } : {}),
         ...(artifact.issues !== undefined ? { issues: artifact.issues } : {}),
       });
-      const search = artifactSearchDoctorCheck(sqliteConnection);
+      const search = await artifactSearchDoctorCheck(sqliteConnection);
       checks.push({
         id: search.id,
         status: search.status,
