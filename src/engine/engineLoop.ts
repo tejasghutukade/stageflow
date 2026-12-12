@@ -78,6 +78,38 @@ export interface RouteFunctionPort {
   }): Promise<RouteSelection>;
 }
 
+/**
+ * A run's workspace, bound to its current folder by the caller (see `bindWorkspaceSnapshots`).
+ * Every call must tolerate a repeat of the same input after a crash. After `snapshot` the caller
+ * does not use the workspace until `restore` returns.
+ */
+export interface WorkspaceSnapshotsPort {
+  snapshot(owner: OwnerScope, input: { runId: string }): Promise<{ snapshotId: string }>;
+  restore(owner: OwnerScope, input: { runId: string; snapshotId: string }): Promise<unknown>;
+  discard(owner: OwnerScope, input: { runId: string; snapshotId: string }): Promise<void>;
+}
+
+/** The snapshot a waiting run released its workspace into and has not restored or finished with. */
+function outstandingSnapshot(events: readonly StoredRunEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!.event;
+    if (event.type === "WorkspaceSnapshotted") return event.snapshotId;
+    if (event.type === "WorkspaceRestored" || event.type === "RunFinished") return undefined;
+  }
+  return undefined;
+}
+
+/** Every snapshot taken since the run last finished, oldest first and without repeats. */
+function liveSnapshots(events: readonly StoredRunEvent[]): string[] {
+  const ids = new Set<string>();
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!.event;
+    if (event.type === "RunFinished") break;
+    if (event.type === "WorkspaceSnapshotted") ids.add(event.snapshotId);
+  }
+  return [...ids].reverse();
+}
+
 export type EngineRunInput = {
   owner: OwnerScope;
   runId: string;
@@ -93,6 +125,8 @@ export type EngineRunInput = {
   signal: AbortSignal;
   /** A waiting outcome fails the attempt instead of opening gates. Default false. */
   skipGates?: boolean;
+  /** Releases the workspace while the run waits. Without it the engine never touches the workspace. */
+  snapshots?: WorkspaceSnapshotsPort;
 };
 
 function outcomeEvents(
@@ -173,6 +207,22 @@ export async function runEngine(
   const inFlight = new Map<string, Promise<void>>();
   let fatal: unknown;
   let abandoned = false;
+
+  const snapshots = input.snapshots;
+
+  const restoreSnapshot = async (events: readonly StoredRunEvent[]): Promise<boolean> => {
+    const snapshotId = snapshots === undefined ? undefined : outstandingSnapshot(events);
+    if (snapshots === undefined || snapshotId === undefined) return false;
+    await engineAwait(() => snapshots.restore(owner, { runId, snapshotId }));
+    await appendAtTail([{ type: "WorkspaceRestored", snapshotId }]);
+    return true;
+  };
+
+  const releaseWorkspace = async (events: readonly StoredRunEvent[]): Promise<void> => {
+    if (snapshots === undefined || outstandingSnapshot(events) !== undefined) return;
+    const { snapshotId } = await engineAwait(() => snapshots.snapshot(owner, { runId }));
+    await appendAtTail([{ type: "WorkspaceSnapshotted", snapshotId }]);
+  };
 
   const stamp = (event: RunEvent): NewRunEvent => ({ at: clock(), event });
 
@@ -351,6 +401,7 @@ export async function runEngine(
           !inFlight.has(`${id}#${inst.attempt}`),
       );
       if (orphans.length > 0) {
+        if (!folded.cancelled && (await restoreSnapshot(events))) continue;
         if (folded.cancelled) {
           await appendAtTail(
             orphans.map(([id, inst]) => ({
@@ -374,8 +425,17 @@ export async function runEngine(
           await Promise.race([...inFlight.values()]);
           continue;
         }
+        if (snapshots !== undefined) {
+          for (const snapshotId of liveSnapshots(events)) {
+            await engineAwait(() => snapshots.discard(owner, { runId, snapshotId }));
+          }
+        }
         await appendAtTail([{ type: "RunFinished", status: finish.status }]);
         return { status: finish.status };
+      }
+
+      if (commands.some((c) => c.type === "ScheduleStage" || c.type === "ResumeAttempt") && (await restoreSnapshot(events))) {
+        continue;
       }
 
       let slots = input.maxActiveStages - inFlight.size;
@@ -489,9 +549,11 @@ export async function runEngine(
             (inst) => inst.state === "waiting" || inst.state === "feedback_pending",
           )
         ) {
+          await releaseWorkspace(events);
           return { status: "waiting" };
         }
         if ([...folded.instances.values()].some((inst) => inst.state === "recovery_pending")) {
+          await releaseWorkspace(events);
           return { status: "recovery_pending" };
         }
         throw new EngineError("ENGINE_STALLED", [runId]);
