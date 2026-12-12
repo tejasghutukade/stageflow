@@ -4,6 +4,8 @@ import { canonicalJson } from "../evals/canonical.js";
 import { normalizeCspOrigin, parseStoredHtmlManifest, type HtmlCsp } from "./htmlManifest.js";
 import { isLiveHtmlKind } from "./kinds.js";
 import { ArtifactPublishError } from "./limits.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { ArtifactStorePort } from "./storePort.js";
 
 export const ORIGIN_APPROVAL_CAP = 8;
 
@@ -68,27 +70,39 @@ export function declaredOriginCount(csp: HtmlCsp | null | undefined): number {
   return lists.connect.length + lists.resource.length + lists.base.length;
 }
 
-export function originApprovalView(
-  db: Database.Database,
-  storageKey: string,
-  csp: HtmlCsp | null | undefined,
-): ArtifactOriginView {
+function originView(csp: HtmlCsp | null | undefined, approvedAt: string | undefined): ArtifactOriginView {
   const lists = normalizeOrigins(csp);
   const hash = originsHash(csp);
   if (declaredOriginCount(csp) === 0) {
     return { ...lists, hash, approved: true, approved_at: null };
   }
+  return { ...lists, hash, approved: approvedAt !== undefined, approved_at: approvedAt ?? null };
+}
+
+export function originApprovalView(
+  db: Database.Database,
+  storageKey: string,
+  csp: HtmlCsp | null | undefined,
+): ArtifactOriginView {
+  if (declaredOriginCount(csp) === 0) return originView(csp, undefined);
   const row = db
     .prepare(
       `SELECT approved_at FROM artifact_origin_approvals WHERE artifact_key = ? AND origins_hash = ?`,
     )
-    .get(storageKey, hash) as { approved_at: string } | undefined;
-  return {
-    ...lists,
-    hash,
-    approved: row !== undefined,
-    approved_at: row?.approved_at ?? null,
-  };
+    .get(storageKey, originsHash(csp)) as { approved_at: string } | undefined;
+  return originView(csp, row?.approved_at);
+}
+
+/** The same view, read through the store. */
+export async function readOriginApprovalView(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  storageKey: string,
+  csp: HtmlCsp | null | undefined,
+): Promise<ArtifactOriginView> {
+  if (declaredOriginCount(csp) === 0) return originView(csp, undefined);
+  const approval = await store.getOriginApproval(owner, storageKey, originsHash(csp));
+  return originView(csp, approval?.approvedAt);
 }
 
 export function listOriginApprovals(db: Database.Database, storageKey: string): OriginApprovalRecord[] {

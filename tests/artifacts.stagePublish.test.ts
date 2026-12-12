@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -710,9 +712,9 @@ describe("expect attempts and eval publishes", () => {
       { id: "eval-note", hidden: 1 },
       { id: "visible-note", hidden: 0 },
     ]);
-    expect(listArtifacts(db, { q: "note", limit: 20 }, roots).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
-    expect(listArtifacts(db, { limit: 20 }, roots).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
-    expect(() => readArtifact(db, "stage:publish-note:publish-note", "eval-note", project, roots)).toThrow(/not found|artifact.not_found/i);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { q: "note", limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
+    await expect(readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "stage:publish-note:publish-note", "eval-note", project, roots)).rejects.toThrow(/not found|artifact.not_found/i);
     const lines: string[] = [];
     const code = await runArtifactCommand(["list", "--json"], {
       cwd: project,
@@ -758,7 +760,7 @@ describe("expect attempts and eval publishes", () => {
       db.prepare(`SELECT key FROM artifacts WHERE id = 'note' AND hidden = 0`).pluck().get(),
     )).toEqual(before[0]);
     expect(db.prepare(`SELECT hidden FROM artifacts WHERE key LIKE '%eval:stage:%'`).get()).toEqual({ hidden: 1 });
-    expect(listArtifacts(db, { limit: 20 }, roots).artifacts.map((row) => row.title)).toEqual(["Production"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.title)).toEqual(["Production"]);
     const again = await publishSessionArtifact(
       { db, roots },
       { owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 2 } },

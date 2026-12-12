@@ -1,5 +1,9 @@
 import type Database from "better-sqlite3";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { removeStoredVersion } from "./store.js";
+import type { ArtifactStorePort, ArtifactVersionRow } from "./storePort.js";
+
+export type { ArtifactVersionRow };
 
 export type ArtifactVersionInfo = {
   version: number;
@@ -9,19 +13,6 @@ export type ArtifactVersionInfo = {
   pinned: boolean;
   current: boolean;
   kind: string | null;
-};
-
-export type ArtifactVersionRow = {
-  version: number;
-  storage: string | null;
-  relative_path: string | null;
-  content_hash: string | null;
-  content_type: string | null;
-  size_bytes: number | null;
-  manifest_json: string | null;
-  source_run_id: string | null;
-  source_stage_id: string | null;
-  source_attempt: number | null;
 };
 
 let pruneFailure: (() => void) | undefined;
@@ -40,50 +31,31 @@ export function artifactVersionKind(manifestJson: string | null | undefined): st
   }
 }
 
-export function listArtifactVersions(
-  db: Database.Database,
+export async function listArtifactVersions(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   storageKey: string,
   currentVersion: number,
-): ArtifactVersionInfo[] {
-  const rows = db
-    .prepare(
-      `SELECT version, size_bytes, content_hash, created_at, pinned, manifest_json
-       FROM artifact_versions
-       WHERE key = ?
-       ORDER BY version DESC`,
-    )
-    .all(storageKey) as Array<{
-    version: number;
-    size_bytes: number | null;
-    content_hash: string | null;
-    created_at: string;
-    pinned: number;
-    manifest_json: string | null;
-  }>;
+): Promise<ArtifactVersionInfo[]> {
+  const rows = await store.listVersions(owner, storageKey);
   return rows.map((row) => ({
     version: row.version,
     size_bytes: row.size_bytes,
     content_hash: row.content_hash,
     created_at: row.created_at,
-    pinned: row.pinned === 1,
+    pinned: row.pinned,
     current: row.version === currentVersion,
     kind: artifactVersionKind(row.manifest_json),
   }));
 }
 
 export function readArtifactVersionRow(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   storageKey: string,
   version: number,
-): ArtifactVersionRow | undefined {
-  return db
-    .prepare(
-      `SELECT version, storage, relative_path, content_hash, content_type, size_bytes, manifest_json,
-              source_run_id, source_stage_id, source_attempt
-       FROM artifact_versions
-       WHERE key = ? AND version = ?`,
-    )
-    .get(storageKey, version) as ArtifactVersionRow | undefined;
+): Promise<ArtifactVersionRow | undefined> {
+  return store.getVersion(owner, storageKey, version);
 }
 
 export async function pruneArtifactVersions(

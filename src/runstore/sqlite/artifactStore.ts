@@ -1,0 +1,386 @@
+import type Database from "better-sqlite3";
+import { ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, type ArtifactOwner } from "../../artifacts/owners.js";
+import type { ArtifactRow } from "../../artifacts/record.js";
+import {
+  ARTIFACT_SEARCH_BM25,
+  artifactFtsReady,
+  artifactSearchQueryFailsForTests,
+  artifactSearchTerms,
+  ftsMatchExpression,
+  noteArtifactFtsQueryFailed,
+  unindexArtifactSearch,
+} from "../../artifacts/search.js";
+import { artifactScopePredicate, EVAL_SESSION_ARTIFACT_EXCLUSION } from "../../artifacts/scopeSql.js";
+import type {
+  ArtifactContentRow,
+  ArtifactListFilter,
+  ArtifactListOrder,
+  ArtifactListSort,
+  ArtifactOwnerFilter,
+  ArtifactPageQuery,
+  ArtifactSearchPage,
+  ArtifactSearchQuery,
+  ArtifactSnapshotRow,
+  ArtifactStorePort,
+  ArtifactVersionRow,
+  ArtifactVersionSummaryRow,
+  PromoteSessionOutcome,
+  SessionArtifactRow,
+} from "../../artifacts/storePort.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
+
+const SELECT_COLS = `
+  a.key, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.project_root_id,
+  a.id, a.title, a.description, a.tags_json, a.summary, a.kind, a.origin, a.current_version,
+  a.source_run_id, a.source_stage_id, a.source_attempt, a.source_session_id, a.hidden, a.scope,
+  a.expires_at, a.status, a.expired_at, a.expired_reason, a.created_at, a.updated_at, a.deleted_at,
+  a.live_status, a.last_refreshed_at, a.last_error_code,
+  v.content_type, v.size_bytes, v.manifest_json
+`;
+
+/** The current version joins on its owner too, so one owner's version never decorates another's row. */
+const FROM = `
+  FROM artifacts a
+  LEFT JOIN artifact_versions v
+    ON v.key = a.key AND v.version = a.current_version AND v.owner_scope = a.owner_scope
+`;
+
+type Params = Record<string, string | number | null>;
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function sortPrimaryExpr(sort: ArtifactListSort): string {
+  if (sort === "updated") return "a.updated_at";
+  if (sort === "title") return "a.title COLLATE NOCASE";
+  return "COALESCE(v.size_bytes, -1)";
+}
+
+function cursorPredicate(sort: ArtifactListSort, order: ArtifactListOrder): string {
+  const column = sortPrimaryExpr(sort);
+  const bound = sort === "title" ? "@cursor_primary COLLATE NOCASE" : "@cursor_primary";
+  const direction = order === "desc" ? "<" : ">";
+  return `(
+           @cursor_primary IS NULL
+           OR ${column} ${direction} ${bound}
+           OR (${column} = ${bound} AND a.key > @cursor_key)
+         )`;
+}
+
+function orderByClause(sort: ArtifactListSort, order: ArtifactListOrder): string {
+  return `ORDER BY ${sortPrimaryExpr(sort)} ${order === "asc" ? "ASC" : "DESC"}, a.key ASC`;
+}
+
+function ownerFilterSql(filter: ArtifactOwnerFilter | undefined): { sql: string | null; params: Params } {
+  if (filter?.mode === "owner") return ownerMatchSql(filter.owner, { alias: "a", paramPrefix: "owner_" });
+  if (filter?.mode === "substring") return { sql: ownerSubstringSql("a", "owner_sub"), params: { owner_sub: filter.value } };
+  return { sql: null, params: {} };
+}
+
+/** The `WHERE` parts and parameters every list and search shares. Always owner-scoped. */
+function filterParts(owner: OwnerScope, filter: ArtifactListFilter): { parts: string[]; params: Params } {
+  let kindPattern: string | null = null;
+  if (filter.kind !== undefined) {
+    const literal = escapeLike(filter.kind);
+    kindPattern = filter.kind.includes(".") ? literal : `${literal}.%`;
+  }
+  const parts = [
+    "a.owner_scope = @owner_scope",
+    "a.deleted_at IS NULL",
+    "a.hidden = 0",
+    "(@project IS NULL OR a.project_root_id = @project)",
+    "(@status IS NULL OR a.status = @status)",
+    "(@kind_pattern IS NULL OR a.kind LIKE @kind_pattern ESCAPE '\\')",
+    "(@live IS NULL OR (@live = 1 AND a.kind LIKE 'live.%') OR (@live = 0 AND a.kind NOT LIKE 'live.%'))",
+    "(@tag IS NULL OR EXISTS (SELECT 1 FROM json_each(a.tags_json) je WHERE je.value = @tag))",
+    artifactScopePredicate(filter.scope),
+    EVAL_SESSION_ARTIFACT_EXCLUSION,
+  ];
+  const ownerSql = ownerFilterSql(filter.owner);
+  if (ownerSql.sql) parts.push(ownerSql.sql);
+  return {
+    parts,
+    params: {
+      owner_scope: owner.id,
+      project: filter.projectId ?? null,
+      status: filter.status ?? null,
+      kind_pattern: kindPattern,
+      live: filter.live === true ? 1 : filter.live === false ? 0 : null,
+      tag: filter.tag ?? null,
+      ...ownerSql.params,
+    },
+  };
+}
+
+/** Artifact rows in SQLite. The only place that runs SQL on the artifact tables for reads and session scope. */
+export class SqliteArtifactStore implements ArtifactStorePort {
+  constructor(private readonly db: Database.Database) {}
+
+  async listPage(owner: OwnerScope, query: ArtifactPageQuery): Promise<ArtifactRow[]> {
+    const { parts, params } = filterParts(owner, query);
+    parts.push(cursorPredicate(query.sort, query.order));
+    return this.db
+      .prepare(
+        `SELECT ${SELECT_COLS} ${FROM}
+         WHERE ${parts.join("\n           AND ")}
+         ${orderByClause(query.sort, query.order)}
+         LIMIT @limit`,
+      )
+      .all({
+        ...params,
+        cursor_primary: query.cursor?.primary ?? null,
+        cursor_key: query.cursor?.key ?? null,
+        limit: query.limit,
+      }) as ArtifactRow[];
+  }
+
+  async search(owner: OwnerScope, query: ArtifactSearchQuery): Promise<ArtifactSearchPage> {
+    const match = ftsMatchExpression(query.text);
+    if (match === null) return { rows: [], total: 0 };
+    const { parts, params } = filterParts(owner, query);
+    const terms = artifactSearchTerms(query.text);
+    terms.forEach((term, index) => {
+      params[`like_${index}`] = `%${escapeLike(term.toLowerCase())}%`;
+    });
+    const likeSql = terms
+      .map(
+        (_, index) => `(
+           lower(a.title) LIKE @like_${index} ESCAPE '\\'
+           OR lower(COALESCE(a.description, '')) LIKE @like_${index} ESCAPE '\\'
+           OR lower(a.tags_json) LIKE @like_${index} ESCAPE '\\'
+           OR lower(COALESCE(a.summary, '')) LIKE @like_${index} ESCAPE '\\'
+           OR lower(a.id) LIKE @like_${index} ESCAPE '\\'
+           OR lower(
+             ${ownerSearchTextSql("a")}
+           ) LIKE @like_${index} ESCAPE '\\'
+         )`,
+      )
+      .join("\n           AND ");
+    const sharedWhere = parts.join("\n         AND ");
+    const paging = { limit: query.limit, offset: query.offset };
+
+    if (artifactFtsReady(this.db)) {
+      try {
+        if (artifactSearchQueryFailsForTests()) throw new Error("injected fts query failure");
+        const ftsParams = { ...params, match, ...paging };
+        const ranked = `
+          SELECT a.key AS hit_key, ${ARTIFACT_SEARCH_BM25} AS search_rank
+          FROM artifacts a
+          JOIN artifact_fts ON artifact_fts.key = a.key
+          WHERE ${sharedWhere}
+            AND artifact_fts MATCH @match
+          UNION ALL
+          SELECT a.key AS hit_key, 1000000000000000000 AS search_rank
+          FROM artifacts a
+          WHERE ${sharedWhere}
+            AND a.status = 'expired'
+            AND ${likeSql}
+            AND NOT EXISTS (SELECT 1 FROM artifact_fts f WHERE f.key = a.key)
+        `;
+        const total = this.db.prepare(`SELECT COUNT(*) AS n FROM (${ranked}) hits`).get(ftsParams) as { n: number };
+        const rows = this.db
+          .prepare(
+            `SELECT ${SELECT_COLS}, hits.search_rank AS search_rank
+             FROM (${ranked}) hits
+             JOIN artifacts a ON a.key = hits.hit_key AND a.owner_scope = @owner_scope
+             LEFT JOIN artifact_versions v
+               ON v.key = a.key AND v.version = a.current_version AND v.owner_scope = a.owner_scope
+             ORDER BY hits.search_rank ASC, a.key ASC
+             LIMIT @limit OFFSET @offset`,
+          )
+          .all(ftsParams) as ArtifactRow[];
+        return { rows, total: total.n };
+      } catch (error) {
+        noteArtifactFtsQueryFailed(error);
+      }
+    }
+    const sqlWhere = `${sharedWhere}\n         AND ${likeSql}`;
+    const total = this.db.prepare(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${sqlWhere}`).get(params) as { n: number };
+    const rows = this.db
+      .prepare(
+        `SELECT ${SELECT_COLS} ${FROM}
+         WHERE ${sqlWhere}
+         ORDER BY a.updated_at DESC, a.key ASC
+         LIMIT @limit OFFSET @offset`,
+      )
+      .all({ ...params, ...paging }) as ArtifactRow[];
+    return { rows, total: total.n };
+  }
+
+  async findArtifacts(
+    owner: OwnerScope,
+    query: { artifactOwner: ArtifactOwner; id: string; projectId?: string },
+  ): Promise<ArtifactRow[]> {
+    const match = ownerMatchSql(query.artifactOwner, { alias: "a" });
+    return this.db
+      .prepare(
+        `SELECT ${SELECT_COLS} ${FROM}
+         WHERE a.owner_scope = @owner_scope
+           AND a.deleted_at IS NULL AND a.hidden = 0 AND a.id = @id AND ${match.sql}
+           AND (@project IS NULL OR a.project_root_id = @project)
+           AND ${EVAL_SESSION_ARTIFACT_EXCLUSION}
+         ORDER BY a.project_root_id ASC`,
+      )
+      .all({ owner_scope: owner.id, id: query.id, ...match.params, project: query.projectId ?? null }) as ArtifactRow[];
+  }
+
+  async locateContent(
+    owner: OwnerScope,
+    query: { artifactOwner: ArtifactOwner; id: string; projectId: string },
+  ): Promise<ArtifactContentRow | undefined> {
+    const match = ownerMatchSql(query.artifactOwner, { alias: "a" });
+    return this.db
+      .prepare(
+        `SELECT a.kind, a.source_run_id, a.source_stage_id, a.source_attempt,
+                v.relative_path, v.content_hash,
+                v.source_run_id AS version_run_id,
+                v.source_stage_id AS version_stage_id,
+                v.source_attempt AS version_attempt
+         ${FROM}
+         WHERE a.owner_scope = @owner_scope
+           AND a.deleted_at IS NULL AND a.hidden = 0 AND a.id = @id
+           AND a.project_root_id = @project
+           AND ${match.sql}`,
+      )
+      .get({ owner_scope: owner.id, id: query.id, project: query.projectId, ...match.params }) as
+      | ArtifactContentRow
+      | undefined;
+  }
+
+  async listVersions(owner: OwnerScope, storageKey: string): Promise<ArtifactVersionSummaryRow[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT version, size_bytes, content_hash, created_at, pinned, manifest_json
+         FROM artifact_versions
+         WHERE owner_scope = ? AND key = ?
+         ORDER BY version DESC`,
+      )
+      .all(owner.id, storageKey) as Array<Omit<ArtifactVersionSummaryRow, "pinned"> & { pinned: number }>;
+    return rows.map((row) => ({ ...row, pinned: row.pinned === 1 }));
+  }
+
+  async getVersion(owner: OwnerScope, storageKey: string, version: number): Promise<ArtifactVersionRow | undefined> {
+    return this.db
+      .prepare(
+        `SELECT version, storage, relative_path, content_hash, content_type, size_bytes, manifest_json,
+                source_run_id, source_stage_id, source_attempt
+         FROM artifact_versions
+         WHERE owner_scope = ? AND key = ? AND version = ?`,
+      )
+      .get(owner.id, storageKey, version) as ArtifactVersionRow | undefined;
+  }
+
+  async listSnapshots(owner: OwnerScope, storageKey: string): Promise<ArtifactSnapshotRow[]> {
+    return this.db
+      .prepare(
+        `SELECT binding_id, args_hash, value_json, fetched_at, duration_ms, status, error_code
+         FROM artifact_snapshots
+         WHERE owner_scope = ? AND artifact_key = ?
+         ORDER BY binding_id ASC, args_hash ASC`,
+      )
+      .all(owner.id, storageKey) as ArtifactSnapshotRow[];
+  }
+
+  async getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined> {
+    const row = this.db
+      .prepare(
+        `SELECT approved_at FROM artifact_origin_approvals
+         WHERE owner_scope = ? AND artifact_key = ? AND origins_hash = ?`,
+      )
+      .get(owner.id, storageKey, hash) as { approved_at: string } | undefined;
+    return row === undefined ? undefined : { approvedAt: row.approved_at };
+  }
+
+  async countSessionArtifacts(owner: OwnerScope, sessionId: string): Promise<number> {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM artifacts
+         WHERE owner_scope = ? AND scope = 'session' AND source_session_id = ?
+           AND deleted_at IS NULL AND status = 'available'`,
+      )
+      .get(owner.id, sessionId) as { n: number };
+    return Number(row.n);
+  }
+
+  async listSessionArtifacts(owner: OwnerScope, sessionId: string, id: string): Promise<SessionArtifactRow[]> {
+    return this.db
+      .prepare(
+        `SELECT key, id, title, kind, current_version, status, expires_at,
+                owner_kind, owner_agent, owner_pipeline, owner_stage, source_session_id
+         FROM artifacts
+         WHERE owner_scope = ? AND id = ? AND source_session_id = ? AND deleted_at IS NULL AND hidden = 0`,
+      )
+      .all(owner.id, id, sessionId) as SessionArtifactRow[];
+  }
+
+  async promoteSessionArtifact(owner: OwnerScope, storageKey: string, now: string): Promise<PromoteSessionOutcome> {
+    const row = this.db
+      .prepare(`SELECT scope, hidden, status, deleted_at FROM artifacts WHERE owner_scope = ? AND key = ?`)
+      .get(owner.id, storageKey) as
+      | { scope: string | null; hidden: number; status: string | null; deleted_at: string | null }
+      | undefined;
+    if (row === undefined || row.deleted_at !== null || row.hidden !== 0) return "not_found";
+    if (row.scope !== "session") return "not_session";
+    if (row.status === "expired") return "expired";
+    this.db
+      .prepare(`UPDATE artifacts SET scope = 'project', expires_at = NULL, updated_at = ? WHERE owner_scope = ? AND key = ?`)
+      .run(now, owner.id, storageKey);
+    return "promoted";
+  }
+
+  async expireDueSessionArtifacts(owner: OwnerScope, now: string): Promise<number> {
+    const rows = this.db
+      .prepare(
+        `SELECT key FROM artifacts
+         WHERE owner_scope = ? AND scope = 'session' AND status = 'available' AND deleted_at IS NULL
+           AND expires_at IS NOT NULL AND expires_at <= ?`,
+      )
+      .all(owner.id, now) as Array<{ key: string }>;
+    if (rows.length === 0) return 0;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE artifacts
+           SET status = 'expired',
+               expired_at = COALESCE(expired_at, @now),
+               expired_reason = COALESCE(expired_reason, 'session_expired')
+           WHERE owner_scope = @owner_scope AND scope = 'session' AND status = 'available' AND deleted_at IS NULL
+             AND expires_at IS NOT NULL AND expires_at <= @now`,
+        )
+        .run({ now, owner_scope: owner.id });
+      for (const row of rows) unindexArtifactSearch(this.db, row.key);
+    })();
+    return rows.length;
+  }
+
+  async listSessionArtifactKeys(owner: OwnerScope, sessionIds: readonly string[]): Promise<string[]> {
+    if (sessionIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT key FROM artifacts
+         WHERE owner_scope = ? AND scope = 'session' AND source_session_id IN (${sessionIds.map(() => "?").join(", ")})`,
+      )
+      .all(owner.id, ...sessionIds) as Array<{ key: string }>;
+    return rows.map((row) => row.key);
+  }
+
+  async deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void> {
+    this.db.transaction(() => {
+      // The search index has no owner column, so only an owner's own artifact may leave it.
+      const owned = this.db.prepare(`SELECT 1 AS ok FROM artifacts WHERE owner_scope = ? AND key = ?`).get(owner.id, storageKey);
+      if (owned === undefined) return;
+      unindexArtifactSearch(this.db, storageKey);
+      for (const table of ["artifact_origin_approvals", "artifact_snapshots", "artifact_attempt_publishes"] as const) {
+        this.db.prepare(`DELETE FROM ${table} WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
+      }
+      this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ?`).run(owner.id, storageKey);
+      this.db.prepare(`DELETE FROM artifacts WHERE owner_scope = ? AND key = ?`).run(owner.id, storageKey);
+    })();
+  }
+}
+
+/** The artifact store on a connection. It holds no state of its own beyond the connection. */
+export function sqliteArtifactStore(db: Database.Database): SqliteArtifactStore {
+  return new SqliteArtifactStore(db);
+}

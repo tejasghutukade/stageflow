@@ -3,9 +3,11 @@ import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
 import { ArtifactContentError, readArtifactContent, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
 import { isLiveHtmlKind, isLiveKind } from "../artifacts/kinds.js";
-import { approveOrigins, originApprovalView, revokeOrigins } from "../artifacts/originApproval.js";
+import { approveOrigins, readOriginApprovalView, revokeOrigins } from "../artifacts/originApproval.js";
 import { artifactStorageKey } from "../artifacts/keys.js";
 import { artifactLiveManifestFields, artifactOwnerKey, type ArtifactOwner } from "../artifacts/record.js";
 import { ArtifactPublishError, STATIC_CONTENT_MAX_BYTES } from "../artifacts/limits.js";
@@ -497,6 +499,7 @@ export async function handleArtifactRoutes(
     json(res, 503, { error: "Artifact index is unavailable", code: "artifact.store_unavailable" });
     return true;
   }
+  const artifactStore = sqliteArtifactStore(db);
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     if (list && method === "POST") {
@@ -512,9 +515,7 @@ export async function handleArtifactRoutes(
       return true;
     }
     if (list) {
-      const page = listArtifacts(
-        db,
-        {
+      const page = await listArtifacts(artifactStore, HOST_ARTIFACT_OWNER, {
           projectRoot: url.searchParams.get("project_root") ?? undefined,
           limit: parseArtifactLimit(url.searchParams.get("limit")),
           cursor: url.searchParams.get("cursor") ?? undefined,
@@ -538,7 +539,7 @@ export async function handleArtifactRoutes(
     const id = decodePathSegment(match![2]!);
     const projectRoot = url.searchParams.get("project_root") ?? undefined;
     if (approve || approval) {
-      const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);
+      const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
       const storageKey = storageKeyFor(artifact);
       if (approve) {
         const body = approveBody(await readLimitedJson(req, MAX_LIVE_POST_BODY_BYTES));
@@ -557,9 +558,9 @@ export async function handleArtifactRoutes(
       return true;
     }
     if (promote) {
-      const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);
-      promoteSessionArtifact(db, storageKeyFor(artifact));
-      json(res, 200, readArtifact(db, ownerKey, id, projectRoot, roots));
+      const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
+      await promoteSessionArtifact(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact));
+      json(res, 200, await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots));
       return true;
     }
     if (record && method === "DELETE") {
@@ -571,12 +572,12 @@ export async function handleArtifactRoutes(
     }
     const version = parseVersionQuery(url.searchParams.get("version"));
     if (versions) {
-      const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);
-      json(res, 200, { versions: listArtifactVersions(db, storageKeyFor(artifact), artifact.version) });
+      const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
+      json(res, 200, { versions: await listArtifactVersions(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact), artifact.version) });
       return true;
     }
     if (refresh || query || data) {
-      const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);
+      const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
       const root = roots.find((item) => item.project_root === artifact.project.id);
       const storageKey = storageKeyFor(artifact);
       if (data) {
@@ -659,17 +660,17 @@ export async function handleArtifactRoutes(
     }
     if (content) {
       const body = await artifactCall(() =>
-        readArtifactContent(db, store, ownerKey, id, projectRoot, roots, version),
+        readArtifactContent(artifactStore, HOST_ARTIFACT_OWNER, store, ownerKey, id, projectRoot, roots, version),
       );
       sendContent(res, body.bytes, body.contentType, body.contentHash, body.kind);
       return true;
     }
-    const artifact = readArtifact(db, ownerKey, id, projectRoot, roots);
+    const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
     if (version === undefined) {
       json(res, 200, artifact);
       return true;
     }
-    const row = readArtifactVersionRow(db, storageKeyFor(artifact), version);
+    const row = await readArtifactVersionRow(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact), version);
     if (!row) {
       throw new ArtifactQueryError(404, "artifact.not_found", "Artifact version not found");
     }
@@ -690,7 +691,7 @@ export async function handleArtifactRoutes(
         last_error_code: artifact.live?.last_error_code ?? null,
         ...fields,
         ...(isLiveHtmlKind(versionKind)
-          ? { origins: originApprovalView(db, storageKeyFor(artifact), fields.csp) }
+          ? { origins: await readOriginApprovalView(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact), fields.csp) }
           : {}),
       };
     } else if (versionKind !== null) {

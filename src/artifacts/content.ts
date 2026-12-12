@@ -2,9 +2,9 @@ import { isUtf8 } from "node:buffer";
 import { readFile, stat } from "node:fs/promises";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
-import type Database from "better-sqlite3";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
-import { ownerMatchSql, ownerWorkspaceContent } from "./owners.js";
+import { ownerWorkspaceContent } from "./owners.js";
 import { artifactOwnerKey, type ArtifactExpiredReason, type ArtifactOwner } from "./record.js";
 import type { RunStore } from "../runstore/port.js";
 import { attemptArtifactsDir } from "../runstore/workspaceLayout.js";
@@ -17,6 +17,7 @@ import {
 import { artifactStorageKey } from "./keys.js";
 import { readArtifact } from "./query.js";
 import { readStoredArtifactFile } from "./store.js";
+import type { ArtifactStorePort } from "./storePort.js";
 import { artifactVersionKind, readArtifactVersionRow, type ArtifactVersionRow } from "./versions.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 
@@ -61,18 +62,6 @@ export type ArtifactContentBody = {
   kind: string;
 };
 
-type ContentRow = {
-  kind: string;
-  source_run_id: string | null;
-  source_stage_id: string | null;
-  source_attempt: number | null;
-  relative_path: string | null;
-  content_hash: string | null;
-  version_run_id: string | null;
-  version_stage_id: string | null;
-  version_attempt: number | null;
-};
-
 function unavailable(message: string): ArtifactContentError {
   return new ArtifactContentError(404, "artifact.content_unavailable", message);
 }
@@ -103,29 +92,6 @@ export function servedArtifactMediaType(kind: string, relativePath: string, byte
   return "text/plain; charset=utf-8";
 }
 
-function locateContent(
-  db: Database.Database,
-  owner: ArtifactOwner,
-  id: string,
-  projectId: string,
-): ContentRow | undefined {
-  const match = ownerMatchSql(owner, { alias: "a" });
-  return db
-    .prepare(
-      `SELECT a.kind, a.source_run_id, a.source_stage_id, a.source_attempt,
-              v.relative_path, v.content_hash,
-              v.source_run_id AS version_run_id,
-              v.source_stage_id AS version_stage_id,
-              v.source_attempt AS version_attempt
-       FROM artifacts a
-       LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-       WHERE a.deleted_at IS NULL AND a.hidden = 0 AND a.id = @id
-         AND a.project_root_id = @project
-         AND ${match.sql}`,
-    )
-    .get({ id, project: projectId, ...match.params }) as ContentRow | undefined;
-}
-
 function ioPromise<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
@@ -144,7 +110,8 @@ function mapPathError(error: unknown): ArtifactContentError {
 }
 
 export async function readArtifactContent(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
+  scope: OwnerScope,
   store: RunStore,
   ownerKey: string,
   id: string,
@@ -153,7 +120,8 @@ export async function readArtifactContent(
   version?: number,
 ): Promise<ArtifactContentBody> {
   const published = await readPublishedArtifactContent(
-    db,
+    artifacts,
+    scope,
     store,
     ownerKey,
     id,
@@ -165,14 +133,18 @@ export async function readArtifactContent(
   if (version !== undefined) {
     throw new ArtifactContentError(404, "artifact.not_found", "Artifact version not found");
   }
-  const record = readArtifact(db, ownerKey, id, projectRoot, roots);
+  const record = await readArtifact(artifacts, scope, ownerKey, id, projectRoot, roots);
   if (record.status === "expired") {
     throw unavailable(expiredContentMessage(record.expired_reason));
   }
   if (!ownerWorkspaceContent(record.owner)) {
     throw unavailable("The artifact file is no longer in the store");
   }
-  const row = locateContent(db, record.owner, record.id, record.project.id);
+  const row = await artifacts.locateContent(scope, {
+    artifactOwner: record.owner,
+    id: record.id,
+    projectId: record.project.id,
+  });
   if (!row || row.relative_path === null || row.relative_path.trim().length === 0) {
     throw unavailable("The artifact file is no longer in the run workspace");
   }
@@ -276,7 +248,8 @@ async function readRunVersionContent(
 }
 
 export async function readPublishedArtifactContent(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
+  scope: OwnerScope,
   store: RunStore,
   ownerKey: string,
   id: string,
@@ -284,9 +257,9 @@ export async function readPublishedArtifactContent(
   roots: readonly CatalogRoot[],
   version?: number,
 ): Promise<ArtifactContentBody | null> {
-  const record = readArtifact(db, ownerKey, id, projectRoot, roots);
+  const record = await readArtifact(artifacts, scope, ownerKey, id, projectRoot, roots);
   if (version === undefined && record.origin !== "published") return null;
-  const row = readArtifactVersionRow(db, storageKeyForRecord(record), version ?? record.version);
+  const row = await readArtifactVersionRow(artifacts, scope, storageKeyForRecord(record), version ?? record.version);
   if (!row) {
     throw new ArtifactContentError(404, "artifact.not_found", "Artifact version not found");
   }

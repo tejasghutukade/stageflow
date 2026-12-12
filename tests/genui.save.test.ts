@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { createEvalGate, EvalGateRegistry } from "../src/agents/evalGate.js";
@@ -160,7 +162,7 @@ describe("agent save_card", () => {
     await send(`save ${JSON.stringify({ card_id: "nope" })}`, sessionId);
     expect(lastSave()).toMatchObject({ isError: true, details: { code: "ui.card_not_found" } });
 
-    const listed = listArtifacts(fx.connection, { projectRoot: fx.project, limit: 20, owner: "agent:saver" }, roots());
+    const listed = (await listArtifacts(sqliteArtifactStore(fx.connection), HOST_ARTIFACT_OWNER, { projectRoot: fx.project, limit: 20, owner: "agent:saver" }, roots()));
     expect(listed.artifacts.map((record) => record.title).sort()).toEqual(["Kept older", "Latest notes"]);
     expect(listed.artifacts.every((record) => record.scope === "project")).toBe(true);
     expect(results.filter((result) => result.tool === "save_card" && result.blocked)).toEqual([]);
@@ -200,20 +202,20 @@ describe("agent save_card", () => {
       await chat.send({ projectRoot: fx.project, agentId: "saver", sessionId, text: "save", source: "console" });
       return savedRef(lastSave());
     };
-    const owned = () => listArtifacts(fx.connection, { projectRoot: fx.project, limit: 50, owner: "agent:saver" }, roots()).artifacts.filter((record) => record.title === "Doomed");
+    const owned = async () => (await listArtifacts(sqliteArtifactStore(fx.connection), HOST_ARTIFACT_OWNER, { projectRoot: fx.project, limit: 50, owner: "agent:saver" }, roots())).artifacts.filter((record) => record.title === "Doomed");
     const before = await save();
     const id = before.key.slice(before.key.indexOf("/") + 1);
     await deletePublishedArtifact(fx.connection, "agent:saver", id, fx.project, roots());
-    expect(owned()).toEqual([]);
+    expect(await owned()).toEqual([]);
     expect((await save()).key).toBe(before.key);
-    expect(owned()).toHaveLength(1);
+    expect(await owned()).toHaveLength(1);
 
     // A soft-deleted earlier save keeps its id reserved: the next save gets a fresh one, and saving again returns that.
     fx.connection.prepare(`UPDATE artifacts SET deleted_at = ? WHERE owner_kind = 'agent' AND owner_agent = 'saver' AND id = ?`).run(new Date().toISOString(), id);
     const fresh = await save();
     expect(fresh.key).not.toBe(before.key);
     expect((await save()).key).toBe(fresh.key);
-    expect(owned()).toHaveLength(1);
+    expect(await owned()).toHaveLength(1);
   });
 
   it("is offered only with ui.present, persistence conversation and artifacts.write", async () => {
@@ -245,11 +247,11 @@ describe("agent save_card", () => {
     const b = await send("draw Visitor B chart");
 
     const part = { v: 1 as const, kind: UI_PART_KIND_ARTIFACT_REF, key: saved.key, version: saved.version, title: saved.title, fallback: { text: "", url: "" } };
-    expect(sessionArtifactVisible(fx.connection, a.session.id, part)).toBe(true);
-    expect(sessionArtifactVisible(fx.connection, b.session.id, part)).toBe(false);
-    const project = listArtifacts(fx.connection, { projectRoot: fx.project, limit: 50, owner: "agent:visitor" }, roots());
+    expect((await sessionArtifactVisible(sqliteArtifactStore(fx.connection), a.session.id, part))).toBe(true);
+    expect((await sessionArtifactVisible(sqliteArtifactStore(fx.connection), b.session.id, part))).toBe(false);
+    const project = (await listArtifacts(sqliteArtifactStore(fx.connection), HOST_ARTIFACT_OWNER, { projectRoot: fx.project, limit: 50, owner: "agent:visitor" }, roots()));
     expect(project.artifacts).toEqual([]);
-    const session = listArtifacts(fx.connection, { projectRoot: fx.project, limit: 50, owner: "agent:visitor", scope: "session" }, roots());
+    const session = (await listArtifacts(sqliteArtifactStore(fx.connection), HOST_ARTIFACT_OWNER, { projectRoot: fx.project, limit: 50, owner: "agent:visitor", scope: "session" }, roots()));
     expect(session.artifacts.map((record) => record.title)).toEqual(["Visitor A chart"]);
 
     const closed = host();

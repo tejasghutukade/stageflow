@@ -19,6 +19,8 @@ import {
 } from "./repositoryMaterialize.js";
 import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
 import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
@@ -448,7 +450,7 @@ export async function runRetentionSweep(
       const db = sqliteConnectionFromStore(store);
       if (db) {
         pruneFunctionInvocations(db, now, env);
-        expireDueSessionArtifacts(db, now.toISOString());
+        await expireDueSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, now.toISOString());
         new SqliteInboundEventStore(db).pruneOlderThan(
           new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
         );

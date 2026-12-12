@@ -351,7 +351,7 @@ describe("presentArtifact", () => {
       roots,
     });
     const deps = { cwd: projectA } as McpToolDeps;
-    const shown = presentArtifact({
+    const shown = await presentArtifact({
       db,
       roots,
       projectRoot: projectA,
@@ -366,7 +366,7 @@ describe("presentArtifact", () => {
     expect(shown.envelope.ui.fallback.text).toBe("Weekly");
     expect(shown.envelope.ui.fallback.url).toContain("/#/artifacts/");
     expect(shown.envelope.ui.version).toBeUndefined();
-    const other = presentArtifact({
+    const other = await presentArtifact({
       db,
       roots,
       projectRoot: projectB,
@@ -375,7 +375,7 @@ describe("presentArtifact", () => {
       consoleUrl: (hashPath: string) => consoleUrl(deps, hashPath),
     });
     expect(other).toMatchObject({ ok: false, code: "ui.cross_project" });
-    const kind = presentArtifact({
+    const kind = await presentArtifact({
       db,
       roots,
       projectRoot: projectA,
@@ -384,7 +384,7 @@ describe("presentArtifact", () => {
       consoleUrl: (hashPath: string) => consoleUrl(deps, hashPath),
     });
     expect(kind).toMatchObject({ ok: false, code: "ui.kind_not_granted" });
-    const missing = presentArtifact({
+    const missing = await presentArtifact({
       db,
       roots,
       projectRoot: projectA,

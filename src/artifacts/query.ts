@@ -1,6 +1,6 @@
-import type Database from "better-sqlite3";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
-import { originApprovalView } from "./originApproval.js";
+import { readOriginApprovalView } from "./originApproval.js";
 import { isLiveHtmlKind } from "./kinds.js";
 import {
   artifactRecord,
@@ -9,39 +9,18 @@ import {
   type ArtifactStatus,
 } from "./record.js";
 import { assertArtifactId } from "./keys.js";
-import { ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, parseOwnerKey, type ParsedOwner } from "./owners.js";
+import { parseOwnerKey } from "./owners.js";
 import { ARTIFACT_TAG_PATTERN } from "./limits.js";
 import { canonicalProjectWireId } from "./projectScope.js";
-import { artifactScopePredicate, EVAL_SESSION_ARTIFACT_EXCLUSION } from "./scopeSql.js";
-import {
-  ARTIFACT_SEARCH_BM25,
-  artifactFtsReady,
-  artifactSearchQueryFailsForTests,
-  artifactSearchTerms,
-  ftsMatchExpression,
-  noteArtifactFtsQueryFailed,
-} from "./search.js";
+import { ftsMatchExpression } from "./search.js";
+import type { ArtifactListFilter, ArtifactListOrder, ArtifactListSort, ArtifactOwnerFilter, ArtifactStorePort } from "./storePort.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 
-const SELECT_COLS = `
-  a.key, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.project_root_id,
-  a.id, a.title, a.description, a.tags_json, a.summary, a.kind, a.origin, a.current_version,
-  a.source_run_id, a.source_stage_id, a.source_attempt, a.source_session_id, a.hidden, a.scope,
-  a.expires_at, a.status, a.expired_at, a.expired_reason, a.created_at, a.updated_at, a.deleted_at,
-  a.live_status, a.last_refreshed_at, a.last_error_code,
-  v.content_type, v.size_bytes, v.manifest_json
-`;
+export const ARTIFACT_LIST_SORTS = ["updated", "title", "size"] as const satisfies readonly ArtifactListSort[];
+export type { ArtifactListSort };
 
-const FROM = `
-  FROM artifacts a
-  LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-`;
-
-export const ARTIFACT_LIST_SORTS = ["updated", "title", "size"] as const;
-export type ArtifactListSort = (typeof ARTIFACT_LIST_SORTS)[number];
-
-export const ARTIFACT_LIST_ORDERS = ["asc", "desc"] as const;
-export type ArtifactListOrder = (typeof ARTIFACT_LIST_ORDERS)[number];
+export const ARTIFACT_LIST_ORDERS = ["asc", "desc"] as const satisfies readonly ArtifactListOrder[];
+export type { ArtifactListOrder };
 
 export type ArtifactListQuery = {
   projectRoot?: string;
@@ -197,18 +176,10 @@ export function parseArtifactLiveFilter(raw: string | null): boolean | undefined
   invalidFilter("live must be true or false");
 }
 
-type OwnerFilter = { mode: "owner"; owner: ParsedOwner } | { mode: "substring"; value: string };
-
-function parseOwnerFilter(owner: string): OwnerFilter {
+function parseOwnerFilter(owner: string): ArtifactOwnerFilter {
   const parsed = parseOwnerKey(owner);
   if (parsed) return { mode: "owner", owner: parsed };
   return { mode: "substring", value: owner.toLowerCase() };
-}
-
-function ownerFilterSql(filter: OwnerFilter | undefined): { sql: string | null; params: Record<string, string | null> } {
-  if (filter?.mode === "owner") return ownerMatchSql(filter.owner, { alias: "a", paramPrefix: "owner_" });
-  if (filter?.mode === "substring") return { sql: ownerSubstringSql("a", "owner_sub"), params: { owner_sub: filter.value } };
-  return { sql: null, params: {} };
 }
 
 export function parseArtifactScope(raw: string | null): "project" | "session" | undefined {
@@ -290,18 +261,17 @@ function registeredIds(roots: readonly CatalogRoot[]): Set<string> {
   return new Set(roots.map((root) => root.project_root));
 }
 
-function toRecord(db: Database.Database, row: ArtifactRow, registered: Set<string>): ArtifactRecord {
+async function toRecord(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  row: ArtifactRow,
+  registered: Set<string>,
+): Promise<ArtifactRecord> {
   const record = artifactRecord(row, registered.has(row.project_root_id));
   if (record.live && isLiveHtmlKind(row.kind)) {
-    record.live = { ...record.live, origins: originApprovalView(db, row.key, record.live.csp) };
+    record.live = { ...record.live, origins: await readOriginApprovalView(store, owner, row.key, record.live.csp) };
   }
   return record;
-}
-
-function sortPrimaryExpr(sort: ArtifactListSort): string {
-  if (sort === "updated") return "a.updated_at";
-  if (sort === "title") return "a.title COLLATE NOCASE";
-  return "COALESCE(v.size_bytes, -1)";
 }
 
 function sortPrimaryValue(row: ArtifactRow, sort: ArtifactListSort): string | number {
@@ -310,48 +280,50 @@ function sortPrimaryValue(row: ArtifactRow, sort: ArtifactListSort): string | nu
   return row.size_bytes ?? -1;
 }
 
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+function listFilter(query: ArtifactListQuery, projectId: string | undefined): ArtifactListFilter {
+  return {
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(query.status !== undefined ? { status: query.status } : {}),
+    ...(query.kind !== undefined ? { kind: query.kind } : {}),
+    ...(query.owner !== undefined ? { owner: parseOwnerFilter(query.owner) } : {}),
+    ...(query.tag !== undefined ? { tag: query.tag } : {}),
+    ...(query.live !== undefined ? { live: query.live } : {}),
+    ...(query.scope !== undefined ? { scope: query.scope } : {}),
+  };
 }
 
-function cursorCompareExpr(sort: ArtifactListSort): { column: string; bound: string } {
-  if (sort === "title") {
-    return { column: "a.title COLLATE NOCASE", bound: "@cursor_primary COLLATE NOCASE" };
-  }
-  const column = sortPrimaryExpr(sort);
-  return { column, bound: "@cursor_primary" };
+async function pageFromRows(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
+  rows: ArtifactRow[],
+  roots: readonly CatalogRoot[],
+  limit: number,
+  offset: number,
+  fingerprint: Omit<SearchCursor, "mode" | "offset">,
+  matchCount: number,
+): Promise<ArtifactListPage> {
+  const page = rows.slice(0, limit);
+  const registered = registeredIds(roots);
+  const nextOffset = offset + page.length;
+  return {
+    artifacts: await Promise.all(page.map((row) => toRecord(store, owner, row, registered))),
+    next_cursor:
+      rows.length > limit
+        ? encodeSearchCursor({ mode: "search", ...fingerprint, offset: nextOffset })
+        : null,
+    match_count: matchCount,
+  };
 }
 
-function cursorPredicate(sort: ArtifactListSort, order: ArtifactListOrder): string {
-  const { column, bound } = cursorCompareExpr(sort);
-  const direction = order === "desc" ? "<" : ">";
-  return `(
-           @cursor_primary IS NULL
-           OR ${column} ${direction} ${bound}
-           OR (${column} = ${bound} AND a.key > @cursor_key)
-         )`;
-}
-
-function orderByClause(sort: ArtifactListSort, order: ArtifactListOrder): string {
-  const dir = order === "asc" ? "ASC" : "DESC";
-  return `ORDER BY ${sortPrimaryExpr(sort)} ${dir}, a.key ASC`;
-}
-
-function listArtifactsBySearch(
-  db: Database.Database,
+async function listArtifactsBySearch(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   query: ArtifactListQuery,
   roots: readonly CatalogRoot[],
   projectId: string | undefined,
   textQuery: string,
-): ArtifactListPage {
-  const match = ftsMatchExpression(textQuery);
-  if (match === null) invalidFilter("query has no searchable terms");
-  let kindPattern: string | null = null;
-  if (query.kind !== undefined) {
-    const literal = escapeLike(query.kind);
-    kindPattern = query.kind.includes(".") ? literal : `${literal}.%`;
-  }
-  const ownerFilter = query.owner !== undefined ? parseOwnerFilter(query.owner) : undefined;
+): Promise<ArtifactListPage> {
+  if (ftsMatchExpression(textQuery) === null) invalidFilter("query has no searchable terms");
   const live = query.live === true ? true : query.live === false ? false : null;
   const cursor = query.cursor !== undefined ? decodeSearchCursor(query.cursor) : undefined;
   if (query.cursor !== undefined && cursor === undefined) {
@@ -381,129 +353,21 @@ function listArtifactsBySearch(
     invalidFilter("cursor does not match query");
   }
   const offset = cursor?.offset ?? 0;
-  const whereParts = [
-    "a.deleted_at IS NULL",
-    "a.hidden = 0",
-    "(@project IS NULL OR a.project_root_id = @project)",
-    "(@status IS NULL OR a.status = @status)",
-    "(@kind_pattern IS NULL OR a.kind LIKE @kind_pattern ESCAPE '\\')",
-    "(@live IS NULL OR (@live = 1 AND a.kind LIKE 'live.%') OR (@live = 0 AND a.kind NOT LIKE 'live.%'))",
-    "(@tag IS NULL OR EXISTS (SELECT 1 FROM json_each(a.tags_json) je WHERE je.value = @tag))",
-    artifactScopePredicate(query.scope),
-    EVAL_SESSION_ARTIFACT_EXCLUSION,
-  ];
-  const ownerSql = ownerFilterSql(ownerFilter);
-  if (ownerSql.sql) whereParts.push(ownerSql.sql);
-  const params: Record<string, string | number | null> = {
-    project: projectId ?? null,
-    status: query.status ?? null,
-    kind_pattern: kindPattern,
-    live: live === null ? null : live ? 1 : 0,
-    tag: query.tag ?? null,
-    ...ownerSql.params,
-  };
-  const terms = artifactSearchTerms(textQuery);
-  terms.forEach((term, index) => {
-    params[`like_${index}`] = `%${escapeLike(term.toLowerCase())}%`;
+  const found = await store.search(owner, {
+    ...listFilter(query, projectId),
+    text: textQuery,
+    limit: query.limit + 1,
+    offset,
   });
-  const likeSql = terms
-    .map(
-      (_, index) => `(
-         lower(a.title) LIKE @like_${index} ESCAPE '\\'
-         OR lower(COALESCE(a.description, '')) LIKE @like_${index} ESCAPE '\\'
-         OR lower(a.tags_json) LIKE @like_${index} ESCAPE '\\'
-         OR lower(COALESCE(a.summary, '')) LIKE @like_${index} ESCAPE '\\'
-         OR lower(a.id) LIKE @like_${index} ESCAPE '\\'
-         OR lower(
-           ${ownerSearchTextSql("a")}
-         ) LIKE @like_${index} ESCAPE '\\'
-       )`,
-    )
-    .join("\n         AND ");
-
-  const runLike = (): ArtifactListPage => {
-    const sqlWhere = `${whereParts.join("\n         AND ")}\n         AND ${likeSql}`;
-    const total = db
-      .prepare(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${sqlWhere}`)
-      .get(params) as { n: number };
-    const rows = db
-      .prepare(
-        `SELECT ${SELECT_COLS} ${FROM}
-         WHERE ${sqlWhere}
-         ORDER BY a.updated_at DESC, a.key ASC
-         LIMIT @limit OFFSET @offset`,
-      )
-      .all({ ...params, limit: query.limit + 1, offset }) as ArtifactRow[];
-    return pageFromRows(db, rows, roots, query.limit, offset, fingerprint, total.n);
-  };
-
-  if (artifactFtsReady(db)) {
-    try {
-      if (artifactSearchQueryFailsForTests()) throw new Error("injected fts query failure");
-      const ftsParams = { ...params, match, limit: query.limit + 1, offset };
-      const sharedWhere = whereParts.join("\n         AND ");
-      const ranked = `
-        SELECT a.key AS hit_key, ${ARTIFACT_SEARCH_BM25} AS search_rank
-        FROM artifacts a
-        JOIN artifact_fts ON artifact_fts.key = a.key
-        WHERE ${sharedWhere}
-          AND artifact_fts MATCH @match
-        UNION ALL
-        SELECT a.key AS hit_key, 1000000000000000000 AS search_rank
-        FROM artifacts a
-        WHERE ${sharedWhere}
-          AND a.status = 'expired'
-          AND ${likeSql}
-          AND NOT EXISTS (SELECT 1 FROM artifact_fts f WHERE f.key = a.key)
-      `;
-      const total = db
-        .prepare(`SELECT COUNT(*) AS n FROM (${ranked}) hits`)
-        .get(ftsParams) as { n: number };
-      const rows = db
-        .prepare(
-          `SELECT ${SELECT_COLS}, hits.search_rank AS search_rank
-           FROM (${ranked}) hits
-           JOIN artifacts a ON a.key = hits.hit_key
-           LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-           ORDER BY hits.search_rank ASC, a.key ASC
-           LIMIT @limit OFFSET @offset`,
-        )
-        .all(ftsParams) as ArtifactRow[];
-      return pageFromRows(db, rows, roots, query.limit, offset, fingerprint, total.n);
-    } catch (error) {
-      noteArtifactFtsQueryFailed(error);
-    }
-  }
-  return runLike();
+  return pageFromRows(store, owner, found.rows, roots, query.limit, offset, fingerprint, found.total);
 }
 
-function pageFromRows(
-  db: Database.Database,
-  rows: ArtifactRow[],
-  roots: readonly CatalogRoot[],
-  limit: number,
-  offset: number,
-  fingerprint: Omit<SearchCursor, "mode" | "offset">,
-  matchCount: number,
-): ArtifactListPage {
-  const page = rows.slice(0, limit);
-  const registered = registeredIds(roots);
-  const nextOffset = offset + page.length;
-  return {
-    artifacts: page.map((row) => toRecord(db, row, registered)),
-    next_cursor:
-      rows.length > limit
-        ? encodeSearchCursor({ mode: "search", ...fingerprint, offset: nextOffset })
-        : null,
-    match_count: matchCount,
-  };
-}
-
-export function listArtifacts(
-  db: Database.Database,
+export async function listArtifacts(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   query: ArtifactListQuery,
   roots: readonly CatalogRoot[],
-): ArtifactListPage {
+): Promise<ArtifactListPage> {
   const projectId =
     query.projectRoot !== undefined && query.projectRoot.trim().length > 0
       ? canonicalProjectWireId(query.projectRoot, roots).id
@@ -513,7 +377,7 @@ export function listArtifacts(
   }
   const textQuery = query.q?.trim() ?? "";
   if (textQuery.length > 0) {
-    return listArtifactsBySearch(db, query, roots, projectId, textQuery);
+    return listArtifactsBySearch(store, owner, query, roots, projectId, textQuery);
   }
   const sort = query.sort ?? "updated";
   const order = query.order ?? (sort === "title" ? "asc" : "desc");
@@ -525,72 +389,37 @@ export function listArtifacts(
     invalidFilter("cursor does not match sort or order");
   }
 
-  let kindPattern: string | null = null;
-  if (query.kind !== undefined) {
-    const literal = escapeLike(query.kind);
-    kindPattern = query.kind.includes(".") ? literal : `${literal}.%`;
-  }
-  let ownerFilter: OwnerFilter | undefined;
-  if (query.owner !== undefined) {
-    ownerFilter = parseOwnerFilter(query.owner);
-  }
-
-  const whereParts = [
-    "a.deleted_at IS NULL",
-    "a.hidden = 0",
-    "(@project IS NULL OR a.project_root_id = @project)",
-    "(@status IS NULL OR a.status = @status)",
-    "(@kind_pattern IS NULL OR a.kind LIKE @kind_pattern ESCAPE '\\')",
-    "(@live IS NULL OR (@live = 1 AND a.kind LIKE 'live.%') OR (@live = 0 AND a.kind NOT LIKE 'live.%'))",
-    "(@tag IS NULL OR EXISTS (SELECT 1 FROM json_each(a.tags_json) je WHERE je.value = @tag))",
-    artifactScopePredicate(query.scope),
-    EVAL_SESSION_ARTIFACT_EXCLUSION,
-    cursorPredicate(sort, order),
-  ];
-  const ownerSql = ownerFilterSql(ownerFilter);
-  if (ownerSql.sql) whereParts.push(ownerSql.sql);
-
-  const sql = `SELECT ${SELECT_COLS} ${FROM}
-       WHERE ${whereParts.join("\n         AND ")}
-       ${orderByClause(sort, order)}
-       LIMIT @limit`;
-
-  const rows = db
-    .prepare(sql)
-    .all({
-      project: projectId ?? null,
-      status: query.status ?? null,
-      kind_pattern: kindPattern,
-      live: query.live === true ? 1 : query.live === false ? 0 : null,
-      tag: query.tag ?? null,
-      ...ownerSql.params,
-      cursor_primary: cursorDecoded?.primary ?? null,
-      cursor_key: cursorDecoded?.key ?? null,
-      limit: query.limit + 1,
-    }) as ArtifactRow[];
+  const rows = await store.listPage(owner, {
+    ...listFilter(query, projectId),
+    sort,
+    order,
+    ...(cursorDecoded !== undefined ? { cursor: { primary: cursorDecoded.primary, key: cursorDecoded.key } } : {}),
+    limit: query.limit + 1,
+  });
   const page = rows.slice(0, query.limit);
   const registered = registeredIds(roots);
   const extra = rows.length > query.limit ? page[page.length - 1] : undefined;
   return {
-    artifacts: page.map((row) => toRecord(db, row, registered)),
+    artifacts: await Promise.all(page.map((row) => toRecord(store, owner, row, registered))),
     next_cursor: extra
       ? encodeArtifactCursor(sort, order, sortPrimaryValue(extra, sort), extra.key)
       : null,
   };
 }
 
-export function readArtifact(
-  db: Database.Database,
+export async function readArtifact(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
   roots: readonly CatalogRoot[],
-): ArtifactRecord {
+): Promise<ArtifactRecord> {
   if (ownerKey.includes("::") || id.includes("::")) {
     throw new ArtifactQueryError(400, "artifact.invalid_id", `Id must not contain "::"`);
   }
-  const owner = parseOwnerKey(ownerKey);
-  if (owner === undefined) {
+  const artifactOwner = parseOwnerKey(ownerKey);
+  if (artifactOwner === undefined) {
     throw new ArtifactQueryError(400, "artifact.invalid_id", "Owner key is not valid");
   }
   try {
@@ -609,20 +438,7 @@ export function readArtifact(
   if (projectId?.includes("::")) {
     throw new ArtifactQueryError(400, "artifact.invalid_id", `Project id must not contain "::"`);
   }
-  const ownerSql = ownerMatchSql(owner, { alias: "a" });
-  const rows = db
-    .prepare(
-      `SELECT ${SELECT_COLS} ${FROM}
-       WHERE a.deleted_at IS NULL AND a.hidden = 0 AND a.id = @id AND ${ownerSql.sql}
-         AND (@project IS NULL OR a.project_root_id = @project)
-         AND ${EVAL_SESSION_ARTIFACT_EXCLUSION}
-       ORDER BY a.project_root_id ASC`,
-    )
-    .all({
-      id,
-      ...ownerSql.params,
-      project: projectId ?? null,
-    }) as ArtifactRow[];
+  const rows = await store.findArtifacts(owner, { artifactOwner, id, ...(projectId !== undefined ? { projectId } : {}) });
   if (rows.length === 0) {
     throw new ArtifactQueryError(404, "artifact.not_found", "Artifact not found");
   }
@@ -635,5 +451,5 @@ export function readArtifact(
     );
   }
   const registered = registeredIds(roots);
-  return toRecord(db, rows[0]!, registered);
+  return toRecord(store, owner, rows[0]!, registered);
 }

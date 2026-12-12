@@ -15,6 +15,8 @@ import { consoleUrl } from "../mcp/writeTarget.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -108,7 +110,7 @@ export async function createAgentHostContext(options: {
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
   cwd: string;
   agentDir: string;
-  connection: Parameters<typeof loadChatArtifact>[0];
+  connection: Parameters<typeof validateChatBindingArgs>[0];
   channels?: Pick<ChannelService, "list" | "host">;
   backend?: ConversationBackend;
   environment?: AgentEnvironment;
@@ -153,7 +155,7 @@ export async function createAgentHostContext(options: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),
     },
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(options.connection, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(options.connection), HOST_ARTIFACT_OWNER, ids),
     environment:
       options.environment ??
       createAgentEnvironment({
@@ -289,7 +291,7 @@ export async function createAgentHostContext(options: {
     chat,
     loadArtifact: async (projectRoot, key) => {
       const roots = options.toolkitDeps?.store ? await catalogRootsForArtifacts(options.toolkitDeps.store) : [];
-      return loadChatArtifact(options.connection, roots, projectRoot, key);
+      return loadChatArtifact(sqliteArtifactStore(options.connection), roots, projectRoot, key);
     },
     query: (artifact, request) =>
       artifacts.queries.queryBinding(

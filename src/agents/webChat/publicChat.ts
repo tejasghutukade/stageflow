@@ -15,6 +15,7 @@ import { webChatVisitorAssistantText, webChatVisitorParts } from "../../channels
 import type { StepUpOutcome } from "../../identity/stepUp.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPart.js";
 import { UI_PART_KIND_ARTIFACT_REF } from "../../artifacts/uiPart.js";
+import { sqliteArtifactStore } from "../../runstore/sqlite/artifactStore.js";
 import { readVisitorArtifact, sessionArtifactVisible, type VisitorArtifactView } from "./visitorArtifacts.js";
 
 const SOURCE = "web_public";
@@ -214,7 +215,7 @@ export class PublicWebChat {
       return this.json(res, 200, {
         thread: this.threadView(detail.session),
         status: detail.session.status === "running" || detail.session.status === "waiting" ? detail.session.status : "open",
-        messages: detail.messages.map((message) => this.messageView(message, session, target)),
+        messages: await Promise.all(detail.messages.map((message) => this.messageView(message, session, target))),
       });
     } catch (error) {
       const failure = toWebChatError(error);
@@ -308,20 +309,24 @@ export class PublicWebChat {
     return { id: session.id, title: session.title ?? "New chat", updatedAt: session.updatedAt };
   }
 
-  private messageView(
+  private async messageView(
     message: AgentMessage,
     session: AgentSession,
     target: Resolved,
-  ): { id: string; role: AgentMessage["role"]; text: string; createdAt: string; parts?: AgentMessage["parts"] } {
+  ): Promise<{ id: string; role: AgentMessage["role"]; text: string; createdAt: string; parts?: AgentMessage["parts"] }> {
     let text = message.text;
     let parts = message.parts;
     if (message.role === "assistant" && message.parts?.length) {
       const summarized = message.parts.filter((part) => part.kind !== UI_PART_KIND_ARTIFACT_REF);
       text = webChatVisitorAssistantText({ ...message, parts: summarized });
       const allow = this.visitorSeesArtifacts(target);
-      parts = webChatVisitorParts(message.parts, {
-        keepArtifact: (part) => allow && this.artifactVisible(session.id, part),
-      });
+      const visible = new Set<UiPartArtifactRef>();
+      if (allow) {
+        for (const part of message.parts) {
+          if (part.kind === UI_PART_KIND_ARTIFACT_REF && (await this.artifactVisible(session.id, part))) visible.add(part);
+        }
+      }
+      parts = webChatVisitorParts(message.parts, { keepArtifact: (part) => visible.has(part) });
     }
     return {
       id: message.id,
@@ -337,10 +342,10 @@ export class PublicWebChat {
     return target.definition.web_chat.public_tools === true;
   }
 
-  private artifactVisible(sessionId: string, part: UiPartArtifactRef): boolean {
+  private async artifactVisible(sessionId: string, part: UiPartArtifactRef): Promise<boolean> {
     const db = this.options.artifacts?.db;
     if (!db) return false;
-    return sessionArtifactVisible(db, sessionId, part, new Date(this.now()).toISOString());
+    return sessionArtifactVisible(sqliteArtifactStore(db), sessionId, part, new Date(this.now()).toISOString());
   }
 
   private async artifact(req: IncomingMessage, res: ServerResponse, target: Resolved, session: AgentSession, ref: string): Promise<boolean> {
@@ -356,7 +361,7 @@ export class PublicWebChat {
     }
     let view: VisitorArtifactView | null;
     try {
-      view = await readVisitorArtifact(db, session.id, ref, version, new Date(this.now()).toISOString());
+      view = await readVisitorArtifact(sqliteArtifactStore(db), db, session.id, ref, version, new Date(this.now()).toISOString());
     } catch {
       view = null;
     }
@@ -434,7 +439,7 @@ export class PublicWebChat {
       const reply = [...detail.messages].reverse().find((message) => message.role === "assistant");
       write(
         reply
-          ? { type: "done", message: this.messageView(reply, session, target) }
+          ? { type: "done", message: await this.messageView(reply, session, target) }
           : { type: "done", message: null },
       );
       await writes;

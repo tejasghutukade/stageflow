@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { ARTIFACT_TITLE_MAX_CHARS, ArtifactPublishError } from "../artifacts/limits.js";
 import { artifactStorageKey, publicArtifactKey } from "../artifacts/keys.js";
 import { parseOwnerKey, type ArtifactOwner } from "../artifacts/owners.js";
@@ -96,15 +98,15 @@ function kindRequired(allowedKinds: readonly string[]): PresentArtifactResult {
   return toolFailure("artifact.invalid_shape", `manifest.kind is required: one of ${allowedKinds.join(", ")}`);
 }
 
-function readScoped(
+async function readScoped(
   db: Database.Database,
   roots: readonly CatalogRoot[],
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
-): { record?: ReturnType<typeof readArtifact>; missing: boolean; elsewhere: boolean } {
+): Promise<{ record?: Awaited<ReturnType<typeof readArtifact>>; missing: boolean; elsewhere: boolean }> {
   try {
-    return { record: readArtifact(db, ownerKey, id, projectRoot, roots), missing: false, elsewhere: false };
+    return { record: await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots), missing: false, elsewhere: false };
   } catch (error) {
     if (error instanceof ArtifactQueryError && (error.status === 404 || error.status === 409)) {
       return { missing: error.status === 404, elsewhere: error.status === 409 };
@@ -131,7 +133,7 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
   const nowMs = input.nowMs ?? Date.now();
   const sessions = input.sessionArtifacts ?? createSessionArtifactScope();
   try {
-    sessions.assertSessionArtifactCaps(input.db, sessionId, input.presentedInMessage ?? 1, nowMs);
+    await sessions.assertSessionArtifactCaps(sqliteArtifactStore(input.db), HOST_ARTIFACT_OWNER, sessionId, input.presentedInMessage ?? 1, nowMs);
     const title = presentedTitle(input.title, manifest, program);
     const artifactManifest = entry.toArtifactManifest(manifest, program);
     const published = await runGenUiPort(() =>
@@ -246,7 +248,7 @@ export async function presentCard(input: PresentCardInput): Promise<PresentArtif
 }
 
 /** Shows a saved artifact of this project by key. */
-export function presentArtifact(input: PresentArtifactInput): PresentArtifactResult {
+export async function presentArtifact(input: PresentArtifactInput): Promise<PresentArtifactResult> {
   const key = typeof input.key === "string" ? input.key.trim() : "";
   const parts = key.includes("/") ? key.split("/") : [];
   const ownerKey = parts.length >= 2 ? parts.slice(0, -1).join("/") : "";
@@ -257,9 +259,9 @@ export function presentArtifact(input: PresentArtifactInput): PresentArtifactRes
   if (input.version !== undefined && (!Number.isInteger(input.version) || input.version < 1)) {
     return toolFailure("artifact.invalid_id", "Version must be a positive integer");
   }
-  const scoped = readScoped(input.db, input.roots, ownerKey, id, input.projectRoot);
+  const scoped = await readScoped(input.db, input.roots, ownerKey, id, input.projectRoot);
   if (!scoped.record) {
-    const anywhere = readScoped(input.db, input.roots, ownerKey, id, undefined);
+    const anywhere = await readScoped(input.db, input.roots, ownerKey, id, undefined);
     if (anywhere.record || anywhere.elsewhere || scoped.elsewhere) {
       return toolFailure("ui.cross_project", "That artifact belongs to another project");
     }
@@ -281,7 +283,7 @@ export function presentArtifact(input: PresentArtifactInput): PresentArtifactRes
   if (version !== undefined) {
     if (version > record.version) return toolFailure("artifact.not_found", "That version does not exist");
     if (version < record.version) {
-      const row = readArtifactVersionRow(input.db, artifactStorageKey(record.project.id, ownerKey, id), version);
+      const row = await readArtifactVersionRow(sqliteArtifactStore(input.db), HOST_ARTIFACT_OWNER, artifactStorageKey(record.project.id, ownerKey, id), version);
       if (!row) return toolFailure("artifact.not_found", "That version does not exist");
     }
   }

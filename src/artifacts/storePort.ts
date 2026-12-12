@@ -1,0 +1,167 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { ArtifactOwner } from "./owners.js";
+import type { ArtifactRow, ArtifactStatus } from "./record.js";
+
+/**
+ * Artifact rows behind one interface. Every method is async and takes the owner scope first.
+ * (An artifact also has an *artifact* owner, a stage, an agent or the Guide: those are
+ * `ArtifactOwner` and appear as `artifactOwner`.)
+ *
+ * Only SQL lives behind the port. Validation, key rules, cursors, search term parsing and
+ * retention decisions stay in `src/artifacts/` and call it.
+ *
+ * Reads and session scope are on the port today. The write paths (publish, attempt publish,
+ * refresh, origin approval, inventory, retention) follow in the next change and add methods here.
+ */
+
+export type ArtifactListSort = "updated" | "title" | "size";
+export type ArtifactListOrder = "asc" | "desc";
+
+/** A parsed `owner` filter: one artifact owner, or a case-insensitive substring of owner text. */
+export type ArtifactOwnerFilter = { mode: "owner"; owner: ArtifactOwner } | { mode: "substring"; value: string };
+
+/** What a list or a search narrows by. Deleted, hidden and eval-session rows are always excluded. */
+export type ArtifactListFilter = {
+  projectId?: string;
+  status?: ArtifactStatus;
+  /** A full kind (`static.markdown`) or a family (`static`, matches `static.*`). Case-insensitive. */
+  kind?: string;
+  owner?: ArtifactOwnerFilter;
+  tag?: string;
+  live?: boolean;
+  /** `project` (default) lists project artifacts, `session` lists session artifacts. */
+  scope?: "project" | "session";
+};
+
+/** One keyset page. The cursor holds the last row's sort value and key. Rows come back in order. */
+export type ArtifactPageQuery = ArtifactListFilter & {
+  sort: ArtifactListSort;
+  order: ArtifactListOrder;
+  cursor?: { primary: string | number; key: string };
+  limit: number;
+};
+
+export type ArtifactSearchQuery = ArtifactListFilter & {
+  /** Raw text. The store matches every term, the last as a prefix. */
+  text: string;
+  limit: number;
+  offset: number;
+};
+
+/** Hits in rank order, and how many rows matched in all. */
+export type ArtifactSearchPage = { rows: ArtifactRow[]; total: number };
+
+/** A row of the version list, newest first. */
+export type ArtifactVersionSummaryRow = {
+  version: number;
+  size_bytes: number | null;
+  content_hash: string | null;
+  created_at: string;
+  pinned: boolean;
+  manifest_json: string | null;
+};
+
+export type ArtifactVersionRow = {
+  version: number;
+  storage: string | null;
+  relative_path: string | null;
+  content_hash: string | null;
+  content_type: string | null;
+  size_bytes: number | null;
+  manifest_json: string | null;
+  source_run_id: string | null;
+  source_stage_id: string | null;
+  source_attempt: number | null;
+};
+
+/** Where an indexed artifact's current file lives. */
+export type ArtifactContentRow = {
+  kind: string;
+  source_run_id: string | null;
+  source_stage_id: string | null;
+  source_attempt: number | null;
+  relative_path: string | null;
+  content_hash: string | null;
+  version_run_id: string | null;
+  version_stage_id: string | null;
+  version_attempt: number | null;
+};
+
+export type ArtifactSnapshotRow = {
+  binding_id: string;
+  args_hash: string;
+  value_json: string | null;
+  fetched_at: string;
+  duration_ms: number;
+  status: string;
+  error_code: string | null;
+};
+
+/** An artifact created in a session. Carries only what the public chat needs. */
+export type SessionArtifactRow = {
+  key: string;
+  id: string;
+  title: string;
+  kind: string;
+  current_version: number;
+  status: string;
+  expires_at: string | null;
+  owner_kind: string;
+  owner_agent: string | null;
+  owner_pipeline: string | null;
+  owner_stage: string | null;
+  source_session_id: string | null;
+};
+
+export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
+
+export interface ArtifactStorePort {
+  /** One page of the plain (no text query) list. Pass `limit + 1` to learn whether a page follows. */
+  listPage(owner: OwnerScope, query: ArtifactPageQuery): Promise<ArtifactRow[]>;
+
+  /**
+   * Text search. Matches, paging and the exclusion of deleted, hidden and eval rows are the contract.
+   * Ranking is the store's: SQLite ranks by full-text score, the in-memory store by recency.
+   */
+  search(owner: OwnerScope, query: ArtifactSearchQuery): Promise<ArtifactSearchPage>;
+
+  /** Rows of one artifact owner and id, one per project, ordered by project. */
+  findArtifacts(
+    owner: OwnerScope,
+    query: { artifactOwner: ArtifactOwner; id: string; projectId?: string },
+  ): Promise<ArtifactRow[]>;
+
+  /** The current file location of one artifact, or undefined when it is gone, hidden or elsewhere. */
+  locateContent(
+    owner: OwnerScope,
+    query: { artifactOwner: ArtifactOwner; id: string; projectId: string },
+  ): Promise<ArtifactContentRow | undefined>;
+
+  /** Versions of one storage key, newest first. */
+  listVersions(owner: OwnerScope, storageKey: string): Promise<ArtifactVersionSummaryRow[]>;
+  getVersion(owner: OwnerScope, storageKey: string, version: number): Promise<ArtifactVersionRow | undefined>;
+
+  /** Snapshot rows of one storage key, ordered by binding and args hash. */
+  listSnapshots(owner: OwnerScope, storageKey: string): Promise<ArtifactSnapshotRow[]>;
+
+  /** When the origins with this hash were approved for the key, if they were. */
+  getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined>;
+
+  /** Session artifacts of this session that count against its cap: not deleted and still available. */
+  countSessionArtifacts(owner: OwnerScope, sessionId: string): Promise<number>;
+
+  /** The rows of this id created in this session, not deleted and not hidden. */
+  listSessionArtifacts(owner: OwnerScope, sessionId: string, id: string): Promise<SessionArtifactRow[]>;
+
+  /** Turns a session artifact into a project artifact with no expiry. */
+  promoteSessionArtifact(owner: OwnerScope, storageKey: string, now: string): Promise<PromoteSessionOutcome>;
+
+  /** Marks due session artifacts expired and drops them from search. Returns how many. */
+  expireDueSessionArtifacts(owner: OwnerScope, now: string): Promise<number>;
+
+  /** Storage keys of the session artifacts created in any of these sessions. */
+  listSessionArtifactKeys(owner: OwnerScope, sessionIds: readonly string[]): Promise<string[]>;
+
+  /** Deletes one artifact's rows (versions, snapshots, attempt publishes, approvals, search) in one step. */
+  deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void>;
+}
