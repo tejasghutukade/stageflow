@@ -277,32 +277,69 @@ function sandboxContainerIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
   });
 }
 
+const MAX_EXEC_BUFFER_BYTES = 8 * 1024 * 1024;
+/** How much a truncating exec reads before it gives up: the command is never cut off at the cap it keeps. */
+const MAX_TRUNCATED_READ_BYTES = 64 * 1024 * 1024;
+
+function firstBytes(text: string, bytes: number): string {
+  const buffer = Buffer.from(text, "utf8");
+  return buffer.byteLength <= bytes ? text : buffer.subarray(0, bytes).toString("utf8");
+}
+
+/**
+ * Removes a command's pid file. With `kill`, first stops what it names: a timed-out command keeps
+ * running in the container after its local `docker exec` client is gone.
+ */
+function clearSandboxPid(
+  containerName: string,
+  dockerBin: string | undefined,
+  pidFile: string,
+  kill: boolean,
+): void {
+  const stop = kill ? `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 -- "-$p" 2>/dev/null || kill -9 "$p"; }; ` : "";
+  execFile(dockerBin ?? "docker", ["exec", containerName, "sh", "-c", `${stop}rm -f ${pidFile}`], { timeout: 15_000 }, () => {});
+}
+
 export async function execInSandboxContainerWork(params: {
   containerName: string;
   command: string;
   dockerBin?: string;
   timeoutMs?: number;
   env?: Record<string, string>;
+  /** Per stream; default 8 MiB. More output fails the command unless `truncateOutput` is set. */
+  maxOutputBytes?: number;
+  truncateOutput?: boolean;
 }): Promise<SandboxExecResult> {
   const names = Object.keys(params.env ?? {}).filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
   const command = names.includes("AGENT_BROWSER_CONFIG") ? BROWSER_PREAMBLE + params.command : params.command;
-  const args = ["exec", ...names.flatMap((name) => ["-e", name]), "-w", SANDBOX_MOUNT_PATH, params.containerName, "bash", "-c", command];
+  // A timed command records its pid so a timeout can stop it in the container, not only the client.
+  const pidFile = params.timeoutMs !== undefined ? `/tmp/sf-proc-${randomUUID()}.pid` : undefined;
+  const program =
+    pidFile !== undefined
+      ? ["sh", "-c", sandboxSpawnScript(pidFile), "sh", "bash", "-c", command]
+      : ["bash", "-c", command];
+  const args = ["exec", ...names.flatMap((name) => ["-e", name]), "-w", SANDBOX_MOUNT_PATH, params.containerName, ...program];
+  const keep = params.maxOutputBytes ?? MAX_EXEC_BUFFER_BYTES;
+  const truncate = params.truncateOutput === true;
+  const trim = (text: string) => (truncate ? firstBytes(text, keep) : text);
   try {
     const { stdout, stderr } = await execFileAsync(params.dockerBin ?? "docker", args, {
-      maxBuffer: 8 * 1024 * 1024,
+      maxBuffer: truncate ? Math.max(keep, MAX_TRUNCATED_READ_BYTES) : keep,
       ...(names.length > 0 ? { env: { ...process.env, ...params.env } } : {}),
       ...(params.timeoutMs !== undefined ? { timeout: params.timeoutMs } : {}),
     });
-    return { stdout, stderr, exitCode: 0 };
+    if (pidFile !== undefined) clearSandboxPid(params.containerName, params.dockerBin, pidFile, false);
+    return { stdout: trim(stdout), stderr: trim(stderr), exitCode: 0 };
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
-    if (params.timeoutMs !== undefined && e.killed === true) {
-      throw toolExecTimeoutError(params.timeoutMs);
-    }
+    const timedOut =
+      params.timeoutMs !== undefined && e.killed === true && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    if (pidFile !== undefined) clearSandboxPid(params.containerName, params.dockerBin, pidFile, timedOut);
+    if (timedOut) throw toolExecTimeoutError(params.timeoutMs!);
     if (typeof e.code !== "number") {
       throw new Error(`failed to exec in sandbox container: ${errorMessage(err)}`);
     }
-    return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", exitCode: e.code };
+    return { stdout: trim(e.stdout ?? ""), stderr: trim(e.stderr ?? ""), exitCode: e.code };
   }
 }
 

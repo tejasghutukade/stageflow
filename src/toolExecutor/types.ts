@@ -24,6 +24,10 @@ export type ToolExecInput = {
   onData?: (chunk: Buffer) => void;
   /** Base environment for the command. Local executor only; a container uses its own `shellEnv`. */
   env?: NodeJS.ProcessEnv;
+  /** Most bytes kept from stdout, and from stderr. Default 8 MiB. More output fails the command. */
+  maxOutputBytes?: number;
+  /** Keep the first `maxOutputBytes` of each stream and drop the rest instead of failing. */
+  truncateOutput?: boolean;
 };
 
 export type ToolSpawnInput = {

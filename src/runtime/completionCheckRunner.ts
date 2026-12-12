@@ -186,13 +186,6 @@ export type CompletionVerificationResult = {
 
 const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
 
-function capOutput(text: string): string {
-  const bytes = Buffer.from(text, "utf8");
-  return bytes.byteLength <= MAX_COMMAND_OUTPUT_BYTES
-    ? text
-    : bytes.subarray(0, MAX_COMMAND_OUTPUT_BYTES).toString("utf8");
-}
-
 function isTimeout(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === "timeout";
 }
@@ -208,11 +201,13 @@ async function executeCommand(
       command,
       cwd,
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      maxOutputBytes: MAX_COMMAND_OUTPUT_BYTES,
+      truncateOutput: true,
     });
     return {
       exit_code: run.exitCode,
-      stdout: capOutput(run.stdout),
-      stderr: capOutput(run.stderr),
+      stdout: run.stdout,
+      stderr: run.stderr,
       timed_out: false,
     };
   } catch (error) {

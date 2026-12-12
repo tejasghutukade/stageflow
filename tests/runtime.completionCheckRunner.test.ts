@@ -594,6 +594,20 @@ describe.skipIf(process.platform === "win32")("command checks on the Host execut
     );
   });
 
+  it("judges a verbose command by its exit code and keeps the first 64 KiB", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-verify-verbose-"));
+    const outcome = await runCompletionContract({
+      contract: commandContract("head -c 10000000 /dev/zero | tr '\\0' x; head -c 9000000 /dev/zero | tr '\\0' y >&2"),
+      envelope: envelope(),
+      artifactsDir: root,
+      commandExecutor: verifyCommandExecutor({ roots: { cwd: root }, id: "verbose" }),
+    });
+    expect(outcome.checks[0]).toMatchObject({ outcome: "passed", evidence: { exit_code: 0 } });
+    const evidence = outcome.checks[0]?.evidence as { stdout: string; stderr: string };
+    expect(evidence.stdout).toBe("x".repeat(64 * 1024));
+    expect(evidence.stderr).toBe("y".repeat(64 * 1024));
+  });
+
   it("reports a missing working directory as an error", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-verify-missing-"));
     const outcome = await runCompletionContract({
@@ -635,6 +649,23 @@ describe("command checks in a stage container", () => {
       outcome: "passed",
       evidence: { cwd: "/workspace/checkout/pkg", stdout: "ok\n" },
     });
+  });
+
+  it("runs a check without cwd in the checkout, not where docker exec starts", async () => {
+    const execute = vi.fn(async (_params: { command: string }) => ({ stdout: "", stderr: "", exitCode: 0 }));
+    const executor = createContainerToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "c", root: "/workspace/checkout" },
+      containerName: "stage-box",
+      execute,
+    });
+    const outcome = await runCompletionContract({
+      contract: commandContract("npm test"),
+      envelope: envelope(),
+      artifactsDir: await mkdtemp(path.join(tmpdir(), "sf-verify-container-")),
+      commandExecutor: executor,
+    });
+    expect(execute.mock.calls[0]?.[0].command).toBe("cd '/workspace/checkout' && npm test");
+    expect(outcome.checks[0]).toMatchObject({ outcome: "passed", evidence: { cwd: "/workspace/checkout" } });
   });
 
   it("reports a container timeout as a timed-out command", async () => {

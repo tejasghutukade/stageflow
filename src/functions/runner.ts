@@ -5,7 +5,7 @@ import {
   runFunctionChild,
   type QuickJsLoader,
 } from "./child.js";
-import { isCapabilityResult } from "./protocol.js";
+import { isCapabilityResult, readJsonLines } from "./protocol.js";
 
 /**
  * The function runner's side of the stdio protocol: one JSON message per line. The first line on
@@ -29,15 +29,7 @@ export function serveFunctionRunner(loader?: QuickJsLoader): void {
     return true;
   });
   let started = false;
-  let buffered = "";
-  const receive = (line: string): void => {
-    if (line.trim().length === 0) return;
-    let message: unknown;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      return;
-    }
+  const receive = (message: unknown): void => {
     if (isCapabilityResult(message)) {
       bridge.receive(message);
       return;
@@ -65,16 +57,7 @@ export function serveFunctionRunner(loader?: QuickJsLoader): void {
         );
       });
   };
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk: string) => {
-    buffered += chunk;
-    let newline = buffered.indexOf("\n");
-    while (newline >= 0) {
-      receive(buffered.slice(0, newline));
-      buffered = buffered.slice(newline + 1);
-      newline = buffered.indexOf("\n");
-    }
-  });
+  readJsonLines(process.stdin, receive);
   process.stdin.once("end", () => {
     if (!started) process.exit(0);
   });

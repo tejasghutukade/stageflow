@@ -7,19 +7,25 @@ import type {
 } from "./completionCheckRunner.js";
 
 const CAPTURE_TIMEOUT_MS = 120_000;
+/** About 120 bytes a file: room for half a million paths. */
+const CAPTURE_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /**
  * Lists every tracked (`T`) and untracked, not ignored (`U`) path with its kind: `f` file, `l` symlink
  * (followed by its target), `o` anything else, `m` missing. Records are NUL-separated and end with an
- * empty field. Then one checksum line per `f` path, in order. Needs bash, git and sha256sum or shasum.
+ * empty field. Then one checksum per `f` path, in order, without the path. Needs bash, git, mktemp
+ * and sha256sum or shasum. Each `git ls-files` writes to a file first, so a failure stops the script.
  */
 const CAPTURE_SCRIPT = [
-  "set -eu",
+  "set -euo pipefail",
   "export GIT_TERMINAL_PROMPT=0 LC_ALL=C",
   "if command -v sha256sum >/dev/null 2>&1; then sum=(sha256sum)",
   "elif command -v shasum >/dev/null 2>&1; then sum=(shasum -a 256)",
   "else echo 'checkout snapshot needs sha256sum or shasum' >&2; exit 127; fi",
   "git rev-parse --is-inside-work-tree >/dev/null",
+  "tracked=$(mktemp); untracked=$(mktemp); trap 'rm -f \"$tracked\" \"$untracked\"' EXIT",
+  "git ls-files -z > \"$tracked\"",
+  "git ls-files --others --exclude-standard -z > \"$untracked\"",
   "files=()",
   "record() {",
   "  if [ -L \"$2\" ]; then printf '%s\\0%s\\0l\\0%s\\0' \"$1\" \"$2\" \"$(readlink -- \"$2\")\"",
@@ -27,10 +33,10 @@ const CAPTURE_SCRIPT = [
   "  elif [ -e \"$2\" ]; then printf '%s\\0%s\\0o\\0\\0' \"$1\" \"$2\"",
   "  else printf '%s\\0%s\\0m\\0\\0' \"$1\" \"$2\"; fi",
   "}",
-  "while IFS= read -r -d '' f; do record T \"$f\"; done < <(git ls-files -z)",
-  "while IFS= read -r -d '' f; do record U \"$f\"; done < <(git ls-files --others --exclude-standard -z)",
+  "while IFS= read -r -d '' f; do record T \"$f\"; done < \"$tracked\"",
+  "while IFS= read -r -d '' f; do record U \"$f\"; done < \"$untracked\"",
   "printf '\\0'",
-  "if [ \"${#files[@]}\" -gt 0 ]; then printf '%s\\0' \"${files[@]}\" | xargs -0 \"${sum[@]}\"; fi",
+  "if [ \"${#files[@]}\" -gt 0 ]; then printf '%s\\0' \"${files[@]}\" | xargs -0 \"${sum[@]}\" | cut -c1-65; fi",
 ].join("\n");
 
 type CapturedPath = { path: string; tracked: boolean; fingerprint: string };
@@ -48,7 +54,7 @@ function parseCapture(stdout: string): CapturedPath[] {
     .join("\0")
     .split("\n")
     .filter((line) => line.length > 0)
-    .map((line) => /^\\?([0-9a-f]{64}) /.exec(line)?.[1]);
+    .map((line) => /^\\?([0-9a-f]{64})/.exec(line)?.[1]);
   const byPath = new Map<string, CapturedPath>();
   let next = 0;
   for (let index = 0; index < end; index += 4) {
@@ -76,6 +82,7 @@ async function capture(executor: ToolExecutor): Promise<CheckoutSnapshot> {
     command: CAPTURE_SCRIPT,
     cwd: executor.workspace.root,
     timeoutMs: CAPTURE_TIMEOUT_MS,
+    maxOutputBytes: CAPTURE_OUTPUT_BYTES,
   });
   if (run.exitCode !== 0) {
     throw new Error(run.stderr.trim() || `checkout snapshot exited with code ${run.exitCode}`);
@@ -88,6 +95,11 @@ async function capture(executor: ToolExecutor): Promise<CheckoutSnapshot> {
         fingerprint: `${tracked ? "tracked" : "untracked"}:${fingerprint}`,
       })),
   };
+}
+
+/** Baselines stored before 0.73.24 also recorded the mode and size of a path that is not a file or link. */
+function currentFormat(fingerprint: string): string {
+  return fingerprint.replace(/:other:\d+:\d+$/, ":other");
 }
 
 function statusForAdded(fingerprint: string): CheckoutChange["status"] {
@@ -105,7 +117,7 @@ export function createGitCheckoutCapability(executor: ToolExecutor): CheckoutCap
     async changesSince(before) {
       const after = await capture(executor);
       const earlier = new Map(
-        before.entries.map((entry) => [entry.path, entry.fingerprint]),
+        before.entries.map((entry) => [entry.path, currentFormat(entry.fingerprint)]),
       );
       const later = new Map(
         after.entries.map((entry) => [entry.path, entry.fingerprint]),

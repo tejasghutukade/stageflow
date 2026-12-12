@@ -390,7 +390,8 @@ describe("function host queue", () => {
       vi.advanceTimersByTime(oldHostTimeout + 1);
       await Promise.resolve();
       expect(settled).toHaveLength(0);
-      while (hanging.length > 0) {
+      // Each queued call starts a few microtasks after the one before it finishes.
+      for (let round = 0; round < 10_000 && settled.length === 0; round += 1) {
         for (const finish of hanging.splice(0)) finish();
         await Promise.resolve();
       }

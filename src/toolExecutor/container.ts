@@ -6,6 +6,7 @@ import { runEffect } from "../effect/runEffect.js";
 import {
   copyToSandboxContainer,
   execInSandboxContainerWork,
+  SANDBOX_MOUNT_PATH,
   spawnInSandboxContainer,
   type SandboxExecResult,
 } from "../runtime/sandboxContainer.js";
@@ -18,6 +19,8 @@ export type ContainerExecute = (params: {
   dockerBin?: string;
   timeoutMs?: number;
   env?: Record<string, string>;
+  maxOutputBytes?: number;
+  truncateOutput?: boolean;
 }) => Promise<SandboxExecResult>;
 
 export type ContainerSpawn = (params: {
@@ -66,7 +69,12 @@ export function createContainerToolExecutor(options: {
   const spawnProcess = options.spawnProcess ?? spawnInSandboxContainer;
   const run = (
     command: string,
-    extra?: { timeoutMs?: number; env?: Record<string, string> },
+    extra?: {
+      timeoutMs?: number;
+      env?: Record<string, string>;
+      maxOutputBytes?: number;
+      truncateOutput?: boolean;
+    },
   ) =>
     execute({
       containerName,
@@ -74,21 +82,27 @@ export function createContainerToolExecutor(options: {
       command,
       ...(extra?.timeoutMs !== undefined ? { timeoutMs: extra.timeoutMs } : {}),
       ...(extra?.env !== undefined ? { env: extra.env } : {}),
+      ...(extra?.maxOutputBytes !== undefined ? { maxOutputBytes: extra.maxOutputBytes } : {}),
+      ...(extra?.truncateOutput === true ? { truncateOutput: true } : {}),
     });
   return {
     kind: "container",
     workspace,
     exec: (input) =>
       io(async () => {
+        // `docker exec` starts in SANDBOX_MOUNT_PATH, which need not be this workspace's root.
+        const dir = input.cwd ?? workspace.root;
         const command =
-          input.cwd !== undefined && input.cwd !== workspace.root
-            ? `cd ${shellQuote(input.cwd)} && ${input.command}`
+          dir !== SANDBOX_MOUNT_PATH
+            ? `cd ${shellQuote(dir)} && ${input.command}`
             : input.command;
         const result = await run(command, {
           ...(input.timeoutMs !== undefined
             ? { timeoutMs: input.timeoutMs }
             : {}),
           ...(shellEnv !== undefined ? { env: shellEnv } : {}),
+          ...(input.maxOutputBytes !== undefined ? { maxOutputBytes: input.maxOutputBytes } : {}),
+          ...(input.truncateOutput === true ? { truncateOutput: true } : {}),
         });
         if (input.onData) {
           if (result.stdout.length > 0)

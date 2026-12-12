@@ -81,9 +81,13 @@ type ActiveCall = {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** A call in a run that has a stage container runs its code there. Any other call runs on the Host. */
+/**
+ * A stage's own function tool runs in the stage's container when it has one. Verification and routing
+ * calls decide whether the stage passes and where the run goes, so they stay on the Host, out of reach
+ * of the agent that shares the container. Any other call runs on the Host too.
+ */
 function runnerExecutor(input: FunctionBrokerInvoke): ToolExecutor | undefined {
-  if (input.containerName === undefined) return undefined;
+  if (input.kind !== "tool" || input.containerName === undefined) return undefined;
   return createContainerToolExecutor({
     workspace: { owner: LOCAL_OWNER, id: input.invocationId, root: SANDBOX_MOUNT_PATH },
     containerName: input.containerName,

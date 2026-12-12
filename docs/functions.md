@@ -346,9 +346,13 @@ Findings on a definition (shown on the page, in `sf validate`, and in API errors
 
 ### Where the code runs
 
-A call that belongs to a run whose stage has a container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`) runs its code inside that stage's container: the stage's function tools, its function verify checks and function routes judged while it is up. Every other call runs on the Host: stages without a sandbox, agent function tools, the console's Test and `sf` commands. Either way the Host answers every file, environment and network request the code makes, and the time limit and the 4-running, 16-waiting queue stay on the Host.
+When a stage has a container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`), the stage's own function tools run inside that container. Every other call runs on the Host:
+- function verify checks and function routes, because they decide whether the stage passes and where the run goes, and the stage's agent shares the container;
+- stages without a sandbox, agent function tools, the console's Test and `sf` commands.
 
-In a container, the Host copies one self-contained runner file (the interpreter included) to `/tmp` the first time and starts it with the image's `node`. The image therefore needs `node` (and `sh`); the documented image (`docker/Dockerfile.bash-sandbox`) has both. Without `node` the call fails with `runtime_unavailable`, and nothing else about the stage changes.
+Either way the Host answers every file, environment and network request the code makes, and the time limit and the 4-running, 16-waiting queue stay on the Host.
+
+In a container, the Host copies one self-contained runner file (the interpreter included) to `/tmp` the first time and starts it with the image's `node`. The image therefore needs `node` (and `sh`); the documented image (`docker/Dockerfile.bash-sandbox`) has both. Without `node` the call fails with `runtime_unavailable`, and nothing else about the stage changes. The agent in that container can see and change the runner, so treat a function tool there like the agent's own code: the values in `context.env` reach the container, and the code can make any request the tool's `access` grants.
 
 ## Known limits
 

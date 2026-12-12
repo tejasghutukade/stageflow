@@ -17,6 +17,7 @@ import {
   isCapabilityRequest,
   isChildResponse,
   jsonByteLength,
+  readJsonLines,
   truncateUtf8,
   type FunctionCapabilityRequest,
   type FunctionCapabilityResult,
@@ -156,17 +157,9 @@ export class FunctionExecutor {
       this.release();
       return value;
     };
-    let runner: ToolProcess;
-    try {
-      runner = await this.launchRunner(executor);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return settle(
-        running.cancelled
-          ? result("cancelled", "function execution cancelled")
-          : result(error instanceof FunctionRuntimeUnavailableError ? "runtime_unavailable" : "exception", message),
-      );
-    }
+    const launched = await this.launch(running, executor, prepared.timeoutMs);
+    if ("failure" in launched) return settle(launched.failure);
+    const runner = launched.runner;
     running.process = runner;
     if (running.cancelled) {
       runner.kill();
@@ -178,6 +171,48 @@ export class FunctionExecutor {
       deadlineAt: Date.now() + prepared.timeoutMs,
     };
     return this.track(running, request, prepared.timeoutMs, settle);
+  }
+
+  /**
+   * Starts the runner, which in a container first installs the bundle. A launch that outlasts the call's
+   * time limit, or a cancel, settles the call; a runner that a late launch still returns is killed.
+   */
+  private async launch(
+    running: RunningCall,
+    executor: ToolExecutor | undefined,
+    timeoutMs: number,
+  ): Promise<{ runner: ToolProcess } | { failure: FunctionInvokeResult }> {
+    const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    running.abort.signal.addEventListener("abort", onAbort, { once: true });
+    const started = this.launchRunner(executor).then(
+      (runner) => ({ runner }),
+      (error: unknown) => ({ error }),
+    );
+    const deadline = sleepWithSignal(timeoutMs + FUNCTION_KILL_GRACE_MS, stop.signal).then(
+      () => "deadline" as const,
+      () => "stopped" as const,
+    );
+    const first = await Promise.race([started, deadline]);
+    stop.abort();
+    running.abort.signal.removeEventListener("abort", onAbort);
+    if (first === "deadline" || first === "stopped") {
+      void started.then((late) => {
+        if ("runner" in late) late.runner.kill();
+      });
+      return {
+        failure: running.cancelled
+          ? result("cancelled", "function execution cancelled")
+          : result("timeout", "the function runner did not start within the time limit"),
+      };
+    }
+    if ("runner" in first) return first;
+    const message = first.error instanceof Error ? first.error.message : String(first.error);
+    return {
+      failure: running.cancelled
+        ? result("cancelled", "function execution cancelled")
+        : result(first.error instanceof FunctionRuntimeUnavailableError ? "runtime_unavailable" : "exception", message),
+    };
   }
 
   private track(
@@ -468,29 +503,6 @@ function writeLine(runner: ToolProcess, message: object): boolean {
   } catch {
     return false;
   }
-}
-
-/** Calls `receive` with each JSON message the runner writes, one per line. Other lines are ignored. */
-function readJsonLines(stream: NodeJS.ReadableStream, receive: (message: unknown) => void): void {
-  let buffered = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
-    buffered += chunk;
-    let newline = buffered.indexOf("\n");
-    while (newline >= 0) {
-      const line = buffered.slice(0, newline);
-      buffered = buffered.slice(newline + 1);
-      newline = buffered.indexOf("\n");
-      if (line.trim().length === 0) continue;
-      let message: unknown;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      receive(message);
-    }
-  });
 }
 
 /** `node` is missing where the call runs: the Host could not start it, or the container shell could not find it. */

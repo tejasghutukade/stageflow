@@ -3,13 +3,13 @@ import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { FunctionExecutor } from "../src/functions/executor.js";
 import type { FunctionCapabilityRequest } from "../src/functions/protocol.js";
-import { createFunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
+import { createFunctionRunnerLauncher, FunctionRuntimeUnavailableError } from "../src/functions/runnerLauncher.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createLocalToolExecutor } from "../src/toolExecutor/local.js";
-import type { ToolExecutor, ToolSpawnInput } from "../src/toolExecutor/types.js";
+import type { ToolExecutor, ToolProcess, ToolSpawnInput } from "../src/toolExecutor/types.js";
 import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -130,5 +130,58 @@ describe.skipIf(process.platform === "win32")("function runner in a container", 
     const result = await executor.invoke({ invocationId: "no-bundle", source: READ_REPORT, context: {} }, box);
     expect(result).toMatchObject({ ok: false, code: "runtime_unavailable" });
     expect(box.spawned).toEqual([]);
+  });
+});
+
+describe("function runner launch", () => {
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => {};
+    let reject: (error: unknown) => void = () => {};
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it("cancels a call whose runner is still starting and kills the runner it later gets", async () => {
+    const pending = deferred<ToolProcess>();
+    const executor = new FunctionExecutor({ launchRunner: () => pending.promise });
+    const call = executor.invoke({ invocationId: "cancel-launch", source: READ_REPORT, context: {} });
+    await executor.cancel("cancel-launch");
+    await expect(call).resolves.toMatchObject({ ok: false, code: "cancelled" });
+    const child = fakeChild(7);
+    pending.resolve(child);
+    await vi.waitFor(() => expect(child.killed).toBe(true));
+  });
+
+  it("reports cancelled, not runtime_unavailable, when the launch fails after a cancel", async () => {
+    const pending = deferred<ToolProcess>();
+    const executor = new FunctionExecutor({ launchRunner: () => pending.promise });
+    const call = executor.invoke({ invocationId: "cancel-fail", source: READ_REPORT, context: {} });
+    const cancelled = executor.cancel("cancel-fail");
+    pending.reject(new FunctionRuntimeUnavailableError("no node"));
+    await cancelled;
+    await expect(call).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  });
+
+  it("gives up on a launch that outlasts the time limit and frees the slot", async () => {
+    const pending = deferred<ToolProcess>();
+    let launches = 0;
+    const executor = new FunctionExecutor({
+      launchRunner: () => {
+        launches += 1;
+        return launches === 1 ? pending.promise : createFunctionRunnerLauncher()(undefined);
+      },
+    });
+    await expect(
+      executor.invoke({ invocationId: "stuck", source: READ_REPORT, context: {}, timeoutMs: 20 }),
+    ).resolves.toMatchObject({ ok: false, code: "timeout" });
+    const next = await executor.invoke({
+      invocationId: "after-stuck",
+      source: "export default function execute(){ return 1; }",
+      context: {},
+    });
+    expect(next).toMatchObject({ ok: true, value: 1 });
   });
 });

@@ -194,3 +194,26 @@ function assertJsonValueSeen(value: unknown, seen: WeakSet<object>): JsonCheck {
   }
   return { ok: true, value: out };
 }
+
+/** The runner protocol: one JSON message per line. Calls `receive` with each message; blank and non-JSON lines are skipped. */
+export function readJsonLines(stream: NodeJS.ReadableStream, receive: (message: unknown) => void): void {
+  let buffered = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk: string) => {
+    buffered += chunk;
+    let newline = buffered.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffered.slice(0, newline);
+      buffered = buffered.slice(newline + 1);
+      newline = buffered.indexOf("\n");
+      if (line.trim().length === 0) continue;
+      let message: unknown;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      receive(message);
+    }
+  });
+}

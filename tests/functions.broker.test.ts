@@ -368,12 +368,34 @@ describe("function broker", () => {
       },
     });
     expect(reads).toEqual(["/workspace/artifacts/report.json"]);
-    expect(runnerTargets.at(-1)).toBe("container:/workspace");
+    expect(runnerTargets.at(-1)).toBe("no-run");
     expect(JSON.stringify(result)).not.toContain(AUTH_JSON);
     expect(JSON.stringify(result)).not.toContain(REDACTION);
     expect(JSON.stringify(result)).not.toContain("root-secret");
     expect(JSON.stringify(result)).not.toContain("device-bytes");
     expect(JSON.stringify(result)).not.toContain("container-secret");
+  });
+
+  it("runs only a stage's function tool in its container; checks and routes stay on the Host", async () => {
+    const root = await makeRoot();
+    const broker = new FunctionBroker({ env: {}, stageflowHome: path.join(root, "home"), launchRunner: runnerOnHost });
+    const placed: string[] = [];
+    for (const [kind, source] of [
+      ["tool", "export default function execute(){ return { ok: true }; }"],
+      ["verification", "export default function execute(){ return { passed: true }; }"],
+      ["routing", "export default function execute(){ return { next: [] }; }"],
+    ] as const) {
+      await broker.invoke({
+        invocationId: `placed-${kind}`,
+        kind,
+        source,
+        context: {},
+        containerName: "stage-container",
+        containerDockerBin: "docker",
+      });
+      placed.push(`${kind}=${runnerTargets.at(-1)}`);
+    }
+    expect(placed).toEqual(["tool=container:/workspace", "verification=no-run", "routing=no-run"]);
   });
 
   it("runs a call without a stage container on the Host", async () => {

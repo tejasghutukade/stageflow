@@ -97,6 +97,31 @@ describe.skipIf(process.platform === "win32")("createGitCheckoutCapability", () 
     ]);
   });
 
+  it("fails instead of reporting deletions when git cannot list the index", async () => {
+    const root = await tempRoot();
+    await git(root, ["init"]);
+    await writeFile(path.join(root, "a.txt"), "a\n");
+    await git(root, ["add", "a.txt"]);
+    const checkout = hostCheckout(root);
+    const before = await checkout.capture();
+    await writeFile(path.join(root, ".git", "index"), "not an index");
+    await expect(checkout.changesSince(before)).rejects.toThrow(/index/i);
+  });
+
+  it("reads a stored baseline that recorded mode and size for other paths", async () => {
+    const root = await tempRoot();
+    await git(root, ["init"]);
+    await writeFile(path.join(root, "x"), "x\n");
+    await git(root, ["add", "x"]);
+    await rm(path.join(root, "x"));
+    await mkdir(path.join(root, "x"));
+    const checkout = hostCheckout(root);
+    expect((await checkout.capture()).entries).toEqual([{ path: "x", fingerprint: "tracked:other" }]);
+    await expect(
+      checkout.changesSince({ entries: [{ path: "x", fingerprint: "tracked:other:16877:64" }] }),
+    ).resolves.toEqual([]);
+  });
+
   it("fails when the root is not a git checkout", async () => {
     const root = await tempRoot();
     await expect(hostCheckout(root).capture()).rejects.toThrow(/not a git repository/i);
@@ -104,8 +129,7 @@ describe.skipIf(process.platform === "win32")("createGitCheckoutCapability", () 
 
   it("captures through a container executor, not a Host process", async () => {
     const execute = vi.fn(async (_params: { command: string }) => ({
-      stdout: "T\0a.txt\0f\0\0U\0b.txt\0l\0a.txt\0\0" +
-        `${"1".repeat(64)}  ./a.txt\n`,
+      stdout: "T\0a.txt\0f\0\0U\0b.txt\0l\0a.txt\0\0" + `${"1".repeat(64)} \n`,
       stderr: "",
       exitCode: 0,
     }));

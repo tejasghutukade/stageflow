@@ -9,9 +9,7 @@ import type { ToolExecutor, ToolProcess } from "../toolExecutor/types.js";
 export type FunctionRunnerLauncher = (executor: ToolExecutor | undefined) => Promise<ToolProcess>;
 
 /** The runner cannot start where the call has to run: no `node`, or no runner bundle to copy in. */
-export class FunctionRuntimeUnavailableError extends Error {
-  readonly code = "runtime_unavailable";
-}
+export class FunctionRuntimeUnavailableError extends Error {}
 
 const CONTAINER_RUNNER_DIR = "/tmp";
 
@@ -34,7 +32,7 @@ function tsxExecArgv(): string[] {
 }
 
 /** Built by `scripts/bundle-function-runner.mjs` next to the compiled executor. */
-export function defaultRunnerBundlePath(): string {
+function defaultRunnerBundlePath(): string {
   return fileURLToPath(new URL("./runner.bundle.mjs", import.meta.url));
 }
 
