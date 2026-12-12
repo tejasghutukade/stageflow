@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { parseBlobKey } from "../src/blobs/blobKey.js";
 import { runEngine, type StageExecutorPort, type WorkspaceSnapshotsPort } from "../src/engine/engineLoop.js";
+import { decideRecovery } from "../src/engine/operatorActions.js";
 import { answerGate } from "../src/engine/gates.js";
 import type { RunEventStore } from "../src/engine/eventStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -18,7 +19,7 @@ afterEach(async () => {
   await Promise.all(scratches.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function rig() {
+async function rig(options: { fixture?: string; executor?: (holder: { current: ToolWorkspace }, calls: string[]) => StageExecutorPort } = {}) {
   const scratch = await mkdtemp(path.join(os.tmpdir(), "sf-engine-snap-"));
   scratches.push(scratch);
   const first = path.join(scratch, "first");
@@ -28,9 +29,15 @@ async function rig() {
   const bound = bindWorkspaceSnapshots(new MemoryWorkspaceSnapshots(blobs, { restoreParent: scratch }), holder);
   const calls: string[] = [];
   const failRestores = { count: 0 };
+  const failSnapshots = { count: 0 };
+  const failDiscards = { count: 0 };
   const port: WorkspaceSnapshotsPort = {
     snapshot: async (owner, input) => {
       calls.push("snapshot");
+      if (failSnapshots.count > 0) {
+        failSnapshots.count -= 1;
+        throw new Error("snapshot io");
+      }
       return bound.snapshot(owner, input);
     },
     restore: async (owner, input) => {
@@ -43,11 +50,15 @@ async function rig() {
     },
     discard: async (owner, input) => {
       calls.push("discard");
+      if (failDiscards.count > 0) {
+        failDiscards.count -= 1;
+        throw new Error("discard io");
+      }
       return bound.discard(owner, input);
     },
   };
   const resumedWith: string[] = [];
-  const executor: StageExecutorPort = {
+  const executor: StageExecutorPort = options.executor?.(holder, calls) ?? {
     async runAttempt() {
       await writeFile(path.join(holder.current.root, "state.txt"), "kept");
       return { status: "waiting", gates: [{ gateId: "g", kind: "free_text", prompt: { q: 1 } }] };
@@ -59,7 +70,7 @@ async function rig() {
     },
   };
   const { store, runId } = newRunStore();
-  const pipeline = await loadEnginePipeline("hitl-four-kinds-proving");
+  const pipeline = await loadEnginePipeline(options.fixture ?? "hitl-four-kinds-proving");
   const drive = (signal = new AbortController().signal, snapshots: WorkspaceSnapshotsPort | null = port) =>
     runEngine({
       owner: LOCAL_OWNER,
@@ -79,7 +90,7 @@ async function rig() {
     answerGate({ store, owner: LOCAL_OWNER, runId, gateId: "g", answer: "yes", at: "2026-01-01T00:10:00.000Z" });
   const leftover = async () =>
     (await blobs.list(LOCAL_OWNER, parseBlobKey(`snapshots/${runId}`))).keys.length;
-  return { holder, calls, failRestores, resumedWith, drive, types, answer, leftover, store, runId, executor };
+  return { holder, calls, failRestores, failSnapshots, failDiscards, resumedWith, drive, types, answer, leftover, store, runId, executor };
 }
 
 describe("runEngine workspace snapshots", () => {
@@ -152,5 +163,71 @@ describe("runEngine workspace snapshots", () => {
     const types = await t.types();
     expect(types).not.toContain("WorkspaceSnapshotted");
     expect(types).not.toContain("WorkspaceRestored");
+  });
+});
+
+function verifyOnce(holder: { current: ToolWorkspace }, calls: string[]): StageExecutorPort {
+  return {
+    async runAttempt({ stageInstanceId, attempt }) {
+      calls.push(`run:${stageInstanceId}#${attempt}`);
+      if (stageInstanceId === "check" && attempt === 1) {
+        await writeFile(path.join(holder.current.root, "state.txt"), "kept");
+        return { status: "verify_failed", envelope: okEnvelope("nope"), reason: "Completion verification failed: marker" };
+      }
+      if (stageInstanceId === "check") {
+        calls.push(`saw:${await readFile(path.join(holder.current.root, "state.txt"), "utf8")}`);
+      }
+      return { status: "succeeded", envelope: okEnvelope(stageInstanceId) };
+    },
+    async resumeAttempt() {
+      return { status: "failed", reason: "not resumed" };
+    },
+  };
+}
+
+const AT = "2026-04-01T00:00:00.000Z";
+
+describe("runEngine workspace snapshots: recovery and failures", () => {
+  it("releases the workspace at recovery_pending and restores before the retried attempt", async () => {
+    const t = await rig({ fixture: "verify-manual", executor: verifyOnce });
+    expect(await t.drive()).toEqual({ status: "recovery_pending" });
+    expect(t.calls).toEqual(["run:check#1", "snapshot"]);
+    await rm(t.holder.current.root, { recursive: true, force: true });
+    await decideRecovery({ store: t.store, owner: LOCAL_OWNER, runId: t.runId, stageInstanceId: "check", action: "retry", at: AT });
+
+    expect(await t.drive()).toEqual({ status: "succeeded" });
+    expect(t.calls).toEqual(["run:check#1", "snapshot", "restore", "run:check#2", "saw:kept", "run:next#1", "discard"]);
+    const types = await t.types();
+    expect(types.filter((x) => x === "WorkspaceSnapshotted")).toHaveLength(1);
+    expect(types.indexOf("WorkspaceRestored")).toBeGreaterThan(types.indexOf("RecoveryDecided"));
+  });
+
+  it("discards the snapshot when a stopped recovery fails the run, and never restores", async () => {
+    const t = await rig({ fixture: "verify-manual", executor: verifyOnce });
+    await t.drive();
+    await decideRecovery({ store: t.store, owner: LOCAL_OWNER, runId: t.runId, stageInstanceId: "check", action: "stop", at: AT });
+    expect(await t.drive()).toEqual({ status: "failed" });
+    expect(t.calls).toEqual(["run:check#1", "snapshot", "discard"]);
+    expect(await t.leftover()).toBe(0);
+  });
+
+  it("writes no WorkspaceSnapshotted when snapshot fails, and tries again on the next call", async () => {
+    const t = await rig();
+    t.failSnapshots.count = 1;
+    await expect(t.drive()).rejects.toThrow("snapshot io");
+    expect(await t.types()).not.toContain("WorkspaceSnapshotted");
+    expect(await t.drive()).toEqual({ status: "waiting" });
+    expect(await t.types()).toContain("WorkspaceSnapshotted");
+  });
+
+  it("does not finish the run when discard fails, and finishes on the next call", async () => {
+    const t = await rig();
+    await t.drive();
+    await t.answer();
+    t.failDiscards.count = 1;
+    await expect(t.drive()).rejects.toThrow("discard io");
+    expect(await t.types()).not.toContain("RunFinished");
+    expect(await t.drive()).toEqual({ status: "succeeded" });
+    expect(await t.leftover()).toBe(0);
   });
 });

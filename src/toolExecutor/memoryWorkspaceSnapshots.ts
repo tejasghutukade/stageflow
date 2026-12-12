@@ -86,6 +86,9 @@ export class MemoryWorkspaceSnapshots implements WorkspaceSnapshots {
         root = await mkdtemp(path.join(this.options.restoreParent ?? os.tmpdir(), "sf-restore-"));
         this.restored.set(slot, root);
       } else {
+        for (const entry of manifest.entries) {
+          if (entry.type === "dir") await chmod(path.join(root, ...entry.path.split("/")), 0o700).catch(() => undefined);
+        }
         await rm(root, { recursive: true, force: true });
         await mkdir(root, { recursive: true });
       }
