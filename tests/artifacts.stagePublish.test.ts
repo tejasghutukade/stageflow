@@ -777,7 +777,7 @@ describe("expect attempts and eval publishes", () => {
     expect(again.version).toBe(2);
     expect(again.key).toBe(first.key);
     expect(
-      listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
+      await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
     ).toEqual(["note"]);
     const listed = await withPublishedArtifacts(store, evalRun.runId, [{ stage_id: "publish-note", status: "succeeded" }]);
     expect(listed[0]?.published_artifacts?.[0]?.key).toBe("eval:stage:publish-note:publish-note/note");

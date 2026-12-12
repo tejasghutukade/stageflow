@@ -115,10 +115,15 @@ export function createRefreshShare(gate: RefreshLeaderGate): RefreshShare {
         if (needed.skipBindingIds) next.skipBindingIds = needed.skipBindingIds;
         return again(next);
       }
-      const cached = await hooks.freshCache?.();
-      if (cached) return cached;
-      // The cache read awaited the store: a flight that started meanwhile is joined, not raced.
-      if (listFlights(key).some((flight) => covers(flight, options) || overlaps(flight, options))) return again(options);
+      const fresh = hooks.freshCache?.();
+      if (fresh instanceof Promise) {
+        const cached = await fresh;
+        if (cached) return cached;
+        // The cache read awaited the store: a flight that started meanwhile is joined, not raced.
+        if (listFlights(key).some((flight) => covers(flight, options) || overlaps(flight, options))) return again(options);
+      } else if (fresh) {
+        return fresh;
+      }
     }
 
     if (!gate.tryBeginRefreshLeader(key)) return hooks.onCapacity();
