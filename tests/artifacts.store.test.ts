@@ -8,7 +8,8 @@ import { ownerSearchText } from "../src/artifacts/owners.js";
 import { artifactSearchTagsText } from "../src/artifacts/search.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { SqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { artifactStoreConformance, type ArtifactSeed, type ArtifactStoreHarness } from "./helpers/artifactStoreConformance.js";
+import { artifactRow, artifactStoreConformance, type ArtifactSeed, type ArtifactStoreHarness } from "./helpers/artifactStoreConformance.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 
 const closers: Array<{ close(): void }> = [];
 
@@ -102,6 +103,34 @@ describe("artifact store", () => {
           .run(id);
       },
     };
+  });
+
+  it("repairs one owner's search queue without touching another's", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-artifact-reindex-"));
+    const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
+    closers.push(connection);
+    const store = new SqliteArtifactStore(connection);
+    const other = ownerScope("other");
+    seedSqlite(connection, { owner: LOCAL_OWNER, artifact: artifactRow("shared", "doc", { title: "mine repairword" }) });
+    seedSqlite(connection, { owner: other, artifact: artifactRow("shared", "doc", { title: "theirs repairword" }) });
+    connection.exec(`DELETE FROM artifact_fts`);
+    connection
+      .prepare(`INSERT INTO artifact_search_dirty (owner_scope, key) VALUES ('local', 'shared'), ('other', 'shared')`)
+      .run();
+    const titles = async (owner: typeof LOCAL_OWNER) =>
+      (await store.search(owner, { text: "repairword", limit: 10, offset: 0 })).rows.map((row) => row.title);
+    expect(await titles(other)).toEqual([]);
+
+    expect(await store.reindexDirty(other)).toBe(1);
+    expect(await titles(other)).toEqual(["theirs repairword"]);
+    expect(await titles(LOCAL_OWNER)).toEqual([]);
+    expect(await store.countPendingSearch(other)).toBe(0);
+    expect(await store.countPendingSearch(LOCAL_OWNER)).toBe(1);
+
+    expect(await store.reindexDirty(LOCAL_OWNER)).toBe(1);
+    expect(await titles(LOCAL_OWNER)).toEqual(["mine repairword"]);
+    expect(await titles(other)).toEqual(["theirs repairword"]);
+    expect(await store.countPendingSearch(LOCAL_OWNER)).toBe(0);
   });
 
   it("records the owner scope on every artifact table", () => {

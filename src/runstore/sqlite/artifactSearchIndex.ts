@@ -420,24 +420,34 @@ function cursorEntry(): DirtyEntry {
   }
 }
 
-function nextDirtyKeys(db: Database.Database, limit: number): DirtyEntry[] {
-  const cursor = cursorEntry();
+/**
+ * The next dirty entries after the cursor, wrapping to the start. `ownerScope` limits the batch to
+ * one owner's queue; without it every owner's entries are taken in (owner, key) order.
+ */
+function nextDirtyKeys(db: Database.Database, limit: number, ownerScope?: string): DirtyEntry[] {
+  const saved = cursorEntry();
+  const cursor = ownerScope === undefined || saved.ownerScope === ownerScope ? saved : { ownerScope, key: "" };
+  const only = ownerScope === undefined ? "" : "owner_scope = @owner AND";
   const toEntry = (row: { owner_scope: string; key: string }): DirtyEntry => ({ ownerScope: row.owner_scope, key: row.key });
+  const params: Record<string, string> = { cursor_owner: cursor.ownerScope, cursor_key: cursor.key };
+  if (ownerScope !== undefined) params.owner = ownerScope;
   const entries = (
     db
       .prepare(
         `SELECT owner_scope, key FROM artifact_search_dirty
-         WHERE (owner_scope, key) > (?, ?) ORDER BY owner_scope ASC, key ASC LIMIT ?`,
+         WHERE ${only} (owner_scope, key) > (@cursor_owner, @cursor_key)
+         ORDER BY owner_scope ASC, key ASC LIMIT @limit`,
       )
-      .all(cursor.ownerScope, cursor.key, limit) as Array<{ owner_scope: string; key: string }>
+      .all({ ...params, limit }) as Array<{ owner_scope: string; key: string }>
   ).map(toEntry);
   if (entries.length < limit) {
     const wrap = db
       .prepare(
         `SELECT owner_scope, key FROM artifact_search_dirty
-         WHERE (owner_scope, key) <= (?, ?) ORDER BY owner_scope ASC, key ASC LIMIT ?`,
+         WHERE ${only} (owner_scope, key) <= (@cursor_owner, @cursor_key)
+         ORDER BY owner_scope ASC, key ASC LIMIT @limit`,
       )
-      .all(cursor.ownerScope, cursor.key, limit - entries.length) as Array<{ owner_scope: string; key: string }>;
+      .all({ ...params, limit: limit - entries.length }) as Array<{ owner_scope: string; key: string }>;
     for (const row of wrap) {
       if (!entries.some((entry) => entry.ownerScope === row.owner_scope && entry.key === row.key)) entries.push(toEntry(row));
     }
@@ -456,10 +466,12 @@ export async function repairDirtyArtifactSearch(
   workspaceDirForRun?: (runId: string) => string,
   limit = ARTIFACT_SEARCH_REPAIR_BATCH,
   stopped?: () => boolean,
+  /** Repair only this owner's queue. The Host's start-up repair passes none and takes every owner. */
+  ownerScope?: string,
 ): Promise<number> {
   if (stopped?.()) return 0;
   if (limit <= 0 || !tableExists(db, "artifact_search_dirty")) return 0;
-  const entries = nextDirtyKeys(db, limit);
+  const entries = nextDirtyKeys(db, limit, ownerScope);
   let repaired = 0;
   for (const { key, ownerScope } of entries) {
     if (stopped?.()) break;

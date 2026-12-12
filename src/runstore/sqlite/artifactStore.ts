@@ -494,13 +494,10 @@ export class SqliteArtifactStore implements ArtifactStorePort {
   }
 
   async reindexDirty(
-    _owner: OwnerScope,
+    owner: OwnerScope,
     options?: { limit?: number; workspaceDirForRun?: (runId: string) => string },
   ): Promise<number> {
-    // The repair queue is keyed by storage key; it holds only the local owner's rows today.
-    return options?.limit === undefined
-      ? repairDirtyArtifactSearch(this.db, options?.workspaceDirForRun)
-      : repairDirtyArtifactSearch(this.db, options.workspaceDirForRun, options.limit);
+    return repairDirtyArtifactSearch(this.db, options?.workspaceDirForRun, options?.limit, undefined, owner.id);
   }
 
   async countPendingSearch(owner: OwnerScope): Promise<number> {
