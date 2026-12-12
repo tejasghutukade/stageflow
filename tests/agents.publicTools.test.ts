@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { AgentConversation } from "../src/agents/sessions.js";
 import { identityOnlyGrantIds, loadAnonymousPublicSubAgents, stripIdentityToolsFromDefinition } from "../src/agents/consumerSafety.js";
@@ -191,9 +191,10 @@ describe("anonymous public tools", () => {
       text: "post",
       source: "web_public",
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(async () => {
+      expect((await fixture.service.getSession(project, session.id)).session.status).toBe("waiting");
+    });
     const waiting = await fixture.service.getSession(project, session.id);
-    expect(waiting.session.status).toBe("waiting");
     const approval = waiting.pendingApproval;
     expect(approval?.tool).toBe("slack.post_message");
     await fixture.service.decideApproval(project, session.id, "approve", { kind: "operator" });
