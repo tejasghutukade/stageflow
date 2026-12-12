@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
-import { AdmissionQueue, type AdmissionQueueEntry } from "./admissionQueue.js";
+import { decideAdmission, type BusyCode } from "./admission.js";
+import { LocalRunQueue } from "./localRunQueue.js";
+import type { ClaimedEntry, QueueEntry, ReleaseOutcome, RunQueue } from "./runQueue.js";
 import { QueuedDoneRegistry } from "./queuedDone.js";
 import { RetryStartGate } from "./retryStartGate.js";
 import { WorkGate } from "./workGate.js";
@@ -101,7 +103,7 @@ import {
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
-import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
   defaultStageBrowserSupport,
@@ -196,7 +198,7 @@ import {
   type StartFailureCode,
 } from "./repositoryMaterialize.js";
 
-export type BusyCode = "busy_capacity" | "busy_checkout" | "busy_caller_quota";
+export type { BusyCode };
 
 export type { StartFailureCode } from "./repositoryMaterialize.js";
 
@@ -331,6 +333,7 @@ type ActiveEntry = {
 
 const DEFAULT_MAX_CONCURRENT = 3;
 const DEFAULT_MAX_QUEUED = 32;
+const QUEUE_CLAIM_LEASE_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_AUTO_RESUMES = 3;
 const STARTUP_RECONCILE_REASON = "orphaned_no_worker";
 const AUTO_RESUME_CAPPED_REASON = "auto_resume_capped";
@@ -421,7 +424,9 @@ export class RunManager {
   private readonly workGate = new WorkGate({ hostRefusal: hostWorkRefusal });
   private readonly checkoutLeases = new Map<string, string>();
   private readonly provisionalIds = new Set<string>();
-  private readonly admissionQueue = new AdmissionQueue();
+  private readonly runQueue: RunQueue;
+  private readonly queuedIds = new Set<string>();
+  private readonly queueHolderId = randomUUID();
   private readonly pendingQueuedStarts = new Map<string, PendingQueuedStart>();
   private readonly queuedDone = new QueuedDoneRegistry({
     runDir: (runId) => this.options.store.getWorkspaceDir(runId),
@@ -502,6 +507,7 @@ export class RunManager {
       maxConcurrentPerProject?: number;
       /** caller_id → max concurrent active runs for that caller. */
       callerQuotas?: Record<string, number>;
+      runQueue?: RunQueue;
       maxActiveStagesPerRun?: number;
       resumeAckMs?: number;
       executionMode?: StageExecutionMode;
@@ -533,6 +539,7 @@ export class RunManager {
     this.maxQueued =
       options.maxQueued ?? parseMaxQueued(process.env.STAGEFLOW_MAX_QUEUED);
     this.maxConcurrentPerProject = options.maxConcurrentPerProject;
+    this.runQueue = options.runQueue ?? new LocalRunQueue();
     this.callerQuotas = new Map(
       Object.entries(options.callerQuotas ?? {}).map(([id, n]) => [
         id.toLowerCase(),
@@ -635,7 +642,7 @@ export class RunManager {
       activeCount,
       maxConcurrent,
       slotsAvailable: Math.max(0, maxConcurrent - activeCount),
-      queuedCount: this.admissionQueue.size,
+      queuedCount: this.queuedIds.size,
       activeStageProcesses,
       maxActiveStageProcesses: Number.isFinite(maxActiveStageProcessesRaw)
         ? maxActiveStageProcessesRaw
@@ -1150,18 +1157,21 @@ export class RunManager {
     const ordered = [...queued].sort((a, b) =>
       a.created_at.localeCompare(b.created_at),
     );
-    this.admissionQueue.clear();
     for (const row of ordered) {
+      if (this.queuedIds.has(row.run_id)) continue;
       const root = normalizeCatalogPath(row.project_root ?? this.projectRoot);
       let callerId: string | null = null;
+      let owner = LOCAL_OWNER;
       try {
         const meta = await this.options.store.readRunMeta(row.run_id);
         callerId = meta.caller_id ?? null;
+        owner = ownerScope(meta.ownerScope);
       } catch {
         /* leave null; drain stamps from meta on quota miss */
       }
-      this.admissionQueue.enqueue(root, {
+      await this.enqueueQueued(owner, {
         runId: row.run_id,
+        projectRoot: root,
         createdAt: row.created_at,
         callerId,
       });
@@ -1430,7 +1440,8 @@ export class RunManager {
       halt.halted = true;
     }
 
-    this.admissionQueue.remove(runId);
+    this.queuedIds.delete(runId);
+    await this.runQueue.remove(ownerScope(meta.ownerScope), runId);
     this.pendingQueuedStarts.delete(runId);
     this.queuedDone.resolve(runId, {
       ok: false,
@@ -3174,11 +3185,6 @@ export class RunManager {
         await materializeRunSkills(created.workspaceDir, validatedSkills);
       }
       const meta = await this.options.store.readRunMeta(created.runId);
-      const queuePosition = this.admissionQueue.enqueue(resolvedProjectRoot, {
-        runId: created.runId,
-        createdAt: meta.created_at,
-        callerId: callerId ?? meta.caller_id ?? null,
-      });
       this.pendingQueuedStarts.set(created.runId, {
         taskYaml,
         pipeline,
@@ -3196,6 +3202,12 @@ export class RunManager {
         checkoutKey,
         callerId,
         ...(hasSkills ? { skills: validatedSkills } : {}),
+      });
+      const queuePosition = await this.enqueueQueued(owner, {
+        runId: created.runId,
+        projectRoot: resolvedProjectRoot,
+        createdAt: meta.created_at,
+        callerId: callerId ?? meta.caller_id ?? null,
       });
       const done = this.queuedDone.ensure(created.runId);
       return {
@@ -3323,9 +3335,9 @@ export class RunManager {
           ? scope === "project"
             ? `Project capacity full: ${activeCount}/${maxConcurrent} active runs for ${extras?.project_root ?? "project"}`
             : this.active.size >= this.maxConcurrent &&
-                this.admissionQueue.size >= this.maxQueued &&
+                this.queuedIds.size >= this.maxQueued &&
                 this.maxQueued > 0
-              ? `Admission queue full: ${this.admissionQueue.size}/${this.maxQueued} queued runs`
+              ? `Admission queue full: ${this.queuedIds.size}/${this.maxQueued} queued runs`
               : `Capacity full: ${this.active.size}/${this.maxConcurrent} active runs`
           : `Checkout in use by run ${extras?.conflictingRunId ?? "unknown"}`;
     return {
@@ -3421,82 +3433,76 @@ export class RunManager {
     | { action: "reserve"; provisionalId: string }
     | { action: "enqueue"; reason: "capacity" | "caller_quota" }
     | { action: "reject"; failure: Extract<StartRunResult, { ok: false }> } {
-    if (checkoutKey !== undefined) {
-      const holder = this.checkoutLeases.get(checkoutKey);
-      if (holder !== undefined) {
-        const conflictingRunId = this.provisionalIds.has(holder)
-          ? undefined
-          : holder;
-        return {
-          action: "reject",
-          failure: this.busyFailure("busy_checkout", {
-            conflictingRunId,
-            conflictingCheckout: checkoutKey,
-          }),
-        };
-      }
-    }
-
     const normalizedRoot = normalizeCatalogPath(projectRoot);
-    if (this.maxConcurrentPerProject !== undefined) {
-      const projectActive = this.countActiveForProject(normalizedRoot);
-      if (projectActive >= this.maxConcurrentPerProject) {
-        return {
-          action: "reject",
-          failure: this.busyFailure("busy_capacity", {
-            scope: "project",
-            project_root: normalizedRoot,
-            activeCount: projectActive,
-            maxConcurrent: this.maxConcurrentPerProject,
-          }),
-        };
-      }
+    const holder =
+      checkoutKey !== undefined ? this.checkoutLeases.get(checkoutKey) : undefined;
+    const quota = this.callerQuotaLimit(callerId);
+    const decision = decideAdmission({
+      ...(checkoutKey !== undefined
+        ? {
+            checkout: {
+              key: checkoutKey,
+              heldBy: holder,
+              heldByProvisional:
+                holder !== undefined && this.provisionalIds.has(holder),
+            },
+          }
+        : {}),
+      projectRoot: normalizedRoot,
+      callerId,
+      activeTotal: this.active.size,
+      activeForProject:
+        this.maxConcurrentPerProject !== undefined
+          ? this.countActiveForProject(normalizedRoot)
+          : 0,
+      activeForCaller:
+        callerId !== undefined && callerId !== null
+          ? this.countActiveForCaller(callerId)
+          : 0,
+      queued: this.queuedIds.size,
+      limits: {
+        maxConcurrent: this.maxConcurrent,
+        ...(this.maxConcurrentPerProject !== undefined
+          ? { maxConcurrentPerProject: this.maxConcurrentPerProject }
+          : {}),
+        ...(quota !== undefined ? { callerQuota: quota } : {}),
+        maxQueued: this.maxQueued,
+      },
+    });
+    if (decision.action === "reject") {
+      return {
+        action: "reject",
+        failure: this.busyFailure(decision.code, decision.extras),
+      };
     }
+    if (decision.action === "enqueue") return decision;
 
-    if (this.active.size < this.maxConcurrent) {
-      const quota = this.callerQuotaLimit(callerId);
-      if (
-        quota !== undefined &&
-        callerId !== undefined &&
-        callerId !== null &&
-        this.countActiveForCaller(callerId) >= quota
-      ) {
-        if (this.admissionQueue.size < this.maxQueued) {
-          return { action: "enqueue", reason: "caller_quota" };
-        }
-        return {
-          action: "reject",
-          failure: this.busyFailure("busy_caller_quota", {
-            scope: "caller",
-            caller_id: callerId,
-            activeCount: this.countActiveForCaller(callerId),
-            maxConcurrent: quota,
-          }),
-        };
-      }
-
-      const provisionalId = randomUUID();
-      this.provisionalIds.add(provisionalId);
-      this.active.set(provisionalId, {
-        checkoutKey,
-        projectRoot: normalizedRoot,
-        callerId: callerId ?? null,
-        generation: ++this.trackingGeneration,
-      });
-      if (checkoutKey !== undefined) {
-        this.checkoutLeases.set(checkoutKey, provisionalId);
-      }
-      return { action: "reserve", provisionalId };
+    const provisionalId = randomUUID();
+    this.provisionalIds.add(provisionalId);
+    this.active.set(provisionalId, {
+      checkoutKey,
+      projectRoot: normalizedRoot,
+      callerId: callerId ?? null,
+      generation: ++this.trackingGeneration,
+    });
+    if (checkoutKey !== undefined) {
+      this.checkoutLeases.set(checkoutKey, provisionalId);
     }
+    return { action: "reserve", provisionalId };
+  }
 
-    if (this.admissionQueue.size < this.maxQueued) {
-      return { action: "enqueue", reason: "capacity" };
-    }
+  private async enqueueQueued(owner: OwnerScope, entry: QueueEntry): Promise<number> {
+    this.queuedIds.add(entry.runId);
+    const { position } = await this.runQueue.enqueue(owner, entry);
+    return position;
+  }
 
-    return {
-      action: "reject",
-      failure: this.busyFailure("busy_capacity", { scope: "global" }),
-    };
+  private async releaseClaim(
+    claim: ClaimedEntry,
+    outcome: ReleaseOutcome,
+  ): Promise<void> {
+    if (outcome === "requeue_front") this.queuedIds.add(claim.entry.runId);
+    await this.runQueue.release(claim.leaseId, outcome);
   }
 
   private tryReserve(
@@ -3539,16 +3545,34 @@ export class RunManager {
       const blockedRoots = new Set<string>();
       const blockedCallers = new Set<string>();
       while (this.workGate.acceptingWork && this.active.size < this.maxConcurrent) {
-        const next = this.admissionQueue.dequeueNext(blockedRoots, blockedCallers);
+        const next = await this.runQueue.claim({
+          holderId: this.queueHolderId,
+          leaseMs: QUEUE_CLAIM_LEASE_MS,
+          skip: { projectRoots: blockedRoots, callerIds: blockedCallers },
+        });
         if (next === undefined) break;
-        const outcome = await this.startDequeuedAdmission(next, blockedCallers);
+        this.queuedIds.delete(next.entry.runId);
+        let outcome: Awaited<ReturnType<RunManager["startDequeuedAdmission"]>>;
+        try {
+          outcome = await this.startDequeuedAdmission(next, blockedCallers);
+        } catch (err) {
+          await this.releaseClaim(next, "removed");
+          throw err;
+        }
+        await this.releaseClaim(
+          next,
+          outcome === "started" || outcome === "cancelled"
+            ? outcome === "started"
+              ? "started"
+              : "removed"
+            : "requeue_front",
+        );
         if (outcome === "checkout_busy") {
-          this.admissionQueue.requeueFront(next.projectRoot, next.entry);
-          blockedRoots.add(next.projectRoot);
+          blockedRoots.add(next.entry.projectRoot);
           continue;
         }
         if (outcome === "project_capacity_busy") {
-          blockedRoots.add(next.projectRoot);
+          blockedRoots.add(next.entry.projectRoot);
           continue;
         }
         if (outcome === "caller_quota_busy") {
@@ -3564,10 +3588,7 @@ export class RunManager {
   }
 
   private async startDequeuedAdmission(
-    next: {
-      projectRoot: string;
-      entry: AdmissionQueueEntry;
-    },
+    next: ClaimedEntry,
     blockedCallers: Set<string>,
   ): Promise<
     | "started"
@@ -3578,7 +3599,6 @@ export class RunManager {
     | "cancelled"
   > {
     if (!this.workGate.acceptingWork) {
-      this.admissionQueue.requeueFront(next.projectRoot, next.entry);
       return "capacity_busy";
     }
     const { runId } = next.entry;
@@ -3594,7 +3614,7 @@ export class RunManager {
       return "cancelled";
     }
 
-    if (!(await this.isProjectRootAvailable(next.projectRoot))) {
+    if (!(await this.isProjectRootAvailable(next.entry.projectRoot))) {
       await this.cancelRun(runId, PROJECT_ROOT_UNAVAILABLE_REASON);
       return "cancelled";
     }
@@ -3630,7 +3650,6 @@ export class RunManager {
       blockedCallers.has(callerId.toLowerCase())
     ) {
       next.entry.callerId = next.entry.callerId ?? callerId;
-      this.admissionQueue.requeueFront(next.projectRoot, next.entry);
       return "caller_quota_busy";
     }
 
@@ -3730,7 +3749,6 @@ export class RunManager {
       if (reserved.failure.code === "busy_checkout") {
         return "checkout_busy";
       }
-      this.admissionQueue.requeueFront(next.projectRoot, next.entry);
       if (
         reserved.failure.code === "busy_capacity" &&
         reserved.failure.scope === "project"

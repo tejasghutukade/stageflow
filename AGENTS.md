@@ -34,7 +34,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `cli/` | `sf run`, `sf runs`, `sf validate`, `sf eval`, `sf ui`, `sf providers` |
 | `catalog/` | Catalog revisions: compile a pipeline and its catalog files into an immutable, content-hashed revision; `RevisionStore` (`revisionStore.ts`) keeps them and every run pins one (`docs/catalog-revisions.md`) |
 | `config/` | YAML load/validate, pipeline DAG resolution; pipeline and task loading reads through a `CatalogSource` (`catalogSource.ts`); eval and dataset loaders, write path and sample install |
-| `runtime/` | Pipeline runner, stage worker, scheduling; small gates (`admissionQueue`, `queuedDone`, `retryStartGate`, `workGate`, `stageDrain`) |
+| `runtime/` | Pipeline runner, stage worker, scheduling; admission is `decideAdmission` (`admission.ts`, pure) plus a `RunQueue` (`runQueue.ts`: leased claims, fair across `(owner, projectRoot)`; `LocalRunQueue` is the in-memory one); small gates (`admissionQueue`, `queuedDone`, `retryStartGate`, `workGate`, `stageDrain`) |
 | `hitl/` | Operator gates: controller, answer delivery, timed-out resume, wait support |
 | `engine/` | Event-sourced run engine (not the default yet): run event types, the event store interface, `decide()` and the engine loop (linear and DAG pipelines, Clone Chains and feedback loops) |
 | `timers/` | Durable timers: store interface, local driver; schedule triggers, GitHub polls and agent schedules run on them |
