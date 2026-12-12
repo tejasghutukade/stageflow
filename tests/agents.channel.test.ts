@@ -4,6 +4,7 @@ import { agentThreadKey } from "../src/agents/communications/port.js";
 import { channelSenderFact } from "../src/agents/communications/senderFact.js";
 import { AgentInboundRouter } from "../src/agents/communications/inbound.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { parseAgentDefinition, parseAgentYaml, serializeAgentDefinition } from "../src/config/loadAgent.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
@@ -223,9 +224,9 @@ describe("a channel anyone can write to", () => {
     await service.setEnabled(project, "old", true, { source: "console" });
     // What an upgrade finds: an enabled revision that is open and has tools, written straight to the store.
     const key = agentProjectKey(project);
-    const row = store.getDefinition(key, "old")!;
-    const revision = store.getRevision(key, "old", row.currentRevision)!;
-    (store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db.prepare("UPDATE agent_revisions SET definition_json = ? WHERE project_key = ? AND agent_id = ? AND revision = ?").run(JSON.stringify({ ...revision.definition, channel: { connection_id: "inbox", allow_from: ["*"] } }), key, "old", row.currentRevision);
+    const row = (await store.getDefinition(LOCAL_OWNER, key, "old"))!;
+    const revision = (await store.getRevision(LOCAL_OWNER, key, "old", row.currentRevision))!;
+    (store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } }).db.prepare("UPDATE agent_revisions SET definition_json = ? WHERE owner_scope = ? AND project_key = ? AND agent_id = ? AND revision = ?").run(JSON.stringify({ ...revision.definition, channel: { connection_id: "inbox", allow_from: ["*"] } }), LOCAL_OWNER.id, key, "old", row.currentRevision);
     await expect(service.receive(project, { provider: "agentmail", connectionId: "inbox", eventId: "e1", threadId: "t1", text: "hi", from: "anyone@y.com" })).rejects.toMatchObject({ code: "agent.channel_open_with_tools" });
     expect((await service.get(project, "old")).agent.issues.map((i) => i.code)).toContain("agent.channel_open_with_tools");
   });

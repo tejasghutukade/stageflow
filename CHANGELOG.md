@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.15] - 2026-12-11
+
+### Changed
+- Internal: agent store behind an interface; no behaviour change. Agent tables record `owner_scope` (schema version 38).
+
 ## [0.73.14] - 2026-12-11
 
 ### Added

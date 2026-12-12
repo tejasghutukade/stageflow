@@ -95,7 +95,7 @@ describe("service identity for scheduled consumer turns", () => {
     const body = await listed.json() as { threads: Array<{ id: string }> };
     expect(listed.status).toBe(200);
     expect(body.threads.map((thread) => thread.id)).toEqual([customerSession.id]);
-    expect(host.agents.service.listSessionsForRef(host.agents.project, "support", "web_consumer", customer.sessionId, 20).map((session) => session.id)).toEqual([customerSession.id]);
+    expect((await host.agents.service.listSessionsForRef(host.agents.project, "support", "web_consumer", customer.sessionId, 20)).map((session) => session.id)).toEqual([customerSession.id]);
   });
 
   it("rebinds a reused schedule agent session to a fresh service Access Grant", async () => {

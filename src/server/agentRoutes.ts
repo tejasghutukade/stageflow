@@ -197,7 +197,7 @@ const routes: Route[] = [
       const connectionId = detail.definition?.channel?.connection_id ?? null;
       // `listener` is absent for webhook providers and for agents that are disabled.
       const listener = connectionId ? ctx.host.channelListeners?.status(connectionId) : undefined;
-      const failed = ctx.host.service.latestUndelivered(ctx.projectRoot, ctx.params[0]!);
+      const failed = await ctx.host.service.latestUndelivered(ctx.projectRoot, ctx.params[0]!);
       ctx.json(ctx.res, 200, {
         connectionId,
         ...(listener ? { listener } : {}),
@@ -213,7 +213,7 @@ const routes: Route[] = [
       const session = await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId));
       if (session.session.agentId !== agentId || !session.turns.some((turn) => turn.id === turnId)) throw new AgentError("agent.session_not_found");
       if (action === "resend") await agentCall(() => ctx.host.delivery.resend(turnId));
-      else ctx.host.delivery.markDelivered(turnId);
+      else await ctx.host.delivery.markDelivered(turnId);
       ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId)));
     },
   },
@@ -365,7 +365,7 @@ const routes: Route[] = [
     handle: async (ctx) => {
       await sessionFor(ctx, ctx.params[0]!, ctx.params[1]!);
       ctx.res.setHeader("Content-Disposition", `attachment; filename="${ctx.params[1]}.otlp.json"`);
-      ctx.json(ctx.res, 200, ctx.host.service.exportSessionOtlp(ctx.projectRoot, ctx.params[1]!));
+      ctx.json(ctx.res, 200, await ctx.host.service.exportSessionOtlp(ctx.projectRoot, ctx.params[1]!));
     },
   },
   {

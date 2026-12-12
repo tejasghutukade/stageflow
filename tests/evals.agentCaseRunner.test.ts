@@ -7,6 +7,7 @@ import { createEvalCaseRunner } from "../src/evals/runner/caseRunner.js";
 import { FakeAgentBackend, type FakeTurnScript } from "../src/evals/runner/FakeAgentBackend.js";
 import { FakeSimulatorModel } from "../src/evals/runner/simulatorModel.js";
 import type { EvalPlan, PlanCase, RunCaseResult } from "../src/evals/types.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -224,7 +225,7 @@ describe("agentCaseRunner", () => {
     runner.addSpend("er_1", 5);
     const result = await runner.runCase(planFor(fx, detail, [scriptCase(["a"])], { maxCostUsd: 5 }), req);
     expect(result).toMatchObject({ ok: false, code: "EVAL_BUDGET_EXCEEDED" });
-    expect(fx.store.listEvalRootSessions()).toEqual([]);
+    expect(await fx.store.listEvalRootSessions(LOCAL_OWNER)).toEqual([]);
   });
 
   it("cancelAll stops an in-flight turn and sessions end terminal", async () => {

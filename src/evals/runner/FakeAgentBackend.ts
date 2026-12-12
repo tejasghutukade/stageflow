@@ -80,12 +80,12 @@ export class FakeAgentBackend implements ConversationBackend {
         }
       }
       toolOutputs.push(output);
-      input.hooks.toolFinished(call, { ok, output });
+      await input.hooks.toolFinished(call, { ok, output });
     }
 
     const text = turn.text ?? `reply ${index + 1}`;
     input.onDelta(text);
-    input.hooks.modelFinished({ startedAt, endedAt: new Date(), ...usage });
+    await input.hooks.modelFinished({ startedAt, endedAt: new Date(), ...usage });
     return { text, usage, toolOutputs };
   }
 

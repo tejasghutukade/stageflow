@@ -1,4 +1,3 @@
-import type Database from "better-sqlite3";
 import type { ChannelService } from "../channels/service.js";
 import { listSkills } from "../config/listSkills.js";
 import { listProjectMcpCatalog } from "../config/resolveStageMcpServers.js";
@@ -16,7 +15,7 @@ import { consoleUrl } from "../mcp/writeTarget.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
-import { createSessionArtifactScope, type SessionArtifactScope } from "../artifacts/sessionScope.js";
+import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { buildToolkit, type ToolkitTool } from "../toolkit/index.js";
@@ -30,7 +29,10 @@ import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
 import { defaultAgentProjectRoot } from "./projectRoot.js";
 import { PublicWebChat } from "./webChat/publicChat.js";
-import { AgentStore } from "./store.js";
+import { FunctionService } from "../functions/service.js";
+import { FunctionStore } from "../functions/store.js";
+import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
+import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 
 export type AgentHostContext = {
   service: AgentService;
@@ -100,13 +102,13 @@ export function createAgentEnvironment(options: {
  * (migration 013). Turns left running by a previous process are failed here,
  * since nothing can resume them.
  */
-export function createAgentHostContext(options: {
+export async function createAgentHostContext(options: {
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
   cwd: string;
   agentDir: string;
-  connection: Database.Database;
+  connection: Parameters<typeof loadChatArtifact>[0];
   channels?: Pick<ChannelService, "list" | "host">;
   backend?: ConversationBackend;
   environment?: AgentEnvironment;
@@ -142,11 +144,16 @@ export function createAgentHostContext(options: {
     | "artifacts"
     | "cardRate"
   >;
-}): AgentHostContext {
+}): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const service = new AgentService({
-    store: new AgentStore(options.connection),
-    connection: options.connection,
+    store: new SqliteAgentStore(options.connection),
+    inboundEvents: new SqliteInboundEventStore(options.connection),
+    functions: {
+      pinSession: (projectRoot, sessionId, functionIds) =>
+        new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),
+    },
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(options.connection, ids),
     environment:
       options.environment ??
       createAgentEnvironment({
@@ -160,7 +167,7 @@ export function createAgentHostContext(options: {
       return auth ? { identityEnabled: true, hasChannelConnection: (agentId, connectionId) => auth.hasChannelConnection(agentId, connectionId) } : undefined;
     },
   });
-  service.recoverInterruptedTurns();
+  await service.recoverInterruptedTurns();
   const artifacts = options.artifacts ?? createArtifactHostServices();
   const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
   let toolkit: ToolkitTool[] | undefined;
@@ -294,7 +301,7 @@ export function createAgentHostContext(options: {
     validateArgs: (projectRoot, functionId, args) => validateChatBindingArgs(options.connection, projectRoot, functionId, args),
   });
   channelListeners?.start();
-  if (options.listenOnChannels) delivery.start();
+  if (options.listenOnChannels) await delivery.start();
   if (options.listenOnChannels) void inbound.resumeInterrupted().catch((error) => console.error(`agent resume failed: ${String(error)}`));
   return { service, chat, uiEvents, evalGates, evalConsumers, backend, inbound, publicChat, channelContact, ...(channelListeners ? { channelListeners } : {}), delivery, stop: async () => {
       delivery.stop();

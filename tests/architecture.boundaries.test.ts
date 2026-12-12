@@ -178,7 +178,7 @@ describe("findRestrictedImports", () => {
     const cases = [
       ["src/cli.ts", "better-sqlite3"],
       ["src/runtime/runManager.ts", "better-sqlite3"],
-      ["src/agents/service.ts", "better-sqlite3"],
+      ["src/agents/uiEvents.ts", "better-sqlite3"],
       ["src/config/validateCatalog.ts", "node:fs/promises"],
       ["src/a2a/service.ts", "node:fs/promises"],
     ] as const;

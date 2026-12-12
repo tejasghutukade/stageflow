@@ -120,7 +120,7 @@ async function startHarness(
   const timers: Array<{ fn: () => void; cleared: boolean }> = [];
   const tickets = createLiveViewTicketService({ now: () => clock.at });
 
-  const routes = createOperatorRoutes({
+  const routes = await createOperatorRoutes({
     manager,
     store,
     cwd: root,

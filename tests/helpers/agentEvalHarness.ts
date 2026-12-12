@@ -8,7 +8,9 @@ import { AgentChatController } from "../../src/agents/chatTurn.js";
 import { EvalGateRegistry } from "../../src/agents/evalGate.js";
 import { EvalConsumerRegistry } from "../../src/evals/consumer/evalConsumerRegistry.js";
 import { AgentService } from "../../src/agents/service.js";
-import { AgentStore } from "../../src/agents/store.js";
+import { purgeSessionArtifacts } from "../../src/artifacts/sessionScope.js";
+import { SqliteInboundEventStore } from "../../src/runstore/sqlite/inboundEventStore.js";
+import { SqliteAgentStore } from "../../src/runstore/sqlite/agentStore.js";
 import { FakeEngine, type FakeEngineOptions } from "../../src/evals/engine/index.js";
 import { EvalRunManager } from "../../src/evals/manager.js";
 import { createAgentCaseRunner } from "../../src/evals/runner/agentCaseRunner.js";
@@ -142,8 +144,12 @@ export async function agentEvalHarness(
 
   const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
   await store.ensureProject(root);
-  const agentStore = new AgentStore(connection);
-  const service = new AgentService({ store: agentStore });
+  const agentStore = new SqliteAgentStore(connection);
+  const service = new AgentService({
+    store: agentStore,
+    inboundEvents: new SqliteInboundEventStore(connection),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(connection, ids),
+  });
   const backend = new FakeAgentBackend(opts.script ?? defaultAgentScript);
   const evalGates = new EvalGateRegistry();
   const evalConsumers = new EvalConsumerRegistry();

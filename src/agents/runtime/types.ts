@@ -18,8 +18,8 @@ export type TurnHooks = {
   /** Called before every tool call: grants, write guards, and ask-first approval. */
   gate(call: ToolCall): Promise<GateDecision>;
   toolStarted(call: ToolCall): void;
-  toolFinished(call: ToolCall, result: { ok: boolean; output: string }): void;
-  modelFinished(info: { startedAt: Date; endedAt: Date; inputTokens: number; outputTokens: number; costUsd: number; model?: string }): void;
+  toolFinished(call: ToolCall, result: { ok: boolean; output: string }): void | Promise<void>;
+  modelFinished(info: { startedAt: Date; endedAt: Date; inputTokens: number; outputTokens: number; costUsd: number; model?: string }): void | Promise<void>;
   /** Run another agent for a `agent:<id>` call and return its reply. */
   delegate(agentId: string, message: string, callId?: string): Promise<string>;
 };

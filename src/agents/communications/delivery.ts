@@ -56,10 +56,10 @@ export class ReplyDelivery {
   /** Record the reply and make the first attempt. Resolves with the delivery's state after that attempt. */
   async deliver(input: DeliveryInput): Promise<AgentDelivery> {
     const { deliveries } = this.options.service;
-    const existing = deliveries.get(input.turnId);
+    const existing = await deliveries.get(input.turnId);
     if (existing) return existing;
-    deliveries.create(input);
-    return this.attempt(input.turnId, "first");
+    await deliveries.create(input);
+    return (await this.attempt(input.turnId, "first")).row;
   }
 
   private async assertAuthorized(turnId: string, sessionId: string): Promise<void> {
@@ -74,14 +74,14 @@ export class ReplyDelivery {
   }
 
   private async denyDelivery(turnId: string, sessionId: string, current: AgentDelivery): Promise<AgentDelivery> {
-    const saved = this.options.service.deliveries.patch(turnId, {
+    const saved = (await this.options.service.deliveries.patch(turnId, {
       state: "failed",
       errorCode: "identity.not_available",
       errorMessage: "Authorization was revoked before delivery",
       retryable: false,
       nextAttemptAt: null,
-    })!;
-    this.options.service.setReplyDelivered(turnId, false);
+    }))!;
+    await this.options.service.setReplyDelivered(turnId, false);
     await this.options.service.completeTurn(this.options.projectRoot, turnId, {
       status: "failed",
       errorCode: "identity.not_available",
@@ -91,15 +91,15 @@ export class ReplyDelivery {
     return saved;
   }
 
-  private async attempt(turnId: string, kind: DeliveryClaim): Promise<AgentDelivery> {
+  private async attempt(turnId: string, kind: DeliveryClaim): Promise<{ row: AgentDelivery; won: boolean }> {
     const { service } = this.options;
     const automatic = kind !== "manual";
-    const current = service.deliveries.claim(turnId, kind);
-    if (!current) return service.deliveries.get(turnId)!;
+    const current = await service.deliveries.claim(turnId, kind);
+    if (!current) return { row: (await service.deliveries.get(turnId))!, won: false };
     try {
       await this.assertAuthorized(turnId, current.sessionId);
     } catch (error) {
-      if (error instanceof ConsumerAccessError) return this.denyDelivery(turnId, current.sessionId, current);
+      if (error instanceof ConsumerAccessError) return { row: await this.denyDelivery(turnId, current.sessionId, current), won: true };
       throw error;
     }
     const attempts = current.attempts;
@@ -110,15 +110,15 @@ export class ReplyDelivery {
       const retry = automatic && outcome.kind === "failed" && outcome.retryable && attempts <= this.backoff.length;
       const delay = this.backoff[attempts - 1];
       const next = retry && delay !== undefined ? new Date(service.clockMs() + delay).toISOString() : null;
-      const saved = service.deliveries.patch(turnId, { state: outcome.kind, errorCode: outcome.code, errorMessage: outcome.message, retryable: next !== null, nextAttemptAt: next })!;
-      if (next === null) service.setReplyDelivered(turnId, false);
+      const saved = (await service.deliveries.patch(turnId, { state: outcome.kind, errorCode: outcome.code, errorMessage: outcome.message, retryable: next !== null, nextAttemptAt: next }))!;
+      if (next === null) await service.setReplyDelivered(turnId, false);
       else if (delay !== undefined) this.later(delay);
       this.options.log?.(`agent reply ${turnId} ${outcome.kind} (${outcome.code}) after attempt ${attempts}${next ? `, retrying at ${next}` : ""}`);
-      return saved;
+      return { row: saved, won: true };
     }
-    const saved = service.deliveries.patch(turnId, { state: "delivered", errorCode: null, errorMessage: null, retryable: false, nextAttemptAt: null })!;
-    service.setReplyDelivered(turnId, true);
-    return saved;
+    const saved = (await service.deliveries.patch(turnId, { state: "delivered", errorCode: null, errorMessage: null, retryable: false, nextAttemptAt: null }))!;
+    await service.setReplyDelivered(turnId, true);
+    return { row: saved, won: true };
   }
 
   private later(delayMs: number): void {
@@ -137,19 +137,19 @@ export class ReplyDelivery {
   }
 
   async sweep(): Promise<number> {
-    const due = this.options.service.deliveries.due();
+    const due = await this.options.service.deliveries.due();
     let attempted = 0;
     for (const delivery of due) {
-      const before = this.options.service.deliveries.get(delivery.turnId);
+      const before = await this.options.service.deliveries.get(delivery.turnId);
       if (!before || before.state !== "failed") continue;
       const after = await this.attempt(delivery.turnId, "retry");
-      if (after.attempts > before.attempts) attempted += 1;
+      if (after.won && after.row.attempts > before.attempts) attempted += 1;
     }
     return attempted;
   }
 
-  start(intervalMs = 15_000): void {
-    const settled = this.options.service.settleInterruptedDeliveries();
+  async start(intervalMs = 15_000): Promise<void> {
+    const settled = await this.options.service.settleInterruptedDeliveries();
     if (settled.length > 0) this.options.log?.(`agent replies: ${settled.length} send(s) were cut off by a restart and need a person to resend or mark delivered`);
     this.sweepInBackground();
     this.sweeping = setInterval(() => this.sweepInBackground(), intervalMs);
@@ -163,18 +163,18 @@ export class ReplyDelivery {
   }
 
   async resend(turnId: string): Promise<AgentDelivery> {
-    const current = this.options.service.deliveries.get(turnId);
+    const current = await this.options.service.deliveries.get(turnId);
     if (!current) throw new AgentError("agent.not_found", "This turn has no reply to send");
     if (current.state !== "failed" && current.state !== "unknown") throw new AgentError("agent.invalid", `The reply is ${current.state}; only a failed or unconfirmed reply can be resent`);
-    return this.attempt(turnId, "manual");
+    return (await this.attempt(turnId, "manual")).row;
   }
 
-  markDelivered(turnId: string): AgentDelivery {
-    const current = this.options.service.deliveries.get(turnId);
+  async markDelivered(turnId: string): Promise<AgentDelivery> {
+    const current = await this.options.service.deliveries.get(turnId);
     if (!current) throw new AgentError("agent.not_found", "This turn has no reply to send");
     if (current.state === "delivered") return current;
-    const saved = this.options.service.deliveries.patch(turnId, { state: "delivered", errorCode: null, errorMessage: null, retryable: false, nextAttemptAt: null })!;
-    this.options.service.setReplyDelivered(turnId, true);
+    const saved = (await this.options.service.deliveries.patch(turnId, { state: "delivered", errorCode: null, errorMessage: null, retryable: false, nextAttemptAt: null }))!;
+    await this.options.service.setReplyDelivered(turnId, true);
     return saved;
   }
 }

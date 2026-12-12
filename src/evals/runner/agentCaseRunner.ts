@@ -371,7 +371,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
       let childIn = 0;
       let childOut = 0;
       let childCalls = 0;
-      for (const child of service.listChildSessions(sessionId)) {
+      for (const child of await service.listChildSessions(sessionId)) {
         const childDetail = await runnerAwait(() => service.getSession(plan.projectRoot, child.id));
         const sums = sumTurns(childDetail);
         childCost += sums.costUsd;
@@ -428,7 +428,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
       result = failure("EVAL_ENGINE_ERROR", err instanceof Error ? err.message : "Conversation could not be read", { subjectRef: sessionId });
     } finally {
       try {
-        const children = service.listChildSessions(sessionId);
+        const children = await service.listChildSessions(sessionId);
         await runnerAwait(() => chat.closeEvalSession(plan.projectRoot, sessionId));
         for (const child of children) {
           await runnerAwait(() => chat.release(child.id));

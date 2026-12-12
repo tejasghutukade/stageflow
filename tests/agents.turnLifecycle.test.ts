@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -66,10 +67,10 @@ describe("turn lifecycle", () => {
     const active = await service.beginTurn(project, opened.id, { text: "go" });
     const approval = await service.requestApproval(project, opened.id, { tool: "slack.post_message", payload, turnId: active.turn.id });
     // A turn ended some other way (older data, a crash) while its approval stayed pending.
-    store.setTurnOutcome(active.turn.id, "cancelled", null);
+    await store.setTurnOutcome(LOCAL_OWNER, active.turn.id, "cancelled", null);
     await expect(service.decideApproval(project, opened.id, "approve", { kind: "operator" })).rejects.toMatchObject({ code: "agent.approval_not_pending" });
-    expect(store.getApproval(approval.id)!.status).toBe("expired");
-    expect(store.hasExecutedPayload(opened.id, approval.payloadHash)).toBe(false);
+    expect((await store.getApproval(LOCAL_OWNER, approval.id))!.status).toBe("expired");
+    expect(await store.hasExecutedPayload(LOCAL_OWNER, opened.id, approval.payloadHash)).toBe(false);
   });
 
   it("completing a finished turn changes nothing", async () => {
@@ -108,18 +109,18 @@ describe("turn lifecycle", () => {
     const { service, project } = await poster();
     const opened = await service.openSession(project, "poster", { source: "console" });
     const running = await service.beginTurn(project, opened.id, { text: "go" });
-    service.setReplyDelivered(running.turn.id, false);
+    await service.setReplyDelivered(running.turn.id, false);
     expect((await service.getSession(project, opened.id)).turns[0]).toMatchObject({ status: "running", errorCode: null });
     await service.completeTurn(project, running.turn.id, { status: "cancelled" });
-    service.setReplyDelivered(running.turn.id, false);
-    service.setReplyDelivered(running.turn.id, true);
+    await service.setReplyDelivered(running.turn.id, false);
+    await service.setReplyDelivered(running.turn.id, true);
     expect((await service.getSession(project, opened.id)).turns[0]).toMatchObject({ status: "cancelled", errorCode: null });
 
     const next = await service.beginTurn(project, opened.id, { text: "again" });
     await service.completeTurn(project, next.turn.id, { status: "succeeded", assistantText: "ok" });
-    service.setReplyDelivered(next.turn.id, false);
+    await service.setReplyDelivered(next.turn.id, false);
     expect((await service.getSession(project, opened.id)).turns[1]).toMatchObject({ status: "failed", errorCode: "agent.reply_undelivered" });
-    service.setReplyDelivered(next.turn.id, true);
+    await service.setReplyDelivered(next.turn.id, true);
     expect((await service.getSession(project, opened.id)).turns[1]).toMatchObject({ status: "succeeded", errorCode: null });
   });
 });

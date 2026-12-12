@@ -291,7 +291,7 @@ export type OperatorRoutes = ((ctx: HttpHostRouteContext) => Promise<boolean | v
   dispose(): Promise<void>;
 };
 
-export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
+export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<OperatorRoutes> {
   const {
     manager,
     store,
@@ -309,7 +309,7 @@ export function createOperatorRoutes(deps: OperatorRouteDeps): OperatorRoutes {
   const agentHost =
     injectedHost ??
     (agentConnection
-      ? createAgentHostContext({
+      ? await createAgentHostContext({
           ...(deps.consumerAuthorization ? { consumerAuthorization: deps.consumerAuthorization } : {}),
           cwd,
           agentDir,
@@ -834,7 +834,7 @@ async function launchUiServer(
     boot.manager === undefined ||
     boot.store === undefined
       ? async () => false
-      : createOperatorRoutes({
+      : await createOperatorRoutes({
           manager: boot.manager,
           store: boot.store,
           cwd,

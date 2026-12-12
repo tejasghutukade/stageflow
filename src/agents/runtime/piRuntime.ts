@@ -687,6 +687,10 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         },
       };
       const toolHolds = new Map<string, () => void>();
+      const hookTail: Promise<unknown>[] = [];
+      const trackHook = (result: void | Promise<void>) => {
+        if (result !== undefined) hookTail.push(Promise.resolve(result));
+      };
       const unsubscribe = session.subscribe((event) => {
         arm();
         const e = event as Record<string, unknown> & {
@@ -712,7 +716,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           usage.costUsd += info.costUsd;
           const model = (session as { model?: { id?: string } }).model?.id;
           if (end.result?.usage) {
-            input.hooks.modelFinished({ startedAt: compactionStartedAt ?? new Date(), endedAt: new Date(), ...info, ...(model ? { model } : {}) });
+            trackHook(input.hooks.modelFinished({ startedAt: compactionStartedAt ?? new Date(), endedAt: new Date(), ...info, ...(model ? { model } : {}) }));
           }
         } else if (e.type === "message_start" && e.message?.role === "assistant") startedAt = new Date();
         else if (e.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" && typeof e.assistantMessageEvent.delta === "string") {
@@ -736,7 +740,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           usage.inputTokens += info.inputTokens;
           usage.outputTokens += info.outputTokens;
           usage.costUsd += info.costUsd;
-          input.hooks.modelFinished({ startedAt, endedAt: new Date(), ...info, ...(e.message.model ? { model: e.message.model } : {}) });
+          trackHook(input.hooks.modelFinished({ startedAt, endedAt: new Date(), ...info, ...(e.message.model ? { model: e.message.model } : {}) }));
           const final = textOf(e.message.content);
           if (final && !text) text = final;
         } else if (e.type === "tool_execution_start" && e.toolCallId && e.toolName) {
@@ -761,7 +765,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           if (call) {
             const output = textOf(e.result?.content);
             toolOutputs.push(output);
-            input.hooks.toolFinished(call, { ok: !(e.isError ?? e.result?.isError), output });
+            trackHook(input.hooks.toolFinished(call, { ok: !(e.isError ?? e.result?.isError), output }));
           }
         }
       });
@@ -810,6 +814,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         for (const release of toolHolds.values()) release();
         input.signal.removeEventListener("abort", onAbort);
         unsubscribe();
+        await Promise.all(hookTail);
         state.hooks = undefined;
         state.stall = undefined;
         if (bound.get(input.sessionId) === state) armIdle(input.sessionId, state);

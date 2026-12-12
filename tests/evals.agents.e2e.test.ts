@@ -7,6 +7,7 @@ import { runEvalCommand } from "../src/cli/evalCommand.js";
 import type { FakeTurnScript } from "../src/evals/runner/FakeAgentBackend.js";
 import type { CompleteInput } from "../src/agents/runtime/types.js";
 import { agentEvalHarness, realEvalYaml, type AgentEvalHarness } from "./helpers/agentEvalHarness.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { alreadyUp } from "./helpers/testInProcessService.js";
 
 const MANIFEST = "version: 1\nmodel: anthropic/claude-haiku-4-5\ncatalog:\n  pipelines: [pipelines]\n  tasks: [tasks]\n";
@@ -190,7 +191,7 @@ describe("agent evals end to end (in-process Host, fake engine, fake agent backe
     expect([...h.backend.executed].sort()).toEqual(["read", "read"]);
     const refs1 = await h.store.listEvalSubjectRefs(first, "agent");
     expect(refs1).toHaveLength(12);
-    for (const ref of refs1) expect((h.service as any).store.listApprovals(ref)).toEqual([]);
+    for (const ref of refs1) expect(await (h.service as any).store.listApprovals(LOCAL_OWNER, ref)).toEqual([]);
     expect(await h.service.pendingApprovals(h.root, { includeEval: true })).toEqual(before.approvals);
     const after = await h.service.listAllSessions(h.root, { limit: 50 } as never);
     expect(after.sessions.length).toBe(before.sessions);

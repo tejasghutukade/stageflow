@@ -157,7 +157,7 @@ describe("Host context", () => {
         release: async (id: string) => void released.push(id),
         dispose: async () => void (disposed += 1),
       };
-      const host = createAgentHostContext({ cwd: fixture.project, agentDir: fixture.home, connection: fixture.connection, backend, otlpSink: undefined });
+      const host = await createAgentHostContext({ cwd: fixture.project, agentDir: fixture.home, connection: fixture.connection, backend, otlpSink: undefined });
       await host.service.create(fixture.project, agentInput("pal"), { source: "console" });
       await host.service.setEnabled(fixture.project, "pal", true, { source: "console" });
       const session = await host.service.openSession(fixture.project, "pal", { source: "console" });

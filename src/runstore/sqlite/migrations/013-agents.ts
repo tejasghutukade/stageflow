@@ -3,7 +3,7 @@ import { PACKAGE_VERSION } from "../../../package-meta.js";
 
 /**
  * Project agents: revisions, sessions, transcript, approvals, turns, spans.
- * Read and written only by `AgentStore` (src/agents/store.ts); kept out of the
+ * Read and written only by `SqliteAgentStore`; kept out of the
  * run/stage-shaped RunStore port. `project_key` scopes rows to one project root.
  */
 export const MIGRATION_013 = {

@@ -4,6 +4,7 @@ import { createEvalGate, EvalGateRegistry } from "../src/agents/evalGate.js";
 import { EVAL_SESSION_SOURCE } from "../src/agents/evalSession.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import type { ConversationBackend } from "../src/agents/sessions.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -163,8 +164,8 @@ describe("eval sessions: hidden from operators", () => {
     expect(withEval.sessions.map((s) => s.id).sort()).toEqual([real.session.id, session.id].sort());
     expect(withEval.stats.total).toBe(2);
     expect((await fx.service.listSessions(fx.project, "helper", { limit: 10, includeEval: true })).sessions).toHaveLength(2);
-    expect(fx.service.listSessionsForRef(fx.project, "helper", "eval", "evr_1", 10)).toEqual([]);
-    expect(fx.service.listSessionsForRef(fx.project, "helper", "eval", "evr_1", 10, true)).toHaveLength(1);
+    expect(await fx.service.listSessionsForRef(fx.project, "helper", "eval", "evr_1", 10)).toEqual([]);
+    expect(await fx.service.listSessionsForRef(fx.project, "helper", "eval", "evr_1", 10, true)).toHaveLength(1);
     expect((await fx.service.getSession(fx.project, session.id)).messages).toHaveLength(2);
   });
 
@@ -180,8 +181,8 @@ describe("eval sessions: hidden from operators", () => {
   it("keeps boot recovery and by-id reads working", async () => {
     const fx = await setup({ helper: {} });
     const session = await fx.service.openSession(fx.project, "helper", { source: "eval", eval: {} });
-    expect(fx.store.sessionIdsOf(agentProjectKey(fx.project), "helper")).toContain(session.id);
-    expect(fx.service.recoverInterruptedTurns()).toBe(0);
+    expect(await fx.store.sessionIdsOf(LOCAL_OWNER, agentProjectKey(fx.project), "helper")).toContain(session.id);
+    expect(await fx.service.recoverInterruptedTurns()).toBe(0);
     expect((await fx.service.getSession(fx.project, session.id)).session.source).toBe("eval");
     expect(await fx.service.resumableTurns(fx.project)).toEqual([]);
     expect(await fx.service.scheduledAgents(fx.project)).toEqual([]);
@@ -223,7 +224,7 @@ describe("eval sessions: sub-agents", () => {
         const call = { id: "call_x", tool: "agent:worker", input: { message: "sub" } };
         input.hooks.toolStarted(call);
         const reply = await input.hooks.delegate("worker", "sub", "call_x");
-        input.hooks.toolFinished(call, { ok: true, output: reply });
+        await input.hooks.toolFinished(call, { ok: true, output: reply });
         return { text: `got ${reply}`, toolOutputs: [reply], usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.001 } };
       }
       return inner.complete(input);
@@ -233,10 +234,10 @@ describe("eval sessions: sub-agents", () => {
     const detail = await chat.send({ projectRoot: fx.project, agentId: "boss", sessionId: session.id, text: "go", source: "eval" });
     expect(detail.messages.at(-1)!.text).toBe("got child reply");
 
-    const children = fx.service.listChildSessions(session.id);
+    const children = await fx.service.listChildSessions(session.id);
     expect(children).toHaveLength(1);
     expect(children[0]).toMatchObject({ agentId: "worker", source: "eval", sourceRef: session.id });
-    expect(fx.service.listChildSessions("evr_9").map((s) => s.id).sort()).toEqual([session.id, children[0]!.id].sort());
+    expect((await fx.service.listChildSessions("evr_9")).map((s) => s.id).sort()).toEqual([session.id, children[0]!.id].sort());
     expect(backend.seen.at(-1)!.definition.model.id).toBe("openrouter/x");
     expect(backend.seen.at(-1)!.definition.evals.groundedness).toBe(false);
     expect((await fx.service.listSessions(fx.project, "worker", { limit: 10 })).sessions).toEqual([]);
@@ -254,7 +255,7 @@ describe("eval sessions: sub-agents", () => {
           const call = { id: "call_x", tool: "agent:worker", input: { message: "sub" } };
           input.hooks.toolStarted(call);
           const reply = await input.hooks.delegate("worker", "sub", "call_x");
-          input.hooks.toolFinished(call, { ok: true, output: reply });
+          await input.hooks.toolFinished(call, { ok: true, output: reply });
           return { text: reply, toolOutputs: [reply] };
         }
         return { text: "child reply", toolOutputs: [] };
@@ -263,7 +264,7 @@ describe("eval sessions: sub-agents", () => {
     const chat = new AgentChatController({ service: fx.service, backend });
     const session = await fx.service.openSession(fx.project, "boss", { source: "eval", sourceRef: "evr_9", eval: {} });
     const detail = await chat.send({ projectRoot: fx.project, agentId: "boss", sessionId: session.id, text: "go", source: "eval" });
-    const child = fx.service.listChildSessions(session.id)[0]!;
+    const child = (await fx.service.listChildSessions(session.id))[0]!;
     const span = detail.spans.find((s) => s.kind === "sub_agent")!;
     expect(span.attributes).toMatchObject({ "stageflow.sub_agent.session_id": child.id, "gen_ai.tool.call.id": "call_x" });
   });
@@ -277,7 +278,7 @@ describe("eval sessions: sub-agents", () => {
           const call = { id: "call_x", tool: "agent:worker", input: { message: "sub" } };
           input.hooks.toolStarted(call);
           const reply = await input.hooks.delegate("worker", "sub");
-          input.hooks.toolFinished(call, { ok: true, output: reply });
+          await input.hooks.toolFinished(call, { ok: true, output: reply });
           return { text: reply, toolOutputs: [] };
         }
         return { text: "child reply", toolOutputs: [] };
@@ -331,7 +332,7 @@ describe("eval sessions: cleanup", () => {
     const real = await chat.send({ projectRoot: fx.project, agentId: "worker", text: "real" });
     const session = await fx.service.openSession(fx.project, "boss", { source: "eval", sourceRef: "evr_1", eval: {} });
     await chat.send({ projectRoot: fx.project, agentId: "boss", sessionId: session.id, text: "go", source: "eval" });
-    const child = fx.service.listChildSessions(session.id)[0]!;
+    const child = (await fx.service.listChildSessions(session.id))[0]!;
 
     await expect(fx.service.deleteEvalSessions(fx.project, [real.session.id])).rejects.toMatchObject({ code: "agent.invalid" });
     await expect(chat.closeEvalSession(fx.project, real.session.id)).rejects.toMatchObject({ code: "agent.invalid" });

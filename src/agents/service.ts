@@ -19,23 +19,20 @@ import {
   type AgentIssue,
 } from "../config/loadAgent.js";
 import { attachmentIssuesFromFiles, readFunctionFile } from "../config/loadFunction.js";
-import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
 import { agentThreadKey, inboundDedupeKey, sessionThreadKey, type AgentInboundMessage } from "./communications/port.js";
 import {
   MemoryInboundEventStore,
   type InboundClaim,
   type InboundEventStore,
 } from "../inbound/inboundEventStore.js";
-import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { getRequestOwner } from "../owner/context.js";
 import { LOCAL_OWNER, OwnerScopeError, type OwnerScope } from "../owner/ownerScope.js";
 import { generateAgentId } from "./agentId.js";
 import { newWebChatSlug } from "./webChat/slug.js";
 import { ApprovalBroker } from "./approvalBroker.js";
+import type { AgentStorePort } from "./storePort.js";
 import { deliveryLedger, scheduleLedger, type DeliveryLedger, type ScheduleLedger } from "./ledgers.js";
 import { TurnLifecycle, type FinishInput } from "./turnLifecycle.js";
-import { purgeSessionArtifacts } from "../artifacts/sessionScope.js";
 import type { UiPart } from "../artifacts/uiPart.js";
 import { AgentError } from "./errors.js";
 import { applyEvalOverrides, EVAL_SESSION_SOURCE, isEvalSession, type EvalSessionOverrides } from "./evalSession.js";
@@ -46,7 +43,6 @@ import { exportTurnsToOtlp } from "./otlpExport.js";
 import { canApprove, effectiveAskFirst, isToolGranted, requiresAskFirst } from "./policy.js";
 import {
   agentProjectKey,
-  AgentStore,
   type AgentApproval,
   type AgentDefinitionRow,
   type AgentEvalScore,
@@ -174,9 +170,14 @@ const ROLLOVER_CARRIED_MESSAGES = 6;
 /** A channel thread's cost cap counts spend across rollovers inside this window. */
 const THREAD_COST_WINDOW_MS = 24 * 60 * 60_000;
 
+export type SessionFunctionPins = {
+  pinSession(projectRoot: string, sessionId: string, functionIds: readonly string[]): Promise<unknown>;
+};
+
 export class AgentService {
-  private readonly store: AgentStore;
-  private readonly connection: import("better-sqlite3").Database | undefined;
+  private readonly store: AgentStorePort;
+  private readonly functions: SessionFunctionPins | undefined;
+  private readonly purgeArtifacts: ((sessionIds: readonly string[]) => Promise<unknown>) | undefined;
   private readonly environment: AgentEnvironment;
   private readonly getConsumerPublication: (() => ConsumerPublicationGuard | undefined) | undefined;
   private readonly now: () => Date;
@@ -194,31 +195,29 @@ export class AgentService {
   private readonly inboundEvents: InboundEventStore;
 
   constructor(options: {
-    store: AgentStore;
-    connection?: import("better-sqlite3").Database;
+    store: AgentStorePort;
     environment?: AgentEnvironment;
     now?: () => Date;
     /** How long a file must be unchanged before its stamp is trusted (default 2 s). */
     treeTrustMs?: number;
     getConsumerPublication?: () => ConsumerPublicationGuard | undefined;
     inboundEvents?: InboundEventStore;
+    /** Pins function revisions onto a session. Host wiring supplies this; the service holds no database handle. */
+    functions?: SessionFunctionPins;
+    /** Deletes artifact rows for sessions. Artifacts are another domain; Host wiring supplies the call. */
+    purgeSessionArtifacts?: (sessionIds: readonly string[]) => Promise<unknown>;
   }) {
     this.store = options.store;
-    this.connection = options.connection;
-    this.inboundEvents =
-      options.inboundEvents ??
-      (options.connection !== undefined
-        ? new SqliteInboundEventStore(options.connection)
-        : options.store?.connection !== undefined
-          ? new SqliteInboundEventStore(options.store.connection)
-          : new MemoryInboundEventStore());
+    this.functions = options.functions;
+    this.purgeArtifacts = options.purgeSessionArtifacts;
+    this.inboundEvents = options.inboundEvents ?? new MemoryInboundEventStore();
     this.treeTrustMs = options.treeTrustMs ?? 2_000;
     this.environment = options.environment ?? NO_ENVIRONMENT;
     this.getConsumerPublication = options.getConsumerPublication;
     this.now = options.now ?? (() => new Date());
-    this.lifecycle = new TurnLifecycle(this.store, this.approvalBroker, () => this.iso());
-    this.deliveries = deliveryLedger(this.store, () => this.iso());
-    this.schedules = scheduleLedger(this.store);
+    this.lifecycle = new TurnLifecycle(this.store, this.approvalBroker, () => this.iso(), () => this.owner());
+    this.deliveries = deliveryLedger(this.store, () => this.iso(), () => this.owner());
+    this.schedules = scheduleLedger(this.store, () => this.owner());
   }
 
   /** The service clock, so waits and expiries agree with stored timestamps. */
@@ -330,24 +329,24 @@ export class AgentService {
       seen.add(agentId);
       const text = await readFile(path.join(this.dir(projectRoot), name), "utf8");
       const fileHash = sha256(text);
-      const row = this.store.getDefinition(projectKey, agentId);
+      const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
       if (row && row.fileHash === fileHash && !row.archived) continue;
-      this.applyFile(projectKey, agentId, text, fileHash, row);
+      await this.applyFile(projectKey, agentId, text, fileHash, row);
     }
-    for (const row of this.store.listDefinitions(projectKey)) {
+    for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
       if (!seen.has(row.agentId) && !row.archived) {
-        this.store.updateDefinitionState(projectKey, row.agentId, { archived: true, fileHash: null }, this.iso());
+        await this.store.updateDefinitionState(this.owner(), projectKey, row.agentId, { archived: true, fileHash: null }, this.iso());
       }
     }
   }
 
-  private applyFile(
+  private async applyFile(
     projectKey: string,
     agentId: string,
     text: string,
     fileHash: string,
     row: AgentDefinitionRow | undefined,
-  ): void {
+  ): Promise<void> {
     const now = this.iso();
     const parsed = parseAgentYaml(text);
     const issues: AgentIssue[] = !parsed.ok
@@ -357,18 +356,18 @@ export class AgentService {
         : agentMemoryIssues(parsed.value.memories);
     if (!parsed.ok || issues.length > 0) {
       if (!row || row.currentRevision === 0) {
-        this.store.recordInvalidNewDefinition(projectKey, agentId, fileHash, issues, now);
+        await this.store.recordInvalidNewDefinition(this.owner(), projectKey, agentId, fileHash, issues, now);
       } else {
-        this.store.updateDefinitionState(projectKey, agentId, { fileHash, issues, archived: false }, now);
+        await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues, archived: false }, now);
       }
       return;
     }
-    const current = row && row.currentRevision > 0 ? this.store.getRevision(projectKey, agentId, row.currentRevision) : undefined;
+    const current = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision) : undefined;
     if (current && sameDefinition(current.definition, parsed.value)) {
-      this.store.updateDefinitionState(projectKey, agentId, { fileHash, issues: [], archived: false }, now);
+      await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues: [], archived: false }, now);
       return;
     }
-    this.store.appendRevision(projectKey, {
+    await this.store.appendRevision(this.owner(), projectKey, {
       definition: parsed.value,
       yaml: text,
       source: "file",
@@ -393,7 +392,7 @@ export class AgentService {
     await writeFile(temporary, yaml);
     await rename(temporary, target);
     this.syncedTree.delete(path.resolve(projectRoot));
-    const revision = this.store.appendRevision(agentProjectKey(projectRoot), {
+    const revision = await this.store.appendRevision(this.owner(), agentProjectKey(projectRoot), {
       definition,
       yaml,
       source: actor.source,
@@ -424,23 +423,23 @@ export class AgentService {
     }
   }
 
-  private currentRevision(projectRoot: string, agentId: string): { row: AgentDefinitionRow; revision: AgentRevision } {
+  private async currentRevision(projectRoot: string, agentId: string): Promise<{ row: AgentDefinitionRow; revision: AgentRevision }> {
     const projectKey = agentProjectKey(projectRoot);
-    const row = this.store.getDefinition(projectKey, agentId);
+    const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
     if (!row || row.currentRevision === 0) throw new AgentError("agent.not_found");
     if (row.archived) throw new AgentError("agent.archived");
-    const revision = this.store.getRevision(projectKey, agentId, row.currentRevision);
+    const revision = await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision);
     if (!revision) throw new AgentError("agent.revision_not_found");
     return { row, revision };
   }
 
   /* ---------- reads ---------- */
 
-  private summarize(projectKey: string, row: AgentDefinitionRow, pending: Map<string, number>): AgentSummary {
-    const revision = row.currentRevision > 0 ? this.store.getRevision(projectKey, row.agentId, row.currentRevision) : undefined;
+  private async summarize(projectKey: string, row: AgentDefinitionRow, pending: Map<string, number>): Promise<AgentSummary> {
+    const revision = row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision) : undefined;
     const definition = revision?.definition;
     const since = new Date(this.now().getTime() - RECENT_WINDOW_MS).toISOString();
-    const sessionIssues = this.stalePinnedSessionIssues(projectKey, row.agentId);
+    const sessionIssues = await this.stalePinnedSessionIssues(projectKey, row.agentId);
     return {
       id: row.agentId,
       name: definition?.name ?? row.agentId,
@@ -463,23 +462,23 @@ export class AgentService {
       capture: definition?.observability.capture ?? null,
       webChatUrl: definition?.web_chat.enabled && definition.web_chat.slug ? `/chat/${definition.web_chat.slug}` : null,
       webChatNote: definition ? publicChatVisitorNote(definition) : null,
-      stats: this.store.sessionStats(projectKey, row.agentId, since),
+      stats: await this.store.sessionStats(this.owner(), projectKey, row.agentId, since),
       pendingApprovals: pending.get(row.agentId) ?? 0,
       updatedAt: row.updatedAt,
     };
   }
 
-  private stalePinnedSessionIssues(projectKey: string, agentId: string): AgentIssue[] {
-    for (const session of this.store.listSessions(projectKey, agentId, { limit: 50, status: "open" }).sessions) {
-      const revision = this.store.getRevision(projectKey, agentId, session.revision);
+  private async stalePinnedSessionIssues(projectKey: string, agentId: string): Promise<AgentIssue[]> {
+    for (const session of (await this.store.listSessions(this.owner(), projectKey, agentId, { limit: 50, status: "open" })).sessions) {
+      const revision = await this.store.getRevision(this.owner(), projectKey, agentId, session.revision);
       if (!revision) continue;
       const stale = stageflowStaleIssues(revision.definition);
       if (stale.length === 0) continue;
       return stale.map((issue) => ({ ...issue, path: issue.path || `sessions.${session.id}` }));
     }
     for (const status of ["running", "waiting"] as const) {
-      for (const session of this.store.listSessions(projectKey, agentId, { limit: 50, status }).sessions) {
-        const revision = this.store.getRevision(projectKey, agentId, session.revision);
+      for (const session of (await this.store.listSessions(this.owner(), projectKey, agentId, { limit: 50, status })).sessions) {
+        const revision = await this.store.getRevision(this.owner(), projectKey, agentId, session.revision);
         if (!revision) continue;
         const stale = stageflowStaleIssues(revision.definition);
         if (stale.length === 0) continue;
@@ -489,9 +488,9 @@ export class AgentService {
     return [];
   }
 
-  private pendingByAgent(projectKey: string): Map<string, number> {
+  private async pendingByAgent(projectKey: string): Promise<Map<string, number>> {
     const counts = new Map<string, number>();
-    for (const approval of this.store.listPendingApprovals(projectKey)) {
+    for (const approval of await this.store.listPendingApprovals(this.owner(), projectKey)) {
       counts.set(approval.agentId, (counts.get(approval.agentId) ?? 0) + 1);
     }
     return counts;
@@ -502,12 +501,11 @@ export class AgentService {
       this.exclusive(projectRoot, async () => {
         await this.sync(projectRoot);
         const projectKey = agentProjectKey(projectRoot);
-        this.expireApprovals();
-        const pending = this.pendingByAgent(projectKey);
-        return this.store
-          .listDefinitions(projectKey)
-          .filter((row) => !row.archived)
-          .map((row) => this.summarize(projectKey, row, pending));
+        await this.expireApprovals();
+        const pending = await this.pendingByAgent(projectKey);
+        const definitions = await this.store.listDefinitions(this.owner(), projectKey);
+        const visible = definitions.filter((row) => !row.archived);
+        return Promise.all(visible.map((row) => this.summarize(projectKey, row, pending)));
       }),
     );
   }
@@ -516,11 +514,11 @@ export class AgentService {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      const row = this.store.getDefinition(projectKey, agentId);
+      const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
       if (!row) throw new AgentError("agent.not_found");
-      const revision = row.currentRevision > 0 ? this.store.getRevision(projectKey, agentId, row.currentRevision) : undefined;
+      const revision = row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision) : undefined;
       return {
-        agent: this.summarize(projectKey, row, this.pendingByAgent(projectKey)),
+        agent: await this.summarize(projectKey, row, await this.pendingByAgent(projectKey)),
         definition: revision?.definition ?? null,
         yaml: revision?.yaml ?? null,
         warnings: revision ? await this.warningsFor(projectRoot, revision.definition) : [],
@@ -531,7 +529,7 @@ export class AgentService {
   /** The definition a session is pinned to. */
   async definitionAt(projectRoot: string, agentId: string, revision: number): Promise<AgentDefinition> {
     return this.agentAwait(async () => {
-      const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
+      const found = await this.store.getRevision(this.owner(), agentProjectKey(projectRoot), agentId, revision);
       if (!found) throw new AgentError("agent.revision_not_found");
       return found.definition;
     });
@@ -549,20 +547,20 @@ export class AgentService {
   }
 
   /** Every eval session below this one (sub-agents and theirs). */
-  listChildSessions(sessionId: string): AgentSession[] {
-    return this.store.listChildSessions(sessionId);
+  async listChildSessions(sessionId: string): Promise<AgentSession[]> {
+    return await this.store.listChildSessions(this.owner(), sessionId);
   }
 
   /** Delete eval sessions and everything below them. Refuses a session that is not an eval session. */
   async deleteEvalSessions(projectRoot: string, sessionIds: string[]): Promise<string[]> {
-    const roots = sessionIds.map((sessionId) => this.sessionInProject(projectRoot, sessionId));
+    const roots = await Promise.all(sessionIds.map((sessionId) => this.sessionInProject(projectRoot, sessionId)));
     const refused = roots.find((session) => !isEvalSession(session));
     if (refused) throw new AgentError("agent.invalid", `Session ${refused.id} is not an eval session`);
     const all = new Set<string>(roots.map((session) => session.id));
-    for (const root of roots) for (const child of this.store.listChildSessions(root.id)) all.add(child.id);
+    for (const root of roots) for (const child of await this.store.listChildSessions(this.owner(), root.id)) all.add(child.id);
     const ids = [...all];
-    await purgeSessionArtifacts(this.store.sqlite(), ids);
-    this.store.deleteSessions(ids);
+    if (this.purgeArtifacts) await this.purgeArtifacts(ids);
+    await this.store.deleteSessions(this.owner(), ids);
     for (const sessionId of ids) this.evalOverrides.delete(sessionId);
     return ids;
   }
@@ -573,19 +571,19 @@ export class AgentService {
    */
   async sweepEvalSessions(input: { runIds: string[]; olderThanMs: number; isReferenced: (sessionId: string) => Promise<boolean> | boolean }): Promise<number> {
     const roots = new Map<string, AgentSession>();
-    for (const session of this.store.listEvalRootSessions({ sourceRefs: input.runIds })) roots.set(session.id, session);
+    for (const session of await this.store.listEvalRootSessions(this.owner(), { sourceRefs: input.runIds })) roots.set(session.id, session);
     const cutoff = new Date(this.clockMs() - input.olderThanMs).toISOString();
-    for (const session of this.store.listEvalRootSessions({ createdBefore: cutoff })) {
+    for (const session of await this.store.listEvalRootSessions(this.owner(), { createdBefore: cutoff })) {
       if (!roots.has(session.id) && !(await input.isReferenced(session.id))) roots.set(session.id, session);
     }
     const all = new Set<string>();
     for (const root of roots.values()) {
       all.add(root.id);
-      for (const child of this.store.listChildSessions(root.id)) all.add(child.id);
+      for (const child of await this.store.listChildSessions(this.owner(), root.id)) all.add(child.id);
     }
     const ids = [...all];
-    await purgeSessionArtifacts(this.store.sqlite(), ids);
-    this.store.deleteSessions(ids);
+    if (this.purgeArtifacts) await this.purgeArtifacts(ids);
+    await this.store.deleteSessions(this.owner(), ids);
     for (const sessionId of ids) this.evalOverrides.delete(sessionId);
     return ids.length;
   }
@@ -656,12 +654,12 @@ export class AgentService {
     }
     if (definition.sub_agents.length > 0) {
       const projectKey = agentProjectKey(projectRoot);
-      definition.sub_agents.forEach((agentId, index) => {
-        const row = this.store.getDefinition(projectKey, agentId);
+      for (const [index, agentId] of definition.sub_agents.entries()) {
+        const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
         if (!row || row.archived || row.currentRevision === 0) {
           warnings.push({ path: `sub_agents.${index}`, code: "agent.sub_agent_unknown", message: `No agent named ${agentId}` });
         }
-      });
+      }
     }
     if (definition.channel) {
       const known = await this.environment.connectionIds();
@@ -711,9 +709,9 @@ export class AgentService {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      for (const row of this.store.listDefinitions(projectKey)) {
+      for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
         if (row.archived || row.currentRevision === 0) continue;
-        const definition = this.store.getRevision(projectKey, row.agentId, row.currentRevision)?.definition;
+        const definition = (await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision))?.definition;
         if (definition?.enabled && definition.web_chat.enabled && definition.web_chat.slug === slug) {
           return { agentId: row.agentId, definition };
         }
@@ -730,7 +728,7 @@ export class AgentService {
     if (typeof input.name !== "string" || input.name.trim().length === 0) return raw;
     const projectKey = agentProjectKey(projectRoot);
     const id = await generateAgentId(input.name, async (candidate) => {
-      if (this.store.getDefinition(projectKey, candidate)) return true;
+      if (await this.store.getDefinition(this.owner(), projectKey, candidate)) return true;
       return access(this.file(projectRoot, candidate)).then(
         () => true,
         () => false,
@@ -746,10 +744,14 @@ export class AgentService {
     const projectKey = agentProjectKey(projectRoot);
     const identityOf = async (id: string) => (await this.environment.connectionIdentity?.(id).catch(() => undefined)) ?? `connection:${id}`;
     const mine = await identityOf(connectionId);
-    const others = this.store
-      .listDefinitions(projectKey)
-      .filter((row) => !row.archived && row.currentRevision > 0 && row.agentId !== definition.id)
-      .map((row) => ({ agentId: row.agentId, connection: this.store.getRevision(projectKey, row.agentId, row.currentRevision)?.definition.channel?.connection_id }));
+    const definitions = (await this.store.listDefinitions(this.owner(), projectKey)).filter(
+      (row) => !row.archived && row.currentRevision > 0 && row.agentId !== definition.id,
+    );
+    const others = [];
+    for (const row of definitions) {
+      const revision = await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision);
+      others.push({ agentId: row.agentId, connection: revision?.definition.channel?.connection_id });
+    }
     for (const other of others) {
       if (!other.connection) continue;
       if (other.connection === connectionId) {
@@ -779,9 +781,9 @@ export class AgentService {
   private async publicWebChatIssues(projectRoot: string, definition: AgentDefinition): Promise<AgentIssue[]> {
     const projectKey = agentProjectKey(projectRoot);
     return publicToolsIdentityIssues(definition, async (id) => {
-      const row = this.store.getDefinition(projectKey, id);
+      const row = await this.store.getDefinition(this.owner(), projectKey, id);
       if (!row || row.currentRevision === 0) return null;
-      return this.store.getRevision(projectKey, id, row.currentRevision)?.definition ?? null;
+      return (await this.store.getRevision(this.owner(), projectKey, id, row.currentRevision))?.definition ?? null;
     });
   }
 
@@ -908,7 +910,7 @@ export class AgentService {
       if (conflicts.length > 0 || missing.length > 0 || functions.length > 0 || channelConsumer.length > 0) {
         throw new AgentError("agent.invalid", "Agent definition is invalid", [...conflicts, ...missing, ...functions, ...channelConsumer]);
       }
-      const existing = this.store.getDefinition(agentProjectKey(projectRoot), definition.id);
+      const existing = await this.store.getDefinition(this.owner(), agentProjectKey(projectRoot), definition.id);
       const onDisk = await access(this.file(projectRoot, definition.id)).then(
         () => true,
         (error: NodeJS.ErrnoException) => {
@@ -935,8 +937,8 @@ export class AgentService {
     let incoming = input.definition;
     if (typeof incoming === "object" && incoming !== null && !Array.isArray(incoming) && (incoming as Record<string, unknown>).web_chat === undefined) {
       const projectKey = agentProjectKey(projectRoot);
-      const row = this.store.getDefinition(projectKey, agentId);
-      const current = row && row.currentRevision > 0 ? this.store.getRevision(projectKey, agentId, row.currentRevision)?.definition : undefined;
+      const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
+      const current = row && row.currentRevision > 0 ? (await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision))?.definition : undefined;
       if (current) incoming = { ...(incoming as Record<string, unknown>), web_chat: current.web_chat };
     }
     const definition = await this.acceptOrThrow(projectRoot, this.prepareWebChat(incoming, "save"));
@@ -947,7 +949,7 @@ export class AgentService {
     }
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const { row, revision } = this.currentRevision(projectRoot, agentId);
+      const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
       const conflicts = await this.channelConflicts(projectRoot, definition);
       const missing = agentMemoryIssues(definition.memories);
@@ -966,7 +968,7 @@ export class AgentService {
   async setEnabled(projectRoot: string, agentId: string, enabled: boolean, actor: ChangeActor): Promise<AgentDetail> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const { row, revision } = this.currentRevision(projectRoot, agentId);
+      const { row, revision } = await this.currentRevision(projectRoot, agentId);
       const channelConsumer = enabled ? await this.channelConsumerPublicationIssues(projectRoot, revision.definition) : [];
       const missing = enabled ? [...agentMemoryIssues(revision.definition.memories), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
       if (enabled && (row.issues.length > 0 || missing.length > 0)) {
@@ -989,13 +991,13 @@ export class AgentService {
   async archive(projectRoot: string, agentId: string): Promise<void> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const row = this.store.getDefinition(agentProjectKey(projectRoot), agentId);
+      const row = await this.store.getDefinition(this.owner(), agentProjectKey(projectRoot), agentId);
       if (!row || row.archived) throw new AgentError("agent.not_found");
       this.syncedTree.delete(path.resolve(projectRoot));
       await rm(this.file(projectRoot, agentId), { force: true });
-      this.store.updateDefinitionState(agentProjectKey(projectRoot), agentId, { archived: true, fileHash: null }, this.iso());
+      await this.store.updateDefinitionState(this.owner(), agentProjectKey(projectRoot), agentId, { archived: true, fileHash: null }, this.iso());
     });
-    const sessionIds = this.store.sessionIdsOf(agentProjectKey(projectRoot), agentId);
+    const sessionIds = await this.store.sessionIdsOf(this.owner(), agentProjectKey(projectRoot), agentId);
     for (const listener of this.archiveListeners) {
       try {
         listener(agentId, sessionIds);
@@ -1013,15 +1015,15 @@ export class AgentService {
       this.exclusive(projectRoot, async () => {
         await this.sync(projectRoot);
         const projectKey = agentProjectKey(projectRoot);
-        if (!this.store.getDefinition(projectKey, agentId)) throw new AgentError("agent.not_found");
-        return this.store.listRevisions(projectKey, agentId);
+        if (!await this.store.getDefinition(this.owner(), projectKey, agentId)) throw new AgentError("agent.not_found");
+        return await this.store.listRevisions(this.owner(), projectKey, agentId);
       }),
     );
   }
 
   async getRevision(projectRoot: string, agentId: string, revision: number): Promise<AgentRevision> {
     return this.agentAwait(async () => {
-      const found = this.store.getRevision(agentProjectKey(projectRoot), agentId, revision);
+      const found = await this.store.getRevision(this.owner(), agentProjectKey(projectRoot), agentId, revision);
       if (!found) throw new AgentError("agent.revision_not_found");
       return found;
     });
@@ -1046,9 +1048,9 @@ export class AgentService {
   ): Promise<AgentDetail> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const { row, revision: current } = this.currentRevision(projectRoot, agentId);
+      const { row, revision: current } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
-      const target = this.store.getRevision(agentProjectKey(projectRoot), agentId, input.revision);
+      const target = await this.store.getRevision(this.owner(), agentProjectKey(projectRoot), agentId, input.revision);
       if (!target) throw new AgentError("agent.revision_not_found");
       const restored = parseAgentDefinition(target.definition);
       if (!restored.ok) throw new AgentError("agent.invalid", "That revision is invalid", restored.issues);
@@ -1077,14 +1079,14 @@ export class AgentService {
       await this.sync(projectRoot);
       const isEval = input.source === EVAL_SESSION_SOURCE;
       const projectKey = agentProjectKey(projectRoot);
-      const row = this.store.getDefinition(projectKey, agentId);
+      const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
       if (row && row.issues.length > 0) {
         throw new AgentError("agent.invalid", "Fix the agent definition before opening a session", row.issues);
       }
-      const { revision: current } = this.currentRevision(projectRoot, agentId);
+      const { revision: current } = await this.currentRevision(projectRoot, agentId);
       let revision = current;
       if (input.eval?.revision !== undefined && input.eval.revision !== current.revision) {
-        const pinned = this.store.getRevision(agentProjectKey(projectRoot), agentId, input.eval.revision);
+        const pinned = await this.store.getRevision(this.owner(), agentProjectKey(projectRoot), agentId, input.eval.revision);
         if (!pinned) throw new AgentError("agent.revision_not_found");
         revision = pinned;
       }
@@ -1103,28 +1105,27 @@ export class AgentService {
         createdAt: now,
         updatedAt: now,
       };
-      this.store.insertSession(agentProjectKey(projectRoot), session);
+      await this.store.insertSession(this.owner(), agentProjectKey(projectRoot), session);
       if (isEval) this.evalOverrides.set(session.id, input.eval ?? {});
       const functionIds = (revision.definition.tools.functions ?? []).map((item) => item.id);
-      if (functionIds.length > 0 && this.connection) {
-        const functions = new FunctionService({ store: new FunctionStore(this.connection) });
-        await functions.pinSession(projectRoot, session.id, functionIds);
+      if (functionIds.length > 0 && this.functions) {
+        await this.functions.pinSession(projectRoot, session.id, functionIds);
       }
       return session;
     });
   }
 
   /** Id of the session's pending approval, if a turn is waiting on a person. */
-  pendingApprovalFor(_projectRoot: string, sessionId: string): string | null {
-    return this.store.listApprovals(sessionId).find((approval) => approval.status === "pending")?.id ?? null;
+  async pendingApprovalFor(_projectRoot: string, sessionId: string): Promise<string | null> {
+    return (await this.store.listApprovals(this.owner(), sessionId)).find((approval) => approval.status === "pending")?.id ?? null;
   }
 
-  listSessionsForRef(projectRoot: string, agentId: string, source: string, sourceRef: string, limit: number, includeEval?: boolean): AgentSession[] {
-    return this.store.listSessionsForRef(agentProjectKey(projectRoot), agentId, source, sourceRef, limit, includeEval);
+  async listSessionsForRef(projectRoot: string, agentId: string, source: string, sourceRef: string, limit: number, includeEval?: boolean): Promise<AgentSession[]> {
+    return await this.store.listSessionsForRef(this.owner(), agentProjectKey(projectRoot), agentId, source, sourceRef, limit, includeEval);
   }
 
-  private sessionInProject(projectRoot: string, sessionId: string): AgentSession {
-    const session = this.store.getSession(sessionId);
+  private async sessionInProject(projectRoot: string, sessionId: string): Promise<AgentSession> {
+    const session = await this.store.getSession(this.owner(), sessionId);
     if (!session || session.projectKey !== agentProjectKey(projectRoot)) {
       throw new AgentError("agent.session_not_found");
     }
@@ -1132,18 +1133,18 @@ export class AgentService {
   }
 
   async getSession(projectRoot: string, sessionId: string): Promise<AgentSessionDetail> {
-    this.expireApprovals();
-    const session = this.sessionInProject(projectRoot, sessionId);
-    const approvals = this.store.listApprovals(sessionId);
+    await this.expireApprovals();
+    const session = await this.sessionInProject(projectRoot, sessionId);
+    const approvals = await this.store.listApprovals(this.owner(), sessionId);
     return {
-      session: this.store.getSession(sessionId)!,
-      messages: this.store.listMessages(sessionId),
-      turns: this.store.listTurns(sessionId),
-      spans: this.store.listSpansForSession(sessionId),
+      session: (await this.store.getSession(this.owner(), sessionId))!,
+      messages: await this.store.listMessages(this.owner(), sessionId),
+      turns: await this.store.listTurns(this.owner(), sessionId),
+      spans: await this.store.listSpansForSession(this.owner(), sessionId),
       approvals,
       pendingApproval: approvals.find((approval) => approval.status === "pending") ?? null,
-      evalScores: this.store.listEvalScores(session.id),
-      deliveries: this.store.listDeliveries(sessionId),
+      evalScores: await this.store.listEvalScores(this.owner(), session.id),
+      deliveries: await this.store.listDeliveries(this.owner(), sessionId),
     };
   }
 
@@ -1155,12 +1156,12 @@ export class AgentService {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      if (!this.store.getDefinition(projectKey, agentId)) throw new AgentError("agent.not_found");
-      this.expireApprovals();
+      if (!await this.store.getDefinition(this.owner(), projectKey, agentId)) throw new AgentError("agent.not_found");
+      await this.expireApprovals();
       const since = new Date(this.now().getTime() - RECENT_WINDOW_MS).toISOString();
       return {
-        ...this.store.listSessions(projectKey, agentId, query),
-        stats: this.store.sessionStats(projectKey, agentId, since, query.includeEval),
+        ...await this.store.listSessions(this.owner(), projectKey, agentId, query),
+        stats: await this.store.sessionStats(this.owner(), projectKey, agentId, since, query.includeEval),
       };
     });
   }
@@ -1174,36 +1175,36 @@ export class AgentService {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      this.expireApprovals();
+      await this.expireApprovals();
       const since = new Date(this.now().getTime() - RECENT_WINDOW_MS).toISOString();
       return {
-        ...this.store.listSessions(projectKey, agentId, query),
-        stats: this.store.sessionStats(projectKey, agentId, since, query.includeEval),
+        ...await this.store.listSessions(this.owner(), projectKey, agentId, query),
+        stats: await this.store.sessionStats(this.owner(), projectKey, agentId, since, query.includeEval),
       };
     });
   }
 
-  listSpans(projectRoot: string, sessionId: string): AgentSpan[] {
-    this.sessionInProject(projectRoot, sessionId);
-    return this.store.listSpansForSession(sessionId);
+  async listSpans(projectRoot: string, sessionId: string): Promise<AgentSpan[]> {
+    await this.sessionInProject(projectRoot, sessionId);
+    return await this.store.listSpansForSession(this.owner(), sessionId);
   }
 
   /** OTLP/JSON for every turn of a session (what "Export session traces" downloads). */
-  exportSessionOtlp(projectRoot: string, sessionId: string): Record<string, unknown> {
-    const session = this.sessionInProject(projectRoot, sessionId);
-    const spans = this.store.listSpansForSession(sessionId);
+  async exportSessionOtlp(projectRoot: string, sessionId: string): Promise<Record<string, unknown>> {
+    const session = await this.sessionInProject(projectRoot, sessionId);
+    const spans = await this.store.listSpansForSession(this.owner(), sessionId);
     return exportTurnsToOtlp(
-      this.store.listTurns(sessionId).map((turn) => ({ turn, spans: spans.filter((span) => span.turnId === turn.id) })),
+      (await this.store.listTurns(this.owner(), sessionId)).map((turn) => ({ turn, spans: spans.filter((span) => span.turnId === turn.id) })),
       { serviceName: "stageflow-agent-runtime", agentId: session.agentId },
     );
   }
 
   /** OTLP/JSON for one finished turn, for live export to a collector. */
-  exportTurnOtlp(projectRoot: string, turnId: string): Record<string, unknown> {
-    const turn = this.store.getTurn(turnId);
+  async exportTurnOtlp(projectRoot: string, turnId: string): Promise<Record<string, unknown>> {
+    const turn = await this.store.getTurn(this.owner(), turnId);
     if (!turn) throw new AgentError("agent.session_not_found");
-    const session = this.sessionInProject(projectRoot, turn.sessionId);
-    const spans = this.store.listSpansForSession(session.id).filter((span) => span.turnId === turnId);
+    const session = await this.sessionInProject(projectRoot, turn.sessionId);
+    const spans = (await this.store.listSpansForSession(this.owner(), session.id)).filter((span) => span.turnId === turnId);
     return exportTurnsToOtlp([{ turn, spans }], { serviceName: "stageflow-agent-runtime", agentId: session.agentId });
   }
 
@@ -1222,76 +1223,34 @@ export class AgentService {
     return this.agentAwait(() =>
       this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const session = this.sessionInProject(projectRoot, sessionId);
-      const { revision: live } = this.currentRevision(projectRoot, session.agentId);
+      const session = await this.sessionInProject(projectRoot, sessionId);
+      const { revision: live } = await this.currentRevision(projectRoot, session.agentId);
       if (!live.definition.enabled && !isEvalSession(session)) throw new AgentError("agent.disabled");
       if (session.status === "running" || session.status === "waiting") throw new AgentError("agent.session_busy");
       const definition = await this.effectiveDefinition(projectRoot, session);
       const staleIssues = stageflowStaleIssues(definition);
       if (staleIssues.length > 0) {
         const now = this.iso();
-        this.store.updateSession(sessionId, { status: "closed" }, now);
+        await this.store.updateSession(this.owner(), sessionId, { status: "closed" }, now);
         throw new AgentError("agent.stale_stageflow_tools", staleIssues[0]!.message, staleIssues);
       }
-      this.assertWithinLimits(definition, session);
+      await this.assertWithinLimits(definition, session);
       const now = this.iso();
-      return this.store.transaction(() => {
-        if (input.resumeTurnId) {
-          const prior = this.store.getTurn(input.resumeTurnId);
-          if (prior && prior.sessionId === sessionId && prior.status === "running") {
-            const userMessage = this.store.listMessages(sessionId).find((m) => m.turnId === prior.id && m.role === "user");
-            if (userMessage) {
-              const history = this.store.listMessages(sessionId).filter((m) => m.id !== userMessage.id);
-              this.store.updateSession(sessionId, { status: "running" }, now);
-              return { session: this.store.getSession(sessionId)!, definition, turn: prior, history, userMessage };
-            }
-          }
-        }
-        // A retry takes over the earlier turn's unanswered message instead of adding it a second time.
-        const retried = input.resumeTurnId ? this.store.listMessages(sessionId).find((m) => m.turnId === input.resumeTurnId && m.role === "user") : undefined;
-        const own = this.store.listMessages(sessionId).filter((m) => m.id !== retried?.id);
-        // A channel thread that rolled onto this session starts from the previous session's last few messages, so the
-        // agent keeps the conversation. They are context for the model only; this session's transcript stays its own.
-        const carried =
-          own.length === 0 && session.rolledFromSessionId !== undefined && input.allowCarriedHistory !== false
-            ? this.store.listMessages(session.rolledFromSessionId).slice(-ROLLOVER_CARRIED_MESSAGES)
-            : [];
-        const history = [...carried, ...own];
-        const turn = this.store.insertTurn({
-          id: id("turn"),
-          sessionId,
-          revision: session.revision,
-          traceId: randomBytes(16).toString("hex"),
-          status: "running",
-          errorCode: null,
-          inputTokens: null,
-          outputTokens: null,
-          costUsd: null,
-          startedAt: now,
-          endedAt: null,
-        });
-        let userMessage: AgentMessage;
-        if (retried) {
-          this.store.moveMessageToTurn(retried.id, turn.id);
-          userMessage = { ...retried, turnId: turn.id };
-        } else {
-          userMessage = this.store.appendMessage({
-            id: id("msg"),
-            sessionId,
-            turnId: turn.id,
-            role: "user",
-            author: input.author ?? null,
-            text: input.text,
-            createdAt: now,
-          });
-        }
-        this.store.updateSession(
-          sessionId,
-          { status: "running", ...(session.title ? {} : { title: titleFrom(input.text) }) },
-          now,
-        );
-        return { session: this.store.getSession(sessionId)!, definition, turn, history, userMessage };
+      const started = await this.store.startTurn(this.owner(), {
+        sessionId,
+        now,
+        ...(input.resumeTurnId ? { resumeTurnId: input.resumeTurnId } : {}),
+        text: input.text,
+        author: input.author ?? null,
+        messageId: id("msg"),
+        turnId: id("turn"),
+        traceId: randomBytes(16).toString("hex"),
+        revision: session.revision,
+        allowCarriedHistory: input.allowCarriedHistory !== false,
+        carryLimit: ROLLOVER_CARRIED_MESSAGES,
+        title: session.title ? null : titleFrom(input.text),
       });
+      return { ...started, definition };
       }),
     );
   }
@@ -1300,20 +1259,20 @@ export class AgentService {
    * Spend on this session and the sessions it rolled from, inside the window.
    * Always-on agents use the last 24 hours. The walk stops at 1000 sessions.
    */
-  private threadSpend(session: AgentSession, since: number): number {
+  private async threadSpend(session: AgentSession, since: number): Promise<number> {
     let spent = 0;
     const seen = new Set<string>();
     let cursor: { id: string; rolledFromSessionId?: string } | undefined = session;
     for (let depth = 0; cursor !== undefined && depth < 1000; depth += 1) {
       if (seen.has(cursor.id)) break;
       seen.add(cursor.id);
-      spent += this.store
-        .listTurns(cursor.id)
+      const turns = await this.store.listTurns(this.owner(), cursor.id);
+      spent += turns
         .filter((turn) => Date.parse(turn.startedAt) >= since)
         .reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0);
       const previousId = cursor.rolledFromSessionId;
       if (previousId === undefined) break;
-      cursor = this.store.getSession(previousId);
+      cursor = await this.store.getSession(this.owner(), previousId);
     }
     return spent;
   }
@@ -1322,30 +1281,30 @@ export class AgentService {
    * Thread spend in the last 24 hours, across rollovers. This is what decides whether a channel thread may roll
    * onto a new session: a rollover never resets it, and it clears once the window passes.
    */
-  private threadCostBlocked(definition: AgentDefinition, session: AgentSession): boolean {
+  private async threadCostBlocked(definition: AgentDefinition, session: AgentSession): Promise<boolean> {
     const { limits } = definition;
     if (limits.cost_usd === null) return false;
-    return this.threadSpend(session, this.now().getTime() - THREAD_COST_WINDOW_MS) >= limits.cost_usd;
+    return (await this.threadSpend(session, this.now().getTime() - THREAD_COST_WINDOW_MS)) >= limits.cost_usd;
   }
 
   /**
    * True when a new turn on this session is over its cost cap: the thread's last 24 hours, or (for agents that are
    * not always-on) everything this one session has spent.
    */
-  private costBlocked(definition: AgentDefinition, session: AgentSession): boolean {
+  private async costBlocked(definition: AgentDefinition, session: AgentSession): Promise<boolean> {
     const { limits } = definition;
     if (limits.cost_usd === null) return false;
-    if (this.threadCostBlocked(definition, session)) return true;
+    if (await this.threadCostBlocked(definition, session)) return true;
     if (limits.always_on) return false;
-    const sessionSpend = this.store.listTurns(session.id).reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0);
+    const sessionSpend = (await this.store.listTurns(this.owner(), session.id)).reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0);
     return sessionSpend >= limits.cost_usd;
   }
 
   /** The session ran out of turns or has been idle too long (never true for always-on agents). */
-  private turnOrTimeLimit(definition: AgentDefinition, session: AgentSession): { kind: "turns" | "minutes"; message: string } | null {
+  private async turnOrTimeLimit(definition: AgentDefinition, session: AgentSession): Promise<{ kind: "turns" | "minutes"; message: string } | null> {
     const { limits } = definition;
     if (limits.always_on) return null;
-    const turns = this.store.listTurns(session.id);
+    const turns = await this.store.listTurns(this.owner(), session.id);
     if (turns.length >= limits.max_turns) {
       return { kind: "turns", message: `This session reached its limit of ${limits.max_turns} turns.` };
     }
@@ -1367,10 +1326,10 @@ export class AgentService {
    * and turn caps. A channel thread rolls onto a new session at its turn or idle limit; its cost limit counts the
    * whole thread's last 24 hours, so a rollover does not reset it.
    */
-  private limitBlockReason(definition: AgentDefinition, session: AgentSession): { kind: "turns" | "minutes" | "cost"; message: string } | null {
+  private async limitBlockReason(definition: AgentDefinition, session: AgentSession): Promise<{ kind: "turns" | "minutes" | "cost"; message: string } | null> {
     const { limits } = definition;
-    if (this.costBlocked(definition, session)) {
-      const sessionSpend = this.store.listTurns(session.id).reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0);
+    if (await this.costBlocked(definition, session)) {
+      const sessionSpend = (await this.store.listTurns(this.owner(), session.id)).reduce((sum, turn) => sum + (turn.costUsd ?? 0), 0);
       const today = limits.always_on || sessionSpend < (limits.cost_usd ?? 0);
       return { kind: "cost", message: `This session reached its cost limit of $${limits.cost_usd}${today ? " for today" : ""}.` };
     }
@@ -1378,8 +1337,8 @@ export class AgentService {
   }
 
   /** Session limits (`limits` in the pinned revision) are checked before each new turn. */
-  private assertWithinLimits(definition: AgentDefinition, session: AgentSession): void {
-    const blocked = this.limitBlockReason(definition, session);
+  private async assertWithinLimits(definition: AgentDefinition, session: AgentSession): Promise<void> {
+    const blocked = await this.limitBlockReason(definition, session);
     if (blocked) throw new AgentError("agent.limit_reached", blocked.message, [], blocked.kind);
   }
 
@@ -1389,20 +1348,20 @@ export class AgentService {
    */
   async waitOnApproval(projectRoot: string, turnId: string, approvalId: string): Promise<"waiting" | "approved" | "denied" | "expired" | "inactive"> {
     return this.agentAwait(async () => {
-      const turn = this.store.getTurn(turnId);
+      const turn = await this.store.getTurn(this.owner(), turnId);
       if (!turn) throw new AgentError("agent.session_not_found");
-      this.sessionInProject(projectRoot, turn.sessionId);
-      return this.exclusive(projectRoot, async () => this.lifecycle.wait(turnId, approvalId));
+      await this.sessionInProject(projectRoot, turn.sessionId);
+      return this.exclusive(projectRoot, async () => await this.lifecycle.wait(turnId, approvalId));
     });
   }
 
   /** The wait is over (decided, expired): the turn runs again. */
   async resumeTurn(projectRoot: string, turnId: string): Promise<void> {
-    const turn = this.store.getTurn(turnId);
+    const turn = await this.store.getTurn(this.owner(), turnId);
     if (!turn) throw new AgentError("agent.session_not_found");
-    this.sessionInProject(projectRoot, turn.sessionId);
+    await this.sessionInProject(projectRoot, turn.sessionId);
     await this.exclusive(projectRoot, async () => {
-      this.lifecycle.resume(turnId);
+      await this.lifecycle.resume(turnId);
     });
   }
 
@@ -1410,12 +1369,12 @@ export class AgentService {
   async closeApproval(projectRoot: string, approvalId: string): Promise<void> {
     return this.agentAwait(() =>
       this.exclusive(projectRoot, async () => {
-        const approval = this.store.getApproval(approvalId);
+        const approval = await this.store.getApproval(this.owner(), approvalId);
         if (!approval) return;
-        this.sessionInProject(projectRoot, approval.sessionId);
-        this.lifecycle.closeApproval(approvalId);
-        const session = this.store.getSession(approval.sessionId);
-        if (session?.status === "waiting") this.store.updateSession(session.id, { status: "open" }, this.iso());
+        await this.sessionInProject(projectRoot, approval.sessionId);
+        await this.lifecycle.closeApproval(approvalId);
+        const session = await this.store.getSession(this.owner(), approval.sessionId);
+        if (session?.status === "waiting") await this.store.updateSession(this.owner(), session.id, { status: "open" }, this.iso());
       }),
     );
   }
@@ -1439,11 +1398,11 @@ export class AgentService {
     },
   ): Promise<AgentSessionDetail> {
     return this.agentAwait(async () => {
-      const turn = this.store.getTurn(turnId);
+      const turn = await this.store.getTurn(this.owner(), turnId);
       if (!turn) throw new AgentError("agent.session_not_found");
-      const session = this.sessionInProject(projectRoot, turn.sessionId);
+      const session = await this.sessionInProject(projectRoot, turn.sessionId);
       await this.exclusive(projectRoot, async () => {
-        this.lifecycle.finish(turnId, {
+        await this.lifecycle.finish(turnId, {
           status: input.status,
           errorCode: input.errorCode ?? null,
           ...((input.assistantText && input.assistantText.length > 0) || (input.assistantParts?.length ?? 0) > 0
@@ -1466,29 +1425,29 @@ export class AgentService {
     });
   }
 
-  recordSpan(projectRoot: string, span: AgentSpan): void {
-    const turn = this.store.getTurn(span.turnId);
+  async recordSpan(projectRoot: string, span: AgentSpan): Promise<void> {
+    const turn = await this.store.getTurn(this.owner(), span.turnId);
     if (!turn) throw new AgentError("agent.session_not_found");
-    this.sessionInProject(projectRoot, turn.sessionId);
-    this.store.insertSpan(span);
+    await this.sessionInProject(projectRoot, turn.sessionId);
+    await this.store.insertSpan(this.owner(), span);
   }
 
   /** Called at host start: turns that were running when the host stopped can't resume. */
   private interrupted: string[] = [];
 
-  recoverInterruptedTurns(): number {
-    const ids = this.store.interruptedTurnIds();
+  async recoverInterruptedTurns(): Promise<number> {
+    const ids = await this.store.interruptedTurnIds(this.owner());
     const resumable: string[] = [];
     let failed = 0;
     for (const turnId of ids) {
-      const turn = this.store.getTurn(turnId);
-      const session = turn ? this.store.getSession(turn.sessionId) : undefined;
+      const turn = await this.store.getTurn(this.owner(), turnId);
+      const session = turn ? await this.store.getSession(this.owner(), turn.sessionId) : undefined;
       if (session?.source === "imessage" && session.sourceRef && session.threadKey) {
-        this.store.updateSession(session.id, { status: "open" }, this.iso());
+        await this.store.updateSession(this.owner(), session.id, { status: "open" }, this.iso());
         resumable.push(turnId);
         continue;
       }
-      if (this.lifecycle.finish(turnId, { status: "failed", errorCode: "agent.host_restarted" })) failed += 1;
+      if (await this.lifecycle.finish(turnId, { status: "failed", errorCode: "agent.host_restarted" })) failed += 1;
     }
     this.interrupted = resumable;
     return failed;
@@ -1501,22 +1460,22 @@ export class AgentService {
   async resumableTurns(projectRoot: string): Promise<Array<{ agentId: string; sessionId: string; turnId: string; text: string; from: string; connectionId: string; provider: string; threadId: string }>> {
     const resumable = [];
     for (const turnId of this.interrupted.splice(0)) {
-      const turn = this.store.getTurn(turnId);
+      const turn = await this.store.getTurn(this.owner(), turnId);
       if (!turn) continue;
-      const session = this.store.getSession(turn.sessionId);
+      const session = await this.store.getSession(this.owner(), turn.sessionId);
       if (!session || session.source !== "imessage" || !session.sourceRef || !session.threadKey) continue;
       const definition = await this.definitionAt(projectRoot, session.agentId, session.revision).catch(() => undefined);
       if (!definition?.limits.always_on || !definition.enabled) continue;
       const stale = stageflowStaleIssues(definition);
       if (stale.length > 0) {
-        this.lifecycle.finish(turnId, {
+        await this.lifecycle.finish(turnId, {
           status: "failed",
           errorCode: "agent.stale_stageflow_tools",
           sessionStatus: "closed",
         });
         continue;
       }
-      const messages = this.store.listMessages(session.id).filter((m) => m.turnId === turnId);
+      const messages = (await this.store.listMessages(this.owner(), session.id)).filter((m) => m.turnId === turnId);
       const user = messages.find((m) => m.role === "user");
       if (!user || messages.some((m) => m.role === "assistant")) continue;
       const [, connectionId = "", threadId = ""] = session.threadKey.split("\0");
@@ -1528,25 +1487,25 @@ export class AgentService {
   /* ---------- channel deliveries ---------- */
 
   /** Sends a restart cut off may or may not have arrived; they wait for a person. */
-  settleInterruptedDeliveries(): string[] {
-    const ids = this.store.settleInterruptedDeliveries(this.iso());
-    this.lifecycle.replyUnconfirmed(ids);
+  async settleInterruptedDeliveries(): Promise<string[]> {
+    const ids = await this.store.settleInterruptedDeliveries(this.owner(), this.iso());
+    await this.lifecycle.replyUnconfirmed(ids);
     return ids;
   }
 
   /** A reply that did not get through makes its turn a failure; one that finally does puts it right. */
-  setReplyDelivered(turnId: string, delivered: boolean): void {
-    this.lifecycle.replyDelivery(turnId, delivered);
+  async setReplyDelivered(turnId: string, delivered: boolean): Promise<void> {
+    await this.lifecycle.replyDelivery(turnId, delivered);
   }
 
-  latestUndelivered(projectRoot: string, agentId: string): AgentDelivery | undefined {
-    return this.store.latestUndelivered(agentId, agentProjectKey(projectRoot));
+  async latestUndelivered(projectRoot: string, agentId: string): Promise<AgentDelivery | undefined> {
+    return await this.store.latestUndelivered(this.owner(), agentId, agentProjectKey(projectRoot));
   }
 
   /* ---------- approvals ---------- */
 
-  private expireApprovals(): void {
-    this.lifecycle.expireDue();
+  private async expireApprovals(): Promise<void> {
+    await this.lifecycle.expireDue();
   }
 
   async requestApproval(
@@ -1557,19 +1516,19 @@ export class AgentService {
     return this.agentAwait(() =>
       this.exclusive(projectRoot, async () => {
         await this.sync(projectRoot);
-        this.expireApprovals();
-        const session = this.sessionInProject(projectRoot, sessionId);
-        const { revision: live } = this.currentRevision(projectRoot, session.agentId);
+        await this.expireApprovals();
+        const session = await this.sessionInProject(projectRoot, sessionId);
+        const { revision: live } = await this.currentRevision(projectRoot, session.agentId);
         if (!live.definition.enabled && !isEvalSession(session)) throw new AgentError("agent.disabled");
         const definition = await this.effectiveDefinition(projectRoot, session);
         if (!isToolGranted(definition, input.tool)) throw new AgentError("agent.tool_not_granted");
         if (!requiresAskFirst(definition, input.tool, projectRoot)) throw new AgentError("agent.approval_not_required");
         const payloadHash = hashApprovalPayload(input.payload);
-        if (this.store.hasExecutedPayload(sessionId, payloadHash)) {
-          const prior = this.store.findApprovalByPayload(sessionId, payloadHash);
+        if (await this.store.hasExecutedPayload(this.owner(), sessionId, payloadHash)) {
+          const prior = await this.store.findApprovalByPayload(this.owner(), sessionId, payloadHash);
           if (prior) return prior;
         }
-        const existing = this.store.getPendingApproval(sessionId);
+        const existing = await this.store.getPendingApproval(this.owner(), sessionId);
         if (existing) {
           // One pending approval per session, and it only stands for the exact call it was raised for.
           if (existing.tool !== input.tool || existing.payloadHash !== payloadHash) throw new AgentError("agent.session_busy", "Another approval is already pending on this session");
@@ -1589,10 +1548,7 @@ export class AgentService {
           decidedAt: null,
           actor: null,
         };
-        this.store.transaction(() => {
-          this.store.insertApproval(approval);
-          this.store.updateSession(sessionId, { status: "waiting" }, approval.createdAt);
-        });
+        await this.store.recordApprovalWait(this.owner(), approval);
         return approval;
       }),
     );
@@ -1607,22 +1563,22 @@ export class AgentService {
     return this.agentAwait(() =>
       this.exclusive(projectRoot, async () => {
         await this.sync(projectRoot);
-        const session = this.sessionInProject(projectRoot, sessionId);
+        const session = await this.sessionInProject(projectRoot, sessionId);
         if (isEvalSession(session)) throw new AgentError("agent.session_eval_readonly", "Eval sessions are read only");
         const definition = await this.effectiveDefinition(projectRoot, session);
         if (!canApprove(definition, actor)) throw new AgentError("agent.approval_forbidden");
-        const pending = this.store.getPendingApproval(sessionId);
+        const pending = await this.store.getPendingApproval(this.owner(), sessionId);
         if (!pending) throw new AgentError("agent.approval_not_pending");
         if (Date.parse(pending.expiresAt) <= this.now().getTime()) {
-          this.expireApprovals();
+          await this.expireApprovals();
           throw new AgentError("agent.approval_expired");
         }
         if (decision === "approve") {
           // Disable while waiting refuses the action (R9); denial is always allowed.
-          const { revision: live } = this.currentRevision(projectRoot, session.agentId);
+          const { revision: live } = await this.currentRevision(projectRoot, session.agentId);
           if (!live.definition.enabled) throw new AgentError("agent.disabled");
         }
-        const decided = this.lifecycle.decide(pending, decision, actor);
+        const decided = await this.lifecycle.decide(pending, decision, actor);
         if (decided === "stale") throw new AgentError("agent.approval_not_pending");
         return decided.approval;
       }),
@@ -1631,8 +1587,8 @@ export class AgentService {
 
   async pendingApprovals(projectRoot: string, options: { includeEval?: boolean } = {}): Promise<Array<AgentApproval & { agentId: string }>> {
     return this.agentAwait(async () => {
-      this.expireApprovals();
-      return this.store.listPendingApprovals(agentProjectKey(projectRoot), options.includeEval);
+      await this.expireApprovals();
+      return await this.store.listPendingApprovals(this.owner(), agentProjectKey(projectRoot), options.includeEval);
     });
   }
 
@@ -1641,16 +1597,16 @@ export class AgentService {
   async prepareInbound(projectRoot: string, message: AgentInboundMessage): Promise<{ agentId: string; sessionId?: string }> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const { projectKey, target } = this.boundInbound(projectRoot, message);
+      const { projectKey, target } = await this.boundInbound(projectRoot, message);
       const threadKey = sessionThreadKey(message);
       if (threadKey === undefined) throw new AgentError("agent.sender_not_allowed");
-      const existing = this.store.findSessionByThread(projectKey, target.agentId, threadKey) ?? this.sessionKeyedByThreadOnly(projectKey, target.agentId, message, threadKey);
+      const existing = await this.store.findSessionByThread(this.owner(), projectKey, target.agentId, threadKey) ?? await this.sessionKeyedByThreadOnly(projectKey, target.agentId, message, threadKey);
       if (existing && isEvalSession(existing)) throw new AgentError("agent.session_not_found");
       return { agentId: target.agentId, ...(existing ? { sessionId: existing.id } : {}) };
     });
   }
 
-  private inboundOwner(): OwnerScope {
+  private owner(): OwnerScope {
     try {
       return getRequestOwner();
     } catch (err) {
@@ -1660,7 +1616,7 @@ export class AgentService {
   }
 
   private claimInbound(projectKey: string, message: AgentInboundMessage, receivedAt: string): Promise<InboundClaim> {
-    return this.inboundEvents.claim(this.inboundOwner(), {
+    return this.inboundEvents.claim(this.owner(), {
       source: `agent:${projectKey}`,
       dedupeKey: inboundDedupeKey(message),
       receivedAt,
@@ -1678,7 +1634,7 @@ export class AgentService {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      const owner = this.inboundOwner();
+      const owner = this.owner();
       const claim = await this.claimInbound(projectKey, message, this.iso());
       if (claim.status === "fresh") {
         await this.inboundEvents.complete(owner, claim.eventId, { fired: false });
@@ -1695,15 +1651,15 @@ export class AgentService {
   ): Promise<{ agentId: string; sessionId: string; duplicate: boolean }> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const { projectKey, target } = this.boundInbound(projectRoot, message);
+      const { projectKey, target } = await this.boundInbound(projectRoot, message);
       const threadKey = sessionThreadKey(message);
       // A conversation that belongs to one person cannot be continued by a message with no sender.
       if (threadKey === undefined) throw new AgentError("agent.sender_not_allowed");
       const now = this.iso();
-      const existing = this.store.findSessionByThread(projectKey, target.agentId, threadKey) ?? this.sessionKeyedByThreadOnly(projectKey, target.agentId, message, threadKey);
+      const existing = await this.store.findSessionByThread(this.owner(), projectKey, target.agentId, threadKey) ?? await this.sessionKeyedByThreadOnly(projectKey, target.agentId, message, threadKey);
       // Channel threads never continue an eval session, and this path never opens one.
       if (existing && isEvalSession(existing)) throw new AgentError("agent.session_not_found");
-      const owner = this.inboundOwner();
+      const owner = this.owner();
       const claim = await this.claimInbound(projectKey, message, now);
       if (claim.status !== "fresh") {
         if (!existing) throw new AgentError("agent.session_not_found");
@@ -1724,8 +1680,8 @@ export class AgentService {
             accountRemapped ||
             (existing &&
               definition &&
-              !this.threadCostBlocked(definition, existing) &&
-              this.turnOrTimeLimit(definition, existing) !== null),
+              !(await this.threadCostBlocked(definition, existing)) &&
+              (await this.turnOrTimeLimit(definition, existing)) !== null),
         );
         if (existing && !rollOver) {
           await this.inboundEvents.complete(owner, claim.eventId, { sessionId: existing.id });
@@ -1746,10 +1702,7 @@ export class AgentService {
           updatedAt: now,
         };
         // The thread index allows one session. A session past its turns or minutes gives the key up.
-        this.store.transaction(() => {
-          if (existing) this.store.clearSessionThread(existing.id, now);
-          this.store.insertSession(projectKey, session);
-        });
+        await this.store.adoptThreadSession(this.owner(), projectKey, existing ? existing.id : null, session, now);
         await this.inboundEvents.complete(owner, claim.eventId, { sessionId: session.id });
         return { agentId: target.agentId, sessionId: session.id, duplicate: false };
       } catch (err) {
@@ -1759,13 +1712,15 @@ export class AgentService {
     });
   }
 
-  private boundInbound(projectRoot: string, message: AgentInboundMessage) {
+  private async boundInbound(projectRoot: string, message: AgentInboundMessage) {
     const projectKey = agentProjectKey(projectRoot);
-    const bound = this.store
-      .listDefinitions(projectKey)
-      .filter((row) => !row.archived && row.currentRevision > 0)
-      .map((row) => this.store.getRevision(projectKey, row.agentId, row.currentRevision)!)
-      .filter((revision) => revision.definition.channel?.connection_id === message.connectionId);
+    const rows = (await this.store.listDefinitions(this.owner(), projectKey)).filter((row) => !row.archived && row.currentRevision > 0);
+    const revisions = [];
+    for (const row of rows) {
+      const revision = await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision);
+      if (revision) revisions.push(revision);
+    }
+    const bound = revisions.filter((revision) => revision.definition.channel?.connection_id === message.connectionId);
     const target = bound.find((revision) => revision.definition.enabled) ?? bound[0];
     if (!target) throw new AgentError("agent.unbound");
     if (!target.definition.enabled) throw new AgentError("agent.disabled");
@@ -1778,10 +1733,10 @@ export class AgentService {
    * A session opened before keys carried the sender is keyed by its thread alone. The person who started it
    * carries on in it; anyone else in that thread gets a session of their own.
    */
-  private sessionKeyedByThreadOnly(projectKey: string, agentId: string, message: AgentInboundMessage, threadKey: string): AgentSession | undefined {
+  private async sessionKeyedByThreadOnly(projectKey: string, agentId: string, message: AgentInboundMessage, threadKey: string): Promise<AgentSession | undefined> {
     const older = agentThreadKey(message);
     if (older === threadKey || !message.from) return undefined;
-    const session = this.store.findSessionByThread(projectKey, agentId, older);
+    const session = await this.store.findSessionByThread(this.owner(), projectKey, agentId, older);
     if (!session?.sourceRef) return undefined;
     const started = normalizeSender(session.sourceRef);
     const same = started === normalizeSender(message.from);
@@ -1798,11 +1753,10 @@ export class AgentService {
     operationKey: string,
     submit: () => Promise<void>,
   ): Promise<{ state: "submitted"; resent: boolean }> {
-    this.sessionInProject(projectRoot, sessionId);
-    const existing = this.store.getOutboundState(sessionId, operationKey);
-    if (existing === "submitted") return { state: "submitted", resent: false };
-    if (existing === "unknown") throw new AgentError("agent.outbound_unknown");
-    this.store.setOutboundState(sessionId, operationKey, "unknown", this.iso());
+    await this.sessionInProject(projectRoot, sessionId);
+    const claim = await this.store.claimOutbound(this.owner(), sessionId, operationKey, this.iso());
+    if (claim === "submitted") return { state: "submitted", resent: false };
+    if (claim === "unknown") throw new AgentError("agent.outbound_unknown");
     try {
       await submit();
     } catch (error) {
@@ -1810,7 +1764,7 @@ export class AgentService {
       const why = (error as { code?: unknown } | null)?.code ?? (error instanceof Error ? error.message : String(error));
       throw new AgentError("agent.outbound_unknown", `The reply could not be sent: ${String(why)}`);
     }
-    this.store.setOutboundState(sessionId, operationKey, "submitted", this.iso());
+    await this.store.setOutboundState(this.owner(), sessionId, operationKey, "submitted", this.iso());
     return { state: "submitted", resent: true };
   }
 
@@ -1821,9 +1775,9 @@ export class AgentService {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
       const rows: Array<{ agentId: string; schedule: NonNullable<AgentDefinition["schedule"]> }> = [];
-      for (const row of this.store.listDefinitions(projectKey)) {
+      for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
         if (row.archived || row.currentRevision === 0) continue;
-        const definition = this.store.getRevision(projectKey, row.agentId, row.currentRevision)?.definition;
+        const definition = (await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision))?.definition;
         if (definition?.enabled && definition.schedule) rows.push({ agentId: row.agentId, schedule: definition.schedule });
       }
       return rows;

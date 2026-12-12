@@ -39,7 +39,7 @@ describe("reply delivery under overlapping sweeps", () => {
 
     failing = false;
     clock.advance(10_000);
-    expect(service.deliveries.due()).toHaveLength(2);
+    expect(await service.deliveries.due()).toHaveLength(2);
     const first = delivery.sweep();
     const second = delivery.sweep();
     await vi.waitFor(() => expect(sends.length).toBeGreaterThanOrEqual(4));
@@ -50,7 +50,7 @@ describe("reply delivery under overlapping sweeps", () => {
     expect(sends).toHaveLength(4);
     expect(new Set(sends).size).toBe(4);
     expect(counts[0]! + counts[1]!).toBe(2);
-    expect(service.deliveries.due()).toEqual([]);
+    expect(await service.deliveries.due()).toEqual([]);
     delivery.stop();
   });
 
@@ -67,12 +67,12 @@ describe("reply delivery under overlapping sweeps", () => {
     const router = new AgentInboundRouter({ service, chat, connections: { find: () => undefined, reply }, projectRoot: project, delivery });
     await router.deliver(inbound("1"));
     await vi.waitFor(() => expect(sends).toHaveLength(1));
-    const turnId = service.deliveries.get(
+    const turnId = await service.deliveries.get(
       (await service.getSession(project, (await service.listSessions(project, "pal", { limit: 1 })).sessions[0]!.id)).turns[0]!.id,
     )!.turnId;
     // delivered: neither a sweep nor a second claim can send it again
-    expect(service.deliveries.claim(turnId, "retry")).toBeUndefined();
-    expect(service.deliveries.claim(turnId, "first")).toBeUndefined();
+    expect(await service.deliveries.claim(turnId, "retry")).toBeUndefined();
+    expect(await service.deliveries.claim(turnId, "first")).toBeUndefined();
     expect(sends).toHaveLength(1);
   });
 });
