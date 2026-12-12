@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.24] - 2026-12-12
+
+### Added
+- Internal: a workspace snapshot and restore interface (`WorkspaceSnapshots`) with a local no-op and an in-memory implementation, and an optional `snapshots` port on the next engine that snapshots a waiting run and restores before it continues (`WorkspaceSnapshotted`, `WorkspaceRestored`). Not wired into real runs; no behaviour change.
+
 ## [0.73.23] - 2026-12-12
 
 ### Changed

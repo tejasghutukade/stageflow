@@ -107,6 +107,14 @@ const cases: Record<RunEventType, { valid: unknown; invalid: unknown }> = {
     valid: { type: "SchedulingHalted", stageInstanceId: "a", code: "ROUTE_IF_FIELD_MISSING", reason: "r" },
     invalid: { type: "SchedulingHalted", stageInstanceId: "a", code: "OTHER", reason: "r" },
   },
+  WorkspaceSnapshotted: {
+    valid: { type: "WorkspaceSnapshotted", snapshotId: "local:run-1" },
+    invalid: { type: "WorkspaceSnapshotted", snapshotId: "" },
+  },
+  WorkspaceRestored: {
+    valid: { type: "WorkspaceRestored", snapshotId: "local:run-1" },
+    invalid: { type: "WorkspaceRestored" },
+  },
   TimerFired: {
     valid: { type: "TimerFired", timerId: "t" },
     invalid: { type: "TimerFired", timerId: "" },

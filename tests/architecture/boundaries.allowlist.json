@@ -272,6 +272,7 @@
     "src/telemetry/consent.ts",
     "src/toolExecutor/container.ts",
     "src/toolExecutor/local.ts",
+    "src/toolExecutor/memoryWorkspaceSnapshots.ts",
     "src/tools/publishArtifact.ts",
     "src/update/cache.ts",
     "src/update/detachedUpdater.mjs",
