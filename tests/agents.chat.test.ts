@@ -55,7 +55,7 @@ describe("agent chat turns", () => {
       const { service, project } = await enabledAgent({ observability: { capture } });
       const chat = new AgentChatController({ service, backend: scriptedBackend(() => "token sk-ant-api03-SECRETSECRETSECRETSECRET") });
       const detail = await chat.send({ projectRoot: project, agentId: "helper", text: "hi" });
-      const spans = service.listSpans(project, detail.session.id);
+      const spans = await service.listSpans(project, detail.session.id);
       expect(spans.length > 0).toBe(expectSpan);
       if (!expectSpan) continue;
       const root = spans.find((span) => span.kind === "agent")!;

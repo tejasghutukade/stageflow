@@ -27,7 +27,7 @@ export const MIGRATION_038 = {
     }
     db.exec(`
 CREATE TABLE agent_definitions_owner (
-  owner_scope TEXT NOT NULL,
+  owner_scope TEXT NOT NULL DEFAULT 'local',
   project_key TEXT NOT NULL,
   agent_id TEXT NOT NULL,
   current_revision INTEGER NOT NULL,
@@ -46,7 +46,7 @@ DROP TABLE agent_definitions;
 ALTER TABLE agent_definitions_owner RENAME TO agent_definitions;
 
 CREATE TABLE agent_revisions_owner (
-  owner_scope TEXT NOT NULL,
+  owner_scope TEXT NOT NULL DEFAULT 'local',
   project_key TEXT NOT NULL,
   agent_id TEXT NOT NULL,
   revision INTEGER NOT NULL,
@@ -67,7 +67,7 @@ DROP TABLE agent_revisions;
 ALTER TABLE agent_revisions_owner RENAME TO agent_revisions;
 
 CREATE TABLE agent_schedules_owner (
-  owner_scope TEXT NOT NULL,
+  owner_scope TEXT NOT NULL DEFAULT 'local',
   project_key TEXT NOT NULL,
   agent_id TEXT NOT NULL,
   next_run_at TEXT NOT NULL,
