@@ -4,7 +4,7 @@ import type { ArtifactExpiredReason, ArtifactRow } from "./record.js";
 import { loadStoredLiveBindings } from "./htmlManifest.js";
 import { argsHash, type LiveBinding } from "./manifest.js";
 import { storedProjectMatches } from "./projectIdentity.js";
-import { liveRefreshState } from "./refresh.js";
+import { liveRefreshState, successfulSnapshots } from "./refresh.js";
 import { artifactSearchTerms } from "./search.js";
 import type {
   ArtifactContentRow,
@@ -457,12 +457,13 @@ export class MemoryArtifactStore implements ArtifactStorePort {
       pinned: false,
     };
     if (input.failAfterInsert) throw new Error("injected publish version insert failure");
-    const keepSnapshots = new Set(input.liveBindings?.map((binding) => `${binding.id}\0${argsHash(binding.args)}`) ?? []);
     this.recordAttempt(owner, input.storageKey, input.version, input.attempt);
+    const versions = [...(existing?.versions ?? []), version];
+    const reconciled = reconcileSnapshots(existing?.snapshots ?? [], input.liveBindings, versions, input.version);
     entries.set(input.storageKey, {
-      artifact,
-      versions: [...(existing?.versions ?? []), version],
-      snapshots: (existing?.snapshots ?? []).filter((snapshot) => keepSnapshots.has(`${snapshot.binding_id}\0${snapshot.args_hash}`)),
+      artifact: { ...artifact, ...reconciled.live },
+      versions,
+      snapshots: reconciled.snapshots,
       approvals: existing?.approvals ?? new Map(),
     });
   }
@@ -930,6 +931,38 @@ function newestFirst(rows: OriginApprovalRow[]): OriginApprovalRow[] {
   return rows.sort((a, b) =>
     a.approved_at === b.approved_at ? compare(b.origins_hash, a.origins_hash) : compare(b.approved_at, a.approved_at),
   );
+}
+
+/**
+ * What a new version does to live snapshots, as the SQLite store's reconcile does it: drop the ones
+ * the version no longer asks for (or whose binding now calls another function), then set the live
+ * status from what is left.
+ */
+function reconcileSnapshots(
+  snapshots: readonly ArtifactSnapshotRow[],
+  bindings: readonly LiveBinding[] | null,
+  versions: readonly MemoryVersionInput[],
+  version: number,
+): {
+  snapshots: ArtifactSnapshotRow[];
+  live: Pick<MemoryArtifactInput, "live_status" | "last_refreshed_at" | "last_error_code">;
+} {
+  const reset = { live_status: null, last_refreshed_at: null, last_error_code: null };
+  if (bindings === null) return { snapshots: [], live: reset };
+  const keep = new Set(bindings.map((binding) => `${binding.id}\0${argsHash(binding.args)}`));
+  const previous = version > 1 ? versions.find((item) => item.version === version - 1) : undefined;
+  const previousFunctions = new Map<string, string>();
+  for (const binding of loadStoredLiveBindings(previous?.manifest_json ?? null)?.bindings ?? []) {
+    previousFunctions.set(binding.id, binding.function);
+  }
+  for (const binding of bindings) {
+    const before = previousFunctions.get(binding.id);
+    if (before !== undefined && before !== binding.function) keep.delete(`${binding.id}\0${argsHash(binding.args)}`);
+  }
+  const kept = snapshots.filter((snapshot) => keep.has(`${snapshot.binding_id}\0${snapshot.args_hash}`));
+  if (successfulSnapshots(kept, bindings).length === 0) return { snapshots: kept, live: reset };
+  const state = liveRefreshState(kept, bindings);
+  return { snapshots: kept, live: { live_status: state.status, last_refreshed_at: state.last_refreshed_at, last_error_code: null } };
 }
 
 function compare(a: string, b: string): number {

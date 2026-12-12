@@ -458,6 +458,7 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
         liveBindings: [binding("a", "f1")],
       });
       expect((await store.listSnapshots(LOCAL_OWNER, "live2")).map((row) => row.binding_id)).toEqual(["a"]);
+      expect(await store.getLiveRow(LOCAL_OWNER, "live2")).toMatchObject({ live_status: "fresh", last_refreshed_at: NOW, last_error_code: null });
       await store.commitVersion(LOCAL_OWNER, {
         storageKey: "live2",
         version: 3,
@@ -473,6 +474,42 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
         liveBindings: null,
       });
       expect(await store.listSnapshots(LOCAL_OWNER, "live2")).toEqual([]);
+      expect(await store.getLiveRow(LOCAL_OWNER, "live2")).toMatchObject({ live_status: null, last_refreshed_at: null, last_error_code: null });
+    });
+
+    it("drops a snapshot whose binding now calls another function and resets the live status", async () => {
+      const { store, seed } = await create();
+      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const same = argsHash({});
+      const liveManifest = (fn: string) =>
+        JSON.stringify({
+          kind: "live.declarative",
+          format: "openui-lang",
+          library: { name: "stageflow", version: "1.0.0" },
+          bindings: [{ id: "rows", function: fn, args: {} }],
+        });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("live4", "board", { kind: "live.declarative", live_status: "fresh", last_refreshed_at: NOW }),
+        versions: [versionRow("live4", 1, { manifest_json: liveManifest("revenue_by_week") })],
+        snapshots: [{ binding_id: "rows", args_hash: same, value_json: "1", fetched_at: NOW, duration_ms: 1, status: "ok", error_code: null }],
+      });
+      await store.commitVersion(LOCAL_OWNER, {
+        storageKey: "live4",
+        version: 2,
+        id: "board",
+        projectRootId: PROJECT,
+        ownerColumns: { owner_kind: "stage", owner_pipeline: "sales", owner_stage: "report", owner_agent: null },
+        kind: "live.declarative",
+        row: { title: "board", description: null, tagsJson: "[]", summary: null, scope: "project", expiresAt: null, now: NOW },
+        provenance: { source: "api", sourceRunId: null, sourceStageId: null, sourceAttempt: null, sourceSessionId: null, hidden: 0 },
+        versionRow: { contentType: "application/json", sizeBytes: 1, contentHash: "h2", manifestJson: liveManifest("costs_by_week"), relativePath: "body.json" },
+        attempt: null,
+        search: { title: "board", description: null, tagsJson: "[]", summary: null, ownerText: "x", projectRootId: PROJECT, kind: "live.declarative", body: "" },
+        liveBindings: [{ id: "rows", function: "costs_by_week", args: {} }],
+      });
+      expect(await store.listSnapshots(LOCAL_OWNER, "live4")).toEqual([]);
+      expect(await store.getLiveRow(LOCAL_OWNER, "live4")).toMatchObject({ live_status: null, last_refreshed_at: null });
     });
 
     it("records attempt publishes and lists a run's published versions", async () => {
