@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
@@ -189,7 +189,7 @@ async function publishLive(
 ) {
   const db = sqliteConnectionFromStore(store)!;
   const roots = await catalogRootsForArtifacts(store);
-  return publishArtifact(db, {
+  return publishArtifact(sqlitePublishStores(db), {
     owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
     projectRoot: project,
     id: "weekly",
@@ -283,7 +283,7 @@ describe("live artifact publish and refresh", () => {
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     const attempt = (manifestBody: unknown) =>
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",
@@ -342,7 +342,7 @@ source: |
     await writeAgent(project, []);
     const roots = await catalogRootsForArtifacts(store);
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "agent", agent: "helper" },
         projectRoot: project,
         id: "board",
@@ -355,7 +355,7 @@ source: |
       }),
     ).rejects.toMatchObject({ code: "artifact.binding_not_granted" });
     await writeAgent(project, ["revenue_by_week"]);
-    const agent = await publishArtifact(db, {
+    const agent = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "agent", agent: "helper" },
       projectRoot: project,
       id: "board",
@@ -440,10 +440,10 @@ source: |
     await expect(readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "stage:sales:summarize", "weekly", other, roots)).rejects.toMatchObject({
       code: "artifact.not_found",
     });
-    await expect(deletePublishedArtifact(db, "stage:sales:summarize", "weekly", other, roots)).rejects.toMatchObject({
+    await expect(deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", other, roots)).rejects.toMatchObject({
       code: "artifact.not_found",
     });
-    await expect(deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots)).resolves.toMatchObject({
+    await expect(deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", project, roots)).resolves.toMatchObject({
       project_root: "workspace",
     });
   });
@@ -956,7 +956,7 @@ describe("live artifact fix pass", () => {
         {
           projectRoot: project,
           invoke: async () => {
-            await deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots, services.refresh);
+            await deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", project, roots, services.refresh);
             return okView({ weeks: 99 });
           },
         },
@@ -1132,7 +1132,7 @@ stages:
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     const attempt = () =>
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",
@@ -1208,7 +1208,7 @@ stages:
 `,
     );
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "second",
@@ -1230,7 +1230,7 @@ stages:
         - id: revenue_by_week
 `,
     );
-    const fromCanonical = await publishArtifact(db, {
+    const fromCanonical = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "third",
@@ -1247,7 +1247,7 @@ stages:
        VALUES (?, 'missing', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "agent", agent: "missing" },
         projectRoot: project,
         id: "board",
@@ -1279,7 +1279,7 @@ stages:
         return readFile(file, "utf8");
       },
     });
-    const published = await publishArtifact(db, {
+    const published = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "weekly",
@@ -1296,7 +1296,7 @@ stages:
 
     failures = 8;
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "again",
@@ -1423,7 +1423,7 @@ stages:
     expect(refused.last_error_code).toBe("artifact.resource_limit");
     expect(refused.retry_after_seconds).toBe(30);
     const publishUnderLoad = publishLive(store, project, { title: "Under load" });
-    const deletePromise = deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots, services.refresh);
+    const deletePromise = deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", project, roots, services.refresh);
     release();
     const settled = await Promise.all([publishUnderLoad, deletePromise, slow]);
     expect(settled[0]).toMatchObject({ version: expect.any(Number) });

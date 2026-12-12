@@ -1,3 +1,4 @@
+import { sqlitePublishStores, sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -132,7 +133,7 @@ async function publish(
 ) {
   const db = sqliteConnectionFromStore(store)!;
   const roots = await catalogRootsForArtifacts(store);
-  await publishArtifact(db, {
+  await publishArtifact(sqlitePublishStores(db), {
     owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
     projectRoot: project,
     id: "weekly",
@@ -452,7 +453,7 @@ describe("refresh at scale", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const other = services.refresh.refreshArtifact(db, { projectRoot: project, invoke: async () => okView() }, key, { bindingIds: ["totals"] }).catch((error) => error);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const deleted = deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots, services.refresh);
+    const deleted = deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", project, roots, services.refresh);
     release();
     await slow;
     await expect(other).resolves.toMatchObject({ code: "artifact.not_found" });

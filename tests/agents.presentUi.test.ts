@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -339,7 +340,7 @@ describe("presentArtifact", () => {
 
   it("returns a ui part for this project and refuses another project's key", async () => {
     const { db, roots, projectA, projectB } = await openProjects();
-    const published = await publishArtifact(db, {
+    const published = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: projectA,
       id: "weekly",

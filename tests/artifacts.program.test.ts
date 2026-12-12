@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -401,7 +402,7 @@ describe("live program publish", () => {
     const roots = await catalogRootsForArtifacts(store);
     const bad = 'root = NotAThing("x")';
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",
@@ -426,7 +427,7 @@ describe("live program publish", () => {
     const entries = await readdir(stored).catch(() => []);
     expect(entries).toEqual([]);
     const good = 'root = TextContent("card")';
-    const published = await publishArtifact(db, {
+    const published = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "weekly",
@@ -441,7 +442,7 @@ describe("live program publish", () => {
     });
     expect(published.version).toBe(1);
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "other",

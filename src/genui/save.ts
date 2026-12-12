@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { scrubSecrets } from "../compaction/scrub.js";
@@ -111,7 +112,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   id ??= `card_${randomBytes(8).toString("hex")}`;
   const manifest = cardArtifactManifest(card);
   try {
-    const published = await runGenUiPort(() => publishArtifact(db, {
+    const published = await runGenUiPort(() => publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: surface.projectRoot,
       id,

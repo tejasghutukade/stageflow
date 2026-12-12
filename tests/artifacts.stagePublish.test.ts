@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -774,7 +774,7 @@ describe("expect attempts and eval publishes", () => {
     const listed = withPublishedArtifacts(store, evalRun.runId, [{ stage_id: "publish-note", status: "succeeded" }]);
     expect(listed[0]?.published_artifacts?.[0]?.key).toBe("eval:stage:publish-note:publish-note/note");
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "eval:publish-note", stage: "publish-note" },
         projectRoot: project,
         id: "note",

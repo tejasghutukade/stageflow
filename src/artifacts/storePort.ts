@@ -1,4 +1,5 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
+import type { LiveBinding } from "./manifest.js";
 import type { ArtifactOwner } from "./owners.js";
 import type { ArtifactExpiredReason, ArtifactRow, ArtifactStatus } from "./record.js";
 
@@ -154,6 +155,72 @@ export type IndexedRepairRow = IndexedFileRow & {
   joined_run_id: string | null;
 };
 
+/** What a publish learns about the artifact it is about to replace. */
+export type PublishedHeadRow = {
+  origin: string;
+  kind: string;
+  current_version: number;
+  content_hash: string | null;
+  storage: string | null;
+};
+
+/** The text the search index holds for one artifact. */
+export type ArtifactSearchFields = {
+  title: string;
+  description: string | null;
+  tagsJson: string;
+  summary: string | null;
+  ownerText: string;
+  projectRootId: string;
+  kind: string;
+  body: string;
+};
+
+/** The row a stage attempt leaves for each artifact it publishes. */
+export type AttemptPublishInput = { runId: string; stageId: string; attempt: number; unchanged: boolean; createdAt: string };
+
+/** Fields a publish writes to the artifact row. */
+export type PublishRowFields = {
+  title: string;
+  description: string | null;
+  tagsJson: string;
+  summary: string | null;
+  scope: "project" | "session";
+  expiresAt: string | null;
+  now: string;
+};
+
+export type PublishProvenanceFields = {
+  source: string;
+  sourceRunId: string | null;
+  sourceStageId: string | null;
+  sourceAttempt: number | null;
+  sourceSessionId: string | null;
+  hidden: number;
+};
+
+/** One new version of a published artifact, written with everything that must change with it. */
+export type CommitVersionInput = {
+  storageKey: string;
+  version: number;
+  id: string;
+  projectRootId: string;
+  /** The owner columns of a new artifact row: `owner_kind`, `owner_pipeline`, `owner_stage`, `owner_agent`. */
+  ownerColumns: { owner_kind: string; owner_pipeline: string | null; owner_stage: string | null; owner_agent: string | null };
+  kind: string;
+  row: PublishRowFields;
+  provenance: PublishProvenanceFields;
+  versionRow: { contentType: string; sizeBytes: number; contentHash: string; manifestJson: string; relativePath: string };
+  attempt: AttemptPublishInput | null;
+  search: ArtifactSearchFields;
+  /** The live bindings of the new version, or null when it is not live. Snapshots that no longer apply are dropped. */
+  liveBindings: readonly LiveBinding[] | null;
+  /** Test hook: fail after the rows are written, to prove nothing is kept. */
+  failAfterInsert?: boolean;
+};
+
+export type VersionPruneRow = { version: number; pinned: boolean; storage: string | null };
+
 export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
 
 export interface ArtifactStorePort {
@@ -218,6 +285,35 @@ export interface ArtifactStorePort {
   /** A page of available indexed rows of finished or vanished runs, after a key. */
   listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]>;
 
+  /** The head of one storage key as a publish sees it, or undefined for a new artifact. */
+  getPublishedHead(owner: OwnerScope, storageKey: string): Promise<PublishedHeadRow | undefined>;
+
+  /** Highest version number written for the key, 0 when none. */
+  maxVersion(owner: OwnerScope, storageKey: string): Promise<number>;
+
+  hasVersion(owner: OwnerScope, storageKey: string, version: number): Promise<boolean>;
+
+  /**
+   * A republish of identical content: updates the row's title, tags, scope and expiry, clears
+   * expiry state, records the attempt, and refreshes search, in one step.
+   */
+  republishUnchanged(
+    owner: OwnerScope,
+    input: { storageKey: string; row: PublishRowFields; attempt: AttemptPublishInput | null; version: number; search: ArtifactSearchFields },
+  ): Promise<void>;
+
+  /**
+   * Writes one new version: the artifact row (inserted or updated), the version row, the attempt
+   * row, the search entry and the live snapshot reconcile, all or nothing. Throws an error with
+   * code `ARTIFACT_VERSION_CONFLICT` when the version number is taken.
+   */
+  commitVersion(owner: OwnerScope, input: CommitVersionInput): Promise<void>;
+
+  /** Versions of a key with the facts pruning decides on, newest first. */
+  listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]>;
+
+  deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void>;
+
   /** Hidden, deleted-state, kind and current version of one storage key. */
   getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined>;
 
@@ -251,6 +347,9 @@ export interface ArtifactStorePort {
   /** Storage keys of the session artifacts created in any of these sessions. */
   listSessionArtifactKeys(owner: OwnerScope, sessionIds: readonly string[]): Promise<string[]>;
 
-  /** Deletes one artifact's rows (versions, snapshots, attempt publishes, approvals, search) in one step. */
-  deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void>;
+  /**
+   * Deletes one artifact's rows (versions, snapshots, approvals, search, and by default attempt
+   * publishes) in one step. A delete by the owner keeps the attempt publishes.
+   */
+  deleteArtifactRows(owner: OwnerScope, storageKey: string, options?: { keepAttemptPublishes?: boolean }): Promise<void>;
 }

@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
@@ -540,7 +540,7 @@ describe("live.html publish", () => {
     const roots = await catalogRootsForArtifacts(store);
     const owner = { kind: "stage" as const, pipeline: "sales", stage: "summarize" };
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner,
         projectRoot: project,
         id: "page",
@@ -557,7 +557,7 @@ describe("live.html publish", () => {
     const storageKey = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "page");
     expect(existsSync(path.join(artifactStoreRoot(), artifactKeyHash(storageKey)))).toBe(false);
 
-    const warned = await publishArtifact(db, {
+    const warned = await publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: project,
       id: "page",
@@ -574,7 +574,7 @@ describe("live.html publish", () => {
     expect(warned.version).toBe(1);
     expect(warned.unchanged).toBe(false);
     expect(warned.warnings?.map((warning) => warning.message)).toEqual(["links are disabled in the preview"]);
-    const again = await publishArtifact(db, {
+    const again = await publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: project,
       id: "page",
@@ -586,7 +586,7 @@ describe("live.html publish", () => {
       roots,
     });
     expect(again).toMatchObject({ version: 1, unchanged: true });
-    const changed = await publishArtifact(db, {
+    const changed = await publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: project,
       id: "page",
@@ -615,7 +615,7 @@ describe("live.html publish", () => {
     expect(report.missing_content).toEqual([]);
     expect(report.orphan_directories).toEqual([]);
 
-    const hidden = await publishArtifact(db, {
+    const hidden = await publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: project,
       id: "secret",

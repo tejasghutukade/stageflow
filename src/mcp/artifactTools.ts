@@ -30,7 +30,7 @@ import { artifactOwnerKey, type ArtifactRecord } from "../artifacts/record.js";
 import { capUtf8 } from "../artifacts/search.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
 import { decodeBase64 } from "../server/artifactRoutes.js";
 import { parseArtifactShowKey } from "../cli/artifactListFormat.js";
@@ -360,7 +360,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
           await artifactDep(async () => {
             const db = open();
             const roots = await catalogRootsForArtifacts(deps.store);
-            const published = await publishArtifact(db, {
+            const published = await publishArtifact(sqlitePublishStores(db), {
               owner: ownerFrom(value.owner),
               projectRoot: value.project_root,
               id: value.id,
@@ -471,7 +471,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             }
             const db = open();
             const roots = await catalogRootsForArtifacts(deps.store);
-            return deletePublishedArtifact(db, parts.ownerKey, parts.id, value.project_root, roots, artifacts.refresh);
+            return deletePublishedArtifact(sqliteArtifactStore(db), parts.ownerKey, parts.id, value.project_root, roots, artifacts.refresh);
           }),
         );
       } catch (error) {

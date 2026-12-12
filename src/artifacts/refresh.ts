@@ -397,7 +397,7 @@ function snapshotMetaRows(db: Database.Database, key: string): SnapshotRow[] {
     .all(key) as SnapshotRow[];
 }
 
-function pairKey(bindingId: string, hash: string): string {
+export function pairKey(bindingId: string, hash: string): string {
   return `${bindingId}\0${hash}`;
 }
 
@@ -406,7 +406,7 @@ function currentSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[])
   return rows.filter((row) => wanted.has(pairKey(row.binding_id, row.args_hash))).map(viewOf);
 }
 
-function successfulSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): SnapshotRow[] {
+export function successfulSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): SnapshotRow[] {
   const wanted = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
   return rows.filter((row) => row.status === "ok" && wanted.has(pairKey(row.binding_id, row.args_hash)));
 }
@@ -877,60 +877,4 @@ export async function executeLiveBinding(
   } catch {
     return { code: "artifact.refresh_failed" };
   }
-}
-
-export function reconcileLiveSnapshots(
-  db: Database.Database,
-  key: string,
-  manifest: LiveBindingSet | null,
-  version?: number,
-): void {
-  if (!manifest) {
-    db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key = ?`).run(key);
-    db.prepare(
-      `UPDATE artifacts
-          SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
-        WHERE key = ?`,
-    ).run(key);
-    return;
-  }
-  const keep = new Set(manifest.bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
-  const previous =
-    version !== undefined && version > 1
-      ? (db
-          .prepare(`SELECT manifest_json FROM artifact_versions WHERE key = ? AND version = ?`)
-          .get(key, version - 1) as { manifest_json: string | null } | undefined)
-      : undefined;
-  const previousFunctions = new Map<string, string>();
-  for (const binding of loadStoredLiveBindings(previous?.manifest_json ?? null)?.bindings ?? []) {
-    previousFunctions.set(binding.id, binding.function);
-  }
-  for (const binding of manifest.bindings) {
-    const before = previousFunctions.get(binding.id);
-    if (before !== undefined && before !== binding.function) keep.delete(pairKey(binding.id, argsHash(binding.args)));
-  }
-  const rows = snapshotMetaRows(db, key);
-  for (const row of rows) {
-    if (keep.has(pairKey(row.binding_id, row.args_hash))) continue;
-    db.prepare(
-      `DELETE FROM artifact_snapshots WHERE artifact_key = ? AND binding_id = ? AND args_hash = ?`,
-    ).run(key, row.binding_id, row.args_hash);
-  }
-  const remaining = successfulSnapshots(snapshotMetaRows(db, key), manifest.bindings);
-  if (remaining.length === 0) {
-    db.prepare(
-      `UPDATE artifacts
-          SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
-        WHERE key = ?`,
-    ).run(key);
-    return;
-  }
-  const state = liveRefreshState(snapshotMetaRows(db, key), manifest.bindings);
-  db.prepare(
-    `UPDATE artifacts
-        SET live_status = @status,
-            last_error_code = NULL,
-            last_refreshed_at = @last_refreshed_at
-      WHERE key = @key`,
-  ).run({ key, status: state.status, last_refreshed_at: state.last_refreshed_at });
 }

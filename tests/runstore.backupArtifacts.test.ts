@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { createHash } from "node:crypto";
 import { createGunzip, gzipSync } from "node:zlib";
@@ -209,7 +209,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -248,7 +248,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(db, {
+    await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -368,7 +368,7 @@ describe("backup and restore published artifacts", () => {
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: source.project, kind: "registered", read_only: false },
     ];
-    await publishArtifact(source.db, {
+    await publishArtifact(sqlitePublishStores(source.db), {
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "incoming",

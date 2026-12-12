@@ -1,10 +1,17 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { artifactOwnerKey, ownerSearchText, type ArtifactOwner } from "./owners.js";
 import type { ArtifactExpiredReason, ArtifactRow } from "./record.js";
+import { argsHash } from "./manifest.js";
 import { artifactSearchTerms } from "./search.js";
 import type {
   ArtifactContentRow,
   ArtifactHeadRow,
+  ArtifactSearchFields,
+  CommitVersionInput,
+  PublishedHeadRow,
+  PublishRowFields,
+  AttemptPublishInput,
+  VersionPruneRow,
   IndexedFileKindRow,
   IndexedFileRow,
   IndexedRepairRow,
@@ -313,6 +320,141 @@ export class MemoryArtifactStore implements ArtifactStorePort {
     return rows;
   }
 
+  async getPublishedHead(owner: OwnerScope, storageKey: string): Promise<PublishedHeadRow | undefined> {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry === undefined) return undefined;
+    const current = entry.versions.find((version) => version.version === entry.artifact.current_version);
+    return {
+      origin: entry.artifact.origin,
+      kind: entry.artifact.kind,
+      current_version: entry.artifact.current_version,
+      content_hash: current?.content_hash ?? null,
+      storage: current?.storage ?? null,
+    };
+  }
+
+  async maxVersion(owner: OwnerScope, storageKey: string): Promise<number> {
+    return Math.max(0, ...(this.entries(owner).get(storageKey)?.versions.map((version) => version.version) ?? []));
+  }
+
+  async hasVersion(owner: OwnerScope, storageKey: string, version: number): Promise<boolean> {
+    return this.entries(owner).get(storageKey)?.versions.some((item) => item.version === version) ?? false;
+  }
+
+  async republishUnchanged(
+    owner: OwnerScope,
+    input: { storageKey: string; row: PublishRowFields; attempt: AttemptPublishInput | null; version: number; search: ArtifactSearchFields },
+  ): Promise<void> {
+    const entry = this.entries(owner).get(input.storageKey);
+    if (entry === undefined) return;
+    entry.artifact = {
+      ...entry.artifact,
+      title: input.row.title,
+      description: input.row.description,
+      tags_json: input.row.tagsJson,
+      summary: input.row.summary,
+      updated_at: input.row.now,
+      status: "available",
+      scope: input.row.scope,
+      expires_at: input.row.expiresAt,
+      expired_at: null,
+      expired_reason: null,
+      deleted_at: null,
+    };
+  }
+
+  async commitVersion(owner: OwnerScope, input: CommitVersionInput): Promise<void> {
+    const entries = this.entries(owner);
+    const existing = entries.get(input.storageKey);
+    if (existing?.versions.some((item) => item.version === input.version)) {
+      throw Object.assign(new Error("version already exists"), { code: "ARTIFACT_VERSION_CONFLICT" });
+    }
+    const { row, provenance } = input;
+    const base = existing?.artifact;
+    const artifact: MemoryArtifactInput = {
+      live_status: null,
+      last_refreshed_at: null,
+      last_error_code: null,
+      ...(base ?? {
+        ...input.ownerColumns,
+        key: input.storageKey,
+        project_root_id: input.projectRootId,
+        id: input.id,
+        created_at: row.now,
+        description: null,
+        summary: null,
+        origin: "published",
+        source_run_id: null,
+        source_stage_id: null,
+        source_attempt: null,
+        source_session_id: null,
+        expired_at: null,
+        expired_reason: null,
+        deleted_at: null,
+        tags_json: "[]",
+        title: row.title,
+        kind: input.kind,
+        hidden: 0,
+        status: "available",
+        expires_at: null,
+        updated_at: row.now,
+        current_version: input.version,
+      }),
+      title: row.title,
+      description: row.description,
+      tags_json: row.tagsJson,
+      summary: row.summary,
+      kind: input.kind,
+      origin: "published",
+      current_version: input.version,
+      source_run_id: provenance.sourceRunId,
+      source_stage_id: provenance.sourceStageId,
+      source_attempt: provenance.sourceAttempt,
+      source_session_id: provenance.sourceSessionId,
+      hidden: provenance.hidden,
+      scope: row.scope,
+      updated_at: row.now,
+      status: "available",
+      expires_at: row.expiresAt,
+      expired_at: null,
+      expired_reason: null,
+      deleted_at: null,
+    };
+    const version: MemoryVersionInput = {
+      version: input.version,
+      storage: "store",
+      relative_path: input.versionRow.relativePath,
+      content_hash: input.versionRow.contentHash,
+      content_type: input.versionRow.contentType,
+      size_bytes: input.versionRow.sizeBytes,
+      manifest_json: input.versionRow.manifestJson,
+      source_run_id: provenance.sourceRunId,
+      source_stage_id: provenance.sourceStageId,
+      source_attempt: provenance.sourceAttempt,
+      created_at: row.now,
+      pinned: false,
+    };
+    if (input.failAfterInsert) throw new Error("injected publish version insert failure");
+    const keepSnapshots = new Set(input.liveBindings?.map((binding) => `${binding.id}\0${argsHash(binding.args)}`) ?? []);
+    entries.set(input.storageKey, {
+      artifact,
+      versions: [...(existing?.versions ?? []), version],
+      snapshots: (existing?.snapshots ?? []).filter((snapshot) => keepSnapshots.has(`${snapshot.binding_id}\0${snapshot.args_hash}`)),
+      approvals: existing?.approvals ?? new Map(),
+    });
+  }
+
+  async listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]> {
+    return [...(this.entries(owner).get(storageKey)?.versions ?? [])]
+      .sort((a, b) => b.version - a.version)
+      .map((version) => ({ version: version.version, pinned: version.pinned === true, storage: version.storage }));
+  }
+
+  async deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void> {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry !== undefined) entry.versions = entry.versions.filter((item) => item.version !== version);
+  }
+
   async countArtifacts(owner: OwnerScope): Promise<number> {
     return this.all(owner).filter(({ artifact }) => artifact.deleted_at === null).length;
   }
@@ -444,7 +586,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
       .map(({ artifact }) => artifact.key);
   }
 
-  async deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void> {
+  async deleteArtifactRows(owner: OwnerScope, storageKey: string, _options?: { keepAttemptPublishes?: boolean }): Promise<void> {
     this.owners.get(owner.id)?.delete(storageKey);
   }
 }

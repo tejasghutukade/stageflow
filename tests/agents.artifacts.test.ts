@@ -1,3 +1,4 @@
+import { sqlitePublishStores, sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
 import * as fs from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -379,7 +380,7 @@ describe("agent publish tool", () => {
       { owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
       { id: "mine", kind: "static.text", title: "Mine", bytes: Buffer.from("mine") },
     );
-    await publishArtifact(fx.connection, {
+    await publishArtifact(sqlitePublishStores(fx.connection), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: fx.project,
       id: "theirs",
@@ -404,7 +405,7 @@ describe("agent publish tool", () => {
           const key = String(args.key);
           ran.push(key);
           const parts = key.split("/");
-          await deletePublishedArtifact(fx.connection, parts[0]!, parts[1]!, fx.project, roots(fx.project));
+          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), parts[0]!, parts[1]!, fx.project, roots(fx.project));
           return { ok: true, text: "{}" };
         },
       },
@@ -487,7 +488,7 @@ ${source
       }),
       { source: "console" },
     );
-    await publishArtifact(fx.connection, {
+    await publishArtifact(sqlitePublishStores(fx.connection), {
       owner: { kind: "agent", agent: "helper" },
       projectRoot: fx.project,
       id: "weekly",
@@ -551,7 +552,7 @@ ${source
       { project_root: projectB, path: projectB, kind: "registered" as const, read_only: false },
     ];
     const publishOwned = async (project: string) => {
-      await publishArtifact(fx.connection, {
+      await publishArtifact(sqlitePublishStores(fx.connection), {
         owner: { kind: "agent", agent: "helper" },
         projectRoot: project,
         id: "x",
@@ -596,7 +597,7 @@ ${source
         const slash = key.lastIndexOf("/");
         const projectRoot = typeof args.project_root === "string" ? args.project_root : undefined;
         try {
-          await deletePublishedArtifact(fx.connection, key.slice(0, slash), key.slice(slash + 1), projectRoot, both);
+          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), key.slice(0, slash), key.slice(slash + 1), projectRoot, both);
           return { ok: true, text: "{}" };
         } catch (error) {
           if (error instanceof ArtifactQueryError) return { ok: false, text: JSON.stringify({ code: error.code }) };

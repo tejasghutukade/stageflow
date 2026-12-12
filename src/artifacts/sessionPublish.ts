@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
@@ -112,7 +113,7 @@ export function publishSessionArtifact(
   body: SessionPublishBody,
 ): Promise<SessionPublishSuccess> {
   const hidden = sessionPublishHidden(deps.db, context);
-  return publishArtifact(deps.db, {
+  return publishArtifact(sqlitePublishStores(deps.db), {
     owner: context.owner,
     ...(context.projectRoot !== undefined ? { projectRoot: context.projectRoot } : {}),
     id: body.id,

@@ -8,6 +8,7 @@ import {
   artifactSearchTerms,
   ftsMatchExpression,
   noteArtifactFtsQueryFailed,
+  syncArtifactSearch,
   reindexArtifactSearchKey,
   unindexArtifactSearch,
 } from "../../artifacts/search.js";
@@ -19,6 +20,12 @@ import type {
   IndexedFileRow,
   IndexedRepairRow,
   ArtifactListFilter,
+  ArtifactSearchFields,
+  AttemptPublishInput,
+  CommitVersionInput,
+  PublishedHeadRow,
+  PublishRowFields,
+  VersionPruneRow,
   ArtifactListOrder,
   ArtifactListSort,
   ArtifactOwnerFilter,
@@ -34,7 +41,11 @@ import type {
   SessionArtifactRow,
   StoredVersionRow,
 } from "../../artifacts/storePort.js";
+import { loadStoredLiveBindings } from "../../artifacts/htmlManifest.js";
+import { argsHash, type LiveBinding } from "../../artifacts/manifest.js";
+import { liveRefreshState, pairKey, successfulSnapshots } from "../../artifacts/refresh.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
+import { SqliteAgentStore } from "./agentStore.js";
 
 const SELECT_COLS = `
   a.key, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.project_root_id,
@@ -476,6 +487,272 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     return row.n;
   }
 
+  async getPublishedHead(owner: OwnerScope, storageKey: string): Promise<PublishedHeadRow | undefined> {
+    return this.db
+      .prepare(
+        `SELECT a.origin, a.kind, a.current_version, v.content_hash, v.storage
+         ${FROM}
+         WHERE a.owner_scope = ? AND a.key = ?`,
+      )
+      .get(owner.id, storageKey) as PublishedHeadRow | undefined;
+  }
+
+  async maxVersion(owner: OwnerScope, storageKey: string): Promise<number> {
+    const row = this.db
+      .prepare(`SELECT MAX(version) AS version FROM artifact_versions WHERE owner_scope = ? AND key = ?`)
+      .get(owner.id, storageKey) as { version: number | null };
+    return row.version ?? 0;
+  }
+
+  async hasVersion(owner: OwnerScope, storageKey: string, version: number): Promise<boolean> {
+    return this.versionExists(owner, storageKey, version);
+  }
+
+  private versionExists(owner: OwnerScope, storageKey: string, version: number): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 AS ok FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`)
+        .get(owner.id, storageKey, version) !== undefined
+    );
+  }
+
+  private recordAttempt(owner: OwnerScope, storageKey: string, version: number, attempt: AttemptPublishInput | null): void {
+    if (attempt === null) return;
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO artifact_attempt_publishes (
+           owner_scope, run_id, stage_id, attempt, artifact_key, version, unchanged, created_at
+         ) VALUES (
+           @owner_scope, @run_id, @stage_id, @attempt, @artifact_key, @version, @unchanged, @created_at
+         )`,
+      )
+      .run({
+        owner_scope: owner.id,
+        run_id: attempt.runId,
+        stage_id: attempt.stageId,
+        attempt: attempt.attempt,
+        artifact_key: storageKey,
+        version,
+        unchanged: attempt.unchanged ? 1 : 0,
+        created_at: attempt.createdAt,
+      });
+  }
+
+  /** Reads the row as stored, so a hidden or deleted artifact stays out of the index. */
+  private syncSearch(owner: OwnerScope, storageKey: string, fields: ArtifactSearchFields): void {
+    const stored = this.db
+      .prepare(`SELECT hidden, status, deleted_at FROM artifacts WHERE owner_scope = ? AND key = ?`)
+      .get(owner.id, storageKey) as { hidden: number; status: string | null; deleted_at: string | null } | undefined;
+    syncArtifactSearch(this.db, {
+      key: storageKey,
+      title: fields.title,
+      description: fields.description,
+      tagsJson: fields.tagsJson,
+      summary: fields.summary,
+      ownerText: fields.ownerText,
+      projectRootId: fields.projectRootId,
+      kind: fields.kind,
+      body: fields.body,
+      hidden: stored?.hidden ?? 0,
+      status: stored?.status ?? "available",
+      deleted: stored?.deleted_at != null,
+    });
+  }
+
+  private snapshotMeta(owner: OwnerScope, storageKey: string): Array<Parameters<typeof liveRefreshState>[0][number]> {
+    return this.db
+      .prepare(
+        `SELECT binding_id, args_hash, '' AS value_json, fetched_at, duration_ms, status, error_code
+         FROM artifact_snapshots
+         WHERE owner_scope = ? AND artifact_key = ?
+         ORDER BY binding_id, args_hash`,
+      )
+      .all(owner.id, storageKey) as Array<Parameters<typeof liveRefreshState>[0][number]>;
+  }
+
+  /** Drops snapshots the new version no longer asks for and resets the live status to match what is left. */
+  private reconcileSnapshots(owner: OwnerScope, storageKey: string, bindings: readonly LiveBinding[] | null, version: number): void {
+    const resetStatus = () =>
+      this.db
+        .prepare(
+          `UPDATE artifacts SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
+           WHERE owner_scope = ? AND key = ?`,
+        )
+        .run(owner.id, storageKey);
+    if (bindings === null) {
+      this.db.prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
+      resetStatus();
+      return;
+    }
+    const keep = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
+    const previous =
+      version > 1
+        ? (this.db
+            .prepare(`SELECT manifest_json FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`)
+            .get(owner.id, storageKey, version - 1) as { manifest_json: string | null } | undefined)
+        : undefined;
+    const previousFunctions = new Map<string, string>();
+    for (const binding of loadStoredLiveBindings(previous?.manifest_json ?? null)?.bindings ?? []) {
+      previousFunctions.set(binding.id, binding.function);
+    }
+    for (const binding of bindings) {
+      const before = previousFunctions.get(binding.id);
+      if (before !== undefined && before !== binding.function) keep.delete(pairKey(binding.id, argsHash(binding.args)));
+    }
+    for (const row of this.snapshotMeta(owner, storageKey)) {
+      if (keep.has(pairKey(row.binding_id, row.args_hash))) continue;
+      this.db
+        .prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = ? AND artifact_key = ? AND binding_id = ? AND args_hash = ?`)
+        .run(owner.id, storageKey, row.binding_id, row.args_hash);
+    }
+    const rows = this.snapshotMeta(owner, storageKey);
+    if (successfulSnapshots(rows, bindings).length === 0) {
+      resetStatus();
+      return;
+    }
+    const state = liveRefreshState(rows, bindings);
+    this.db
+      .prepare(
+        `UPDATE artifacts SET live_status = @status, last_error_code = NULL, last_refreshed_at = @last_refreshed_at
+         WHERE owner_scope = @owner_scope AND key = @key`,
+      )
+      .run({ owner_scope: owner.id, key: storageKey, status: state.status, last_refreshed_at: state.last_refreshed_at });
+  }
+
+  async republishUnchanged(
+    owner: OwnerScope,
+    input: { storageKey: string; row: PublishRowFields; attempt: AttemptPublishInput | null; version: number; search: ArtifactSearchFields },
+  ): Promise<void> {
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE artifacts
+           SET title = @title, description = @description, tags_json = @tags_json, summary = @summary,
+               updated_at = @updated_at, status = 'available', scope = @scope, expires_at = @expires_at,
+               expired_at = NULL, expired_reason = NULL, deleted_at = NULL
+           WHERE owner_scope = @owner_scope AND key = @key`,
+        )
+        .run({
+          owner_scope: owner.id,
+          key: input.storageKey,
+          title: input.row.title,
+          description: input.row.description,
+          tags_json: input.row.tagsJson,
+          summary: input.row.summary,
+          updated_at: input.row.now,
+          scope: input.row.scope,
+          expires_at: input.row.expiresAt,
+        });
+      this.recordAttempt(owner, input.storageKey, input.version, input.attempt);
+      this.syncSearch(owner, input.storageKey, input.search);
+    })();
+  }
+
+  async commitVersion(owner: OwnerScope, input: CommitVersionInput): Promise<void> {
+    const { storageKey, version, row, provenance } = input;
+    this.db
+      .transaction(() => {
+        if (this.versionExists(owner, storageKey, version)) {
+          throw Object.assign(new Error("version already exists"), { code: "ARTIFACT_VERSION_CONFLICT" });
+        }
+        const exists = this.db
+          .prepare(`SELECT 1 AS ok FROM artifacts WHERE owner_scope = ? AND key = ?`)
+          .get(owner.id, storageKey);
+        const common = {
+          owner_scope: owner.id,
+          key: storageKey,
+          title: row.title,
+          description: row.description,
+          tags_json: row.tagsJson,
+          summary: row.summary,
+          kind: input.kind,
+          version,
+          source: provenance.source,
+          source_run_id: provenance.sourceRunId,
+          source_stage_id: provenance.sourceStageId,
+          source_attempt: provenance.sourceAttempt,
+          source_session_id: provenance.sourceSessionId,
+          hidden: provenance.hidden,
+          scope: row.scope,
+          expires_at: row.expiresAt,
+          updated_at: row.now,
+        };
+        if (exists) {
+          this.db
+            .prepare(
+              `UPDATE artifacts
+               SET title = @title, description = @description, tags_json = @tags_json, summary = @summary,
+                   kind = @kind, origin = 'published', current_version = @version, source = @source,
+                   source_run_id = @source_run_id, source_stage_id = @source_stage_id,
+                   source_attempt = @source_attempt, source_session_id = @source_session_id,
+                   hidden = @hidden, scope = @scope, updated_at = @updated_at, status = 'available',
+                   expires_at = @expires_at, expired_at = NULL, expired_reason = NULL, deleted_at = NULL
+               WHERE owner_scope = @owner_scope AND key = @key`,
+            )
+            .run(common);
+        } else {
+          this.db
+            .prepare(
+              `INSERT INTO artifacts (
+                 owner_scope, key, owner_kind, owner_pipeline, owner_stage, owner_agent, project_root_id, id,
+                 title, description, tags_json, summary, kind, origin, current_version,
+                 source_run_id, source_stage_id, source_attempt, source_session_id, hidden, scope,
+                 expires_at, created_at, updated_at, source, status
+               ) VALUES (
+                 @owner_scope, @key, @owner_kind, @owner_pipeline, @owner_stage, @owner_agent, @project_root_id, @id,
+                 @title, @description, @tags_json, @summary, @kind, 'published', @version,
+                 @source_run_id, @source_stage_id, @source_attempt, @source_session_id, @hidden, @scope,
+                 @expires_at, @created_at, @updated_at, @source, 'available'
+               )`,
+            )
+            .run({ ...common, ...input.ownerColumns, project_root_id: input.projectRootId, id: input.id, created_at: row.now });
+        }
+        this.db
+          .prepare(
+            `INSERT INTO artifact_versions (
+               owner_scope, key, version, content_type, size_bytes, content_hash, manifest_json,
+               source_run_id, source_stage_id, source_attempt, source_session_id,
+               created_at, pinned, relative_path, storage
+             ) VALUES (
+               @owner_scope, @key, @version, @content_type, @size_bytes, @content_hash, @manifest_json,
+               @source_run_id, @source_stage_id, @source_attempt, @source_session_id,
+               @created_at, 0, @relative_path, 'store'
+             )`,
+          )
+          .run({
+            owner_scope: owner.id,
+            key: storageKey,
+            version,
+            content_type: input.versionRow.contentType,
+            size_bytes: input.versionRow.sizeBytes,
+            content_hash: input.versionRow.contentHash,
+            manifest_json: input.versionRow.manifestJson,
+            source_run_id: provenance.sourceRunId,
+            source_stage_id: provenance.sourceStageId,
+            source_attempt: provenance.sourceAttempt,
+            source_session_id: provenance.sourceSessionId,
+            created_at: row.now,
+            relative_path: input.versionRow.relativePath,
+          });
+        this.recordAttempt(owner, storageKey, version, input.attempt);
+        this.syncSearch(owner, storageKey, input.search);
+        this.reconcileSnapshots(owner, storageKey, input.liveBindings, version);
+        if (input.failAfterInsert) throw new Error("injected publish version insert failure");
+      })
+      .immediate();
+  }
+
+  async listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]> {
+    const rows = this.db
+      .prepare(`SELECT version, pinned, storage FROM artifact_versions WHERE owner_scope = ? AND key = ? ORDER BY version DESC`)
+      .all(owner.id, storageKey) as Array<{ version: number; pinned: number; storage: string | null }>;
+    return rows.map((row) => ({ version: row.version, pinned: row.pinned === 1, storage: row.storage }));
+  }
+
+  async deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void> {
+    this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`).run(owner.id, storageKey, version);
+  }
+
   async getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined> {
     return this.db
       .prepare(`SELECT hidden, deleted_at, kind, current_version FROM artifacts WHERE owner_scope = ? AND key = ?`)
@@ -611,13 +888,16 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     return rows.map((row) => row.key);
   }
 
-  async deleteArtifactRows(owner: OwnerScope, storageKey: string): Promise<void> {
+  async deleteArtifactRows(owner: OwnerScope, storageKey: string, options?: { keepAttemptPublishes?: boolean }): Promise<void> {
     this.db.transaction(() => {
       // The search index has no owner column, so only an owner's own artifact may leave it.
       const owned = this.db.prepare(`SELECT 1 AS ok FROM artifacts WHERE owner_scope = ? AND key = ?`).get(owner.id, storageKey);
       if (owned === undefined) return;
       unindexArtifactSearch(this.db, storageKey);
-      for (const table of ["artifact_origin_approvals", "artifact_snapshots", "artifact_attempt_publishes"] as const) {
+      const tables = options?.keepAttemptPublishes
+        ? (["artifact_origin_approvals", "artifact_snapshots"] as const)
+        : (["artifact_origin_approvals", "artifact_snapshots", "artifact_attempt_publishes"] as const);
+      for (const table of tables) {
         this.db.prepare(`DELETE FROM ${table} WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
       }
       this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ?`).run(owner.id, storageKey);
@@ -629,4 +909,9 @@ export class SqliteArtifactStore implements ArtifactStorePort {
 /** The artifact store on a connection. It holds no state of its own beyond the connection. */
 export function sqliteArtifactStore(db: Database.Database): SqliteArtifactStore {
   return new SqliteArtifactStore(db);
+}
+
+/** The stores a publish needs, over one connection. */
+export function sqlitePublishStores(db: Database.Database): { artifacts: SqliteArtifactStore; agents: SqliteAgentStore } {
+  return { artifacts: sqliteArtifactStore(db), agents: new SqliteAgentStore(db) };
 }

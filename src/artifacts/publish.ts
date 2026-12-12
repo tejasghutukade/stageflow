@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
-import type Database from "better-sqlite3";
+import type { AgentStorePort } from "../agents/storePort.js";
+import type { ArtifactStorePort, AttemptPublishInput, ArtifactSearchFields } from "./storePort.js";
 import { AGENT_ID_PATTERN } from "../agents/agentId.js";
 import { agentProjectKey } from "../agents/store.js";
 import { STAGE_ID_PATTERN } from "../config/createStage.js";
@@ -8,7 +9,7 @@ import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { ArtifactKeyError, artifactStorageKey, assertArtifactId, publicArtifactKey } from "./keys.js";
 import { ownerColumns, ownerFields, type OwnerField } from "./owners.js";
 import { createBindingCatalog, type BindingCatalog } from "./bindings.js";
-import { declaredOriginCount, deleteOriginApprovals, ORIGIN_APPROVAL_WARNING } from "./originApproval.js";
+import { declaredOriginCount, ORIGIN_APPROVAL_WARNING } from "./originApproval.js";
 import { htmlDbManifest, htmlIdentityHash, type HtmlManifest } from "./htmlManifest.js";
 import { contentTypeForKind, isLiveDeclarativeKind, isLiveHtmlKind } from "./kinds.js";
 import { genUiKind } from "../genui/kinds.js";
@@ -27,16 +28,10 @@ import { liveDbManifest, liveIdentityHash, type LiveManifest } from "./manifest.
 import { artifactOwnerKey, type ArtifactOwner } from "./record.js";
 import { canonicalProjectWireId } from "./projectScope.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
-import {
-  artifactSearchOwnerText,
-  extractSearchBody,
-  syncArtifactSearch,
-  unindexArtifactSearch,
-} from "./search.js";
+import { artifactSearchOwnerText, extractSearchBody } from "./search.js";
 import { ArtifactQueryError, readArtifact } from "./query.js";
-import { createArtifactRefresh, reconcileLiveSnapshots, type ArtifactRefresh } from "./refresh.js";
+import { createArtifactRefresh, type ArtifactRefresh } from "./refresh.js";
 import { createProgramValidation, type ProgramValidationGate } from "./program.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import {
   HOST_ARTIFACT_OWNER,
   RETAIN_BLOBS,
@@ -231,19 +226,20 @@ function resolveProject(projectRoot: string | undefined, roots: readonly Catalog
   );
 }
 
-function agentState(
-  db: Database.Database,
+/** What a publish reads and writes. `agents` is absent when no agent store is available. */
+export type PublishStores = {
+  artifacts: ArtifactStorePort;
+  agents?: Pick<AgentStorePort, "getDefinition">;
+};
+
+async function agentState(
+  agents: PublishStores["agents"],
   projectPath: string,
   agentId: string,
-): "found" | "missing" | "unverified" {
+): Promise<"found" | "missing" | "unverified"> {
+  if (agents === undefined) return "unverified";
   try {
-    const table = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_definitions'`)
-      .get() as { name: string } | undefined;
-    if (!table) return "unverified";
-    const row = db
-      .prepare(`SELECT 1 AS ok FROM agent_definitions WHERE project_key = ? AND agent_id = ?`)
-      .get(agentProjectKey(projectPath), agentId) as { ok: number } | undefined;
+    const row = await agents.getDefinition(HOST_ARTIFACT_OWNER, agentProjectKey(projectPath), agentId);
     return row ? "found" : "missing";
   } catch {
     return "unverified";
@@ -458,19 +454,13 @@ function validateRequest(input: PublishRequest): {
   };
 }
 
-function syncPublishedSearch(
-  db: Database.Database,
-  storageKey: string,
+function searchFields(
   fields: { title: string; description: string | null; tags: string[]; summary: string | null; kind: string },
   input: PublishRequest,
   projectId: string,
   body: string,
-): void {
-  const stored = db
-    .prepare(`SELECT hidden, status, deleted_at FROM artifacts WHERE key = ?`)
-    .get(storageKey) as { hidden: number; status: string | null; deleted_at: string | null } | undefined;
-  syncArtifactSearch(db, {
-    key: storageKey,
+): ArtifactSearchFields {
+  return {
     title: fields.title,
     description: fields.description,
     tagsJson: JSON.stringify(fields.tags),
@@ -479,10 +469,7 @@ function syncPublishedSearch(
     projectRootId: projectId,
     kind: fields.kind,
     body,
-    hidden: stored?.hidden ?? 0,
-    status: stored?.status ?? "available",
-    deleted: stored?.deleted_at != null,
-  });
+  };
 }
 
 function scopeColumns(input: PublishRequest): { scope: "project" | "session"; expires_at: string | null } {
@@ -509,31 +496,10 @@ function provenanceOf(input: PublishRequest): {
   };
 }
 
-function recordAttemptPublish(
-  db: Database.Database,
-  input: PublishRequest,
-  storageKey: string,
-  version: number,
-  unchanged: boolean,
-  now: string,
-): void {
+function attemptOf(input: PublishRequest, unchanged: boolean, now: string): AttemptPublishInput | null {
   const source = input.source;
-  if (source?.runId === undefined || source.stageId === undefined || source.attempt === undefined) return;
-  db.prepare(
-    `INSERT OR REPLACE INTO artifact_attempt_publishes (
-       run_id, stage_id, attempt, artifact_key, version, unchanged, created_at
-     ) VALUES (
-       @run_id, @stage_id, @attempt, @artifact_key, @version, @unchanged, @created_at
-     )`,
-  ).run({
-    run_id: source.runId,
-    stage_id: source.stageId,
-    attempt: source.attempt,
-    artifact_key: storageKey,
-    version,
-    unchanged: unchanged ? 1 : 0,
-    created_at: now,
-  });
+  if (source?.runId === undefined || source.stageId === undefined || source.attempt === undefined) return null;
+  return { runId: source.runId, stageId: source.stageId, attempt: source.attempt, unchanged, createdAt: now };
 }
 
 function artifactUrl(ownerKey: string, id: string, projectId: string): string {
@@ -542,16 +508,8 @@ function artifactUrl(ownerKey: string, id: string, projectId: string): string {
   return `/artifacts/${encodeURIComponent(ownerKey)}/${encodeURIComponent(id)}?${params.toString()}`;
 }
 
-type CurrentRow = {
-  origin: string;
-  kind: string;
-  current_version: number;
-  content_hash: string | null;
-  storage: string | null;
-};
-
 export async function publishArtifact(
-  db: Database.Database,
+  stores: PublishStores,
   input: PublishRequest,
 ): Promise<PublishResult> {
   const keep = artifactVersionsToKeep();
@@ -560,7 +518,7 @@ export async function publishArtifact(
   const project = resolveProject(input.projectRoot, input.roots);
   let agentUnverified = false;
   if (input.owner.kind === "agent") {
-    const state = agentState(db, project.path, input.owner.agent);
+    const state = await agentState(stores.agents, project.path, input.owner.agent);
     if (state === "missing") {
       fail(400, "artifact.invalid_shape", "owner", "Agent was not found in this project");
     }
@@ -613,14 +571,7 @@ export async function publishArtifact(
           }`,
         );
       }
-      const current = db
-      .prepare(
-        `SELECT a.origin, a.kind, a.current_version, v.content_hash, v.storage
-         FROM artifacts a
-         LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-         WHERE a.key = ?`,
-      )
-      .get(storageKey) as CurrentRow | undefined;
+      const current = await stores.artifacts.getPublishedHead(HOST_ARTIFACT_OWNER, storageKey);
 
     const unchanged =
       current !== undefined &&
@@ -631,34 +582,21 @@ export async function publishArtifact(
 
     if (unchanged && current) {
       const searchBody = extractSearchBody(fields.kind, input.bytes);
-      db.transaction(() => {
-        db.prepare(
-          `UPDATE artifacts
-           SET title = @title,
-               description = @description,
-               tags_json = @tags_json,
-               summary = @summary,
-               updated_at = @updated_at,
-               status = 'available',
-               scope = @scope,
-               expires_at = @expires_at,
-               expired_at = NULL,
-               expired_reason = NULL,
-               deleted_at = NULL
-           WHERE key = @key`,
-        ).run({
-          key: storageKey,
+      await stores.artifacts.republishUnchanged(HOST_ARTIFACT_OWNER, {
+        storageKey,
+        version: current.current_version,
+        row: {
           title: fields.title,
           description: fields.description,
-          tags_json: JSON.stringify(fields.tags),
+          tagsJson: JSON.stringify(fields.tags),
           summary: fields.summary,
-          updated_at: now,
           scope: scope.scope,
-          expires_at: scope.expires_at,
-        });
-        recordAttemptPublish(db, input, storageKey, current.current_version, true, now);
-        syncPublishedSearch(db, storageKey, fields, input, project.id, searchBody);
-      })();
+          expiresAt: scope.expires_at,
+          now,
+        },
+        attempt: attemptOf(input, true, now),
+        search: searchFields(fields, input, project.id, searchBody),
+      });
       noteFeatureUsed("artifact");
       return {
         key: publicKey,
@@ -673,7 +611,7 @@ export async function publishArtifact(
 
     const version = await claimNextVersion();
     try {
-      await pruneArtifactVersions(db, storageKey, version, keep);
+      await pruneArtifactVersions(stores.artifacts, HOST_ARTIFACT_OWNER, storageKey, version, keep);
     } catch (error) {
       console.error(
         `artifact publish: prune failed for ${publicKey}: ${error instanceof Error ? error.message : String(error)}`,
@@ -697,20 +635,8 @@ export async function publishArtifact(
   async function claimNextVersion(): Promise<number> {
     let lastError: unknown;
     for (let attempt = 0; attempt < PUBLISH_VERSION_ATTEMPTS; attempt++) {
-      const readMax = (): number => {
-        const maxRow = db
-          .prepare(`SELECT MAX(version) AS version FROM artifact_versions WHERE key = ?`)
-          .get(storageKey) as { version: number | null };
-        return maxRow.version ?? 0;
-      };
-      const rowExists = (version: number): boolean => {
-        const row = db
-          .prepare(`SELECT 1 AS ok FROM artifact_versions WHERE key = ? AND version = ?`)
-          .get(storageKey, version) as { ok: number } | undefined;
-        return row !== undefined;
-      };
-      let next = readMax() + 1;
-      while (rowExists(next)) next += 1;
+      let next = (await stores.artifacts.maxVersion(HOST_ARTIFACT_OWNER, storageKey)) + 1;
+      while (await stores.artifacts.hasVersion(HOST_ARTIFACT_OWNER, storageKey, next)) next += 1;
       try {
         await putStoredVersion({
           storageKey,
@@ -729,132 +655,52 @@ export async function publishArtifact(
             ...storedManifest,
           },
         });
-        const claimed = db.transaction(() => {
-          if (rowExists(next)) {
-            throw Object.assign(new Error("version already exists"), {
-              code: "ARTIFACT_VERSION_CONFLICT",
-            });
-          }
-          const exists = db.prepare(`SELECT 1 AS ok FROM artifacts WHERE key = ?`).get(storageKey) as
-            | { ok: number }
-            | undefined;
-          if (exists) {
-            db.prepare(
-              `UPDATE artifacts
-               SET title = @title,
-                   description = @description,
-                   tags_json = @tags_json,
-                   summary = @summary,
-                   kind = @kind,
-                   origin = 'published',
-                   current_version = @version,
-                   source = @source,
-                   source_run_id = @source_run_id,
-                   source_stage_id = @source_stage_id,
-                   source_attempt = @source_attempt,
-                   source_session_id = @source_session_id,
-                   hidden = @hidden,
-                   scope = @scope,
-                   updated_at = @updated_at,
-                   status = 'available',
-                   expires_at = @expires_at,
-                   expired_at = NULL,
-                   expired_reason = NULL,
-                   deleted_at = NULL
-               WHERE key = @key`,
-            ).run({
-              key: storageKey,
-              title: fields.title,
-              description: fields.description,
-              tags_json: JSON.stringify(fields.tags),
-              summary: fields.summary,
-              kind: fields.kind,
-              version: next,
-              source: provenance.source_kind,
-              source_run_id: provenance.source_run_id,
-              source_stage_id: provenance.source_stage_id,
-              source_attempt: provenance.source_attempt,
-              source_session_id: provenance.source_session_id,
-              hidden: provenance.hidden,
-              scope: scope.scope,
-              expires_at: scope.expires_at,
-              updated_at: now,
-            });
-          } else {
-            const owner = input.owner;
-            db.prepare(
-              `INSERT INTO artifacts (
-                 key, owner_kind, owner_pipeline, owner_stage, owner_agent, project_root_id, id,
-                 title, description, tags_json, summary, kind, origin, current_version,
-                 source_run_id, source_stage_id, source_attempt, source_session_id, hidden, scope,
-                 expires_at, created_at, updated_at, source, status
-               ) VALUES (
-                 @key, @owner_kind, @owner_pipeline, @owner_stage, @owner_agent, @project_root_id, @id,
-                 @title, @description, @tags_json, @summary, @kind, 'published', @version,
-                 @source_run_id, @source_stage_id, @source_attempt, @source_session_id, @hidden, @scope,
-                 @expires_at, @created_at, @updated_at, @source, 'available'
-               )`,
-            ).run({
-              key: storageKey,
-              ...ownerColumns(owner),
-              project_root_id: project.id,
-              id: fields.id,
-              title: fields.title,
-              description: fields.description,
-              tags_json: JSON.stringify(fields.tags),
-              summary: fields.summary,
-              kind: fields.kind,
-              version: next,
-              source_run_id: provenance.source_run_id,
-              source_stage_id: provenance.source_stage_id,
-              source_attempt: provenance.source_attempt,
-              source_session_id: provenance.source_session_id,
-              hidden: provenance.hidden,
-              scope: scope.scope,
-              expires_at: scope.expires_at,
-              created_at: now,
-              updated_at: now,
-              source: provenance.source_kind,
-            });
-          }
-          db.prepare(
-            `INSERT INTO artifact_versions (
-               key, version, content_type, size_bytes, content_hash, manifest_json,
-               source_run_id, source_stage_id, source_attempt, source_session_id,
-               created_at, pinned, relative_path, storage
-             ) VALUES (
-               @key, @version, @content_type, @size_bytes, @content_hash, @manifest_json,
-               @source_run_id, @source_stage_id, @source_attempt, @source_session_id,
-               @created_at, 0, @relative_path, 'store'
-             )`,
-          ).run({
-            key: storageKey,
-            version: next,
-            content_type: contentType,
-            size_bytes: input.bytes.length,
-            content_hash: contentHash,
-            manifest_json: JSON.stringify(storedManifest),
-            source_run_id: provenance.source_run_id,
-            source_stage_id: provenance.source_stage_id,
-            source_attempt: provenance.source_attempt,
-            source_session_id: provenance.source_session_id,
-            created_at: now,
-            relative_path: fields.fileName,
-          });
-          recordAttemptPublish(db, input, storageKey, next, false, now);
-          syncPublishedSearch(db, storageKey, fields, input, project.id, extractSearchBody(fields.kind, input.bytes));
-          reconcileLiveSnapshots(db, storageKey, fields.live ?? fields.html ?? null, next);
-          if (failAfterVersionInsert) {
-            failAfterVersionInsert = false;
-            throw new Error("injected publish version insert failure");
-          }
-          return next;
-        }).immediate();
+        const failAfterInsert = failAfterVersionInsert;
+        failAfterVersionInsert = false;
+        await stores.artifacts.commitVersion(HOST_ARTIFACT_OWNER, {
+          storageKey,
+          version: next,
+          id: fields.id,
+          projectRootId: project.id,
+          ownerColumns: ownerColumns(input.owner),
+          kind: fields.kind,
+          row: {
+            title: fields.title,
+            description: fields.description,
+            tagsJson: JSON.stringify(fields.tags),
+            summary: fields.summary,
+            scope: scope.scope,
+            expiresAt: scope.expires_at,
+            now,
+          },
+          provenance: {
+            source: provenance.source_kind,
+            sourceRunId: provenance.source_run_id,
+            sourceStageId: provenance.source_stage_id,
+            sourceAttempt: provenance.source_attempt,
+            sourceSessionId: provenance.source_session_id,
+            hidden: provenance.hidden,
+          },
+          versionRow: {
+            contentType,
+            sizeBytes: input.bytes.length,
+            contentHash,
+            manifestJson: JSON.stringify(storedManifest),
+            relativePath: fields.fileName,
+          },
+          attempt: attemptOf(input, false, now),
+          search: searchFields(fields, input, project.id, extractSearchBody(fields.kind, input.bytes)),
+          liveBindings: (fields.live ?? fields.html)?.bindings ?? null,
+          failAfterInsert,
+        });
+        const claimed = next;
         return claimed;
       } catch (error) {
         const crashed = (error as { [RETAIN_BLOBS]?: true } | null)?.[RETAIN_BLOBS] === true;
         // A row at this number belongs to someone else; only blobs with no row are ours to remove.
-        if (!crashed && !rowExists(next)) await removeStoredVersion(storageKey, next);
+        if (!crashed && !(await stores.artifacts.hasVersion(HOST_ARTIFACT_OWNER, storageKey, next))) {
+          await removeStoredVersion(storageKey, next);
+        }
         lastError = error;
         if (isRetryableVersionConflict(error) && attempt + 1 < PUBLISH_VERSION_ATTEMPTS) continue;
         throw error;
@@ -876,7 +722,7 @@ function storageKeyForDelete(projectId: string, ownerKey: string, id: string): s
 }
 
 async function locateDeleteTarget(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
@@ -895,7 +741,7 @@ async function locateDeleteTarget(
     }
     return { projectId: canonical.id, storageKey: storageKeyForDelete(canonical.id, ownerKey, id) };
   }
-  const record = await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, undefined, roots);
+  const record = await readArtifact(artifacts, HOST_ARTIFACT_OWNER, ownerKey, id, undefined, roots);
   const owner = artifactOwnerKey(record.owner);
   return {
     projectId: record.project.id,
@@ -904,20 +750,20 @@ async function locateDeleteTarget(
 }
 
 export async function deletePublishedArtifact(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
   roots: readonly CatalogRoot[],
   refresh: ArtifactRefresh = createArtifactRefresh(),
 ): Promise<{ key: string; project_root: string }> {
-  const located = await locateDeleteTarget(db, ownerKey, id, projectRoot, roots);
+  const located = await locateDeleteTarget(artifacts, ownerKey, id, projectRoot, roots);
   return withPublishLock(located.storageKey, () =>
     refresh.withRefreshLock(
       located.storageKey,
       async () => {
     try {
-      const record = await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, located.projectId, roots);
+      const record = await readArtifact(artifacts, HOST_ARTIFACT_OWNER, ownerKey, id, located.projectId, roots);
       if (record.origin !== "published") {
         throw new ArtifactPublishError(
           409,
@@ -928,13 +774,7 @@ export async function deletePublishedArtifact(
       }
       const owner = artifactOwnerKey(record.owner);
       const storageKey = artifactStorageKey(record.project.id, owner, record.id);
-      db.transaction(() => {
-        unindexArtifactSearch(db, storageKey);
-        deleteOriginApprovals(db, [storageKey]);
-        db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key = ?`).run(storageKey);
-        db.prepare(`DELETE FROM artifact_versions WHERE key = ?`).run(storageKey);
-        db.prepare(`DELETE FROM artifacts WHERE key = ?`).run(storageKey);
-      }).immediate();
+      await artifacts.deleteArtifactRows(HOST_ARTIFACT_OWNER, storageKey, { keepAttemptPublishes: true });
       try {
         await removeStoredArtifact(storageKey);
       } catch (error) {
