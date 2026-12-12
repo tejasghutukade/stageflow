@@ -1,16 +1,9 @@
 import { stat } from "node:fs/promises";
-import type Database from "better-sqlite3";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { ArtifactStorePort, IndexedFileRow } from "../artifacts/storePort.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import { PATH_DENIED_MESSAGE, resolveContainedRelativePath } from "../runread/readArtifact.js";
-import {
-  artifactSearchBodyKind,
-  extractSearchBody,
-  readBoundedSearchFile,
-  reindexArtifactSearchKey,
-  repairDirtyArtifactSearch,
-  unindexArtifactSearch,
-} from "../artifacts/search.js";
-import { recoverRefreshingArtifacts, type ArtifactRefresh } from "../artifacts/refresh.js";
+import { artifactSearchBodyKind, extractSearchBody, readBoundedSearchFile } from "../artifacts/search.js";
 import { retentionWindowsFromEnv } from "./retention.js";
 import { attemptArtifactsDir } from "./workspaceLayout.js";
 
@@ -30,13 +23,6 @@ const PATH_MESSAGES = {
   escapes: "path escapes the run workspace",
   notFound: (relativePath: string) => `Artifact not found: ${relativePath}`,
   denied: PATH_DENIED_MESSAGE,
-};
-
-type IndexedFileRow = {
-  key: string;
-  source_stage_id: string | null;
-  source_attempt: number | null;
-  relative_path: string | null;
 };
 
 /**
@@ -65,92 +51,27 @@ export function indexedExpiresAt(
 }
 
 /** Set expires_at once. Rows that already have one are left alone. */
-export function stampIndexedExpiresAt(
-  db: Database.Database,
+export async function stampIndexedExpiresAt(
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   runId: string,
   status: string,
   finishedAt: string,
   env: NodeJS.ProcessEnv = process.env,
-): void {
+): Promise<void> {
   const expires = indexedExpiresAt(status, finishedAt, env);
   if (expires == null) return;
-  db.prepare(
-    `UPDATE artifacts
-     SET expires_at = @expires
-     WHERE origin = 'indexed'
-       AND source_run_id = @run_id
-       AND expires_at IS NULL
-       AND deleted_at IS NULL`,
-  ).run({ expires, run_id: runId });
+  await store.stampIndexedExpiry(owner, runId, expires);
 }
 
 export function expireIndexedRun(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   runId: string,
   reason: ArtifactExpiredReason,
   now: string,
-): void {
-  db.transaction(() => {
-    const keys = db
-      .prepare(
-        `SELECT key FROM artifacts
-         WHERE origin = 'indexed'
-           AND source_run_id = ?
-           AND status = 'available'
-           AND deleted_at IS NULL`,
-      )
-      .all(runId) as { key: string }[];
-    db.prepare(
-      `UPDATE artifacts
-       SET status = 'expired',
-           expired_at = COALESCE(expired_at, @now),
-           expired_reason = COALESCE(expired_reason, @reason)
-       WHERE origin = 'indexed'
-         AND source_run_id = @run_id
-         AND status = 'available'
-         AND deleted_at IS NULL`,
-    ).run({ run_id: runId, reason, now });
-    for (const row of keys) unindexArtifactSearch(db, row.key);
-  })();
-}
-
-function expireKeys(
-  db: Database.Database,
-  keys: readonly string[],
-  reason: ArtifactExpiredReason,
-  now: string,
-): void {
-  const chunkSize = 80;
-  for (let offset = 0; offset < keys.length; offset += chunkSize) {
-    const slice = keys.slice(offset, offset + chunkSize);
-    const params: Record<string, string> = { now, reason };
-    slice.forEach((key, index) => {
-      params[`k${index}`] = key;
-    });
-    const names = slice.map((_, index) => `@k${index}`).join(", ");
-    db.transaction(() => {
-      const keys = db
-        .prepare(
-          `SELECT key FROM artifacts
-           WHERE key IN (${names})
-             AND origin = 'indexed'
-             AND status = 'available'
-             AND deleted_at IS NULL`,
-        )
-        .all(params) as { key: string }[];
-      db.prepare(
-        `UPDATE artifacts
-         SET status = 'expired',
-             expired_at = COALESCE(expired_at, @now),
-             expired_reason = COALESCE(expired_reason, @reason)
-         WHERE key IN (${names})
-           AND origin = 'indexed'
-           AND status = 'available'
-           AND deleted_at IS NULL`,
-      ).run(params);
-      for (const row of keys) unindexArtifactSearch(db, row.key);
-    })();
-  }
+): Promise<void> {
+  return store.expireIndexedRun(owner, runId, reason, now);
 }
 
 async function containedFile(
@@ -181,75 +102,33 @@ async function containedFile(
 }
 
 export async function expireSlimmedIndexed(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   workspaceDir: string,
   runId: string,
   maxBytes: number,
   now: string,
 ): Promise<string[]> {
-  const rows = db
-    .prepare(
-      `SELECT a.key, a.source_stage_id, a.source_attempt, v.relative_path
-       FROM artifacts a
-       LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-       WHERE a.origin = 'indexed'
-         AND a.source_run_id = ?
-         AND a.status = 'available'
-         AND a.deleted_at IS NULL`,
-    )
-    .all(runId) as IndexedFileRow[];
+  const rows = await store.listAvailableIndexed(owner, runId);
   const dropped: string[] = [];
   for (const row of rows) {
     const file = await containedFile(workspaceDir, row);
     if (file !== undefined && file.size > maxBytes) dropped.push(row.key);
   }
-  expireKeys(db, dropped, "run_slimmed", now);
+  await store.expireIndexedKeys(owner, dropped, "run_slimmed", now);
   return dropped;
-}
-
-function clearExpiredKeys(db: Database.Database, keys: readonly string[]): void {
-  const chunkSize = 80;
-  for (let offset = 0; offset < keys.length; offset += chunkSize) {
-    const slice = keys.slice(offset, offset + chunkSize);
-    const params: Record<string, string> = {};
-    slice.forEach((key, index) => {
-      params[`k${index}`] = key;
-    });
-    const names = slice.map((_, index) => `@k${index}`).join(", ");
-    db.prepare(
-      `UPDATE artifacts
-       SET status = 'available',
-           expired_at = NULL,
-           expired_reason = NULL
-       WHERE key IN (${names})
-         AND origin = 'indexed'
-         AND status = 'expired'
-         AND expired_reason = 'run_slimmed'
-         AND deleted_at IS NULL`,
-    ).run(params);
-  }
 }
 
 /** After a failed slim, put back rows from this attempt whose files are still on disk. */
 export async function restorePresentSlimmedIndexed(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   workspaceDir: string,
   keys: readonly string[],
 ): Promise<void> {
   if (keys.length === 0) return;
-  const lookup = db.prepare(
-    `SELECT a.key, a.kind, a.source_stage_id, a.source_attempt, v.relative_path
-     FROM artifacts a
-     LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-     WHERE a.key = ?
-       AND a.status = 'expired'
-       AND a.expired_reason = 'run_slimmed'
-       AND a.deleted_at IS NULL`,
-  );
   const present: Array<IndexedFileRow & { kind: string }> = [];
-  for (const key of keys) {
-    const row = lookup.get(key) as (IndexedFileRow & { kind: string }) | undefined;
-    if (row === undefined) continue;
+  for (const row of await store.listSlimmedIndexed(owner, keys)) {
     const file = await containedFile(workspaceDir, row);
     if (file !== undefined) present.push(row);
   }
@@ -267,39 +146,14 @@ export async function restorePresentSlimmedIndexed(
       logArtifactIndexFailure(`artifact search body ${row.key}`, error);
     }
   }
-  db.transaction(() => {
-    clearExpiredKeys(db, present.map((row) => row.key));
-    for (const row of present) reindexArtifactSearchKey(db, row.key, bodies.get(row.key) ?? "");
-  })();
+  await store.restoreSlimmedIndexed(owner, present.map((row) => row.key), bodies);
 }
 
-type RepairRow = IndexedFileRow & {
-  source_run_id: string;
-  joined_run_id: string | null;
+/** Work the sweep still does on the database directly; it moves to the store with refresh and search. */
+export type IndexedRepairHooks = {
+  recoverRefreshing(): void;
+  repairSearch(): Promise<unknown>;
 };
-
-function selectRepairBatch(
-  db: Database.Database,
-  afterKey: string,
-  limit: number,
-): RepairRow[] {
-  return db
-    .prepare(
-      `SELECT a.key, a.source_run_id, a.source_stage_id, a.source_attempt, v.relative_path,
-              r.run_id AS joined_run_id
-       FROM artifacts a
-       LEFT JOIN runs r ON r.run_id = a.source_run_id
-       LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-       WHERE a.origin = 'indexed'
-         AND a.status = 'available'
-         AND a.deleted_at IS NULL
-         AND (r.run_id IS NULL OR r.status IN ('succeeded', 'failed', 'cancelled'))
-         AND a.key > ?
-       ORDER BY a.key ASC
-       LIMIT ?`,
-    )
-    .all(afterKey, limit) as RepairRow[];
-}
 
 /**
  * Inspect up to `limit` available indexed rows, resuming after `afterKey`.
@@ -307,23 +161,23 @@ function selectRepairBatch(
  * A short page wraps the next call to the start. Limit <= 0 leaves the cursor alone.
  */
 export async function repairMissingIndexed(
-  db: Database.Database,
+  store: ArtifactStorePort,
+  owner: OwnerScope,
   workspaceDirForRun: (runId: string) => string,
   now: string,
+  hooks: IndexedRepairHooks,
   limit: number = INDEXED_ARTIFACT_REPAIR_BATCH,
   afterKey = "",
-  refresh?: ArtifactRefresh,
 ): Promise<string> {
   try {
-    if (refresh) refresh.recoverRefreshingArtifacts(db, "sweep");
-    else recoverRefreshingArtifacts(db, "sweep");
+    hooks.recoverRefreshing();
   } catch (error) {
     logArtifactIndexFailure("artifact refresh recovery", error);
   }
   if (limit <= 0) return afterKey;
-  let rows = selectRepairBatch(db, afterKey, limit);
+  let rows = await store.listIndexedRepairBatch(owner, afterKey, limit);
   if (rows.length === 0 && afterKey !== "") {
-    rows = selectRepairBatch(db, "", limit);
+    rows = await store.listIndexedRepairBatch(owner, "", limit);
   }
   const missing: string[] = [];
   const runGone: string[] = [];
@@ -346,10 +200,10 @@ export async function repairMissingIndexed(
     const file = await containedFile(workspaceDir, row);
     if (file === undefined) missing.push(row.key);
   }
-  expireKeys(db, missing, "file_missing", now);
-  expireKeys(db, runGone, "run_deleted", now);
+  await store.expireIndexedKeys(owner, missing, "file_missing", now);
+  await store.expireIndexedKeys(owner, runGone, "run_deleted", now);
   try {
-    await repairDirtyArtifactSearch(db, workspaceDirForRun);
+    await hooks.repairSearch();
   } catch (error) {
     logArtifactIndexFailure("artifact search repair", error);
   }

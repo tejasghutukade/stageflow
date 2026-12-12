@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, type ArtifactOwner } from "../../artifacts/owners.js";
-import type { ArtifactRow } from "../../artifacts/record.js";
+import type { ArtifactExpiredReason, ArtifactRow } from "../../artifacts/record.js";
 import {
   ARTIFACT_SEARCH_BM25,
   artifactFtsReady,
@@ -8,11 +8,16 @@ import {
   artifactSearchTerms,
   ftsMatchExpression,
   noteArtifactFtsQueryFailed,
+  reindexArtifactSearchKey,
   unindexArtifactSearch,
 } from "../../artifacts/search.js";
 import { artifactScopePredicate, EVAL_SESSION_ARTIFACT_EXCLUSION } from "../../artifacts/scopeSql.js";
 import type {
   ArtifactContentRow,
+  ArtifactHeadRow,
+  IndexedFileKindRow,
+  IndexedFileRow,
+  IndexedRepairRow,
   ArtifactListFilter,
   ArtifactListOrder,
   ArtifactListSort,
@@ -24,8 +29,10 @@ import type {
   ArtifactStorePort,
   ArtifactVersionRow,
   ArtifactVersionSummaryRow,
+  OriginApprovalRow,
   PromoteSessionOutcome,
   SessionArtifactRow,
+  StoredVersionRow,
 } from "../../artifacts/storePort.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 
@@ -290,6 +297,245 @@ export class SqliteArtifactStore implements ArtifactStorePort {
       )
       .get(owner.id, storageKey, hash) as { approved_at: string } | undefined;
     return row === undefined ? undefined : { approvedAt: row.approved_at };
+  }
+
+  private chunks(keys: readonly string[]): string[][] {
+    const out: string[][] = [];
+    for (let offset = 0; offset < keys.length; offset += 80) out.push(keys.slice(offset, offset + 80));
+    return out;
+  }
+
+  async stampIndexedExpiry(owner: OwnerScope, runId: string, expiresAt: string): Promise<void> {
+    this.db
+      .prepare(
+        `UPDATE artifacts
+         SET expires_at = @expires
+         WHERE owner_scope = @owner_scope AND origin = 'indexed'
+           AND source_run_id = @run_id AND expires_at IS NULL AND deleted_at IS NULL`,
+      )
+      .run({ expires: expiresAt, run_id: runId, owner_scope: owner.id });
+  }
+
+  async expireIndexedRun(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void> {
+    this.db.transaction(() => {
+      const keys = this.db
+        .prepare(
+          `SELECT key FROM artifacts
+           WHERE owner_scope = ? AND origin = 'indexed' AND source_run_id = ?
+             AND status = 'available' AND deleted_at IS NULL`,
+        )
+        .all(owner.id, runId) as { key: string }[];
+      this.db
+        .prepare(
+          `UPDATE artifacts
+           SET status = 'expired',
+               expired_at = COALESCE(expired_at, @now),
+               expired_reason = COALESCE(expired_reason, @reason)
+           WHERE owner_scope = @owner_scope AND origin = 'indexed' AND source_run_id = @run_id
+             AND status = 'available' AND deleted_at IS NULL`,
+        )
+        .run({ run_id: runId, reason, now, owner_scope: owner.id });
+      for (const row of keys) unindexArtifactSearch(this.db, row.key);
+    })();
+  }
+
+  async listAvailableIndexed(owner: OwnerScope, runId: string): Promise<IndexedFileRow[]> {
+    return this.db
+      .prepare(
+        `SELECT a.key, a.source_stage_id, a.source_attempt, v.relative_path
+         ${FROM}
+         WHERE a.owner_scope = ? AND a.origin = 'indexed' AND a.source_run_id = ?
+           AND a.status = 'available' AND a.deleted_at IS NULL`,
+      )
+      .all(owner.id, runId) as IndexedFileRow[];
+  }
+
+  async expireIndexedKeys(
+    owner: OwnerScope,
+    keys: readonly string[],
+    reason: ArtifactExpiredReason,
+    now: string,
+  ): Promise<void> {
+    for (const slice of this.chunks(keys)) {
+      const params: Record<string, string> = { now, reason, owner_scope: owner.id };
+      slice.forEach((key, index) => {
+        params[`k${index}`] = key;
+      });
+      const names = slice.map((_, index) => `@k${index}`).join(", ");
+      this.db.transaction(() => {
+        const hit = this.db
+          .prepare(
+            `SELECT key FROM artifacts
+             WHERE owner_scope = @owner_scope AND key IN (${names})
+               AND origin = 'indexed' AND status = 'available' AND deleted_at IS NULL`,
+          )
+          .all(params) as { key: string }[];
+        this.db
+          .prepare(
+            `UPDATE artifacts
+             SET status = 'expired',
+                 expired_at = COALESCE(expired_at, @now),
+                 expired_reason = COALESCE(expired_reason, @reason)
+             WHERE owner_scope = @owner_scope AND key IN (${names})
+               AND origin = 'indexed' AND status = 'available' AND deleted_at IS NULL`,
+          )
+          .run(params);
+        for (const row of hit) unindexArtifactSearch(this.db, row.key);
+      })();
+    }
+  }
+
+  async listSlimmedIndexed(owner: OwnerScope, keys: readonly string[]): Promise<IndexedFileKindRow[]> {
+    const lookup = this.db.prepare(
+      `SELECT a.key, a.kind, a.source_stage_id, a.source_attempt, v.relative_path
+       ${FROM}
+       WHERE a.owner_scope = ? AND a.key = ?
+         AND a.status = 'expired' AND a.expired_reason = 'run_slimmed' AND a.deleted_at IS NULL`,
+    );
+    const rows: IndexedFileKindRow[] = [];
+    for (const key of keys) {
+      const row = lookup.get(owner.id, key) as IndexedFileKindRow | undefined;
+      if (row !== undefined) rows.push(row);
+    }
+    return rows;
+  }
+
+  async restoreSlimmedIndexed(owner: OwnerScope, keys: readonly string[], bodies: ReadonlyMap<string, string>): Promise<void> {
+    this.db.transaction(() => {
+      for (const slice of this.chunks(keys)) {
+        const params: Record<string, string> = { owner_scope: owner.id };
+        slice.forEach((key, index) => {
+          params[`k${index}`] = key;
+        });
+        const names = slice.map((_, index) => `@k${index}`).join(", ");
+        this.db
+          .prepare(
+            `UPDATE artifacts
+             SET status = 'available', expired_at = NULL, expired_reason = NULL
+             WHERE owner_scope = @owner_scope AND key IN (${names})
+               AND origin = 'indexed' AND status = 'expired' AND expired_reason = 'run_slimmed'
+               AND deleted_at IS NULL`,
+          )
+          .run(params);
+      }
+      for (const key of keys) reindexArtifactSearchKey(this.db, key, bodies.get(key) ?? "");
+    })();
+  }
+
+  async listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]> {
+    // The run join stays here until the run store has a read for it.
+    return this.db
+      .prepare(
+        `SELECT a.key, a.source_run_id, a.source_stage_id, a.source_attempt, v.relative_path,
+                r.run_id AS joined_run_id
+         FROM artifacts a
+         LEFT JOIN runs r ON r.run_id = a.source_run_id
+         LEFT JOIN artifact_versions v
+           ON v.key = a.key AND v.version = a.current_version AND v.owner_scope = a.owner_scope
+         WHERE a.owner_scope = ? AND a.origin = 'indexed' AND a.status = 'available' AND a.deleted_at IS NULL
+           AND (r.run_id IS NULL OR r.status IN ('succeeded', 'failed', 'cancelled'))
+           AND a.key > ?
+         ORDER BY a.key ASC
+         LIMIT ?`,
+      )
+      .all(owner.id, afterKey, limit) as IndexedRepairRow[];
+  }
+
+  private hasTable(name: string): boolean {
+    return (
+      this.db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) as
+        | { ok: number }
+        | undefined
+    )?.ok === 1;
+  }
+
+  async countArtifacts(owner: OwnerScope): Promise<number> {
+    if (!this.hasTable("artifacts")) return 0;
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE owner_scope = ? AND deleted_at IS NULL`)
+      .get(owner.id) as { c: number };
+    return row.c;
+  }
+
+  async listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]> {
+    if (!this.hasTable("artifact_versions")) return [];
+    return this.db
+      .prepare(
+        `SELECT key, version, content_hash, relative_path, manifest_json
+         FROM artifact_versions
+         WHERE owner_scope = ? AND COALESCE(storage, 'store') = 'store'`,
+      )
+      .all(owner.id) as StoredVersionRow[];
+  }
+
+  async countPendingSearch(owner: OwnerScope): Promise<number> {
+    if (!this.hasTable("artifact_search_dirty")) return 0;
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM artifact_search_dirty WHERE owner_scope = ?`)
+      .get(owner.id) as { n: number };
+    return row.n;
+  }
+
+  async getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined> {
+    return this.db
+      .prepare(`SELECT hidden, deleted_at, kind, current_version FROM artifacts WHERE owner_scope = ? AND key = ?`)
+      .get(owner.id, storageKey) as ArtifactHeadRow | undefined;
+  }
+
+  async listOriginApprovals(owner: OwnerScope, storageKey: string): Promise<OriginApprovalRow[]> {
+    return this.db
+      .prepare(
+        `SELECT artifact_key, origins_hash, origins_json, approved_at, approved_by
+         FROM artifact_origin_approvals
+         WHERE owner_scope = ? AND artifact_key = ?
+         ORDER BY approved_at DESC, origins_hash DESC`,
+      )
+      .all(owner.id, storageKey) as OriginApprovalRow[];
+  }
+
+  async approveOrigins(
+    owner: OwnerScope,
+    input: { storageKey: string; hash: string; originsJson: string; approvedAt: string; by: OriginApprovalRow["approved_by"]; cap: number },
+  ): Promise<void> {
+    this.db
+      .transaction(() => {
+        this.db
+          .prepare(
+            `INSERT INTO artifact_origin_approvals (owner_scope, artifact_key, origins_hash, origins_json, approved_at, approved_by)
+             VALUES (@owner_scope, @key, @hash, @json, @at, @by)
+             ON CONFLICT (artifact_key, origins_hash) DO UPDATE SET
+               origins_json = excluded.origins_json,
+               approved_at = excluded.approved_at,
+               approved_by = excluded.approved_by`,
+          )
+          .run({ owner_scope: owner.id, key: input.storageKey, hash: input.hash, json: input.originsJson, at: input.approvedAt, by: input.by });
+        this.db
+          .prepare(
+            `DELETE FROM artifact_origin_approvals
+             WHERE owner_scope = @owner_scope AND artifact_key = @key
+               AND origins_hash IN (
+                 SELECT origins_hash FROM artifact_origin_approvals
+                 WHERE owner_scope = @owner_scope AND artifact_key = @key
+                 ORDER BY approved_at DESC, origins_hash DESC
+                 LIMIT -1 OFFSET ${Math.max(0, Math.trunc(input.cap))}
+               )`,
+          )
+          .run({ owner_scope: owner.id, key: input.storageKey });
+      })
+      .immediate();
+  }
+
+  async revokeOrigins(owner: OwnerScope, storageKey: string, hash?: string): Promise<number> {
+    const result = this.db
+      .transaction(() =>
+        hash !== undefined
+          ? this.db
+              .prepare(`DELETE FROM artifact_origin_approvals WHERE owner_scope = ? AND artifact_key = ? AND origins_hash = ?`)
+              .run(owner.id, storageKey, hash)
+          : this.db.prepare(`DELETE FROM artifact_origin_approvals WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey),
+      )
+      .immediate();
+    return result.changes;
   }
 
   async countSessionArtifacts(owner: OwnerScope, sessionId: string): Promise<number> {

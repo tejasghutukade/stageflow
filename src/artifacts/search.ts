@@ -200,10 +200,12 @@ function ensureSearchTables(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS artifact_search_meta (
       key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
+      value TEXT NOT NULL,
+      owner_scope TEXT NOT NULL DEFAULT 'local'
     );
     CREATE TABLE IF NOT EXISTS artifact_search_dirty (
-      key TEXT PRIMARY KEY
+      key TEXT PRIMARY KEY,
+      owner_scope TEXT NOT NULL DEFAULT 'local'
     );
   `);
 }

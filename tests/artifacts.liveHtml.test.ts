@@ -610,7 +610,7 @@ describe("live.html publish", () => {
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "Html title token" }, roots)).artifacts.map((item) => item.kind)).toEqual(["live.html"]);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, kind: "live" }, roots)).artifacts).toHaveLength(1);
 
-    const report = await readPublishedArtifactStoreReport(db, home);
+    const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, home);
     expect(report.hash_mismatches).toEqual([]);
     expect(report.missing_content).toEqual([]);
     expect(report.orphan_directories).toEqual([]);

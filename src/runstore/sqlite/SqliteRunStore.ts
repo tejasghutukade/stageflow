@@ -93,6 +93,10 @@ import { RunSubmissionExistsError, type RunSubmissionRecord } from "../submissio
 import { nextFinishedAt } from "../runStatusClock.js";
 import type { ArtifactExpiredReason } from "../../artifacts/record.js";
 import { indexDeclaredDeliverables } from "../../artifacts/indexDeclared.js";
+import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
+import { repairDirtyArtifactSearch } from "../../artifacts/search.js";
+import { HOST_ARTIFACT_OWNER } from "../../artifacts/store.js";
+import { sqliteArtifactStore } from "./artifactStore.js";
 import {
   expireIndexedRun,
   expireSlimmedIndexed,
@@ -605,11 +609,15 @@ export class SqliteRunStore implements RunStore {
     return this.readSubmission(key);
   }
 
-  private applyRunStatusUpdate(
+  private artifacts(): ReturnType<typeof sqliteArtifactStore> {
+    return sqliteArtifactStore(this.db);
+  }
+
+  private async applyRunStatusUpdate(
     runId: string,
     status: RunStatus,
     expectedStatus: RunStatus | undefined,
-  ): number {
+  ): Promise<number> {
     const now = new Date().toISOString();
     const current = this.db
       .prepare(`SELECT finished_at FROM runs WHERE run_id = ?`)
@@ -651,7 +659,7 @@ export class SqliteRunStore implements RunStore {
       .run(params);
     if (result.changes > 0 && decision.action === "stamp") {
       try {
-        stampIndexedExpiresAt(this.db, runId, status, decision.finishedAt);
+        await stampIndexedExpiresAt(this.artifacts(), HOST_ARTIFACT_OWNER, runId, status, decision.finishedAt);
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
       }
@@ -671,7 +679,7 @@ export class SqliteRunStore implements RunStore {
 
   async updateRunStatus(runId: string, status: RunStatus): Promise<void> {
     await this.ready();
-    if (this.applyRunStatusUpdate(runId, status, undefined) === 0) {
+    if ((await this.applyRunStatusUpdate(runId, status, undefined)) === 0) {
       throw new Error(`Run not found: ${runId}`);
     }
   }
@@ -682,7 +690,7 @@ export class SqliteRunStore implements RunStore {
     expectedStatus: RunStatus,
   ): Promise<boolean> {
     await this.ready();
-    const changes = this.applyRunStatusUpdate(runId, status, expectedStatus);
+    const changes = await this.applyRunStatusUpdate(runId, status, expectedStatus);
     if (changes > 0) return true;
     const exists = this.db
       .prepare(`SELECT 1 AS ok FROM runs WHERE run_id = ?`)
@@ -833,7 +841,7 @@ export class SqliteRunStore implements RunStore {
     now: string,
   ): Promise<void> {
     await this.ready();
-    expireIndexedRun(this.db, runId, reason, now);
+    await expireIndexedRun(this.artifacts(), HOST_ARTIFACT_OWNER, runId, reason, now);
   }
 
   async markSlimmedIndexedArtifacts(
@@ -842,7 +850,7 @@ export class SqliteRunStore implements RunStore {
     now: string,
   ): Promise<string[]> {
     await this.ready();
-    return expireSlimmedIndexed(this.db, this.getWorkspaceDir(runId), runId, maxBytes, now);
+    return expireSlimmedIndexed(this.artifacts(), HOST_ARTIFACT_OWNER, this.getWorkspaceDir(runId), runId, maxBytes, now);
   }
 
   async restorePresentSlimmedIndexedArtifacts(
@@ -850,18 +858,26 @@ export class SqliteRunStore implements RunStore {
     keys: readonly string[],
   ): Promise<void> {
     await this.ready();
-    await restorePresentSlimmedIndexed(this.db, this.getWorkspaceDir(runId), keys);
+    await restorePresentSlimmedIndexed(this.artifacts(), HOST_ARTIFACT_OWNER, this.getWorkspaceDir(runId), keys);
   }
 
   async repairMissingIndexedArtifacts(now: string, limit?: number): Promise<void> {
     await this.ready();
+    const workspaceDirForRun = (runId: string) => this.getWorkspaceDir(runId);
     this.indexedRepairAfterKey = await repairMissingIndexed(
-      this.db,
-      (runId) => this.getWorkspaceDir(runId),
+      this.artifacts(),
+      HOST_ARTIFACT_OWNER,
+      workspaceDirForRun,
       now,
+      {
+        recoverRefreshing: () => {
+          if (this.artifactRefresh) this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep");
+          else recoverRefreshingArtifacts(this.db, "sweep");
+        },
+        repairSearch: () => repairDirtyArtifactSearch(this.db, workspaceDirForRun),
+      },
       limit,
       this.indexedRepairAfterKey,
-      this.artifactRefresh,
     );
   }
 

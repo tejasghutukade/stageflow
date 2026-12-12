@@ -163,30 +163,30 @@ describe("origin approvals", () => {
     expect(first.warnings?.map((warning) => warning.message)).toContain(ORIGIN_APPROVAL_WARNING);
     const key = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "page");
     const hash = originsHash({ connectDomains: ["https://api.example.com"] });
-    expect(isApproved(db, key, hash)).toBe(false);
+    expect((await isApproved(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, hash))).toBe(false);
     const record = (await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, OWNER_KEY, "page", project, roots));
     expect(record.live?.origins).toMatchObject({ connect: ["https://api.example.com"], hash, approved: false, approved_at: null });
 
-    const approved = approveOrigins(db, key, { originsHash: hash, by: "api" });
+    const approved = (await approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, { originsHash: hash, by: "api" }));
     expect(approved.approved).toBe(true);
-    expect(isApproved(db, key, hash)).toBe(true);
+    expect((await isApproved(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, hash))).toBe(true);
     expect((await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, OWNER_KEY, "page", project, roots)).live?.origins?.approved).toBe(true);
 
     const same = await publishHtml(store, project, "page", { format: "html", csp: csp(["https://api.example.com"]) }, "<p>Again</p>");
     expect(same.version).toBe(2);
-    expect(isApproved(db, key, hash)).toBe(true);
+    expect((await isApproved(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, hash))).toBe(true);
     expect((await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, OWNER_KEY, "page", project, roots)).live?.origins?.approved).toBe(true);
 
     const nextHash = originsHash({ connectDomains: ["https://other.example.com"] });
     await publishHtml(store, project, "page", { format: "html", csp: csp(["https://other.example.com"]) }, "<p>Third</p>");
-    expect(isApproved(db, key, hash)).toBe(true);
-    expect(isApproved(db, key, nextHash)).toBe(false);
+    expect((await isApproved(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, hash))).toBe(true);
+    expect((await isApproved(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, nextHash))).toBe(false);
     expect((await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, OWNER_KEY, "page", project, roots)).live?.origins).toMatchObject({
       connect: ["https://other.example.com"],
       hash: nextHash,
       approved: false,
     });
-    expect(() => approveOrigins(db, key, { originsHash: hash, by: "cli" })).toThrow(
+    await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, { originsHash: hash, by: "cli" })).rejects.toEqual(
       expect.objectContaining({ status: 409, code: "artifact.origins_mismatch", details: { current_hash: nextHash } }),
     );
   });
@@ -198,7 +198,7 @@ describe("origin approvals", () => {
     await publishHtml(store, project, "plain", { format: "html" });
     const plain = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "plain");
     expect((await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, OWNER_KEY, "plain", project, roots)).live?.origins?.approved).toBe(true);
-    expect(() => approveOrigins(db, plain, { originsHash: originsHash({}), by: "console" })).toThrow(
+    await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, plain, { originsHash: originsHash({}), by: "console" })).rejects.toEqual(
       expect.objectContaining({ status: 400, code: "artifact.invalid_shape", message: "no origins to approve" }),
     );
     await publishArtifact(db, {
@@ -212,7 +212,7 @@ describe("origin approvals", () => {
       roots,
     });
     const note = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "note");
-    expect(() => approveOrigins(db, note, { originsHash: "a".repeat(64), by: "api" })).toThrow(
+    await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, note, { originsHash: "a".repeat(64), by: "api" })).rejects.toEqual(
       expect.objectContaining({ message: "no origins to approve" }),
     );
     await publishArtifact(db, {
@@ -229,11 +229,11 @@ describe("origin approvals", () => {
       ownerNamespace: "eval",
     });
     const secret = artifactStorageKey(project, `eval:${stageOwnerKey("sales", "summarize")}`, "secret");
-    expect(() => approveOrigins(db, secret, { originsHash: originsHash(csp(["https://api.example.com"])), by: "api" })).toThrow(
+    await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, secret, { originsHash: originsHash(csp(["https://api.example.com"])), by: "api" })).rejects.toEqual(
       expect.objectContaining({ status: 404, code: "artifact.not_found" }),
     );
     const page = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "plain");
-    expect(() => approveOrigins(db, page, { originsHash: "e".repeat(64), version: 9, by: "api" })).toThrow(
+    await expect(approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, page, { originsHash: "e".repeat(64), version: 9, by: "api" })).rejects.toEqual(
       expect.objectContaining({ status: 404, code: "artifact.not_found" }),
     );
   });
@@ -250,23 +250,23 @@ describe("origin approvals", () => {
          VALUES (?, ?, '{}', ?, 'api')`,
       ).run(key, index.toString(16).padStart(64, "0"), `2020-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`);
     }
-    approveOrigins(db, key, { originsHash: hash, by: "console" });
-    const rows = listOriginApprovals(db, key);
+    (await approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, { originsHash: hash, by: "console" }));
+    const rows = (await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key));
     expect(rows).toHaveLength(ORIGIN_APPROVAL_CAP);
     expect(rows.some((row) => row.origins_hash === hash)).toBe(true);
     expect(rows.some((row) => row.origins_hash === "0".repeat(64))).toBe(false);
     expect(rows[0]?.approved_by).toBe("console");
 
-    const revoked = revokeOrigins(db, key, hash);
+    const revoked = (await revokeOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, hash));
     expect(revoked.revoked).toBe(1);
     expect(revoked.origins?.approved).toBe(false);
-    expect(revokeOrigins(db, key).revoked).toBe(ORIGIN_APPROVAL_CAP - 1);
-    expect(listOriginApprovals(db, key)).toEqual([]);
+    expect((await revokeOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key)).revoked).toBe(ORIGIN_APPROVAL_CAP - 1);
+    expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key))).toEqual([]);
 
-    approveOrigins(db, key, { originsHash: hash, by: "cli" });
+    (await approveOrigins(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key, { originsHash: hash, by: "cli" }));
     const roots = await catalogRootsForArtifacts(store);
     await deletePublishedArtifact(db, OWNER_KEY, "page", project, roots);
-    expect(listOriginApprovals(db, key)).toEqual([]);
+    expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, key))).toEqual([]);
 
     const now = "2026-11-25T00:00:00.000Z";
     db.prepare(
@@ -294,7 +294,7 @@ describe("origin approvals", () => {
       attempt: 1,
       envelope: { status: "failed", artifacts: [] } as never,
     });
-    expect(listOriginApprovals(db, "indexed-live")).toEqual([]);
+    expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "indexed-live"))).toEqual([]);
     deleteOriginApprovals(db, []);
   });
 

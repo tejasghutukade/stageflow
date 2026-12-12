@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -81,7 +83,7 @@ describe("published artifact store report", () => {
       last = tick;
     }, 10);
     const started = Date.now();
-    const report = await readPublishedArtifactStoreReport(db, home);
+    const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, home);
     const elapsed = Date.now() - started;
     clearInterval(probe);
     expect(report.artifact_count).toBe(count);

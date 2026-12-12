@@ -1,3 +1,5 @@
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
 import { decideAdmission, type BusyCode } from "./admission.js";
@@ -735,7 +737,7 @@ export class RunManager {
       if (connection !== undefined) {
         const { readPublishedArtifactStoreReport, enrichDiskBreakdownWithPublishedArtifactCounts } =
           await import("../artifacts/storeInventory.js");
-        const report = await readPublishedArtifactStoreReport(connection, home);
+        const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, home);
         disk = enrichDiskBreakdownWithPublishedArtifactCounts(disk, report);
       }
       const computedAt = new Date().toISOString();

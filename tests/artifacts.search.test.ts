@@ -337,12 +337,12 @@ describe("artifact search", () => {
     setArtifactSearchAfterUnindexForTests(() => {
       throw new Error("after unindex");
     });
-    expect(() => expireIndexedRun(opened.db, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z")).toThrow(/after unindex/);
+    await expect(expireIndexedRun(sqliteArtifactStore(opened.db), HOST_ARTIFACT_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z")).rejects.toThrow(/after unindex/);
     expect(await titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
     const still = opened.db.prepare(`SELECT status FROM artifacts WHERE title = 'expire.md'`).get() as { status: string };
     expect(still.status).toBe("available");
     resetArtifactSearchForTests();
-    expireIndexedRun(opened.db, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    await expireIndexedRun(sqliteArtifactStore(opened.db), HOST_ARTIFACT_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z");
     expect(await titles(opened.db, "expirebodytoken")).toEqual([]);
 
     const hiddenKey = put(opened.db, { id: "secret", title: "hiddentitle", project: opened.project });
