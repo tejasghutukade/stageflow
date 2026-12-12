@@ -3,6 +3,7 @@ import { ownerMatchSql, ownerSearchTextSql, ownerSubstringSql, type ArtifactOwne
 import type { ArtifactExpiredReason, ArtifactRow } from "../../artifacts/record.js";
 import {
   ARTIFACT_SEARCH_BM25,
+  artifactSearchOwnerText,
   artifactFtsReady,
   artifactSearchQueryFailsForTests,
   artifactSearchTerms,
@@ -20,6 +21,9 @@ import type {
   IndexedFileRow,
   IndexedRepairRow,
   ArtifactListFilter,
+  IndexedWriteRow,
+  PublishedRunRow,
+  StageAttemptRef,
   ArtifactSearchFields,
   AttemptPublishInput,
   CommitVersionInput,
@@ -46,6 +50,8 @@ import { argsHash, type LiveBinding } from "../../artifacts/manifest.js";
 import { liveRefreshState, pairKey, successfulSnapshots } from "../../artifacts/refresh.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { SqliteAgentStore } from "./agentStore.js";
+import type { RunIdentity } from "../port.js";
+import { readRunIdentityRow } from "./runIdentity.js";
 
 const SELECT_COLS = `
   a.key, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.project_root_id,
@@ -753,6 +759,252 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     this.db.prepare(`DELETE FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`).run(owner.id, storageKey, version);
   }
 
+  async listAttemptPublishKeys(owner: OwnerScope, attempt: StageAttemptRef): Promise<string[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT artifact_key FROM artifact_attempt_publishes
+         WHERE owner_scope = ? AND run_id = ? AND stage_id = ? AND attempt = ?
+         ORDER BY artifact_key`,
+      )
+      .all(owner.id, attempt.runId, attempt.stageId, attempt.attempt) as Array<{ artifact_key: string }>;
+    return rows.map((row) => row.artifact_key);
+  }
+
+  async hasArtifactKey(owner: OwnerScope, keys: readonly string[]): Promise<boolean> {
+    if (keys.length === 0) return false;
+    const hit = this.db
+      .prepare(`SELECT 1 AS ok FROM artifacts WHERE owner_scope = ? AND key IN (${keys.map(() => "?").join(", ")})`)
+      .get(owner.id, ...keys);
+    return hit !== undefined;
+  }
+
+  async listPublishedForRun(
+    owner: OwnerScope,
+    input: { runId: string; run: { projectRoot: string | null; pipelineId: string } | undefined },
+  ): Promise<PublishedRunRow[]> {
+    return this.db
+      .prepare(
+        `SELECT owner_kind, owner_pipeline, owner_stage, owner_agent, id, title, kind, version, stage_id, manifest_json, storage_key
+         FROM (
+           SELECT a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.id, a.title, a.kind,
+                  v.version AS version, v.source_stage_id AS stage_id, v.manifest_json AS manifest_json,
+                  a.key AS storage_key
+           FROM artifact_versions v
+           JOIN artifacts a ON a.key = v.key AND a.owner_scope = v.owner_scope
+           WHERE v.owner_scope = @owner_scope
+             AND v.source_run_id = @run
+             AND v.source_stage_id IS NOT NULL
+             AND a.deleted_at IS NULL
+             AND a.hidden = 0
+           UNION
+           SELECT a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.id, a.title, a.kind,
+                  p.version AS version, p.stage_id AS stage_id, v.manifest_json AS manifest_json,
+                  a.key AS storage_key
+           FROM artifact_attempt_publishes p
+           JOIN artifacts a ON a.owner_scope = p.owner_scope AND a.deleted_at IS NULL AND (
+             a.key = p.artifact_key
+             OR (
+               instr(p.artifact_key, '::') = 0
+               AND a.id = p.artifact_key
+               AND a.owner_stage = p.stage_id
+               AND @run_project IS NOT NULL
+               AND a.project_root_id = @run_project
+               AND a.owner_pipeline = @run_pipeline
+             )
+           )
+           JOIN artifact_versions v ON v.key = a.key AND v.version = p.version AND v.owner_scope = a.owner_scope
+           WHERE p.owner_scope = @owner_scope
+             AND p.run_id = @run
+             AND p.stage_id = a.owner_stage
+         ) AS published
+         ORDER BY stage_id, id, version`,
+      )
+      .all({
+        owner_scope: owner.id,
+        run: input.runId,
+        run_project: input.run?.projectRoot ?? null,
+        run_pipeline: input.run?.pipelineId ?? null,
+      }) as PublishedRunRow[];
+  }
+
+  /** Deletes indexed rows matching `clause`, except `keepIds`, with their search, snapshots and approvals. */
+  private deleteIndexed(owner: OwnerScope, clause: string, params: Record<string, string | number>, keepIds: readonly string[]): void {
+    const keep = keepIds.length === 0 ? "" : ` AND id NOT IN (${keepIds.map((_, index) => `@keep${index}`).join(", ")})`;
+    const bound: Record<string, string | number> = { ...params, owner_scope: owner.id };
+    keepIds.forEach((id, index) => {
+      bound[`keep${index}`] = id;
+    });
+    const where = `owner_scope = @owner_scope AND origin = 'indexed' AND ${clause}${keep}`;
+    const keys = this.db.prepare(`SELECT key FROM artifacts WHERE ${where}`).all(bound) as { key: string }[];
+    for (const row of keys) unindexArtifactSearch(this.db, row.key);
+    for (const slice of this.chunks(keys.map((row) => row.key))) {
+      const names = slice.map((_, index) => `@k${index}`).join(", ");
+      const keyParams: Record<string, string> = { owner_scope: owner.id };
+      slice.forEach((key, index) => {
+        keyParams[`k${index}`] = key;
+      });
+      this.db.prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = @owner_scope AND artifact_key IN (${names})`).run(keyParams);
+      this.db.prepare(`DELETE FROM artifact_origin_approvals WHERE owner_scope = @owner_scope AND artifact_key IN (${names})`).run(keyParams);
+    }
+    this.db.prepare(`DELETE FROM artifacts WHERE ${where}`).run(bound);
+  }
+
+  async clearIndexedAttempt(owner: OwnerScope, attempt: StageAttemptRef): Promise<void> {
+    this.db.transaction(() => {
+      this.deleteIndexed(
+        owner,
+        `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt = @attempt`,
+        { run_id: attempt.runId, stage_id: attempt.stageId, attempt: attempt.attempt },
+        [],
+      );
+    })();
+  }
+
+  async writeIndexedAttempt(
+    owner: OwnerScope,
+    input: StageAttemptRef & { rows: readonly IndexedWriteRow[]; pipelineId: string; projectId: string; now: string; expiresAt: string | null },
+  ): Promise<void> {
+    this.db.transaction(() => {
+      for (const row of input.rows) this.writeIndexedRow(owner, input, row);
+      const scope = { run_id: input.runId, stage_id: input.stageId, attempt: input.attempt };
+      const keepIds = input.rows.map((row) => row.id);
+      this.deleteIndexed(owner, `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt = @attempt`, scope, keepIds);
+      this.deleteIndexed(owner, `source_run_id = @run_id AND source_stage_id = @stage_id AND source_attempt < @attempt`, scope, keepIds);
+    })();
+  }
+
+  private writeIndexedRow(
+    owner: OwnerScope,
+    input: StageAttemptRef & { pipelineId: string; projectId: string; now: string; expiresAt: string | null },
+    row: IndexedWriteRow,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO artifacts (
+           owner_scope, key, owner_kind, owner_pipeline, owner_stage, owner_agent, project_root_id, id,
+           title, description, tags_json, summary, kind, origin, current_version,
+           source_run_id, source_stage_id, source_attempt, source_session_id, hidden,
+           expires_at, status, expired_at, expired_reason, created_at, updated_at, deleted_at
+         ) VALUES (
+           @owner_scope, @key, 'stage', @pipeline, @stage, NULL, @project, @id,
+           @title, NULL, '[]', NULL, @kind, 'indexed', 1,
+           @run_id, @stage_id, @attempt, NULL, 0,
+           @expires_at, 'available', NULL, NULL, @now, @now, NULL
+         )
+         ON CONFLICT(key) DO UPDATE SET
+           title = excluded.title,
+           kind = excluded.kind,
+           origin = 'indexed',
+           current_version = 1,
+           source_run_id = excluded.source_run_id,
+           source_stage_id = excluded.source_stage_id,
+           source_attempt = excluded.source_attempt,
+           source_session_id = NULL,
+           hidden = 0,
+           expires_at = COALESCE(artifacts.expires_at, excluded.expires_at),
+           status = 'available',
+           expired_at = NULL,
+           expired_reason = NULL,
+           updated_at = excluded.updated_at,
+           deleted_at = NULL
+         WHERE artifacts.origin = 'indexed'
+           AND artifacts.owner_scope = excluded.owner_scope
+           AND (
+             artifacts.source_run_id != excluded.source_run_id
+             OR artifacts.source_stage_id != excluded.source_stage_id
+             OR artifacts.source_attempt IS NULL
+             OR artifacts.source_attempt <= excluded.source_attempt
+           )`,
+      )
+      .run({
+        owner_scope: owner.id,
+        key: row.key,
+        pipeline: input.pipelineId,
+        stage: input.stageId,
+        project: input.projectId,
+        id: row.id,
+        title: row.title,
+        kind: row.kind,
+        run_id: input.runId,
+        stage_id: input.stageId,
+        attempt: input.attempt,
+        expires_at: input.expiresAt,
+        now: input.now,
+      });
+    const stored = this.db
+      .prepare(`SELECT origin, source_run_id, source_attempt FROM artifacts WHERE owner_scope = ? AND key = ?`)
+      .get(owner.id, row.key) as { origin: string; source_run_id: string | null; source_attempt: number | null } | undefined;
+    if (stored?.origin !== "indexed") return;
+    if (stored.source_run_id !== input.runId || stored.source_attempt !== input.attempt) return;
+    this.db
+      .prepare(
+        `INSERT INTO artifact_versions (
+           owner_scope, key, version, content_type, size_bytes, content_hash, manifest_json, library,
+           library_version, source_run_id, source_stage_id, source_attempt, source_session_id,
+           created_at, pinned, relative_path
+         ) VALUES (
+           @owner_scope, @key, 1, @content_type, @size_bytes, @content_hash, NULL, NULL,
+           NULL, @run_id, @stage_id, @attempt, NULL,
+           @now, 0, @relative_path
+         )
+         ON CONFLICT(key, version) DO UPDATE SET
+           content_type = excluded.content_type,
+           size_bytes = excluded.size_bytes,
+           content_hash = excluded.content_hash,
+           source_run_id = excluded.source_run_id,
+           source_stage_id = excluded.source_stage_id,
+           source_attempt = excluded.source_attempt,
+           relative_path = excluded.relative_path`,
+      )
+      .run({
+        owner_scope: owner.id,
+        key: row.key,
+        content_type: row.contentType,
+        size_bytes: row.size,
+        content_hash: row.hash,
+        run_id: input.runId,
+        stage_id: input.stageId,
+        attempt: input.attempt,
+        now: input.now,
+        relative_path: row.relative,
+      });
+    const storedNow = this.db
+      .prepare(
+        `SELECT owner_kind, owner_pipeline, owner_stage, owner_agent, hidden, status, deleted_at
+         FROM artifacts WHERE owner_scope = ? AND key = ?`,
+      )
+      .get(owner.id, row.key) as
+      | {
+          owner_kind: string;
+          owner_pipeline: string | null;
+          owner_stage: string | null;
+          owner_agent: string | null;
+          hidden: number;
+          status: string | null;
+          deleted_at: string | null;
+        }
+      | undefined;
+    if (storedNow === undefined) return;
+    syncArtifactSearch(
+      this.db,
+      {
+        key: row.key,
+        title: row.title,
+        description: null,
+        tagsJson: "[]",
+        summary: null,
+        ownerText: artifactSearchOwnerText(storedNow),
+        projectRootId: input.projectId,
+        kind: row.kind,
+        body: row.body,
+        hidden: storedNow.hidden,
+        status: storedNow.status,
+        deleted: storedNow.deleted_at != null,
+      },
+      { bodyIncomplete: row.bodyIncomplete },
+    );
+  }
+
   async getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined> {
     return this.db
       .prepare(`SELECT hidden, deleted_at, kind, current_version FROM artifacts WHERE owner_scope = ? AND key = ?`)
@@ -912,6 +1164,14 @@ export function sqliteArtifactStore(db: Database.Database): SqliteArtifactStore 
 }
 
 /** The stores a publish needs, over one connection. */
-export function sqlitePublishStores(db: Database.Database): { artifacts: SqliteArtifactStore; agents: SqliteAgentStore } {
-  return { artifacts: sqliteArtifactStore(db), agents: new SqliteAgentStore(db) };
+export function sqlitePublishStores(db: Database.Database): {
+  artifacts: SqliteArtifactStore;
+  agents: SqliteAgentStore;
+  runs: { readRunIdentity(runId: string): Promise<RunIdentity | undefined> };
+} {
+  return {
+    artifacts: sqliteArtifactStore(db),
+    agents: new SqliteAgentStore(db),
+    runs: { readRunIdentity: async (runId) => readRunIdentityRow(db, runId) },
+  };
 }

@@ -631,7 +631,7 @@ source: |
     ).run(agentProjectKey(project), now, now);
     const roots = await catalogRootsForArtifacts(store);
     const stage = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
@@ -644,7 +644,7 @@ source: |
     expect(hidden.hidden).toBe(1);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10 }, roots)).artifacts).toHaveLength(0);
     const agent = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-eval" } },
       { id: "board", kind: "live.declarative", title: "Board", bytes: Buffer.from('root = TextContent("card")\n'), manifest: manifest() },
     );
@@ -804,7 +804,7 @@ describe("live artifact routes and tools", () => {
       async () => Buffer.from(""),
     );
     const stage = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       { owner: { kind: "stage", pipeline: "sales", stage: "summarize" }, projectRoot: project, source: {} },
       stageBody,
     );
@@ -815,7 +815,7 @@ describe("live artifact routes and tools", () => {
       stageflowHome: path.join(project, "home"),
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
           body,
         ),
@@ -1366,7 +1366,7 @@ stages:
        ) VALUES ('indexed-live', 'rows', 'h', '{"n":1}', ?, 1, 'ok')`,
     ).run(now);
     await indexDeclaredDeliverables({
-      db,
+      artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",
       stageId: "summarize",

@@ -53,6 +53,7 @@ import {
   type RunPipelineDagSnapshot,
   type RunStatRow,
   type RunStatus,
+  type RunIdentity,
   type RunStore,
   type RunTerminalHook,
   type RunSummary,
@@ -97,6 +98,7 @@ import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
 import { repairDirtyArtifactSearch } from "../../artifacts/search.js";
 import { HOST_ARTIFACT_OWNER } from "../../artifacts/store.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
+import { readRunIdentityRow } from "./runIdentity.js";
 import {
   expireIndexedRun,
   expireSlimmedIndexed,
@@ -933,6 +935,11 @@ export class SqliteRunStore implements RunStore {
     return this.runMetaFromRow(this.getRunRow(runId));
   }
 
+  async readRunIdentity(runId: string): Promise<RunIdentity | undefined> {
+    await this.ready();
+    return readRunIdentityRow(this.db, runId);
+  }
+
   async readRunOrigin(runId: string): Promise<string | null> {
     await this.ready();
     const row = this.db
@@ -1284,7 +1291,7 @@ export class SqliteRunStore implements RunStore {
     await this.updateStageExecution(runId, stageId, attempt, { envelope });
     try {
       await indexDeclaredDeliverables({
-        db: this.db,
+        artifacts: this.artifacts(),
         store: this,
         runId,
         stageId,

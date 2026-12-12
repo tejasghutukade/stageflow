@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.23] - 2026-12-12
 
 ### Changed
-- Internal: artifact publish, republish, version pruning and delete behind the artifact store interface; the agent lookup goes through the agent store. No behaviour change.
+- Internal: artifact publish, republish, version pruning, delete, in-session publish and declared-deliverable indexing behind the artifact store interface. Agent and run lookups go through the agent store and a new `RunStore.readRunIdentity`. No behaviour change.
 
 ## [0.73.22] - 2026-12-12
 

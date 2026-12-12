@@ -112,6 +112,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   id ??= `card_${randomBytes(8).toString("hex")}`;
   const manifest = cardArtifactManifest(card);
   try {
+    const hidden = (await surface.hiddenArtifacts?.(db)) ?? false;
     const published = await runGenUiPort(() => publishArtifact(sqlitePublishStores(db), {
       owner,
       projectRoot: surface.projectRoot,
@@ -123,7 +124,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
       publishSource: "api",
       source: { kind: owner.kind, sessionId: surface.id },
       ...(surface.policy.visitorSession ? { scope: "session" as const, expiresAt: sessionArtifactExpiresAt(Date.now()) } : {}),
-      ...(surface.hiddenArtifacts?.(db) ? { hidden: true, ownerNamespace: "eval" as const } : {}),
+      ...(hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
       roots: store.roots,
     }));
     return artifactRef(published.key, published.version, title, store.consoleUrl(published.url));

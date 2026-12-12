@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import * as childProcess from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
@@ -1043,7 +1044,7 @@ export class StageProcessLauncher {
               };
               if (request.type === "artifact.expect") {
                 response = {
-                  ids: listPublishedIdsForAttempt(db, {
+                  ids: await listPublishedIdsForAttempt(sqlitePublishStores(db), {
                     runId: input.runId,
                     stageId: input.stageId,
                     attempt: input.attempt ?? 1,
@@ -1054,7 +1055,7 @@ export class StageProcessLauncher {
                 const wire = request.input as ArtifactWorkerPublishInput;
                 const artifacts = this.artifactHostServices();
                 const result = await publishSessionArtifact(
-                  { db, roots: await catalogRootsForArtifacts(store), catalog: artifacts.catalog, programs: artifacts.programs },
+                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store), catalog: artifacts.catalog, programs: artifacts.programs },
                   context,
                   {
                     id: wire.id,

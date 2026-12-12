@@ -537,7 +537,7 @@ export async function runRunsCommand(
         if (parsed.json) {
           printJson(out, {
             ...projection,
-            stages: withPublishedArtifacts(getStore(), runId, projection.stages),
+            stages: await withPublishedArtifacts(getStore(), runId, projection.stages),
           });
         } else {
           out.log(

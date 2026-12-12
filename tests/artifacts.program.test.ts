@@ -470,7 +470,7 @@ describe("live program publish", () => {
       attempt: 1,
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           {
             owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
             projectRoot: project,
@@ -508,7 +508,7 @@ describe("live program publish", () => {
       stageflowHome: process.env.STAGEFLOW_HOME ?? "",
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
           body,
         ),

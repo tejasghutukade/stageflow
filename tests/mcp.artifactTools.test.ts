@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -227,7 +228,7 @@ describe("artifact MCP tools", () => {
       origin: "eval",
     });
     await publishSessionArtifact(
-      { db, roots: await catalogRootsForArtifacts(store) },
+      { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store) },
       {
         owner: OWNER,
         projectRoot: project,

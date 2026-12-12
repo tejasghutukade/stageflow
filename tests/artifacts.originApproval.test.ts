@@ -15,7 +15,6 @@ import { artifactStorageKey, stageOwnerKey } from "../src/artifacts/keys.js";
 import {
   approveOrigins,
   declaredOriginCount,
-  deleteOriginApprovals,
   isApproved,
   listOriginApprovals,
   normalizeOrigins,
@@ -287,7 +286,7 @@ describe("origin approvals", () => {
        VALUES ('indexed-live', ?, '{}', ?, 'api')`,
     ).run("b".repeat(64), now);
     await indexDeclaredDeliverables({
-      db,
+      artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",
       stageId: "summarize",
@@ -295,7 +294,6 @@ describe("origin approvals", () => {
       envelope: { status: "failed", artifacts: [] } as never,
     });
     expect((await listOriginApprovals(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "indexed-live"))).toEqual([]);
-    deleteOriginApprovals(db, []);
   });
 
   it("adds migration 030 on a fresh store and on a store at version 29", async () => {
@@ -426,7 +424,7 @@ describe("origin approval is operator-only", () => {
       attempt: 1,
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: OWNER, projectRoot: project, source: {} },
           body,
         ),
@@ -448,7 +446,7 @@ describe("origin approval is operator-only", () => {
       stageflowHome: project,
       publish: (body) =>
         publishSessionArtifact(
-          { db, roots },
+          { stores: sqlitePublishStores(db), roots },
           { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess" } },
           body,
         ),

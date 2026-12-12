@@ -6,6 +6,9 @@ import { artifactSearchTerms } from "./search.js";
 import type {
   ArtifactContentRow,
   ArtifactHeadRow,
+  IndexedWriteRow,
+  PublishedRunRow,
+  StageAttemptRef,
   ArtifactSearchFields,
   CommitVersionInput,
   PublishedHeadRow,
@@ -52,6 +55,7 @@ export type MemoryArtifactStoreOptions = {
 /** Artifact rows in memory, for tests and for hosts that keep nothing on disk. Search is a substring match. */
 export class MemoryArtifactStore implements ArtifactStorePort {
   private readonly owners = new Map<string, Map<string, Entry>>();
+  private readonly attempts = new Map<string, Array<StageAttemptRef & { key: string; version: number }>>();
 
   constructor(private readonly options: MemoryArtifactStoreOptions = {}) {}
 
@@ -73,6 +77,16 @@ export class MemoryArtifactStore implements ArtifactStorePort {
         ]),
       ),
     });
+  }
+
+  private recordAttempt(owner: OwnerScope, key: string, version: number, attempt: AttemptPublishInput | null): void {
+    if (attempt === null) return;
+    const list = this.attempts.get(owner.id) ?? [];
+    const kept = list.filter(
+      (row) => !(row.runId === attempt.runId && row.stageId === attempt.stageId && row.attempt === attempt.attempt && row.key === key),
+    );
+    kept.push({ runId: attempt.runId, stageId: attempt.stageId, attempt: attempt.attempt, key, version });
+    this.attempts.set(owner.id, kept);
   }
 
   private entries(owner: OwnerScope): Map<string, Entry> {
@@ -347,6 +361,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   ): Promise<void> {
     const entry = this.entries(owner).get(input.storageKey);
     if (entry === undefined) return;
+    this.recordAttempt(owner, input.storageKey, input.version, input.attempt);
     entry.artifact = {
       ...entry.artifact,
       title: input.row.title,
@@ -436,6 +451,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
     };
     if (input.failAfterInsert) throw new Error("injected publish version insert failure");
     const keepSnapshots = new Set(input.liveBindings?.map((binding) => `${binding.id}\0${argsHash(binding.args)}`) ?? []);
+    this.recordAttempt(owner, input.storageKey, input.version, input.attempt);
     entries.set(input.storageKey, {
       artifact,
       versions: [...(existing?.versions ?? []), version],
@@ -453,6 +469,162 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   async deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void> {
     const entry = this.entries(owner).get(storageKey);
     if (entry !== undefined) entry.versions = entry.versions.filter((item) => item.version !== version);
+  }
+
+  async listAttemptPublishKeys(owner: OwnerScope, attempt: StageAttemptRef): Promise<string[]> {
+    return (this.attempts.get(owner.id) ?? [])
+      .filter((row) => row.runId === attempt.runId && row.stageId === attempt.stageId && row.attempt === attempt.attempt)
+      .map((row) => row.key)
+      .sort(compare);
+  }
+
+  async hasArtifactKey(owner: OwnerScope, keys: readonly string[]): Promise<boolean> {
+    const entries = this.entries(owner);
+    return keys.some((key) => entries.has(key));
+  }
+
+  async listPublishedForRun(
+    owner: OwnerScope,
+    input: { runId: string; run: { projectRoot: string | null; pipelineId: string } | undefined },
+  ): Promise<PublishedRunRow[]> {
+    const rows = new Map<string, PublishedRunRow>();
+    const add = (entry: Entry, version: MemoryVersionInput, stageId: string) => {
+      const { artifact } = entry;
+      const row: PublishedRunRow = {
+        owner_kind: artifact.owner_kind,
+        owner_pipeline: artifact.owner_pipeline,
+        owner_stage: artifact.owner_stage,
+        owner_agent: artifact.owner_agent,
+        id: artifact.id,
+        title: artifact.title,
+        kind: artifact.kind,
+        version: version.version,
+        stage_id: stageId,
+        manifest_json: version.manifest_json,
+        storage_key: artifact.key,
+      };
+      rows.set(JSON.stringify(row), row);
+    };
+    for (const entry of this.all(owner)) {
+      if (entry.artifact.deleted_at !== null || entry.artifact.hidden !== 0) continue;
+      for (const version of entry.versions) {
+        if (version.source_run_id === input.runId && version.source_stage_id !== null) add(entry, version, version.source_stage_id);
+      }
+    }
+    for (const attempt of this.attempts.get(owner.id) ?? []) {
+      if (attempt.runId !== input.runId) continue;
+      for (const entry of this.all(owner)) {
+        const { artifact } = entry;
+        if (artifact.deleted_at !== null || artifact.owner_stage !== attempt.stageId) continue;
+        const legacy =
+          !attempt.key.includes("::") &&
+          artifact.id === attempt.key &&
+          input.run?.projectRoot != null &&
+          artifact.project_root_id === input.run.projectRoot &&
+          artifact.owner_pipeline === input.run.pipelineId;
+        if (artifact.key !== attempt.key && !legacy) continue;
+        const version = entry.versions.find((item) => item.version === attempt.version);
+        if (version) add(entry, version, attempt.stageId);
+      }
+    }
+    return [...rows.values()].sort((a, b) =>
+      a.stage_id !== b.stage_id ? compare(a.stage_id, b.stage_id) : a.id !== b.id ? compare(a.id, b.id) : a.version - b.version,
+    );
+  }
+
+  private dropIndexed(owner: OwnerScope, match: (artifact: MemoryArtifactInput) => boolean): void {
+    const entries = this.entries(owner);
+    for (const [key, entry] of entries) {
+      if (entry.artifact.origin === "indexed" && match(entry.artifact)) entries.delete(key);
+    }
+  }
+
+  async clearIndexedAttempt(owner: OwnerScope, attempt: StageAttemptRef): Promise<void> {
+    this.dropIndexed(
+      owner,
+      (row) => row.source_run_id === attempt.runId && row.source_stage_id === attempt.stageId && row.source_attempt === attempt.attempt,
+    );
+  }
+
+  async writeIndexedAttempt(
+    owner: OwnerScope,
+    input: StageAttemptRef & { rows: readonly IndexedWriteRow[]; pipelineId: string; projectId: string; now: string; expiresAt: string | null },
+  ): Promise<void> {
+    const entries = this.entries(owner);
+    for (const row of input.rows) {
+      const existing = entries.get(row.key)?.artifact;
+      if (
+        existing !== undefined &&
+        (existing.origin !== "indexed" ||
+          (existing.source_run_id === input.runId &&
+            existing.source_stage_id === input.stageId &&
+            existing.source_attempt !== null &&
+            existing.source_attempt > input.attempt))
+      ) {
+        continue;
+      }
+      entries.set(row.key, {
+        artifact: {
+          key: row.key,
+          owner_kind: "stage",
+          owner_pipeline: input.pipelineId,
+          owner_stage: input.stageId,
+          owner_agent: null,
+          project_root_id: input.projectId,
+          id: row.id,
+          title: row.title,
+          description: null,
+          tags_json: "[]",
+          summary: null,
+          kind: row.kind,
+          origin: "indexed",
+          current_version: 1,
+          source_run_id: input.runId,
+          source_stage_id: input.stageId,
+          source_attempt: input.attempt,
+          source_session_id: null,
+          hidden: 0,
+          scope: existing?.scope ?? "project",
+          expires_at: existing?.expires_at ?? input.expiresAt,
+          status: "available",
+          expired_at: null,
+          expired_reason: null,
+          created_at: existing?.created_at ?? input.now,
+          updated_at: input.now,
+          deleted_at: null,
+          live_status: existing?.live_status ?? null,
+          last_refreshed_at: existing?.last_refreshed_at ?? null,
+          last_error_code: existing?.last_error_code ?? null,
+        },
+        versions: [
+          {
+            version: 1,
+            storage: null,
+            relative_path: row.relative,
+            content_hash: row.hash,
+            content_type: row.contentType,
+            size_bytes: row.size,
+            manifest_json: null,
+            source_run_id: input.runId,
+            source_stage_id: input.stageId,
+            source_attempt: input.attempt,
+            created_at: input.now,
+          },
+        ],
+        snapshots: entries.get(row.key)?.snapshots ?? [],
+        approvals: entries.get(row.key)?.approvals ?? new Map(),
+      });
+    }
+    const keep = new Set(input.rows.map((row) => row.id));
+    this.dropIndexed(
+      owner,
+      (row) =>
+        row.source_run_id === input.runId &&
+        row.source_stage_id === input.stageId &&
+        row.source_attempt !== null &&
+        row.source_attempt <= input.attempt &&
+        !keep.has(row.id),
+    );
   }
 
   async countArtifacts(owner: OwnerScope): Promise<number> {

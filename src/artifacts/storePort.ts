@@ -221,6 +221,37 @@ export type CommitVersionInput = {
 
 export type VersionPruneRow = { version: number; pinned: boolean; storage: string | null };
 
+/** One artifact version a run published or indexed, for the run's artifact list. */
+export type PublishedRunRow = {
+  owner_kind: string;
+  owner_pipeline: string | null;
+  owner_stage: string | null;
+  owner_agent: string | null;
+  id: string;
+  title: string;
+  kind: string;
+  version: number;
+  stage_id: string;
+  manifest_json: string | null;
+  storage_key: string;
+};
+
+/** One declared deliverable of a stage attempt, ready to index. */
+export type IndexedWriteRow = {
+  key: string;
+  id: string;
+  title: string;
+  relative: string;
+  kind: string;
+  contentType: string;
+  size: number;
+  hash: string | null;
+  body: string;
+  bodyIncomplete: boolean;
+};
+
+export type StageAttemptRef = { runId: string; stageId: string; attempt: number };
+
 export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
 
 export interface ArtifactStorePort {
@@ -313,6 +344,34 @@ export interface ArtifactStorePort {
   listVersionsForPrune(owner: OwnerScope, storageKey: string): Promise<VersionPruneRow[]>;
 
   deleteVersionRow(owner: OwnerScope, storageKey: string, version: number): Promise<void>;
+
+  /** Storage keys (or legacy bare ids) a stage attempt published, in key order. */
+  listAttemptPublishKeys(owner: OwnerScope, attempt: StageAttemptRef): Promise<string[]>;
+
+  /** Whether any of these storage keys has an artifact row. */
+  hasArtifactKey(owner: OwnerScope, keys: readonly string[]): Promise<boolean>;
+
+  /**
+   * Versions a run published, plus versions its attempts recorded. `run` is the run's project and
+   * pipeline, used to match legacy attempt rows that hold a bare id; undefined when the run is gone.
+   */
+  listPublishedForRun(
+    owner: OwnerScope,
+    input: { runId: string; run: { projectRoot: string | null; pipelineId: string } | undefined },
+  ): Promise<PublishedRunRow[]>;
+
+  /** Removes the indexed artifacts of one stage attempt and their search, snapshots and approvals. */
+  clearIndexedAttempt(owner: OwnerScope, attempt: StageAttemptRef): Promise<void>;
+
+  /**
+   * Indexes a stage attempt's declared deliverables in one step: writes each row and its version 1
+   * (a newer attempt of the same stage wins), refreshes search, and removes indexed rows of this or
+   * an earlier attempt that are no longer declared.
+   */
+  writeIndexedAttempt(
+    owner: OwnerScope,
+    input: StageAttemptRef & { rows: readonly IndexedWriteRow[]; pipelineId: string; projectId: string; now: string; expiresAt: string | null },
+  ): Promise<void>;
 
   /** Hidden, deleted-state, kind and current version of one storage key. */
   getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined>;

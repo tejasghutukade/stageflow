@@ -16,7 +16,7 @@ import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -201,7 +201,7 @@ export async function createAgentHostContext(options: {
               if (!db) throw new Error("artifact publish is not available");
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
-                { db, roots, catalog: artifacts.catalog, programs: artifacts.programs },
+                { stores: sqlitePublishStores(db), roots, catalog: artifacts.catalog, programs: artifacts.programs },
                 { owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );

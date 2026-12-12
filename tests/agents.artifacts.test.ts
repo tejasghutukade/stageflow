@@ -145,7 +145,7 @@ function toolFor(fx: AgentsFixture, agentId: string, sessionId: string) {
     stageflowHome: fx.home,
     publish: (body) =>
       publishSessionArtifact(
-        { db: fx.connection, roots: roots(fx.project) },
+        { stores: sqlitePublishStores(fx.connection), roots: roots(fx.project) },
         { owner: { kind: "agent", agent: agentId }, projectRoot: fx.project, source: { sessionId } },
         body,
       ),
@@ -376,7 +376,7 @@ describe("agent publish tool", () => {
     expect(JSON.parse(stage.content[0]!.text).code).toBe("artifact.invalid_shape");
     expect(fx.connection.prepare(`SELECT COUNT(*) AS n FROM artifacts`).get()).toEqual({ n: 0 });
     await publishSessionArtifact(
-      { db: fx.connection, roots: roots(fx.project) },
+      { stores: sqlitePublishStores(fx.connection), roots: roots(fx.project) },
       { owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
       { id: "mine", kind: "static.text", title: "Mine", bytes: Buffer.from("mine") },
     );
@@ -630,7 +630,7 @@ ${source
       publishAgentArtifact: async (input) => {
         publishedProjects.push(input.projectRoot);
         return publishSessionArtifact(
-          { db: fx.connection, roots: both },
+          { stores: sqlitePublishStores(fx.connection), roots: both },
           { owner: { kind: "agent", agent: input.agentId }, projectRoot: input.projectRoot, source: { sessionId: input.sessionId } },
           input.body,
         );
@@ -998,7 +998,7 @@ describe("eval sessions and artifact tools", () => {
       },
     });
     const result = await publishSessionArtifact(
-      { db: db as unknown as typeof fx.connection, roots: roots(fx.project) },
+      { stores: sqlitePublishStores(db as unknown as typeof fx.connection), roots: roots(fx.project) },
       { owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
       { id: "hidden-note", kind: "static.text", title: "Hidden", bytes: Buffer.from("x") },
     );
