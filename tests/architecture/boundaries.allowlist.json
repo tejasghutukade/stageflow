@@ -98,6 +98,7 @@
     "src/artifacts/search.ts",
     "src/artifacts/store.ts",
     "src/artifacts/storeInventory.ts",
+    "src/blobs/localBlobStore.ts",
     "src/browser/anchor.ts",
     "src/browser/auditSink.ts",
     "src/browser/browserSweep.ts",

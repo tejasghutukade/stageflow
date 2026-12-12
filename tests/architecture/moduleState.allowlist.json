@@ -39,7 +39,6 @@
   },
   "src/artifacts/store.ts": {
     "failAfterRename": "test-only",
-    "failNextPromote": "test-only",
     "failNextWrite": "test-only"
   },
   "src/artifacts/storeInventory.ts": {

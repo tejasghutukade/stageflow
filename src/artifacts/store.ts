@@ -1,48 +1,22 @@
-import { createHash, randomBytes } from "node:crypto";
-import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  rmdirSync,
-  unlinkSync,
-  writeSync,
-  type Stats,
-} from "node:fs";
-import { open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, rmdirSync, unlinkSync, type Stats } from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
-import { runEffect } from "../effect/runEffect.js";
+import { BlobStoreError, parseBlobKey, type BlobKey } from "../blobs/blobKey.js";
+import { readBlobBytes, type BlobStore } from "../blobs/blobStore.js";
+import { LocalBlobStore } from "../blobs/localBlobStore.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
-import { isInsideDir } from "../runstore/workspaceLayout.js";
-import {
-  PATH_DENIED_MESSAGE,
-  resolveContainedRelativePath,
-  type ContainedPathMessages,
-} from "../runread/readArtifact.js";
-
-const STORE_MESSAGES: ContainedPathMessages = {
-  relativeRequired: "path must be relative to the artifact store",
-  escapes: "path escapes the artifact store",
-  notFound: (relativePath) => `Artifact not found: ${relativePath}`,
-  denied: PATH_DENIED_MESSAGE,
-};
 
 let failNextWrite = false;
-let failNextPromote = false;
 let failAfterRename = false;
 
 export const STALE_STAGING_DIRECTORY_MS = 10 * 60 * 1000;
 
+/** Marks a failure that stands in for a crash: the blobs it leaves behind are not cleaned up. */
+export const RETAIN_BLOBS = Symbol("retainBlobs");
+
 export function setPublishWriteFailureForTests(enabled: boolean): void {
   failNextWrite = enabled;
-}
-
-export function setPublishRenameFailureForTests(enabled: boolean): void {
-  failNextPromote = enabled;
 }
 
 export function setPublishCommitFailureForTests(enabled: boolean): void {
@@ -57,16 +31,116 @@ export function artifactKeyHash(storageKey: string): string {
   return createHash("sha256").update(storageKey).digest("hex").slice(0, 32);
 }
 
-function ioPromise<A>(run: () => Promise<A>): Promise<A> {
-  return runEffect(
-    Effect.tryPromise({
-      try: run,
-      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-    }),
-  );
+/** The blob store that holds artifact content: the `artifacts` namespace, in today's directory. */
+export function artifactBlobStore(): BlobStore {
+  return new LocalBlobStore({ namespaces: { artifacts: artifactStoreRoot } });
 }
 
-export function containedStorePath(root: string, ...segments: string[]): string {
+/** Host wiring: artifact content belongs to the local owner. */
+const ARTIFACT_CONTENT_OWNER: OwnerScope = LOCAL_OWNER;
+
+export function artifactBlobKey(storageKey: string, version?: number, fileName?: string): BlobKey {
+  const segments = ["artifacts", artifactKeyHash(storageKey)];
+  if (version !== undefined) segments.push(`v${version}`);
+  if (fileName !== undefined) segments.push(fileName);
+  return parseBlobKey(segments.join("/"));
+}
+
+export async function readStoredArtifactFile(
+  storageKey: string,
+  version: number,
+  fileName: string,
+  blobs: BlobStore = artifactBlobStore(),
+): Promise<Buffer> {
+  const relative = path.posix.join(artifactKeyHash(storageKey), `v${version}`, fileName);
+  let stream: AsyncIterable<Uint8Array> | undefined;
+  try {
+    stream = await blobs.get(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey, version, fileName));
+  } catch (error) {
+    if (error instanceof BlobStoreError && error.code === "BLOB_KEY_INVALID") {
+      throw new Error("path escapes the artifact store");
+    }
+    throw error;
+  }
+  if (stream === undefined) throw new Error(`Artifact not found: ${relative}`);
+  return readBlobBytes(stream);
+}
+
+/**
+ * Puts a version's content and manifest under their final keys. The version is visible only once
+ * its database row commits; blobs without a row are removed by the next publish or sweep.
+ */
+export async function putStoredVersion(
+  input: {
+    storageKey: string;
+    version: number;
+    fileName: string;
+    bytes: Buffer;
+    manifest: unknown;
+  },
+  blobs: BlobStore = artifactBlobStore(),
+): Promise<void> {
+  // A leftover from an earlier crash: no row owns it, so replace it.
+  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(input.storageKey, input.version));
+  if (failNextWrite) {
+    failNextWrite = false;
+    throw new Error("injected publish failure");
+  }
+  await blobs.put(
+    ARTIFACT_CONTENT_OWNER,
+    artifactBlobKey(input.storageKey, input.version, input.fileName),
+    input.bytes,
+  );
+  await blobs.put(
+    ARTIFACT_CONTENT_OWNER,
+    artifactBlobKey(input.storageKey, input.version, "manifest.json"),
+    Buffer.from(JSON.stringify(input.manifest), "utf8"),
+    { contentType: "application/json" },
+  );
+  if (failAfterRename) {
+    failAfterRename = false;
+    throw Object.assign(new Error("injected publish commit failure"), { [RETAIN_BLOBS]: true });
+  }
+}
+
+export async function writeStoredVersion(input: {
+  storageKey: string;
+  version: number;
+  fileName: string;
+  bytes: Buffer;
+  manifest: unknown;
+}): Promise<void> {
+  const blobs = artifactBlobStore();
+  try {
+    await putStoredVersion(input, blobs);
+  } catch (error) {
+    await removeStoredVersion(input.storageKey, input.version, blobs);
+    throw error;
+  }
+}
+
+export async function removeStoredVersion(
+  storageKey: string,
+  version: number,
+  blobs: BlobStore = artifactBlobStore(),
+): Promise<void> {
+  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey, version));
+}
+
+export async function removeStoredArtifact(
+  storageKey: string,
+  blobs: BlobStore = artifactBlobStore(),
+): Promise<void> {
+  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey));
+}
+
+function keyDirectory(storageKey: string): { keyDir: string } {
+  const root = artifactStoreRoot();
+  createOwnerOnlyDirectory(root);
+  return { keyDir: containedStorePath(root, artifactKeyHash(storageKey)) };
+}
+
+function containedStorePath(root: string, ...segments: string[]): string {
   for (const segment of segments) {
     if (segment.length === 0 || segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\")) {
       throw new Error("path escapes the artifact store");
@@ -81,155 +155,10 @@ export function containedStorePath(root: string, ...segments: string[]): string 
   return target;
 }
 
-export async function readStoredArtifactFile(
-  storageKey: string,
-  version: number,
-  fileName: string,
-): Promise<Buffer> {
-  const root = artifactStoreRoot();
-  createOwnerOnlyDirectory(root);
-  const relative = path.posix.join(artifactKeyHash(storageKey), `v${version}`, fileName);
-  const absolute = await ioPromise(() => resolveContainedRelativePath(root, relative, STORE_MESSAGES));
-  return ioPromise(() => readFile(absolute));
-}
-
-async function writeAtomicFile(directory: string, name: string, bytes: Buffer): Promise<void> {
-  const tmp = path.join(directory, `.${name}.${randomBytes(8).toString("hex")}.tmp`);
-  const handle = await ioPromise(() => open(tmp, "w", 0o600));
-  try {
-    await ioPromise(() => handle.writeFile(bytes));
-    await ioPromise(() => handle.sync());
-  } finally {
-    await ioPromise(() => handle.close());
-  }
-  if (failNextWrite) {
-    failNextWrite = false;
-    await ioPromise(() => unlink(tmp)).catch(() => undefined);
-    throw new Error("injected publish failure");
-  }
-  const target = containedStorePath(directory, name);
-  await ioPromise(() => rename(tmp, target));
-}
-
-function writeAtomicFileSync(directory: string, name: string, bytes: Buffer): void {
-  const tmp = path.join(directory, `.${name}.${randomBytes(8).toString("hex")}.tmp`);
-  const fd = openSync(tmp, "w", 0o600);
-  try {
-    writeSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  const target = containedStorePath(directory, name);
-  renameSync(tmp, target);
-}
-
-function keyDirectory(storageKey: string): { root: string; keyDir: string } {
-  const root = artifactStoreRoot();
-  createOwnerOnlyDirectory(root);
-  const keyDir = containedStorePath(root, artifactKeyHash(storageKey));
-  return { root, keyDir };
-}
-
-export async function stageStoredContent(input: {
-  storageKey: string;
-  fileName: string;
-  bytes: Buffer;
-}): Promise<string> {
-  const { root, keyDir } = keyDirectory(input.storageKey);
-  createOwnerOnlyDirectory(keyDir);
-  const stagingName = `.staging-${randomBytes(8).toString("hex")}`;
-  const stagingDir = containedStorePath(keyDir, stagingName);
-  createOwnerOnlyDirectory(stagingDir);
-  try {
-    await writeAtomicFile(stagingDir, input.fileName, input.bytes);
-    const rootReal = await ioPromise(() => realpath(root));
-    const written = await ioPromise(() => realpath(path.join(stagingDir, input.fileName)));
-    if (!isInsideDir(written, rootReal)) {
-      throw new Error("path escapes the artifact store");
-    }
-    return stagingName;
-  } catch (error) {
-    await ioPromise(() => rm(stagingDir, { recursive: true, force: true }));
-    await removeIfEmpty(keyDir);
-    throw error;
-  }
-}
-
-export function promoteStagedVersionSync(input: {
-  storageKey: string;
-  stagingName: string;
-  version: number;
-  manifest: unknown;
-}): string {
-  const { keyDir } = keyDirectory(input.storageKey);
-  const stagingDir = containedStorePath(keyDir, input.stagingName);
-  const versionName = `v${input.version}`;
-  const versionDir = containedStorePath(keyDir, versionName);
-  if (failNextPromote) {
-    failNextPromote = false;
-    throw new Error("injected publish rename failure");
-  }
-  if (lstatIfExists(versionDir)) {
-    throw Object.assign(new Error("version directory already exists"), { code: "ARTIFACT_VERSION_CONFLICT" });
-  }
-  renameSync(stagingDir, versionDir);
-  try {
-    writeAtomicFileSync(versionDir, "manifest.json", Buffer.from(JSON.stringify(input.manifest), "utf8"));
-  } catch (error) {
-    rmSync(versionDir, { recursive: true, force: true });
-    throw error;
-  }
-  if (failAfterRename) {
-    failAfterRename = false;
-    throw new Error("injected publish commit failure");
-  }
-  return versionName;
-}
-
-export async function writeStoredVersion(input: {
-  storageKey: string;
-  version: number;
-  fileName: string;
-  bytes: Buffer;
-  manifest: unknown;
-}): Promise<void> {
-  const stagingName = await stageStoredContent(input);
-  try {
-    promoteStagedVersionSync({
-      storageKey: input.storageKey,
-      stagingName,
-      version: input.version,
-      manifest: input.manifest,
-    });
-  } catch (error) {
-    await removeStoredDirectory(input.storageKey, stagingName);
-    throw error;
-  }
-}
-
-export async function removeStoredDirectory(storageKey: string, directoryName: string): Promise<void> {
-  const root = artifactStoreRoot();
-  const keyDir = containedStorePath(root, artifactKeyHash(storageKey));
-  const target = containedStorePath(keyDir, directoryName);
-  await rm(target, { recursive: true, force: true });
-  await removeIfEmpty(keyDir);
-}
-
-export async function removeStoredVersion(storageKey: string, version: number): Promise<void> {
-  await removeStoredDirectory(storageKey, `v${version}`);
-}
-
-export function versionDirectoryExistsSync(storageKey: string, version: number): boolean {
-  const { keyDir } = keyDirectory(storageKey);
-  return lstatIfExists(containedStorePath(keyDir, `v${version}`)) !== undefined;
-}
-
-export function removeOrphanVersionSync(storageKey: string, version: number): void {
-  const { keyDir } = keyDirectory(storageKey);
-  removeContainedEntrySync(keyDir, containedStorePath(keyDir, `v${version}`));
-}
-
+/**
+ * Removes `.staging-*` folders that earlier versions left behind. Publishing no longer stages;
+ * this is file-level cleanup of that older layout.
+ */
 export function sweepStaleStagingDirectoriesSync(storageKey: string, now = Date.now()): void {
   const { keyDir } = keyDirectory(storageKey);
   const rootStat = lstatIfExists(keyDir);
@@ -257,12 +186,6 @@ export function sweepStaleStagingDirectoriesSync(storageKey: string, now = Date.
       // best effort: a leftover staging directory must not fail the publish
     }
   }
-}
-
-export async function removeStoredArtifact(storageKey: string): Promise<void> {
-  const root = artifactStoreRoot();
-  const keyDir = containedStorePath(root, artifactKeyHash(storageKey));
-  await rm(keyDir, { recursive: true, force: true });
 }
 
 function isEnoent(error: unknown): boolean {
@@ -304,13 +227,4 @@ function removeContainedEntrySync(keyDir: string, target: string): void {
     return;
   }
   unlinkSync(target);
-}
-
-async function removeIfEmpty(dir: string): Promise<void> {
-  try {
-    const entries = await readdir(dir);
-    if (entries.length === 0) await rmdir(dir);
-  } catch {
-    // already gone
-  }
 }

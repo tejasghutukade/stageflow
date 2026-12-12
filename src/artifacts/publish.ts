@@ -37,13 +37,11 @@ import { ArtifactQueryError, readArtifact } from "./query.js";
 import { createArtifactRefresh, reconcileLiveSnapshots, type ArtifactRefresh } from "./refresh.js";
 import { createProgramValidation, type ProgramValidationGate } from "./program.js";
 import {
-  promoteStagedVersionSync,
-  removeOrphanVersionSync,
+  RETAIN_BLOBS,
+  putStoredVersion,
   removeStoredArtifact,
-  removeStoredDirectory,
-  stageStoredContent,
+  removeStoredVersion,
   sweepStaleStagingDirectoriesSync,
-  versionDirectoryExistsSync,
 } from "./store.js";
 import { pruneArtifactVersions } from "./versions.js";
 
@@ -697,59 +695,44 @@ export async function publishArtifact(
   async function claimNextVersion(): Promise<number> {
     let lastError: unknown;
     for (let attempt = 0; attempt < PUBLISH_VERSION_ATTEMPTS; attempt++) {
-      const stagingName = await stageStoredContent({
-        storageKey,
-        fileName: fields.fileName,
-        bytes: input.bytes,
-      });
-      let createdDirectory: string | null = null;
+      const readMax = (): number => {
+        const maxRow = db
+          .prepare(`SELECT MAX(version) AS version FROM artifact_versions WHERE key = ?`)
+          .get(storageKey) as { version: number | null };
+        return maxRow.version ?? 0;
+      };
+      const rowExists = (version: number): boolean => {
+        const row = db
+          .prepare(`SELECT 1 AS ok FROM artifact_versions WHERE key = ? AND version = ?`)
+          .get(storageKey, version) as { ok: number } | undefined;
+        return row !== undefined;
+      };
+      let next = readMax() + 1;
+      while (rowExists(next)) next += 1;
       try {
+        await putStoredVersion({
+          storageKey,
+          version: next,
+          fileName: fields.fileName,
+          bytes: input.bytes,
+          manifest: {
+            key: storageKey,
+            version: next,
+            kind: fields.kind,
+            content_file: fields.fileName,
+            content_hash: contentHash,
+            size_bytes: input.bytes.length,
+            content_type: contentType,
+            created_at: now,
+            ...storedManifest,
+          },
+        });
         const claimed = db.transaction(() => {
-          const readMax = (): number => {
-            const maxRow = db
-              .prepare(`SELECT MAX(version) AS version FROM artifact_versions WHERE key = ?`)
-              .get(storageKey) as { version: number | null };
-            return maxRow.version ?? 0;
-          };
-          const rowExists = (version: number): boolean => {
-            const row = db
-              .prepare(`SELECT 1 AS ok FROM artifact_versions WHERE key = ? AND version = ?`)
-              .get(storageKey, version) as { ok: number } | undefined;
-            return row !== undefined;
-          };
-          let next = readMax() + 1;
-          for (let guard = 0; guard < 32; guard++) {
-            if (rowExists(next)) {
-              const reread = readMax() + 1;
-              next = reread > next ? reread : next + 1;
-              continue;
-            }
-            if (versionDirectoryExistsSync(storageKey, next)) {
-              removeOrphanVersionSync(storageKey, next);
-            }
-            break;
-          }
-          if (rowExists(next) || versionDirectoryExistsSync(storageKey, next)) {
-            throw Object.assign(new Error("version directory already exists"), {
+          if (rowExists(next)) {
+            throw Object.assign(new Error("version already exists"), {
               code: "ARTIFACT_VERSION_CONFLICT",
             });
           }
-          createdDirectory = promoteStagedVersionSync({
-            storageKey,
-            stagingName,
-            version: next,
-            manifest: {
-              key: storageKey,
-              version: next,
-              kind: fields.kind,
-              content_file: fields.fileName,
-              content_hash: contentHash,
-              size_bytes: input.bytes.length,
-              content_type: contentType,
-              created_at: now,
-              ...storedManifest,
-            },
-          });
           const exists = db.prepare(`SELECT 1 AS ok FROM artifacts WHERE key = ?`).get(storageKey) as
             | { ok: number }
             | undefined;
@@ -867,8 +850,9 @@ export async function publishArtifact(
         }).immediate();
         return claimed;
       } catch (error) {
-        if (createdDirectory !== null) await removeStoredDirectory(storageKey, createdDirectory);
-        else await removeStoredDirectory(storageKey, stagingName);
+        const crashed = (error as { [RETAIN_BLOBS]?: true } | null)?.[RETAIN_BLOBS] === true;
+        // A row at this number belongs to someone else; only blobs with no row are ours to remove.
+        if (!crashed && !rowExists(next)) await removeStoredVersion(storageKey, next);
         lastError = error;
         if (isRetryableVersionConflict(error) && attempt + 1 < PUBLISH_VERSION_ATTEMPTS) continue;
         throw error;
