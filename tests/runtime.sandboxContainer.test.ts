@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,5 +239,43 @@ describe("execInSandboxContainer (via fake docker binary)", () => {
         dockerBin: "/no/such/docker-binary-anywhere",
       }),
     ).rejects.toThrow(/failed to exec in sandbox container/);
+  });
+
+  it.skipIf(process.platform === "win32")("reports a command past its timeout as a timeout", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-sandbox-slow-docker-"));
+    const slowDocker = path.join(dir, "docker");
+    await writeFile(slowDocker, "#!/bin/sh\nexec sleep 5\n", { mode: 0o755 });
+    await expect(
+      execInSandboxContainer({
+        containerName: "some-container",
+        command: "sleep 60",
+        dockerBin: slowDocker,
+        timeoutMs: 200,
+      }),
+    ).rejects.toMatchObject({ code: "timeout", message: "timeout:0.2" });
+  });
+
+  it.skipIf(process.platform === "win32")("stops a timed-out command inside the container, not only the docker client", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-sandbox-kill-docker-"));
+    const log = path.join(dir, "calls.log");
+    const docker = path.join(dir, "docker");
+    await writeFile(
+      docker,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\ncase "$*" in warm|*"kill -9"*) exit 0;; esac\nexec sleep 10\n`,
+      { mode: 0o755 },
+    );
+    // The first start of a new script can be slow (macOS scans it); keep that out of the timed call.
+    execFileSync(docker, ["warm"]);
+    await expect(
+      execInSandboxContainer({ containerName: "box", command: "npm test", dockerBin: docker, timeoutMs: 1500 }),
+    ).rejects.toMatchObject({ code: "timeout" });
+    await vi.waitFor(async () => expect(await readFile(log, "utf8")).toContain("kill -9"), { timeout: 5000 });
+    const calls = (await readFile(log, "utf8")).replace(/^warm\n/, "");
+    const [run, kill] = calls.split(/(?=^exec box sh -c p=)/m);
+    const pidFile = /(\/tmp\/sf-proc-[0-9a-f-]+\.pid)/.exec(run ?? "")?.[1];
+    expect(pidFile).toBeDefined();
+    expect(run).toContain("bash -c npm test");
+    expect(kill).toContain(`kill -9 "-$p"`);
+    expect(kill).toContain(pidFile!);
   });
 });

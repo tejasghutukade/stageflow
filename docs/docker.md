@@ -13,7 +13,7 @@ See also [Data directory](data-directory.md), [CLI reference](cli-reference.md),
 
 The shipped [`docker-compose.yml`](../docker-compose.yml) does **not** mount `/var/run/docker.sock` or set `STAGEFLOW_STAGE_CONTAINER_IMAGE`. Stage file tools then run in the Host container.
 
-Optional [`docker-compose.sandbox.yml`](../docker-compose.sandbox.yml) adds the socket mount and `STAGEFLOW_STAGE_CONTAINER_IMAGE=stageflow-bash:local`. Mounting `/var/run/docker.sock` is root on the host: anyone who can use that socket can start containers as root on the machine. `read`, `write`, `edit`, and `bash` then run in a sibling container built from [`docker/Dockerfile.bash-sandbox`](../docker/Dockerfile.bash-sandbox). The Stageflow process still runs as the `stageflow` user. Compose starts that service as root only so [`docker/stageflow-entry.sh`](../docker/stageflow-entry.sh) can join the socket's group, then drops to `stageflow`. There is no `privileged` and no extra capabilities.
+Optional [`docker-compose.sandbox.yml`](../docker-compose.sandbox.yml) adds the socket mount and `STAGEFLOW_STAGE_CONTAINER_IMAGE=stageflow-bash:local`. Mounting `/var/run/docker.sock` is root on the host: anyone who can use that socket can start containers as root on the machine. `read`, `write`, `edit`, `bash`, `command` verify checks and the stage's function tools then run in a sibling container built from [`docker/Dockerfile.bash-sandbox`](../docker/Dockerfile.bash-sandbox). The Stageflow process still runs as the `stageflow` user. Compose starts that service as root only so [`docker/stageflow-entry.sh`](../docker/stageflow-entry.sh) can join the socket's group, then drops to `stageflow`. There is no `privileged` and no extra capabilities.
 
 Use both files when you want the sandbox:
 
@@ -151,7 +151,7 @@ Mandatory bar: `GET /livez` → 200. Optional stretch flags: `--readyz`, `--chec
 
 ## Pull and run (GHCR) {#pull-and-run-ghcr}
 
-Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.23` is that exact release).
+Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.24` is that exact release).
 This starts the console on this machine. The `stageflow-data` volume keeps providers and pipelines you save in the console. Pass `sf ui` because the image command is `sf mcp`. This command does not mount the Docker socket, so stage file tools run in the Stageflow container. [Compose from a checkout](#local-try-compose) is what turns the stage sandbox on.
 
 ```bash

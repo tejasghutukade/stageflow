@@ -1,11 +1,10 @@
 import { EventEmitter } from "node:events";
 import Database from "better-sqlite3";
-import type { ChildProcess } from "node:child_process";
-import * as childProcess from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 import { FunctionBroker } from "../src/functions/broker.js";
 import { FunctionExecutor } from "../src/functions/executor.js";
 import { createHostFunctionRuntime } from "../src/functions/hostExecutor.js";
@@ -40,26 +39,6 @@ function successView(): FunctionRunView {
   };
 }
 
-function fakeChild(): ChildProcess & { emitSuccess: () => void } {
-  const child = new EventEmitter() as ChildProcess & { emitSuccess: () => void };
-  child.stdout = null;
-  child.stderr = null;
-  child.send = (() => true) as ChildProcess["send"];
-  child.kill = (() => true) as ChildProcess["kill"];
-  child.disconnect = () => {};
-  child.emitSuccess = () => {
-    child.emit("message", {
-      type: "result",
-      ok: true,
-      value: { ok: true },
-      logs: "",
-      logsTruncated: false,
-      disposed: true,
-    });
-    child.emit("exit", 0, null);
-  };
-  return child;
-}
 
 describe("function host queue", () => {
   it("shares one admission queue across brokers", async () => {
@@ -67,16 +46,16 @@ describe("function host queue", () => {
     let release = false;
     const hanging: Array<() => void> = [];
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           if (release) queueMicrotask(() => child.emitSuccess());
           else hanging.push(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
     const first = new FunctionBroker({ executor });
     const second = new FunctionBroker({ executor });
@@ -241,7 +220,7 @@ describe("function host queue", () => {
   it("answers a child capability from the broker that started the call", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-fn-host-cap-"));
     const replies: unknown[] = [];
-    const runtime = createHostFunctionRuntime((() => {
+    const runtime = createHostFunctionRuntime(launcher(() => {
       const child = fakeChild();
       child.send = ((message: unknown) => {
         const record = message as { type?: string };
@@ -260,9 +239,9 @@ describe("function host queue", () => {
           queueMicrotask(() => child.emitSuccess());
         }
         return true;
-      }) as ChildProcess["send"];
+      });
       return child;
-    }) as typeof childProcess.fork);
+    }));
     const broker = new FunctionBroker({
       hostRuntime: runtime,
       stageflowHome: path.join(root, "home"),
@@ -297,15 +276,15 @@ describe("function host queue", () => {
     let started = 0;
     const hanging: Array<() => void> = [];
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           hanging.push(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
     const broker = new FunctionBroker({ executor });
     const invoke = (invocationId: string) =>
@@ -336,15 +315,15 @@ describe("function host queue", () => {
     let started = 0;
     const hanging: Array<() => void> = [];
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           hanging.push(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
     const broker = new FunctionBroker({ executor });
     const host: StageFunctionHost = {
@@ -411,7 +390,8 @@ describe("function host queue", () => {
       vi.advanceTimersByTime(oldHostTimeout + 1);
       await Promise.resolve();
       expect(settled).toHaveLength(0);
-      while (hanging.length > 0) {
+      // Each queued call starts a few microtasks after the one before it finishes.
+      for (let round = 0; round < 10_000 && settled.length === 0; round += 1) {
         for (const finish of hanging.splice(0)) finish();
         await Promise.resolve();
       }
@@ -430,7 +410,7 @@ describe("function host queue", () => {
     const forked = vi.fn();
     const invoker = createFunctionInvoker({
       db,
-      forkFn: forked as typeof childProcess.fork,
+      launchRunner: forked,
     });
     const previousWorker = process.env[SF_STAGE_WORKER];
     const previousSend = process.send;
