@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -652,7 +653,7 @@ describe("generative UI conformance: publish_artifact, stage vs agent", () => {
       attempt: 1,
       publish: (body) =>
         publishSessionArtifact(
-          { db: fx.connection, roots: roots() },
+          { stores: sqlitePublishStores(fx.connection), roots: roots() },
           { owner: { kind: "stage", pipeline: "conformance", stage: "publish-note" }, projectRoot: fx.project, source: { runId: "run-conformance", stageId: "publish-note", attempt: 1 } },
           body,
         ),
@@ -666,7 +667,7 @@ describe("generative UI conformance: publish_artifact, stage vs agent", () => {
       stageflowHome: fx.home,
       publish: (body) =>
         publishSessionArtifact(
-          { db: fx.connection, roots: roots() },
+          { stores: sqlitePublishStores(fx.connection), roots: roots() },
           { owner: { kind: "agent", agent: "arts" }, projectRoot: fx.project, source: { sessionId: "ses_conformance_publish" } },
           body,
         ),

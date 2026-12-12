@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type Database from "better-sqlite3";
+import type { AgentStorePort } from "../agents/storePort.js";
+import type { RunStore } from "../runstore/port.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { ownerKeyFromRow } from "./owners.js";
 import type { ArtifactOwner } from "./record.js";
 import { ArtifactPublishError, type ArtifactIssue } from "./limits.js";
 import { STATIC_CONTENT_MAX_BYTES } from "./limits.js";
-import { publishArtifact } from "./publish.js";
+import { publishArtifact, type PublishStores } from "./publish.js";
+import { HOST_ARTIFACT_OWNER } from "./store.js";
+import type { ArtifactStorePort } from "./storePort.js";
 
 /**
  * Shared in-session publish adapter. Stages and agents call this with an
@@ -65,29 +68,34 @@ const WORKER_TIMEOUT_MS = 65_000;
 export const WORKER_PUBLISH_BASE64_MAX_CHARS = Math.ceil(STATIC_CONTENT_MAX_BYTES / 3) * 4;
 const WORKER_PUBLISH_IPC_OVERHEAD_CHARS = 64 * 1024;
 
-function sessionPublishHidden(db: Database.Database, context: SessionPublishContext): boolean {
+/** The run reads artifact code needs. */
+export type ArtifactRunLookup = Pick<RunStore, "readRunIdentity">;
+
+/** What an in-session publish reads and writes. */
+export type SessionPublishStores = PublishStores & {
+  agents: Pick<AgentStorePort, "getDefinition" | "getSession">;
+  runs: ArtifactRunLookup;
+};
+
+async function sessionPublishHidden(stores: SessionPublishStores, context: SessionPublishContext): Promise<boolean> {
   const runId = context.source.runId;
   if (runId !== undefined) {
     try {
-      const row = db.prepare(`SELECT origin FROM runs WHERE run_id = ?`).get(runId) as
-        | { origin: string | null }
-        | undefined;
-      if (row?.origin === "eval") return true;
+      const run = await stores.runs.readRunIdentity(runId);
+      if (run?.origin === "eval") return true;
     } catch {
       return true;
     }
   }
   const sessionId = context.source.sessionId;
-  return sessionId ? agentSessionIsEval(db, sessionId) : false;
+  return sessionId ? agentSessionIsEval(stores.agents, sessionId) : false;
 }
 
 /** True for an agent session an eval opened (its artifacts are hidden). Fails closed when the lookup fails. */
-export function agentSessionIsEval(db: Database.Database, sessionId: string): boolean {
+export async function agentSessionIsEval(agents: Pick<AgentStorePort, "getSession">, sessionId: string): Promise<boolean> {
   try {
-    const row = db.prepare(`SELECT source FROM agent_sessions WHERE session_id = ?`).get(sessionId) as
-      | { source: string }
-      | undefined;
-    return row?.source === "eval";
+    const session = await agents.getSession(HOST_ARTIFACT_OWNER, sessionId);
+    return session?.source === "eval";
   } catch {
     return true;
   }
@@ -101,9 +109,9 @@ type WorkerTransport = {
   once(event: "disconnect", listener: () => void): unknown;
 };
 
-export function publishSessionArtifact(
+export async function publishSessionArtifact(
   deps: {
-    db: Database.Database;
+    stores: SessionPublishStores;
     roots: readonly CatalogRoot[];
     catalog?: import("./bindings.js").BindingCatalog;
     programs?: import("./program.js").ProgramValidationGate;
@@ -111,8 +119,8 @@ export function publishSessionArtifact(
   context: SessionPublishContext,
   body: SessionPublishBody,
 ): Promise<SessionPublishSuccess> {
-  const hidden = sessionPublishHidden(deps.db, context);
-  return publishArtifact(deps.db, {
+  const hidden = await sessionPublishHidden(deps.stores, context);
+  return publishArtifact(deps.stores, {
     owner: context.owner,
     ...(context.projectRoot !== undefined ? { projectRoot: context.projectRoot } : {}),
     id: body.id,
@@ -145,44 +153,33 @@ export function publishSessionArtifact(
   }));
 }
 
-function attemptIdForRun(
-  db: Database.Database,
+async function attemptIdForRun(
+  stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
   source: { runId: string; stageId: string; attempt: number },
   stored: string,
-): string | undefined {
-  const run = db.prepare(`SELECT project_root, pipeline_id FROM runs WHERE run_id = ?`).get(source.runId) as
-    | { project_root: string | null; pipeline_id: string }
-    | undefined;
+): Promise<string | undefined> {
+  const run = await stores.runs.readRunIdentity(source.runId);
   if (stored.includes("::")) {
     const id = stored.slice(stored.lastIndexOf("/") + 1);
-    if (!run?.project_root || !run.pipeline_id) return id;
-    const visible = `${run.project_root}::stage:${run.pipeline_id}:${source.stageId}/${id}`;
-    const evalKey = `${run.project_root}::eval:stage:${run.pipeline_id}:${source.stageId}/${id}`;
+    if (!run?.projectRoot || !run.pipelineId) return id;
+    const visible = `${run.projectRoot}::stage:${run.pipelineId}:${source.stageId}/${id}`;
+    const evalKey = `${run.projectRoot}::eval:stage:${run.pipelineId}:${source.stageId}/${id}`;
     return stored === visible || stored === evalKey ? id : undefined;
   }
-  if (!run?.project_root || !run.pipeline_id) return undefined;
-  const visible = `${run.project_root}::stage:${run.pipeline_id}:${source.stageId}/${stored}`;
-  const evalKey = `${run.project_root}::eval:stage:${run.pipeline_id}:${source.stageId}/${stored}`;
-  const hit = db.prepare(`SELECT 1 AS ok FROM artifacts WHERE key = ? OR key = ?`).get(visible, evalKey) as
-    | { ok: number }
-    | undefined;
-  return hit ? stored : undefined;
+  if (!run?.projectRoot || !run.pipelineId) return undefined;
+  const visible = `${run.projectRoot}::stage:${run.pipelineId}:${source.stageId}/${stored}`;
+  const evalKey = `${run.projectRoot}::eval:stage:${run.pipelineId}:${source.stageId}/${stored}`;
+  return (await stores.artifacts.hasArtifactKey(HOST_ARTIFACT_OWNER, [visible, evalKey])) ? stored : undefined;
 }
 
-export function listPublishedIdsForAttempt(
-  db: Database.Database,
+export async function listPublishedIdsForAttempt(
+  stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
   source: { runId: string; stageId: string; attempt: number },
-): string[] {
-  const rows = db
-    .prepare(
-      `SELECT artifact_key FROM artifact_attempt_publishes
-       WHERE run_id = ? AND stage_id = ? AND attempt = ?
-       ORDER BY artifact_key`,
-    )
-    .all(source.runId, source.stageId, source.attempt) as Array<{ artifact_key: string }>;
+): Promise<string[]> {
+  const keys = await stores.artifacts.listAttemptPublishKeys(HOST_ARTIFACT_OWNER, source);
   const ids: string[] = [];
-  for (const row of rows) {
-    const id = attemptIdForRun(db, source, row.artifact_key);
+  for (const key of keys) {
+    const id = await attemptIdForRun(stores, source, key);
     if (id !== undefined) ids.push(id);
   }
   return ids;
@@ -206,61 +203,15 @@ function publishedKind(manifestJson: string | null, fallback: string): string {
   return fallback;
 }
 
-export function publishedArtifactsForRun(
-  db: Database.Database,
+export async function publishedArtifactsForRun(
+  stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
   runId: string,
-): Map<string, PublishedArtifactSummary[]> {
-  const rows = db
-    .prepare(
-      `SELECT owner_kind, owner_pipeline, owner_stage, owner_agent, id, title, kind, version, stage_id, manifest_json, storage_key
-       FROM (
-         SELECT a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.id, a.title, a.kind,
-                v.version AS version, v.source_stage_id AS stage_id, v.manifest_json AS manifest_json,
-                a.key AS storage_key
-         FROM artifact_versions v
-         JOIN artifacts a ON a.key = v.key
-         WHERE v.source_run_id = @run
-           AND v.source_stage_id IS NOT NULL
-           AND a.deleted_at IS NULL
-           AND a.hidden = 0
-         UNION
-         SELECT a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent, a.id, a.title, a.kind,
-                p.version AS version, p.stage_id AS stage_id, v.manifest_json AS manifest_json,
-                a.key AS storage_key
-         FROM artifact_attempt_publishes p
-         JOIN artifacts a ON a.deleted_at IS NULL AND (
-           a.key = p.artifact_key
-           OR (
-             instr(p.artifact_key, '::') = 0
-             AND a.id = p.artifact_key
-             AND a.owner_stage = p.stage_id
-             AND EXISTS (
-               SELECT 1 FROM runs r
-               WHERE r.run_id = p.run_id
-                 AND r.project_root = a.project_root_id
-                 AND r.pipeline_id = a.owner_pipeline
-             )
-           )
-         )
-         JOIN artifact_versions v ON v.key = a.key AND v.version = p.version
-         WHERE p.run_id = @run
-           AND p.stage_id = a.owner_stage
-       ) AS published
-       ORDER BY stage_id, id, version`,
-    )
-    .all({ run: runId }) as Array<{
-    owner_kind: string;
-    owner_pipeline: string | null;
-    owner_stage: string | null;
-    owner_agent: string | null;
-    id: string;
-    title: string;
-    kind: string;
-    version: number;
-    stage_id: string;
-    manifest_json: string | null;
-    storage_key: string;
-  }>;
+): Promise<Map<string, PublishedArtifactSummary[]>> {
+  const run = await stores.runs.readRunIdentity(runId);
+  const rows = await stores.artifacts.listPublishedForRun(HOST_ARTIFACT_OWNER, {
+    runId,
+    run: run === undefined ? undefined : { projectRoot: run.projectRoot, pipelineId: run.pipelineId },
+  });
   const grouped = new Map<string, PublishedArtifactSummary[]>();
   const seen = new Set<string>();
   for (const row of rows) {

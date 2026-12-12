@@ -30,7 +30,7 @@ import { artifactOwnerKey, type ArtifactOwner, type ArtifactRecord } from "../ar
 import { readRunArtifact } from "../runread/readArtifact.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { createRunStoreAfterHostEnsure, sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
 import type { RunStore } from "../runstore/port.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
@@ -787,7 +787,7 @@ async function runPublishSubcommand(
     const artifacts = createArtifactHostServices();
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const result = await artifactCall(() =>
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: parsePublishOwner(parsed.owner ?? ""),
         projectRoot: parsed.projectRoot,
         id: parsed.id ?? "",
@@ -962,7 +962,7 @@ async function runDeleteSubcommand(
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const artifacts = createArtifactHostServices();
-    const deleted = await artifactCall(() => deletePublishedArtifact(db, parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh));
+    const deleted = await artifactCall(() => deletePublishedArtifact(sqliteArtifactStore(db), parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh));
     if (parsed.json) out.log(JSON.stringify(deleted));
     else out.log(`Deleted ${deleted.key}`);
     return 0;
@@ -1064,12 +1064,12 @@ async function runOriginsSubcommand(
           return reportCommandError("Approval cancelled.", "artifact.confirmation_required", parsed.json, out);
         }
       }
-      const approved = approveOrigins(db, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
+      const approved = await approveOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
       if (parsed.json) out.log(JSON.stringify(approved));
       else out.log(`Approved ${approved.origins.hash}`);
       return 0;
     }
-    const revoked = revokeOrigins(db, storageKey, parsed.hash);
+    const revoked = await revokeOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, parsed.hash);
     if (parsed.json) out.log(JSON.stringify(revoked));
     else out.log(`Revoked ${revoked.revoked} origin approval${revoked.revoked === 1 ? "" : "s"}`);
     return 0;

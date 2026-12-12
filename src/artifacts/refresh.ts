@@ -25,6 +25,9 @@ import {
   type ArtifactSnapshotSource,
 } from "./refreshPolicy.js";
 import { createRefreshShare, type RefreshShare, type RefreshShareOptions } from "./refreshShare.js";
+import { HOST_ARTIFACT_OWNER } from "./store.js";
+import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 
 export type ArtifactRefreshDeps = {
   /** Absolute catalog path (or the wire id when the project has no catalog root). Used to load functions. */
@@ -66,22 +69,7 @@ type SnapshotRow = {
   error_code: string | null;
 };
 
-type ArtifactLiveRow = {
-  kind: string;
-  owner_kind: string;
-  owner_pipeline: string | null;
-  owner_stage: string | null;
-  owner_agent: string | null;
-  project_root_id: string;
-  current_version: number;
-  status: string | null;
-  expired_reason: string | null;
-  manifest_json: string | null;
-  live_status: string | null;
-  last_refreshed_at: string | null;
-  last_error_code: string | null;
-  deleted_at: string | null;
-};
+type ArtifactLiveRow = LiveArtifactRow;
 
 /**
  * Per-key lock order is the publish lock, then this refresh lock.
@@ -217,7 +205,7 @@ export type ArtifactRefresh = {
     db: Database.Database,
     scope?: RecoverRefreshingScope,
     nowMs?: number,
-  ): number;
+  ): Promise<number>;
 };
 
 export function createArtifactRefresh(catalog: BindingCatalog = createBindingCatalog()): ArtifactRefresh {
@@ -352,52 +340,24 @@ function viewOf(row: SnapshotRow): ArtifactSnapshotView {
   };
 }
 
-function loadRow(db: Database.Database, key: string): ArtifactLiveRow | undefined {
-  return db
-    .prepare(
-      `SELECT a.kind, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent,
-              a.project_root_id, a.current_version, a.status, a.expired_reason,
-              a.live_status, a.last_refreshed_at, a.last_error_code, a.deleted_at,
-              v.manifest_json
-         FROM artifacts a
-         LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-        WHERE a.key = ?`,
-    )
-    .get(key) as ArtifactLiveRow | undefined;
+/** Artifact rows go through the store; the handle stays for the functions tables a refresh runs. */
+function artifactsOf(db: Database.Database): ArtifactStorePort {
+  return sqliteArtifactStore(db);
 }
 
-const SNAPSHOT_COLUMNS = `binding_id, args_hash, value_json, fetched_at, duration_ms, status, error_code`;
-
-/** Rows for the given bindings' default-args pairs only; variant rows are never read. */
-function snapshotRows(db: Database.Database, key: string, bindings: readonly LiveBinding[]): SnapshotRow[] {
-  const pairs = [...new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))))].map(
-    (pair) => pair.split("\0") as [string, string],
-  );
-  if (pairs.length === 0) return [];
-  const where = pairs.map(() => `(binding_id = ? AND args_hash = ?)`).join(" OR ");
-  return db
-    .prepare(
-      `SELECT ${SNAPSHOT_COLUMNS}
-         FROM artifact_snapshots
-        WHERE artifact_key = ? AND (${where})
-        ORDER BY binding_id, args_hash`,
-    )
-    .all(key, ...pairs.flat()) as SnapshotRow[];
+function loadRow(artifacts: ArtifactStorePort, key: string): Promise<ArtifactLiveRow | undefined> {
+  return artifacts.getLiveRow(HOST_ARTIFACT_OWNER, key);
 }
 
-/** Every row for the key, including variants, without the stored value. */
-function snapshotMetaRows(db: Database.Database, key: string): SnapshotRow[] {
-  return db
-    .prepare(
-      `SELECT binding_id, args_hash, '' AS value_json, fetched_at, duration_ms, status, error_code
-         FROM artifact_snapshots
-        WHERE artifact_key = ?
-        ORDER BY binding_id, args_hash`,
-    )
-    .all(key) as SnapshotRow[];
+/** Rows for the given bindings' default-args pairs only; variant rows are left out. */
+async function snapshotRows(artifacts: ArtifactStorePort, key: string, bindings: readonly LiveBinding[]): Promise<SnapshotRow[]> {
+  const wanted = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
+  if (wanted.size === 0) return [];
+  const rows = await artifacts.listSnapshots(HOST_ARTIFACT_OWNER, key);
+  return rows.filter((row) => wanted.has(pairKey(row.binding_id, row.args_hash)));
 }
 
-function pairKey(bindingId: string, hash: string): string {
+export function pairKey(bindingId: string, hash: string): string {
   return `${bindingId}\0${hash}`;
 }
 
@@ -406,7 +366,7 @@ function currentSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[])
   return rows.filter((row) => wanted.has(pairKey(row.binding_id, row.args_hash))).map(viewOf);
 }
 
-function successfulSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): SnapshotRow[] {
+export function successfulSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): SnapshotRow[] {
   const wanted = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
   return rows.filter((row) => row.status === "ok" && wanted.has(pairKey(row.binding_id, row.args_hash)));
 }
@@ -445,13 +405,13 @@ function assertLiveRow(row: ArtifactLiveRow | undefined, projectRoot: string, pr
   return row;
 }
 
-export function readArtifactSnapshots(
-  db: Database.Database,
+export async function readArtifactSnapshots(
+  artifacts: ArtifactStorePort,
   key: string,
   projectRoot?: string,
   projectId?: string,
-): ArtifactRefreshResult {
-  const row = loadRow(db, key);
+): Promise<ArtifactRefreshResult> {
+  const row = await loadRow(artifacts, key);
   if (!row || row.deleted_at || (projectRoot !== undefined && !projectMatches(row.project_root_id, projectRoot, projectId))) {
     throw new ArtifactQueryError(404, "artifact.not_found", "Artifact not found");
   }
@@ -465,7 +425,7 @@ export function readArtifactSnapshots(
   const bindings = manifest?.bindings ?? [];
   return {
     status: row.live_status,
-    snapshots: currentSnapshots(snapshotRows(db, key, bindings), bindings),
+    snapshots: currentSnapshots(await snapshotRows(artifacts, key, bindings), bindings),
     last_refreshed_at: row.last_refreshed_at,
     last_error_code: row.last_error_code,
     errors: [],
@@ -500,13 +460,13 @@ export async function loadPinnedFunction(
 
 export type ArtifactRefreshOptions = RefreshShareOptions;
 
-function capacityRefreshResult(
+async function capacityRefreshResult(
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
-): ArtifactRefreshResult {
-  const row = assertLiveRow(loadRow(db, key), deps.projectRoot, deps.projectId);
+): Promise<ArtifactRefreshResult> {
+  const row = assertLiveRow(await loadRow(artifactsOf(db), key), deps.projectRoot, deps.projectId);
   const manifest = loadStoredLiveBindings(row.manifest_json);
   const bindings = manifest?.bindings ?? [];
   const selected = manifest ? [...selectBindings(manifest, options.bindingIds, options.bindingIdsIssuePath ?? "bindingIds")] : [];
@@ -515,7 +475,7 @@ function capacityRefreshResult(
     if (index >= 0) selected.splice(index, 1);
   }
   const bindingIds = selected.length > 0 ? selected : ["artifact"];
-  const snapshots = currentSnapshots(snapshotRows(db, key, bindings), bindings).map((snapshot) => ({
+  const snapshots = currentSnapshots(await snapshotRows(artifactsOf(db), key, bindings), bindings).map((snapshot) => ({
     ...snapshot,
     source: "cache" as const,
   }));
@@ -529,14 +489,14 @@ function capacityRefreshResult(
   });
 }
 
-function freshIfStaleResult(
+async function freshIfStaleResult(
   db: Database.Database,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
-): ArtifactRefreshResult | undefined {
+): Promise<ArtifactRefreshResult | undefined> {
   if (options.ifStale !== true) return undefined;
-  const row = loadRow(db, key);
+  const row = await loadRow(artifactsOf(db), key);
   if (!row || row.deleted_at || !projectMatches(row.project_root_id, deps.projectRoot, deps.projectId)) return undefined;
   if (!isLiveKind(row.kind) || row.status === "expired") return undefined;
   const manifest = loadStoredLiveBindings(row.manifest_json);
@@ -548,7 +508,7 @@ function freshIfStaleResult(
     return undefined;
   }
   for (const id of options.skipBindingIds ?? []) selected.delete(id);
-  const existingRows = snapshotRows(db, key, manifest.bindings);
+  const existingRows = await snapshotRows(artifactsOf(db), key, manifest.bindings);
   const nowIso = (deps.now ?? (() => new Date().toISOString()))();
   const ttl = effectiveTtlSeconds(manifest.refresh);
   const sources = new Map<string, ArtifactSnapshotSource>();
@@ -588,19 +548,8 @@ async function runRefreshArtifact(
   );
 }
 
-function forceTerminal(db: Database.Database, key: string): void {
-  const row = loadRow(db, key);
-  if (!row || row.deleted_at || row.live_status !== "refreshing") return;
-  const manifest = loadStoredLiveBindings(row.manifest_json);
-  const bindings = manifest?.bindings ?? [];
-  const state = liveRefreshState(snapshotMetaRows(db, key), bindings);
-  const status = state.status === "fresh" ? "stale" : state.status;
-  db.prepare(
-    `UPDATE artifacts
-        SET live_status = @status,
-            last_error_code = COALESCE(last_error_code, 'artifact.refresh_failed')
-      WHERE key = @key AND live_status = 'refreshing' AND deleted_at IS NULL`,
-  ).run({ key, status });
+function forceTerminal(db: Database.Database, key: string): Promise<void> {
+  return artifactsOf(db).forceRefreshTerminal(HOST_ARTIFACT_OWNER, key);
 }
 
 export type RecoverRefreshingScope = "startup" | "sweep";
@@ -610,29 +559,13 @@ export function recoverRefreshingArtifacts(
   scope: RecoverRefreshingScope = "startup",
   nowMs: number = Date.now(),
   heldKeys: readonly string[] = [],
-): number {
-  const columns = db.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>;
-  if (!columns.some((column) => column.name === "live_status")) return 0;
-  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'artifact_snapshots'`).get();
-  if (!tables) return 0;
-  const staleSql = `UPDATE artifacts
-          SET live_status = CASE
-                WHEN EXISTS (
-                  SELECT 1 FROM artifact_snapshots s
-                   WHERE s.artifact_key = artifacts.key AND s.status = 'ok'
-                ) THEN 'stale'
-                ELSE 'error'
-              END,
-              last_error_code = 'artifact.refresh_failed'
-        WHERE live_status = 'refreshing' AND deleted_at IS NULL`;
-  if (scope === "startup") {
-    return db.prepare(staleSql).run().changes;
-  }
-  const staleBefore = new Date(nowMs - REFRESH_RECOVERY_STALE_MS).toISOString();
-  const sweepSql = `${staleSql} AND updated_at < ?${
-    heldKeys.length > 0 ? ` AND key NOT IN (${heldKeys.map(() => "?").join(", ")})` : ""
-  }`;
-  return db.prepare(sweepSql).run(staleBefore, ...heldKeys).changes;
+): Promise<number> {
+  if (scope === "startup") return artifactsOf(db).recoverRefreshing(HOST_ARTIFACT_OWNER, { scope: "startup" });
+  return artifactsOf(db).recoverRefreshing(HOST_ARTIFACT_OWNER, {
+    scope: "sweep",
+    staleBefore: new Date(nowMs - REFRESH_RECOVERY_STALE_MS).toISOString(),
+    heldKeys,
+  });
 }
 
 function snapshotFor(rows: readonly SnapshotRow[], binding: LiveBinding): SnapshotRow | undefined {
@@ -666,7 +599,7 @@ async function refreshLocked(
 ): Promise<ArtifactRefreshResult> {
   let markedRefreshing = false;
   try {
-    const row = assertLiveRow(loadRow(db, key), deps.projectRoot, deps.projectId);
+    const row = assertLiveRow(await loadRow(artifactsOf(db), key), deps.projectRoot, deps.projectId);
     const manifest = loadStoredLiveBindings(row.manifest_json);
     if (!manifest) {
       throw new ArtifactPublishError(400, "artifact.invalid_shape", "Live artifact manifest is not valid", [
@@ -684,7 +617,7 @@ async function refreshLocked(
     const runnable = new Set<string>();
     const nowIso = now();
     const ttl = effectiveTtlSeconds(manifest.refresh);
-    const existingRows = snapshotRows(db, key, manifest.bindings);
+    const existingRows = await snapshotRows(artifactsOf(db), key, manifest.bindings);
     for (const binding of manifest.bindings) {
       if (!selected.has(binding.id)) continue;
       if (options.ifStale === true && !snapshotNeedsRefresh(snapshotFor(existingRows, binding), nowIso, ttl)) {
@@ -703,9 +636,7 @@ async function refreshLocked(
         errors: [],
       });
     }
-    db.prepare(
-      `UPDATE artifacts SET live_status = 'refreshing', last_error_code = NULL, updated_at = ? WHERE key = ?`,
-    ).run(nowIso, key);
+    await artifactsOf(db).markRefreshing(HOST_ARTIFACT_OWNER, key, nowIso);
     markedRefreshing = true;
 
     const errors: Array<{ binding_id: string; code: string }> = [];
@@ -724,74 +655,44 @@ async function refreshLocked(
       if (!produced.has(bindingId)) sources.set(bindingId, "cache");
     }
 
-    const stored = db.transaction(() => {
-      const current = loadRow(db, key);
-      if (!current || current.deleted_at || !projectMatches(current.project_root_id, deps.projectRoot, deps.projectId)) {
-        return { kind: "missing" as const };
-      }
-      if (current.current_version !== startedVersion) return { kind: "superseded" as const };
-      const fetchedAt = now();
-      for (const item of ready) {
-        const hash = argsHash(item.binding.args);
-        db.prepare(
-          `INSERT INTO artifact_snapshots (
-             artifact_key, binding_id, args_hash, value_json, fetched_at, duration_ms, status, error_code
-           ) VALUES (
-             @artifact_key, @binding_id, @args_hash, @value_json, @fetched_at, @duration_ms, 'ok', NULL
-           )
-           ON CONFLICT(artifact_key, binding_id, args_hash) DO UPDATE SET
-             value_json = excluded.value_json,
-             fetched_at = excluded.fetched_at,
-             duration_ms = excluded.duration_ms,
-             status = 'ok',
-             error_code = NULL`,
-        ).run({
-          artifact_key: key,
-          binding_id: item.binding.id,
-          args_hash: hash,
-          value_json: item.valueJson,
-          fetched_at: fetchedAt,
-          duration_ms: Math.max(0, Math.round(item.duration)),
-        });
-      }
-
-      const snapshots = snapshotMetaRows(db, key);
-      const state = liveRefreshState(snapshots, manifest.bindings, errors.length > 0);
-      const lastError = errors[0]?.code ?? null;
-      db.prepare(
-        `UPDATE artifacts
-            SET live_status = @status,
-                last_refreshed_at = @last_refreshed_at,
-                last_error_code = @last_error_code
-          WHERE key = @key AND current_version = @version AND deleted_at IS NULL`,
-      ).run({
-        key,
-        version: startedVersion,
-        status: state.status,
-        last_refreshed_at: state.last_refreshed_at,
-        last_error_code: lastError,
-      });
-      return {
-        kind: "stored" as const,
-        result: {
-          status: state.status,
-          snapshots: annotateSnapshots(currentSnapshots(snapshotRows(db, key, manifest.bindings), manifest.bindings), sources),
-          last_refreshed_at: state.last_refreshed_at,
-          last_error_code: lastError,
-          errors,
-        },
-      };
-    }).immediate();
+    const lastError = errors[0]?.code ?? null;
+    const written = await artifactsOf(db).storeRefresh(HOST_ARTIFACT_OWNER, key, {
+      project: { projectRoot: deps.projectRoot, ...(deps.projectId !== undefined ? { projectId: deps.projectId } : {}) },
+      startedVersion,
+      fetchedAt: now(),
+      results: ready.map((item) => ({
+        bindingId: item.binding.id,
+        argsHash: argsHash(item.binding.args),
+        valueJson: item.valueJson,
+        durationMs: item.duration,
+      })),
+      bindings: manifest.bindings,
+      failed: errors.length > 0,
+      lastErrorCode: lastError,
+    });
+    const stored =
+      written.kind === "stored"
+        ? {
+            kind: "stored" as const,
+            result: {
+              status: written.status,
+              snapshots: annotateSnapshots(currentSnapshots(await snapshotRows(artifactsOf(db), key, manifest.bindings), manifest.bindings), sources),
+              last_refreshed_at: written.last_refreshed_at,
+              last_error_code: lastError,
+              errors,
+            },
+          }
+        : written;
     markedRefreshing = false;
     if (stored.kind === "missing") {
       throw new ArtifactQueryError(404, "artifact.not_found", "Artifact not found");
     }
-    if (stored.kind === "superseded") return readArtifactSnapshots(db, key, deps.projectRoot, deps.projectId);
+    if (stored.kind === "superseded") return await readArtifactSnapshots(artifactsOf(db), key, deps.projectRoot, deps.projectId);
     return finishRefreshResult(stored.result);
   } finally {
     if (markedRefreshing) {
       try {
-        forceTerminal(db, key);
+        await forceTerminal(db, key);
       } catch {
         // The original failure is the one the caller sees.
       }
@@ -877,60 +778,4 @@ export async function executeLiveBinding(
   } catch {
     return { code: "artifact.refresh_failed" };
   }
-}
-
-export function reconcileLiveSnapshots(
-  db: Database.Database,
-  key: string,
-  manifest: LiveBindingSet | null,
-  version?: number,
-): void {
-  if (!manifest) {
-    db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key = ?`).run(key);
-    db.prepare(
-      `UPDATE artifacts
-          SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
-        WHERE key = ?`,
-    ).run(key);
-    return;
-  }
-  const keep = new Set(manifest.bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
-  const previous =
-    version !== undefined && version > 1
-      ? (db
-          .prepare(`SELECT manifest_json FROM artifact_versions WHERE key = ? AND version = ?`)
-          .get(key, version - 1) as { manifest_json: string | null } | undefined)
-      : undefined;
-  const previousFunctions = new Map<string, string>();
-  for (const binding of loadStoredLiveBindings(previous?.manifest_json ?? null)?.bindings ?? []) {
-    previousFunctions.set(binding.id, binding.function);
-  }
-  for (const binding of manifest.bindings) {
-    const before = previousFunctions.get(binding.id);
-    if (before !== undefined && before !== binding.function) keep.delete(pairKey(binding.id, argsHash(binding.args)));
-  }
-  const rows = snapshotMetaRows(db, key);
-  for (const row of rows) {
-    if (keep.has(pairKey(row.binding_id, row.args_hash))) continue;
-    db.prepare(
-      `DELETE FROM artifact_snapshots WHERE artifact_key = ? AND binding_id = ? AND args_hash = ?`,
-    ).run(key, row.binding_id, row.args_hash);
-  }
-  const remaining = successfulSnapshots(snapshotMetaRows(db, key), manifest.bindings);
-  if (remaining.length === 0) {
-    db.prepare(
-      `UPDATE artifacts
-          SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
-        WHERE key = ?`,
-    ).run(key);
-    return;
-  }
-  const state = liveRefreshState(snapshotMetaRows(db, key), manifest.bindings);
-  db.prepare(
-    `UPDATE artifacts
-        SET live_status = @status,
-            last_error_code = NULL,
-            last_refreshed_at = @last_refreshed_at
-      WHERE key = @key`,
-  ).run({ key, status: state.status, last_refreshed_at: state.last_refreshed_at });
 }

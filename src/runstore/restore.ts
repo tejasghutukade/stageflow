@@ -1,3 +1,5 @@
+import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { sqliteArtifactStore } from "./sqlite/artifactStore.js";
 import {
   chmodSync,
   closeSync,
@@ -709,7 +711,7 @@ export async function applyRestoreArchive(options: {
     try {
       assertStoreQuickCheck(check);
       ensureArtifactSearchIndex(check);
-      published_artifact_integrity = await verifyPublishedArtifactIntegrityAfterRestore(check, homeDir);
+      published_artifact_integrity = await verifyPublishedArtifactIntegrityAfterRestore(sqliteArtifactStore(check), HOST_ARTIFACT_OWNER, homeDir);
     } finally {
       check.close();
     }

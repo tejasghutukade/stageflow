@@ -1,3 +1,4 @@
+import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -136,7 +137,7 @@ describe("live program budgets", () => {
     expect(performance.now() - started).toBeLessThan(300);
     expect(calls).toEqual(ids);
     const spy = vi.spyOn(loadFunction, "readFunctionFile");
-    const published = await publishArtifact(db, {
+    const published = await publishArtifact(sqlitePublishStores(db), {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: registered,
       id: "weekly",

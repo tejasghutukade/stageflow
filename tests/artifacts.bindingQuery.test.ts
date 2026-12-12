@@ -1,3 +1,4 @@
+import { sqlitePublishStores, sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -150,7 +151,7 @@ async function publish(
   const roots = await catalogRootsForArtifacts(store);
   const id = options.id ?? "weekly";
   const kind = options.kind ?? "live.declarative";
-  await publishArtifact(db, {
+  await publishArtifact(sqlitePublishStores(db), {
     owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
     projectRoot: project,
     id,
@@ -385,7 +386,7 @@ describe("binding query", () => {
     await services.queries.queryBinding(db, { projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 3 } });
     expect(rowsOf(db, key)).toHaveLength(2);
     const roots = await catalogRootsForArtifacts(store);
-    await deletePublishedArtifact(db, "stage:sales:summarize", "weekly", project, roots);
+    await deletePublishedArtifact(sqliteArtifactStore(db), "stage:sales:summarize", "weekly", project, roots);
     expect(rowsOf(db, key)).toEqual([]);
   });
 

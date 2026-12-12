@@ -1,3 +1,4 @@
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { isHtmlContentPath, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
@@ -13,11 +14,15 @@ import { mapStoreLookupError } from "./operatorResults.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
 import { runsGetCall, type Json, decodePathSegment } from "./routeSupport.js";
 
-function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id: string }> }>(store: RunStore, runId: string, detail: T): T {
+async function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id: string }> }>(
+  store: RunStore,
+  runId: string,
+  detail: T,
+): Promise<T> {
   const db = sqliteConnectionFromStore(store);
   if (!db || !Array.isArray(detail.stages)) return detail;
   try {
-    const grouped = publishedArtifactsForRun(db, runId);
+    const grouped = await publishedArtifactsForRun({ artifacts: sqliteArtifactStore(db), runs: store }, runId);
     if (grouped.size === 0) return detail;
     return {
       ...detail,
@@ -266,7 +271,7 @@ export async function handleRunReadRoutes(
     if (rest && !rest.includes("/")) {
       try {
         const detail = await runsGetCall(() => store.readRun(decodePathSegment(rest)));
-        json(res, 200, withPublishedStageArtifacts(store, decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
+        json(res, 200, await withPublishedStageArtifacts(store, decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });
         json(res, 404, { error: mapped.error });

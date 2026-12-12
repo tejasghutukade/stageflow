@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
 import { ArtifactContentError, readArtifactContent, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
 import { isLiveHtmlKind, isLiveKind } from "../artifacts/kinds.js";
@@ -505,7 +505,7 @@ export async function handleArtifactRoutes(
     if (list && method === "POST") {
       const request = publishRequestFromBody(await readLimitedJson(req), roots);
       const published = await artifactCall(() =>
-        publishArtifact(db, {
+        publishArtifact(sqlitePublishStores(db), {
           ...request,
           catalog: services.catalog,
           programs: services.programs,
@@ -543,7 +543,7 @@ export async function handleArtifactRoutes(
       const storageKey = storageKeyFor(artifact);
       if (approve) {
         const body = approveBody(await readLimitedJson(req, MAX_LIVE_POST_BODY_BYTES));
-        const approved = approveOrigins(db, storageKey, { ...body, by: "api" });
+        const approved = await approveOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, { ...body, by: "api" });
         json(res, 200, approved);
         return true;
       }
@@ -553,7 +553,7 @@ export async function handleArtifactRoutes(
           { path: "origins_hash", message: "must be a sha256 hex digest" },
         ]);
       }
-      const revoked = revokeOrigins(db, storageKey, hash !== null && hash !== "" ? hash : undefined);
+      const revoked = await revokeOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, hash !== null && hash !== "" ? hash : undefined);
       json(res, 200, revoked);
       return true;
     }
@@ -565,7 +565,7 @@ export async function handleArtifactRoutes(
     }
     if (record && method === "DELETE") {
       const deleted = await artifactCall(() =>
-        deletePublishedArtifact(db, ownerKey, id, projectRoot, roots, services.refresh),
+        deletePublishedArtifact(sqliteArtifactStore(db), ownerKey, id, projectRoot, roots, services.refresh),
       );
       json(res, 200, deleted);
       return true;
@@ -581,7 +581,7 @@ export async function handleArtifactRoutes(
       const root = roots.find((item) => item.project_root === artifact.project.id);
       const storageKey = storageKeyFor(artifact);
       if (data) {
-        json(res, 200, readArtifactSnapshots(db, storageKey));
+        json(res, 200, await readArtifactSnapshots(artifactStore, storageKey));
         return true;
       }
       if (query) {

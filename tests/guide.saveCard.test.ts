@@ -148,7 +148,7 @@ describe("Guide save_card", () => {
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, q: "guide" }, roots)).artifacts.map((record) => record.id)).toContain(id);
-    await deletePublishedArtifact(db, "guide", id, project, roots);
+    await deletePublishedArtifact(sqliteArtifactStore(db), "guide", id, project, roots);
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toEqual([]);
     const again = await tool.handler({ card_id: "card-1" }, ctx(thread.id));
     expect(again.ok).toBe(true);

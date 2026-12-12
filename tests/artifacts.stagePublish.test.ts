@@ -1,4 +1,4 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -459,7 +459,7 @@ describe("session publish adapter", () => {
     if (!db) return;
     const roots = await catalogRootsForArtifacts(store);
     const result = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
@@ -468,10 +468,10 @@ describe("session publish adapter", () => {
       { id: "weekly-note", kind: "static.markdown", title: "Weekly", bytes: Buffer.from("# Weekly\n") },
     );
     expect(result).toMatchObject({ key: "stage:publish-note:publish-note/weekly-note", version: 1 });
-    expect(listPublishedIdsForAttempt(db, { runId: "run-1", stageId: "publish-note", attempt: 2 })).toEqual([
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt: 2 })).toEqual([
       "weekly-note",
     ]);
-    expect(listPublishedIdsForAttempt(db, { runId: "run-1", stageId: "publish-note", attempt: 1 })).toEqual([]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt: 1 })).toEqual([]);
     const row = db.prepare(`SELECT source, source_run_id, source_stage_id, source_attempt FROM artifacts WHERE id = ?`).get("weekly-note") as {
       source: string;
       source_run_id: string;
@@ -635,7 +635,7 @@ describe("expect attempts and eval publishes", () => {
     const body = { id: "weekly-note", kind: "static.markdown", title: "Weekly", bytes: Buffer.from("# Weekly\n") };
     const publish = (runId: string, attempt: number) =>
       publishSessionArtifact(
-        { db, roots },
+        { stores: sqlitePublishStores(db), roots },
         {
           owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
           projectRoot: project,
@@ -644,7 +644,7 @@ describe("expect attempts and eval publishes", () => {
         body,
       );
     await publish("run-1", 1);
-    const ids = (attempt: number) => listPublishedIdsForAttempt(db, { runId: "run-1", stageId: "publish-note", attempt });
+    const ids = (attempt: number) => listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt });
     await expect(
       assertPreEmitChecks(
         { status: "success", summary: "ok", artifacts: [], payload: {} },
@@ -690,8 +690,16 @@ describe("expect attempts and eval publishes", () => {
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
     });
+    expect(await store.readRunIdentity(evalRun.runId)).toMatchObject({
+      pipelineId: "publish-note",
+      projectRoot: project,
+      origin: "eval",
+      finishedAt: null,
+    });
+    expect((await store.readRunIdentity(normal.runId))?.origin).not.toBe("eval");
+    expect(await store.readRunIdentity("no-such-run")).toBeUndefined();
     await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
@@ -700,7 +708,7 @@ describe("expect attempts and eval publishes", () => {
       { id: "eval-note", kind: "static.markdown", title: "Eval note", bytes: Buffer.from("# hidden eval note\n") },
     );
     await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
@@ -745,13 +753,13 @@ describe("expect attempts and eval publishes", () => {
     });
     const owner = { kind: "stage" as const, pipeline: "publish-note", stage: "publish-note" };
     const first = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       { owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 1 } },
       { id: "note", kind: "static.markdown", title: "Production", bytes: Buffer.from("# production\n") },
     );
     const before = db.prepare(`SELECT key, hidden, current_version, title FROM artifacts WHERE id = 'note'`).all();
     const evalPublish = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       { owner, projectRoot: project, source: { runId: evalRun.runId, stageId: "publish-note", attempt: 1 } },
       { id: "note", kind: "static.markdown", title: "Eval copy", bytes: Buffer.from("# eval copy\n") },
     );
@@ -762,19 +770,19 @@ describe("expect attempts and eval publishes", () => {
     expect(db.prepare(`SELECT hidden FROM artifacts WHERE key LIKE '%eval:stage:%'`).get()).toEqual({ hidden: 1 });
     expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.title)).toEqual(["Production"]);
     const again = await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       { owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 2 } },
       { id: "note", kind: "static.markdown", title: "Production 2", bytes: Buffer.from("# production two\n") },
     );
     expect(again.version).toBe(2);
     expect(again.key).toBe(first.key);
     expect(
-      listPublishedIdsForAttempt(db, { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
+      await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
     ).toEqual(["note"]);
-    const listed = withPublishedArtifacts(store, evalRun.runId, [{ stage_id: "publish-note", status: "succeeded" }]);
+    const listed = await withPublishedArtifacts(store, evalRun.runId, [{ stage_id: "publish-note", status: "succeeded" }]);
     expect(listed[0]?.published_artifacts?.[0]?.key).toBe("eval:stage:publish-note:publish-note/note");
     await expect(
-      publishArtifact(db, {
+      publishArtifact(sqlitePublishStores(db), {
         owner: { kind: "stage", pipeline: "eval:publish-note", stage: "publish-note" },
         projectRoot: project,
         id: "note",
@@ -803,7 +811,7 @@ describe("expect attempts and eval publishes", () => {
     const runB = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootB });
     const body = { id: "note", kind: "static.markdown", title: "Note", bytes: Buffer.from("# note\n") };
     await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "pipe-p", stage: "publish-note" },
         projectRoot: rootA,
@@ -812,7 +820,7 @@ describe("expect attempts and eval publishes", () => {
       { ...body, title: "From P" },
     );
     await publishSessionArtifact(
-      { db, roots },
+      { stores: sqlitePublishStores(db), roots },
       {
         owner: { kind: "stage", pipeline: "pipe-q", stage: "publish-note" },
         projectRoot: rootB,
@@ -826,23 +834,23 @@ describe("expect attempts and eval publishes", () => {
        VALUES (?, 'publish-note', 1, 'note', 1, 0, '2026-01-01T00:00:00.000Z')`,
     ).run(runC.runId);
     const stages = [{ stage_id: "publish-note", status: "succeeded" as const }];
-    expect(withPublishedArtifacts(store, runA.runId, stages)[0]?.published_artifacts).toEqual([
+    expect((await withPublishedArtifacts(store, runA.runId, stages))[0]?.published_artifacts).toEqual([
       { key: "stage:pipe-p:publish-note/note", version: 1, kind: "static.markdown", title: "From P" },
     ]);
-    expect(withPublishedArtifacts(store, runB.runId, stages)[0]?.published_artifacts).toEqual([
+    expect((await withPublishedArtifacts(store, runB.runId, stages))[0]?.published_artifacts).toEqual([
       { key: "stage:pipe-q:publish-note/note", version: 1, kind: "static.markdown", title: "From Q" },
     ]);
-    expect(withPublishedArtifacts(store, runC.runId, stages)[0]?.published_artifacts).toBeUndefined();
-    expect(listPublishedIdsForAttempt(db, { runId: runA.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
-    expect(listPublishedIdsForAttempt(db, { runId: runB.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
-    expect(listPublishedIdsForAttempt(db, { runId: runC.runId, stageId: "publish-note", attempt: 1 })).toEqual([]);
+    expect((await withPublishedArtifacts(store, runC.runId, stages))[0]?.published_artifacts).toBeUndefined();
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runA.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runB.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runC.runId, stageId: "publish-note", attempt: 1 })).toEqual([]);
     await expect(
       assertPreEmitChecks(
         { status: "success", summary: "ok", artifacts: [], payload: {} },
         {
           expectedArtifactIds: ["note"],
           readPublishedArtifactIds: async () =>
-            listPublishedIdsForAttempt(db, { runId: runB.runId, stageId: "publish-note", attempt: 1 }),
+            listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runB.runId, stageId: "publish-note", attempt: 1 }),
         },
       ),
     ).resolves.toBeUndefined();

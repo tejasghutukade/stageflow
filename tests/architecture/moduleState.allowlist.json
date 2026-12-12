@@ -25,18 +25,6 @@
     "keyOperationTrace": "test-only",
     "publishChains": "path-lock"
   },
-  "src/artifacts/search.ts": {
-    "afterUnindex": "test-only",
-    "beforeRepairWrite": "test-only",
-    "failQuery": "test-only",
-    "failWrites": "test-only",
-    "ftsDdl": "test-only",
-    "loggedFtsFallback": "host-constant",
-    "loggedFtsRecreate": "host-constant",
-    "loggedIndexFailure": "host-constant",
-    "repairCursor": "host-constant",
-    "repairEpoch": "host-constant"
-  },
   "src/artifacts/store.ts": {
     "failAfterRename": "test-only",
     "failNextWrite": "test-only"
@@ -123,6 +111,18 @@
   },
   "src/runstore/sqlite/SqliteRunStore.ts": {
     "ensuredStageDirs": "path-lock"
+  },
+  "src/runstore/sqlite/artifactSearchIndex.ts": {
+    "afterUnindex": "test-only",
+    "beforeRepairWrite": "test-only",
+    "failQuery": "test-only",
+    "failWrites": "test-only",
+    "ftsDdl": "test-only",
+    "loggedFtsFallback": "host-constant",
+    "loggedFtsRecreate": "host-constant",
+    "loggedIndexFailure": "host-constant",
+    "repairCursor": "host-constant",
+    "repairEpoch": "host-constant"
   },
   "src/runstore/sqlite/migrations/027-artifact-search.ts": {
     "createFtsForTests": "test-only"

@@ -92,6 +92,15 @@ export type PipelineTrackProjection = {
 
 export type RunOrigin = "eval" | "ui" | "cli" | "mcp";
 
+/** A run's pipeline, project, status and origin, as stored. */
+export type RunIdentity = {
+  pipelineId: string;
+  projectRoot: string | null;
+  status: string;
+  finishedAt: string | null;
+  origin: string | null;
+};
+
 export type RunTerminalEvent = {
   runId: string;
   status: "succeeded" | "failed" | "cancelled";
@@ -670,6 +679,8 @@ export interface RunStore {
   readRunMeta(runId: string): Promise<RunMeta>;
   /** Stored `runs.origin`, including `ui` / `cli` / `mcp` omitted from run meta. */
   readRunOrigin(runId: string): Promise<string | null>;
+  /** The few run fields other domains key on, or undefined when the run is gone. Eval runs included. */
+  readRunIdentity(runId: string): Promise<RunIdentity | undefined>;
   readTaskYaml(runId: string): Promise<string>;
   readPipelineBody(runId: string): Promise<string | null>;
   /**
