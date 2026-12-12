@@ -72,6 +72,7 @@ function launcherFor(
   spans: Span[],
   behaviors: Record<string, Behavior> = {},
   children: EventEmitter[] = [],
+  holdMs = HOLD_MS,
 ) {
   const forkFn = ((_entry: string, args: readonly string[]) => {
     const arg = (name: string) => args[args.indexOf(name) + 1];
@@ -110,18 +111,18 @@ function launcherFor(
       await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
       span.end = Date.now();
       child.emit("exit", 0, null);
-    }, HOLD_MS);
+    }, holdMs);
     return child;
   }) as never;
   return new StageProcessLauncher({ forkFn, cliEntry: "unused" });
 }
 
-function setup(locks: ProfileLock, behaviors: Record<string, Behavior> = {}) {
+function setup(locks: ProfileLock, behaviors: Record<string, Behavior> = {}, holdMs = HOLD_MS) {
   const store = createRunStore({ rootDir: path.join(root, "store") });
   const spans: Span[] = [];
   const children: EventEmitter[] = [];
   const calls: Call[] = [];
-  const launcher = launcherFor(store, spans, behaviors, children);
+  const launcher = launcherFor(store, spans, behaviors, children, holdMs);
   const browser: StageBrowserSupport = {
     host: createLocalBrowserHost({ platform: "darwin", hostEnv: {}, socketRoot }),
     profiles: createLocalProfileStore(),
@@ -192,7 +193,7 @@ describe.each(lockImplementations)("browser profile lock in pipelines: %s", (_n,
   });
 
   it("runs stages with different profiles or no profile together", async () => {
-    const { spans, startRun } = setup(makeLock());
+    const { spans, startRun } = setup(makeLock(), {}, 1000);
     const started = await startRun([
       withProfile("a", "one"),
       withProfile("b", "two"),
