@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -90,16 +92,16 @@ describe("session artifacts", () => {
     expect(shown.ok).toBe(true);
     if (!shown.ok) return;
     expect(shown.envelope.ui.key.startsWith("agent:helper/")).toBe(true);
-    const hidden = listArtifacts(db, { limit: 20 }, roots);
+    const hidden = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots));
     expect(hidden.artifacts.map((row) => row.key)).not.toContain(shown.envelope.ui.key);
-    const sessionList = listArtifacts(db, { limit: 20, scope: "session" }, roots);
+    const sessionList = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots));
     expect(sessionList.artifacts.map((row) => row.key)).toEqual([shown.envelope.ui.key]);
     expect(sessionList.artifacts[0]?.scope).toBe("session");
     expect(Date.parse(sessionList.artifacts[0]!.expires_at!)).toBe(nowMs + SESSION_ARTIFACT_TTL_MS);
 
     const record = sessionList.artifacts[0]!;
-    promoteSessionArtifact(db, artifactStorageKey(record.project.id, `agent:${record.owner.kind === "agent" ? record.owner.agent : ""}`, record.id));
-    const after = listArtifacts(db, { limit: 20 }, roots);
+    (await promoteSessionArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, artifactStorageKey(record.project.id, `agent:${record.owner.kind === "agent" ? record.owner.agent : ""}`, record.id)));
+    const after = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots));
     expect(after.artifacts.map((row) => row.key)).toContain(shown.envelope.ui.key);
     expect(after.artifacts[0]?.scope).toBe("project");
     expect(after.artifacts[0]?.expires_at).toBeNull();
@@ -165,7 +167,7 @@ describe("session artifacts", () => {
     if (shown.ok) return;
     expect(shown.code).toBe("artifact.program_invalid");
     expect(shown.message.length).toBeGreaterThan(0);
-    expect(listArtifacts(db, { limit: 20, scope: "session" }, roots).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
   });
 
   it("omits eval-session artifacts from every list and purges them with the session", async () => {
@@ -192,9 +194,9 @@ describe("session artifacts", () => {
     expect(shown.ok).toBe(true);
     expect(agentSessionIsEval(db, "eval-1")).toBe(true);
     expect(agentSessionIsEval(db, "sess-1")).toBe(false);
-    expect(listArtifacts(db, { limit: 20 }, roots).artifacts).toEqual([]);
-    expect(listArtifacts(db, { limit: 20, scope: "session" }, roots).artifacts).toEqual([]);
-    const removed = await purgeSessionArtifacts(db, ["eval-1"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
+    const removed = await purgeSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ["eval-1"]);
     expect(removed).toBe(1);
     const left = db.prepare(`SELECT COUNT(*) AS n FROM artifacts WHERE source_session_id = 'eval-1'`).get() as { n: number };
     expect(left.n).toBe(0);
@@ -217,8 +219,8 @@ describe("session artifacts", () => {
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
-    expect(expireDueSessionArtifacts(db, "2026-11-25T00:00:00.000Z")).toBe(1);
-    const page = listArtifacts(db, { limit: 20, scope: "session" }, roots);
+    expect((await expireDueSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "2026-11-25T00:00:00.000Z"))).toBe(1);
+    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots));
     expect(page.artifacts[0]?.status).toBe("expired");
     expect(page.artifacts[0]?.expired_reason).toBe("session_expired");
   });

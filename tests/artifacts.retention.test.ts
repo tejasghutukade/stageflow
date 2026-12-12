@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { existsSync } from "node:fs";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -571,9 +573,9 @@ describe("indexed artifacts follow run retention", () => {
       expired_reason: "run_deleted",
     });
 
-    const page = listArtifacts(db, { limit: 50, status: "expired" }, []);
+    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, status: "expired" }, []));
     expect(page.artifacts.map((row) => row.id)).toEqual([id]);
-    expect(listArtifacts(db, { limit: 50, status: "available" }, []).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, status: "available" }, [])).artifacts).toEqual([]);
     expect(parseArtifactStatus(null)).toBeUndefined();
     expect(parseArtifactStatus("")).toBeUndefined();
     expect(() => parseArtifactStatus("stale")).toThrow(ArtifactQueryError);

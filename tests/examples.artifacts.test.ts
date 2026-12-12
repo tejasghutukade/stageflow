@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -106,7 +108,7 @@ describe("examples/artifacts publish integration", () => {
     });
     expect(result).toEqual({ type: "succeeded" });
 
-    const listed = listArtifacts(db, { limit: 50 }, roots);
+    const listed = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50 }, roots));
     const ids = listed.artifacts.map((row) => row.id).sort();
     expect(ids).toEqual(["metrics-table", "weekly-report"]);
   });

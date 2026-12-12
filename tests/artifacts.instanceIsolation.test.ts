@@ -1,3 +1,5 @@
+import type { ArtifactStorePort } from "../src/artifacts/storePort.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import type Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { createArtifactHostServices, createBindingQuery } from "../src/artifacts/bindingQuery.js";
@@ -110,15 +112,15 @@ describe("artifact owner state isolation", () => {
     expect(left.refreshInFlightCount()).toBe(0);
   });
 
-  it("does not share the session artifact rate limit", () => {
-    const db = { prepare: () => ({ get: () => ({ n: 0 }) }) } as unknown as Database.Database;
+  it("does not share the session artifact rate limit", async () => {
+    const store = { countSessionArtifacts: async () => 0 } as unknown as ArtifactStorePort;
     const left = createSessionArtifactScope();
     const right = createSessionArtifactScope();
     for (let index = 0; index < SESSION_ARTIFACT_RATE_LIMIT; index += 1) {
-      left.assertSessionArtifactCaps(db, "session-1", 1, 1_000);
+      await left.assertSessionArtifactCaps(store, LOCAL_OWNER, "session-1", 1, 1_000);
     }
-    expect(() => left.assertSessionArtifactCaps(db, "session-1", 1, 1_000)).toThrow(/Too many session artifacts/);
-    expect(() => right.assertSessionArtifactCaps(db, "session-1", 1, 1_000)).not.toThrow();
+    await expect(left.assertSessionArtifactCaps(store, LOCAL_OWNER, "session-1", 1, 1_000)).rejects.toThrow(/Too many session artifacts/);
+    await expect(right.assertSessionArtifactCaps(store, LOCAL_OWNER, "session-1", 1, 1_000)).resolves.toBeUndefined();
     expect(createArtifactHostServices().queries.budgetSize()).toBe(0);
   });
 });

@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../../src/artifacts/store.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,7 +39,7 @@ export async function agentsFixture(options: { environment?: AgentEnvironment } 
     store,
     now: () => clock.now,
     inboundEvents: new SqliteInboundEventStore(connection),
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(connection, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, ids),
     ...(options.environment ? { environment: options.environment } : {}),
   });
   return {

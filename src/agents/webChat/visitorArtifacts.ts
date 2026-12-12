@@ -7,7 +7,8 @@ import { parseStoredHtmlManifest } from "../../artifacts/htmlManifest.js";
 import { parseStoredLiveManifest } from "../../artifacts/manifest.js";
 import { readArtifactSnapshots } from "../../artifacts/refresh.js";
 import { parseArtifactShowKey } from "../../artifacts/showKey.js";
-import { readStoredArtifactFile } from "../../artifacts/store.js";
+import { HOST_ARTIFACT_OWNER, readStoredArtifactFile } from "../../artifacts/store.js";
+import type { ArtifactStorePort, SessionArtifactRow } from "../../artifacts/storePort.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPartArtifactRef.js";
 import { artifactVersionKind, readArtifactVersionRow } from "../../artifacts/versions.js";
 
@@ -25,20 +26,7 @@ export type VisitorArtifactView = {
   snapshots?: Array<{ binding_id: string; value: unknown; fetched_at: string; status: string }>;
 };
 
-type OwnedRow = {
-  key: string;
-  id: string;
-  title: string;
-  kind: string;
-  current_version: number;
-  status: string;
-  expires_at: string | null;
-  owner_kind: string;
-  owner_agent: string | null;
-  owner_pipeline: string | null;
-  owner_stage: string | null;
-  source_session_id: string | null;
-};
+type OwnedRow = SessionArtifactRow;
 
 function pastExpiry(expiresAt: string | null, nowIso: string): boolean {
   if (!expiresAt) return false;
@@ -52,35 +40,34 @@ function publicKeyOf(row: OwnedRow): string {
   return `${ownerKeyFromRow(row)}/${row.id}`;
 }
 
-function ownedRows(db: Database.Database, sessionId: string, id: string): OwnedRow[] {
-  return db
-    .prepare(
-      `SELECT key, id, title, kind, current_version, status, expires_at,
-              owner_kind, owner_agent, owner_pipeline, owner_stage, source_session_id
-       FROM artifacts
-       WHERE id = ? AND source_session_id = ? AND deleted_at IS NULL AND hidden = 0`,
-    )
-    .all(id, sessionId) as OwnedRow[];
-}
-
 /** An artifact created in this conversation that is still available. Project artifacts with no session id do not match. */
-function findSessionArtifact(db: Database.Database, sessionId: string, ref: string, nowIso: string): OwnedRow | undefined {
+async function findSessionArtifact(
+  artifacts: ArtifactStorePort,
+  sessionId: string,
+  ref: string,
+  nowIso: string,
+): Promise<OwnedRow | undefined> {
   const trimmed = ref.trim();
   if (trimmed.length === 0 || trimmed.length > 300 || trimmed.includes("..") || trimmed.includes("\\") || trimmed.includes("\0")) return undefined;
   const parsed = parseArtifactShowKey(trimmed);
   const id = parsed?.id ?? trimmed;
   if (!ARTIFACT_ID_PATTERN.test(id)) return undefined;
-  const rows = ownedRows(db, sessionId, id).filter((row) => row.status === "available" && !pastExpiry(row.expires_at, nowIso));
+  const rows = (await artifacts.listSessionArtifacts(HOST_ARTIFACT_OWNER, sessionId, id)).filter((row) => row.status === "available" && !pastExpiry(row.expires_at, nowIso));
   if (parsed) return rows.find((row) => publicKeyOf(row) === `${parsed.ownerKey}/${parsed.id}`);
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-export function sessionArtifactVisible(db: Database.Database, sessionId: string, part: UiPartArtifactRef, nowIso = new Date().toISOString()): boolean {
-  const row = findSessionArtifact(db, sessionId, part.key, nowIso);
+export async function sessionArtifactVisible(
+  artifacts: ArtifactStorePort,
+  sessionId: string,
+  part: UiPartArtifactRef,
+  nowIso = new Date().toISOString(),
+): Promise<boolean> {
+  const row = await findSessionArtifact(artifacts, sessionId, part.key, nowIso);
   if (!row) return false;
   if (part.version === undefined) return true;
   if (!Number.isInteger(part.version) || part.version < 1 || part.version > row.current_version) return false;
-  return readArtifactVersionRow(db, row.key, part.version) !== undefined;
+  return (await readArtifactVersionRow(artifacts, HOST_ARTIFACT_OWNER, row.key, part.version)) !== undefined;
 }
 
 function safeContentType(value: string | null): string | undefined {
@@ -95,17 +82,19 @@ function safeContentType(value: string | null): string | undefined {
  * Bytes come from the artifact store. A run-workspace file is not read.
  */
 export async function readVisitorArtifact(
+  artifacts: ArtifactStorePort,
+  /** Still needed for the live snapshot read, which moves with the refresh code. */
   db: Database.Database,
   sessionId: string,
   ref: string,
   version: number | undefined,
   nowIso = new Date().toISOString(),
 ): Promise<VisitorArtifactView | null> {
-  const row = findSessionArtifact(db, sessionId, ref, nowIso);
+  const row = await findSessionArtifact(artifacts, sessionId, ref, nowIso);
   if (!row) return null;
   const wanted = version ?? row.current_version;
   if (!Number.isInteger(wanted) || wanted < 1 || wanted > row.current_version) return null;
-  const stored = readArtifactVersionRow(db, row.key, wanted);
+  const stored = await readArtifactVersionRow(artifacts, HOST_ARTIFACT_OWNER, row.key, wanted);
   if (!stored || stored.storage !== "store" || !stored.relative_path) return null;
   const kind = artifactVersionKind(stored.manifest_json) ?? row.kind;
   let text: string | null = null;

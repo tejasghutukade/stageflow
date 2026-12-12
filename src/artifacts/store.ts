@@ -36,8 +36,9 @@ export function artifactBlobStore(): BlobStore {
   return new LocalBlobStore({ namespaces: { artifacts: artifactStoreRoot } });
 }
 
-/** Host wiring: artifact content belongs to the local owner. */
-const ARTIFACT_CONTENT_OWNER: OwnerScope = LOCAL_OWNER;
+/** Host wiring: artifact rows and content belong to the local owner. */
+export const HOST_ARTIFACT_OWNER: OwnerScope = LOCAL_OWNER;
+const ARTIFACT_CONTENT_OWNER: OwnerScope = HOST_ARTIFACT_OWNER;
 
 export function artifactBlobKey(storageKey: string, version?: number, fileName?: string): BlobKey {
   const segments = ["artifacts", artifactKeyHash(storageKey)];

@@ -6,6 +6,7 @@ import {
   globalStageflowHome,
 } from "../project/globalHome.js";
 import type { EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { RunStore, RunTerminalHook } from "./port.js";
 import {
   flattenNestedGlobalStore,
@@ -13,6 +14,7 @@ import {
   migrateLegacyStoreRoot,
   resolveStoreRoot,
 } from "./paths.js";
+import { sqliteArtifactStore } from "./sqlite/artifactStore.js";
 import { SqliteRunStore } from "./sqlite/SqliteRunStore.js";
 import { CURRENT_SCHEMA_VERSION } from "./sqlite/migrations/index.js";
 import { StoreSchemaError, type StoreSchemaErrorCode } from "./sqlite/storeSchemaError.js";
@@ -147,4 +149,10 @@ export function sqliteConnectionFromStore(store: RunStore): Database.Database | 
     return connection as Database.Database;
   }
   return undefined;
+}
+
+/** The artifact store behind a RunStore, when it has a SQLite connection. */
+export function artifactStoreFromStore(store: RunStore): ArtifactStorePort | undefined {
+  const connection = sqliteConnectionFromStore(store);
+  return connection === undefined ? undefined : sqliteArtifactStore(connection);
 }

@@ -1,0 +1,364 @@
+import { describe, expect, it } from "vitest";
+import type { MemoryArtifactInput, MemoryVersionInput } from "../../src/artifacts/memoryStore.js";
+import type { ArtifactSnapshotRow, ArtifactStorePort } from "../../src/artifacts/storePort.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../../src/owner/ownerScope.js";
+
+const OTHER = ownerScope("other");
+const NOW = "2026-10-15T12:00:00.000Z";
+const PROJECT = "proj";
+const STAGE_OWNER = { kind: "stage", pipeline: "sales", stage: "report" } as const;
+
+export type ArtifactSeed = {
+  owner: OwnerScope;
+  artifact: MemoryArtifactInput;
+  versions?: MemoryVersionInput[];
+  snapshots?: ArtifactSnapshotRow[];
+  /** Origin hash to approval time. */
+  approvals?: Record<string, string>;
+};
+
+/** What a store under test needs besides the port: a way to put rows in, since writes are not on the port yet. */
+export type ArtifactStoreHarness = {
+  store: ArtifactStorePort;
+  seed(seed: ArtifactSeed): void;
+  /** Marks a session as an eval session: artifacts created in it stay hidden. */
+  markEvalSession(sessionId: string): void;
+};
+
+export function artifactRow(key: string, id: string, extra: Partial<MemoryArtifactInput> = {}): MemoryArtifactInput {
+  return {
+    key,
+    owner_kind: "stage",
+    owner_pipeline: STAGE_OWNER.pipeline,
+    owner_stage: STAGE_OWNER.stage,
+    owner_agent: null,
+    project_root_id: PROJECT,
+    id,
+    title: id,
+    description: null,
+    tags_json: "[]",
+    summary: null,
+    kind: "static.markdown",
+    origin: "published",
+    current_version: 1,
+    source_run_id: null,
+    source_stage_id: null,
+    source_attempt: null,
+    source_session_id: null,
+    hidden: 0,
+    scope: "project",
+    expires_at: null,
+    status: "available",
+    expired_at: null,
+    expired_reason: null,
+    created_at: NOW,
+    updated_at: NOW,
+    deleted_at: null,
+    live_status: null,
+    last_refreshed_at: null,
+    last_error_code: null,
+    ...extra,
+  };
+}
+
+export function versionRow(key: string, version: number, extra: Partial<MemoryVersionInput> = {}): MemoryVersionInput {
+  return {
+    version,
+    storage: "store",
+    relative_path: `body-${version}.md`,
+    content_hash: `hash-${version}`,
+    content_type: "text/markdown",
+    size_bytes: version * 10,
+    manifest_json: null,
+    source_run_id: null,
+    source_stage_id: null,
+    source_attempt: null,
+    created_at: `2026-10-15T12:00:0${version}.000Z`,
+    pinned: false,
+    ...extra,
+  };
+}
+
+const page = { sort: "updated" as const, order: "desc" as const, limit: 50 };
+
+async function listIds(store: ArtifactStorePort, owner: OwnerScope, filter: Record<string, unknown> = {}): Promise<string[]> {
+  const rows = await store.listPage(owner, { ...page, ...filter });
+  return rows.map((row) => row.id);
+}
+
+export function artifactStoreConformance(name: string, create: () => Promise<ArtifactStoreHarness> | ArtifactStoreHarness): void {
+  describe(`artifact store conformance: ${name}`, () => {
+    it("keeps versions and orders them newest first", async () => {
+      const { store, seed } = await create();
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("k1", "doc", { current_version: 3 }),
+        versions: [
+          versionRow("k1", 1),
+          versionRow("k1", 3, { pinned: true, manifest_json: '{"kind":"static.table"}' }),
+          versionRow("k1", 2),
+        ],
+      });
+      const versions = await store.listVersions(LOCAL_OWNER, "k1");
+      expect(versions.map((row) => row.version)).toEqual([3, 2, 1]);
+      expect(versions[0]).toMatchObject({ pinned: true, manifest_json: '{"kind":"static.table"}', size_bytes: 30 });
+      expect(versions[1]?.pinned).toBe(false);
+      expect(await store.getVersion(LOCAL_OWNER, "k1", 2)).toMatchObject({
+        version: 2,
+        storage: "store",
+        relative_path: "body-2.md",
+        content_hash: "hash-2",
+        content_type: "text/markdown",
+      });
+      expect(await store.getVersion(LOCAL_OWNER, "k1", 9)).toBeUndefined();
+      expect(await store.listVersions(LOCAL_OWNER, "nope")).toEqual([]);
+      const [row] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(row).toMatchObject({ key: "k1", current_version: 3, size_bytes: 30, content_type: "text/markdown" });
+    });
+
+    it("keeps snapshot rows and origin approvals per key", async () => {
+      const { store, seed } = await create();
+      const snapshot = (binding: string, hash: string): ArtifactSnapshotRow => ({
+        binding_id: binding,
+        args_hash: hash,
+        value_json: '{"n":1}',
+        fetched_at: NOW,
+        duration_ms: 5,
+        status: "ok",
+        error_code: null,
+      });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("live1", "board", { kind: "live.html" }),
+        versions: [versionRow("live1", 1)],
+        snapshots: [snapshot("b", "h2"), snapshot("a", "h9"), snapshot("b", "h1")],
+        approvals: { "origins-hash": "2026-10-16T00:00:00.000Z" },
+      });
+      const rows = await store.listSnapshots(LOCAL_OWNER, "live1");
+      expect(rows.map((row) => `${row.binding_id}:${row.args_hash}`)).toEqual(["a:h9", "b:h1", "b:h2"]);
+      expect(rows[0]).toMatchObject({ value_json: '{"n":1}', duration_ms: 5, status: "ok", error_code: null });
+      expect(await store.listSnapshots(LOCAL_OWNER, "other-key")).toEqual([]);
+      expect(await store.getOriginApproval(LOCAL_OWNER, "live1", "origins-hash")).toEqual({
+        approvedAt: "2026-10-16T00:00:00.000Z",
+      });
+      expect(await store.getOriginApproval(LOCAL_OWNER, "live1", "different")).toBeUndefined();
+    });
+
+    it("leaves hidden and deleted rows out of every read", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("visible", "visible", { title: "needle visible" }), versions: [versionRow("visible", 1)] });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("hid", "hid", { title: "needle hidden", hidden: 1 }), versions: [versionRow("hid", 1)] });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("gone", "gone", { title: "needle gone", deleted_at: NOW }),
+        versions: [versionRow("gone", 1)],
+      });
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["visible"]);
+      expect((await store.search(LOCAL_OWNER, { text: "needle", limit: 10, offset: 0 })).rows.map((row) => row.id)).toEqual(["visible"]);
+      expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "hid" })).toEqual([]);
+      expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "gone" })).toEqual([]);
+      expect(await store.locateContent(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "hid", projectId: PROJECT })).toBeUndefined();
+      expect(await store.locateContent(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "visible", projectId: PROJECT })).toMatchObject({
+        kind: "static.markdown",
+        relative_path: "body-1.md",
+        content_hash: "hash-1",
+      });
+    });
+
+    it("keeps eval-session artifacts hidden", async () => {
+      const { store, seed, markEvalSession } = await create();
+      markEvalSession("eval-1");
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("e1", "evalnote", { title: "needle eval", source_session_id: "eval-1" }), versions: [versionRow("e1", 1)] });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1", "prodnote", { title: "needle prod", source_session_id: "chat-1" }), versions: [versionRow("p1", 1)] });
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["prodnote"]);
+      expect((await store.search(LOCAL_OWNER, { text: "needle", limit: 10, offset: 0 })).rows.map((row) => row.id)).toEqual(["prodnote"]);
+      expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "evalnote" })).toEqual([]);
+    });
+
+    it("filters a list by project, status, kind, owner, tag, live and scope", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("a", "a", { tags_json: '["weekly"]', updated_at: "2026-10-15T12:00:03.000Z" }), versions: [versionRow("a", 1)] });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("b", "b", { kind: "live.declarative", project_root_id: "other-proj", updated_at: "2026-10-15T12:00:02.000Z" }),
+        versions: [versionRow("b", 1)],
+      });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("c", "c", {
+          owner_kind: "agent",
+          owner_pipeline: null,
+          owner_stage: null,
+          owner_agent: "helper",
+          status: "expired",
+          expired_at: NOW,
+          expired_reason: "run_slimmed",
+          updated_at: "2026-10-15T12:00:01.000Z",
+        }),
+        versions: [versionRow("c", 1)],
+      });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("s", "s", { scope: "session", expires_at: "2026-11-14T12:00:00.000Z", updated_at: "2026-10-15T12:00:00.000Z" }),
+        versions: [versionRow("s", 1)],
+      });
+      expect(await listIds(store, LOCAL_OWNER)).toEqual(["a", "b", "c"]);
+      expect(await listIds(store, LOCAL_OWNER, { projectId: "other-proj" })).toEqual(["b"]);
+      expect(await listIds(store, LOCAL_OWNER, { status: "expired" })).toEqual(["c"]);
+      expect(await listIds(store, LOCAL_OWNER, { kind: "live" })).toEqual(["b"]);
+      expect(await listIds(store, LOCAL_OWNER, { kind: "static.markdown" })).toEqual(["a", "c"]);
+      expect(await listIds(store, LOCAL_OWNER, { live: true })).toEqual(["b"]);
+      expect(await listIds(store, LOCAL_OWNER, { live: false })).toEqual(["a", "c"]);
+      expect(await listIds(store, LOCAL_OWNER, { tag: "weekly" })).toEqual(["a"]);
+      expect(await listIds(store, LOCAL_OWNER, { owner: { mode: "owner", owner: { kind: "agent", agent: "helper" } } })).toEqual(["c"]);
+      expect(await listIds(store, LOCAL_OWNER, { owner: { mode: "substring", value: "helper" } })).toEqual(["c"]);
+      expect(await listIds(store, LOCAL_OWNER, { scope: "session" })).toEqual(["s"]);
+      const [expired] = await store.listPage(LOCAL_OWNER, { ...page, status: "expired" });
+      expect(expired).toMatchObject({ status: "expired", expired_at: NOW, expired_reason: "run_slimmed" });
+      const [kept] = await store.listPage(LOCAL_OWNER, { ...page, scope: "session" });
+      expect(kept).toMatchObject({ scope: "session", expires_at: "2026-11-14T12:00:00.000Z" });
+    });
+
+    it("pages a list by keyset in each sort order", async () => {
+      const { store, seed } = await create();
+      const rows = [
+        ["k1", "Bravo", 30, "2026-10-15T12:00:01.000Z"],
+        ["k2", "alpha", 10, "2026-10-15T12:00:02.000Z"],
+        ["k3", "Charlie", 20, "2026-10-15T12:00:03.000Z"],
+        ["k4", "delta", 20, "2026-10-15T12:00:03.000Z"],
+      ] as const;
+      for (const [key, title, size, updated] of rows) {
+        seed({
+          owner: LOCAL_OWNER,
+          artifact: artifactRow(key, key, { title, updated_at: updated }),
+          versions: [versionRow(key, 1, { size_bytes: size })],
+        });
+      }
+      const ids = async (query: { sort: "updated" | "title" | "size"; order: "asc" | "desc"; cursor?: { primary: string | number; key: string }; limit: number }) =>
+        (await store.listPage(LOCAL_OWNER, query)).map((row) => row.id);
+      expect(await ids({ sort: "title", order: "asc", limit: 10 })).toEqual(["k2", "k1", "k3", "k4"]);
+      expect(await ids({ sort: "title", order: "asc", limit: 2, cursor: { primary: "Bravo", key: "k1" } })).toEqual(["k3", "k4"]);
+      expect(await ids({ sort: "size", order: "desc", limit: 10 })).toEqual(["k1", "k3", "k4", "k2"]);
+      expect(await ids({ sort: "size", order: "desc", limit: 10, cursor: { primary: 20, key: "k3" } })).toEqual(["k4", "k2"]);
+      expect(await ids({ sort: "updated", order: "desc", limit: 10 })).toEqual(["k3", "k4", "k2", "k1"]);
+      expect(await ids({ sort: "updated", order: "desc", limit: 2 })).toEqual(["k3", "k4"]);
+    });
+
+    it("reads one artifact by owner and id across projects", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/doc", "doc", { project_root_id: "p2" }), versions: [versionRow("p2::stage:sales:report/doc", 1)] });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/doc", "doc", { project_root_id: "p1" }), versions: [versionRow("p1::stage:sales:report/doc", 1)] });
+      const both = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(both.map((row) => row.project_root_id)).toEqual(["p1", "p2"]);
+      const one = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc", projectId: "p2" });
+      expect(one.map((row) => row.project_root_id)).toEqual(["p2"]);
+      expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: { kind: "agent", agent: "x" }, id: "doc" })).toEqual([]);
+    });
+
+    it("searches by text with matches, paging and a total", async () => {
+      const { store, seed } = await create();
+      for (let index = 0; index < 5; index += 1) {
+        seed({
+          owner: LOCAL_OWNER,
+          artifact: artifactRow(`h${index}`, `hit${index}`, {
+            title: `pagehit ${index}`,
+            updated_at: `2026-10-15T12:00:0${index}.000Z`,
+          }),
+          versions: [versionRow(`h${index}`, 1)],
+        });
+      }
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("miss", "miss", { title: "unrelated" }), versions: [versionRow("miss", 1)] });
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("gone", "gone", { title: "pagehit gone", status: "expired", expired_at: NOW, expired_reason: "run_slimmed" }),
+        versions: [versionRow("gone", 1)],
+      });
+      const all = await store.search(LOCAL_OWNER, { text: "pagehit", limit: 20, offset: 0 });
+      expect(all.total).toBe(6);
+      expect(all.rows.map((row) => row.id).sort()).toEqual(["gone", "hit0", "hit1", "hit2", "hit3", "hit4"]);
+      const first = await store.search(LOCAL_OWNER, { text: "pagehit", limit: 4, offset: 0 });
+      const second = await store.search(LOCAL_OWNER, { text: "pagehit", limit: 4, offset: 4 });
+      expect(first.rows).toHaveLength(4);
+      expect(second.rows).toHaveLength(2);
+      expect(first.total).toBe(6);
+      expect(second.total).toBe(6);
+      expect(new Set([...first.rows, ...second.rows].map((row) => row.id)).size).toBe(6);
+      const expired = await store.search(LOCAL_OWNER, { text: "pagehit", status: "expired", limit: 10, offset: 0 });
+      expect(expired.rows.map((row) => row.id)).toEqual(["gone"]);
+      expect((await store.search(LOCAL_OWNER, { text: "zzznothing", limit: 10, offset: 0 })).total).toBe(0);
+      expect((await store.search(LOCAL_OWNER, { text: "pagehit", projectId: "elsewhere", limit: 10, offset: 0 })).rows).toEqual([]);
+    });
+
+    it("counts, promotes, expires and purges session artifacts", async () => {
+      const { store, seed } = await create();
+      const session = (key: string, extra: Partial<MemoryArtifactInput> = {}) =>
+        seed({
+          owner: LOCAL_OWNER,
+          artifact: artifactRow(key, key, { scope: "session", source_session_id: "sess-1", expires_at: "2026-11-14T12:00:00.000Z", ...extra }),
+          versions: [versionRow(key, 1)],
+        });
+      session("s1");
+      session("s2", { expires_at: "2026-10-01T00:00:00.000Z" });
+      session("s3", { status: "expired", expired_at: NOW, expired_reason: "session_expired" });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("proj1", "proj1", { source_session_id: "sess-1" }), versions: [versionRow("proj1", 1)] });
+      expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-1")).toBe(2);
+      expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-2")).toBe(0);
+      expect((await store.listSessionArtifacts(LOCAL_OWNER, "sess-1", "s1")).map((row) => row.key)).toEqual(["s1"]);
+
+      expect(await store.expireDueSessionArtifacts(LOCAL_OWNER, NOW)).toBe(1);
+      const [expired] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "s2" });
+      expect(expired).toMatchObject({ status: "expired", expired_at: NOW, expired_reason: "session_expired" });
+      expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-1")).toBe(1);
+      expect(await store.expireDueSessionArtifacts(LOCAL_OWNER, NOW)).toBe(0);
+
+      expect(await store.promoteSessionArtifact(LOCAL_OWNER, "s1", "2026-10-16T00:00:00.000Z")).toBe("promoted");
+      const [promoted] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "s1" });
+      expect(promoted).toMatchObject({ scope: "project", expires_at: null, updated_at: "2026-10-16T00:00:00.000Z" });
+      expect(await store.promoteSessionArtifact(LOCAL_OWNER, "s1", NOW)).toBe("not_session");
+      expect(await store.promoteSessionArtifact(LOCAL_OWNER, "s2", NOW)).toBe("expired");
+      expect(await store.promoteSessionArtifact(LOCAL_OWNER, "missing", NOW)).toBe("not_found");
+
+      expect((await store.listSessionArtifactKeys(LOCAL_OWNER, ["sess-1"])).sort()).toEqual(["s2", "s3"]);
+      expect(await store.listSessionArtifactKeys(LOCAL_OWNER, [])).toEqual([]);
+      await store.deleteArtifactRows(LOCAL_OWNER, "s2");
+      expect(await store.listVersions(LOCAL_OWNER, "s2")).toEqual([]);
+      expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "s2" })).toEqual([]);
+      expect(await store.listSessionArtifactKeys(LOCAL_OWNER, ["sess-1"])).toEqual(["s3"]);
+    });
+
+    it("isolates one owner's rows from another on every method", async () => {
+      const { store, seed } = await create();
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("mine", "mine", { title: "isolated needle", scope: "session", source_session_id: "sess-1", expires_at: "2026-10-01T00:00:00.000Z" }),
+        versions: [versionRow("mine", 1)],
+        snapshots: [{ binding_id: "a", args_hash: "h", value_json: null, fetched_at: NOW, duration_ms: 1, status: "ok", error_code: null }],
+        approvals: { hash: NOW },
+      });
+      expect(await listIds(store, OTHER)).toEqual([]);
+      expect(await listIds(store, OTHER, { scope: "session" })).toEqual([]);
+      expect((await store.search(OTHER, { text: "isolated", limit: 10, offset: 0 }))).toEqual({ rows: [], total: 0 });
+      expect(await store.findArtifacts(OTHER, { artifactOwner: STAGE_OWNER, id: "mine" })).toEqual([]);
+      expect(await store.locateContent(OTHER, { artifactOwner: STAGE_OWNER, id: "mine", projectId: PROJECT })).toBeUndefined();
+      expect(await store.listVersions(OTHER, "mine")).toEqual([]);
+      expect(await store.getVersion(OTHER, "mine", 1)).toBeUndefined();
+      expect(await store.listSnapshots(OTHER, "mine")).toEqual([]);
+      expect(await store.getOriginApproval(OTHER, "mine", "hash")).toBeUndefined();
+      expect(await store.countSessionArtifacts(OTHER, "sess-1")).toBe(0);
+      expect(await store.listSessionArtifacts(OTHER, "sess-1", "mine")).toEqual([]);
+      expect(await store.promoteSessionArtifact(OTHER, "mine", NOW)).toBe("not_found");
+      expect(await store.expireDueSessionArtifacts(OTHER, NOW)).toBe(0);
+      expect(await store.listSessionArtifactKeys(OTHER, ["sess-1"])).toEqual([]);
+      await store.deleteArtifactRows(OTHER, "mine");
+
+      // Nothing the other owner did touched the local owner's rows.
+      expect(await listIds(store, LOCAL_OWNER, { scope: "session" })).toEqual(["mine"]);
+      expect((await store.listVersions(LOCAL_OWNER, "mine")).map((row) => row.version)).toEqual([1]);
+      expect(await store.listSnapshots(LOCAL_OWNER, "mine")).toHaveLength(1);
+      expect(await store.getOriginApproval(LOCAL_OWNER, "mine", "hash")).toEqual({ approvedAt: NOW });
+      expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-1")).toBe(1);
+      expect((await store.search(LOCAL_OWNER, { text: "isolated", scope: "session", limit: 10, offset: 0 })).total).toBe(1);
+      expect(await store.expireDueSessionArtifacts(LOCAL_OWNER, NOW)).toBe(1);
+    });
+  });
+}

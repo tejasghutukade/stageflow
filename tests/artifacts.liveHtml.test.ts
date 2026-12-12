@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -596,17 +598,17 @@ describe("live.html publish", () => {
       roots,
     });
     expect(changed.version).toBe(2);
-    const record = readArtifact(db, "stage:sales:summarize", "page", project, roots);
+    const record = (await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "stage:sales:summarize", "page", project, roots));
     expect(record.kind).toBe("live.html");
     expect(record.live?.format).toBe("html");
     expect(record.live?.csp).toEqual({ connectDomains: ["https://api.example.com"] });
     const row = db.prepare(`SELECT relative_path FROM artifact_versions WHERE version = 2`).get() as { relative_path: string };
     expect(row.relative_path).toBe("document.html");
     expect(extractSearchBody("live.html", Buffer.from("uniquetokenhtmlbody"))).toBe("");
-    const found = listArtifacts(db, { limit: 10, q: "uniquetokenhtmlbody" }, roots);
+    const found = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "uniquetokenhtmlbody" }, roots));
     expect(found.artifacts).toEqual([]);
-    expect(listArtifacts(db, { limit: 10, q: "Html title token" }, roots).artifacts.map((item) => item.kind)).toEqual(["live.html"]);
-    expect(listArtifacts(db, { limit: 10, kind: "live" }, roots).artifacts).toHaveLength(1);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "Html title token" }, roots)).artifacts.map((item) => item.kind)).toEqual(["live.html"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, kind: "live" }, roots)).artifacts).toHaveLength(1);
 
     const report = await readPublishedArtifactStoreReport(db, home);
     expect(report.hash_mismatches).toEqual([]);
@@ -627,7 +629,7 @@ describe("live.html publish", () => {
       ownerNamespace: "eval",
     });
     expect(hidden.key.startsWith("eval:")).toBe(true);
-    expect(listArtifacts(db, { limit: 10, q: "Secret" }, roots).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "Secret" }, roots)).artifacts).toEqual([]);
   });
 
   it("refreshes and queries a bound live.html artifact through the routes", async () => {

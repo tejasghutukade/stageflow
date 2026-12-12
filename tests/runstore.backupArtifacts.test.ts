@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { createHash } from "node:crypto";
 import { createGunzip, gzipSync } from "node:zlib";
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -235,7 +237,7 @@ describe("backup and restore published artifacts", () => {
       probe: async () => "unreachable",
     });
     const restored = new Database(path.join(restoreRoot, "state.db"));
-    const page = listArtifacts(restored, { limit: 10, q: "onlyinbodytoken" }, roots);
+    const page = (await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots));
     expect(page.artifacts.map((row) => row.id)).toEqual(["note"]);
     restored.close();
   });
@@ -280,8 +282,8 @@ describe("backup and restore published artifacts", () => {
     });
     const restored = new Database(path.join(restoreRoot, "state.db"));
     expect(restored.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifact_fts'`).get()).toBeUndefined();
-    expect(listArtifacts(restored, { limit: 10, q: "Visible" }, roots).artifacts.map((row) => row.id)).toEqual(["note"]);
-    expect(listArtifacts(restored, { limit: 10, q: "onlyinbodytoken" }, roots).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "Visible" }, roots)).artifacts.map((row) => row.id)).toEqual(["note"]);
+    expect((await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots)).artifacts).toEqual([]);
     restored.close();
   });
 

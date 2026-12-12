@@ -36,7 +36,9 @@ import {
 import { ArtifactQueryError, readArtifact } from "./query.js";
 import { createArtifactRefresh, reconcileLiveSnapshots, type ArtifactRefresh } from "./refresh.js";
 import { createProgramValidation, type ProgramValidationGate } from "./program.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import {
+  HOST_ARTIFACT_OWNER,
   RETAIN_BLOBS,
   putStoredVersion,
   removeStoredArtifact,
@@ -873,13 +875,13 @@ function storageKeyForDelete(projectId: string, ownerKey: string, id: string): s
   }
 }
 
-function locateDeleteTarget(
+async function locateDeleteTarget(
   db: Database.Database,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
   roots: readonly CatalogRoot[],
-): { storageKey: string; projectId: string } {
+): Promise<{ storageKey: string; projectId: string }> {
   const specified = projectRoot !== undefined && projectRoot.trim().length > 0;
   const available = roots.filter((root) => root.available !== false);
   if (!specified && available.length === 1) {
@@ -893,7 +895,7 @@ function locateDeleteTarget(
     }
     return { projectId: canonical.id, storageKey: storageKeyForDelete(canonical.id, ownerKey, id) };
   }
-  const record = readArtifact(db, ownerKey, id, undefined, roots);
+  const record = await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, undefined, roots);
   const owner = artifactOwnerKey(record.owner);
   return {
     projectId: record.project.id,
@@ -909,13 +911,13 @@ export async function deletePublishedArtifact(
   roots: readonly CatalogRoot[],
   refresh: ArtifactRefresh = createArtifactRefresh(),
 ): Promise<{ key: string; project_root: string }> {
-  const located = locateDeleteTarget(db, ownerKey, id, projectRoot, roots);
+  const located = await locateDeleteTarget(db, ownerKey, id, projectRoot, roots);
   return withPublishLock(located.storageKey, () =>
     refresh.withRefreshLock(
       located.storageKey,
       async () => {
     try {
-      const record = readArtifact(db, ownerKey, id, located.projectId, roots);
+      const record = await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, located.projectId, roots);
       if (record.origin !== "published") {
         throw new ArtifactPublishError(
           409,

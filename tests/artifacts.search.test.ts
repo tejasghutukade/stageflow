@@ -1,3 +1,5 @@
+import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { tmpdir } from "node:os";
@@ -72,8 +74,8 @@ async function openStore(): Promise<{ store: RunStore; db: Database.Database; pr
   return { store, db, project: registered, roots };
 }
 
-function titles(db: Database.Database, q: string, extra: Parameters<typeof listArtifacts>[1] = { limit: 20 }): string[] {
-  return listArtifacts(db, { ...extra, q }, []).artifacts.map((row) => row.title);
+async function titles(db: Database.Database, q: string, extra: Parameters<typeof listArtifacts>[2] = { limit: 20 }): Promise<string[]> {
+  return (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { ...extra, q }, [])).artifacts.map((row) => row.title);
 }
 
 function put(
@@ -167,7 +169,7 @@ describe("artifact search", () => {
     cleanups.push(() => migrated.close());
     const migratedDb = sqliteConnectionFromStore(migrated)!;
     expect(migratedDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
-    expect(titles(migratedDb, "backfill")).toEqual(["backfilltitle"]);
+    expect(await titles(migratedDb, "backfill")).toEqual(["backfilltitle"]);
   });
 
   it("still migrates when FTS5 cannot be created and searches with a text scan", async () => {
@@ -184,8 +186,8 @@ describe("artifact search", () => {
       (db.prepare(`SELECT value FROM artifact_search_meta WHERE key = 'fts'`).get() as { value: string }).value,
     ).toBe("unavailable");
     put(db, { id: "kept", title: "plain title", body: "bodyonlytoken" });
-    expect(titles(db, "plain")).toEqual(["plain title"]);
-    expect(titles(db, "bodyonlytoken")).toEqual([]);
+    expect(await titles(db, "plain")).toEqual(["plain title"]);
+    expect(await titles(db, "bodyonlytoken")).toEqual([]);
   });
 
   it("matches title, description, tags, owner, summary, and text bodies", async () => {
@@ -216,12 +218,12 @@ describe("artifact search", () => {
       { status: "success", summary: "ok", artifacts: Object.keys(files), payload: {} },
       { attempt: 1 },
     );
-    expect(titles(db, "markdownbodytoken")).toEqual(["note.md"]);
-    expect(titles(db, "csvbodytoken")).toEqual(["sheet.csv"]);
-    expect(titles(db, "jsonbodytoken")).toEqual(["rows.json"]);
-    expect(titles(db, "textbodytoken")).toEqual(["plain.txt"]);
-    expect(titles(db, "htmlbodytoken")).toEqual([]);
-    expect(titles(db, "imagebodytoken")).toEqual([]);
+    expect(await titles(db, "markdownbodytoken")).toEqual(["note.md"]);
+    expect(await titles(db, "csvbodytoken")).toEqual(["sheet.csv"]);
+    expect(await titles(db, "jsonbodytoken")).toEqual(["rows.json"]);
+    expect(await titles(db, "textbodytoken")).toEqual(["plain.txt"]);
+    expect(await titles(db, "htmlbodytoken")).toEqual([]);
+    expect(await titles(db, "imagebodytoken")).toEqual([]);
 
     await publishArtifact(db, {
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
@@ -236,14 +238,14 @@ describe("artifact search", () => {
       publishSource: "api",
       roots: [{ project_root: project, path: project, kind: "registered", read_only: false }],
     });
-    expect(titles(db, "descwordunique")).toEqual(["Field card"]);
-    expect(titles(db, "tagwordunique")).toEqual(["Field card"]);
-    expect(titles(db, "summarywordunique")).toEqual(["Field card"]);
-    expect(titles(db, "sales")).toContain("Field card");
+    expect(await titles(db, "descwordunique")).toEqual(["Field card"]);
+    expect(await titles(db, "tagwordunique")).toEqual(["Field card"]);
+    expect(await titles(db, "summarywordunique")).toEqual(["Field card"]);
+    expect(await titles(db, "sales")).toContain("Field card");
 
     put(db, { id: "titlehit", title: "ranktoken report", body: "other", project });
     put(db, { id: "bodyhit", title: "notes", body: "ranktoken sits in the body", project });
-    expect(titles(db, "ranktoken", { limit: 10 })).toEqual(["ranktoken report", "notes"]);
+    expect(await titles(db, "ranktoken", { limit: 10 })).toEqual(["ranktoken report", "notes"]);
     expect(extractSearchBody("live.declarative", Buffer.from("snapshotsecret"))).toBe("");
     expect(extractSearchBody("static.html", Buffer.from("<p>htmlsecret</p>"))).toBe("");
     expect(extractSearchBody("static.image", Buffer.from("imagesecret"))).toBe("");
@@ -254,13 +256,13 @@ describe("artifact search", () => {
     put(db, { id: "cafe", title: "Café menu" });
     put(db, { id: "week", title: "週報" });
     put(db, { id: "rev", title: "revenue report" });
-    expect(titles(db, "cafe")).toEqual(["Café menu"]);
-    expect(titles(db, "週報")).toEqual(["週報"]);
-    expect(titles(db, "rev")).toContain("revenue report");
+    expect(await titles(db, "cafe")).toEqual(["Café menu"]);
+    expect(await titles(db, "週報")).toEqual(["週報"]);
+    expect(await titles(db, "rev")).toContain("revenue report");
     const hostile = ["\"", "'", "(", ")", "NEAR", "AND", "OR", "NOT", "*", ":", "title:x", "a'", "revenue AND secret", "\"weekly"];
     for (const q of hostile) {
       try {
-        const page = listArtifacts(db, { limit: 10, q }, []);
+        const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q }, []));
         expect(Array.isArray(page.artifacts)).toBe(true);
       } catch (error) {
         expect(error).toBeInstanceOf(ArtifactQueryError);
@@ -295,8 +297,8 @@ describe("artifact search", () => {
       roots,
     });
     expect(next.version).toBe(2);
-    expect(titles(opened.db, "oldbodytoken")).toEqual([]);
-    expect(titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
+    expect(await titles(opened.db, "oldbodytoken")).toEqual([]);
+    expect(await titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
 
     setArtifactSearchAfterUnindexForTests(() => {
       throw new Error("after unindex");
@@ -304,10 +306,10 @@ describe("artifact search", () => {
     await expect(
       deletePublishedArtifact(opened.db, "stage:sales:summarize", "weekly", opened.project, roots),
     ).rejects.toThrow(/after unindex/);
-    expect(titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
+    expect(await titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
     resetArtifactSearchForTests();
     await deletePublishedArtifact(opened.db, "stage:sales:summarize", "weekly", opened.project, roots);
-    expect(titles(opened.db, "newbodytoken")).toEqual([]);
+    expect(await titles(opened.db, "newbodytoken")).toEqual([]);
 
     const stageId = "summarize";
     const created = await opened.store.createRun({
@@ -331,27 +333,27 @@ describe("artifact search", () => {
       { status: "success", summary: "ok", artifacts: ["expire.md"], payload: {} },
       { attempt: 1 },
     );
-    expect(titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
+    expect(await titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
     setArtifactSearchAfterUnindexForTests(() => {
       throw new Error("after unindex");
     });
     expect(() => expireIndexedRun(opened.db, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z")).toThrow(/after unindex/);
-    expect(titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
+    expect(await titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
     const still = opened.db.prepare(`SELECT status FROM artifacts WHERE title = 'expire.md'`).get() as { status: string };
     expect(still.status).toBe("available");
     resetArtifactSearchForTests();
     expireIndexedRun(opened.db, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z");
-    expect(titles(opened.db, "expirebodytoken")).toEqual([]);
+    expect(await titles(opened.db, "expirebodytoken")).toEqual([]);
 
     const hiddenKey = put(opened.db, { id: "secret", title: "hiddentitle", project: opened.project });
     setArtifactSearchAfterUnindexForTests(() => {
       throw new Error("after unindex");
     });
     expect(() => hideArtifactFromSearch(opened.db, hiddenKey)).toThrow(/after unindex/);
-    expect(titles(opened.db, "hiddentitle")).toEqual(["hiddentitle"]);
+    expect(await titles(opened.db, "hiddentitle")).toEqual(["hiddentitle"]);
     resetArtifactSearchForTests();
     hideArtifactFromSearch(opened.db, hiddenKey);
-    expect(titles(opened.db, "hiddentitle")).toEqual([]);
+    expect(await titles(opened.db, "hiddentitle")).toEqual([]);
     expect((opened.db.prepare(`SELECT hidden FROM artifacts WHERE key = ?`).get(hiddenKey) as { hidden: number }).hidden).toBe(1);
   });
 
@@ -368,22 +370,22 @@ describe("artifact search", () => {
       publishSource: "api",
       roots: opened.roots,
     });
-    expect(titles(opened.db, "dirtybodytoken")).toEqual([]);
+    expect(await titles(opened.db, "dirtybodytoken")).toEqual([]);
     const dirty = opened.db.prepare(`SELECT COUNT(*) AS n FROM artifact_search_dirty`).get() as { n: number };
     expect(dirty.n).toBeGreaterThan(0);
     setArtifactSearchWriteFailureForTests(false);
     expect(ARTIFACT_SEARCH_REPAIR_BATCH).toBe(200);
     const repaired = await repairDirtyArtifactSearch(opened.db, () => opened.store.getWorkspaceDir("missing"), 2);
     expect(repaired).toBeGreaterThan(0);
-    expect(titles(opened.db, "dirtybodytoken")).toEqual(["Dirty"]);
+    expect(await titles(opened.db, "dirtybodytoken")).toEqual(["Dirty"]);
   });
 
   it("falls back when the full-text table is dropped or a query throws", async () => {
     const { db } = await openStore();
     put(db, { id: "kept", title: "fallback title", body: "fallbackbodytoken" });
     setArtifactSearchQueryFailureForTests(true);
-    expect(titles(db, "fallback")).toEqual(["fallback title"]);
-    expect(titles(db, "fallbackbodytoken")).toEqual([]);
+    expect(await titles(db, "fallback")).toEqual(["fallback title"]);
+    expect(await titles(db, "fallbackbodytoken")).toEqual([]);
     setArtifactSearchQueryFailureForTests(false);
     const errors: string[] = [];
     const original = console.error;
@@ -393,9 +395,9 @@ describe("artifact search", () => {
     try {
       db.exec(`DROP TABLE artifact_fts`);
       resetArtifactSearchForTests();
-      expect(titles(db, "fallback")).toEqual(["fallback title"]);
-      expect(titles(db, "fallback")).toEqual(["fallback title"]);
-      expect(titles(db, "fallbackbodytoken")).toEqual([]);
+      expect(await titles(db, "fallback")).toEqual(["fallback title"]);
+      expect(await titles(db, "fallback")).toEqual(["fallback title"]);
+      expect(await titles(db, "fallbackbodytoken")).toEqual([]);
       expect(errors.filter((line) => line.includes("text scan"))).toHaveLength(1);
     } finally {
       console.error = original;
@@ -410,7 +412,7 @@ describe("artifact search", () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
-      const page = listArtifacts(db, { limit: 2, q: "pagehit", cursor }, []);
+      const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 2, q: "pagehit", cursor }, []));
       seen.push(...page.artifacts.map((row) => row.id));
       if (page.next_cursor == null) break;
       cursor = page.next_cursor;
@@ -418,13 +420,13 @@ describe("artifact search", () => {
     }
     expect(seen.sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
     expect(new Set(seen).size).toBe(5);
-    expect(listArtifacts(db, { limit: 10, q: "pagehit", projectRoot: "alpha" }, []).artifacts).toHaveLength(3);
-    expect(listArtifacts(db, { limit: 10, q: "pagehit", kind: "static.text" }, []).artifacts.map((row) => row.id)).toEqual(["p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", projectRoot: "alpha" }, [])).artifacts).toHaveLength(3);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", kind: "static.text" }, [])).artifacts.map((row) => row.id)).toEqual(["p4"]);
     put(db, { id: "gone", title: "pagehit expired", status: "expired", body: "expiredbodytoken" });
-    expect(listArtifacts(db, { limit: 10, q: "pagehit", status: "expired" }, []).artifacts.map((row) => row.id)).toEqual(["gone"]);
-    expect(listArtifacts(db, { limit: 10, q: "expiredbodytoken", status: "expired" }, []).artifacts.map((row) => row.id)).toEqual(["gone"]);
-    expect(listArtifacts(db, { limit: 10, q: "pagehit", status: "available" }, []).artifacts.map((row) => row.id).sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
-    expect(listArtifacts(db, { limit: 10, q: "pagehit" }, []).artifacts.map((row) => row.id).sort()).toEqual(["gone", "p0", "p1", "p2", "p3", "p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "expiredbodytoken", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", status: "available" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["gone", "p0", "p1", "p2", "p3", "p4"]);
   });
 
   it("searches 1,000 artifacts within the CI bound", async () => {
@@ -461,7 +463,7 @@ describe("artifact search", () => {
       }
     })();
     const started = performance.now();
-    const page = listArtifacts(db, { limit: 20, q: "commonword" }, []);
+    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, q: "commonword" }, []));
     const elapsed = performance.now() - started;
     expect(page.match_count).toBe(1000);
     expect(page.artifacts).toHaveLength(20);
@@ -504,7 +506,7 @@ describe("artifact search", () => {
     expect(opened.db.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifact_fts'`).get()).toBeTruthy();
     expect(artifactSearchPendingCount(opened.db)).toBeGreaterThan(0);
     await repairDirtyArtifactSearch(opened.db);
-    expect(titles(opened.db, "rebuiltbodytoken")).toEqual(["Recreated"]);
+    expect(await titles(opened.db, "rebuiltbodytoken")).toEqual(["Recreated"]);
   });
 
   it("logs once and stays on the text scan when the FTS DDL fails", async () => {
@@ -527,8 +529,8 @@ describe("artifact search", () => {
       });
       expect(ensureArtifactSearchIndex(opened.db)).toBe(false);
       expect(ensureArtifactSearchIndex(opened.db)).toBe(false);
-      expect(titles(opened.db, "plain")).toEqual(["plain title"]);
-      expect(titles(opened.db, "bodyonlytoken")).toEqual([]);
+      expect(await titles(opened.db, "plain")).toEqual(["plain title"]);
+      expect(await titles(opened.db, "bodyonlytoken")).toEqual([]);
       expect(errors.filter((line) => line.includes("text scan"))).toHaveLength(1);
     } finally {
       console.error = original;
@@ -569,7 +571,7 @@ describe("artifact search", () => {
     for (let pass = 0; pass < passes; pass += 1) {
       await repairDirtyArtifactSearch(db, undefined, limit);
     }
-    expect(titles(db, "healthy", { limit: 20 }).sort()).toEqual(
+    expect((await titles(db, "healthy", { limit: 20 })).sort()).toEqual(
       Array.from({ length: 10 }, (_, index) => `healthy ${index}`),
     );
     expect(artifactSearchPendingCount(db)).toBe(120);
@@ -614,8 +616,8 @@ describe("artifact search", () => {
     });
     expect(result.pending).toBe(0);
     expect(result.yielded).toBeGreaterThanOrEqual(2);
-    expect(titles(opened.db, "bulktoken499")).toEqual(["bulk 499"]);
-    expect(titles(opened.db, "bulktoken0")).toEqual(["bulk 0"]);
+    expect(await titles(opened.db, "bulktoken499")).toEqual(["bulk 499"]);
+    expect(await titles(opened.db, "bulktoken0")).toEqual(["bulk 0"]);
   });
 
   it("stops a repair tick at the time budget and yields to the event loop", async () => {
@@ -655,7 +657,7 @@ describe("artifact search", () => {
     expect(result.yielded).toBe(1);
     expect(result.pending).toBeGreaterThan(0);
     expect(ticks).toHaveLength(1);
-    expect(titles(db, "clock", { limit: 300 })).toHaveLength(200);
+    expect(await titles(db, "clock", { limit: 300 })).toHaveLength(200);
   });
 
   it("does not index a stale title when a publish lands during repair", async () => {
@@ -682,8 +684,8 @@ describe("artifact search", () => {
       });
     });
     await repairDirtyArtifactSearch(db);
-    expect(titles(db, "NEWTEXT")).toEqual(["NEWTEXT"]);
-    expect(titles(db, "OLDTEXT")).toEqual([]);
+    expect(await titles(db, "NEWTEXT")).toEqual(["NEWTEXT"]);
+    expect(await titles(db, "OLDTEXT")).toEqual([]);
     const dirty = db.prepare(`SELECT 1 AS ok FROM artifact_search_dirty WHERE key = ?`).get(key) as
       | { ok: number }
       | undefined;
