@@ -97,7 +97,7 @@ export class AdmissionQueue {
   }
 
   dequeueNext(
-    skipRoots?: ReadonlySet<string>,
+    skipRoots?: { has(root: string): boolean },
     skipCallers?: ReadonlySet<string>,
   ): { projectRoot: string; entry: AdmissionQueueEntry } | undefined {
     if (this.rrOrder.length === 0) return undefined;
