@@ -199,7 +199,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
         const ranked = `
           SELECT a.key AS hit_key, ${ARTIFACT_SEARCH_BM25} AS search_rank
           FROM artifacts a
-          JOIN artifact_fts ON artifact_fts.key = a.key
+          JOIN artifact_fts ON artifact_fts.key = a.key AND artifact_fts.owner_scope = a.owner_scope
           WHERE ${sharedWhere}
             AND artifact_fts MATCH @match
           UNION ALL
@@ -208,7 +208,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
           WHERE ${sharedWhere}
             AND a.status = 'expired'
             AND ${likeSql}
-            AND NOT EXISTS (SELECT 1 FROM artifact_fts f WHERE f.key = a.key)
+            AND NOT EXISTS (SELECT 1 FROM artifact_fts f WHERE f.key = a.key AND f.owner_scope = a.owner_scope)
         `;
         const total = this.db.prepare(`SELECT COUNT(*) AS n FROM (${ranked}) hits`).get(ftsParams) as { n: number };
         const rows = this.db
@@ -360,7 +360,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
              AND status = 'available' AND deleted_at IS NULL`,
         )
         .run({ run_id: runId, reason, now, owner_scope: owner.id });
-      for (const row of keys) unindexArtifactSearch(this.db, row.key);
+      for (const row of keys) unindexArtifactSearch(this.db, row.key, owner.id);
     })();
   }
 
@@ -405,7 +405,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
                AND origin = 'indexed' AND status = 'available' AND deleted_at IS NULL`,
           )
           .run(params);
-        for (const row of hit) unindexArtifactSearch(this.db, row.key);
+        for (const row of hit) unindexArtifactSearch(this.db, row.key, owner.id);
       })();
     }
   }
@@ -443,7 +443,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
           )
           .run(params);
       }
-      for (const key of keys) reindexArtifactSearchKey(this.db, key, bodies.get(key) ?? "");
+      for (const key of keys) reindexArtifactSearchKey(this.db, key, bodies.get(key) ?? "", owner.id);
     })();
   }
 
@@ -580,6 +580,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
       hidden: stored?.hidden ?? 0,
       status: stored?.status ?? "available",
       deleted: stored?.deleted_at != null,
+      ownerScope: owner.id,
     });
   }
 
@@ -854,7 +855,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
     });
     const where = `owner_scope = @owner_scope AND origin = 'indexed' AND ${clause}${keep}`;
     const keys = this.db.prepare(`SELECT key FROM artifacts WHERE ${where}`).all(bound) as { key: string }[];
-    for (const row of keys) unindexArtifactSearch(this.db, row.key);
+    for (const row of keys) unindexArtifactSearch(this.db, row.key, owner.id);
     for (const slice of this.chunks(keys.map((row) => row.key))) {
       const names = slice.map((_, index) => `@k${index}`).join(", ");
       const keyParams: Record<string, string> = { owner_scope: owner.id };
@@ -1017,6 +1018,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
         hidden: storedNow.hidden,
         status: storedNow.status,
         deleted: storedNow.deleted_at != null,
+        ownerScope: owner.id,
       },
       { bodyIncomplete: row.bodyIncomplete },
     );
@@ -1354,7 +1356,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
              AND expires_at IS NOT NULL AND expires_at <= @now`,
         )
         .run({ now, owner_scope: owner.id });
-      for (const row of rows) unindexArtifactSearch(this.db, row.key);
+      for (const row of rows) unindexArtifactSearch(this.db, row.key, owner.id);
     })();
     return rows.length;
   }
@@ -1372,10 +1374,10 @@ export class SqliteArtifactStore implements ArtifactStorePort {
 
   async deleteArtifactRows(owner: OwnerScope, storageKey: string, options?: { keepAttemptPublishes?: boolean }): Promise<void> {
     this.db.transaction(() => {
-      // The search index has no owner column, so only an owner's own artifact may leave it.
+      // Nothing to delete for an owner that holds no row with this key.
       const owned = this.db.prepare(`SELECT 1 AS ok FROM artifacts WHERE owner_scope = ? AND key = ?`).get(owner.id, storageKey);
       if (owned === undefined) return;
-      unindexArtifactSearch(this.db, storageKey);
+      unindexArtifactSearch(this.db, storageKey, owner.id);
       const tables = options?.keepAttemptPublishes
         ? (["artifact_origin_approvals", "artifact_snapshots"] as const)
         : (["artifact_origin_approvals", "artifact_snapshots", "artifact_attempt_publishes"] as const);

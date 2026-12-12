@@ -1,10 +1,12 @@
 import type Database from "better-sqlite3";
 import { PACKAGE_VERSION } from "../../../package-meta.js";
+import { artifactFtsSql } from "../artifactFtsSchema.js";
 
 /**
  * Artifact primary keys include the owner scope, so two owners can hold the same storage key.
  * The versions table is rebuilt before `artifacts` is dropped, so the old cascade never fires.
- * `artifact_fts` keeps its key-only rows: every read joins it to `artifacts` by owner.
+ * `artifact_fts` gains an `owner_scope` column and keeps every indexed row (they are all the local
+ * owner's). A store without the full-text table (FTS5 unavailable) is left on the text scan.
  */
 export const MIGRATION_041 = {
   version: 41,
@@ -169,6 +171,15 @@ CREATE TABLE artifact_search_dirty_owner (
 INSERT INTO artifact_search_dirty_owner (owner_scope, key) SELECT owner_scope, key FROM artifact_search_dirty;
 DROP TABLE artifact_search_dirty;
 ALTER TABLE artifact_search_dirty_owner RENAME TO artifact_search_dirty;
+`);
+    const fts = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'artifact_fts'`).get();
+    if (fts === undefined) return;
+    db.exec(artifactFtsSql("artifact_fts_owner"));
+    db.exec(`
+INSERT INTO artifact_fts_owner (title, description, tags, summary, owner, body, project_root_id, key, owner_scope)
+  SELECT title, description, tags, summary, owner, body, project_root_id, key, 'local' FROM artifact_fts;
+DROP TABLE artifact_fts;
+ALTER TABLE artifact_fts_owner RENAME TO artifact_fts;
 `);
   },
 };

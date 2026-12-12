@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { PATH_DENIED_MESSAGE, resolveContainedRelativePath } from "../../runread/readArtifact.js";
 import { attemptArtifactsDir } from "../workspaceLayout.js";
-import { ARTIFACT_FTS_SQL } from "./migrations/027-artifact-search.js";
+import { artifactFtsSql } from "./artifactFtsSchema.js";
 import {
   ARTIFACT_SEARCH_REPAIR_BATCH,
   ARTIFACT_SEARCH_START_BUDGET_MS,
@@ -35,7 +35,7 @@ let repairCursor = "";
 let repairEpoch = 0;
 let beforeRepairWrite: (() => Promise<void> | void) | undefined;
 let ftsDdl: (db: Database.Database) => void = (db) => {
-  db.exec(ARTIFACT_FTS_SQL);
+  db.exec(artifactFtsSql());
 };
 
 export function setArtifactSearchWriteFailureForTests(enabled: boolean): void {
@@ -52,7 +52,7 @@ export function setArtifactSearchAfterUnindexForTests(fn?: () => void): void {
 
 export function setArtifactSearchDdlForTests(fn?: (db: Database.Database) => void): void {
   ftsDdl = fn ?? ((db) => {
-    db.exec(ARTIFACT_FTS_SQL);
+    db.exec(artifactFtsSql());
   });
 }
 
@@ -169,7 +169,7 @@ export function ensureArtifactSearchIndex(db: Database.Database): boolean {
     }
     setFtsMeta(db, "available");
     if (tableExists(db, "artifacts")) {
-      db.exec(`INSERT OR IGNORE INTO artifact_search_dirty (key) SELECT key FROM artifacts`);
+      db.exec(`INSERT OR IGNORE INTO artifact_search_dirty (owner_scope, key) SELECT owner_scope, key FROM artifacts`);
     }
     if (!loggedFtsRecreate) {
       loggedFtsRecreate = true;
@@ -216,16 +216,19 @@ function logIndexFailure(error: unknown): void {
   );
 }
 
-function markDirty(db: Database.Database, key: string): void {
+/** The owner scope rows belong to when a caller does not say. */
+const LOCAL_SCOPE = "local";
+
+function markDirty(db: Database.Database, key: string, ownerScope: string): void {
   if (!tableExists(db, "artifact_search_dirty")) return;
   db.prepare(
-    `INSERT INTO artifact_search_dirty (key) VALUES (?) ON CONFLICT(owner_scope, key) DO NOTHING`,
-  ).run(key);
+    `INSERT INTO artifact_search_dirty (owner_scope, key) VALUES (?, ?) ON CONFLICT(owner_scope, key) DO NOTHING`,
+  ).run(ownerScope, key);
 }
 
-function clearDirty(db: Database.Database, key: string): void {
+function clearDirty(db: Database.Database, key: string, ownerScope: string): void {
   if (!tableExists(db, "artifact_search_dirty")) return;
-  db.prepare(`DELETE FROM artifact_search_dirty WHERE key = ?`).run(key);
+  db.prepare(`DELETE FROM artifact_search_dirty WHERE owner_scope = ? AND key = ?`).run(ownerScope, key);
 }
 
 function replaceFts(
@@ -239,18 +242,20 @@ function replaceFts(
     owner: string;
     body: string;
     projectRootId: string;
+    ownerScope: string;
   },
 ): void {
   if (!artifactFtsReady(db)) return;
   if (failWrites) throw new Error("injected search index failure");
-  db.prepare(`DELETE FROM artifact_fts WHERE key = ?`).run(row.key);
+  db.prepare(`DELETE FROM artifact_fts WHERE owner_scope = ? AND key = ?`).run(row.ownerScope, row.key);
   db.prepare(
     `INSERT INTO artifact_fts (
-       title, description, tags, summary, owner, body, project_root_id, key
+       title, description, tags, summary, owner, body, project_root_id, key, owner_scope
      ) VALUES (
-       @title, @description, @tags, @summary, @owner, @body, @project_root_id, @key
+       @title, @description, @tags, @summary, @owner, @body, @project_root_id, @key, @owner_scope
      )`,
   ).run({
+    owner_scope: row.ownerScope,
     title: row.title,
     description: row.description,
     tags: row.tags,
@@ -262,17 +267,17 @@ function replaceFts(
   });
 }
 
-export function unindexArtifactSearch(db: Database.Database, key: string): void {
+export function unindexArtifactSearch(db: Database.Database, key: string, ownerScope: string = LOCAL_SCOPE): void {
   try {
     if (!tableExists(db, "artifact_fts")) return;
     if (failWrites) throw new Error("injected search index failure");
-    db.prepare(`DELETE FROM artifact_fts WHERE key = ?`).run(key);
+    db.prepare(`DELETE FROM artifact_fts WHERE owner_scope = ? AND key = ?`).run(ownerScope, key);
   } catch (error) {
     logIndexFailure(error);
-    markDirty(db, key);
+    markDirty(db, key, ownerScope);
     return;
   }
-  clearDirty(db, key);
+  clearDirty(db, key, ownerScope);
   afterUnindex?.();
 }
 
@@ -291,12 +296,15 @@ export function syncArtifactSearch(
     hidden: number;
     status: string | null;
     deleted: boolean;
+    /** Defaults to the local owner. */
+    ownerScope?: string;
   },
   options?: { bodyIncomplete?: boolean },
 ): void {
+  const ownerScope = row.ownerScope ?? LOCAL_SCOPE;
   try {
     if (row.hidden !== 0 || row.deleted) {
-      unindexArtifactSearch(db, row.key);
+      unindexArtifactSearch(db, row.key, ownerScope);
       return;
     }
     replaceFts(db, {
@@ -308,12 +316,13 @@ export function syncArtifactSearch(
       owner: row.ownerText,
       body: artifactSearchBodyKind(row.kind) ? row.body : "",
       projectRootId: row.projectRootId,
+      ownerScope,
     });
-    if (options?.bodyIncomplete) markDirty(db, row.key);
-    else clearDirty(db, row.key);
+    if (options?.bodyIncomplete) markDirty(db, row.key, ownerScope);
+    else clearDirty(db, row.key, ownerScope);
   } catch (error) {
     logIndexFailure(error);
-    markDirty(db, row.key);
+    markDirty(db, row.key, ownerScope);
   }
 }
 
@@ -324,18 +333,24 @@ const SEARCH_ROW_SQL = `
          a.source_run_id, a.source_stage_id, a.source_attempt,
          v.relative_path, v.storage
   FROM artifacts a
-  LEFT JOIN artifact_versions v ON v.key = a.key AND v.version = a.current_version
-  WHERE a.key = ?
+  LEFT JOIN artifact_versions v
+    ON v.key = a.key AND v.version = a.current_version AND v.owner_scope = a.owner_scope
+  WHERE a.owner_scope = ? AND a.key = ?
 `;
 
-function readSearchRow(db: Database.Database, key: string): SearchRow | undefined {
-  return db.prepare(SEARCH_ROW_SQL).get(key) as SearchRow | undefined;
+function readSearchRow(db: Database.Database, key: string, ownerScope: string): SearchRow | undefined {
+  return db.prepare(SEARCH_ROW_SQL).get(ownerScope, key) as SearchRow | undefined;
 }
 
-export function reindexArtifactSearchKey(db: Database.Database, key: string, body = ""): void {
-  const row = readSearchRow(db, key);
+export function reindexArtifactSearchKey(
+  db: Database.Database,
+  key: string,
+  body = "",
+  ownerScope: string = LOCAL_SCOPE,
+): void {
+  const row = readSearchRow(db, key, ownerScope);
   if (row === undefined) {
-    unindexArtifactSearch(db, key);
+    unindexArtifactSearch(db, key, ownerScope);
     return;
   }
   syncArtifactSearch(db, {
@@ -351,13 +366,14 @@ export function reindexArtifactSearchKey(db: Database.Database, key: string, bod
     hidden: row.hidden,
     status: row.status,
     deleted: row.deleted_at != null,
+    ownerScope,
   });
 }
 
-export function hideArtifactFromSearch(db: Database.Database, key: string): void {
+export function hideArtifactFromSearch(db: Database.Database, key: string, ownerScope: string = LOCAL_SCOPE): void {
   db.transaction(() => {
-    db.prepare(`UPDATE artifacts SET hidden = 1 WHERE key = ?`).run(key);
-    unindexArtifactSearch(db, key);
+    db.prepare(`UPDATE artifacts SET hidden = 1 WHERE owner_scope = ? AND key = ?`).run(ownerScope, key);
+    unindexArtifactSearch(db, key, ownerScope);
   })();
 }
 
@@ -391,26 +407,48 @@ export async function loadArtifactSearchBody(
   return { body: "", incomplete: false };
 }
 
-function nextDirtyKeys(db: Database.Database, limit: number): string[] {
-  const after = db
-    .prepare(`SELECT key FROM artifact_search_dirty WHERE key > ? ORDER BY key ASC LIMIT ?`)
-    .all(repairCursor, limit) as { key: string }[];
-  const keys = after.map((row) => row.key);
-  if (keys.length < limit) {
-    const wrap = db
-      .prepare(`SELECT key FROM artifact_search_dirty WHERE key <= ? ORDER BY key ASC LIMIT ?`)
-      .all(repairCursor, limit - keys.length) as { key: string }[];
-    for (const row of wrap) {
-      if (!keys.includes(row.key)) keys.push(row.key);
-    }
+type DirtyEntry = { ownerScope: string; key: string };
+
+/** The repair cursor is the last (owner scope, key) examined, kept as JSON. */
+function cursorEntry(): DirtyEntry {
+  if (repairCursor === "") return { ownerScope: "", key: "" };
+  try {
+    const parsed = JSON.parse(repairCursor) as DirtyEntry;
+    return { ownerScope: String(parsed.ownerScope ?? ""), key: String(parsed.key ?? "") };
+  } catch {
+    return { ownerScope: "", key: "" };
   }
-  if (keys.length > 0) repairCursor = keys[keys.length - 1]!;
-  return keys;
 }
 
-function deferDirtyKey(db: Database.Database, key: string): void {
-  db.prepare(`DELETE FROM artifact_search_dirty WHERE key = ?`).run(key);
-  db.prepare(`INSERT INTO artifact_search_dirty (key) VALUES (?)`).run(key);
+function nextDirtyKeys(db: Database.Database, limit: number): DirtyEntry[] {
+  const cursor = cursorEntry();
+  const toEntry = (row: { owner_scope: string; key: string }): DirtyEntry => ({ ownerScope: row.owner_scope, key: row.key });
+  const entries = (
+    db
+      .prepare(
+        `SELECT owner_scope, key FROM artifact_search_dirty
+         WHERE (owner_scope, key) > (?, ?) ORDER BY owner_scope ASC, key ASC LIMIT ?`,
+      )
+      .all(cursor.ownerScope, cursor.key, limit) as Array<{ owner_scope: string; key: string }>
+  ).map(toEntry);
+  if (entries.length < limit) {
+    const wrap = db
+      .prepare(
+        `SELECT owner_scope, key FROM artifact_search_dirty
+         WHERE (owner_scope, key) <= (?, ?) ORDER BY owner_scope ASC, key ASC LIMIT ?`,
+      )
+      .all(cursor.ownerScope, cursor.key, limit - entries.length) as Array<{ owner_scope: string; key: string }>;
+    for (const row of wrap) {
+      if (!entries.some((entry) => entry.ownerScope === row.owner_scope && entry.key === row.key)) entries.push(toEntry(row));
+    }
+  }
+  if (entries.length > 0) repairCursor = JSON.stringify(entries[entries.length - 1]);
+  return entries;
+}
+
+function deferDirtyKey(db: Database.Database, key: string, ownerScope: string): void {
+  db.prepare(`DELETE FROM artifact_search_dirty WHERE owner_scope = ? AND key = ?`).run(ownerScope, key);
+  db.prepare(`INSERT INTO artifact_search_dirty (owner_scope, key) VALUES (?, ?)`).run(ownerScope, key);
 }
 
 export async function repairDirtyArtifactSearch(
@@ -421,11 +459,11 @@ export async function repairDirtyArtifactSearch(
 ): Promise<number> {
   if (stopped?.()) return 0;
   if (limit <= 0 || !tableExists(db, "artifact_search_dirty")) return 0;
-  const keys = nextDirtyKeys(db, limit);
+  const entries = nextDirtyKeys(db, limit);
   let repaired = 0;
-  for (const key of keys) {
+  for (const { key, ownerScope } of entries) {
     if (stopped?.()) break;
-    const row = readSearchRow(db, key);
+    const row = readSearchRow(db, key, ownerScope);
     let body = "";
     let incomplete = false;
     if (row !== undefined && row.hidden === 0 && row.deleted_at == null) {
@@ -439,16 +477,16 @@ export async function repairDirtyArtifactSearch(
       let skipped = false;
       db.transaction(() => {
         const fresh = db
-          .prepare(`SELECT current_version, updated_at FROM artifacts WHERE key = ?`)
-          .get(key) as { current_version: number; updated_at: string } | undefined;
+          .prepare(`SELECT current_version, updated_at FROM artifacts WHERE owner_scope = ? AND key = ?`)
+          .get(ownerScope, key) as { current_version: number; updated_at: string } | undefined;
         if (row === undefined) {
           if (fresh !== undefined) {
-            markDirty(db, key);
+            markDirty(db, key, ownerScope);
             skipped = true;
             return;
           }
-          unindexArtifactSearch(db, key);
-          clearDirty(db, key);
+          unindexArtifactSearch(db, key, ownerScope);
+          clearDirty(db, key, ownerScope);
           return;
         }
         if (
@@ -456,7 +494,7 @@ export async function repairDirtyArtifactSearch(
           fresh.current_version !== row.current_version ||
           fresh.updated_at !== row.updated_at
         ) {
-          markDirty(db, key);
+          markDirty(db, key, ownerScope);
           skipped = true;
           return;
         }
@@ -475,25 +513,26 @@ export async function repairDirtyArtifactSearch(
             hidden: row.hidden,
             status: row.status,
             deleted: row.deleted_at != null,
+            ownerScope,
           },
           { bodyIncomplete: incomplete },
         );
       })();
       repaired += 1;
       if (skipped) continue;
-      const still = db.prepare(`SELECT 1 AS ok FROM artifact_search_dirty WHERE key = ?`).get(key) as
-        | { ok: number }
-        | undefined;
+      const still = db
+        .prepare(`SELECT 1 AS ok FROM artifact_search_dirty WHERE owner_scope = ? AND key = ?`)
+        .get(ownerScope, key) as { ok: number } | undefined;
       if (still !== undefined && (incomplete || row === undefined)) {
-        deferDirtyKey(db, key);
+        deferDirtyKey(db, key, ownerScope);
       }
     } catch (error) {
       if (stopped?.()) break;
       logIndexFailure(error);
       try {
         if (stopped?.()) break;
-        markDirty(db, key);
-        deferDirtyKey(db, key);
+        markDirty(db, key, ownerScope);
+        deferDirtyKey(db, key, ownerScope);
       } catch (markError) {
         if (stopped?.()) break;
         logIndexFailure(markError);

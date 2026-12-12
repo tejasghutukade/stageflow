@@ -59,8 +59,8 @@ function seedSqlite(db: Database.Database, { owner, artifact, versions = [], sna
   // The search index holds only visible, available artifacts, as the publish path leaves it.
   if (artifact.hidden === 0 && artifact.deleted_at === null && artifact.status === "available") {
     db.prepare(
-      `INSERT INTO artifact_fts (title, description, tags, summary, owner, body, project_root_id, key)
-       VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+      `INSERT INTO artifact_fts (title, description, tags, summary, owner, body, project_root_id, key, owner_scope)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)`,
     ).run(
       artifact.title,
       artifact.description ?? "",
@@ -69,6 +69,7 @@ function seedSqlite(db: Database.Database, { owner, artifact, versions = [], sna
       ownerSearchText(artifact),
       artifact.project_root_id,
       artifact.key,
+      owner.id,
     );
   }
 }
