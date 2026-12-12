@@ -290,13 +290,14 @@ function firstBytes(text: string, bytes: number): string {
  * Removes a command's pid file. With `kill`, first stops what it names: a timed-out command keeps
  * running in the container after its local `docker exec` client is gone.
  */
+// No `--` before the group id: dash, Debian's sh, rejects it.
 function clearSandboxPid(
   containerName: string,
   dockerBin: string | undefined,
   pidFile: string,
   kill: boolean,
 ): void {
-  const stop = kill ? `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 -- "-$p" 2>/dev/null || kill -9 "$p"; }; ` : "";
+  const stop = kill ? `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 "-$p" 2>/dev/null || kill -9 "$p"; }; ` : "";
   execFile(dockerBin ?? "docker", ["exec", containerName, "sh", "-c", `${stop}rm -f ${pidFile}`], { timeout: 15_000 }, () => {});
 }
 
@@ -417,7 +418,7 @@ export function spawnInSandboxContainer(params: {
       killed = true;
       if (!done) {
         inContainer(
-          `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 -- "-$p" 2>/dev/null || kill -9 "$p"; }; rm -f ${pidFile}`,
+          `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 "-$p" 2>/dev/null || kill -9 "$p"; }; rm -f ${pidFile}`,
         );
       }
       child.kill("SIGKILL");

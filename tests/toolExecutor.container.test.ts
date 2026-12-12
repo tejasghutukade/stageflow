@@ -61,7 +61,11 @@ describe("container tool executor docker argv", () => {
   it("runs a command with a timeout and no env", async () => {
     const executor = containerExecutorFor({ containerName: "box", dockerBin: argvLogDocker });
     await executor.exec({ command: "echo hi", timeoutMs: 5000 });
-    expect(await argvs()).toEqual([["exec", "-w", "/workspace", "box", "bash", "-c", "echo hi"]]);
+    // A timed command records its pid so a timeout can stop it inside the container.
+    const [call] = await argvs();
+    expect(call?.slice(0, 6)).toEqual(["exec", "-w", "/workspace", "box", "sh", "-c"]);
+    expect(call?.[6]).toMatch(/echo \$\$ > \/tmp\/sf-proc-[0-9a-f-]+\.pid; exec "\$@"/);
+    expect(call?.slice(7)).toEqual(["sh", "bash", "-c", "echo hi"]);
   });
 
   it("passes the shell env by name and prepends the browser preamble", async () => {

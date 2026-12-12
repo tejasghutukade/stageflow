@@ -275,7 +275,7 @@ describe("execInSandboxContainer (via fake docker binary)", () => {
     const pidFile = /(\/tmp\/sf-proc-[0-9a-f-]+\.pid)/.exec(run ?? "")?.[1];
     expect(pidFile).toBeDefined();
     expect(run).toContain("bash -c npm test");
-    expect(kill).toContain(`kill -9 -- "-$p"`);
+    expect(kill).toContain(`kill -9 "-$p"`);
     expect(kill).toContain(pidFile!);
   });
 });
