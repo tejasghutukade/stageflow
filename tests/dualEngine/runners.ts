@@ -523,8 +523,6 @@ async function runOnCurrentEngineWith(
   const keyed = stageKeyedAgent(behaviors, { stageKey: (input) => input.stageId ?? input.stage.id });
   const agent = withScriptedDelays(keyed, script, holdTarget, markerStages);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
-  const previousEngine = process.env.SF_ENGINE;
-  if (nextEngine) process.env.SF_ENGINE = "next";
   try {
     const createdStore = createRunStore({ rootDir: root });
     const store = engineShadowEnabled() ? observeRunStore(createdStore) : createdStore;
@@ -590,6 +588,7 @@ async function runOnCurrentEngineWith(
         cwd: FIXTURES_ROOT,
         maxActiveStagesPerRun: maxActiveStages,
         executionMode: "inprocess",
+        engine: "next",
         ...(browser !== undefined ? { browser } : {}),
       });
       runId = result.runId;
@@ -601,7 +600,7 @@ async function runOnCurrentEngineWith(
         cwd: FIXTURES_ROOT,
         executionMode: "inprocess",
         maxActiveStagesPerRun: maxActiveStages,
-        ...(nextEngine ? { functionRouteInvoker: currentRouteInvoker(routes) } : {}),
+        ...(nextEngine ? { functionRouteInvoker: currentRouteInvoker(routes), engine: "next" as const } : {}),
         ...(browser !== undefined ? { browser } : {}),
       });
       const started = await manager.startRun({
@@ -724,8 +723,6 @@ async function runOnCurrentEngineWith(
       ...(shadow !== undefined ? { shadow } : {}),
     };
   } finally {
-    if (previousEngine === undefined) delete process.env.SF_ENGINE;
-    else process.env.SF_ENGINE = previousEngine;
     await rm(root, { recursive: true, force: true });
   }
 }

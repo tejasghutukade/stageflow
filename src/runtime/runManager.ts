@@ -507,6 +507,7 @@ export class RunManager {
       isGitProject?: boolean;
       operatorCatalog?: OperatorCatalog;
       functionRouteInvoker?: FunctionRouteInvoker;
+      engine?: "current" | "next";
       seams?: HitlSeams;
       maxConcurrent?: number;
       maxQueued?: number;
@@ -3380,6 +3381,7 @@ export class RunManager {
         schedulingHalt,
         functionRouteInvoker: this.options.functionRouteInvoker,
         nextEngine: this.nextEngine,
+        ...(this.options.engine !== undefined ? { engine: this.options.engine } : {}),
         callerId,
         ...(origin !== undefined ? { origin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
@@ -3944,6 +3946,7 @@ export class RunManager {
         schedulingHalt,
         functionRouteInvoker: this.options.functionRouteInvoker,
         nextEngine: this.nextEngine,
+        ...(this.options.engine !== undefined ? { engine: this.options.engine } : {}),
         ...(skills !== undefined ? { skills } : {}),
         owner: ownerScope(metaAfterMaterialize.ownerScope),
       });

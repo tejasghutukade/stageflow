@@ -33,6 +33,18 @@ export async function projectEngineEvents(input: {
   }
 }
 
+async function appendStage(
+  store: RunStore,
+  runId: string,
+  stageId: string,
+  event: Parameters<RunStore["appendStageEvent"]>[2],
+  fallbackAttempt?: number,
+): Promise<void> {
+  const latest = await store.getLatestStageExecution(runId, stageId).catch(() => null);
+  const attempt = latest?.attempt ?? fallbackAttempt;
+  await store.appendStageEvent(runId, stageId, event, attempt !== undefined ? { attempt } : undefined);
+}
+
 async function syncFoldedTerminal(
   store: RunStore,
   runId: string,
@@ -42,10 +54,10 @@ async function syncFoldedTerminal(
   for (const [stageId, inst] of folded.instances) {
     const events = await store.listStageEvents(runId, stageId).catch(() => []);
     if (inst.state === "failed" && inst.failure !== undefined && stageStatusFromEvents(events) !== "failed") {
-      await store.appendStageEvent(runId, stageId, { event: "failed", reason: inst.failure.reason });
+      await appendStage(store, runId, stageId, { event: "failed", reason: inst.failure.reason });
     }
     if (inst.state === "skipped" && stageStatusFromEvents(events) !== "skipped") {
-      await store.appendStageEvent(runId, stageId, { event: "skipped" });
+      await appendStage(store, runId, stageId, { event: "skipped" });
     }
   }
 }
@@ -59,26 +71,26 @@ async function projectOne(
   switch (event.type) {
     case "StageSkipped": {
       if (await hasStageEvent(store, runId, event.stageInstanceId, "skipped")) return;
-      await store.appendStageEvent(runId, event.stageInstanceId, { event: "skipped" });
+      await appendStage(store, runId, event.stageInstanceId, { event: "skipped" });
       return;
     }
     case "StageAbandoned": {
       if (await hasStageEvent(store, runId, event.stageInstanceId, "failed")) return;
-      await store.appendStageEvent(runId, event.stageInstanceId, {
+      await appendStage(store, runId, event.stageInstanceId, {
         event: "failed",
         reason: STAGE_ABANDONED_REASON,
       });
       return;
     }
     case "AttemptRejectedAfterSuccess": {
-      await store.appendStageEvent(runId, event.stageInstanceId, {
+      await appendStage(store, runId, event.stageInstanceId, {
         event: "failed",
         reason: event.reason,
-      });
+      }, event.attempt);
       return;
     }
     case "SchedulingHalted": {
-      await store.appendStageEvent(runId, event.stageInstanceId, {
+      await appendStage(store, runId, event.stageInstanceId, {
         event: "message",
         role: "host",
         text: event.reason,
@@ -168,9 +180,11 @@ async function projectParked(
 ): Promise<void> {
   await ensureLoop(store, runId, dag, event.sourceId, event.sourceAttempt, event.loopId);
   await store.updateFeedbackLoop(runId, event.loopId, { state: "waiting_for_human" }).catch(() => false);
-  const events = await store.listStageEvents(runId, event.sourceId).catch(() => []);
-  if (!events.some((item) => item.event === "waiting_for_input")) {
-    await store.appendStageEvent(runId, event.sourceId, { event: "waiting_for_input" });
+  const latest = await store.getLatestStageExecution(runId, event.sourceId).catch(() => null);
+  const attempt = latest?.attempt ?? event.sourceAttempt;
+  const events = await store.listStageEvents(runId, event.sourceId, attempt).catch(() => []);
+  if (stageStatusFromEvents(events) !== "waiting_for_input") {
+    await appendStage(store, runId, event.sourceId, { event: "waiting_for_input" }, event.sourceAttempt);
   }
 }
 
@@ -181,7 +195,7 @@ async function projectFeedbackDecision(
 ): Promise<void> {
   if (event.decision === "abandon") {
     await store.updateFeedbackLoop(runId, event.loopId, { state: "abandoned" }).catch(() => false);
-    await store.appendStageEvent(runId, event.sourceId, {
+    await appendStage(store, runId, event.sourceId, {
       event: "failed",
       reason: event.reason?.trim() || "feedback loop abandoned after max_replays",
     });
@@ -190,7 +204,7 @@ async function projectFeedbackDecision(
   await store.updateFeedbackLoop(runId, event.loopId, {
     state: event.decision === "continue" ? "completed" : "active",
   }).catch(() => false);
-  await store.appendStageEvent(runId, event.sourceId, { event: "succeeded" });
+  await appendStage(store, runId, event.sourceId, { event: "succeeded" });
 }
 
 async function ensureLoop(

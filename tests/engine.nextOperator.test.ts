@@ -20,13 +20,11 @@ import { FIXTURES_ROOT, SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePa
 const roots: string[] = [];
 
 afterEach(async () => {
-  delete process.env.SF_ENGINE;
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
 describe("SF_ENGINE=next operator actions", () => {
   it("retries a failed stage over HTTP and the read surfaces stay on the run tables", async () => {
-    process.env.SF_ENGINE = "next";
     const root = await mkdtemp(path.join(tmpdir(), "sf-next-op-"));
     roots.push(root);
     const store = createRunStore({ rootDir: root });
@@ -42,6 +40,7 @@ describe("SF_ENGINE=next operator actions", () => {
       cwd: FIXTURES_ROOT,
       executionMode: "inprocess",
       maxActiveStagesPerRun: 4,
+      engine: "next",
     });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,

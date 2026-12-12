@@ -273,6 +273,7 @@ async function preparePipeline(options: {
   origin?: RunOrigin;
   skills?: SkillsPayload;
   owner: OwnerScope;
+  engine?: "current" | "next";
 }): Promise<PreparedPipeline> {
   // A queued run was validated and pinned when it was enqueued; activating it
   // must run that revision, not whatever the files say now.
@@ -490,9 +491,11 @@ async function preparePipeline(options: {
           ciJobUrl: options.ciJobUrl,
           pipelineDag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
           catalogRevision: pinned?.hash ?? null,
-          engine: resolveRunEngine({
-            dag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
-          }),
+          engine:
+            options.engine ??
+            resolveRunEngine({
+              dag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
+            }),
           pipelinePath,
           taskPath,
           projectRoot,
@@ -672,6 +675,7 @@ export async function runPipeline(options: {
   skipGates?: boolean;
   functionRouteInvoker?: FunctionRouteInvoker;
   nextEngine?: NextEngineHost;
+  engine?: "current" | "next";
   owner: OwnerScope;
 }): Promise<PipelineRunResult> {
   const cwd = options.cwd ?? process.cwd();
@@ -695,6 +699,7 @@ export async function runPipeline(options: {
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
     owner: options.owner,
+    ...(options.engine !== undefined ? { engine: options.engine } : {}),
   });
   return executeStages(prepared, {
     maxActiveStagesPerRun: options.maxActiveStagesPerRun,
@@ -739,6 +744,7 @@ export async function startPipeline(options: {
   schedulingHalt?: { halted: boolean };
   functionRouteInvoker?: FunctionRouteInvoker;
   nextEngine?: NextEngineHost;
+  engine?: "current" | "next";
   callerId?: string | null;
   origin?: RunOrigin;
   skills?: SkillsPayload;
@@ -780,6 +786,7 @@ export async function startPipeline(options: {
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(options.skills !== undefined ? { skills: options.skills } : {}),
     owner: options.owner,
+    ...(options.engine !== undefined ? { engine: options.engine } : {}),
   });
   if (prepared.run.created === false) {
     const meta = await prepared.store.readRunMeta(prepared.run.runId);
