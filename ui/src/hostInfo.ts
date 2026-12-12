@@ -1,12 +1,34 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api/client";
 
+export type HostCapabilityId =
+  | "provider_setup"
+  | "agent_backend:claude"
+  | "model_provider:cursor"
+  | "browser_sessions"
+  | "inbound_email"
+  | "local_tool_servers"
+  | "stage_sandbox";
+
+export type HostCapability = {
+  id: HostCapabilityId;
+  available: boolean;
+  reason?: "disabled_by_host" | "not_configured";
+};
+
 export type HostInfo = {
   hosted: boolean;
   managed: boolean;
   publicUrl: string | null;
   publicChatUrl: string | null;
+  /** What the Host offers. Empty until the Host answers. */
+  capabilities: HostCapability[];
 };
+
+/** False only when the Host reports the capability as off. An unreported id counts as on, as it does locally. */
+export function capabilityAvailable(info: Pick<HostInfo, "capabilities">, id: HostCapabilityId): boolean {
+  return info.capabilities.find((c) => c.id === id)?.available ?? true;
+}
 
 /** `sandbox_origin` from `GET /api/health`. A non-empty string is the shell origin. Null, absent, and non-strings mean the listener is off. */
 export function parseSandboxOrigin(value: unknown): string | null {
@@ -87,7 +109,7 @@ export function chooseSandboxOrigin(sandboxOrigin: unknown, sandboxOrigins: unkn
   return typeof sandboxOrigin === "string" ? strictLoopbackSandboxOrigin(sandboxOrigin) : null;
 }
 
-const EMPTY: HostInfo = { hosted: false, managed: false, publicUrl: null, publicChatUrl: null };
+const EMPTY: HostInfo = { hosted: false, managed: false, publicUrl: null, publicChatUrl: null, capabilities: [] };
 
 let current: HostInfo = EMPTY;
 let loading: Promise<void> | null = null;
@@ -101,7 +123,7 @@ function publish(next: HostInfo): void {
 function load(): void {
   if (loading) return;
   loading = api<HostInfo>("/api/host-info")
-    .then((info) => publish({ ...EMPTY, ...info }))
+    .then((info) => publish({ ...EMPTY, ...info, capabilities: Array.isArray(info.capabilities) ? info.capabilities : [] }))
     .catch(() => {
       loading = null;
     });

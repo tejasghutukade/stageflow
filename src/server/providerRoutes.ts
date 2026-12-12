@@ -15,6 +15,7 @@ import { mapProviderAuthError } from "../agent/providerInspect.js";
 import type { OAuthLoginSessionManager } from "../agent/oauthSessionManager.js";
 import { isHostedConsole } from "./hostedConsole.js";
 import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
+import { capabilityDisabledBody, isCapabilityEnabled } from "./hostCapabilities.js";
 
 function providerCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -50,6 +51,12 @@ export async function handleProviderRoutes(
   const method = req.method ?? "GET";
   const rawUrl = req.url ?? "/";
   const pathname = new URL(rawUrl, "http://localhost").pathname;
+
+  // With provider setup off, only the read-only list stays; everything else under /api/providers/ is setup.
+  if (pathname.startsWith("/api/providers/") && !isCapabilityEnabled("provider_setup")) {
+    json(res, 403, capabilityDisabledBody("provider_setup"));
+    return true;
+  }
 
   if (method === "GET" && pathname === "/api/providers/detect") {
     try {

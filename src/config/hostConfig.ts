@@ -5,6 +5,7 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import { validateProfileName, validateProfileScope } from "../browser/profileStore.js";
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -52,6 +53,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_MAX_CONCURRENT_RUNS_PER_PROJECT",
   "STAGEFLOW_MAX_QUEUED",
   "STAGEFLOW_REQUIRE_PROVIDERS",
+  "STAGEFLOW_DISABLED_CAPABILITIES",
   "STAGEFLOW_A2A_CONFIG",
   "STAGEFLOW_PUBLIC_URL",
   "STAGEFLOW_PUBLIC_CHAT_URL",
@@ -189,6 +191,8 @@ export type HostConfig = {
   maxConcurrentRunsPerProject: number | undefined;
   maxQueued: number;
   requireProviders: string[];
+  /** Capabilities the Host operator switched off (`STAGEFLOW_DISABLED_CAPABILITIES`). */
+  disabledCapabilities: HostCapabilityId[];
   trustWorkspaceConfig: string[];
   allowUnknownConfig: boolean;
   requireControlToken: boolean;
@@ -575,6 +579,8 @@ export function loadHostConfig(options?: {
     requireProviders = parseStringList(env.STAGEFLOW_REQUIRE_PROVIDERS);
   }
 
+  const disabledCapabilities = [...parseDisabledCapabilities(env.STAGEFLOW_DISABLED_CAPABILITIES)];
+
   let trustWorkspaceConfig: string[] = [];
   if (file.values.trustWorkspaceConfig !== undefined) {
     trustWorkspaceConfig = coerceFileStringList(
@@ -871,6 +877,7 @@ export function loadHostConfig(options?: {
     maxConcurrentRunsPerProject,
     maxQueued,
     requireProviders,
+    disabledCapabilities,
     trustWorkspaceConfig,
     allowUnknownConfig,
     requireControlToken,

@@ -59,6 +59,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_STAGE_ENV_ALLOW`, `STAGEFLOW_STAGE_ENV_PASSTHROUGH` | Extend the curated stage environment. See [Stage environment](migration-stage-environment.md) |
 | `STAGEFLOW_SECRET_REGISTRY` | Comma list of Host env names stages may declare under `secrets:` |
 | `STAGEFLOW_REQUIRE_PROVIDERS` | Providers that must be configured at boot |
+| `STAGEFLOW_DISABLED_CAPABILITIES` | Comma list of capabilities this Host does not offer: `provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `inbound_email`, `local_tool_servers`. An unknown id stops the Host at start (`config_invalid`). Unset keeps everything on. See [Host capabilities](host-capabilities.md) |
 | `STAGEFLOW_PROVIDER_<NAME>_…` | Provider credentials. See [Providers](providers.md) |
 | `STAGEFLOW_AUTO_RESUME_INTERRUPTED`, `STAGEFLOW_MAX_AUTO_RESUMES` | Boot auto-resume of interrupted stages (off by default; cap 3) |
 | `STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS` | How long a retry waits for the root run to settle |

@@ -23,6 +23,11 @@ import { isHumanLoginStage } from "../browser/humanLogin.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { LoadedStageConfig } from "../types/stage.js";
 import type { DerivedBindingKind } from "./repositoryMaterialize.js";
+import {
+  CAPABILITY_UNAVAILABLE_FINDING,
+  capabilityUnavailableMessage,
+  unavailableStageCapability,
+} from "../server/hostCapabilities.js";
 
 /** Why a stage in `inprocess` mode still runs in the stage worker, or undefined when its loop runs in the Host. */
 export async function workerFallbackReason(
@@ -49,6 +54,25 @@ export async function workerFallbackReason(
     stage: asAgentBackendId(input.stage.agent),
   });
   return backend === "claude" ? "claude adapter runs its own tool loop" : undefined;
+}
+
+/** Why this stage may not start on this Host (its model or agent backend is switched off), or undefined. */
+export async function stageCapabilityFailure(input: {
+  stageId: string;
+  stage: Pick<LoadedStageConfig, "model" | "agent">;
+  pipelineAgent: string | undefined;
+  projectRoot: string;
+}): Promise<string | undefined> {
+  const manifest = await loadStageflowManifestOutcome(input.projectRoot).catch(() => undefined);
+  const backend = resolveStageBackend({
+    global: manifest?.ok === true ? asAgentBackendId(manifest.value.manifest.agent) : undefined,
+    pipeline: asAgentBackendId(input.pipelineAgent),
+    stage: asAgentBackendId(input.stage.agent),
+  });
+  const capability = unavailableStageCapability({ model: input.stage.model, backend });
+  return capability === undefined
+    ? undefined
+    : `${CAPABILITY_UNAVAILABLE_FINDING}: ${capabilityUnavailableMessage(capability, input.stageId)}`;
 }
 
 /** True when this stage's loop runs in a stage worker child process. */

@@ -1,0 +1,140 @@
+import { isCursorModelRef } from "../agent/cursorProvider.js";
+import { HostConfigError } from "../config/hostConfig.js";
+import { loadMcpCatalog } from "../config/resolveStageMcpServers.js";
+import { SANDBOX_CONTAINER_IMAGE_ENV } from "../runtime/sandboxContainer.js";
+
+export const DISABLED_CAPABILITIES_ENV = "STAGEFLOW_DISABLED_CAPABILITIES";
+
+export const HOST_CAPABILITY_IDS = [
+  "provider_setup",
+  "agent_backend:claude",
+  "model_provider:cursor",
+  "browser_sessions",
+  "inbound_email",
+  "local_tool_servers",
+  "stage_sandbox",
+] as const;
+
+export type HostCapabilityId = (typeof HOST_CAPABILITY_IDS)[number];
+
+/** The ids a Host operator may list in `STAGEFLOW_DISABLED_CAPABILITIES`. The rest are reported from how the Host is set up. */
+export const SWITCHABLE_CAPABILITY_IDS: readonly HostCapabilityId[] = [
+  "provider_setup",
+  "agent_backend:claude",
+  "model_provider:cursor",
+  "inbound_email",
+  "local_tool_servers",
+];
+
+export type HostCapabilityReason = "disabled_by_host" | "not_configured";
+
+export type HostCapability = {
+  id: HostCapabilityId;
+  available: boolean;
+  reason?: HostCapabilityReason;
+};
+
+/** What the running Host has wired. Omitted fields count as not wired. */
+export type HostCapabilityWiring = {
+  browserHost?: boolean;
+};
+
+export const CAPABILITY_DISABLED_CODE = "capability_disabled";
+export const CAPABILITY_UNAVAILABLE_FINDING = "stage.capability_unavailable";
+
+function isSwitchable(id: string): id is HostCapabilityId {
+  return (SWITCHABLE_CAPABILITY_IDS as readonly string[]).includes(id);
+}
+
+/** Parses `STAGEFLOW_DISABLED_CAPABILITIES`. An unknown or non-switchable id is `config_invalid`. */
+export function parseDisabledCapabilities(raw: string | undefined): Set<HostCapabilityId> {
+  const disabled = new Set<HostCapabilityId>();
+  if (raw === undefined) return disabled;
+  for (const part of raw.split(",")) {
+    const id = part.trim();
+    if (id === "") continue;
+    if (!isSwitchable(id)) {
+      const known = (HOST_CAPABILITY_IDS as readonly string[]).includes(id);
+      throw new HostConfigError(
+        known
+          ? `Invalid value for ${DISABLED_CAPABILITIES_ENV}: "${id}" cannot be switched off`
+          : `Invalid value for ${DISABLED_CAPABILITIES_ENV}: unknown capability "${id}"`,
+        "config_invalid",
+        DISABLED_CAPABILITIES_ENV,
+      );
+    }
+    disabled.add(id);
+  }
+  return disabled;
+}
+
+/** The one source of truth for what this Host offers. Every capability check goes through here. */
+export function resolveHostCapabilities(
+  env: NodeJS.ProcessEnv = process.env,
+  wiring: HostCapabilityWiring = {},
+): HostCapability[] {
+  const disabled = parseDisabledCapabilities(env[DISABLED_CAPABILITIES_ENV]);
+  return HOST_CAPABILITY_IDS.map((id): HostCapability => {
+    if (disabled.has(id)) return { id, available: false, reason: "disabled_by_host" };
+    if (id === "browser_sessions" && wiring.browserHost !== true) {
+      return { id, available: false, reason: "not_configured" };
+    }
+    if (id === "stage_sandbox" && (env[SANDBOX_CONTAINER_IMAGE_ENV] ?? "").trim() === "") {
+      return { id, available: false, reason: "not_configured" };
+    }
+    return { id, available: true };
+  });
+}
+
+/** True unless the Host operator switched this capability off. Use for switchable ids. */
+export function isCapabilityEnabled(
+  id: HostCapabilityId,
+  env: NodeJS.ProcessEnv = process.env,
+  wiring: HostCapabilityWiring = {},
+): boolean {
+  return resolveHostCapabilities(env, wiring).find((c) => c.id === id)?.available === true;
+}
+
+export type CapabilityDisabledBody = {
+  error: string;
+  code: typeof CAPABILITY_DISABLED_CODE;
+  capability: HostCapabilityId;
+};
+
+export function capabilityDisabledBody(capability: HostCapabilityId): CapabilityDisabledBody {
+  return {
+    error: `This Host does not offer ${capability}`,
+    code: CAPABILITY_DISABLED_CODE,
+    capability,
+  };
+}
+
+/** The capability a stage's model or agent backend needs, when that one is switched off. */
+export function unavailableStageCapability(
+  input: { model: string | undefined; backend: string | undefined },
+  env: NodeJS.ProcessEnv = process.env,
+): HostCapabilityId | undefined {
+  if (input.backend === "claude" && !isCapabilityEnabled("agent_backend:claude", env)) {
+    return "agent_backend:claude";
+  }
+  if (isCursorModelRef(input.model ?? "") && !isCapabilityEnabled("model_provider:cursor", env)) {
+    return "model_provider:cursor";
+  }
+  return undefined;
+}
+
+export function capabilityUnavailableMessage(capability: HostCapabilityId, stageId: string): string {
+  return `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
+}
+
+/** A `.mcp.json` entry that starts a local process (`stdio` transport) rather than calling a URL. */
+export function isLocalToolServerEntry(entry: unknown): boolean {
+  return entry !== null && typeof entry === "object" && !Array.isArray(entry) && Object.hasOwn(entry, "command");
+}
+
+/** True when `local_tool_servers` is off and the named catalog server is a local command. */
+export async function localToolServerRefused(projectRoot: string, name: string): Promise<boolean> {
+  if (isCapabilityEnabled("local_tool_servers")) return false;
+  const catalog = await loadMcpCatalog(projectRoot, { scope: { kind: "validate" } }).catch(() => undefined);
+  return isLocalToolServerEntry(catalog?.servers[name]);
+}

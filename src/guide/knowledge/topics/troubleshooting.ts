@@ -30,6 +30,7 @@ Run \`validate\` (with \`kind: draft\`, \`agent\`, or \`eval\`, or \`preflight: 
 | \`pipeline.invalid_shape\` | Wrong structure, including \`memories\` on a stage entry. |
 | \`stage.invalid_channels\` / \`pipeline.invalid_channels\` | Bad \`channels\` shape, or more than one channel on a stage. |
 | \`stage.channel_unavailable\` | Connection missing or disabled, operation unsupported, or recipient invalid for the provider. |
+| \`stage.capability_unavailable\` | The stage needs a capability this Host switched off (\`STAGEFLOW_DISABLED_CAPABILITIES\`): a Claude backend, a \`cursor/...\` model or a local (\`stdio\`) MCP server. |
 | \`stage.invalid_browser\` | Unknown \`browser\` key, or \`path\`, \`scope\`, \`secret\`, launch options in YAML. |
 | \`stage.invalid_artifacts\` | \`artifacts\` is not \`{ publish, expect? }\`, or \`expect\` is set without \`publish: true\`. |
 | \`stage.invalid_requires\` / \`pipeline.invalid_requires\` / \`pipeline.requires_conflict\` | Bad \`requires\` entries, or version ranges that cannot both hold. |

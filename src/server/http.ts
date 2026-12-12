@@ -65,6 +65,7 @@ import { handleIdentitySetupRoutes } from "./identitySetupRoutes.js";
 import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
+import { capabilityDisabledBody, isCapabilityEnabled } from "./hostCapabilities.js";
 import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
@@ -630,6 +631,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         }
         if (pathname.startsWith("/api/email/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: ["POST", "PATCH", "DELETE"].includes(method) })) return true;
+          if (!isCapabilityEnabled("inbound_email")) { json(res, 403, capabilityDisabledBody("inbound_email")); return true; }
           const email = boot.email;
           if (!email) { json(res, 503, { code: "EMAIL_CONNECTION_FAILED" }); return true; }
           await runsGetCall(() => handleEmailRoutes(req, res, pathname, email.accounts, email.mailbox, email.triggers));
@@ -756,7 +758,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           return true;
         }
 
-        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog }, res, json)) return true;
+        if (await handleSettingsRoutes(req, method, pathname, url, { store, manager, cwd, modelCatalog: boot.modelCatalog, capabilityWiring: { browserHost: boot.browserProfiles !== undefined } }, res, json)) return true;
         // An API path no route answered is a 404, never the console page.
         if (pathname === "/api" || pathname.startsWith("/api/")) {
           json(res, 404, { error: "Not found", code: "not_found" });

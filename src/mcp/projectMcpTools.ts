@@ -5,6 +5,7 @@ import { probeProjectMcpServer } from "../agent/piIsolatedMcpProbe.js";
 import { runEffect } from "../effect/runEffect.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
+import { capabilityDisabledBody, localToolServerRefused } from "../server/hostCapabilities.js";
 
 export function registerProjectMcpTools(
   server: McpServer,
@@ -23,6 +24,9 @@ export function registerProjectMcpTools(
       }),
     },
     async ({ name }, ctx) => {
+      if (await localToolServerRefused(root, name)) {
+        return textResult(capabilityDisabledBody("local_tool_servers"), true);
+      }
       const result = await runEffect(
         Effect.tryPromise({
           try: () =>

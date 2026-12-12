@@ -79,6 +79,7 @@ Stages are **author-defined and domain-agnostic**. Release automation, research 
 | [Updates](updates.md) | Release checks, console rail and Settings, install detection, one-click npm global apply, Docker and manual commands, rollback, on-disk journals, privacy (not telemetry) |
 | [Product telemetry](telemetry.md) | Opt-in usage counts: what is sent, consent, locks, turning it off, self-hosted endpoint |
 | [Environment variables](environment-variables.md) | Every `STAGEFLOW_*` variable the Host reads |
+| [Host capabilities](host-capabilities.md) | What a Host offers (`GET /api/capabilities`), switching features off with `STAGEFLOW_DISABLED_CAPABILITIES`, and what refuses them |
 | [Migrating stage environments](migration-stage-environment.md) | Move stages to declared secrets and the curated stage environment |
 | [Triggers readiness](triggers-readiness.md) | Checklist: which trigger kinds and console options the Host runs today vs manual-only |
 | [MCP](mcp.md) | Streamable HTTP tools when `sf ui` or `sf mcp` is running, including standalone `start_run` with `stage` and the eval tools |

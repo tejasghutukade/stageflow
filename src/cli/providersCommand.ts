@@ -18,6 +18,7 @@ import { createTerminalAuthInteraction } from "./terminalAuthInteraction.js";
 import { promptSecret, readApiKeyFromEnv } from "./terminalSecret.js";
 
 import { provisionStartersFromCli } from "./provisionStarters.js";
+import { capabilityDisabledBody, isCapabilityEnabled } from "../server/hostCapabilities.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 
@@ -191,6 +192,13 @@ export async function runProvidersCommand(
     if (parsed.help || !parsed.subcommand) {
       out.error(PROVIDERS_USAGE);
       return parsed.help ? 0 : 1;
+    }
+
+    const setupCommands = new Set(["login", "logout", "source", "detect"]);
+    if (setupCommands.has(parsed.subcommand) && !isCapabilityEnabled("provider_setup", out.env)) {
+      const body = capabilityDisabledBody("provider_setup");
+      out.error(parsed.json ? JSON.stringify(body) : `${body.code}: ${body.error}`);
+      return 1;
     }
 
     switch (parsed.subcommand) {

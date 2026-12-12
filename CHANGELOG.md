@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.20] - 2026-12-12
+
+### Added
+- `GET /api/capabilities` lists what this Host offers (`provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `browser_sessions`, `inbound_email`, `local_tool_servers`, `stage_sandbox`), each as `{ id, available, reason? }`. `GET /api/host-info` adds the same list as `capabilities`.
+- `STAGEFLOW_DISABLED_CAPABILITIES` switches off `provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `inbound_email` or `local_tool_servers`. Their routes, `sf providers login`, `logout`, `source` and `detect`, and `probe_project_mcp` answer `capability_disabled`. A pipeline that needs a switched-off model family or a `stdio` MCP server fails validation with `stage.capability_unavailable`, and a stored run that needs it fails its next attempt with that code. The console hides provider setup and leaves switched-off families out of the model picker. An unknown id stops the Host at start. Unset, everything stays on.
+
 ## [0.73.19] - 2026-12-12
 
 ### Added

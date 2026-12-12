@@ -419,6 +419,7 @@ Network errors from `/mcp` and `/api/*` include a stable snake_case `code` along
 | `catalog_root_unreadable` | Root listed but not readable |
 | `ensure_project_not_allowed` | `POST /api/projects` from remote / non-trusted client |
 | `config_invalid` / `config_unknown_key` | HostConfig validation |
+| `capability_disabled` | The Host operator switched this feature off (`capability` names it). See [Host capabilities](host-capabilities.md) |
 | `provider_not_configured` | Boot/provider credential failure |
 | `a2a_configuration_error` | A2A registry/config failed |
 | `untrusted_config_origin` | Workspace config refused |
