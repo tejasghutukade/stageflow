@@ -38,6 +38,10 @@ import {
 } from "../runstore/diskUsage.js";
 import { newRunId } from "../runstore/paths.js";
 import { loadRunContext } from "./resumeReconstruct.js";
+import { NextEngineHost, type NextEngineRunContext } from "./nextEngineHost.js";
+import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { SqliteRunEventStore } from "../runstore/sqlite/runEventStore.js";
+import type { FunctionRouteInvoker } from "./functionRoute.js";
 import { pinPipelineRevision } from "./pinCatalogRevision.js";
 import { RunRevisionMissingError } from "./runRevision.js";
 import { reconstructTimedOutAndContinue } from "./resumeTimedOut.js";
@@ -456,6 +460,7 @@ export class RunManager {
   private ownedBrowser: StageBrowserSupport | undefined;
   private a2aStore: A2aStore | undefined;
   private readonly hitl: StageHitlController;
+  private readonly nextEngine = new NextEngineHost((runId) => this.loadNextEngineContext(runId));
   private readonly attachedWaiting = new Set<string>();
   private readonly retryCoordinator = new RunRetryCoordinator();
   private readonly retryTracking: RetryTrackingPort = {
@@ -502,6 +507,8 @@ export class RunManager {
       projectRoot?: string;
       isGitProject?: boolean;
       operatorCatalog?: OperatorCatalog;
+      functionRouteInvoker?: FunctionRouteInvoker;
+      engine?: "current" | "next";
       seams?: HitlSeams;
       maxConcurrent?: number;
       maxQueued?: number;
@@ -887,6 +894,72 @@ export class RunManager {
     });
   }
 
+  async resumeNextEngineRuns(): Promise<void> {
+    const runs = await this.options.store.listRuns({ status: "running", origin: "any" });
+    const ids: string[] = [];
+    for (const run of runs) {
+      const meta = await this.options.store.readRunMeta(run.run_id).catch(() => undefined);
+      if (meta?.engine === "next") ids.push(run.run_id);
+    }
+    const started = await this.nextEngine.resumeRunning(ids);
+    for (const item of started) {
+      const tracked = await this.ensureResumeTracked(item.runId);
+      if (tracked.ok) this.registerResumeUntrack(item.runId, item.done);
+    }
+  }
+
+  dropNextEngineLoops(): void {
+    this.nextEngine.drop();
+  }
+
+  private async loadNextEngineContext(runId: string): Promise<NextEngineRunContext | undefined> {
+    const meta = await this.options.store.readRunMeta(runId).catch(() => undefined);
+    if (meta?.engine !== "next" || meta.pipeline_dag === undefined) return undefined;
+    const loaded = await loadRunContext(this.options.store, runId, meta.project_root ?? this.projectRoot);
+    let originalDag = loaded.meta.pipeline_dag ?? meta.pipeline_dag;
+    const db = sqliteConnectionFromStore(this.options.store);
+    if (db !== undefined) {
+      const events = await new SqliteRunEventStore(db).read(ownerScope(meta.ownerScope), runId);
+      const started = events.find((item) => item.event.type === "RunStarted");
+      if (started?.event.type === "RunStarted") originalDag = started.event.dag;
+    }
+    const binding = stageBindingEnvFromRun({
+      meta: loaded.meta,
+      task: loaded.task,
+      runWorkspaceDir: loaded.workspaceDir,
+      hostEnv: process.env,
+    });
+    return {
+      owner: ownerScope(meta.ownerScope),
+      runId,
+      workspaceDir: loaded.workspaceDir,
+      pipelineId: loaded.loaded.pipeline.id,
+      revision: loaded.meta.catalog_revision ?? null,
+      originalDag,
+      loaded: loaded.loaded,
+      task: loaded.task,
+      agent: this.options.agent,
+      store: this.options.store,
+      maxActiveStages: this.maxActiveStagesPerRun,
+      skipGates: loaded.meta.skip_gates,
+      executionMode: this.executionMode,
+      factoryCwd: meta.project_root ?? this.projectRoot,
+      checkoutRoot: loaded.meta.checkout_root,
+      hitl: this.hitl,
+      operatorCatalog: this.options.operatorCatalog,
+      browser: this.browserSupport(),
+      ...this.hostStageFields(),
+      stageProcessLauncher: this.stageProcessLauncher,
+      functionRouteInvoker: this.options.functionRouteInvoker,
+      stageBinding: binding,
+    };
+  }
+
+  private async isNextEngine(runId: string): Promise<boolean> {
+    const meta = await this.options.store.readRunMeta(runId).catch(() => undefined);
+    return meta?.engine === "next";
+  }
+
   async reconcileOrphanedStages(): Promise<{
     reconciled: Array<{ runId: string; stageId: string; reason: string }>;
   }> {
@@ -914,6 +987,7 @@ export class RunManager {
       }
 
       if (meta.status === "queued") continue;
+      if (meta.engine === "next" && (meta.status === "running" || meta.status === undefined)) continue;
 
       let detail;
       try {
@@ -1058,6 +1132,10 @@ export class RunManager {
     for (const execution of interrupted) {
       const runId = execution.run_id;
       const stageId = execution.stage_id;
+      if (await this.isNextEngine(runId)) {
+        skipped.push({ runId, stageId, reason: "next engine resumes from its log" });
+        continue;
+      }
       const attempt = execution.attempt;
       const latest = await this.options.store.getLatestStageExecution(
         runId,
@@ -1132,6 +1210,8 @@ export class RunManager {
       if (summary.status !== "running") continue;
       const runId = summary.run_id;
       if (this.active.has(runId)) continue;
+      const meta = await this.options.store.readRunMeta(runId).catch(() => undefined);
+      if (meta?.engine === "next") continue;
       try {
         if (await this.tryResumeStalledSchedule(runId)) {
           resumed.push({ runId });
@@ -1249,6 +1329,7 @@ export class RunManager {
     runId: string,
     stageId: string,
   ): Promise<AbandonStageResult> {
+    if (await this.isNextEngine(runId)) return this.nextEngine.abandon(runId, stageId);
     let detail;
     try {
       detail = await this.options.store.readRun(runId);
@@ -1375,6 +1456,30 @@ export class RunManager {
     }
 
     const trimmedReason = reason.trim();
+    if (meta.engine === "next") {
+      if (trimmedReason.length === 0) {
+        return { ok: false, reason: "Cancel reason is required", status: 400 };
+      }
+      if (meta.status === "cancelled") return { ok: true, runId };
+      if (meta.status === "succeeded" || meta.status === "failed") {
+        return { ok: false, reason: `Run is ${meta.status} and cannot be cancelled`, status: 409 };
+      }
+      const result = await this.nextEngine.cancel(runId, trimmedReason);
+      if (!result.ok) return result;
+      this.notifyGateClosed(runId);
+      await finaliseStoredRunManifest(this.options.store, runId).catch(() => undefined);
+      await this.refreshRunDiskBytes(runId).catch(() => undefined);
+      await this.interruptLiveStages(runId);
+      await teardownRunBrowsers(
+        this.browserSupport(),
+        {
+          runId,
+          runDir: this.options.store.getWorkspaceDir(runId),
+          events: (stageId) => this.options.store.listStageEvents(runId, stageId),
+        },
+      ).catch(() => undefined);
+      return result;
+    }
     if (trimmedReason.length === 0) {
       return {
         ok: false,
@@ -1936,6 +2041,7 @@ export class RunManager {
     stageId: string,
     options?: { awaitRoot?: boolean },
   ): Promise<RetryStageResult> {
+    if (await this.isNextEngine(runId)) return this.nextEngine.retry(runId, stageId, options?.awaitRoot !== false);
     noteEngineShadowAction(runId, { type: "retry", stageId });
     const result = await this.retryStageInternal(runId, stageId, options?.awaitRoot !== false);
     if (!result.ok) {
@@ -1950,6 +2056,7 @@ export class RunManager {
     stageId: string,
     options?: { source?: "explicit" | "auto" },
   ): Promise<RetryStageResult> {
+    if (await this.isNextEngine(runId)) return this.nextEngine.resume(runId, stageId);
     const blocked = this.refuseNewWork();
     if (blocked) return blocked;
     noteEngineShadowAction(runId, { type: "resume", stageId });
@@ -2050,6 +2157,9 @@ export class RunManager {
         status: 400,
       };
     }
+    if (await this.isNextEngine(runId)) {
+      return this.nextEngine.recover(runId, stageId, "retry", guidance);
+    }
     const eligibility = await this.manualRecoveryEligibility(runId, stageId);
     if (!eligibility.ok) return eligibility;
     return this.retryStageInternal(runId, stageId, awaitRoot, {
@@ -2074,6 +2184,11 @@ export class RunManager {
     runId: string,
     stageId: string,
   ): Promise<StopManualRecoveryResult> {
+    if (await this.isNextEngine(runId)) {
+      const stopped = await this.nextEngine.recover(runId, stageId, "stop");
+      if (!stopped.ok) return stopped;
+      return { ok: true, runId, stageId };
+    }
     const eligibility = await this.manualRecoveryEligibility(runId, stageId);
     if (!eligibility.ok) return eligibility;
     await this.options.store.appendStageEvent(
@@ -2352,6 +2467,23 @@ export class RunManager {
     stageId: string,
     opaqueAnswer: OpaqueAnswer,
   ): Promise<DeliverAnswerResult> {
+    if (await this.isNextEngine(runId)) {
+      const promptId =
+        opaqueAnswer !== null &&
+        typeof opaqueAnswer === "object" &&
+        "promptId" in opaqueAnswer &&
+        typeof opaqueAnswer.promptId === "string"
+          ? opaqueAnswer.promptId
+          : stageId;
+      const answered = await this.nextEngine.answer(runId, promptId, opaqueAnswer);
+      if (!answered.ok) {
+        const status = answered.status === 400 || answered.status === 404 || answered.status === 409 || answered.status === 500
+          ? answered.status
+          : 500;
+        return { ok: false, reason: answered.reason, status };
+      }
+      return { ok: true };
+    }
     return await deliverOperatorAnswer(
       {
         store: this.options.store,
@@ -2398,6 +2530,12 @@ export class RunManager {
       reason?: string;
     },
   ): Promise<DecideFeedbackLoopResult> {
+    if (await this.isNextEngine(runId)) {
+      const decided = await this.nextEngine.decideLoop(runId, stageId, input.decision, input.reason);
+      if (!decided.ok) return decided;
+      const effect = input.decision === "extend" ? "extended" : input.decision === "continue" ? "continued" : "abandoned";
+      return { ok: true, effect, loopId: decided.loopId };
+    }
     const resumeKey = waitKey(runId, stageId);
     if (!this.resumeGuard.claim(resumeKey)) {
       return {
@@ -3293,6 +3431,9 @@ export class RunManager {
         operatorCatalog: this.options.operatorCatalog,
         skipGates,
         schedulingHalt,
+        functionRouteInvoker: this.options.functionRouteInvoker,
+        nextEngine: this.nextEngine,
+        ...(this.options.engine !== undefined ? { engine: this.options.engine } : {}),
         callerId,
         ...(origin !== undefined ? { origin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
@@ -3855,6 +3996,9 @@ export class RunManager {
         operatorCatalog: this.options.operatorCatalog,
         skipGates,
         schedulingHalt,
+        functionRouteInvoker: this.options.functionRouteInvoker,
+        nextEngine: this.nextEngine,
+        ...(this.options.engine !== undefined ? { engine: this.options.engine } : {}),
         ...(skills !== undefined ? { skills } : {}),
         owner: ownerScope(metaAfterMaterialize.ownerScope),
       });

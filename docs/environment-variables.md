@@ -68,6 +68,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_TOOLCHAIN_MANIFEST` | Path to the toolchain manifest used by preflight |
 | `STAGEFLOW_LEGACY_YAML` | `0` rejects legacy authoring keys |
 | `STAGEFLOW_ENGINE_SHADOW` | `1` follows each new run with the next engine without acting, and writes `engine-shadow.json` in the run workspace. Off by default. See [Engine events](engine-events.md#shadow-mode) |
+| `SF_ENGINE` | `next` starts new runs on the next engine (opt-in preview). Unset uses the current engine, which stays the default. A pipeline the next engine cannot run still starts on the current engine. The choice is stored on the run and does not change later. See [Engine events](engine-events.md#opting-in) |
 | `STAGEFLOW_ACTIVITY_TEXT_LIMIT`, `STAGEFLOW_ACTIVITY_VERBOSE` | Transcript truncation and verbosity |
 | `STAGEFLOW_EVALS_KEEP_WORKDIR` | `1` keeps the eval engine's work directory (`$STAGEFLOW_HOME/eval-runs/<evalRunId>/`: generated config, results, logs) after a run, for debugging. Otherwise it is removed when the run ends. See [Evals](evals.md#troubleshooting) |
 | `STAGEFLOW_SHOW_INTERNAL_AGENTS` | `1` shows the console's built-in agents (Workshop author, agent author, Guide) read-only on the Agents page and in the eval agent picker, for maintainers. Unset, they stay hidden. See [Agents](agents.md#internal-agents) |

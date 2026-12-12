@@ -753,6 +753,7 @@ export async function bootstrapStageflowHost(
   await hostBootCall(() => manager.reconcileOrphanedStages());
   await hostBootCall(() => manager.sweepBrowserSessions().catch(() => undefined));
   await hostBootCall(() => manager.autoResumeInterruptedStages());
+  await hostBootCall(() => manager.resumeNextEngineRuns());
   await hostBootCall(() => manager.resumeStalledSchedules());
   await hostBootCall(() => manager.reenqueuePersistedQueuedRuns());
   const evalLog = rootLogger.child({ component: "evals" });

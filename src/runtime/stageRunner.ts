@@ -117,6 +117,12 @@ export type RunStageOptions = {
    * verdict. Used to copy a sandbox desk back onto the host tree.
    */
   beforeVerify?: () => Promise<void>;
+  /**
+   * When a stage asks the operator, leave its handle open so a later resume
+   * continues the same session.
+   */
+  keepHandleOnWait?: boolean;
+  onHandle?: (handle: StageHandle) => void;
 };
 
 const LIFECYCLE_EVENTS = new Set([
@@ -511,6 +517,7 @@ export async function runStage(
     }
     handle = opened.handle;
   }
+  options.onHandle?.(handle);
 
   const stagePortLayer = stagePortFromInstance(agent);
   const closeHandle = (options?: StageHandleCloseOptions) =>
@@ -602,6 +609,7 @@ export async function runStage(
 
   if (isRunStageWaiting(outcome)) {
     await activityChain;
+    if (options.keepHandleOnWait === true) return { waiting: true };
     await closeHandle({ park: true });
     return { waiting: true };
   }

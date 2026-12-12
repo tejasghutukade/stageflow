@@ -36,7 +36,7 @@ import {
   observeRunStore,
   type ShadowReport,
 } from "../../src/runtime/engineShadow.js";
-import { PipelinePreflightError, runPipeline } from "../../src/runtime/pipelineRunner.js";
+import { PipelinePreflightError, executeStages, runPipeline } from "../../src/runtime/pipelineRunner.js";
 import { runPipelineDag } from "../../src/runtime/pipelineScheduler.js";
 import { judgeFunctionRoute, type FunctionRouteInvoker } from "../../src/runtime/functionRoute.js";
 import { PipelineValidationError } from "../../src/runtime/pipelineValidationError.js";
@@ -320,6 +320,32 @@ async function untilTerminal(store: RunStore, runId: string): Promise<void> {
   });
 }
 
+function stageStamp(detail: { stages: Array<{ stage_id: string; status: string; attempt_count?: number }> }): string {
+  return detail.stages.map((stage) => `${stage.stage_id}:${stage.status}:${stage.attempt_count ?? 0}`).join(",");
+}
+
+async function untilLeftFailed(store: RunStore, runId: string): Promise<void> {
+  const initial = (await store.readRunMeta(runId)).status;
+  let left = initial === "running" || initial === "queued";
+  await untilDeadline(`run ${runId} did not finish after the operator action`, async () => {
+    const status = (await store.readRunMeta(runId)).status;
+    if (status === "running" || status === "queued") left = true;
+    if (status === "succeeded" || status === "cancelled") return true;
+    return status === "failed" && (left || status !== initial);
+  });
+}
+
+async function untilDecisionSettled(store: RunStore, runId: string, before: string, terminal: boolean): Promise<void> {
+  await untilDeadline(`feedback decision did not settle ${runId}`, async () => {
+    const detail = await store.readRun(runId);
+    if (detail.stages.some((stage) => stage.status === "running")) return false;
+    if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") return true;
+    if (terminal) return false;
+    const parked = detail.waiting_kind === "feedback_loop_decision" || detail.stages.some((stage) => stage.status === "waiting_for_input");
+    return parked && stageStamp(detail) !== before;
+  });
+}
+
 async function untilRunning(store: RunStore, runId: string, stageId: string): Promise<void> {
   await untilDeadline(`${stageId} did not start`, async () => {
     const detail = await store.readRun(runId);
@@ -451,11 +477,35 @@ export async function runOnCurrentEngine(
   steps: readonly ScenarioStep[] = [],
   extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean; browserUrls?: string[] } = {},
 ): Promise<NormalisedRun & { shadow?: ShadowReport }> {
+  return runEngineSide(fixture, pipeline, script, maxActiveStages, steps, extras, false);
+}
+
+/** The same fixture through `RunManager` with `SF_ENGINE=next` and the real stage executor. */
+export async function runOnNextEngine(
+  fixture: string,
+  pipeline: EnginePipeline,
+  script: DualEngineScript,
+  maxActiveStages: number,
+  steps: readonly ScenarioStep[] = [],
+  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean; browserUrls?: string[] } = {},
+): Promise<NormalisedRun> {
+  return runEngineSide(fixture, pipeline, script, maxActiveStages, steps, extras, true);
+}
+
+async function runEngineSide(
+  fixture: string,
+  pipeline: EnginePipeline,
+  script: DualEngineScript,
+  maxActiveStages: number,
+  steps: readonly ScenarioStep[],
+  extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean; browserUrls?: string[] },
+  nextEngine: boolean,
+): Promise<NormalisedRun & { shadow?: ShadowReport }> {
   if (extras.browserUrls === undefined) {
-    return runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, undefined);
+    return runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, undefined, nextEngine);
   }
   return withFakeBrowser(extras.browserUrls, (browser) =>
-    runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, browser),
+    runOnCurrentEngineWith(fixture, pipeline, script, maxActiveStages, steps, extras, browser, nextEngine),
   );
 }
 
@@ -467,6 +517,7 @@ async function runOnCurrentEngineWith(
   steps: readonly ScenarioStep[] = [],
   extras: { routes?: ScriptedRoutes; dropOutputSchemas?: boolean },
   browser: StageBrowserSupport | undefined,
+  nextEngine = false,
 ): Promise<NormalisedRun & { shadow?: ShadowReport }> {
   const { routes } = extras;
   const routed = pipeline.dag.nodes.some((node) => node.routeFunction !== undefined);
@@ -518,6 +569,8 @@ async function runOnCurrentEngineWith(
         taskYaml,
         taskId: task.id,
         pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
+        catalogRevision: null,
+        ...(nextEngine ? { engine: "next" as const } : {}),
       });
       const shadow = engineShadowEnabled()
         ? beginEngineShadow({
@@ -527,30 +580,53 @@ async function runOnCurrentEngineWith(
             maxActiveStages,
           })
         : undefined;
-      const result = await runPipelineDag({
-        prepared: {
-          task,
-          loaded,
-          run: { runId: created.runId, workspaceDir: created.workspaceDir },
-          agent,
-          store,
-          cwd: FIXTURES_ROOT,
-          projectRoot: FIXTURES_ROOT,
-        },
-        maxActiveStagesPerRun: maxActiveStages,
-        executionMode: "inprocess",
-        functionRouteInvoker: currentRouteInvoker(routes),
-      });
+      const preparedRun = {
+        task,
+        loaded,
+        run: { runId: created.runId, workspaceDir: created.workspaceDir },
+        agent,
+        store,
+        cwd: FIXTURES_ROOT,
+        projectRoot: FIXTURES_ROOT,
+      };
+      const result = nextEngine
+        ? await executeStages(preparedRun, {
+            maxActiveStagesPerRun: maxActiveStages,
+            executionMode: "inprocess",
+            functionRouteInvoker: currentRouteInvoker(routes),
+          })
+        : await runPipelineDag({
+            prepared: preparedRun,
+            maxActiveStagesPerRun: maxActiveStages,
+            executionMode: "inprocess",
+            functionRouteInvoker: currentRouteInvoker(routes),
+          });
       runId = created.runId;
       reason = result.reason;
       if (result.outcome !== "waiting") shadow?.currentFinished(result.reason);
-    } else if (scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
+    } else if (nextEngine && !scriptHasWait(script) && !scriptHasHold(script) && steps.length === 0) {
+      const result = await runPipeline({
+        owner: LOCAL_OWNER,
+        agent,
+        store,
+        taskPath: SAMPLE_TASK,
+        pipeline: pipelinePath(fixture),
+        cwd: FIXTURES_ROOT,
+        maxActiveStagesPerRun: maxActiveStages,
+        executionMode: "inprocess",
+        engine: "next",
+        ...(browser !== undefined ? { browser } : {}),
+      });
+      runId = result.runId;
+      reason = result.reason;
+    } else if (nextEngine || scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
       const manager = new RunManager({
         agent,
         store,
         cwd: FIXTURES_ROOT,
         executionMode: "inprocess",
         maxActiveStagesPerRun: maxActiveStages,
+        ...(nextEngine ? { functionRouteInvoker: currentRouteInvoker(routes), engine: "next" as const } : {}),
         ...(browser !== undefined ? { browser } : {}),
       });
       const started = await manager.startRun({
@@ -578,12 +654,14 @@ async function runOnCurrentEngineWith(
         for (const step of steps) {
           if (step.op === "abandon") continue;
           if (step.op === "feedback-decide") {
+            const before = stageStamp(await store.readRun(runId));
             const result = await manager.decideFeedbackLoop(runId, step.stageId, {
               decision: step.decision,
               ...(step.reason !== undefined ? { reason: step.reason } : {}),
             });
             // A 500 is the run failing after the decision (for example abandon), which is an outcome, not a harness error.
             if (!result.ok && result.status !== 500) throw new Error(result.reason);
+            await untilDecisionSettled(store, runId, before, step.decision !== "extend");
             continue;
           }
           if (step.op === "retry") {
@@ -600,7 +678,7 @@ async function runOnCurrentEngineWith(
                 : await manager.recoverManualStage(runId, step.stageId, step.guidance);
             if (!result.ok) throw new Error(result.reason);
           }
-          await untilTerminal(store, runId);
+          await untilLeftFailed(store, runId);
         }
       } catch (error) {
         await manager.cancelRun(started.runId, "harness").catch(() => undefined);

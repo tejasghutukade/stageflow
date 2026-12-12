@@ -10,10 +10,7 @@ import {
   instancesOfDefinition,
 } from "../runstore/pipelineDagSnapshot.js";
 import { stageFunctionCallPlace } from "../functions/stageCall.js";
-import {
-  defaultStageBrowserSupport,
-  resolveStageBrowserEnv,
-} from "../browser/stageBrowserEnv.js";
+import { defaultStageBrowserSupport } from "../browser/stageBrowserEnv.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
@@ -28,12 +25,6 @@ import {
   teardownStageBrowser,
 } from "../browser/browserTeardown.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
-import { createRunLiveness } from "../browser/runLiveness.js";
-import {
-  acquireStageProfile,
-  profileWaitingMessage,
-} from "../browser/stageProfileLock.js";
-import { definitionIdForInstance } from "../runstore/stageInstanceId.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type {
   LoadedPipeline,
@@ -91,34 +82,24 @@ import {
   hydrateFromStore,
   isHeld,
   launchAttemptFor,
-  launchFor,
   noteActiveCohort,
   onContinued,
   onRouteStageFailed,
-  onRouteStageRunning,
   onRouteStageSucceeded,
   rebindRouteAttempts,
   resolveDecision,
   type ReplayScheduleHandle,
 } from "./replayLifecycle.js";
-import { WAIT_WITHOUT_WORKER_DISPATCH } from "../hitl/waitSupport.js";
 import type { PipelineRunResult } from "./pipelineRunner.js";
 import { reclaimWorkspaceOnRunSucceeded } from "./repositoryMaterialize.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
-import { buildInprocessStageEnv, workerFallbackReason } from "./inprocessStage.js";
-import { logger } from "../logging/logger.js";
+import { launchStageAttempt } from "./stageAttemptLaunch.js";
 import type { SchedulingHalt } from "./workGate.js";
-import { runStage, isRunStageWaiting } from "./stageRunner.js";
 import type { StageHitlController } from "../hitl/controller.js";
-import { attemptContext, resumeSessionFilePath } from "./stageAttemptContext.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import { stageBindingEnvFromRun } from "./stageRoots.js";
-import {
-  prepareResumeAttemptHome,
-  secretUnavailableMessage,
-} from "./resumeAttemptPrep.js";
 import { finaliseStoredRunManifest } from "../runstore/runManifest.js";
 
 /** A stage blocked by a site gets one more attempt, in the operator's own browser. */
@@ -914,7 +895,7 @@ export async function runPipelineDag(
 
   applyForkSkipsFromEnvelopes(dag, states, completedEnvelopes);
 
-  let activeCount = 0;
+  const activeCount = { n: 0 };
   const inFlight = new Set<Promise<void>>();
   const launchedIds = new Set<string>();
 
@@ -1512,328 +1493,44 @@ export async function runPipelineDag(
     await onStageFailure(stageId, reason);
   };
 
-  const launchStage = async (stageId: string): Promise<void> => {
-    const definitionId = definitionIdForInstance(dag, stageId);
-    const stage = stageById.get(definitionId);
-    if (!stage) {
-      await onStageFailure(stageId, `stage config missing for "${stageId}"`);
-      return;
-    }
-
-    const attempt = await resolveLaunchAttempt(stageId);
-    if (stage.browser?.profile !== undefined) {
-      const profile = stage.browser.profile;
-      // A stage queued behind another run's lease must not hold one of this
-      // run's active slots; it takes the slot back once it joins the lease.
-      let slotReleased = false;
-      let acquired: Awaited<ReturnType<typeof acquireStageProfile>>;
-      try {
-        acquired = await acquireStageProfile(
-          browserOf(),
-          {
-            scope: await runOwnerScope(browserOf(), { runId: run.runId }),
-            profile,
-            owner: { runId: run.runId, stageId },
-            isRunLive: createRunLiveness(store),
-            halted: () => options.schedulingHalt?.halted === true,
-            onWaiting: async (holder) => {
-              if (!slotReleased) {
-                slotReleased = true;
-                activeCount -= 1;
-              }
-              await store.appendStageEvent(
-                run.runId,
-                stageId,
-                {
-                  event: "message",
-                  role: "host",
-                  text: profileWaitingMessage(profile, holder),
-                },
-                { attempt },
-              );
-            },
-          },
-        );
-      } finally {
-        if (slotReleased) activeCount += 1;
-      }
-      if (acquired === "halted") {
-        states.set(stageId, "skipped");
-        return;
-      }
-    }
-    const attemptCtx = attemptContext(attempt);
-    const prep = launchFor(feedbackSchedule, stageId);
-    const feedbackLoopContext = prep?.feedbackLoopContext;
-    const sessionMode = prep?.sessionMode;
-    const priorAttempt = prep?.priorAttempt;
-    const resumeToken =
-      sessionMode === "feedback_resume" && priorAttempt !== undefined
-        ? resumeSessionFilePath(run.workspaceDir, stageId, priorAttempt)
-        : undefined;
-
-    if (
-      activeReplayId(feedbackSchedule) !== undefined &&
-      feedbackLoopContext !== undefined
-    ) {
-      await onRouteStageRunning({
-        store,
-        runId: run.runId,
-        schedule: feedbackSchedule,
-        stageId,
-      });
-    }
-
-    let grants;
-    let attemptHome: string;
-    let cleanupAttemptCredentials: () => void;
-    try {
-      const prep = await prepareResumeAttemptHome({
-        workspaceDir: run.workspaceDir,
-        stageId,
-        attempt,
-        secrets: stage.secrets,
-        hostEnv: process.env,
-        logContext: { run_id: run.runId, stage_id: stageId },
-      });
-      grants = prep.grants;
-      attemptHome = prep.attemptHome;
-      cleanupAttemptCredentials = prep.cleanup;
-    } catch (err) {
-      await onStageFailure(stageId, secretUnavailableMessage(err));
-      return;
-    }
-
-    let browserEnv: Record<string, string> | undefined;
-    try {
-      browserEnv = await resolveStageBrowserEnv(
-        browserOf(),
-        {
-          runId: run.runId,
-          stageId,
-          scope: await runOwnerScope(browserOf(), { runId: run.runId }),
-          runDir: run.workspaceDir,
-          browser: stage.browser,
-          attempt,
-          humanLogin: isHumanLoginStage(dag, definitionId, stage.browser),
-        },
-      );
-    } catch (err) {
-      cleanupAttemptCredentials();
-      await onStageFailure(
-        stageId,
-        err instanceof Error ? err.message : String(err),
-      );
-      return;
-    }
-
-    const workerReason =
-      options.stageProcessLauncher === undefined
-        ? undefined
-        : await workerFallbackReason(executionMode, {
-            stage,
-            pipelineAgent: loaded.pipeline.agent,
-            projectRoot: factoryCwd,
-          });
-    if (workerReason !== undefined) {
-      logger.info(
-        "stage.inprocess.worker",
-        `stage runs in a stage worker in inprocess mode: ${workerReason}`,
-        { run_id: run.runId, stage_id: stageId, attempt },
-      );
-    }
-    if (executionMode === "process" || workerReason !== undefined) {
-      const launcher = options.stageProcessLauncher;
-      if (!launcher) {
-        cleanupAttemptCredentials();
-        await onStageFailure(stageId, "stage process launcher is not configured");
-        return;
-      }
-      let launchResult;
-      try {
-        launchResult = await launcher.launch({
-          runId: run.runId,
-          stageId,
-          rootDir: factoryCwd,
-          stage,
-          factoryCwd,
-          workspaceDir: run.workspaceDir,
-          pipelineId: loaded.pipeline.id,
-          attempt,
-          env: stageBinding.env,
-          bindingKind: stageBinding.kind,
-          model: stage.model,
-          grants,
-          attemptHome,
-          ...((): {
-            routeFunction?: NonNullable<(typeof dag.nodes)[number]["routeFunction"]>;
-            completion?: NonNullable<(typeof dag.nodes)[number]["completion"]>;
-          } => {
-            const node = dag.nodes.find((item) => item.id === definitionId);
-            return {
-              ...(node?.routeFunction !== undefined ? { routeFunction: node.routeFunction } : {}),
-              ...(node?.completion !== undefined ? { completion: node.completion } : {}),
-            };
-          })(),
-          ...(browserEnv !== undefined ? { browserEnv } : {}),
-          ...(sessionMode !== undefined
-            ? {
-                mode:
-                  sessionMode === "feedback_resume"
-                    ? "feedback_resume"
-                    : sessionMode === "new_session"
-                      ? "new_session"
-                      : "run",
-              }
-            : {}),
-          ...(resumeToken !== undefined ? { sessionFilePath: resumeToken } : {}),
-          ...(prepared.operatorCatalog !== undefined
-            ? { operatorCatalog: prepared.operatorCatalog }
-            : {}),
-          ...(prepared.skipGates ? { skipGates: true } : {}),
-        });
-      } finally {
-        cleanupAttemptCredentials();
-      }      if (launchResult.type === "succeeded") {
-        try {
-          const envelope = await store.readEnvelope(run.runId, stageId);
-          await onStageSuccess(stageId, envelope);
-          await noteLoginCompleted(stage, stageId);
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          await handlePostSuccessError(stageId, reason);
-        }
-        return;
-      }
-      if (launchResult.type === "waiting") {
-        states.set(stageId, "waiting");
-        return;
-      }
-      if (options.schedulingHalt?.hostShutdown) {
-        states.set(stageId, "waiting");
-        return;
-      }
-      // An operator abandon kills the worker; record why, not the signal it died from.
-      const abandonedReason = options.schedulingHalt?.abandoned?.get(stageId);
-      const failureReason = abandonedReason ?? launchResult.reason;
-      const recorded = await store.listStageEvents(run.runId, stageId, attempt);
-      if (!recorded.some((event) => event.event === "failed")) {
-        await store.appendStageEvent(
-          run.runId,
-          stageId,
-          { event: "failed", reason: failureReason },
-          { attempt },
-        );
-      }
-      if (abandonedReason === undefined) {
-        const blocked = await noteBlockedBrowserStage(stage, await store.readEnvelope(run.runId, stageId).catch(() => undefined));
-        if (await retryBlockedStage(stageId, blocked)) return;
-      }
-      await onStageFailure(stageId, failureReason);
-      return;
-    }
-
-    const loopEnv =
-      executionMode === "inprocess"
-        ? buildInprocessStageEnv({
-            hostEnv: process.env,
-            grants,
-            attemptHome,
-            ...(browserEnv !== undefined ? { browserEnv } : {}),
-            binding: stageBinding,
-          })
-        : undefined;
-    for (const warning of loopEnv?.warnings ?? []) {
-      logger.warn("stage.env.passthrough", warning, {
-        run_id: run.runId,
-        stage_id: stageId,
-      });
-    }
-    const stageAborts = options.schedulingHalt
-      ? (options.schedulingHalt.stageAborts ??= new Map())
-      : undefined;
-    const stageAbort = loopEnv !== undefined ? new AbortController() : undefined;
-    if (stageAbort !== undefined) stageAborts?.set(stageId, stageAbort);
-
-    const result = await runStage({
-      agent,
-      store,
-      runId: run.runId,
-      stage,
+  const launchStage = (stageId: string): Promise<void> =>
+    launchStageAttempt({
       stageId,
-      task,
       dag,
-      checkoutRoot,
-      workspaceDir: run.workspaceDir,
-      hitl,
-      attemptCtx,
+      stageById,
+      states,
+      activeCount,
+      resolveLaunchAttempt,
+      browserOf,
+      store,
+      run,
+      executionMode,
       factoryCwd,
-      operatorCatalog: prepared.operatorCatalog,
+      loaded,
+      stageBinding,
+      prepared,
+      agent,
+      task,
+      checkoutRoot,
+      hitl,
       completedEnvelopes,
-      skipGates: prepared.skipGates,
-      ...(prepared.browser !== undefined ? { browser: prepared.browser } : {}),
-      stageEnv: loopEnv?.env ?? {
-        ...stageBinding.env,
-        ...grants.env,
-        ...browserEnv,
-        HOME: attemptHome,
-      },
-      ...(loopEnv !== undefined ? { execEnv: loopEnv.env } : {}),
-      ...(stageAbort !== undefined ? { abortSignal: stageAbort.signal } : {}),
-      ...(sessionMode !== undefined ? { sessionMode } : {}),
-      ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
-      ...(resumeToken !== undefined ? { resumeToken } : {}),
-      ...(options.functionRouteInvoker !== undefined
-        ? { functionRouteInvoker: options.functionRouteInvoker }
-        : {}),
-      ...(prepared.artifacts ? { artifacts: prepared.artifacts } : {}),
-      ...(prepared.channelHost ? { channelHost: prepared.channelHost } : {}),
-    }).finally(() => {
-      if (stageAbort !== undefined && stageAborts?.get(stageId) === stageAbort) {
-        stageAborts.delete(stageId);
-      }
+      feedbackSchedule,
+      schedulingHalt: options.schedulingHalt,
+      stageProcessLauncher: options.stageProcessLauncher,
+      functionRouteInvoker: options.functionRouteInvoker,
+      onStageFailure,
+      onStageSuccess,
+      handlePostSuccessError,
+      noteLoginCompleted,
+      noteBlockedBrowserStage,
+      retryBlockedStage,
+      notifyRetryRootTerminal,
     });
-    cleanupAttemptCredentials();
-
-    if (isRunStageWaiting(result)) {
-      await onStageFailure(stageId, WAIT_WITHOUT_WORKER_DISPATCH);
-      return;
-    }
-
-    if (!result.ok) {
-      if (options.schedulingHalt?.hostShutdown) {
-        states.set(stageId, "waiting");
-        return;
-      }
-      if (await retryBlockedStage(stageId, await noteBlockedBrowserStage(stage, result.envelope))) return;
-      await onStageFailure(
-        stageId,
-        options.schedulingHalt?.abandoned?.get(stageId) ??
-          result.reason ??
-          "stage failed",
-        result.envelope,
-      );
-      return;
-    }
-    if (result.envelope) {
-      try {
-        await onStageSuccess(stageId, result.envelope);
-        await noteLoginCompleted(stage, stageId);
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        await handlePostSuccessError(stageId, reason);
-      }
-    } else {
-      states.set(stageId, "succeeded");
-      notifyRetryRootTerminal(stageId, "succeeded");
-    }
-  };
-
   const startStage = (stageId: string) => {
     if (states.get(stageId) !== "pending") return;
     states.set(stageId, "active");
     launchedIds.add(stageId);
-    activeCount += 1;
+    activeCount.n += 1;
     const taskPromise = launchStage(stageId)
       .then(async () => {
         const state = states.get(stageId);
@@ -1850,7 +1547,7 @@ export async function runPipelineDag(
         }
       })
       .finally(() => {
-        activeCount -= 1;
+        activeCount.n -= 1;
         inFlight.delete(taskPromise);
       });
     inFlight.add(taskPromise);
@@ -1942,7 +1639,7 @@ export async function runPipelineDag(
     if (!schedulingHalted) {
       const runnable = pickRunnable();
       for (const stageId of runnable) {
-        if (activeCount >= maxActiveStagesPerRun) break;
+        if (activeCount.n >= maxActiveStagesPerRun) break;
         startStage(stageId);
       }
     }

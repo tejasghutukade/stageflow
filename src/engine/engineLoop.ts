@@ -18,6 +18,9 @@ import { RunEventStoreError, type RunEventStore } from "./eventStore.js";
 import type { NewRunEvent, RunEvent, StoredRunEvent } from "./events.js";
 import { unsupportedEngineFeatures } from "./support.js";
 
+/** Abort reason that drops an in-memory loop without writing a cancel event. */
+export const NEXT_ENGINE_PROCESS_DROP = "stageflow-next-engine-drop";
+
 export type OpenedGate = GateRef;
 
 export type AttemptOutcome =
@@ -330,6 +333,10 @@ export async function runEngine(
       const folded = foldRunState(events);
       if (folded.finished !== undefined) return { status: folded.finished };
 
+      if (signal.aborted && signal.reason === NEXT_ENGINE_PROCESS_DROP) {
+        abandoned = true;
+        return { status: "cancelled" };
+      }
       if (signal.aborted && !folded.cancelled) {
         await appendAtTail([{ type: "RunCancelled" }]);
         attempts.abort();
