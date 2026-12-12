@@ -187,8 +187,8 @@ function resolveStageProcessLauncher(
   executionMode: StageExecutionMode,
   override?: StageProcessLauncher,
 ): StageProcessLauncher | undefined {
-  if (executionMode !== "process") {
-    return undefined;
+  if (executionMode === "inprocess") {
+    return override;
   }
   if (override !== undefined) {
     return override;

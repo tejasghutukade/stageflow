@@ -107,6 +107,9 @@ import { reclaimWorkspaceOnRunSucceeded } from "./repositoryMaterialize.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
+import { buildInprocessStageEnv, workerFallbackReason } from "./inprocessStage.js";
+import { logger } from "../logging/logger.js";
+import type { SchedulingHalt } from "./workGate.js";
 import { runStage, isRunStageWaiting } from "./stageRunner.js";
 import type { StageHitlController } from "../hitl/controller.js";
 import { attemptContext, resumeSessionFilePath } from "./stageAttemptContext.js";
@@ -120,6 +123,8 @@ import { finaliseStoredRunManifest } from "../runstore/runManifest.js";
 
 /** A stage blocked by a site gets one more attempt, in the operator's own browser. */
 const BLOCKED_STAGE_MAX_ATTEMPTS = 2;
+
+type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
 
 type SchedulerPreparedPipeline = {
   task: TaskFile;
@@ -364,7 +369,7 @@ export type ResumeRunOptions = {
   initialPrior?: StageEnvelope | null;
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
   functionRouteInvoker?: FunctionRouteInvoker;
 };
 
@@ -476,7 +481,7 @@ export type RunPipelineDagOptions = {
     ) => Promise<ResolveFeedbackLoopDecisionResult>;
   }) => Promise<void>;
   /** Live cancel flag — when set, launchStage/startStage stop. */
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
   functionRouteInvoker?: FunctionRouteInvoker;
 };
 
@@ -546,7 +551,7 @@ export type RetryRunOptions = {
   mutationQueue?: RetryMutationQueue;
   onLoopTick?: () => void | Promise<void>;
   onRetryRootTerminal?: OnRetryRootTerminal;
-  schedulingHalt?: { halted: boolean; hostShutdown?: boolean; abandoned?: Map<string, string> };
+  schedulingHalt?: SchedulerHalt;
 };
 
 export async function retryRun(
@@ -1622,7 +1627,22 @@ export async function runPipelineDag(
       return;
     }
 
-    if (executionMode === "process") {
+    const workerReason =
+      options.stageProcessLauncher === undefined
+        ? undefined
+        : await workerFallbackReason(executionMode, {
+            stage,
+            pipelineAgent: loaded.pipeline.agent,
+            projectRoot: factoryCwd,
+          });
+    if (workerReason !== undefined) {
+      logger.info(
+        "stage.inprocess.worker",
+        `stage runs in a stage worker in inprocess mode: ${workerReason}`,
+        { run_id: run.runId, stage_id: stageId, attempt },
+      );
+    }
+    if (executionMode === "process" || workerReason !== undefined) {
       const launcher = options.stageProcessLauncher;
       if (!launcher) {
         cleanupAttemptCredentials();
@@ -1713,6 +1733,28 @@ export async function runPipelineDag(
       return;
     }
 
+    const loopEnv =
+      executionMode === "inprocess"
+        ? buildInprocessStageEnv({
+            hostEnv: process.env,
+            grants,
+            attemptHome,
+            ...(browserEnv !== undefined ? { browserEnv } : {}),
+            binding: stageBinding,
+          })
+        : undefined;
+    for (const warning of loopEnv?.warnings ?? []) {
+      logger.warn("stage.env.passthrough", warning, {
+        run_id: run.runId,
+        stage_id: stageId,
+      });
+    }
+    const stageAborts = options.schedulingHalt
+      ? (options.schedulingHalt.stageAborts ??= new Map())
+      : undefined;
+    const stageAbort = loopEnv !== undefined ? new AbortController() : undefined;
+    if (stageAbort !== undefined) stageAborts?.set(stageId, stageAbort);
+
     const result = await runStage({
       agent,
       store,
@@ -1730,12 +1772,14 @@ export async function runPipelineDag(
       completedEnvelopes,
       skipGates: prepared.skipGates,
       ...(prepared.browser !== undefined ? { browser: prepared.browser } : {}),
-      stageEnv: {
+      stageEnv: loopEnv?.env ?? {
         ...stageBinding.env,
         ...grants.env,
         ...browserEnv,
         HOME: attemptHome,
       },
+      ...(loopEnv !== undefined ? { execEnv: loopEnv.env } : {}),
+      ...(stageAbort !== undefined ? { abortSignal: stageAbort.signal } : {}),
       ...(sessionMode !== undefined ? { sessionMode } : {}),
       ...(feedbackLoopContext !== undefined ? { feedbackLoopContext } : {}),
       ...(resumeToken !== undefined ? { resumeToken } : {}),
@@ -1744,6 +1788,10 @@ export async function runPipelineDag(
         : {}),
       ...(prepared.artifacts ? { artifacts: prepared.artifacts } : {}),
       ...(prepared.channelHost ? { channelHost: prepared.channelHost } : {}),
+    }).finally(() => {
+      if (stageAbort !== undefined && stageAborts?.get(stageId) === stageAbort) {
+        stageAborts.delete(stageId);
+      }
     });
     cleanupAttemptCredentials();
 
@@ -1760,7 +1808,9 @@ export async function runPipelineDag(
       if (await retryBlockedStage(stageId, await noteBlockedBrowserStage(stage, result.envelope))) return;
       await onStageFailure(
         stageId,
-        result.reason ?? "stage failed",
+        options.schedulingHalt?.abandoned?.get(stageId) ??
+          result.reason ??
+          "stage failed",
         result.envelope,
       );
       return;

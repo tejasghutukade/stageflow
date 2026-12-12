@@ -45,7 +45,7 @@ import {
   SessionManager,
   type SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { createLocalModelAccess } from "../models/localModelAccess.js";
+import { createHostModelAccess, createLocalModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
@@ -164,6 +164,7 @@ import { WORKING_STATE_GUIDANCE } from "../compaction/workingState.js";
 import { inProcessBrowserEnv, SANDBOX_MOUNT_PATH, sandboxBrowserEnv } from "../runtime/sandboxContainer.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import { createLocalToolExecutor } from "../toolExecutor/local.js";
+import { withExecEnv } from "../toolExecutor/execEnv.js";
 export { createSealedResourceLoader } from "./piSessionFactory.js";
 
 export const STAGEFLOW_PATH_DENY_EXTENSION_NAME = "stageflow-path-deny";
@@ -1261,6 +1262,8 @@ type StageSessionWiring = {
   askOperatorDefName?: string;
   artifactDefName?: string;
   restoreProvider?: () => void;
+  /** Kills every process group the stage's tools started (`inprocess` mode only). */
+  killToolProcesses: () => void;
   capture: EmitCapture;
   usage: StageUsage;
   askWaitChannel: AskOperatorWaitChannel;
@@ -1398,14 +1401,20 @@ async function prepareStageSessionWiring(
     return { ok: false, reason: preparedProvider.error };
   }
   const additionalExtensionPaths = preparedProvider.extensionPaths;
-  const restoreProvider = preparedProvider.restore;
+  let killToolProcesses: (() => void) | undefined;
+  const restoreProvider = () => {
+    preparedProvider.restore?.();
+    killToolProcesses?.();
+  };
 
   let attached: Awaited<ReturnType<typeof attachIsolatedMcp>> | undefined;
   try {
     const modelRuntime = await modelAccess.openModelRuntime({
       owner: input.owner ?? LOCAL_OWNER,
       purpose: "stage",
-      ...(roots.authPath ? { binding: { authPath: roots.authPath } } : {}),
+      ...(roots.authPath && input.execEnv === undefined
+        ? { binding: { authPath: roots.authPath } }
+        : {}),
     });
     if (modelRuntime === undefined) return { ok: false, reason: "Model access is unavailable." };
     const hostLogin = readFrozenHostLoginServers(
@@ -1609,7 +1618,7 @@ async function prepareStageSessionWiring(
       );
     } else {
       const missingBrowserEnv = inProcessBrowserEnv(input.browserEnv);
-      const executor = createLocalToolExecutor({
+      const localExecutor = createLocalToolExecutor({
         workspace: {
           owner: input.owner ?? LOCAL_OWNER,
           id: toolWorkspaceId,
@@ -1624,6 +1633,13 @@ async function prepareStageSessionWiring(
             }
           : {}),
       });
+      const executor =
+        input.execEnv !== undefined
+          ? withExecEnv(localExecutor, input.execEnv)
+          : localExecutor;
+      if (input.execEnv !== undefined) {
+        killToolProcesses = () => localExecutor.killProcessGroups();
+      }
       customTools.push(...createStageFileTools({ executor }));
     }
     if (functionAttachments.length > 0) {
@@ -1729,6 +1745,7 @@ async function prepareStageSessionWiring(
       ...(askDef ? { askOperatorDefName: askDef.name } : {}),
       artifactDefName: artifactDef.name,
       restoreProvider,
+      killToolProcesses: () => killToolProcesses?.(),
       capture,
       usage,
       askWaitChannel,
@@ -1928,10 +1945,12 @@ function syncAgentMessagesFromSession(
 }
 
 /**
- * The stage worker's own model access. A stage's `roots.authPath` is its per-attempt binding; with none, Pi's
- * own default location applies, as it did before model access existed.
+ * Model access for a stage. In the Host the loop reaches a model only through the Host's own access, so no auth
+ * path ever reaches the stage. The stage worker has its own: a stage's `roots.authPath` is its per-attempt binding;
+ * with none, Pi's own default location applies, as it did before model access existed.
  */
 export function createStageModelAccess(): ModelAccess {
+  if (process.env[SF_STAGE_WORKER] !== "1") return createHostModelAccess();
   return createLocalModelAccess({ resolveAuthPath: () => path.join(getAgentDir(), "auth.json") });
 }
 
@@ -2207,6 +2226,7 @@ export class PiAgentAdapter implements StagePort {
         closing = true;
         await preparePromise.catch(() => undefined);
         if (closeOptions?.park) {
+          wiring?.killToolProcesses();
           if (sessionManager) {
             ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
             if (askWaitChannel.hasPending) {

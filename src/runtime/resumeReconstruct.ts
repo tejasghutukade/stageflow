@@ -16,6 +16,11 @@ import { WAIT_WITHOUT_WORKER_DISPATCH } from "../hitl/waitSupport.js";
 import { resumeRun } from "./pipelineScheduler.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
+import { prepareInprocessResumeEnv } from "./inprocessStage.js";
+import { secretUnavailableMessage } from "./resumeAttemptPrep.js";
+import { defaultStageBrowserSupport } from "../browser/stageBrowserEnv.js";
+import type { StageBrowserSupport } from "../browser/browserHost.js";
+import { storedBrowserOwners } from "./browserOwners.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { StageHitlController } from "../hitl/controller.js";
@@ -42,6 +47,7 @@ export type PreparedResumeContext = {
   operatorCatalog?: OperatorCatalog;
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
+  browser?: StageBrowserSupport;
 };
 
 export type LoadedRunContext = {
@@ -167,6 +173,35 @@ export async function reconstructAndContinue(
       return { ok: false, reason };
     }
 
+    let loopEnv: { env: Record<string, string>; cleanup: () => void } | undefined;
+    if (ctx.executionMode === "inprocess") {
+      try {
+        loopEnv = await prepareInprocessResumeEnv({
+          store,
+          runId,
+          stageId,
+          attempt: latestExecution?.attempt ?? 1,
+          workspaceDir,
+          meta,
+          task,
+          stage,
+          dag,
+          browser: (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store))),
+        });
+      } catch (err) {
+        const reason = secretUnavailableMessage(err);
+        await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            yield* runStore.appendStageEvent(runId, stageId, { event: "failed", reason }, attemptOpt);
+            yield* runStore.updateRunStatus(runId, "failed");
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
+        return { ok: false, reason };
+      }
+    }
+    const execEnvFields = loopEnv !== undefined ? { stageEnv: loopEnv.env, execEnv: loopEnv.env } : {};
+
     const opened = await openStageAttempt({
       agent,
       store,
@@ -180,6 +215,7 @@ export async function reconstructAndContinue(
       factoryCwd,
       attemptCtx,
       operatorCatalog: ctx.operatorCatalog,
+      ...execEnvFields,
       ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
       ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       onActivity: (event) => {
@@ -187,6 +223,7 @@ export async function reconstructAndContinue(
       },
     });
     if (!opened.ok) {
+      loopEnv?.cleanup();
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
@@ -223,7 +260,9 @@ export async function reconstructAndContinue(
       attemptCtx,
       factoryCwd,
       operatorCatalog: ctx.operatorCatalog,
+      ...execEnvFields,
     });
+    loopEnv?.cleanup();
 
     if (isRunStageWaiting(result)) {
       await runEffect(

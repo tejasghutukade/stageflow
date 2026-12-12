@@ -19,4 +19,8 @@ Stages no longer inherit the Host process environment. The child sees an exact-n
 
 Provider model auth still travels by `authPath`. A stage whose model is `cursor/...` also receives host `CURSOR_API_KEY` when that variable is set. The Cursor extension reads that variable inside the stage process.
 
-In-process execution (`STAGEFLOW_STAGE_EXECUTION=inprocess` / Vitest default) does **not** provide isolation — use `STAGEFLOW_STAGE_EXECUTION=process` for security proofs.
+`STAGEFLOW_STAGE_EXECUTION=inprocess` (the Vitest default) runs a Pi stage's model loop in the Host. It gives the stage the same curated environment as `process` mode: every `bash` command, `command` verify check, stage MCP server and the browser environment get that environment, never the Host's. Model credentials stay in the Host: the loop opens its model only through the Host's model access, and the stage environment carries no provider variable and no auth file path. Abandon, cancel and timeout abort the session and kill each tool process group the stage started.
+
+What `inprocess` does not give is crash and memory isolation: a crash or a memory-hungry session affects the whole Host, and a stage shares the Host's OS user. `process` stays the default.
+
+Stages whose adapter runs its own tool loop use a stage worker in every mode: the Claude backend (`agent: claude`) and `cursor/...` models. They still receive their credentials in their environment. Stageflow logs `stage.inprocess.worker` once per attempt when this happens.

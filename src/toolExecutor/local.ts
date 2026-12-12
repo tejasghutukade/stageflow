@@ -182,10 +182,22 @@ function collect(
 
 const TIMED_OUT = Symbol("timed out");
 
+/** Drops groups whose members are all gone, so a recycled pid is never signalled. */
+function pruneEndedGroups(groups: Set<number>): void {
+  for (const pgid of groups) {
+    try {
+      process.kill(-pgid, 0);
+    } catch {
+      groups.delete(pgid);
+    }
+  }
+}
+
 function execEffect(
   input: ToolExecInput,
   root: string,
   spawnHook: LocalSpawnHook | undefined,
+  groups: Set<number>,
 ): Effect.Effect<ExecResult, Error> {
   const base = Effect.scoped(
     Effect.gen(function* () {
@@ -219,7 +231,16 @@ function execEffect(
               },
             ),
           catch: toError,
-        }),
+        }).pipe(
+          Effect.tap((spawned) =>
+            Effect.sync(() => {
+              if (spawned.pid !== undefined && process.platform !== "win32") {
+                pruneEndedGroups(groups);
+                groups.add(spawned.pid);
+              }
+            }),
+          ),
+        ),
         (spawned) =>
           Effect.sync(() => {
             if (running(spawned)) killTree(spawned);
@@ -250,19 +271,37 @@ function execEffect(
   );
 }
 
+/** A host executor that can also kill everything it started, background processes included. */
+export type LocalToolExecutor = ToolExecutor & {
+  /** SIGKILLs the process group of every command this executor spawned. A group that has already ended is skipped. */
+  killProcessGroups(): void;
+};
+
 export function createLocalToolExecutor(options: {
   workspace: ToolWorkspace;
   spawnHook?: LocalSpawnHook;
-}): ToolExecutor {
+}): LocalToolExecutor {
   const { workspace, spawnHook } = options;
+  const groups = new Set<number>();
   return {
     kind: "host",
     workspace,
     exec: (input) =>
       runEffect(
-        execEffect(input, workspace.root, spawnHook),
+        execEffect(input, workspace.root, spawnHook, groups),
         input.signal ? { signal: input.signal } : undefined,
       ),
+    killProcessGroups: () => {
+      pruneEndedGroups(groups);
+      for (const pgid of groups) {
+        try {
+          process.kill(-pgid, "SIGKILL");
+        } catch {
+          // the group is already gone
+        }
+      }
+      groups.clear();
+    },
     readFile: (path) => io(() => readFile(path)),
     writeFile: (path, content) => io(() => writeFile(path, content, "utf-8")),
     mkdir: (path) =>

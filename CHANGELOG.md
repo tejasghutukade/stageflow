@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.18] - 2026-12-12
+
+### Changed
+- `STAGEFLOW_STAGE_EXECUTION=inprocess` now isolates the stage environment and keeps model credentials in the Host. Every `bash` command, `command` verify check, stage MCP server and browser env gets the curated stage environment instead of the Host's. The loop opens its model only through the Host's model access, so a stage sees no provider variable or auth file path. Abandon and cancel now stop an in-process stage and kill the processes its tools started. Claude and `cursor/...` stages still run in a stage worker. `process` stays the default.
+
 ## [0.73.17] - 2026-12-11
 
 ### Changed
