@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { toolExecTimeoutError } from "../toolExecutor/types.js";
 
 export const SANDBOX_CONTAINER_IMAGE_ENV = "STAGEFLOW_STAGE_CONTAINER_IMAGE";
 export const SANDBOX_CONTAINER_DOCKER_BIN_ENV =
@@ -290,7 +291,10 @@ export async function execInSandboxContainerWork(params: {
     });
     return { stdout, stderr, exitCode: 0 };
   } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number | string };
+    const e = err as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
+    if (params.timeoutMs !== undefined && e.killed === true) {
+      throw toolExecTimeoutError(params.timeoutMs);
+    }
     if (typeof e.code !== "number") {
       throw new Error(`failed to exec in sandbox container: ${errorMessage(err)}`);
     }

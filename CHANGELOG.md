@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.24] - 2026-12-12
+
+### Changed
+- With the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`), after-phase `command` verify checks run inside the stage's container, where the agent's own `bash` runs, not on the Host. A stage bound to a checkout runs them in `/workspace/checkout`; any other stage runs them in `/workspace`. A check's `cwd` is relative to that folder. They get the container's environment, not the Host's stage environment. A verify command that names Host paths (for example the run workspace's `stages/<stage>/attempts/<n>/` layout) must use the container's layout (`/workspace/work`, `/workspace/artifacts`). The image needs `bash`; the documented image (`docker/Dockerfile.bash-sandbox`) has it, and `git`. Without the sandbox nothing changes.
+- A `bash` command in the stage container that runs past its timeout now reports as a timeout, not as a failed `docker exec`.
+- Internal: `checkout_changes` takes its snapshot through the tool executor interface (one `bash` script running `git` and `sha256sum` or `shasum`). It still reads the Host checkout, which the sandbox syncs back before verify. Stored baselines keep their format.
+
 ## [0.73.23] - 2026-12-12
 
 ### Changed

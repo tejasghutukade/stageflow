@@ -10,7 +10,7 @@ import {
   stageRunsInWorker,
   workerFallbackReason,
 } from "../src/runtime/inprocessStage.js";
-import { nodeCommandExecutor } from "../src/runtime/completionCheckRunner.js";
+import { verifyCommandExecutor } from "../src/runtime/verifiedStageExecution.js";
 
 const hostEnv: NodeJS.ProcessEnv = {
   PATH: process.env.PATH,
@@ -51,11 +51,14 @@ describe("buildInprocessStageEnv", () => {
   });
 
   it("is what a command verify check sees", async () => {
-    const run = await nodeCommandExecutor.run({
+    const executor = verifyCommandExecutor({
+      roots: { cwd: process.cwd() },
+      id: "env",
+      commandEnv: env,
+    });
+    const run = await executor.exec({
       command: 'echo "[$SF_TEST_HOST_ONLY][$DECLARED_TOKEN]"',
-      cwd: process.cwd(),
-      timeout_ms: 10_000,
-      env,
+      timeoutMs: 10_000,
     });
     expect(run.stdout.trim()).toBe("[][granted]");
   });

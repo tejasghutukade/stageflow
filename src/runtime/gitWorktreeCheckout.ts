@@ -1,6 +1,6 @@
 import { access, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
-import { runGit } from "./gitCheckoutCapability.js";
+import { runGit } from "../git/exec.js";
 import { sanitizeContainerNameSegment } from "./sandboxContainer.js";
 
 /**
@@ -25,8 +25,12 @@ export function worktreePathFor(projectRoot: string, branch: string): string {
 }
 
 async function git(projectRoot: string, args: string[]): Promise<string> {
-  const stdout = await runGit(projectRoot, args);
-  return stdout.toString("utf8");
+  const result = await runGit({
+    cwd: projectRoot,
+    args,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return result.stdout;
 }
 
 async function registeredWorktreePaths(projectRoot: string): Promise<Set<string>> {

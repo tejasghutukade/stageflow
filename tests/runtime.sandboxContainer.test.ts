@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,5 +238,19 @@ describe("execInSandboxContainer (via fake docker binary)", () => {
         dockerBin: "/no/such/docker-binary-anywhere",
       }),
     ).rejects.toThrow(/failed to exec in sandbox container/);
+  });
+
+  it.skipIf(process.platform === "win32")("reports a command past its timeout as a timeout", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "sf-sandbox-slow-docker-"));
+    const slowDocker = path.join(dir, "docker");
+    await writeFile(slowDocker, "#!/bin/sh\nexec sleep 5\n", { mode: 0o755 });
+    await expect(
+      execInSandboxContainer({
+        containerName: "some-container",
+        command: "sleep 60",
+        dockerBin: slowDocker,
+        timeoutMs: 200,
+      }),
+    ).rejects.toMatchObject({ code: "timeout", message: "timeout:0.2" });
   });
 });

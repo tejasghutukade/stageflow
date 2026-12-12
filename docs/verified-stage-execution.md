@@ -81,7 +81,7 @@ verify:
 
 | Type | Required fields | Runtime evidence |
 | --- | --- | --- |
-| `command` | `id`, `run` | Stageflow runs the declared command, requires a successful exit status, and records stdout, stderr, timestamps, and exit code. Optional: `cwd`, `timeout_ms`. After-only. |
+| `command` | `id`, `run` | Stageflow runs the declared command, requires a successful exit status, and records stdout, stderr, timestamps, and exit code. Optional: `cwd`, `timeout_ms`. After-only. With the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`), the command runs inside the stage's container, like the agent's `bash`: in `/workspace/checkout` when the stage is bound to a checkout, otherwise in `/workspace`, with the container's environment. `cwd` is relative to that folder. The image needs `bash`. |
 | `artifact` | `id`, `when` | Emit (YAML): basename on `envelope.artifacts` (list-only, no disk I/O). After: Stageflow resolves the relative path inside the stage attempt's artifact directory and verifies that it exists. Optional `nonempty: true` requires content. Separately, every success emit with a non-empty `artifacts` list also runs **emit disk-truth** (files must exist under this attempt) — that is not this YAML check and does not replace after-phase `artifact` verify. |
 | `checklist` | `id`, `items` | The agent gives a structured attestation that it considered every listed item. This is visible and recorded, but is not independent verification. After-only. |
 | `payload_schema` | `id` | After-only re-check of the captured payload against `io.output.schema`. Emit-time payload validation already runs when that schema is present. |

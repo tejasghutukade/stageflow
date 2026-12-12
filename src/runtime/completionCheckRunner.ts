@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { assertEnvelopePayload } from "../envelope/payloadSchema.js";
-import { resolveBashPath } from "../preflight/bash.js";
 import { redactString } from "../logging/redact.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import {
@@ -16,29 +14,15 @@ import type { CompletionCheck, CompletionContract } from "../types/completion.js
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StageGateKind } from "../types/stage.js";
 import { inspectArtifactUnderRoot } from "./artifactDiskInspect.js";
-import { signalProcessGroup } from "./stageProcessLauncher.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
 
-/**
- * The result of executing a pipeline-owned command. Command execution is a
- * runtime capability so callers can supply a sandboxed implementation.
- */
-export type CommandExecution = {
+/** The result of executing a pipeline-owned command. */
+type CommandExecution = {
   exit_code: number | null;
   stdout: string;
   stderr: string;
   timed_out: boolean;
   error?: string;
-};
-
-export type CommandExecutionInput = {
-  command: string;
-  cwd: string;
-  timeout_ms?: number;
-  env?: NodeJS.ProcessEnv;
-};
-
-export type CommandExecutor = {
-  run(input: CommandExecutionInput): Promise<CommandExecution>;
 };
 
 /** A completed operator interaction, normalized outside the agent adapter. */
@@ -83,11 +67,11 @@ export type CompletionCheckRunnerInput = {
   payloadSchema?: unknown;
   /** Absolute attempt artifact directory. */
   artifactsDir: string;
-  /** Base directory used for a command check without its own cwd. */
-  commandWorkingDirectory?: string;
-  /** Curated env for command checks; omit to inherit the caller's process env. */
-  commandEnv?: NodeJS.ProcessEnv;
-  commandExecutor?: CommandExecutor;
+  /**
+   * Runs command checks: the stage attempt's executor, which owns their environment. A check without
+   * its own `cwd` runs in `workspace.root`.
+   */
+  commandExecutor?: ToolExecutor;
   gates?: GateDecisionProvider;
   /** Captured before the agent attempt began. */
   checkoutBefore?: CheckoutSnapshot;
@@ -201,106 +185,49 @@ export type CompletionVerificationResult = {
 };
 
 const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
-const COMMAND_KILL_ESCALATE_MS = 2000;
 
-function captureOutput(
-  chunks: Buffer[],
-  chunk: Buffer,
-  currentSize: number,
-): number {
-  const remaining = MAX_COMMAND_OUTPUT_BYTES - currentSize;
-  if (remaining <= 0) return currentSize;
-  const accepted = chunk.byteLength <= remaining ? chunk : chunk.subarray(0, remaining);
-  chunks.push(accepted);
-  return currentSize + accepted.byteLength;
+function capOutput(text: string): string {
+  const bytes = Buffer.from(text, "utf8");
+  return bytes.byteLength <= MAX_COMMAND_OUTPUT_BYTES
+    ? text
+    : bytes.subarray(0, MAX_COMMAND_OUTPUT_BYTES).toString("utf8");
 }
 
-/** Default Node implementation; callers may substitute a sandboxed executor. */
-export const nodeCommandExecutor: CommandExecutor = {
-  async run(input) {
-    return new Promise<CommandExecution>((resolve) => {
-      let stdoutSize = 0;
-      let stderrSize = 0;
-      const stdout: Buffer[] = [];
-      const stderr: Buffer[] = [];
-      let timedOut = false;
-      let settled = false;
-      let timeout: NodeJS.Timeout | undefined;
-      let escalateTimer: NodeJS.Timeout | undefined;
+function isTimeout(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "timeout";
+}
 
-      const finish = (result: CommandExecution) => {
-        if (settled) return;
-        settled = true;
-        if (timeout) clearTimeout(timeout);
-        // When timed out, keep escalateTimer so SIGKILL still runs after the
-        // grace window even if the parent already exited cooperatively.
-        if (escalateTimer && !timedOut) clearTimeout(escalateTimer);
-        resolve(result);
-      };
-
-      let child;
-      try {
-        const bash = resolveBashPath(input.env ?? process.env);
-        child = spawn(bash, ["-c", input.command], {
-          cwd: input.cwd,
-          env: input.env,
-          detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-      } catch (error) {
-        finish({
-          exit_code: null,
-          stdout: "",
-          stderr: "",
-          timed_out: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return;
-      }
-
-      child.stdout?.on("data", (data: Buffer) => {
-        stdoutSize = captureOutput(stdout, Buffer.from(data), stdoutSize);
-      });
-      child.stderr?.on("data", (data: Buffer) => {
-        stderrSize = captureOutput(stderr, Buffer.from(data), stderrSize);
-      });
-      child.once("exit", () => {
-        if (timedOut) {
-          // Parent may exit on SIGTERM while SIGTERM-proof grandchildren remain.
-          signalProcessGroup(child.pid, "SIGKILL");
-        }
-      });
-      child.once("error", (error) => {
-        finish({
-          exit_code: null,
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8"),
-          timed_out: timedOut,
-          error: error.message,
-        });
-      });
-      child.once("close", (code) => {
-        finish({
-          exit_code: code,
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8"),
-          timed_out: timedOut,
-        });
-      });
-      if (input.timeout_ms !== undefined) {
-        timeout = setTimeout(() => {
-          timedOut = true;
-          const pid = child.pid;
-          signalProcessGroup(pid, "SIGTERM");
-          escalateTimer = setTimeout(() => {
-            // Always escalate after the grace window regardless of exited.
-            signalProcessGroup(pid, "SIGKILL");
-          }, COMMAND_KILL_ESCALATE_MS);
-        }, input.timeout_ms);
-      }
+async function executeCommand(
+  executor: ToolExecutor,
+  command: string,
+  cwd: string,
+  timeoutMs: number | undefined,
+): Promise<CommandExecution> {
+  try {
+    const run = await executor.exec({
+      command,
+      cwd,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
-  },
-};
+    return {
+      exit_code: run.exitCode,
+      stdout: capOutput(run.stdout),
+      stderr: capOutput(run.stderr),
+      timed_out: false,
+    };
+  } catch (error) {
+    if (isTimeout(error)) {
+      return { exit_code: null, stdout: "", stderr: "", timed_out: true };
+    }
+    return {
+      exit_code: null,
+      stdout: "",
+      stderr: "",
+      timed_out: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
 
 function result(
   check: CompletionCheck,
@@ -317,64 +244,47 @@ function result(
   };
 }
 
-function resolveCommandCwd(check: Extract<CompletionCheck, { type: "command" }>, base: string): string {
-  return check.cwd === undefined ? base : path.resolve(base, check.cwd);
+function resolveCommandCwd(
+  check: Extract<CompletionCheck, { type: "command" }>,
+  executor: ToolExecutor,
+): string {
+  const base = executor.workspace.root;
+  if (check.cwd === undefined) return base;
+  return executor.kind === "container"
+    ? path.posix.resolve(base, check.cwd)
+    : path.resolve(base, check.cwd);
 }
 
 async function runCommandCheck(
   check: Extract<CompletionCheck, { type: "command" }>,
   input: CompletionCheckRunnerInput,
 ): Promise<CompletionCheckResult> {
-  const base = input.commandWorkingDirectory;
-  if (base === undefined) {
+  const executor = input.commandExecutor;
+  if (executor === undefined) {
     return result(
       check,
       "error",
       { kind: "command", command: check.run, exit_code: null, stdout: "", stderr: "", timed_out: false },
-      "command check requires commandWorkingDirectory",
+      "command check requires a command executor",
     );
   }
-  const cwd = resolveCommandCwd(check, base);
-  const executor = input.commandExecutor ?? nodeCommandExecutor;
-  try {
-    const execution = await executor.run({
-      command: check.run,
-      cwd,
-      timeout_ms: check.timeout_ms,
-      ...(input.commandEnv !== undefined ? { env: input.commandEnv } : {}),
-    });
-    const evidence: CommandCheckEvidence = {
-      kind: "command",
-      command: check.run,
-      cwd,
-      exit_code: execution.exit_code,
-      stdout: redactString(execution.stdout, {
-        namedSecrets: getNamedSecrets(),
-      }),
-      stderr: redactString(execution.stderr, {
-        namedSecrets: getNamedSecrets(),
-      }),
-      timed_out: execution.timed_out,
-      ...(execution.error !== undefined
-        ? {
-            error: redactString(execution.error, {
-              namedSecrets: getNamedSecrets(),
-            }),
-          }
-        : {}),
-    };
-    if (execution.timed_out) return result(check, "failed", evidence, "command timed out");
-    if (execution.error !== undefined) return result(check, "error", evidence, execution.error);
-    if (execution.exit_code !== 0) return result(check, "failed", evidence, `command exited with code ${execution.exit_code ?? "unknown"}`);
-    return result(check, "passed", evidence);
-  } catch (error) {
-    return result(
-      check,
-      "error",
-      { kind: "command", command: check.run, cwd, exit_code: null, stdout: "", stderr: "", timed_out: false },
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  const cwd = resolveCommandCwd(check, executor);
+  const execution = await executeCommand(executor, check.run, cwd, check.timeout_ms);
+  const redact = (text: string) => redactString(text, { namedSecrets: getNamedSecrets() });
+  const evidence: CommandCheckEvidence = {
+    kind: "command",
+    command: check.run,
+    cwd,
+    exit_code: execution.exit_code,
+    stdout: redact(execution.stdout),
+    stderr: redact(execution.stderr),
+    timed_out: execution.timed_out,
+    ...(execution.error !== undefined ? { error: redact(execution.error) } : {}),
+  };
+  if (execution.timed_out) return result(check, "failed", evidence, "command timed out");
+  if (execution.error !== undefined) return result(check, "error", evidence, evidence.error);
+  if (execution.exit_code !== 0) return result(check, "failed", evidence, `command exited with code ${execution.exit_code ?? "unknown"}`);
+  return result(check, "passed", evidence);
 }
 
 async function inspectArtifact(artifactsDir: string, relativePath: string): Promise<ArtifactCheckEvidence> {
