@@ -1356,7 +1356,7 @@ Used by the runtime to execute a single stage in a worker process. Not intended 
 | `STAGEFLOW_MIN_FREE_DISK_BYTES` | Optional free-disk admission floor (bytes or `N%`). Unset → disabled |
 | `STAGEFLOW_MAX_ACTIVE_STAGES_PER_RUN` | Stage concurrency per run |
 | `STAGEFLOW_MAX_ACTIVE_STAGE_PROCESSES` | Stage worker process cap (also in [CI / headless](ci.md)) |
-| `STAGEFLOW_STAGE_EXECUTION` | Stage worker mode: `process` (default) or `inprocess` (mainly tests) |
+| `STAGEFLOW_STAGE_EXECUTION` | Stage execution: `process` (default, one worker child process per stage) or `inprocess` (Pi loop in the Host with the curated stage environment and Host-held model credentials; no crash or memory isolation; Claude and `cursor/...` stages still use a worker) |
 | `STAGEFLOW_LEGACY_YAML` | Only if you still have pre-`io` catalogs: load adapter for legacy authoring keys (on by default). Set `0` to reject legacy authoring keys; [`sf migrate-yaml`](#sf-migrate-yaml) still reads legacy |
 | `STAGEFLOW_MCP_STATELESS` | Disable MCP sessions (test/debug); same as `--mcp-stateless` |
 | `STAGEFLOW_BIND` | Listen address for `sf ui` / `sf mcp` (overridden by `--host`) |

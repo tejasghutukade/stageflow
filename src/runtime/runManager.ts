@@ -121,6 +121,7 @@ import {
 import { sweepOrphanBrowserSessions } from "../browser/browserSweep.js";
 import { definitionIdForInstance } from "../runstore/stageInstanceId.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
+import { stageRunsInWorker } from "./inprocessStage.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import type { EmailHost } from "../email/host.js";
@@ -555,9 +556,7 @@ export class RunManager {
       options.executionMode,
     );
     this.stageProcessLauncher =
-      this.executionMode === "process"
-        ? (options.stageProcessLauncher ?? new StageProcessLauncher())
-        : undefined;
+      options.stageProcessLauncher ?? new StageProcessLauncher();
     this.hitl = new StageHitlController({
       store: options.store,
       seams: options.seams,
@@ -1285,6 +1284,7 @@ export class RunManager {
     this.notifyGateClosed(runId, stageId);
     const halt = this.workGate.ensureHalt(runId);
     (halt.abandoned ??= new Map()).set(stageId, OPERATOR_ABANDON_REASON);
+    halt.stageAborts?.get(stageId)?.abort(OPERATOR_ABANDON_REASON);
     if (this.stageProcessLauncher !== undefined) {
       const active = this.stageProcessLauncher
         .getActiveStageProcesses()
@@ -1438,6 +1438,7 @@ export class RunManager {
     const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
+      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
     }
 
     this.queuedIds.delete(runId);
@@ -1496,6 +1497,7 @@ export class RunManager {
     const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
+      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
     }
     if (this.stageProcessLauncher !== undefined) {
       await this.stageProcessLauncher.cancelRun(runId);
@@ -2370,6 +2372,7 @@ export class RunManager {
         registerResumeUntrack: (id, done) => {
           this.registerResumeUntrack(id, done);
         },
+        runsInWorker: () => this.stageRunsInWorker(runId, stageId),
         resumeViaSubprocess: () =>
           this.resumeViaSubprocess(runId, stageId, opaqueAnswer),
         reconstructAndContinue: () =>
@@ -2556,6 +2559,30 @@ export class RunManager {
       };
     } finally {
       this.resumeGuard.release(resumeKey);
+    }
+  }
+
+  private async stageRunsInWorker(runId: string, stageId: string): Promise<boolean> {
+    if (this.executionMode !== "inprocess") return this.executionMode === "process";
+    try {
+      const meta = await this.options.store.readRunMeta(runId);
+      const projectRoot = meta.project_root ?? this.projectRoot;
+      const { meta: runMeta, loaded } = await loadRunContext(
+        this.options.store,
+        runId,
+        projectRoot,
+      );
+      const stage = loaded.stages.find(
+        (s) => s.id === definitionIdForInstance(runMeta.pipeline_dag, stageId),
+      );
+      if (stage === undefined) return false;
+      return await stageRunsInWorker(this.executionMode, {
+        stage,
+        pipelineAgent: loaded.pipeline.agent,
+        projectRoot,
+      });
+    } catch {
+      return false;
     }
   }
 
@@ -2879,6 +2906,7 @@ export class RunManager {
         factoryCwd: this.projectRoot,
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         operatorCatalog: this.options.operatorCatalog,
+        ...(this.executionMode === "inprocess" ? { browser: this.browserSupport() } : {}),
       });
     } finally {
       this.attachedWaiting.delete(`${runId}\0${stageId}`);

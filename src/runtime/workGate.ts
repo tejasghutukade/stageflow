@@ -4,6 +4,8 @@ export type SchedulingHalt = {
   halted: boolean;
   hostShutdown: boolean;
   abandoned?: Map<string, string>;
+  /** Live stages whose loop runs in the Host (`inprocess` mode); aborting one stops its session and its tool processes. */
+  stageAborts?: Map<string, AbortController>;
 };
 
 export type WorkGatePorts = {

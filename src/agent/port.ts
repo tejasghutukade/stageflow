@@ -104,6 +104,11 @@ export type StageRunInput = {
   browserSkillFilePath?: string;
   /** The stage's `AGENT_BROWSER_*` env. A stage worker also has it in `process.env`; an in-process stage only here. */
   browserEnv?: Record<string, string>;
+  /**
+   * The curated stage environment, set only when the loop runs in the Host (`inprocess` mode). Every
+   * command a host executor runs gets exactly this environment, never the Host's.
+   */
+  execEnv?: Record<string, string>;
   forkEmitContext?: ForkEmitContext;
   cloneEmitContext?: CloneEmitContext;
   /** Declared source policy; successful emits must continue or send work back. */

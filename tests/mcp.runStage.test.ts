@@ -499,12 +499,12 @@ describe("run_stage — standalone stage execution (MCP)", () => {
 
     it.each([
       { name: "an explicit override wins over the stage's declared model", override: MODEL, expected: MODEL },
-      { name: "omitting the override falls back to the stage's declared model", override: undefined, expected: "cursor/auto" },
+      { name: "omitting the override falls back to the stage's declared model", override: undefined, expected: "anthropic/claude-haiku-4-5" },
     ])("$name", async ({ override, expected }) => {
       const models: string[] = [];
       await withServer(modelRecordingAgent(models), async (base, store) => {
         await runAndWait(base, store, {
-          stage: checkStage("check", { model: "cursor/auto" }),
+          stage: checkStage("check", { model: "anthropic/claude-haiku-4-5" }),
           ...(override !== undefined ? { model: override } : {}),
           task: { id: "t", goal: "check" },
         });

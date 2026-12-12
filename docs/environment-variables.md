@@ -52,7 +52,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 |----------|---------|
 | `STAGEFLOW_MAX_CONCURRENT_RUNS`, `_PER_PROJECT`, `STAGEFLOW_MAX_QUEUED` | Admission. See [CI](ci.md#concurrency-env-vars) |
 | `STAGEFLOW_MAX_ACTIVE_STAGES_PER_RUN`, `STAGEFLOW_MAX_ACTIVE_STAGE_PROCESSES` | Stage concurrency caps |
-| `STAGEFLOW_STAGE_EXECUTION` | `process` (default) or `inprocess` |
+| `STAGEFLOW_STAGE_EXECUTION` | `process` (default): each stage runs in a worker child process. `inprocess`: Pi stages run their model loop in the Host with the curated stage environment and Host-held model credentials, but no crash or memory isolation; Claude and `cursor/...` stages still use a worker. See [Stage environment](migration-stage-environment.md) |
 | `STAGEFLOW_STAGE_CONTAINER_IMAGE` | Image for the per-attempt sandbox. When set, `read`, `write`, `edit`, and `bash` run in that container. Unset keeps those tools on the host |
 | `STAGEFLOW_STAGE_CONTAINER_DOCKER_BIN` | Docker client used to start that sandbox (default `docker`) |
 | `STAGEFLOW_STAGE_READONLY_DIR` | One absolute host directory. When set, every stage sandbox bind-mounts it read-only at that same path. The directory must exist and be at least three levels deep. If it is missing, the stage fails before the agent starts. Unset mounts nothing from the host |
