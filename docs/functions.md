@@ -315,6 +315,7 @@ A call that does not succeed carries one of these `code` values:
 | `source_limit`, `input_limit`, `output_limit`, `file_limit` | A size limit was exceeded |
 | `uncertain_outcome` | An action may have happened but the call did not finish cleanly |
 | `duplicate` | A call with the same invocation id is already running |
+| `runtime_unavailable` | The code could not start where it has to run: the stage container has no `node`, or this Stageflow build has no function runner bundle |
 
 Findings on a definition (shown on the page, in `sf validate`, and in API errors) use `function.*` codes. They are listed in [YAML catalog](yaml-catalog.md#functions) and in [Functions API](function-api.md#errors).
 
@@ -326,6 +327,7 @@ Findings on a definition (shown on the page, in `sf validate`, and in API errors
 | `function.grant_not_requested` | The attachment grants something the function no longer asks for | Remove that grant, or add the access back to the `access` block |
 | `permission_denied` in a run | The code touched a file, variable or origin outside its `access` block | Add it to `access` and grant it on the attachment, or fix the path |
 | `missing_binding` | A required variable is not set in the Host's environment | Set it where the Host starts (for Docker, `-e NAME=value`), or mark it optional with `"NAME?"` |
+| `runtime_unavailable` in a sandboxed stage | The stage container image has no `node` | Use an image with Node.js 20 or later, such as the documented `docker/Dockerfile.bash-sandbox` |
 | `invalid_output` on a check | The result has a field other than `passed`, `message`, `details`, or `passed` is not a boolean | Return exactly the shape for the kind |
 | A test passes alone and fails in a stage | The test used mocks. The stage reads the real artifacts | Re-run the test with `real` on, or give the mock the real file's shape |
 | `function.access_conflict` | A file or request has explicit `capabilities` that differ from the `access` block | Delete `capabilities` and `bindings`, or make them match |
@@ -341,6 +343,12 @@ Findings on a definition (shown on the page, in `sf validate`, and in API errors
 - **Secrets stay out of code.** Credentials are added by the Host to a request. `context.env` never holds provider tokens, GitHub tokens or the control token, and logs are scrubbed.
 - **Calls are bounded.** Every call has a time, memory, size and concurrency limit and runs in its own process that the Host can kill.
 - **A function is not an operating-system boundary.** It runs as your user in a separate process, with the interpreter and the Host checks as the boundary. Run the whole Host in a container (see [Docker](docker.md)) when functions or stages handle untrusted input.
+
+### Where the code runs
+
+A call that belongs to a run whose stage has a container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`) runs its code inside that stage's container: the stage's function tools, its function verify checks and function routes judged while it is up. Every other call runs on the Host: stages without a sandbox, agent function tools, the console's Test and `sf` commands. Either way the Host answers every file, environment and network request the code makes, and the time limit and the 4-running, 16-waiting queue stay on the Host.
+
+In a container, the Host copies one self-contained runner file (the interpreter included) to `/tmp` the first time and starts it with the image's `node`. The image therefore needs `node` (and `sh`); the documented image (`docker/Dockerfile.bash-sandbox`) has both. Without `node` the call fails with `runtime_unavailable`, and nothing else about the stage changes.
 
 ## Known limits
 

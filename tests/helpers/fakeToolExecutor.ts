@@ -37,6 +37,9 @@ export function createFakeToolExecutor(options?: {
     workspace: { owner: LOCAL_OWNER, id: "fake", root },
     files,
     calls,
+    spawn() {
+      throw new Error("the fake executor does not spawn processes");
+    },
     async exec(input: ToolExecInput) {
       calls.push({
         op: "exec",

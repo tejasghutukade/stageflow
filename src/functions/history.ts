@@ -21,6 +21,7 @@ const DIAGNOSTIC_CODES = new Set([
   "missing_binding",
   "missing_fixture",
   "uncertain_outcome",
+  "runtime_unavailable",
   "source_limit",
   "input_limit",
   "output_limit",

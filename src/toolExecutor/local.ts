@@ -13,6 +13,9 @@ import {
   type ToolAccessMode,
   type ToolExecInput,
   type ToolExecutor,
+  type ToolProcess,
+  type ToolProcessExit,
+  type ToolSpawnInput,
   type ToolWorkspace,
 } from "./types.js";
 
@@ -271,6 +274,45 @@ function execEffect(
   );
 }
 
+function spawnProcess(
+  input: ToolSpawnInput,
+  root: string,
+  groups: Set<number>,
+): ToolProcess {
+  const child = spawn(input.command, [...input.args], {
+    cwd: input.cwd ?? root,
+    env: input.env ?? {},
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  if (child.pid !== undefined && process.platform !== "win32") {
+    pruneEndedGroups(groups);
+    groups.add(child.pid);
+  }
+  child.stdin.on("error", () => {});
+  const exited = new Promise<ToolProcessExit>((resolve) => {
+    child.once("error", (error: Error & { code?: string }) =>
+      resolve({ exitCode: null, signal: null, error }),
+    );
+    child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
+  });
+  const kill = () => killTree(child);
+  if (input.signal) {
+    if (input.signal.aborted) kill();
+    else input.signal.addEventListener("abort", kill, { once: true });
+    void exited.then(() => input.signal?.removeEventListener("abort", kill));
+  }
+  return {
+    pid: child.pid,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    wait: () => exited,
+    kill,
+  };
+}
+
 /** A host executor that can also kill everything it started, background processes included. */
 export type LocalToolExecutor = ToolExecutor & {
   /** SIGKILLs the process group of every command this executor spawned. A group that has already ended is skipped. */
@@ -291,6 +333,7 @@ export function createLocalToolExecutor(options: {
         execEffect(input, workspace.root, spawnHook, groups),
         input.signal ? { signal: input.signal } : undefined,
       ),
+    spawn: (input) => spawnProcess(input, workspace.root, groups),
     killProcessGroups: () => {
       pruneEndedGroups(groups);
       for (const pgid of groups) {

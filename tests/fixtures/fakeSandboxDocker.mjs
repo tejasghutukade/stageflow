@@ -10,6 +10,9 @@
 //     -> runs <command> with cwd set to that container's fake /workspace.
 //        Absolute /workspace paths in the command are rewritten to the temp
 //        directory. Not a chroot: the command can still name other host paths.
+//   exec -i [-e NAME]... [-w <dir>] <name> <program> <args>...
+//     -> runs <program> with stdio passed through (the ToolExecutor spawn path).
+//        /workspace in -w and the arguments is rewritten as above.
 //   cp <src> <dest>
 //     -> copies between a host path and <name>:/workspace/... . A trailing
 //        "/." copies directory contents. FAKE_DOCKER_FAIL_CP=1 forces failure.
@@ -17,7 +20,7 @@
 //     -> exits 0. Appends a "stop <name>" line to FAKE_DOCKER_LOG_FILE if set.
 //   volume rm <name>
 //     -> exits 0. Appends a "volume-rm <name>" line to FAKE_DOCKER_LOG_FILE if set.
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   cpSync,
@@ -135,6 +138,25 @@ if (subcommand === "run") {
     i += 1;
   }
   const name = args[i];
+  const rest = args.slice(i + 1);
+  if (rest[0] !== "bash") {
+    const workspace = workspaceFor(name);
+    mkdirSync(workspace, { recursive: true });
+    const workdirIndex = args.indexOf("-w");
+    const workdir = workdirIndex >= 0 && workdirIndex < i ? args[workdirIndex + 1] : MOUNT;
+    const cwd = workdir.replaceAll(MOUNT, workspace);
+    mkdirSync(cwd, { recursive: true });
+    const run = spawnSync(rest[0], rest.slice(1).map((arg) => arg.replaceAll(MOUNT, workspace)), {
+      cwd,
+      stdio: "inherit",
+      env: { ...process.env, HOME: workspace, PWD: cwd },
+    });
+    if (run.error) {
+      process.stderr.write(`fakeSandboxDocker: ${run.error.message}\n`);
+      process.exit(127);
+    }
+    process.exit(run.status ?? 137);
+  }
   const command = args[args.length - 1];
   const workspace = workspaceFor(name);
   mkdirSync(workspace, { recursive: true });

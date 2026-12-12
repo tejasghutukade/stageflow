@@ -50,6 +50,9 @@ function fakeCommand(
       if ("throws" in result) throw result.throws;
       return { exitCode: result.exit_code, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
     },
+    spawn: () => {
+      throw new Error("not used");
+    },
     readFile: unused,
     writeFile: unused,
     mkdir: unused,

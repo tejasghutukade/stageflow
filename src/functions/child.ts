@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import path from "node:path";
 import {
   Scope,
   newQuickJSWASMModuleFromVariant,
@@ -13,7 +12,6 @@ import {
   FUNCTION_JSON_BYTES_MAX,
   FUNCTION_LOG_BYTES_MAX,
   FUNCTION_MAX_PROMISE_JOBS,
-  isCapabilityResult,
   type FunctionCapabilityRequest,
   type FunctionCapabilityResult,
   type FunctionChildRequest,
@@ -90,22 +88,25 @@ type CapabilityCall = {
   body?: string;
 };
 
-type HostBridge = {
+export type HostBridge = {
   waiters: Promise<void>[];
   closed: boolean;
   call(input: CapabilityCall): Promise<FunctionCapabilityResult>;
   receive(message: FunctionCapabilityResult): void;
 };
 
-type LoadedQuickJs = {
+export type LoadedQuickJs = {
   module: QuickJSWASMModule;
   wasmFile: string;
   wasm: FunctionWasmVariant;
 };
 
+export type QuickJsLoader = (wasm: FunctionWasmVariant) => Promise<LoadedQuickJs>;
+
 export async function runFunctionChild(
   message: unknown,
   bridge: HostBridge = denyBridge(),
+  loader: QuickJsLoader = loadQuickJs,
 ): Promise<FunctionChildResponse> {
   const request = readRequest(message);
   if (!request) {
@@ -119,7 +120,7 @@ export async function runFunctionChild(
       disposed: false,
     };
   }
-  const loaded = await loadQuickJs(request.wasm);
+  const loaded = await loader(request.wasm);
   const logs = createLogBuffer();
   let hostStackOverflow = false;
   let response = baseResponse(loaded, logs);
@@ -517,7 +518,8 @@ function denyBridge(): HostBridge {
   };
 }
 
-function createIpcBridge(): HostBridge {
+/** Capability calls go to the Host through `send`; the Host's answers come back through `receive`. */
+export function createHostBridge(send: (message: FunctionCapabilityRequest) => boolean): HostBridge {
   const pending = new Map<string, (result: FunctionCapabilityResult) => void>();
   return {
     waiters: [],
@@ -540,7 +542,7 @@ function createIpcBridge(): HostBridge {
       return new Promise((resolve) => {
         pending.set(requestId, resolve);
         try {
-          const sent = process.send?.(payload) ?? false;
+          const sent = send(payload);
           if (!sent) {
             pending.delete(requestId);
             resolve({
@@ -749,51 +751,11 @@ function readRequest(message: unknown): FunctionChildRequest | undefined {
   };
 }
 
-function isHostStackOverflow(error: unknown): boolean {
+export function isHostStackOverflow(error: unknown): boolean {
   return error instanceof RangeError && /call stack/i.test(error.message);
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error instanceof Error) return error.message.slice(0, 500);
   return String(error).slice(0, 500);
-}
-
-function isDirectRun(): boolean {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  return path.resolve(entry) === fileURLToPath(import.meta.url);
-}
-
-if (isDirectRun()) {
-  const bridge = createIpcBridge();
-  let started = false;
-  process.on("message", (message: unknown) => {
-    if (isCapabilityResult(message)) {
-      bridge.receive(message);
-      return;
-    }
-    if (started) return;
-    started = true;
-    void runFunctionChild(message, bridge)
-      .then((response) => {
-        process.send?.(response);
-        process.exit(0);
-      })
-      .catch((error: unknown) => {
-        if (isHostStackOverflow(error)) {
-          process.kill(process.pid, "SIGKILL");
-          return;
-        }
-        process.send?.({
-          type: "result",
-          ok: false,
-          code: "exception",
-          message: errorText(error),
-          logs: "",
-          logsTruncated: false,
-          disposed: false,
-        });
-        process.exit(1);
-      });
-  });
 }

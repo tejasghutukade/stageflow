@@ -37,8 +37,6 @@
     "src/evals/engine/promptfoo/PromptfooEngine.ts",
     "src/evals/engine/promptfoo/guard.ts",
     "src/evals/engine/promptfoo/install.ts",
-    "src/functions/executor.ts",
-    "src/functions/hostExecutor.ts",
     "src/git/exec.ts",
     "src/preflight/toolchain.ts",
     "src/runtime/sandboxContainer.ts",
