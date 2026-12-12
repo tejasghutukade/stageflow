@@ -40,8 +40,9 @@ The list and its errors carry ids and codes only, never secrets.
 | MCP | `probe_project_mcp` returns `capability_disabled` (an error result) for a `stdio` server when `local_tool_servers` is off. |
 | Validation | A pipeline with a stage that needs a switched-off model family (`agent_backend:claude`, `model_provider:cursor`) or lists a `stdio` MCP server while `local_tool_servers` is off fails with `stage.capability_unavailable`. `sf validate`, the console editor and run start all report it. |
 | Email | With `inbound_email` off the Host watches no mailbox and fires no email trigger. |
-| Stored runs | A run that started before the capability was switched off fails its next stage attempt with `stage.capability_unavailable` instead of starting the stage. |
-| Console | The console reads the list once at load. With `provider_setup` off, the provider pages and connect screen show "Model providers are set up by the Host." The model picker leaves out switched-off families. |
+| Stored runs | A run that started before the capability was switched off fails its next stage attempt with `stage.capability_unavailable` instead of starting the stage. This covers new attempts, resuming a timed-out or interrupted stage, and answering a stage that waits for input. It also covers a stage that lists a `stdio` MCP server while `local_tool_servers` is off. |
+| Agents | With `local_tool_servers` off, an Agent turn that lists a `stdio` MCP server fails instead of starting the server. |
+| Console | The console reads the list once at load. With `provider_setup` off, the provider pages and connect screen show "Model providers are set up by the Host." The model picker leaves out switched-off families. The rail and Overview show the providers as "Set up by the Host" instead of checking each one's sign-in. |
 
 ## See also
 

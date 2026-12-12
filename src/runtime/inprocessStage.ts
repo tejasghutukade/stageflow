@@ -26,6 +26,7 @@ import type { DerivedBindingKind } from "./repositoryMaterialize.js";
 import {
   CAPABILITY_UNAVAILABLE_FINDING,
   capabilityUnavailableMessage,
+  localToolServerRefused,
   unavailableStageCapability,
 } from "../server/hostCapabilities.js";
 
@@ -56,13 +57,18 @@ export async function workerFallbackReason(
   return backend === "claude" ? "claude adapter runs its own tool loop" : undefined;
 }
 
-/** Why this stage may not start on this Host (its model or agent backend is switched off), or undefined. */
+/** Why this stage may not start on this Host (a local MCP server, its model or its agent backend is switched off), or undefined. */
 export async function stageCapabilityFailure(input: {
   stageId: string;
-  stage: Pick<LoadedStageConfig, "model" | "agent">;
+  stage: Pick<LoadedStageConfig, "model" | "agent" | "mcp">;
   pipelineAgent: string | undefined;
   projectRoot: string;
 }): Promise<string | undefined> {
+  for (const name of input.stage.mcp ?? []) {
+    if (await localToolServerRefused(input.projectRoot, name)) {
+      return `${CAPABILITY_UNAVAILABLE_FINDING}: Stage "${input.stageId}" uses MCP server "${name}", which starts a local command, and this Host does not offer local_tool_servers`;
+    }
+  }
   const manifest = await loadStageflowManifestOutcome(input.projectRoot).catch(() => undefined);
   const backend = resolveStageBackend({
     global: manifest?.ok === true ? asAgentBackendId(manifest.value.manifest.agent) : undefined,

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,13 @@ import { runProvidersCommand } from "../src/cli/providersCommand.js";
 import { HostConfigError, loadHostConfig } from "../src/config/hostConfig.js";
 import { validatePipeline } from "../src/config/validateCatalog.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
+import { resolveStageMcpServers } from "../src/config/resolveStageMcpServers.js";
+import { createRunStore } from "../src/runstore/createStore.js";
+import { attemptSessionPath } from "../src/runstore/workspaceLayout.js";
 import { stageCapabilityFailure } from "../src/runtime/inprocessStage.js";
+import { RunManager } from "../src/runtime/runManager.js";
+import { markStageInterrupted } from "../src/runtime/stageRecovery.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   localToolServerRefused,
   parseDisabledCapabilities,
@@ -19,6 +25,9 @@ import {
 import { startUiServer } from "../src/server/http.js";
 import { handleProviderRoutes } from "../src/server/providerRoutes.js";
 import { closeServer } from "./helpers/closeServer.js";
+import { okEnvelope } from "./helpers/envelopes.js";
+import { SAMPLE_TASK } from "./helpers/fixturePaths.js";
+import { waitFor } from "./helpers/waitFor.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
 const DISABLED = "STAGEFLOW_DISABLED_CAPABILITIES";
@@ -270,6 +279,83 @@ describe("validation and stored runs", () => {
       expect(await stageCapabilityFailure({ ...input, stage: { model: "anthropic/x" }, pipelineAgent: "claude" })).toContain("agent_backend:claude");
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails a stored run's next attempt when its stage uses a local MCP server", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-capabilities-mcp-"));
+    try {
+      await writeFile(
+        path.join(root, ".mcp.json"),
+        JSON.stringify({ mcpServers: { local: { command: "node" }, remote: { type: "http", url: "https://example.test/mcp" } } }),
+      );
+      const input = { stageId: "worker", stage: { model: "anthropic/x", mcp: ["remote", "local"] }, pipelineAgent: undefined, projectRoot: root };
+      expect(await stageCapabilityFailure(input)).toBeUndefined();
+      vi.stubEnv(DISABLED, "local_tool_servers");
+      expect(await stageCapabilityFailure(input)).toMatch(/^stage\.capability_unavailable: .*"local".*local_tool_servers/);
+      expect(await stageCapabilityFailure({ ...input, stage: { model: "anthropic/x", mcp: ["remote"] } })).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to start a local MCP server for an Agent or a stage", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-capabilities-resolve-"));
+    try {
+      await writeFile(
+        path.join(root, ".mcp.json"),
+        JSON.stringify({ mcpServers: { local: { command: "node" }, remote: { type: "http", url: "https://example.test/mcp" } } }),
+      );
+      const agent = { projectRoot: root, env: {}, scope: { kind: "agent" as const } };
+      await expect(resolveStageMcpServers({ ...agent, allowlist: ["local"] })).resolves.toHaveProperty("local");
+      vi.stubEnv(DISABLED, "local_tool_servers");
+      await expect(resolveStageMcpServers({ ...agent, allowlist: ["local"] })).rejects.toMatchObject({ code: "capability_disabled" });
+      await expect(resolveStageMcpServers({ projectRoot: root, env: {}, allowlist: ["local"] })).rejects.toMatchObject({
+        code: "capability_disabled",
+      });
+      await expect(resolveStageMcpServers({ ...agent, allowlist: ["remote"] })).resolves.toHaveProperty("remote");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails a resumed interrupted stage whose agent backend was switched off", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-capabilities-store-"));
+    try {
+      await mkdir(path.join(root, "stages"), { recursive: true });
+      await writeFile(
+        path.join(root, "stages", "worker.yaml"),
+        ["id: worker", "system_prompt: Do it.", "model: anthropic/claude-sonnet-4-5", "io:", "  input:", "    schema:", "      type: object", "  output:", "    schema:", "      type: object", ""].join("\n"),
+      );
+      const pipeline = path.join(root, "p.pipeline.yaml");
+      await writeFile(pipeline, ["id: p", "stages:", "  - id: worker", "    uses: ./stages/worker.yaml", ""].join("\n"));
+      const store = createRunStore({ rootDir: storeRoot });
+      const manager = new RunManager({
+        agent: scriptedFakeAgent([{ type: "never_emit" }, { type: "emit", envelope: okEnvelope("worker") }]),
+        store,
+        cwd: root,
+      });
+      const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline });
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      await waitFor(async () => (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "worker")?.status === "failed");
+      await markStageInterrupted({ store, runId: started.runId, stageId: "worker", reason: "orphaned_no_worker", status: "interrupted" });
+      await store.updateRunStatus(started.runId, "running");
+      const sessionFile = attemptSessionPath(store.getWorkspaceDir(started.runId), "worker", 1);
+      await mkdir(path.dirname(sessionFile), { recursive: true });
+      await writeFile(sessionFile, '{"role":"assistant","text":"partial"}\n');
+
+      await writeFile(path.join(root, "stageflow.yaml"), "version: 1\ncatalog:\n  pipelines:\n    - .\n  tasks: []\nagent: claude\n");
+      vi.stubEnv(DISABLED, "agent_backend:claude");
+      await manager.resumeTimedOutStage(started.runId, "worker");
+      await waitFor(async () => (await store.readRunMeta(started.runId)).status === "failed");
+      const worker = (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "worker");
+      expect(worker?.events.at(-1)).toMatchObject({ event: "failed" });
+      expect(worker?.events.at(-1)?.reason).toMatch(/^stage\.capability_unavailable: .*agent_backend:claude/);
+    } finally {
+      await rm(storeRoot, { recursive: true, force: true });
+      await cleanup();
     }
   });
 });
