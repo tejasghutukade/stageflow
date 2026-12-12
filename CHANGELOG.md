@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.26] - 2026-12-12
+
+### Changed
+- `STAGEFLOW_STAGE_EXECUTION` now defaults to `inprocess`: a Pi stage's model loop runs in the Host, with the curated stage environment and Host-held model credentials. It has no crash or memory isolation; a crash or a memory-hungry session affects the whole Host. To switch back, set `STAGEFLOW_STAGE_EXECUTION=process` and restart the Host. `process` is deprecated and stays for one release; the Host logs one deprecation line when it is set. Claude and `cursor/...` stages keep their stage worker in either mode.
+- Internal: stage attempts open their Pi session through one session-step primitive (`src/agent/sessionStep.ts`). It opens the model through `ModelAccess`, builds settings and compaction wiring, binds the built-in file and shell tools to the stage's tool executor and counts usage once. The two duplicated stage session paths (a new attempt and the answer reconstruct) are gone. No change to what a stage can do.
+
 ## [0.73.25] - 2026-12-12
 
 ### Added

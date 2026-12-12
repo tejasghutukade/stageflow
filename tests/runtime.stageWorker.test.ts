@@ -330,7 +330,7 @@ describe("stage worker feedback session modes", () => {
 describe("stage worker reload — inline pipeline run", () => {
   // Regression test: a stage worker (this is exactly what `sf internal
   // run-stage` runs — the real subprocess spawned per stage attempt in the
-  // default STAGEFLOW_STAGE_EXECUTION=process mode) has no memory of the
+  // STAGEFLOW_STAGE_EXECUTION=process mode) has no memory of the
   // parent process's in-memory pipeline object. It reloads everything from
   // the store via loadRunContext -> reloadPipelineForRun, which used to
   // require a stored pipeline_path unconditionally — but an inline pipeline

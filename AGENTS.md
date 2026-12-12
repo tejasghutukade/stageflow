@@ -41,7 +41,7 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `toolExecutor/` | Workspace I/O behind the agent's file and shell tools: interface, local and container executors, Pi operations adapters |
 | `runstore/` | SQLite run state under `$STAGEFLOW_HOME` (default `~/.stageflow/`) |
 | `runread/` | Shared run inspection helpers (`waitRun`, `readArtifact`, `waitingGates`, `tailStreamLog`, checkout views); used by MCP, HTTP, CLI, A2A, eval stage runner, debug bundle |
-| `agent/` | Pi coding agent adapter |
+| `agent/` | Pi coding agent adapter. `sessionStep.ts` (`openSessionStep`, `runSessionStep`) is the one place a Host Pi session is opened: model through `ModelAccess`, settings and context wiring, built-in file and shell tools bound to a `ToolExecutor`, usage counted once. Stage attempts use it; project agents and the operator agent move onto it next (#173) |
 | `agents/` | Project-owned conversational agents: service (definitions, revisions, sessions), chat turns, tool gate, approvals. Eval sessions (`source: "eval"`, `evalSession.ts`, `evalGate.ts`, `toolRisk.ts`) are agent sessions run for evals |
 | `mcp/` | Host MCP server and tools; registration goes through `withToolDefaults` in `defineTool.ts` (annotations from `src/toolkit/meta.ts` `TOOL_META`, listed schemas omit `$schema`, descriptions must not contain `/api/`) |
 | `server/` | HTTP routes for the operator console API: `http.ts` dispatches to `*Routes.ts` modules; `routeSupport.ts` has `readJsonBody` (16 MiB cap, `413 payload_too_large`, `400 invalid_json` / `invalid_body` / `invalid_path`) |

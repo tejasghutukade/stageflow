@@ -1,0 +1,216 @@
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { openSessionStep, runSessionStep, type SessionStepInput } from "../src/agent/sessionStep.js";
+import type { ModelAccess, OpenModelRuntimeInput } from "../src/models/modelAccess.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { createLocalToolExecutor } from "../src/toolExecutor/local.js";
+import { emptyStageUsage, type StageUsage } from "../src/types/usage.js";
+
+const PROVIDER = "faux-step";
+const MODEL = "tiny";
+const dirs: string[] = [];
+
+afterEach(async () => {
+  delete process.env.SF_SESSION_STEP_HOST_ONLY;
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true });
+});
+
+async function scripted(contextWindow = 100_000) {
+  const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-"));
+  dirs.push(root);
+  const faux = createFauxCore({ models: [{ id: MODEL, contextWindow, maxTokens: 1000 }] });
+  const opened: OpenModelRuntimeInput[] = [];
+  const modelAccess: ModelAccess = {
+    async openModelRuntime(input) {
+      opened.push(input);
+      const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+      runtime.registerProvider(PROVIDER, {
+        api: faux.api,
+        streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
+        baseUrl: "http://localhost:0",
+        apiKey: "test",
+        models: [{
+          id: MODEL,
+          name: MODEL,
+          contextWindow,
+          maxTokens: 1000,
+          input: ["text"],
+          reasoning: false,
+          cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+        }],
+      });
+      return runtime;
+    },
+  };
+  const executor = createLocalToolExecutor({
+    workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+  });
+  const base = (overrides: Partial<SessionStepInput> = {}): SessionStepInput => ({
+    owner: LOCAL_OWNER,
+    purpose: "stage",
+    modelAccess,
+    modelRef: `${PROVIDER}/${MODEL}`,
+    cwd: root,
+    agentDir: path.join(root, "agent"),
+    sessionManager: SessionManager.inMemory(root),
+    systemPrompt: "You are a test session.",
+    context: { workingState: true },
+    tools: () => ({
+      names: ["read", "bash", "write", "edit", "grep", "find", "ls"],
+      custom: [],
+      builtins: { executor, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", SF_SESSION_STEP_MARK: "curated" } },
+    }),
+    ...overrides,
+  });
+  return { root, faux, opened, base };
+}
+
+function toolResultTexts(messages: readonly unknown[]): string[] {
+  return messages
+    .filter((m): m is { role: string; content: Array<{ type: string; text?: string }> } =>
+      typeof m === "object" && m !== null && (m as { role?: unknown }).role === "toolResult")
+    .map((m) => m.content.map((c) => c.text ?? "").join(""));
+}
+
+function assistantUsageSum(messages: readonly unknown[]): { input: number; output: number } {
+  let input = 0;
+  let output = 0;
+  for (const m of messages) {
+    const msg = m as { role?: string; usage?: { input: number; output: number } };
+    if (msg.role !== "assistant" || !msg.usage) continue;
+    input += msg.usage.input;
+    output += msg.usage.output;
+  }
+  return { input, output };
+}
+
+describe("runSessionStep", () => {
+  it("opens the model only through ModelAccess with the caller's owner and purpose", async () => {
+    const { faux, opened, base } = await scripted();
+    faux.setResponses([fauxAssistantMessage("done")]);
+    const out = await runSessionStep({ ...base({ purpose: "agent" }), run: { prompt: "hi" } });
+    expect(out.ok).toBe(true);
+    expect(opened).toEqual([{ owner: LOCAL_OWNER, purpose: "agent" }]);
+  });
+
+  it("returns a failure when model access is unavailable", async () => {
+    const { base } = await scripted();
+    const out = await runSessionStep({
+      ...base({ modelAccess: { openModelRuntime: async () => undefined } }),
+      run: { prompt: "hi" },
+    });
+    expect(out).toEqual({
+      ok: false,
+      failure: { kind: "model_access_unavailable", message: "Model access is unavailable." },
+    });
+  });
+
+  it("returns the tools callback's refusal as a failure", async () => {
+    const { base } = await scripted();
+    const out = await runSessionStep({ ...base({ tools: () => "no tools for you" }), run: { prompt: "hi" } });
+    expect(out).toEqual({ ok: false, failure: { kind: "tools_rejected", message: "no tools for you" } });
+  });
+
+  it("adds the context wiring's working_state tool to the allowlist", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([fauxAssistantMessage("done")]);
+    const opened = await openSessionStep(base());
+    if (!opened.ok) throw new Error(opened.failure.message);
+    expect(opened.step.toolNames).toContain("working_state");
+    await opened.step.shutdown();
+  });
+
+  it("runs built-in bash through the executor with the given environment, not the Host's", async () => {
+    const { faux, base } = await scripted();
+    process.env.SF_SESSION_STEP_HOST_ONLY = "host-secret";
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", {
+        command: 'echo "mark=$SF_SESSION_STEP_MARK host=${SF_SESSION_STEP_HOST_ONLY:-absent}"',
+      })),
+      fauxAssistantMessage("done"),
+    ]);
+    const out = await runSessionStep({ ...base(), run: { prompt: "run it" } });
+    if (!out.ok) throw new Error(out.failure.message);
+    const results = toolResultTexts(out.messages);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toContain("mark=curated host=absent");
+  });
+
+  it("abort stops a running bash", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30" })),
+      fauxAssistantMessage("never reached"),
+    ]);
+    const controller = new AbortController();
+    const started = Date.now();
+    const out = await runSessionStep({
+      ...base({
+        onEvent: (event) => {
+          if (event.type === "tool_execution_start") setTimeout(() => controller.abort(), 200);
+        },
+      }),
+      run: { prompt: "sleep" },
+      signal: controller.signal,
+    });
+    if (!out.ok) throw new Error(out.failure.message);
+    expect(out.result.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(faux.state.callCount).toBe(1);
+  });
+
+  it("runs compaction on context overflow", async () => {
+    const { faux, base } = await scripted();
+    const bulk = "lorem ipsum dolor sit amet ".repeat(5000);
+    const events: string[] = [];
+    faux.setResponses([
+      fauxAssistantMessage(bulk),
+      fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "prompt is too long: 500000 tokens > 100000 maximum",
+      }),
+      fauxAssistantMessage("summary of the earlier conversation"),
+      fauxAssistantMessage("recovered answer"),
+    ]);
+    const opened = await openSessionStep(base({ onEvent: (event) => events.push(event.type) }));
+    if (!opened.ok) throw new Error(opened.failure.message);
+    try {
+      await opened.step.run({ prompt: `first question ${bulk}` });
+      await opened.step.run({ prompt: "second question" });
+    } finally {
+      await opened.step.shutdown();
+    }
+    expect(events).toContain("compaction_end");
+    expect(faux.state.callCount).toBe(4);
+  });
+
+  it("counts usage once, into the caller's ledger and per run", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", { command: "echo one" })),
+      fauxAssistantMessage("first done"),
+      fauxAssistantMessage("second done"),
+    ]);
+    const ledger: StageUsage = emptyStageUsage();
+    const opened = await openSessionStep(base({ usage: ledger }));
+    if (!opened.ok) throw new Error(opened.failure.message);
+    const { step } = opened;
+    try {
+      const first = await step.run({ prompt: "one" });
+      const afterFirst = assistantUsageSum(step.session.messages);
+      expect(first.usage.models[MODEL]?.outputTokens).toBe(afterFirst.output);
+      const second = await step.run({ prompt: "two" });
+      const total = assistantUsageSum(step.session.messages);
+      expect(step.usage).toBe(ledger);
+      expect(ledger.models[MODEL]?.inputTokens).toBe(total.input);
+      expect(ledger.models[MODEL]?.outputTokens).toBe(total.output);
+      expect(second.usage.models[MODEL]?.outputTokens).toBe(total.output - afterFirst.output);
+    } finally {
+      await step.shutdown();
+    }
+  });
+});

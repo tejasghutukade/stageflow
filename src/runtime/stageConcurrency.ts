@@ -17,6 +17,16 @@ export const STAGE_EXECUTION_ENV = "STAGEFLOW_STAGE_EXECUTION";
 
 export type StageExecutionMode = "process" | "inprocess";
 
+export const PROCESS_MODE_DEPRECATION =
+  "STAGEFLOW_STAGE_EXECUTION=process is deprecated and will be removed in a later release: Pi stages run in the Host by default (inprocess). Claude and cursor/... stages keep their stage worker.";
+
+let processModeWarned = false;
+
+/**
+ * How Pi stages run: `inprocess` (the default; the model loop runs in the Host, with no crash or memory isolation)
+ * or `process` (a worker child process per stage; deprecated, kept for one release). Claude and Cursor stages use
+ * a worker in either mode. Choosing `process` through the environment logs one deprecation line per Host process.
+ */
 export function readStageExecutionMode(
   env: Record<string, string | undefined> = process.env,
   override?: StageExecutionMode,
@@ -24,14 +34,14 @@ export function readStageExecutionMode(
   if (override !== undefined) {
     return override;
   }
-  if (env.VITEST === "true") {
-    return "inprocess";
+  if (env[STAGE_EXECUTION_ENV] === "process") {
+    if (!processModeWarned) {
+      processModeWarned = true;
+      console.error(`[stageflow] ${PROCESS_MODE_DEPRECATION}`);
+    }
+    return "process";
   }
-  const raw = env[STAGE_EXECUTION_ENV];
-  if (raw === "inprocess" || raw === "process") {
-    return raw;
-  }
-  return "process";
+  return "inprocess";
 }
 
 export function readMaxActiveStagesPerRun(

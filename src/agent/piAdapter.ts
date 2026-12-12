@@ -13,6 +13,10 @@
  * Built-in providers (anthropic, openai, …) need no support module: sealed
  * session + resolveCliModel after bindExtensions is enough.
  *
+ * The session itself is opened by `openSessionStep` (`sessionStep.ts`); this
+ * file keeps the stage-specific parts: envelope contract, stage tools, MCP
+ * filtering, browser and the HITL yield loop.
+ *
  * Lifecycle: create persisted session under the stage workspace →
  * bindExtensions → setModel → `prompt()` → bounded abort + `dispose()` in
  * finally (session file is kept). Stage completion is signaled only by
@@ -36,14 +40,11 @@ import { BROWSER_SKILL_NAME } from "../config/builtinSkills.js";
 import {
   type AgentSession,
   type ExtensionFactory,
-  type InlineExtension,
-  DefaultResourceLoader,
+  type DefaultResourceLoader,
   defineTool,
   getAgentDir,
-  type ModelRuntime,
-  resolveCliModel,
   SessionManager,
-  type SettingsManager,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createHostModelAccess, createLocalModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -61,17 +62,20 @@ import {
 } from "../runtime/stageMcpHost.js";
 import { callStageMcpTool, listStageMcpTools } from "../runtime/stageMcpWorker.js";
 import { StageMcpError } from "../config/resolveStageMcpServers.js";
-import {
-  attachIsolatedMcp,
-  UNREQUESTED_MCP_ADAPTER_TOOLS,
-} from "./piIsolatedMcp.js";
+import { UNREQUESTED_MCP_ADAPTER_TOOLS } from "./piIsolatedMcp.js";
 import {
   createToolOutputBudgetExtension,
   STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
 } from "./toolOutputBudgetExtension.js";
 import { TOOL_OUTPUT_ARTIFACT_DIR } from "./toolOutputSpill.js";
 import { readCheckoutAgentsContext } from "./checkoutContext.js";
-import { createPiAgentSession } from "./piSessionFactory.js";
+import {
+  addAssistantMessageUsage,
+  openSessionStep,
+  SESSION_BUILTIN_TOOL_NAMES,
+  type SessionBuiltinTools,
+  type SessionStep,
+} from "./sessionStep.js";
 import { isAdvancingEnvelope } from "../envelope/check.js";
 import { formatFeedbackLoopContext } from "../prompt/feedbackLoopContext.js";
 import { formatPriorEnvelope } from "../prompt/priorEnvelope.js";
@@ -96,7 +100,6 @@ import {
   type AskOperatorWaitBridge,
 } from "../tools/askOperator.js";
 import { createWriteStageArtifactTool } from "../tools/writeStageArtifact.js";
-import { createStageFileTools } from "./stageFileTools.js";
 import { createSendEmailTool } from "../tools/sendEmail.js";
 import { createSendMessageTool } from "../tools/sendMessage.js";
 import { createMemoryStoreBashDenyExtension } from "../memory/bashDeny.js";
@@ -127,11 +130,10 @@ import type {
 import { runtimeStageId, runStageViaOpen } from "./port.js";
 import type { StageGateKind } from "../types/stage.js";
 import {
-  addCompactionUsage,
   compactionActivityEvent,
   type CompactionEndSessionEvent,
 } from "./compactionEvents.js";
-import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.js";
+import { emptyStageUsage, type StageUsage } from "../types/usage.js";
 import {
   TIMEOUT_ABORT_TOOL_RESULT,
   composeTimeoutResumePrompt,
@@ -150,8 +152,6 @@ import {
 
 export { STAGEFLOW_PATH_DENIED };
 import {
-  assemblePiSessionLoader,
-  createPiSessionContext,
   mcpExtensionTools,
   mcpToolMetadataMissing,
   prepareProviderForSession,
@@ -164,7 +164,6 @@ import { WORKING_STATE_GUIDANCE } from "../compaction/workingState.js";
 import { inProcessBrowserEnv, SANDBOX_MOUNT_PATH, sandboxBrowserEnv } from "../runtime/sandboxContainer.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import { createLocalToolExecutor } from "../toolExecutor/local.js";
-import { withExecEnv } from "../toolExecutor/execEnv.js";
 export { createSealedResourceLoader } from "./piSessionFactory.js";
 
 export const STAGEFLOW_PATH_DENY_EXTENSION_NAME = "stageflow-path-deny";
@@ -523,29 +522,6 @@ export type RouteSessionEventToProgressOptions = {
   usage?: StageUsage;
 };
 
-type PiAssistantUsage = {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-};
-
-/** Merge one assistant message's usage/cost (as reported by pi-ai) into the stage-level accumulator. */
-function mergePiAssistantUsage(usage: StageUsage, message: unknown): void {
-  if (!message || typeof message !== "object") return;
-  const msg = message as { role?: unknown; model?: unknown; usage?: unknown };
-  if (msg.role !== "assistant" || typeof msg.model !== "string" || !msg.usage) return;
-  const u = msg.usage as PiAssistantUsage;
-  addModelUsage(usage, msg.model, {
-    inputTokens: u.input,
-    outputTokens: u.output,
-    cacheReadInputTokens: u.cacheRead,
-    cacheCreationInputTokens: u.cacheWrite,
-    costUsd: u.cost?.total ?? 0,
-  });
-}
-
 /**
  * Adapter-edge routing: stream deltas to the observer, map milestones to
  * StageActivityEvent. Verbose thinking / live tool partials go to observer
@@ -587,7 +563,7 @@ export function routeSessionEventToProgress(
   if (event.type === "message_end" || event.type === "agent_end") {
     observer.onStreamBoundary();
     if (usage && event.type === "message_end") {
-      mergePiAssistantUsage(usage, event.message);
+      addAssistantMessageUsage(usage, event.message);
     }
   }
 
@@ -613,7 +589,6 @@ export function routeSessionEventToProgress(
 function attachStageProgress(
   session: AgentSession,
   onActivity?: (event: StageActivityEvent) => void,
-  usage?: StageUsage,
   onAssistantTextDelta?: (delta: string) => void,
 ): () => void {
   const observer = createStageActivityObserver({
@@ -626,11 +601,10 @@ function attachStageProgress(
 
   const unsubscribe = session.subscribe((event) => {
     const raw = event as unknown as Record<string, unknown>;
-    routeSessionEventToProgress(raw, { observer, verbose, usage });
+    routeSessionEventToProgress(raw, { observer, verbose });
     if (raw.type === "compaction_end") {
       lastContextPercent = -1;
       const end = raw as unknown as CompactionEndSessionEvent;
-      if (usage) addCompactionUsage(usage, session.model?.id, end);
       observer.onActivity(compactionActivityEvent(end, session.getContextUsage()?.tokens ?? null));
       const after = end.result?.estimatedTokensAfter;
       const window = session.getContextUsage()?.contextWindow ?? 0;
@@ -927,26 +901,6 @@ export function collectMcpExtensionToolNames(
     else names.push(name);
   }
   return unrequested.length > 0 ? { ok: false, unrequested } : { ok: true, names };
-}
-
-async function shutdownSession(session: AgentSession | undefined): Promise<void> {
-  if (!session) {
-    return;
-  }
-  // Bound abort: waitForIdle can hang if a provider bridge is mid-flight.
-  try {
-    await Promise.race([
-      session.abort(),
-      new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
-    ]);
-  } catch {
-    // ignore abort errors during teardown
-  }
-  try {
-    session.dispose();
-  } catch {
-    // ignore dispose errors during teardown
-  }
 }
 
 function resultFromCapture(capture: EmitCapture, providerError?: string): StageRunResult {
@@ -1252,12 +1206,7 @@ export type ReconstructedStageSession = {
 };
 
 type StageSessionWiring = {
-  sessionManager: SessionManager;
-  modelRuntime: ModelRuntime;
-  settingsManager: SettingsManager;
-  loader: DefaultResourceLoader;
-  tools: string[];
-  customTools: ReturnType<typeof defineTool>[];
+  step: SessionStep;
   emitDefName: string;
   askOperatorDefName?: string;
   artifactDefName?: string;
@@ -1267,8 +1216,6 @@ type StageSessionWiring = {
   capture: EmitCapture;
   usage: StageUsage;
   askWaitChannel: AskOperatorWaitChannel;
-  connecting?: Promise<void>;
-  cancelConnecting?: () => void;
 };
 
 async function prepareStageSessionWiring(
@@ -1407,16 +1354,7 @@ async function prepareStageSessionWiring(
     killToolProcesses?.();
   };
 
-  let attached: Awaited<ReturnType<typeof attachIsolatedMcp>> | undefined;
   try {
-    const modelRuntime = await modelAccess.openModelRuntime({
-      owner: input.owner ?? LOCAL_OWNER,
-      purpose: "stage",
-      ...(roots.authPath && input.execEnv === undefined
-        ? { binding: { authPath: roots.authPath } }
-        : {}),
-    });
-    if (modelRuntime === undefined) return { ok: false, reason: "Model access is unavailable." };
     const hostLogin = readFrozenHostLoginServers(
       hostLoginAttemptKey({
         runId: input.runId,
@@ -1427,63 +1365,18 @@ async function prepareStageSessionWiring(
     const workerMcpServers = omitFrozenHostLogin(input.resolvedMcpServers, hostLogin);
     const mcpSnapshot =
       Object.keys(workerMcpServers).length > 0 ? workerMcpServers : undefined;
-    attached = await attachIsolatedMcp(mcpSnapshot, {
-      lifecycle: "eager",
-    });
-    const failAfterAttach = (reason: string): StageRunResult => {
-      attached?.cancel?.();
-      restoreProvider?.();
-      return { ok: false, reason };
-    };
-    const sessionContext = createPiSessionContext({
-      workingState: true,
-      independence: stageIndependencePolicy(input.stage.independence).level,
-    });
-    const { settingsManager, contextWiring } = sessionContext;
-    const leadingExtensions: InlineExtension[] = [
-      {
-        name: STAGEFLOW_PATH_DENY_EXTENSION_NAME,
-        factory: createDurableRootPathDenyExtension({
-          runWorkspaceDir: roots.runWorkspaceDir,
-          durableRoot: globalStageflowHome(),
-          ...(roots.checkoutRoot !== undefined
-            ? { checkoutRoot: roots.checkoutRoot }
-            : {}),
-        }),
-      },
-      ...(input.stage.memories?.length
-        ? [{
-            name: "stageflow-memory-bash-deny",
-            factory: createMemoryStoreBashDenyExtension({ home: globalStageflowHome() }),
-          }]
-        : []),
-      {
-        name: STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
-        factory: createToolOutputBudgetExtension({
-          runWorkspaceDir: roots.runWorkspaceDir,
-          stageId: runtimeStageId(input),
-          attempt: roots.attempt ?? 1,
-          turnCapped: new Set(["read", "bash", "grep", "find", "ls"]),
-          exempt: new Set([
-            "read",
-            "bash",
-            "grep",
-            "find",
-            "ls",
-            ...contextWiring.budgetExemptNames,
-            emitDef.name,
-            artifactDef.name,
-            askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
-            ...(publishDef !== undefined ? [publishDef.name] : []),
-          ]),
-        }),
-      },
-    ];
     const checkoutContext = await readCheckoutAgentsContext(input);
-    const assembled = await assemblePiSessionLoader({
+    const opened = await openSessionStep({
+      owner: input.owner ?? LOCAL_OWNER,
+      purpose: "stage",
+      modelAccess,
+      ...(roots.authPath && input.execEnv === undefined
+        ? { binding: { authPath: roots.authPath } }
+        : {}),
+      modelRef: input.stage.model ?? "",
       cwd: roots.cwd,
       agentDir: roots.agentDir,
-      context: sessionContext,
+      sessionManager,
       systemPrompt: composeStagePiSystemPrompt(
         input,
         emitDef.name,
@@ -1492,255 +1385,229 @@ async function prepareStageSessionWiring(
         checkoutContext,
       ),
       systemPromptIncludesGuidance: true,
-      leadingExtensions,
-      attached,
-      additionalExtensionPaths,
-      additionalSkillPaths,
-      ...(attached.extensionFactories !== undefined && mcpSnapshot !== undefined
-        ? { warmMcp: { servers: mcpSnapshot, cwd: roots.cwd } }
-        : {}),
-    });
-    if (!assembled.ok) {
-      const failure = assembled.failure;
-      if (failure.kind === "mcp_warm_failed") {
-        return failAfterAttach(
-          failure.error instanceof Error ? failure.error.message : String(failure.error),
-        );
-      }
-      if (failure.kind === "mcp_metadata_missing") {
-        return failAfterAttach(
-          `MCP tool metadata unavailable for: ${Object.keys(mcpSnapshot ?? {}).join(", ")}`,
-        );
-      }
-      return failAfterAttach(`Failed to load Pi extension(s): ${failure.detail}`);
-    }
-    const loader = assembled.loader;
-
-    const skillDiagnostics = loader
-      .getSkills()
-      .diagnostics.filter((d) => d.type === "error" || d.type === "collision");
-    if (skillDiagnostics.length > 0) {
-      return failAfterAttach(
-        `Failed to load skill(s): ${skillDiagnostics
-          .map((d) => (d.path !== undefined ? `${d.path}: ${d.message}` : d.message))
-          .join("; ")}`,
-      );
-    }
-    if (
-      input.stage.skill !== undefined &&
-      !loader.getSkills().skills.some((skill) => skill.name === input.stage.skill)
-    ) {
-      return failAfterAttach(`Skill "${input.stage.skill}" is not installed`);
-    }
-
-    const customTools: StageSessionWiring["customTools"] = askTool
-      ? [emitTool, askTool, artifactTool]
-      : [emitTool, artifactTool];
-    if (publishTool) customTools.push(publishTool);
-    const tools = resolveStageToolNames(
-      emitDef.name,
-      artifactDef.name,
-      askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
-      gateKinds,
-      publishTool !== undefined,
-    );
-    tools.push(...contextWiring.toolNames);
-    if (attached.extensionFactories !== undefined) {
-      const mcpTools = collectMcpExtensionToolNames(loader);
-      if (!mcpTools.ok) {
-        return failAfterAttach(
-          `MCP adapter registered unrequested tool(s): ${mcpTools.unrequested.join(", ")}`,
-        );
-      }
-      tools.push(...filterStageWorkerMcpToolNames(
-        input.stage,
-        Object.keys(mcpSnapshot ?? {}),
-        mcpTools.names,
-      ));
-    }
-    if (input.channels && input.stage.channels?.some(channel => channel.operations.includes("send"))) {
-      const definition = createSendMessageTool(input.channels);
-      customTools.push(defineTool({
-        ...definition,
-        constrainedSampling: { type: "json_schema", strict: "prefer" },
-      }));
-      tools.push(definition.name);
-    }
-    if (input.memory) {
-      for (const definition of memorySession(input.memory).tools) {
-        customTools.push(defineTool({
-          ...definition,
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-        }));
-        tools.push(definition.name);
-      }
-    }
-    if (input.email) {
-      const permitted = new Set(input.stage.email?.flatMap(permission => permission.operations));
-      const definitions = [
-        permitted.has("send") ? createSendEmailTool(input.email) : undefined,
-        permitted.has("reply") ? createReplyEmailTool(input.email) : undefined,
-        permitted.has("search") ? createSearchEmailTool(input.email) : undefined,
-        permitted.has("getMessage") ? createGetEmailTool(input.email) : undefined,
-        permitted.has("downloadAttachment") ? createDownloadEmailAttachmentTool(input.email) : undefined,
-      ];
-      for (const definition of definitions) if (definition) {
-        customTools.push(defineTool({
-          ...definition,
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-        }));
-        tools.push(definition.name);
-      }
-    }
-    const toolWorkspaceId = `${input.runId ?? "local"}:${runtimeStageId(input)}:${roots.attempt ?? 1}`;
-    if (roots.containerName !== undefined) {
-      const browserEnv = sandboxBrowserEnv({ ...process.env, ...input.browserEnv });
-      const executor = createContainerToolExecutor({
-        workspace: {
-          owner: input.owner ?? LOCAL_OWNER,
-          id: toolWorkspaceId,
-          root: SANDBOX_MOUNT_PATH,
+      context: {
+        workingState: true,
+        independence: stageIndependencePolicy(input.stage.independence).level,
+      },
+      leadingExtensions: (contextWiring) => [
+        {
+          name: STAGEFLOW_PATH_DENY_EXTENSION_NAME,
+          factory: createDurableRootPathDenyExtension({
+            runWorkspaceDir: roots.runWorkspaceDir,
+            durableRoot: globalStageflowHome(),
+            ...(roots.checkoutRoot !== undefined
+              ? { checkoutRoot: roots.checkoutRoot }
+              : {}),
+          }),
         },
-        containerName: roots.containerName,
-        ...(browserEnv !== undefined ? { shellEnv: browserEnv } : {}),
-        ...(roots.containerDockerBin !== undefined
-          ? { dockerBin: roots.containerDockerBin }
-          : {}),
-      });
-      customTools.push(
-        ...createStageFileTools({
-          executor,
-          ...(roots.readonlyDir !== undefined ? { readonlyDir: roots.readonlyDir } : {}),
-          ...(input.stage.independence === "open"
-            ? { missingFileGuidance: OPEN_CHANGE_APPROACH_INSTRUCTION }
-            : {}),
-        }),
-      );
-    } else {
-      const missingBrowserEnv = inProcessBrowserEnv(input.browserEnv);
-      const localExecutor = createLocalToolExecutor({
-        workspace: {
-          owner: input.owner ?? LOCAL_OWNER,
-          id: toolWorkspaceId,
-          root: roots.cwd,
+        ...(input.stage.memories?.length
+          ? [{
+              name: "stageflow-memory-bash-deny",
+              factory: createMemoryStoreBashDenyExtension({ home: globalStageflowHome() }),
+            }]
+          : []),
+        {
+          name: STAGEFLOW_TOOL_OUTPUT_EXTENSION_NAME,
+          factory: createToolOutputBudgetExtension({
+            runWorkspaceDir: roots.runWorkspaceDir,
+            stageId: runtimeStageId(input),
+            attempt: roots.attempt ?? 1,
+            turnCapped: new Set(["read", "bash", "grep", "find", "ls"]),
+            exempt: new Set([
+              "read",
+              "bash",
+              "grep",
+              "find",
+              "ls",
+              ...contextWiring.budgetExemptNames,
+              emitDef.name,
+              artifactDef.name,
+              askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
+              ...(publishDef !== undefined ? [publishDef.name] : []),
+            ]),
+          }),
         },
-        ...(missingBrowserEnv !== undefined
-          ? {
-              spawnHook: (context) => ({
-                ...context,
-                env: { ...context.env, ...missingBrowserEnv },
-              }),
-            }
-          : {}),
-      });
-      const executor =
-        input.execEnv !== undefined
-          ? withExecEnv(localExecutor, input.execEnv)
-          : localExecutor;
-      if (input.execEnv !== undefined) {
-        killToolProcesses = () => localExecutor.killProcessGroups();
-      }
-      customTools.push(...createStageFileTools({ executor }));
-    }
-    if (functionAttachments.length > 0) {
-      const projectRoot = functionCatalogRoot(input);
-      const resolved = await resolveFunctionTools({
-        projectRoot,
-        attachments: functionAttachments,
-        execution: () => ({
-          stage: runtimeStageId(input),
-          attempt: roots.attempt ?? 1,
-          ...(input.runId !== undefined ? { run: input.runId } : {}),
-        }),
-        place: stageFunctionCallPlace({
-          runWorkspaceDir: roots.runWorkspaceDir,
-          stageId: runtimeStageId(input),
-          attempt: roots.attempt,
-          checkoutRoot: roots.checkoutRoot,
-          cwd: roots.cwd,
-          containerName: roots.containerName,
-          containerDockerBin: roots.containerDockerBin,
-          synced: false,
-        }),
-      });
-      if (!resolved.ok) return failAfterAttach(resolved.reason);
-      const reserved = new Set([
-        ...tools,
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "grep",
-        "find",
-        "ls",
-        "working_state",
-      ]);
-      for (const tool of resolved.tools) {
-        if (reserved.has(tool.name)) {
-          return failAfterAttach(`Function tool "${tool.name}" collides with an existing tool`);
+      ],
+      extensionPaths: additionalExtensionPaths,
+      skillPaths: additionalSkillPaths,
+      mcp: { servers: mcpSnapshot, lifecycle: "eager" },
+      onSessionCreated: () => {
+        ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
+      },
+      onResolvedModel: (resolved) =>
+        input.onResolvedModel?.({ stageId: runtimeStageId(input), ...resolved }),
+      usage,
+      tools: async ({ loader, wiring: contextWiring, mcpAttached }) => {
+        const skillDiagnostics = loader
+          .getSkills()
+          .diagnostics.filter((d) => d.type === "error" || d.type === "collision");
+        if (skillDiagnostics.length > 0) {
+          return `Failed to load skill(s): ${skillDiagnostics
+            .map((d) => (d.path !== undefined ? `${d.path}: ${d.message}` : d.message))
+            .join("; ")}`;
         }
-        reserved.add(tool.name);
-        customTools.push(defineTool({
-          name: tool.name,
-          label: tool.name,
-          description: tool.description,
-          parameters: Type.Unsafe(tool.parameters),
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (callId: string, args: unknown) => {
-            const result = await tool.run(args, callId);
-            if (!result.ok) throw new Error(result.text);
-            return { content: [{ type: "text" as const, text: result.text }], details: {} };
-          },
-        }));
-        tools.push(tool.name);
-      }
-    }
-    if (hostLogin.length > 0) {
-      const listed = await listStageMcpTools({
-        runId: input.runId,
-        stageId: runtimeStageId(input),
-        attempt: roots.attempt,
-        stage: input.stage,
-      });
-      if (!listed.ok) return failAfterAttach(listed.code);
-      for (const tool of listed.tools) {
-        const name = stageMcpSessionToolName(tool.server, tool.name);
-        if (tools.includes(name)) return failAfterAttach(`MCP tool "${name}" collides with an existing tool`);
-        customTools.push(defineTool({
-          name,
-          label: name,
-          description: tool.description ?? name,
-          parameters: Type.Unsafe(tool.inputSchema ?? { type: "object" }),
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (_callId: string, args: unknown) => {
-            const view = await callStageMcpTool({
-              runId: input.runId,
+        if (
+          input.stage.skill !== undefined &&
+          !loader.getSkills().skills.some((skill) => skill.name === input.stage.skill)
+        ) {
+          return `Skill "${input.stage.skill}" is not installed`;
+        }
+
+        const customTools: ToolDefinition[] = askTool
+          ? [emitTool, askTool, artifactTool]
+          : [emitTool, artifactTool];
+        if (publishTool) customTools.push(publishTool);
+        const tools = resolveStageToolNames(
+          emitDef.name,
+          artifactDef.name,
+          askDef?.name ?? ASK_OPERATOR_TOOL_NAME,
+          gateKinds,
+          publishTool !== undefined,
+        );
+        tools.push(...contextWiring.toolNames);
+        if (mcpAttached) {
+          const mcpTools = collectMcpExtensionToolNames(loader);
+          if (!mcpTools.ok) {
+            return `MCP adapter registered unrequested tool(s): ${mcpTools.unrequested.join(", ")}`;
+          }
+          tools.push(...filterStageWorkerMcpToolNames(
+            input.stage,
+            Object.keys(mcpSnapshot ?? {}),
+            mcpTools.names,
+          ));
+        }
+        if (input.channels && input.stage.channels?.some(channel => channel.operations.includes("send"))) {
+          const definition = createSendMessageTool(input.channels);
+          customTools.push(defineTool({
+            ...definition,
+            constrainedSampling: { type: "json_schema", strict: "prefer" },
+          }));
+          tools.push(definition.name);
+        }
+        if (input.memory) {
+          for (const definition of memorySession(input.memory).tools) {
+            customTools.push(defineTool({
+              ...definition,
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+            }));
+            tools.push(definition.name);
+          }
+        }
+        if (input.email) {
+          const permitted = new Set(input.stage.email?.flatMap(permission => permission.operations));
+          const definitions = [
+            permitted.has("send") ? createSendEmailTool(input.email) : undefined,
+            permitted.has("reply") ? createReplyEmailTool(input.email) : undefined,
+            permitted.has("search") ? createSearchEmailTool(input.email) : undefined,
+            permitted.has("getMessage") ? createGetEmailTool(input.email) : undefined,
+            permitted.has("downloadAttachment") ? createDownloadEmailAttachmentTool(input.email) : undefined,
+          ];
+          for (const definition of definitions) if (definition) {
+            customTools.push(defineTool({
+              ...definition,
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+            }));
+            tools.push(definition.name);
+          }
+        }
+        const builtins = stageBuiltinTools(input, (kill) => {
+          killToolProcesses = kill;
+        });
+        if (functionAttachments.length > 0) {
+          const projectRoot = functionCatalogRoot(input);
+          const resolved = await resolveFunctionTools({
+            projectRoot,
+            attachments: functionAttachments,
+            execution: () => ({
+              stage: runtimeStageId(input),
+              attempt: roots.attempt ?? 1,
+              ...(input.runId !== undefined ? { run: input.runId } : {}),
+            }),
+            place: stageFunctionCallPlace({
+              runWorkspaceDir: roots.runWorkspaceDir,
               stageId: runtimeStageId(input),
               attempt: roots.attempt,
-              stage: input.stage,
-              server: tool.server,
-              tool: tool.name,
-              arguments: args,
-            });
-            const text = view.ok ? view.text : view.code;
-            return {
-              content: [{ type: "text" as const, text }],
-              details: view.ok ? {} : { code: view.code },
-              ...(view.ok ? {} : { isError: true as const }),
-            };
-          },
-        }));
-        tools.push(name);
-      }
+              checkoutRoot: roots.checkoutRoot,
+              cwd: roots.cwd,
+              containerName: roots.containerName,
+              containerDockerBin: roots.containerDockerBin,
+              synced: false,
+            }),
+          });
+          if (!resolved.ok) return resolved.reason;
+          const reserved = new Set([
+            ...tools,
+            ...SESSION_BUILTIN_TOOL_NAMES,
+            "working_state",
+          ]);
+          for (const tool of resolved.tools) {
+            if (reserved.has(tool.name)) {
+              return `Function tool "${tool.name}" collides with an existing tool`;
+            }
+            reserved.add(tool.name);
+            customTools.push(defineTool({
+              name: tool.name,
+              label: tool.name,
+              description: tool.description,
+              parameters: Type.Unsafe(tool.parameters),
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (callId: string, args: unknown) => {
+                const result = await tool.run(args, callId);
+                if (!result.ok) throw new Error(result.text);
+                return { content: [{ type: "text" as const, text: result.text }], details: {} };
+              },
+            }));
+            tools.push(tool.name);
+          }
+        }
+        if (hostLogin.length > 0) {
+          const listed = await listStageMcpTools({
+            runId: input.runId,
+            stageId: runtimeStageId(input),
+            attempt: roots.attempt,
+            stage: input.stage,
+          });
+          if (!listed.ok) return listed.code;
+          for (const tool of listed.tools) {
+            const name = stageMcpSessionToolName(tool.server, tool.name);
+            if (tools.includes(name)) return `MCP tool "${name}" collides with an existing tool`;
+            customTools.push(defineTool({
+              name,
+              label: name,
+              description: tool.description ?? name,
+              parameters: Type.Unsafe(tool.inputSchema ?? { type: "object" }),
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (_callId: string, args: unknown) => {
+                const view = await callStageMcpTool({
+                  runId: input.runId,
+                  stageId: runtimeStageId(input),
+                  attempt: roots.attempt,
+                  stage: input.stage,
+                  server: tool.server,
+                  tool: tool.name,
+                  arguments: args,
+                });
+                const text = view.ok ? view.text : view.code;
+                return {
+                  content: [{ type: "text" as const, text }],
+                  details: view.ok ? {} : { code: view.code },
+                  ...(view.ok ? {} : { isError: true as const }),
+                };
+              },
+            }));
+            tools.push(name);
+          }
+        }
+        return { names: tools, custom: customTools, builtins };
+      },
+    });
+    if (!opened.ok) {
+      restoreProvider();
+      return { ok: false, reason: opened.failure.message };
     }
 
     return {
-      sessionManager,
-      modelRuntime,
-      settingsManager,
-      loader,
-      tools,
-      customTools,
+      step: opened.step,
       emitDefName: emitDef.name,
       ...(askDef ? { askOperatorDefName: askDef.name } : {}),
       artifactDefName: artifactDef.name,
@@ -1749,17 +1616,62 @@ async function prepareStageSessionWiring(
       capture,
       usage,
       askWaitChannel,
-      connecting: attached.connecting,
-      cancelConnecting: attached.cancel,
     };
   } catch (err) {
-    attached?.cancel?.();
-    restoreProvider?.();
+    restoreProvider();
     if (err instanceof StageMcpError) {
       return { ok: false, reason: err.message };
     }
     throw err;
   }
+}
+
+/**
+ * The stage's file and shell tools: the sandbox tools on the stage's container, or Pi's own on a local executor
+ * rooted at the stage folder. A curated `execEnv` (`inprocess` mode) replaces the Host environment for every command,
+ * and its process groups are killed when the stage closes.
+ */
+function stageBuiltinTools(
+  input: StageRunInput,
+  setKill: (kill: () => void) => void,
+): SessionBuiltinTools {
+  const { roots } = input;
+  const workspace = {
+    owner: input.owner ?? LOCAL_OWNER,
+    id: `${input.runId ?? "local"}:${runtimeStageId(input)}:${roots.attempt ?? 1}`,
+  };
+  if (roots.containerName !== undefined) {
+    const browserEnv = sandboxBrowserEnv({ ...process.env, ...input.browserEnv });
+    return {
+      executor: createContainerToolExecutor({
+        workspace: { ...workspace, root: SANDBOX_MOUNT_PATH },
+        containerName: roots.containerName,
+        ...(browserEnv !== undefined ? { shellEnv: browserEnv } : {}),
+        ...(roots.containerDockerBin !== undefined
+          ? { dockerBin: roots.containerDockerBin }
+          : {}),
+      }),
+      ...(roots.readonlyDir !== undefined ? { readonlyDir: roots.readonlyDir } : {}),
+      ...(input.stage.independence === "open"
+        ? { missingFileGuidance: OPEN_CHANGE_APPROACH_INSTRUCTION }
+        : {}),
+    };
+  }
+  const missingBrowserEnv = inProcessBrowserEnv(input.browserEnv);
+  const localExecutor = createLocalToolExecutor({
+    workspace: { ...workspace, root: roots.cwd },
+    ...(missingBrowserEnv !== undefined
+      ? {
+          spawnHook: (context) => ({
+            ...context,
+            env: { ...context.env, ...missingBrowserEnv },
+          }),
+        }
+      : {}),
+  });
+  if (input.execEnv === undefined) return { executor: localExecutor };
+  setKill(() => localExecutor.killProcessGroups());
+  return { executor: localExecutor, env: input.execEnv };
 }
 
 function isStageRunResult(
@@ -1794,73 +1706,10 @@ export async function reconstructStageSessionForAnswer(
     );
   }
 
-  const wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess);
-  if (isStageRunResult(wiring)) {
-    throw new StageSessionReconstructError(
-      wiring.ok === false ? wiring.reason : "stage session reconstruct failed",
-      { stageId: runtimeStageId(input), sessionFile },
-    );
-  }
-
-  let session: AgentSession | undefined;
+  let wiring: StageSessionWiring | StageRunResult;
   try {
-    const created = await createPiAgentSession({
-      cwd: input.roots.cwd,
-      agentDir: input.roots.agentDir,
-      modelRuntime: wiring.modelRuntime,
-      tools: wiring.tools,
-      customTools: wiring.customTools,
-      resourceLoader: wiring.loader,
-      sessionManager,
-      settingsManager: wiring.settingsManager,
-    });
-    session = created.session;
-    await session.bindExtensions({});
-    if (wiring.connecting !== undefined) {
-      await wiring.connecting;
-    }
-
-    const resolved = resolveCliModel({
-      cliModel: input.stage.model,
-      modelRuntime: wiring.modelRuntime,
-    });
-    if (resolved.error || !resolved.model) {
-      throw new StageSessionReconstructError(
-        resolved.error ?? `Model not found: ${input.stage.model}`,
-        { stageId: runtimeStageId(input), sessionFile },
-      );
-    }
-    await session.setModel(resolved.model);
-    if (resolved.thinkingLevel) {
-      session.setThinkingLevel(resolved.thinkingLevel);
-    }
-    await input.onResolvedModel?.({
-      stageId: runtimeStageId(input),
-      model: resolved.model.id,
-      ...(resolved.thinkingLevel !== undefined
-        ? { thinkingLevel: resolved.thinkingLevel }
-        : {}),
-    });
-
-    const liveSession = session;
-    return {
-      session: liveSession,
-      sessionManager,
-      sessionFile,
-      injection,
-      restore: () => {
-        wiring.restoreProvider?.();
-      },
-      shutdown: async () => {
-        await shutdownSession(liveSession);
-        wiring.restoreProvider?.();
-      },
-    };
+    wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess);
   } catch (err) {
-    wiring.cancelConnecting?.();
-    await shutdownSession(session);
-    wiring.restoreProvider?.();
-    if (err instanceof StageSessionReconstructError) throw err;
     throw new StageSessionReconstructError(
       `failed to reconstruct stage session: ${
         err instanceof Error ? err.message : String(err)
@@ -1868,73 +1717,26 @@ export async function reconstructStageSessionForAnswer(
       { stageId: runtimeStageId(input), sessionFile, cause: err },
     );
   }
-}
-
-async function bindStageSession(
-  input: StageRunInput,
-  sessionManager: SessionManager,
-  wiring: StageSessionWiring,
-): Promise<AgentSession | StageRunResult> {
-  const { roots } = input;
-  const created = await createPiAgentSession({
-    cwd: roots.cwd,
-    agentDir: roots.agentDir,
-    modelRuntime: wiring.modelRuntime,
-    tools: wiring.tools,
-    customTools: wiring.customTools,
-    resourceLoader: wiring.loader,
+  if (isStageRunResult(wiring)) {
+    throw new StageSessionReconstructError(
+      wiring.ok === false ? wiring.reason : "stage session reconstruct failed",
+      { stageId: runtimeStageId(input), sessionFile },
+    );
+  }
+  const live = wiring;
+  return {
+    session: live.step.session,
     sessionManager,
-    settingsManager: wiring.settingsManager,
-  });
-  const session = created.session;
-  ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
-  try {
-    await session.bindExtensions({});
-    if (wiring.connecting !== undefined) {
-      await wiring.connecting;
-    }
-  } catch (err) {
-    wiring.cancelConnecting?.();
-    await shutdownSession(session);
-    if (err instanceof StageMcpError) {
-      return { ok: false, reason: err.message };
-    }
-    throw err;
-  }
-
-  const resolved = resolveCliModel({
-    cliModel: input.stage.model,
-    modelRuntime: wiring.modelRuntime,
-  });
-  if (resolved.error || !resolved.model) {
-    await shutdownSession(session);
-    return {
-      ok: false,
-      reason: resolved.error ?? `Model not found: ${input.stage.model}`,
-    };
-  }
-
-  try {
-    await session.setModel(resolved.model);
-    if (resolved.thinkingLevel) {
-      session.setThinkingLevel(resolved.thinkingLevel);
-    }
-    await input.onResolvedModel?.({
-      stageId: runtimeStageId(input),
-      model: resolved.model.id,
-      ...(resolved.thinkingLevel !== undefined
-        ? { thinkingLevel: resolved.thinkingLevel }
-        : {}),
-    });
-  } catch (err) {
-    await shutdownSession(session);
-    return {
-      ok: false,
-      reason: err instanceof Error ? err.message : String(err),
-    };
-  }
-
-  return session;
+    sessionFile,
+    injection,
+    restore: () => {
+      live.restoreProvider?.();
+    },
+    shutdown: async () => {
+      await live.step.shutdown();
+      live.restoreProvider?.();
+    },
+  };
 }
 
 function syncAgentMessagesFromSession(
@@ -2092,18 +1894,10 @@ export class PiAgentAdapter implements StagePort {
         return;
       }
       wiring = prepared;
-      const bound = await bindStageSession(input, sessionManager, wiring);
-      if (bound && typeof bound === "object" && "ok" in bound) {
-        prepareError = bound;
-        wiring.restoreProvider?.();
-        wiring = undefined;
-        return;
-      }
-      session = bound;
+      session = prepared.step.session;
       unsubscribeProgress = attachStageProgress(
         session,
         input.onActivity,
-        wiring.usage,
         input.onAssistantTextDelta,
       );
     })();
@@ -2237,7 +2031,7 @@ export class PiAgentAdapter implements StagePort {
         }
         askWaitChannel.rejectPending(PREMATURE_ASK_OPERATOR_CLOSE);
         unsubscribeProgress?.();
-        await shutdownSession(session);
+        await wiring?.step.shutdown();
         wiring?.restoreProvider?.();
       },
     });
