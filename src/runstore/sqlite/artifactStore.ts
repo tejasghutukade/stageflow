@@ -909,7 +909,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
            @run_id, @stage_id, @attempt, NULL, 0,
            @expires_at, 'available', NULL, NULL, @now, @now, NULL
          )
-         ON CONFLICT(key) DO UPDATE SET
+         ON CONFLICT(owner_scope, key) DO UPDATE SET
            title = excluded.title,
            kind = excluded.kind,
            origin = 'indexed',
@@ -926,7 +926,6 @@ export class SqliteArtifactStore implements ArtifactStorePort {
            updated_at = excluded.updated_at,
            deleted_at = NULL
          WHERE artifacts.origin = 'indexed'
-           AND artifacts.owner_scope = excluded.owner_scope
            AND (
              artifacts.source_run_id != excluded.source_run_id
              OR artifacts.source_stage_id != excluded.source_stage_id
@@ -965,7 +964,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
            NULL, @run_id, @stage_id, @attempt, NULL,
            @now, 0, @relative_path
          )
-         ON CONFLICT(key, version) DO UPDATE SET
+         ON CONFLICT(owner_scope, key, version) DO UPDATE SET
            content_type = excluded.content_type,
            size_bytes = excluded.size_bytes,
            content_hash = excluded.content_hash,
@@ -1128,7 +1127,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
          ) VALUES (
            @owner_scope, @artifact_key, @binding_id, @args_hash, @value_json, @fetched_at, @duration_ms, 'ok', NULL
          )
-         ON CONFLICT(artifact_key, binding_id, args_hash) DO UPDATE SET
+         ON CONFLICT(owner_scope, artifact_key, binding_id, args_hash) DO UPDATE SET
            value_json = excluded.value_json,
            fetched_at = excluded.fetched_at,
            duration_ms = excluded.duration_ms,
@@ -1263,7 +1262,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
           .prepare(
             `INSERT INTO artifact_origin_approvals (owner_scope, artifact_key, origins_hash, origins_json, approved_at, approved_by)
              VALUES (@owner_scope, @key, @hash, @json, @at, @by)
-             ON CONFLICT (artifact_key, origins_hash) DO UPDATE SET
+             ON CONFLICT (owner_scope, artifact_key, origins_hash) DO UPDATE SET
                origins_json = excluded.origins_json,
                approved_at = excluded.approved_at,
                approved_by = excluded.approved_by`,

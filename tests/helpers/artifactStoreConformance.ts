@@ -633,6 +633,19 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
       expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "none" })).toBeUndefined();
     });
 
+    it("lets two owners hold the same storage key", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("shared", "doc", { title: "mine" }), versions: [versionRow("shared", 1)] });
+      seed({ owner: OTHER, artifact: artifactRow("shared", "doc", { title: "theirs" }), versions: [versionRow("shared", 1, { size_bytes: 99 })] });
+      const [mine] = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      const [theirs] = await store.findArtifacts(OTHER, { artifactOwner: STAGE_OWNER, id: "doc" });
+      expect(mine).toMatchObject({ title: "mine", size_bytes: 10 });
+      expect(theirs).toMatchObject({ title: "theirs", size_bytes: 99 });
+      await store.deleteArtifactRows(OTHER, "shared");
+      expect(await store.findArtifacts(OTHER, { artifactOwner: STAGE_OWNER, id: "doc" })).toEqual([]);
+      expect((await store.listVersions(LOCAL_OWNER, "shared")).map((row) => row.version)).toEqual([1]);
+    });
+
     it("isolates one owner's rows from another on every method", async () => {
       const { store, seed } = await create();
       seed({

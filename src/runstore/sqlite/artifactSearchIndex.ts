@@ -126,8 +126,9 @@ function ensureSearchTables(db: Database.Database): void {
       owner_scope TEXT NOT NULL DEFAULT 'local'
     );
     CREATE TABLE IF NOT EXISTS artifact_search_dirty (
-      key TEXT PRIMARY KEY,
-      owner_scope TEXT NOT NULL DEFAULT 'local'
+      owner_scope TEXT NOT NULL DEFAULT 'local',
+      key TEXT NOT NULL,
+      PRIMARY KEY (owner_scope, key)
     );
   `);
 }
@@ -218,7 +219,7 @@ function logIndexFailure(error: unknown): void {
 function markDirty(db: Database.Database, key: string): void {
   if (!tableExists(db, "artifact_search_dirty")) return;
   db.prepare(
-    `INSERT INTO artifact_search_dirty (key) VALUES (?) ON CONFLICT(key) DO NOTHING`,
+    `INSERT INTO artifact_search_dirty (key) VALUES (?) ON CONFLICT(owner_scope, key) DO NOTHING`,
   ).run(key);
 }
 
