@@ -1,7 +1,7 @@
 /**
  * After-phase VSE. Runs IR `CompletionContract` (YAML: `verify` when after).
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { StageRunResult } from "../agent/port.js";
 import { listQaExchanges } from "../hitl/qaTrail.js";
@@ -12,6 +12,7 @@ import {
 import type { RunStore } from "../runstore/port.js";
 import type { ResolvedPipelineDag } from "../types/pipeline.js";
 import type { StageConfig } from "../types/stage.js";
+import type { StageEnvelope } from "../types/envelope.js";
 import {
   COMPLETION_VERIFICATION_FAILURE_PREFIX,
 } from "../types/completion.js";
@@ -37,6 +38,22 @@ import type { StageRoots } from "./stageRoots.js";
 import type { FunctionCheckScope } from "../envelope/functionVerification.js";
 
 /** Sidecar written before completion command checks so they can inspect fork_choice. */
+export async function readCompletionCandidateEnvelope(
+  workspaceDir: string,
+  stageId: string,
+  attempt: number,
+): Promise<StageEnvelope | undefined> {
+  try {
+    const file = path.join(
+      attemptWorkspaceDir(workspaceDir, stageId, attempt),
+      COMPLETION_CANDIDATE_ENVELOPE_FILENAME,
+    );
+    return JSON.parse(await readFile(file, "utf8")) as StageEnvelope;
+  } catch {
+    return undefined;
+  }
+}
+
 export const COMPLETION_CANDIDATE_ENVELOPE_FILENAME =
   "completion-candidate-envelope.json";
 

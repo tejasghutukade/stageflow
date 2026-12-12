@@ -13,11 +13,12 @@ import {
   type ValidationFinding,
 } from "../config/validateCatalog.js";
 import { loadTaskFromYaml } from "../config/loadTask.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import type { RunDetail, RunOrigin, RunStore } from "../runstore/port.js";
 import {
   resolveAndValidateCheckout,
   resolveEffectiveGitIdentity,
+  stageBindingEnvFromRun,
 } from "./stageRoots.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StageHitlController } from "../hitl/controller.js";
@@ -36,6 +37,10 @@ import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { beginEngineShadow, engineShadowEnabled, observeRunStore } from "./engineShadow.js";
+import { resolveRunEngine } from "./engineChoice.js";
+import { NextEngineHost, type NextEngineRunContext } from "./nextEngineHost.js";
+import type { FunctionRouteInvoker } from "./functionRoute.js";
+import type { RunMeta } from "../runstore/port.js";
 import { PipelineValidationError } from "./pipelineValidationError.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import { checkTaskEntryInput } from "./taskInput.js";
@@ -485,6 +490,9 @@ async function preparePipeline(options: {
           ciJobUrl: options.ciJobUrl,
           pipelineDag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
           catalogRevision: pinned?.hash ?? null,
+          engine: resolveRunEngine({
+            dag: pinned?.dag ?? buildPipelineDagSnapshotFromLoaded(loaded),
+          }),
           pipelinePath,
           taskPath,
           projectRoot,
@@ -548,12 +556,60 @@ export type ExecuteStagesOptions = {
   executionMode?: StageExecutionMode;
   stageProcessLauncher?: StageProcessLauncher;
   schedulingHalt?: { halted: boolean };
+  functionRouteInvoker?: FunctionRouteInvoker;
+  nextEngine?: NextEngineHost;
 };
+
+async function drivePreparedNextEngine(
+  prepared: PreparedPipeline,
+  dag: NonNullable<RunMeta["pipeline_dag"]>,
+  meta: RunMeta,
+  options: ExecuteStagesOptions | undefined,
+): Promise<PipelineRunResult> {
+  const executionMode = options?.executionMode ?? prepared.executionMode ?? readStageExecutionMode(process.env);
+  const binding = stageBindingEnvFromRun({
+    meta,
+    task: prepared.task,
+    runWorkspaceDir: prepared.run.workspaceDir,
+    hostEnv: process.env,
+  });
+  const ctx: NextEngineRunContext = {
+    owner: ownerScope(meta.ownerScope),
+    runId: prepared.run.runId,
+    workspaceDir: prepared.run.workspaceDir,
+    pipelineId: prepared.loaded.pipeline.id,
+    revision: meta.catalog_revision ?? null,
+    originalDag: dag,
+    loaded: prepared.loaded,
+    task: prepared.task,
+    agent: prepared.agent,
+    store: prepared.store,
+    maxActiveStages: options?.maxActiveStagesPerRun ?? readMaxActiveStagesPerRun(process.env),
+    skipGates: prepared.skipGates,
+    executionMode,
+    factoryCwd: prepared.projectRoot,
+    checkoutRoot: prepared.checkoutRoot,
+    hitl: prepared.hitl,
+    operatorCatalog: prepared.operatorCatalog,
+    browser: prepared.browser,
+    artifacts: prepared.artifacts,
+    channelHost: prepared.channelHost,
+    stageProcessLauncher: options?.stageProcessLauncher ?? prepared.stageProcessLauncher,
+    functionRouteInvoker: options?.functionRouteInvoker,
+    stageBinding: binding,
+  };
+  const host = options?.nextEngine ?? new NextEngineHost(async (runId) => (runId === ctx.runId ? ctx : undefined));
+  return host.run(ctx);
+}
 
 export async function executeStages(
   prepared: PreparedPipeline,
   options?: ExecuteStagesOptions,
 ): Promise<PipelineRunResult> {
+  const runMeta = await prepared.store.readRunMeta(prepared.run.runId);
+  if (runMeta.engine === "next" && runMeta.pipeline_dag !== undefined) {
+    return drivePreparedNextEngine(prepared, runMeta.pipeline_dag, runMeta, options);
+  }
   const maxActiveStagesPerRun = readMaxActiveStagesPerRun(
     process.env,
     options?.maxActiveStagesPerRun,
@@ -614,6 +670,8 @@ export async function runPipeline(options: {
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
+  functionRouteInvoker?: FunctionRouteInvoker;
+  nextEngine?: NextEngineHost;
   owner: OwnerScope;
 }): Promise<PipelineRunResult> {
   const cwd = options.cwd ?? process.cwd();
@@ -642,6 +700,8 @@ export async function runPipeline(options: {
     maxActiveStagesPerRun: options.maxActiveStagesPerRun,
     executionMode: prepared.executionMode,
     stageProcessLauncher: prepared.stageProcessLauncher,
+    functionRouteInvoker: options.functionRouteInvoker,
+    nextEngine: options.nextEngine,
   });
 }
 
@@ -677,6 +737,8 @@ export async function startPipeline(options: {
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   schedulingHalt?: { halted: boolean };
+  functionRouteInvoker?: FunctionRouteInvoker;
+  nextEngine?: NextEngineHost;
   callerId?: string | null;
   origin?: RunOrigin;
   skills?: SkillsPayload;
@@ -733,6 +795,8 @@ export async function startPipeline(options: {
     executionMode: prepared.executionMode,
     stageProcessLauncher: prepared.stageProcessLauncher,
     schedulingHalt: options.schedulingHalt,
+    functionRouteInvoker: options.functionRouteInvoker,
+    nextEngine: options.nextEngine,
   }).catch(async (err) => {
     await runEffect(
       Effect.gen(function* () {

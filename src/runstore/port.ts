@@ -137,6 +137,8 @@ export type RunMeta = {
   skip_gates?: boolean;
   /** Owner that started the run. Not exposed on HTTP, MCP, or CLI JSON. */
   ownerScope: string;
+  /** Which engine drives the run. Absent on readers that predate the column; treated as `current`. */
+  engine?: "current" | "next";
   /**
    * Parsed inline pipeline body for stage-worker reload when there is no
    * pipeline_path. Derived from stored pipeline_body.
@@ -546,6 +548,8 @@ export type CreateRunInput = {
    * those runs emit no `run_finished`.
    */
   origin?: RunOrigin;
+  /** `next` when the run was started with `SF_ENGINE=next` and the pipeline can run on it. */
+  engine?: "current" | "next";
   runManifest?: unknown;
   skipGates?: boolean;
   owner: OwnerScope;

@@ -1,58 +1,4 @@
 {
-  "home-path-absolute-verify/all succeed": {
-    "fields": [
-      "stages.home-path-verify.envelope",
-      "stages.home-path-verify.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
-  "home-path-absolute-verify/payloads are kept": {
-    "fields": [
-      "stages.home-path-verify.envelope",
-      "stages.home-path-verify.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
-  "home-path-checkout-env/all succeed": {
-    "fields": [
-      "stages.home-path-ok.envelope",
-      "stages.home-path-ok.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
-  "home-path-checkout-env/payloads are kept": {
-    "fields": [
-      "stages.home-path-ok.envelope",
-      "stages.home-path-ok.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
-  "home-path-other-absolute/all succeed": {
-    "fields": [
-      "stages.other-abs.envelope",
-      "stages.other-abs.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
-  "home-path-other-absolute/payloads are kept": {
-    "fields": [
-      "stages.other-abs.envelope",
-      "stages.other-abs.final",
-      "status"
-    ],
-    "reason": "The current engine runs the after-phase command check, which fails. The scripted executor does not run verify, so the new engine records success.",
-    "issue": 167
-  },
   "feedback-loop/loop review: send back past max_replays": {
     "fields": [
       "stages.review.envelope",
@@ -60,7 +6,8 @@
       "status"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-basic/loop review: send back past max_replays": {
     "fields": [
@@ -69,7 +16,8 @@
       "status"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-new-session/loop review: send back past max_replays": {
     "fields": [
@@ -78,7 +26,8 @@
       "status"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-if-all-gated-loop/loop review: send back past max_replays": {
     "fields": [
@@ -87,63 +36,72 @@
       "status"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "feedback-loop/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "feedback-loop-wait-human/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-basic/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-new-session/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-wait-human/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-if-all-gated-loop/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. The current engine creates the source's next execution row when it accepts a send-back and creates another when the replayed stage is retried, so it counts one attempt the stage never ran. The new engine counts attempts that were scheduled.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "feedback-loop-wait-human/loop review: parked, abandon": {
     "fields": [
       "stages.submit.final"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After an abandon the current engine halts scheduling and leaves the stages after the source not started. The new engine fails the source by the normal failure rules, which skip them with upstream_failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "route-loop-wait-human/loop review: parked, abandon": {
     "fields": [
       "stages.submit.final"
     ],
     "reason": "Intentional, decided in #161, stays until the current engine is retired. After an abandon the current engine halts scheduling and leaves the stages after the source not started. The new engine fails the source by the normal failure rules, which skip them with upstream_failed.",
-    "issue": 161
+    "issue": 161,
+    "allowAgree": true
   },
   "clone-chain-loop-from-join/loop gather: send back once, then continue": {
     "fields": [
@@ -155,6 +113,7 @@
       "stages.handle-item~3.final"
     ],
     "reason": "Intentional, decided in #162, stays until the current engine is retired. When a replay mints a new cohort, the current engine marks every instance of the old cohort skipped, including the ones that succeeded. The new engine keeps a succeeded instance as it was and skips only the others with superseded; the Join waits on the new cohort.",
-    "issue": 162
+    "issue": 162,
+    "allowAgree": true
   }
 }
