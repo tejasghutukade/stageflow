@@ -86,8 +86,8 @@ export type FunctionInvokerOptions = {
   stageflowHome?: string;
   lookup?: FunctionLookup;
   dial?: FunctionDial;
-  forkFn?: FunctionBrokerOptions["forkFn"];
-  /** Shared executor for this Host. Defaults to the one bound to `db`, else a new one, unless `forkFn` is set. */
+  launchRunner?: FunctionBrokerOptions["launchRunner"];
+  /** Shared executor for this Host. Defaults to the one bound to `db`, else a new one, unless `launchRunner` is set. */
   hostRuntime?: HostFunctionRuntime;
 };
 
@@ -111,11 +111,11 @@ export class FunctionInvoker {
     this.env = options.env ?? process.env;
     this.lookup = options.lookup;
     this.dial = options.dial;
-    const hostRuntime = options.forkFn ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.db) ?? createHostFunctionRuntime());
+    const hostRuntime = options.launchRunner ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.db) ?? createHostFunctionRuntime());
     this.broker = new FunctionBroker({
       env: this.env,
       ...(options.stageflowHome ? { stageflowHome: options.stageflowHome } : {}),
-      ...(options.forkFn ? { forkFn: options.forkFn } : {}),
+      ...(options.launchRunner ? { launchRunner: options.launchRunner } : {}),
       ...(hostRuntime ? { hostRuntime } : {}),
     });
   }

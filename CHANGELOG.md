@@ -10,10 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
-## [0.73.24] - 2026-12-12
+## [0.73.25] - 2026-12-12
 
 ### Added
 - Internal: a workspace snapshot and restore interface (`WorkspaceSnapshots`) with a local no-op and an in-memory implementation, and an optional `snapshots` port on the next engine that snapshots a waiting run and restores before it continues (`WorkspaceSnapshotted`, `WorkspaceRestored`). Not wired into real runs; no behaviour change.
+
+## [0.73.24] - 2026-12-12
+
+### Changed
+- With the stage container sandbox (`STAGEFLOW_STAGE_CONTAINER_IMAGE`), after-phase `command` verify checks run inside the stage's container, where the agent's own `bash` runs, not on the Host. A stage bound to a checkout runs them in `/workspace/checkout`; any other stage runs them in `/workspace`. A check's `cwd` is relative to that folder. They get the container's environment, not the Host's stage environment. A verify command that names Host paths (for example the run workspace's `stages/<stage>/attempts/<n>/` layout) must use the container's layout (`/workspace/work`, `/workspace/artifacts`). The image needs `bash`; the documented image (`docker/Dockerfile.bash-sandbox`) has it, and `git`. Without the sandbox nothing changes.
+- A `bash` command in the stage container that runs past its timeout now reports as a timeout, not as a failed `docker exec`.
+- With the stage container sandbox, a stage's function tools run inside the stage's container. The Host copies one self-contained runner file to `/tmp` in the container and starts it with the image's `node`, so the image needs `node`; the documented image has it. Without `node` such a call fails with the new code `runtime_unavailable`. The Host still answers every file, environment and network request, and the time limit and the call queue stay on the Host. Function verify checks and function routes stay on the Host, because the stage's agent shares the container. Calls with no run (agent function tools, the console's Test, `sf` commands) and stages without the sandbox also run on the Host.
+- A `command` verify check keeps the first 64 KiB of its output and is judged by its exit code however much it prints, in the container too. A container `command` check or `bash` command that runs past its timeout is stopped inside the container as well.
+- Internal: function code runs through the tool executor interface. `ToolExecutor` gains `spawn` (a long-lived process with piped stdio: local `child_process.spawn`, container `docker exec -i`), and the function runner speaks JSON lines over stdin and stdout instead of a fork IPC channel. The messages are unchanged. The build adds `dist/functions/runner.bundle.mjs` (esbuild is a new devDependency).
+- Internal: `checkout_changes` takes its snapshot through the tool executor interface (one `bash` script running `git` and `sha256sum` or `shasum`). It still reads the Host checkout, which the sandbox syncs back before verify. Stored baselines keep their format.
 
 ## [0.73.23] - 2026-12-12
 

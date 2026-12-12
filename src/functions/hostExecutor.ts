@@ -1,5 +1,5 @@
-import type * as childProcess from "node:child_process";
 import { FunctionExecutor } from "./executor.js";
+import type { FunctionRunnerLauncher } from "./runnerLauncher.js";
 import type { FunctionCapabilityRequest, FunctionCapabilityResult } from "./protocol.js";
 
 export type HostFunctionCall = {
@@ -18,10 +18,10 @@ export type HostFunctionRuntime = {
   unbind(invocationId: string): void;
 };
 
-export function createHostFunctionRuntime(forkFn?: typeof childProcess.fork): HostFunctionRuntime {
+export function createHostFunctionRuntime(launchRunner?: FunctionRunnerLauncher): HostFunctionRuntime {
   const owners = new Map<string, HostFunctionCall>();
   const executor = new FunctionExecutor({
-    ...(forkFn ? { forkFn } : {}),
+    ...(launchRunner ? { launchRunner } : {}),
     onCapability: (invocationId, request, signal) => {
       const owner = owners.get(invocationId);
       if (!owner) {

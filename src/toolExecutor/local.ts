@@ -13,6 +13,9 @@ import {
   type ToolAccessMode,
   type ToolExecInput,
   type ToolExecutor,
+  type ToolProcess,
+  type ToolProcessExit,
+  type ToolSpawnInput,
   type ToolWorkspace,
 } from "./types.js";
 
@@ -84,6 +87,7 @@ function running(child: ChildProcess): boolean {
 function collect(
   child: ChildProcess,
   onData: ((chunk: Buffer) => void) | undefined,
+  limit: { bytes: number; truncate: boolean },
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     const out: Buffer[] = [];
@@ -141,17 +145,19 @@ function collect(
         onData(chunk);
         return;
       }
-      if (stream === "stdout") {
-        outBytes += chunk.length;
-        if (outBytes > MAX_BUFFER_BYTES)
-          return fail(new Error("stdout maxBuffer length exceeded"));
-        out.push(chunk);
-      } else {
-        errBytes += chunk.length;
-        if (errBytes > MAX_BUFFER_BYTES)
-          return fail(new Error("stderr maxBuffer length exceeded"));
-        err.push(chunk);
+      const chunks = stream === "stdout" ? out : err;
+      const kept = stream === "stdout" ? outBytes : errBytes;
+      if (kept + chunk.length > limit.bytes) {
+        if (!limit.truncate)
+          return fail(new Error(`${stream} maxBuffer length exceeded`));
+        if (kept < limit.bytes) chunks.push(chunk.subarray(0, limit.bytes - kept));
+        if (stream === "stdout") outBytes = limit.bytes;
+        else errBytes = limit.bytes;
+        return;
       }
+      chunks.push(chunk);
+      if (stream === "stdout") outBytes += chunk.length;
+      else errBytes += chunk.length;
     };
     const onStdoutEnd = () => {
       stdoutEnded = true;
@@ -251,7 +257,11 @@ function execEffect(
         child.stdin?.end(context.command);
       }
       return yield* Effect.tryPromise({
-        try: () => collect(child, input.onData),
+        try: () =>
+          collect(child, input.onData, {
+            bytes: input.maxOutputBytes ?? MAX_BUFFER_BYTES,
+            truncate: input.truncateOutput === true,
+          }),
         catch: toError,
       });
     }),
@@ -269,6 +279,45 @@ function execEffect(
         : Effect.succeed(result),
     ),
   );
+}
+
+function spawnProcess(
+  input: ToolSpawnInput,
+  root: string,
+  groups: Set<number>,
+): ToolProcess {
+  const child = spawn(input.command, [...input.args], {
+    cwd: input.cwd ?? root,
+    env: input.env ?? {},
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  if (child.pid !== undefined && process.platform !== "win32") {
+    pruneEndedGroups(groups);
+    groups.add(child.pid);
+  }
+  child.stdin.on("error", () => {});
+  const exited = new Promise<ToolProcessExit>((resolve) => {
+    child.once("error", (error: Error & { code?: string }) =>
+      resolve({ exitCode: null, signal: null, error }),
+    );
+    child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
+  });
+  const kill = () => killTree(child);
+  if (input.signal) {
+    if (input.signal.aborted) kill();
+    else input.signal.addEventListener("abort", kill, { once: true });
+    void exited.then(() => input.signal?.removeEventListener("abort", kill));
+  }
+  return {
+    pid: child.pid,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    wait: () => exited,
+    kill,
+  };
 }
 
 /** A host executor that can also kill everything it started, background processes included. */
@@ -291,6 +340,7 @@ export function createLocalToolExecutor(options: {
         execEffect(input, workspace.root, spawnHook, groups),
         input.signal ? { signal: input.signal } : undefined,
       ),
+    spawn: (input) => spawnProcess(input, workspace.root, groups),
     killProcessGroups: () => {
       pruneEndedGroups(groups);
       for (const pgid of groups) {

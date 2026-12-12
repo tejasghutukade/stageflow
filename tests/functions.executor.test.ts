@@ -1,14 +1,16 @@
-import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
-import * as childProcess from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { FunctionExecutor } from "../src/functions/executor.js";
+import { createFunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { createLocalToolExecutor } from "../src/toolExecutor/local.js";
+import type { ToolExecutor, ToolSpawnInput } from "../src/toolExecutor/types.js";
 import { performFunctionHttp } from "../src/functions/http.js";
+import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 
 const SYNC_OK = "export default function execute(){ return { ok: true }; }";
 const ASYNC_OK =
@@ -34,38 +36,6 @@ function pidAlive(pid: number): boolean {
   } catch {
     return false;
   }
-}
-
-function successMessage(): {
-  type: "result";
-  ok: true;
-  value: { ok: true };
-  logs: string;
-  logsTruncated: false;
-  disposed: true;
-} {
-  return {
-    type: "result",
-    ok: true,
-    value: { ok: true },
-    logs: "",
-    logsTruncated: false,
-    disposed: true,
-  };
-}
-
-function fakeChild(): ChildProcess & { emitSuccess: () => void } {
-  const child = new EventEmitter() as ChildProcess & { emitSuccess: () => void };
-  child.stdout = null;
-  child.stderr = null;
-  child.send = (() => true) as ChildProcess["send"];
-  child.kill = (() => true) as ChildProcess["kill"];
-  child.disconnect = () => {};
-  child.emitSuccess = () => {
-    child.emit("message", successMessage());
-    child.emit("exit", 0, null);
-  };
-  return child;
 }
 
 describe("function executor", () => {
@@ -121,15 +91,15 @@ describe("function executor", () => {
   it("rejects inputs that are not strict json before starting a child", async () => {
     let started = 0;
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           queueMicrotask(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
@@ -355,10 +325,10 @@ describe("function executor", () => {
   it("rejects source, input, timeout, and memory above their ceilings before a child starts", async () => {
     let started = 0;
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         throw new Error("child started");
-      }) as typeof childProcess.fork,
+      }),
     });
 
     const source = await executor.invoke({
@@ -518,39 +488,28 @@ describe("function executor", () => {
     });
   });
 
-  it("spawns a child without the parent environment", async () => {
-    const previous = process.env.STAGEFLOW_EXECUTOR_SENTINEL;
-    process.env.STAGEFLOW_EXECUTOR_SENTINEL = "parent-secret";
-    const seen: Array<NodeJS.ProcessEnv | undefined> = [];
-    try {
-      const executor = new FunctionExecutor({
-        forkFn: ((_modulePath, _args, options) => {
-          seen.push(options?.env);
-          const child = fakeChild();
-          child.send = (() => {
-            queueMicrotask(() => child.emitSuccess());
-            return true;
-          }) as ChildProcess["send"];
-          return child;
-        }) as typeof childProcess.fork,
-      });
-      const result = await executor.invoke({
-        invocationId: invocationId("env"),
-        source: SYNC_OK,
-        context: {},
-      });
-      expect(result).toMatchObject({ ok: true, value: { ok: true } });
-    } finally {
-      if (previous === undefined) delete process.env.STAGEFLOW_EXECUTOR_SENTINEL;
-      else process.env.STAGEFLOW_EXECUTOR_SENTINEL = previous;
-    }
-
+  it("starts the runner on the Host without the parent environment", async () => {
+    const seen: ToolSpawnInput[] = [];
+    const host = createLocalToolExecutor({ workspace: { owner: LOCAL_OWNER, id: "env", root: tmpdir() } });
+    const spy: ToolExecutor = {
+      ...host,
+      spawn: (input) => {
+        seen.push(input);
+        return host.spawn(input);
+      },
+    };
+    const executor = new FunctionExecutor({
+      launchRunner: (target) => createFunctionRunnerLauncher()(target ?? spy),
+    });
+    const result = await executor.invoke({
+      invocationId: invocationId("env"),
+      source: "export default function execute(){ return { home: typeof process }; }",
+      context: {},
+    });
+    expect(result).toMatchObject({ ok: true, value: { home: "undefined" } });
     expect(seen).toHaveLength(1);
-    const env = seen[0] ?? {};
-    expect(env.STAGEFLOW_EXECUTOR_SENTINEL).toBeUndefined();
-    expect(env.STAGEFLOW_HOME).toBeUndefined();
-    expect(env.STAGEFLOW_CREDENTIAL_HOME).toBeUndefined();
-    expect(env).not.toBe(process.env);
+    expect(seen[0]?.env).toEqual({});
+    expect(seen[0]?.command).toBe(process.execPath);
   });
 
   it("returns a resource limit when the queue is full and cancel while queued never starts a child", async () => {
@@ -558,16 +517,16 @@ describe("function executor", () => {
     let release = false;
     const hanging: Array<() => void> = [];
     const executor = new FunctionExecutor({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           if (release) queueMicrotask(() => child.emitSuccess());
           else hanging.push(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
 
     const running = ["r1", "r2", "r3", "r4"].map((name) =>
@@ -639,9 +598,9 @@ describe("function executor", () => {
         });
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: () =>
         Promise.resolve({
           type: "capability_result",
@@ -687,9 +646,9 @@ describe("function executor", () => {
         });
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: () =>
         Promise.resolve({
           type: "capability_result",
@@ -740,9 +699,9 @@ describe("function executor", () => {
         });
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: (_invocationId, request) =>
         performFunctionHttp({
           method: request.method,
@@ -802,9 +761,9 @@ describe("function executor", () => {
         });
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: (_invocationId, request) => {
         if (request.requestId === "write-ok") {
           return Promise.resolve({
@@ -870,9 +829,9 @@ describe("function executor", () => {
         });
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: () =>
         Promise.resolve({
           type: "capability_result",
@@ -908,9 +867,9 @@ describe("function executor", () => {
         queueMicrotask(() => child.emit("exit", 1, null));
       }
       return true;
-    }) as ChildProcess["send"];
+    });
     const executor = new FunctionExecutor({
-      forkFn: (() => child) as typeof childProcess.fork,
+      launchRunner: launcher(() => child),
       onCapability: async () => ({
         type: "capability_result",
         requestId: "cap-write",
@@ -931,18 +890,19 @@ describe("function executor", () => {
     const pidFile = path.join(root, "grandchild.pid");
     let hang = true;
     const executor = new FunctionExecutor({
-      forkFn: ((modulePath, args, options) => {
+      launchRunner: (target) => {
+        const host = createLocalToolExecutor({ workspace: { owner: LOCAL_OWNER, id: "kill", root: tmpdir() } });
         if (hang) {
-          return childProcess.fork(grandchildFixture, [], {
-            ...options,
-            env: {
-              ...(options?.env ?? {}),
-              VERIFY_GRANDCHILD_PID_FILE: pidFile,
-            },
-          });
+          return Promise.resolve(
+            host.spawn({
+              command: process.execPath,
+              args: [grandchildFixture],
+              env: { VERIFY_GRANDCHILD_PID_FILE: pidFile },
+            }),
+          );
         }
-        return childProcess.fork(modulePath, args ?? [], options);
-      }) as typeof childProcess.fork,
+        return createFunctionRunnerLauncher()(target);
+      },
     });
 
     const pending = executor.invoke({

@@ -36,6 +36,11 @@ import {
 } from "../browser/loginCheck.js";
 import type { StageRoots } from "./stageRoots.js";
 import type { FunctionCheckScope } from "../envelope/functionVerification.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { createContainerToolExecutor } from "../toolExecutor/container.js";
+import { createLocalToolExecutor } from "../toolExecutor/local.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
+import { SANDBOX_MOUNT_PATH, sandboxBrowserEnv } from "./sandboxContainer.js";
 
 /** Sidecar written before completion command checks so they can inspect fork_choice. */
 export async function readCompletionCandidateEnvelope(
@@ -56,6 +61,49 @@ export async function readCompletionCandidateEnvelope(
 
 export const COMPLETION_CANDIDATE_ENVELOPE_FILENAME =
   "completion-candidate-envelope.json";
+
+type VerifyRoots = Pick<StageRoots, "cwd" | "checkoutRoot" | "containerName" | "containerDockerBin">;
+
+/**
+ * Where an attempt's command checks run: the stage container when the attempt has one, else the Host.
+ * In the container, the stage's bound checkout is `/workspace/checkout` and anything else is `/workspace`.
+ */
+export function verifyCommandExecutor(options: {
+  roots: VerifyRoots;
+  id: string;
+  commandEnv?: NodeJS.ProcessEnv;
+}): ToolExecutor {
+  const { roots, id, commandEnv } = options;
+  if (roots.containerName !== undefined) {
+    const root =
+      roots.checkoutRoot !== undefined && roots.cwd === roots.checkoutRoot
+        ? `${SANDBOX_MOUNT_PATH}/checkout`
+        : SANDBOX_MOUNT_PATH;
+    const shellEnv = sandboxBrowserEnv({ ...process.env, ...commandEnv });
+    return createContainerToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id, root },
+      containerName: roots.containerName,
+      ...(roots.containerDockerBin !== undefined ? { dockerBin: roots.containerDockerBin } : {}),
+      ...(shellEnv !== undefined ? { shellEnv } : {}),
+    });
+  }
+  return createLocalToolExecutor({
+    workspace: { owner: LOCAL_OWNER, id, root: roots.cwd },
+    ...(commandEnv !== undefined
+      ? { spawnHook: (context) => ({ ...context, env: commandEnv }) }
+      : {}),
+  });
+}
+
+/**
+ * The checkout snapshot reads the Host checkout, which the sandbox desk syncs back before verify. A
+ * worktree's `.git` copied into the container points at a Host path, so git cannot run there yet.
+ */
+function checkoutExecutor(checkoutRoot: string, id: string): ToolExecutor {
+  return createLocalToolExecutor({
+    workspace: { owner: LOCAL_OWNER, id, root: checkoutRoot },
+  });
+}
 
 export type VerifiedStageExecution = {
   /** Establish durable observation before agent work begins. */
@@ -124,6 +172,7 @@ export function createVerifiedStageExecution(options: {
   const { store, runId, stageId, attempt, stage, dag, roots, commandEnv } =
     options;
   const contract = dag?.nodes.find((node) => node.id === stageId)?.completion;
+  const executorId = `${runId}:${stageId}:${attempt}`;
   let checkout: CheckoutCapability | undefined;
   let checkoutBefore: CheckoutSnapshot | undefined;
   let checkoutError: string | undefined;
@@ -138,7 +187,9 @@ export function createVerifiedStageExecution(options: {
         checkoutError = "checkout check requires a bound checkout";
         return;
       }
-      checkout = createGitCheckoutCapability(roots.checkoutRoot);
+      checkout = createGitCheckoutCapability(
+        checkoutExecutor(roots.checkoutRoot, executorId),
+      );
       try {
         const baseline = await resolveStageCheckoutBaseline({
           workspaceDir: roots.runWorkspaceDir,
@@ -178,8 +229,11 @@ export function createVerifiedStageExecution(options: {
           envelope: candidate.envelope,
           payloadSchema: stage.payload_schema,
           artifactsDir,
-          commandWorkingDirectory: roots.cwd,
-          ...(commandEnv !== undefined ? { commandEnv } : {}),
+          commandExecutor: verifyCommandExecutor({
+            roots,
+            id: executorId,
+            ...(commandEnv !== undefined ? { commandEnv } : {}),
+          }),
           gates: gateDecisionsForAttempt({ store, runId, stageId, attempt }),
           checkout,
           checkoutBefore,

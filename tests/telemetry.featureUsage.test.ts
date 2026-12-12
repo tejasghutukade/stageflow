@@ -1,7 +1,4 @@
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { EventEmitter } from "node:events";
-import type { ChildProcess } from "node:child_process";
-import * as childProcess from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,6 +29,8 @@ import { noteFeatureUsed, resetFeatureUsageForTests } from "../src/telemetry/fea
 import { TELEMETRY_FEATURES } from "../src/telemetry/registry.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+
+import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 
 const SECRET = "feature-usage-secret-value";
 
@@ -344,29 +343,14 @@ connections:
         db: connection,
         env: {},
         stageflowHome: home,
-        forkFn: (() => {
-          const child = new EventEmitter() as ChildProcess & { emitSuccess: () => void };
-          child.stdout = null;
-          child.stderr = null;
-          child.kill = (() => true) as ChildProcess["kill"];
-          child.disconnect = () => {};
-          child.emitSuccess = () => {
-            child.emit("message", {
-              type: "result",
-              ok: true,
-              value: { ok: true },
-              logs: "",
-              logsTruncated: false,
-              disposed: true,
-            });
-            child.emit("exit", 0, null);
-          };
-          child.send = (() => {
+        launchRunner: launcher(() => {
+          const child = fakeChild();
+          child.send = () => {
             queueMicrotask(() => child.emitSuccess());
             return true;
-          }) as ChildProcess["send"];
+          };
           return child;
-        }) as typeof childProcess.fork,
+        }),
       });
       await invoker.call(project, { functionId: "score", kind: "verification" });
       await invoker.call(project, { functionId: "score", kind: "verification" });

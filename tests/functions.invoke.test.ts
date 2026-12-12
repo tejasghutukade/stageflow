@@ -1,6 +1,3 @@
-import { EventEmitter } from "node:events";
-import type { ChildProcess } from "node:child_process";
-import * as childProcess from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect as netConnect, type Socket } from "node:net";
@@ -8,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
+import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 import { functionSourceHash } from "../src/config/loadFunction.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { recordFunctionInvocation } from "../src/functions/history.js";
@@ -93,26 +92,6 @@ function capture() {
   return { res, json, sent };
 }
 
-function fakeChild(): ChildProcess & { emitSuccess: () => void } {
-  const child = new EventEmitter() as ChildProcess & { emitSuccess: () => void };
-  child.stdout = null;
-  child.stderr = null;
-  child.send = (() => true) as ChildProcess["send"];
-  child.kill = (() => true) as ChildProcess["kill"];
-  child.disconnect = () => {};
-  child.emitSuccess = () => {
-    child.emit("message", {
-      type: "result",
-      ok: true,
-      value: { ok: true },
-      logs: "",
-      logsTruncated: false,
-      disposed: true,
-    });
-    child.emit("exit", 0, null);
-  };
-  return child;
-}
 
 describe("function invoke", () => {
   const dirs: string[] = [];
@@ -123,7 +102,7 @@ describe("function invoke", () => {
     await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
-  async function open(options: { env?: Record<string, string>; lookup?: (hostname: string) => Promise<readonly string[]>; dial?: (address: string, port: number, servername: string) => Promise<Socket>; forkFn?: typeof childProcess.fork } = {}) {
+  async function open(options: { env?: Record<string, string>; lookup?: (hostname: string) => Promise<readonly string[]>; dial?: (address: string, port: number, servername: string) => Promise<Socket>; launchRunner?: FunctionRunnerLauncher } = {}) {
     const home = await mkdtemp(path.join(tmpdir(), "sf-fn-invoke-home-"));
     const project = await mkdtemp(path.join(tmpdir(), "sf-fn-invoke-project-"));
     dirs.push(home, project);
@@ -136,7 +115,7 @@ describe("function invoke", () => {
       stageflowHome: home,
       ...(options.lookup ? { lookup: options.lookup } : {}),
       ...(options.dial ? { dial: options.dial } : {}),
-      ...(options.forkFn ? { forkFn: options.forkFn } : {}),
+      ...(options.launchRunner ? { launchRunner: options.launchRunner } : {}),
     });
     const call = async (method: string, pathname: string, body?: unknown) => {
       const { res, json, sent } = capture();
@@ -354,16 +333,16 @@ describe("function invoke", () => {
     let release = false;
     const hanging: Array<() => void> = [];
     const { project, service, invoker } = await open({
-      forkFn: (() => {
+      launchRunner: launcher(() => {
         started += 1;
         const child = fakeChild();
         child.send = (() => {
           if (release) queueMicrotask(() => child.emitSuccess());
           else hanging.push(() => child.emitSuccess());
           return true;
-        }) as ChildProcess["send"];
+        });
         return child;
-      }) as typeof childProcess.fork,
+      }),
     });
     await service.create(project, definition("score", SAVED_SOURCE), { source: "file" });
 

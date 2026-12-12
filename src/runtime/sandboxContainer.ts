@@ -1,10 +1,15 @@
 import { Effect } from "effect";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { runEffect } from "../effect/runEffect.js";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  toolExecTimeoutError,
+  type ToolProcess,
+  type ToolProcessExit,
+} from "../toolExecutor/types.js";
 
 export const SANDBOX_CONTAINER_IMAGE_ENV = "STAGEFLOW_STAGE_CONTAINER_IMAGE";
 export const SANDBOX_CONTAINER_DOCKER_BIN_ENV =
@@ -272,30 +277,153 @@ function sandboxContainerIo<A>(run: () => Promise<A>): Effect.Effect<A, Error> {
   });
 }
 
+const MAX_EXEC_BUFFER_BYTES = 8 * 1024 * 1024;
+/** How much a truncating exec reads before it gives up: the command is never cut off at the cap it keeps. */
+const MAX_TRUNCATED_READ_BYTES = 64 * 1024 * 1024;
+
+function firstBytes(text: string, bytes: number): string {
+  const buffer = Buffer.from(text, "utf8");
+  return buffer.byteLength <= bytes ? text : buffer.subarray(0, bytes).toString("utf8");
+}
+
+/**
+ * Removes a command's pid file. With `kill`, first stops what it names: a timed-out command keeps
+ * running in the container after its local `docker exec` client is gone.
+ */
+// No `--` before the group id: dash, Debian's sh, rejects it.
+function clearSandboxPid(
+  containerName: string,
+  dockerBin: string | undefined,
+  pidFile: string,
+  kill: boolean,
+): void {
+  const stop = kill ? `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 "-$p" 2>/dev/null || kill -9 "$p"; }; ` : "";
+  execFile(dockerBin ?? "docker", ["exec", containerName, "sh", "-c", `${stop}rm -f ${pidFile}`], { timeout: 15_000 }, () => {});
+}
+
 export async function execInSandboxContainerWork(params: {
   containerName: string;
   command: string;
   dockerBin?: string;
   timeoutMs?: number;
   env?: Record<string, string>;
+  /** Per stream; default 8 MiB. More output fails the command unless `truncateOutput` is set. */
+  maxOutputBytes?: number;
+  truncateOutput?: boolean;
 }): Promise<SandboxExecResult> {
   const names = Object.keys(params.env ?? {}).filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
   const command = names.includes("AGENT_BROWSER_CONFIG") ? BROWSER_PREAMBLE + params.command : params.command;
-  const args = ["exec", ...names.flatMap((name) => ["-e", name]), "-w", SANDBOX_MOUNT_PATH, params.containerName, "bash", "-c", command];
+  // A timed command records its pid so a timeout can stop it in the container, not only the client.
+  const pidFile = params.timeoutMs !== undefined ? `/tmp/sf-proc-${randomUUID()}.pid` : undefined;
+  const program =
+    pidFile !== undefined
+      ? ["sh", "-c", sandboxSpawnScript(pidFile), "sh", "bash", "-c", command]
+      : ["bash", "-c", command];
+  const args = ["exec", ...names.flatMap((name) => ["-e", name]), "-w", SANDBOX_MOUNT_PATH, params.containerName, ...program];
+  const keep = params.maxOutputBytes ?? MAX_EXEC_BUFFER_BYTES;
+  const truncate = params.truncateOutput === true;
+  const trim = (text: string) => (truncate ? firstBytes(text, keep) : text);
   try {
     const { stdout, stderr } = await execFileAsync(params.dockerBin ?? "docker", args, {
-      maxBuffer: 8 * 1024 * 1024,
+      maxBuffer: truncate ? Math.max(keep, MAX_TRUNCATED_READ_BYTES) : keep,
       ...(names.length > 0 ? { env: { ...process.env, ...params.env } } : {}),
       ...(params.timeoutMs !== undefined ? { timeout: params.timeoutMs } : {}),
     });
-    return { stdout, stderr, exitCode: 0 };
+    if (pidFile !== undefined) clearSandboxPid(params.containerName, params.dockerBin, pidFile, false);
+    return { stdout: trim(stdout), stderr: trim(stderr), exitCode: 0 };
   } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; code?: number | string };
+    const e = err as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean };
+    const timedOut =
+      params.timeoutMs !== undefined && e.killed === true && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+    if (pidFile !== undefined) clearSandboxPid(params.containerName, params.dockerBin, pidFile, timedOut);
+    if (timedOut) throw toolExecTimeoutError(params.timeoutMs!);
     if (typeof e.code !== "number") {
       throw new Error(`failed to exec in sandbox container: ${errorMessage(err)}`);
     }
-    return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", exitCode: e.code };
+    return { stdout: trim(e.stdout ?? ""), stderr: trim(e.stderr ?? ""), exitCode: e.code };
   }
+}
+
+/**
+ * With `setsid`, the program leads its own process group and `kill()` stops all of it. Without it
+ * (some minimal images), only the program itself is stopped.
+ */
+function sandboxSpawnScript(pidFile: string): string {
+  const record = `echo $$ > ${pidFile}; exec "$@"`;
+  return [
+    `if setsid -w true 2>/dev/null; then exec setsid -w sh -c '${record}' sh "$@"; fi`,
+    record,
+  ].join("\n");
+}
+
+/**
+ * Starts `command args...` in the container with piped stdio (`docker exec -i`). The program records
+ * its pid inside the container, so `kill()` stops it there too, not only the local `docker` client.
+ */
+export function spawnInSandboxContainer(params: {
+  containerName: string;
+  command: string;
+  args: readonly string[];
+  cwd?: string;
+  dockerBin?: string;
+  /** Passed by name (`-e NAME`), so values never appear in the docker command line. */
+  env?: Record<string, string>;
+}): ToolProcess {
+  const dockerBin = params.dockerBin ?? "docker";
+  const pidFile = `/tmp/sf-proc-${randomUUID()}.pid`;
+  const names = Object.keys(params.env ?? {}).filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
+  const child = spawn(
+    dockerBin,
+    [
+      "exec",
+      "-i",
+      ...names.flatMap((name) => ["-e", name]),
+      "-w",
+      params.cwd ?? SANDBOX_MOUNT_PATH,
+      params.containerName,
+      "sh",
+      "-c",
+      sandboxSpawnScript(pidFile),
+      "sh",
+      params.command,
+      ...params.args,
+    ],
+    {
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(names.length > 0 ? { env: { ...process.env, ...params.env } } : {}),
+    },
+  );
+  child.stdin.on("error", () => {});
+  let done = false;
+  const exited = new Promise<ToolProcessExit>((resolve) => {
+    child.once("error", (error: Error & { code?: string }) => resolve({ exitCode: null, signal: null, error }));
+    child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
+  });
+  const inContainer = (script: string) => {
+    execFile(dockerBin, ["exec", params.containerName, "sh", "-c", script], () => {});
+  };
+  void exited.then(() => {
+    done = true;
+    inContainer(`rm -f ${pidFile}`);
+  });
+  let killed = false;
+  return {
+    pid: child.pid,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    wait: () => exited,
+    kill: () => {
+      if (killed) return;
+      killed = true;
+      if (!done) {
+        inContainer(
+          `p="$(cat ${pidFile} 2>/dev/null)"; [ -n "$p" ] && { kill -9 "-$p" 2>/dev/null || kill -9 "$p"; }; rm -f ${pidFile}`,
+        );
+      }
+      child.kill("SIGKILL");
+    },
+  };
 }
 
 export async function execInSandboxContainer(params: {

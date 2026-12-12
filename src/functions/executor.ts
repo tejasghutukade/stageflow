@@ -1,6 +1,5 @@
-import * as childProcess from "node:child_process";
-import type { ChildProcess } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { sleepWithSignal } from "../effect/time.js";
+import type { ToolExecutor, ToolProcess, ToolProcessExit } from "../toolExecutor/types.js";
 import {
   FUNCTION_JSON_BYTES_MAX,
   FUNCTION_KILL_GRACE_MS,
@@ -18,6 +17,7 @@ import {
   isCapabilityRequest,
   isChildResponse,
   jsonByteLength,
+  readJsonLines,
   truncateUtf8,
   type FunctionCapabilityRequest,
   type FunctionCapabilityResult,
@@ -27,6 +27,11 @@ import {
   type FunctionInvokeResult,
 } from "./protocol.js";
 import { functionAwait } from "./functionEffect.js";
+import {
+  createFunctionRunnerLauncher,
+  FunctionRuntimeUnavailableError,
+  type FunctionRunnerLauncher,
+} from "./runnerLauncher.js";
 
 export type { FunctionInvokeRequest, FunctionInvokeResult } from "./protocol.js";
 
@@ -44,7 +49,8 @@ type Waiter = {
 
 type RunningCall = {
   id: string;
-  child: ChildProcess;
+  /** Unset while the runner is starting. */
+  process?: ToolProcess;
   cancelled: boolean;
   hostKilled: boolean;
   externalWrite: boolean;
@@ -61,13 +67,14 @@ export type FunctionCapabilityHandler = (
 ) => Promise<FunctionCapabilityResult>;
 
 export type FunctionExecutorOptions = {
-  forkFn?: typeof childProcess.fork;
+  /** Starts the runner for a call. Default: `createFunctionRunnerLauncher()`. */
+  launchRunner?: FunctionRunnerLauncher;
   onCapability?: FunctionCapabilityHandler;
   sideEffect?: (invocationId: string, request: FunctionCapabilityRequest) => boolean;
 };
 
 export class FunctionExecutor {
-  private readonly forkFn: typeof childProcess.fork;
+  private readonly launchRunner: FunctionRunnerLauncher;
   private readonly onCapability: FunctionCapabilityHandler | undefined;
   private readonly sideEffect: FunctionExecutorOptions["sideEffect"];
   private active = 0;
@@ -75,12 +82,16 @@ export class FunctionExecutor {
   private readonly waiting: Waiter[] = [];
 
   constructor(options: FunctionExecutorOptions = {}) {
-    this.forkFn = options.forkFn ?? childProcess.fork;
+    this.launchRunner = options.launchRunner ?? createFunctionRunnerLauncher();
     this.onCapability = options.onCapability;
     this.sideEffect = options.sideEffect;
   }
 
-  invoke(input: FunctionInvokeRequest): Promise<FunctionInvokeResult> {
+  /**
+   * Runs one call. `executor` is where the runner runs: a run's stage container or the Host. Omit it
+   * for a call with no run, which runs on the Host.
+   */
+  invoke(input: FunctionInvokeRequest, executor?: ToolExecutor): Promise<FunctionInvokeResult> {
     const prepared = prepareInvoke(input);
     if (!prepared.ok) return Promise.resolve(prepared.result);
     if (this.running.has(input.invocationId) || this.waiting.some((entry) => entry.id === input.invocationId)) {
@@ -96,7 +107,7 @@ export class FunctionExecutor {
             this.waiting.push({
               id: input.invocationId,
               start: () => {
-                resolve(this.start(prepared.value));
+                resolve(this.start(prepared.value, executor));
               },
               cancel: () => {
                 resolve(result("cancelled", "function execution cancelled"));
@@ -106,7 +117,7 @@ export class FunctionExecutor {
       );
     }
     this.active += 1;
-    return functionAwait(() => this.start(prepared.value));
+    return functionAwait(() => this.start(prepared.value, executor));
   }
 
   cancel(invocationId: string): Promise<void> {
@@ -120,44 +131,17 @@ export class FunctionExecutor {
     if (!running) return Promise.resolve();
     running.cancelled = true;
     running.abort.abort();
-    signalProcessGroup(running.child.pid, "SIGKILL");
+    running.process?.kill();
     return functionAwait(() => running.exited);
   }
 
-  private start(prepared: PreparedInvoke): Promise<FunctionInvokeResult> {
-    const request: FunctionChildRequest = {
-      ...prepared.request,
-      deadlineAt: Date.now() + prepared.timeoutMs,
-    };
-    const program = childProgram();
-    let child: ChildProcess;
-    try {
-      child = this.forkFn(program.entry, [], {
-        cwd: process.cwd(),
-        env: {},
-        execArgv: program.execArgv,
-        stdio: ["ignore", "pipe", "pipe", "ipc"],
-        detached: true,
-      });
-    } catch (error) {
-      this.release();
-      return Promise.resolve(result("exception", error instanceof Error ? error.message : String(error)));
-    }
-    return this.track({ ...prepared, request }, child, prepared.timeoutMs);
-  }
-
-  private track(
-    prepared: PreparedInvoke,
-    child: ChildProcess,
-    timeoutMs: number,
-  ): Promise<FunctionInvokeResult> {
+  private async start(prepared: PreparedInvoke, executor: ToolExecutor | undefined): Promise<FunctionInvokeResult> {
     let resolveExited: () => void = () => {};
     const exited = new Promise<void>((resolve) => {
       resolveExited = resolve;
     });
     const running: RunningCall = {
       id: prepared.invocationId,
-      child,
       cancelled: false,
       hostKilled: false,
       externalWrite: false,
@@ -167,38 +151,110 @@ export class FunctionExecutor {
       exited,
     };
     this.running.set(prepared.invocationId, running);
-    const pid = typeof child.pid === "number" ? child.pid : undefined;
+    const settle = (value: FunctionInvokeResult): FunctionInvokeResult => {
+      this.running.delete(prepared.invocationId);
+      resolveExited();
+      this.release();
+      return value;
+    };
+    const launched = await this.launch(running, executor, prepared.timeoutMs);
+    if ("failure" in launched) return settle(launched.failure);
+    const runner = launched.runner;
+    running.process = runner;
+    if (running.cancelled) {
+      runner.kill();
+      await runner.wait();
+      return settle(result("cancelled", "function execution cancelled", runner.pid));
+    }
+    const request: FunctionChildRequest = {
+      ...prepared.request,
+      deadlineAt: Date.now() + prepared.timeoutMs,
+    };
+    return this.track(running, request, prepared.timeoutMs, settle);
+  }
+
+  /**
+   * Starts the runner, which in a container first installs the bundle. A launch that outlasts the call's
+   * time limit, or a cancel, settles the call; a runner that a late launch still returns is killed.
+   */
+  private async launch(
+    running: RunningCall,
+    executor: ToolExecutor | undefined,
+    timeoutMs: number,
+  ): Promise<{ runner: ToolProcess } | { failure: FunctionInvokeResult }> {
+    const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    running.abort.signal.addEventListener("abort", onAbort, { once: true });
+    const started = this.launchRunner(executor).then(
+      (runner) => ({ runner }),
+      (error: unknown) => ({ error }),
+    );
+    const deadline = sleepWithSignal(timeoutMs + FUNCTION_KILL_GRACE_MS, stop.signal).then(
+      () => "deadline" as const,
+      () => "stopped" as const,
+    );
+    const first = await Promise.race([started, deadline]);
+    stop.abort();
+    running.abort.signal.removeEventListener("abort", onAbort);
+    if (first === "deadline" || first === "stopped") {
+      void started.then((late) => {
+        if ("runner" in late) late.runner.kill();
+      });
+      return {
+        failure: running.cancelled
+          ? result("cancelled", "function execution cancelled")
+          : result("timeout", "the function runner did not start within the time limit"),
+      };
+    }
+    if ("runner" in first) return first;
+    const message = first.error instanceof Error ? first.error.message : String(first.error);
+    return {
+      failure: running.cancelled
+        ? result("cancelled", "function execution cancelled")
+        : result(first.error instanceof FunctionRuntimeUnavailableError ? "runtime_unavailable" : "exception", message),
+    };
+  }
+
+  private track(
+    running: RunningCall,
+    request: FunctionChildRequest,
+    timeoutMs: number,
+    settle: (value: FunctionInvokeResult) => FunctionInvokeResult,
+  ): Promise<FunctionInvokeResult> {
+    const runner = running.process!;
+    const pid = runner.pid;
     let stderr = "";
-    child.stdout?.on("data", () => {});
-    child.stderr?.on("data", (chunk: Buffer | string) => {
+    let answered = false;
+    runner.stderr.on("data", (chunk: Buffer | string) => {
       if (stderr.length >= 4_096) return;
       stderr += chunk.toString();
     });
 
     return new Promise((resolve) => {
       let settled = false;
-      const timer = setTimeout(() => {
-        running.hostKilled = true;
-        running.abort.abort();
-        signalProcessGroup(child.pid, "SIGKILL");
-      }, timeoutMs + FUNCTION_KILL_GRACE_MS);
+      const timer = new AbortController();
+      void sleepWithSignal(timeoutMs + FUNCTION_KILL_GRACE_MS, timer.signal).then(
+        () => {
+          if (settled) return;
+          running.hostKilled = true;
+          running.abort.abort();
+          runner.kill();
+        },
+        () => {},
+      );
 
       const finish = (value: FunctionInvokeResult) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        this.running.delete(prepared.invocationId);
-        resolveExited();
-        resolve(value);
-        this.release();
+        timer.abort();
+        runner.stdin.end();
+        resolve(settle(value));
       };
 
-      child.once("error", (error) => {
-        finish(result("exception", error.message, pid));
-      });
-      child.on("message", (message: unknown) => {
+      const receive = (message: unknown) => {
+        answered = true;
         if (isCapabilityRequest(message)) {
-          this.answerCapability(prepared.invocationId, running, child, message);
+          this.answerCapability(running, message);
           return;
         }
         if (!isChildResponse(message) || running.cancelled || running.hostKilled) return;
@@ -208,11 +264,11 @@ export class FunctionExecutor {
           return;
         }
         finish(fromChild(message, pid));
-      });
-      child.once("exit", (code, signal) => {
-        if (running.cancelled || running.hostKilled) {
-          signalProcessGroup(child.pid, "SIGKILL");
-        }
+      };
+      readJsonLines(runner.stdout, receive);
+
+      void runner.wait().then((exit) => {
+        if (running.cancelled || running.hostKilled) runner.kill();
         if (settled) return;
         if (running.externalWrite) {
           finish(result("uncertain_outcome", "function external outcome is uncertain", pid));
@@ -222,34 +278,37 @@ export class FunctionExecutor {
           finish(result("cancelled", "function execution cancelled", pid));
           return;
         }
-        if (running.hostKilled || signal) {
-          finish(result("killed", exitReason(code, signal), pid));
+        if (runtimeMissing(exit, answered)) {
+          finish(result("runtime_unavailable", runtimeMissingMessage(exit, stderr), pid));
+          return;
+        }
+        if (exit.error) {
+          finish(result("exception", exit.error.message, pid));
+          return;
+        }
+        if (running.hostKilled || exit.signal) {
+          finish(result("killed", exitReason(exit.exitCode, exit.signal), pid));
           return;
         }
         const detail = stderr.trim().slice(0, 500);
         finish(
           result(
             "exception",
-            detail || (code === null ? "function process exited" : `function process exit ${code}`),
+            detail || (exit.exitCode === null ? "function runner exited" : `function runner exit ${exit.exitCode}`),
             pid,
           ),
         );
       });
 
-      try {
-        child.send?.(prepared.request);
-      } catch (error) {
-        finish(result("exception", error instanceof Error ? error.message : String(error), pid));
+      if (!writeLine(runner, request)) {
+        running.abort.abort();
+        runner.kill();
       }
     });
   }
 
-  private answerCapability(
-    invocationId: string,
-    running: RunningCall,
-    child: ChildProcess,
-    request: FunctionCapabilityRequest,
-  ): void {
+  private answerCapability(running: RunningCall, request: FunctionCapabilityRequest): void {
+    const invocationId = running.id;
     if (running.cancelled || running.hostKilled || running.abort.signal.aborted) return;
     const action = request.op === "http" && this.sideEffect?.(invocationId, request) === true;
     const effect = request.op === "write" || action;
@@ -263,11 +322,11 @@ export class FunctionExecutor {
     void pending.then(
       (value) => {
         if (effect) this.noteEffectSettled(running, request, action, value);
-        this.sendCapability(running, child, value);
+        this.sendCapability(running, value);
       },
       () => {
         if (effect) this.noteEffectFailed(running);
-        this.sendCapability(running, child, deniedCapability(request.requestId));
+        this.sendCapability(running, deniedCapability(request.requestId));
       },
     );
   }
@@ -290,13 +349,9 @@ export class FunctionExecutor {
     running.effectRisk = true;
   }
 
-  private sendCapability(running: RunningCall, child: ChildProcess, value: FunctionCapabilityResult): void {
+  private sendCapability(running: RunningCall, value: FunctionCapabilityResult): void {
     if (running.cancelled || running.hostKilled || running.abort.signal.aborted) return;
-    try {
-      child.send?.(value);
-    } catch {
-      return;
-    }
+    if (running.process) writeLine(running.process, value);
   }
 
   private release(): void {
@@ -441,34 +496,22 @@ function exitReason(code: number | null, signal: NodeJS.Signals | null): string 
   return `function process exit ${code}`;
 }
 
-function childProgram(): { entry: string; execArgv: string[] } {
-  const source = import.meta.url.split("?")[0]?.endsWith(".ts") === true;
-  return {
-    entry: fileURLToPath(new URL(source ? "./child.ts" : "./child.js", import.meta.url)),
-    execArgv: source ? tsxExecArgv() : [],
-  };
-}
-
-function tsxExecArgv(): string[] {
+function writeLine(runner: ToolProcess, message: object): boolean {
   try {
-    const preflight = fileURLToPath(import.meta.resolve("tsx/preflight"));
-    const loader = import.meta.resolve("tsx");
-    return ["--require", preflight, "--import", loader];
+    runner.stdin.write(`${JSON.stringify(message)}\n`);
+    return true;
   } catch {
-    return [];
+    return false;
   }
 }
 
-function signalProcessGroup(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (pid === undefined) return;
-  try {
-    if (process.platform === "win32") {
-      process.kill(pid, signal);
-      return;
-    }
-    process.kill(-pid, signal);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ESRCH" && code !== "EPERM") throw error;
-  }
+/** `node` is missing where the call runs: the Host could not start it, or the container shell could not find it. */
+function runtimeMissing(exit: ToolProcessExit, answered: boolean): boolean {
+  if (exit.error?.code === "ENOENT") return true;
+  return !answered && exit.exitCode === 127;
+}
+
+function runtimeMissingMessage(exit: ToolProcessExit, stderr: string): string {
+  const detail = (exit.error?.message ?? stderr).trim().slice(0, 300);
+  return `node is not available where this function runs${detail ? ` (${detail})` : ""}`;
 }

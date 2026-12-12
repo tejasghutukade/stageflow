@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import { loadSecretRegistry, type SecretRegistry } from "../runtime/stageSecrets.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { SANDBOX_MOUNT_PATH } from "../runtime/sandboxContainer.js";
+import { createContainerToolExecutor } from "../toolExecutor/container.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
 import { FunctionExecutor, type FunctionExecutorOptions } from "./executor.js";
 import type { HostFunctionRuntime } from "./hostExecutor.js";
 import { performFileCapability, type ContainerFiles, type FunctionFileGrant } from "./files.js";
@@ -60,7 +64,7 @@ export type FunctionBrokerOptions = {
   lookup?: FunctionLookup;
   dial?: FunctionDial;
   beforeFileCommit?: () => Promise<void> | void;
-  forkFn?: FunctionExecutorOptions["forkFn"];
+  launchRunner?: FunctionExecutorOptions["launchRunner"];
 };
 
 type ActiveCall = {
@@ -76,6 +80,20 @@ type ActiveCall = {
 };
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * A stage's own function tool runs in the stage's container when it has one. Verification and routing
+ * calls decide whether the stage passes and where the run goes, so they stay on the Host, out of reach
+ * of the agent that shares the container. Any other call runs on the Host too.
+ */
+function runnerExecutor(input: FunctionBrokerInvoke): ToolExecutor | undefined {
+  if (input.kind !== "tool" || input.containerName === undefined) return undefined;
+  return createContainerToolExecutor({
+    workspace: { owner: LOCAL_OWNER, id: input.invocationId, root: SANDBOX_MOUNT_PATH },
+    containerName: input.containerName,
+    ...(input.containerDockerBin !== undefined ? { dockerBin: input.containerDockerBin } : {}),
+  });
+}
 
 export class FunctionBroker {
   private readonly executor: FunctionExecutor;
@@ -93,7 +111,7 @@ export class FunctionBroker {
       options.hostRuntime?.executor ??
       options.executor ??
       new FunctionExecutor({
-        forkFn: options.forkFn,
+        ...(options.launchRunner ? { launchRunner: options.launchRunner } : {}),
         onCapability: (invocationId, request, signal) => this.answer(invocationId, request, signal),
         sideEffect: (invocationId, request) => this.actionDispatched(invocationId, request),
       });
@@ -131,13 +149,16 @@ export class FunctionBroker {
       });
     }
     try {
-      return await this.executor.invoke({
-        invocationId: input.invocationId,
-        source: input.source,
-        context: guestContext(context.value, env.env),
-        timeoutMs: input.timeoutMs,
-        memoryLimitBytes: input.memoryLimitBytes,
-      });
+      return await this.executor.invoke(
+        {
+          invocationId: input.invocationId,
+          source: input.source,
+          context: guestContext(context.value, env.env),
+          timeoutMs: input.timeoutMs,
+          memoryLimitBytes: input.memoryLimitBytes,
+        },
+        runnerExecutor(input),
+      );
     } finally {
       if (this.hostRuntime) this.hostRuntime.unbind(input.invocationId);
       this.active.delete(input.invocationId);

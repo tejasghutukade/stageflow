@@ -6,10 +6,12 @@ import { runEffect } from "../effect/runEffect.js";
 import {
   copyToSandboxContainer,
   execInSandboxContainerWork,
+  SANDBOX_MOUNT_PATH,
+  spawnInSandboxContainer,
   type SandboxExecResult,
 } from "../runtime/sandboxContainer.js";
 import { shellQuote } from "../runtime/shellQuote.js";
-import type { ToolAccessMode, ToolExecutor, ToolWorkspace } from "./types.js";
+import type { ToolAccessMode, ToolExecutor, ToolProcess, ToolWorkspace } from "./types.js";
 
 export type ContainerExecute = (params: {
   containerName: string;
@@ -17,7 +19,25 @@ export type ContainerExecute = (params: {
   dockerBin?: string;
   timeoutMs?: number;
   env?: Record<string, string>;
+  maxOutputBytes?: number;
+  truncateOutput?: boolean;
 }) => Promise<SandboxExecResult>;
+
+export type ContainerSpawn = (params: {
+  containerName: string;
+  command: string;
+  args: readonly string[];
+  cwd?: string;
+  dockerBin?: string;
+  env?: Record<string, string>;
+}) => ToolProcess;
+
+function stringEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> | undefined {
+  if (env === undefined) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) if (value !== undefined) out[name] = value;
+  return out;
+}
 
 function io<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -42,12 +62,19 @@ export function createContainerToolExecutor(options: {
   /** Env every `exec` gets inside the container (a remote browser's settings). */
   shellEnv?: Record<string, string>;
   execute?: ContainerExecute;
+  spawnProcess?: ContainerSpawn;
 }): ToolExecutor {
   const { workspace, containerName, dockerBin, shellEnv } = options;
   const execute = options.execute ?? execInSandboxContainerWork;
+  const spawnProcess = options.spawnProcess ?? spawnInSandboxContainer;
   const run = (
     command: string,
-    extra?: { timeoutMs?: number; env?: Record<string, string> },
+    extra?: {
+      timeoutMs?: number;
+      env?: Record<string, string>;
+      maxOutputBytes?: number;
+      truncateOutput?: boolean;
+    },
   ) =>
     execute({
       containerName,
@@ -55,21 +82,27 @@ export function createContainerToolExecutor(options: {
       command,
       ...(extra?.timeoutMs !== undefined ? { timeoutMs: extra.timeoutMs } : {}),
       ...(extra?.env !== undefined ? { env: extra.env } : {}),
+      ...(extra?.maxOutputBytes !== undefined ? { maxOutputBytes: extra.maxOutputBytes } : {}),
+      ...(extra?.truncateOutput === true ? { truncateOutput: true } : {}),
     });
   return {
     kind: "container",
     workspace,
     exec: (input) =>
       io(async () => {
+        // `docker exec` starts in SANDBOX_MOUNT_PATH, which need not be this workspace's root.
+        const dir = input.cwd ?? workspace.root;
         const command =
-          input.cwd !== undefined && input.cwd !== workspace.root
-            ? `cd ${shellQuote(input.cwd)} && ${input.command}`
+          dir !== SANDBOX_MOUNT_PATH
+            ? `cd ${shellQuote(dir)} && ${input.command}`
             : input.command;
         const result = await run(command, {
           ...(input.timeoutMs !== undefined
             ? { timeoutMs: input.timeoutMs }
             : {}),
           ...(shellEnv !== undefined ? { env: shellEnv } : {}),
+          ...(input.maxOutputBytes !== undefined ? { maxOutputBytes: input.maxOutputBytes } : {}),
+          ...(input.truncateOutput === true ? { truncateOutput: true } : {}),
         });
         if (input.onData) {
           if (result.stdout.length > 0)
@@ -79,6 +112,25 @@ export function createContainerToolExecutor(options: {
         }
         return result;
       }),
+    spawn: (input) => {
+      const env = stringEnv(input.env);
+      const process = spawnProcess({
+        containerName,
+        command: input.command,
+        args: input.args,
+        cwd: input.cwd ?? workspace.root,
+        ...(dockerBin !== undefined ? { dockerBin } : {}),
+        ...(env !== undefined ? { env } : {}),
+      });
+      if (input.signal) {
+        const signal = input.signal;
+        const kill = () => process.kill();
+        if (signal.aborted) kill();
+        else signal.addEventListener("abort", kill, { once: true });
+        void process.wait().then(() => signal.removeEventListener("abort", kill));
+      }
+      return process;
+    },
     readFile: (containerPath) =>
       io(async () => {
         const quoted = shellQuote(containerPath);
