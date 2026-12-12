@@ -14,6 +14,23 @@ export type ModelFilterResult = {
   customId: string | null;
 };
 
+function isCursorModelId(id: string): boolean {
+  const slash = id.indexOf("/");
+  return slash > 0 && id.slice(0, slash).toLowerCase() === "cursor";
+}
+
+/** Drops model families the Host switched off. Today that is `cursor/...` when `model_provider:cursor` is off. */
+export function withoutDisabledFamilies(
+  providers: readonly CatalogProvider[],
+  isAvailable: (capability: "model_provider:cursor") => boolean,
+): CatalogProvider[] {
+  if (isAvailable("model_provider:cursor")) return [...providers];
+  return providers
+    .filter((provider) => provider.id.toLowerCase() !== "cursor")
+    .map((provider) => ({ ...provider, models: provider.models.filter((model) => !isCursorModelId(model.id)) }))
+    .filter((provider) => provider.models.length > 0);
+}
+
 export function allCatalogModels(providers: readonly CatalogProvider[]): CatalogModel[] {
   return providers.flatMap((provider) => provider.models);
 }

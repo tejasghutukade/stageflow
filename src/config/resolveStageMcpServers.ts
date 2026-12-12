@@ -13,6 +13,7 @@ import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { isCapabilityEnabled, isLocalToolServerEntry } from "../server/hostCapabilities.js";
 
 export type StageMcpErrorCode =
   | "missing_catalog"
@@ -22,7 +23,8 @@ export type StageMcpErrorCode =
   | "invalid_config"
   | "untrusted_config_origin"
   | "connect_failed"
-  | "host_state_corrupt";
+  | "host_state_corrupt"
+  | "capability_disabled";
 
 export class StageMcpError extends Error {
   declare readonly _tag: "StageMcpError";
@@ -585,10 +587,20 @@ export async function resolveStageMcpServersDetailed(
     const entry = catalog.servers[name]!;
     origins[name] = catalog.origins[name] ?? "project";
     assertEntryShape(name, entry);
+    if (scope?.kind !== "validate" && localToolServersOff(entry)) {
+      throw new StageMcpError(
+        `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
+        "capability_disabled",
+      );
+    }
     servers[name] = interpolateServer(entry, env, name, options.projectRoot, options.stageId);
     if (scope?.kind !== "validate") assertResolvedUrlSafe(name, servers[name]!);
   }
   return { servers, origins };
+}
+
+function localToolServersOff(entry: unknown): boolean {
+  return isLocalToolServerEntry(entry) && !isCapabilityEnabled("local_tool_servers");
 }
 
 function hasResolvedAuthorization(entry: ResolvedMcpServerConfig): boolean {

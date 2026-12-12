@@ -36,7 +36,7 @@ import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { isRunStageWaiting, runStage } from "./stageRunner.js";
-import { buildInprocessStageEnv, workerFallbackReason } from "./inprocessStage.js";
+import { buildInprocessStageEnv, stageCapabilityFailure, workerFallbackReason } from "./inprocessStage.js";
 import { logger } from "../logging/logger.js";
 import type { SchedulingHalt } from "./workGate.js";
 
@@ -171,6 +171,17 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
       schedule: input.feedbackSchedule,
       stageId,
     });
+  }
+
+  const capabilityFailure = await stageCapabilityFailure({
+    stageId,
+    stage,
+    pipelineAgent: input.loaded.pipeline.agent,
+    projectRoot: input.factoryCwd,
+  });
+  if (capabilityFailure !== undefined) {
+    await input.onStageFailure(stageId, capabilityFailure);
+    return;
   }
 
   let grants;

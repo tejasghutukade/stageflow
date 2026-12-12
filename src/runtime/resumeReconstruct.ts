@@ -16,7 +16,7 @@ import { WAIT_WITHOUT_WORKER_DISPATCH } from "../hitl/waitSupport.js";
 import { resumeRun } from "./pipelineScheduler.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
-import { prepareInprocessResumeEnv } from "./inprocessStage.js";
+import { prepareInprocessResumeEnv, stageCapabilityFailure } from "./inprocessStage.js";
 import { secretUnavailableMessage } from "./resumeAttemptPrep.js";
 import { defaultStageBrowserSupport } from "../browser/stageBrowserEnv.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
@@ -138,6 +138,23 @@ export async function reconstructAndContinue(
     }
     const stage = loaded.stages[stageIndex]!;
     const dag = meta.pipeline_dag ?? loaded.dag;
+
+    const capabilityFailure = await stageCapabilityFailure({
+      stageId,
+      stage,
+      pipelineAgent: loaded.pipeline.agent,
+      projectRoot: factoryCwd,
+    });
+    if (capabilityFailure !== undefined) {
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.appendStageEvent(runId, stageId, { event: "failed", reason: capabilityFailure }, attemptOpt);
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
+      return { ok: false, reason: capabilityFailure };
+    }
 
     const workspaceDir = store.getWorkspaceDir(runId);
     const checkoutRoot = meta.checkout_root;

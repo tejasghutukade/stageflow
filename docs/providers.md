@@ -59,6 +59,8 @@ Provider API keys are **not** passed into stage process environments. Model auth
 
 The console **Connect** flow (`#/connect`) mirrors CLI login for browser-based setup.
 
+A Host can switch provider setup off with `STAGEFLOW_DISABLED_CAPABILITIES=provider_setup`. Then the auth and detect routes, the credential source in `POST /api/settings` and `sf providers login`, `logout`, `source` and `detect` answer `capability_disabled`, and the console shows "Model providers are set up by the Host." The provider and model lists stay readable. See [Host capabilities](host-capabilities.md).
+
 ## CLI commands
 
 ```bash

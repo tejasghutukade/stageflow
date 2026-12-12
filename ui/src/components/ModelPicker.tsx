@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { LuCheck, LuChevronDown, LuCpu, LuRefreshCw, LuSearch, LuTriangleAlert } from "react-icons/lu";
-import { filterModelGroups, formatContextWindow, isKnownModel, modelTail } from "../modelCatalog/modelCatalog";
+import { filterModelGroups, formatContextWindow, isKnownModel, modelTail, withoutDisabledFamilies } from "../modelCatalog/modelCatalog";
+import { capabilityAvailable, useHostInfo } from "../hostInfo";
 import { useModelCatalog } from "../modelCatalog/useModelCatalog";
 
 const MONO = "font-['Geist_Mono',monospace]";
@@ -60,7 +61,11 @@ export function ModelPicker({
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  const providers = catalog?.providers ?? [];
+  const hostInfo = useHostInfo();
+  const providers = useMemo(
+    () => withoutDisabledFamilies(catalog?.providers ?? [], (id) => capabilityAvailable(hostInfo, id)),
+    [catalog, hostInfo],
+  );
   // With no inherit option the value in effect is the catalog default, so show it as chosen.
   const explicit = value !== null && value.trim() !== "" ? value : null;
   const defaultId = defaultModel ?? catalog?.default ?? null;

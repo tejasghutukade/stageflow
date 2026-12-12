@@ -41,6 +41,16 @@ import type { AnyChannelProvider } from "../channels/types.js";
 import { inspectMemorySync, memoryHome } from "../memory/host.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { asAgentBackendId } from "../agent/agentBackend.js";
+import { resolveStageBackend } from "../agent/resolveStagePort.js";
+import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
+import {
+  CAPABILITY_UNAVAILABLE_FINDING,
+  capabilityUnavailableMessage,
+  isCapabilityEnabled,
+  isLocalToolServerEntry,
+  unavailableStageCapability,
+} from "../server/hostCapabilities.js";
 
 export type ValidationSeverity = "error" | "warning";
 
@@ -92,6 +102,7 @@ export type ValidationFindingCode =
   | "stage.invalid_mcp"
   | "stage.invalid_channels"
   | "stage.channel_unavailable"
+  | "stage.capability_unavailable"
   | "stage.invalid_browser"
   | "stage.invalid_artifacts"
   | "stage.invalid_secrets"
@@ -816,6 +827,21 @@ async function findingsForStageMcpCatalog(
   }
 
   const findings: ValidationFinding[] = [];
+  if (!isCapabilityEnabled("local_tool_servers")) {
+    for (const stage of loaded.stages) {
+      const local = (stage.mcp ?? []).filter((name) => isLocalToolServerEntry(catalog.servers[name]));
+      if (local.length === 0) continue;
+      findings.push(
+        findingStageError(
+          cwd,
+          loaded.pipelinePath,
+          `${capabilityUnavailableMessage("local_tool_servers", stage.id)} (stdio MCP server ${local.map((n) => `"${n}"`).join(", ")})`,
+          CAPABILITY_UNAVAILABLE_FINDING,
+          stage.id,
+        ),
+      );
+    }
+  }
   const serversForPath: Record<string, { command?: string }> = {};
   for (const name of allowlist) {
     const entry = catalog.servers[name] as { command?: string } | undefined;
@@ -829,6 +855,37 @@ async function findingsForStageMcpCatalog(
         `MCP server "${missing.serverName}" command "${missing.command}" was not found on PATH`,
         "catalog.mcp_command_missing",
         "error",
+      ),
+    );
+  }
+  return findings;
+}
+
+async function findingsForHostCapabilities(
+  cwd: string,
+  pipelinePath: string,
+  loaded: LoadedPipeline,
+  projectRoot: string,
+): Promise<ValidationFinding[]> {
+  if (isCapabilityEnabled("agent_backend:claude") && isCapabilityEnabled("model_provider:cursor")) return [];
+  const manifest = await loadStageflowManifestOutcome(projectRoot).catch(() => undefined);
+  const global = manifest?.ok === true ? asAgentBackendId(manifest.value.manifest.agent) : undefined;
+  const findings: ValidationFinding[] = [];
+  for (const stage of loaded.stages) {
+    const backend = resolveStageBackend({
+      global,
+      pipeline: asAgentBackendId(loaded.pipeline.agent),
+      stage: asAgentBackendId(stage.agent),
+    });
+    const capability = unavailableStageCapability({ model: stage.model, backend });
+    if (capability === undefined) continue;
+    findings.push(
+      findingStageError(
+        cwd,
+        pipelinePath,
+        capabilityUnavailableMessage(capability, stage.id),
+        CAPABILITY_UNAVAILABLE_FINDING,
+        stage.id,
       ),
     );
   }
@@ -886,6 +943,7 @@ async function runPipelineValidation(
   }
 
   findings.push(...(await findingsForStageMcpCatalog(cwd, outcome.value)));
+  findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
   findings.push(...findingsForStageSecrets(cwd, pipelinePath, outcome.value));
   findings.push(
     ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders),

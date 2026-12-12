@@ -3,7 +3,7 @@ import { webChatLink } from "./redesign/agents/model/definition";
 import { chatOrigin, chooseSandboxOrigin, consoleOrigin, parseSandboxOrigin, setHostInfoForTests, type HostInfo } from "./hostInfo";
 import { defaultRedirectUri } from "./redesign/identity/identityView";
 
-const none: HostInfo = { hosted: false, managed: false, publicUrl: null, publicChatUrl: null };
+const none: HostInfo = { hosted: false, managed: false, publicUrl: null, publicChatUrl: null, capabilities: [] };
 
 afterEach(() => setHostInfoForTests(null));
 
@@ -85,7 +85,7 @@ describe("host addresses", () => {
   });
 
   it("builds the shareable chat link and sign-in redirect from the chat address", () => {
-    setHostInfoForTests({ hosted: true, managed: true, publicUrl: "https://acme.stage-flow.dev", publicChatUrl: "https://acme-public.stage-flow.dev" });
+    setHostInfoForTests({ hosted: true, managed: true, publicUrl: "https://acme.stage-flow.dev", publicChatUrl: "https://acme-public.stage-flow.dev", capabilities: [] });
     expect(webChatLink({ webChatUrl: "/chat/helper" })).toBe("https://acme-public.stage-flow.dev/chat/helper");
     expect(defaultRedirectUri("https://acme-public.stage-flow.dev", "/chat/helper")).toBe(
       "https://acme-public.stage-flow.dev/api/public/chat/helper/oidc/callback",

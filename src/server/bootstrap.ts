@@ -1,3 +1,4 @@
+import { isCapabilityEnabled } from "./hostCapabilities.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import "../telemetry/installEnvSnapshot.js";
@@ -913,15 +914,19 @@ export async function bootstrapStageflowHost(
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.email_source_failed", message),
   });
-  await hostBootCall(() => emailSource.start(onTriggerFire));
+  // With inbound email switched off the Host watches no mailbox and fires no email trigger.
+  const inboundEmail = isCapabilityEnabled("inbound_email", env);
+  if (inboundEmail) await hostBootCall(() => emailSource.start(onTriggerFire));
   const emailTriggers = new EmailTriggers({ cwd: rootDir, accounts: emailHost.accounts, mailbox: emailHost.mailbox, manager, store, queue: options.emailTriggerQueue });
   let stoppingEmail: Promise<void> | undefined;
   const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
-  void emailTriggers.recover().catch(() => undefined);
+  if (inboundEmail) void emailTriggers.recover().catch(() => undefined);
   try {
-    await hostBootCall(() =>
-      emailHost.mailbox.start((event) => emailTriggers.accept(event)),
-    );
+    if (inboundEmail) {
+      await hostBootCall(() =>
+        emailHost.mailbox.start((event) => emailTriggers.accept(event)),
+      );
+    }
   } catch (error) {
     await Promise.all([stopAccountEmail(), emailSource.stop(), scheduleSource.stop(), githubPollSource.stop()]);
     throw error;

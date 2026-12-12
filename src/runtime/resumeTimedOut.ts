@@ -25,7 +25,7 @@ import { resumeRun, writeTerminalRunStatus } from "./pipelineScheduler.js";
 import { syncRunStatusFromStages } from "./stageRecovery.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import type { StageExecutionMode } from "./stageConcurrency.js";
-import { prepareInprocessResumeEnv, stageRunsInWorker } from "./inprocessStage.js";
+import { prepareInprocessResumeEnv, stageCapabilityFailure, stageRunsInWorker } from "./inprocessStage.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { StageHitlController } from "../hitl/controller.js";
 import { isRunStageWaiting, runStage } from "./stageRunner.js";
@@ -184,6 +184,28 @@ export async function reconstructTimedOutAndContinue(
     }
     return { ok: true };
   }
+
+    const capabilityFailure = await stageCapabilityFailure({
+      stageId,
+      stage,
+      pipelineAgent: loaded.pipeline.agent,
+      projectRoot: factoryCwd,
+    });
+    if (capabilityFailure !== undefined) {
+      await store.appendStageEvent(
+        runId,
+        stageId,
+        { event: "failed", reason: capabilityFailure },
+        attemptOpt,
+      );
+      await runEffect(
+        Effect.gen(function* () {
+          const runStore = yield* RunStoreService;
+          yield* runStore.updateRunStatus(runId, "failed");
+        }).pipe(Effect.provide(runStoreFromInstance(store))),
+      );
+      return { ok: false, reason: capabilityFailure };
+    }
 
     if (
       await stageRunsInWorker(ctx.executionMode, {

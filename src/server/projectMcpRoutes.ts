@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Effect } from "effect";
 import { probeProjectMcpServer } from "../agent/piIsolatedMcpProbe.js";
+import { capabilityDisabledBody, isCapabilityEnabled, isLocalToolServerEntry, localToolServerRefused } from "./hostCapabilities.js";
 import {
   assertServerName,
   deleteMcpSecret,
@@ -162,6 +163,10 @@ async function handleRoutes(
     if (!body) return true;
     try {
       const entries = parsePastedMcpJson(body.json ?? body);
+      if (!isCapabilityEnabled("local_tool_servers") && Object.values(entries).some(isLocalToolServerEntry)) {
+        json(res, 403, capabilityDisabledBody("local_tool_servers"));
+        return true;
+      }
       const added: string[] = [];
       const secretsStored: string[] = [];
       const errors: Array<{ name: string; error: string }> = [];
@@ -297,6 +302,10 @@ async function handleRoutes(
     if (name === undefined) return true;
     const body = await bodyObject();
     if (!body) return true;
+    if (!isCapabilityEnabled("local_tool_servers") && isLocalToolServerEntry(body.config)) {
+      json(res, 403, capabilityDisabledBody("local_tool_servers"));
+      return true;
+    }
     try {
       json(res, 200, saveHostMcpServer(name, body.config, home, secretSource));
     } catch (err) {
@@ -328,6 +337,10 @@ async function handleRoutes(
   if (method === "POST" && probeMatch) {
     const name = nameParam(probeMatch[1]);
     if (name === undefined) return true;
+    if (await localToolServerRefused(projectRoot, name)) {
+      json(res, 403, capabilityDisabledBody("local_tool_servers"));
+      return true;
+    }
     const result = await probeProjectMcpServer({
       projectRoot,
       name,

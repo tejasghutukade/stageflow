@@ -8,6 +8,7 @@ import type { RunManager } from "../runtime/runManager.js";
 import { INVALID_SLOT_COUNT_MESSAGE, INVALID_WORKSHOP_MODEL_MESSAGE, parseSlotCount, parseWorkshopModelSetting, readFactorySettings, writeFactorySettings } from "../runtime/settingsFile.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { resolveHostInfo } from "./hostInfo.js";
+import { capabilityDisabledBody, isCapabilityEnabled, resolveHostCapabilities, type HostCapabilityWiring } from "./hostCapabilities.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 
 const MAX_SLOT_COUNT = 64;
@@ -17,11 +18,12 @@ export async function handleSettingsRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog },
+  deps: { store: RunStore; manager: RunManager; cwd: string; modelCatalog: ModelCatalog; capabilityWiring?: HostCapabilityWiring },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
   const { store, manager, cwd, modelCatalog } = deps;
+  const wiring = deps.capabilityWiring ?? {};
   if (method === "GET" && pathname === "/api/overview") {
     const rangeParam = url.searchParams.get("range") ?? "7d";
     if (!isOverviewRange(rangeParam)) {
@@ -38,7 +40,12 @@ export async function handleSettingsRoutes(
   }
 
   if (method === "GET" && pathname === "/api/host-info") {
-    json(res, 200, resolveHostInfo());
+    json(res, 200, { ...resolveHostInfo(), capabilities: resolveHostCapabilities(process.env, wiring) });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/capabilities") {
+    json(res, 200, { capabilities: resolveHostCapabilities(process.env, wiring) });
     return true;
   }
 
@@ -88,6 +95,11 @@ export async function handleSettingsRoutes(
         error:
           "maxConcurrent, credentialSource, or workshopModel is required",
       });
+      return true;
+    }
+
+    if (hasCredentialSource && !isCapabilityEnabled("provider_setup")) {
+      json(res, 403, capabilityDisabledBody("provider_setup"));
       return true;
     }
 

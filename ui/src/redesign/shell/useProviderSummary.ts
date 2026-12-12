@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchProviderAuth, fetchProviders } from "../../api";
+import { capabilityAvailable, useHostInfo } from "../../hostInfo";
 import { providerRowLabel } from "./providerRowLabel";
 
 export type ProviderSummaryState = {
@@ -13,7 +14,9 @@ export type ProviderSummaryState = {
 const CACHE_MS = 30_000;
 const PROVIDERS_CHANGED = "sf-providers-changed";
 
-let cached: { at: number; value: ProviderSummaryState } | null = null;
+export const PROVIDERS_SET_UP_BY_HOST_LABEL = "Set up by the Host";
+
+let cached: { at: number; providerSetup: boolean; value: ProviderSummaryState } | null = null;
 
 /** Drop the rail cache and tell mounted shells to reload provider status. */
 export function notifyProvidersChanged(): void {
@@ -24,6 +27,9 @@ export function notifyProvidersChanged(): void {
 }
 
 export function useProviderSummary(): ProviderSummaryState {
+  const providerSetup = capabilityAvailable(useHostInfo(), "provider_setup");
+  const latestSetup = useRef(providerSetup);
+  latestSetup.current = providerSetup;
   const [state, setState] = useState<ProviderSummaryState>(() =>
     cached?.value ?? {
       label: "—",
@@ -35,9 +41,13 @@ export function useProviderSummary(): ProviderSummaryState {
   );
 
   const load = useCallback(async (force = false) => {
+    // A load started before host-info arrived must not overwrite the one that followed it.
+    const commit = (value: ProviderSummaryState) => {
+      if (latestSetup.current === providerSetup) setState(value);
+    };
     const now = Date.now();
-    if (!force && cached && now - cached.at < CACHE_MS) {
-      setState(cached.value);
+    if (!force && cached && cached.providerSetup === providerSetup && now - cached.at < CACHE_MS) {
+      commit(cached.value);
       return;
     }
     setState((prev) => ({ ...prev, loading: true }));
@@ -51,8 +61,21 @@ export function useProviderSummary(): ProviderSummaryState {
           connectedCount: 0,
           failed: false,
         };
-        cached = { at: now, value };
-        setState(value);
+        cached = { at: now, providerSetup, value };
+        commit(value);
+        return;
+      }
+      if (!providerSetup) {
+        // The Host supplies its providers and refuses the per-provider auth routes.
+        const value = {
+          label: PROVIDERS_SET_UP_BY_HOST_LABEL,
+          ready: true,
+          loading: false,
+          connectedCount: providers.length,
+          failed: false,
+        };
+        cached = { at: now, providerSetup, value };
+        commit(value);
         return;
       }
       const statuses = await Promise.all(
@@ -81,10 +104,10 @@ export function useProviderSummary(): ProviderSummaryState {
         connectedCount: configuredIds.length,
         failed: false,
       };
-      cached = { at: now, value };
-      setState(value);
+      cached = { at: now, providerSetup, value };
+      commit(value);
     } catch {
-      setState({
+      commit({
         label: "Providers unavailable",
         ready: false,
         loading: false,
@@ -92,7 +115,7 @@ export function useProviderSummary(): ProviderSummaryState {
         failed: true,
       });
     }
-  }, []);
+  }, [providerSetup]);
 
   useEffect(() => {
     void load();
