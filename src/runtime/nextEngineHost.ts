@@ -3,7 +3,7 @@ import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ChannelHost } from "../channels/host.js";
 import { foldRunState } from "../engine/decide.js";
-import { runEngine, type StageExecutorPort } from "../engine/engineLoop.js";
+import { NEXT_ENGINE_PROCESS_DROP, runEngine, type StageExecutorPort } from "../engine/engineLoop.js";
 import { answerGate } from "../engine/gates.js";
 import {
   abandonStage,
@@ -14,6 +14,7 @@ import {
 } from "../engine/operatorActions.js";
 import { EngineError } from "../engine/errors.js";
 import type { RunEventStore } from "../engine/eventStore.js";
+import { logger } from "../logging/logger.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunPipelineDagSnapshot, RunStore } from "../runstore/port.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -31,6 +32,8 @@ import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import type { StageHitlController } from "../hitl/controller.js";
 import { stageBindingEnvFromRun } from "./stageRoots.js";
+
+const log = logger.child({ component: "runtime" });
 
 export type NextEngineRunContext = {
   owner: OwnerScope;
@@ -80,13 +83,30 @@ export class NextEngineHost {
     return this.drive(ctx.runId);
   }
 
-  async resumeRunning(runIds: readonly string[]): Promise<void> {
-    await Promise.all(runIds.map(async (runId) => {
-      const ctx = await this.load(runId);
-      if (ctx === undefined) return;
-      this.remember(ctx);
-      await this.drive(runId);
-    }));
+  async resumeRunning(runIds: readonly string[]): Promise<Array<{ runId: string; done: Promise<PipelineRunResult> }>> {
+    const started: Array<{ runId: string; done: Promise<PipelineRunResult> }> = [];
+    for (const runId of runIds) {
+      try {
+        const ctx = await this.load(runId);
+        if (ctx === undefined) continue;
+        this.remember(ctx);
+        const done = this.drive(runId);
+        void done.catch((error: unknown) => logDriveFailure(runId, error));
+        started.push({ runId, done });
+      } catch (error) {
+        log.child({ run_id: runId }).error(
+          "engine.next_resume_skipped",
+          `next engine resume skipped ${runId}: ${errorText(error)}`,
+        );
+      }
+    }
+    return started;
+  }
+
+  drop(): void {
+    for (const live of this.live.values()) {
+      if (!live.controller.signal.aborted) live.controller.abort(NEXT_ENGINE_PROCESS_DROP);
+    }
   }
 
   isNextRun(runId: string): boolean {
@@ -113,7 +133,7 @@ export class NextEngineHost {
     );
     if (failed) return failed;
     const latest = await live.ctx.store.getLatestStageExecution(runId, stageId).catch(() => null);
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true, runId, stageId, attemptIndex: latest?.attempt ?? 1 };
   }
 
@@ -124,7 +144,7 @@ export class NextEngineHost {
       abandonStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
     );
     if (failed) return failed;
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true, runId, stageId };
   }
 
@@ -149,7 +169,7 @@ export class NextEngineHost {
     );
     if (failed) return failed;
     const latest = await live.ctx.store.getLatestStageExecution(runId, stageId).catch(() => null);
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true, runId, stageId, attemptIndex: action === "stop" ? (latest?.attempt ?? 1) : (latest?.attempt ?? 0) + 1 };
   }
 
@@ -164,7 +184,7 @@ export class NextEngineHost {
       answerGate({ store: events, owner: live.ctx.owner, runId, gateId, answer, at: now() }),
     );
     if (failed) return failed;
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true };
   }
 
@@ -188,7 +208,7 @@ export class NextEngineHost {
       }),
     );
     if (failed) return failed;
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true, loopId: `loop:${sourceStageId}` };
   }
 
@@ -198,7 +218,7 @@ export class NextEngineHost {
     await live.ctx.store.updateRunStatus(runId, "cancelled");
     await live.ctx.store.setCancelReason(runId, reason);
     live.controller.abort();
-    await this.drive(runId);
+    await this.follow(runId, false);
     return { ok: true, runId };
   }
 
@@ -250,10 +270,17 @@ export class NextEngineHost {
     });
   }
 
-  private async follow(runId: string, wait: boolean): Promise<void> {
-    const done = this.drive(runId);
-    if (wait) await done;
-    else void done;
+  private follow(runId: string, wait: boolean): Promise<void> {
+    const done = this.drive(runId).then(
+      () => undefined,
+      (error: unknown) => {
+        logDriveFailure(runId, error);
+        if (wait) throw error;
+      },
+    );
+    if (wait) return done;
+    void done;
+    return Promise.resolve();
   }
 
   private async drive(runId: string): Promise<PipelineRunResult> {
@@ -290,15 +317,16 @@ export class NextEngineHost {
       stageBinding: ctx.stageBinding,
     };
     let status: "succeeded" | "failed" | "cancelled" | "waiting" | "recovery_pending";
-    const prior = await live.events.read(ctx.owner, ctx.runId);
-    let pipelineDag = ctx.originalDag;
-    for (const item of prior) {
-      if (item.event.type === "RunStarted") {
-        pipelineDag = item.event.dag;
-        break;
-      }
-    }
     try {
+      const prior = await live.events.read(ctx.owner, ctx.runId);
+      let pipelineDag = ctx.originalDag;
+      for (const item of prior) {
+        if (item.event.type === "RunStarted") {
+          pipelineDag = item.event.dag;
+          break;
+        }
+      }
+      await replayTerminalProjection(live, prior, pipelineDag);
       const result = await runEngine({
         owner: ctx.owner,
         runId: ctx.runId,
@@ -365,4 +393,47 @@ export class NextEngineHost {
 
 function now(): string {
   return new Date().toISOString();
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function logDriveFailure(runId: string, error: unknown): void {
+  log.child({ run_id: runId }).error(
+    "engine.next_drive_failed",
+    `next engine drive failed for ${runId}: ${errorText(error)}`,
+  );
+}
+
+async function replayTerminalProjection(
+  live: Live,
+  prior: Awaited<ReturnType<RunEventStore["read"]>>,
+  dag: RunPipelineDagSnapshot,
+): Promise<void> {
+  const folded = foldRunState(prior);
+  if (folded.finished === undefined && !folded.cancelled) return;
+  const meta = await live.ctx.store.readRunMeta(live.ctx.runId).catch(() => undefined);
+  if (meta?.status === "succeeded" || meta?.status === "failed" || meta?.status === "cancelled") return;
+  const batch = prior
+    .filter((item) => {
+      const type = item.event.type;
+      return (
+        type === "RunFinished" ||
+        type === "RunCancelled" ||
+        type === "AttemptRejectedAfterSuccess" ||
+        type === "StageSkipped" ||
+        type === "StageAbandoned"
+      );
+    })
+    .map((item) => ({ at: item.at, event: item.event }));
+  if (batch.length === 0) return;
+  await projectEngineEvents({
+    store: live.ctx.store,
+    events: live.events,
+    owner: live.ctx.owner,
+    runId: live.ctx.runId,
+    originalDag: dag,
+    batch,
+  });
 }

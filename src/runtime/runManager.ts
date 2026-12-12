@@ -902,7 +902,15 @@ export class RunManager {
       const meta = await this.options.store.readRunMeta(run.run_id).catch(() => undefined);
       if (meta?.engine === "next") ids.push(run.run_id);
     }
-    await this.nextEngine.resumeRunning(ids);
+    const started = await this.nextEngine.resumeRunning(ids);
+    for (const item of started) {
+      const tracked = await this.ensureResumeTracked(item.runId);
+      if (tracked.ok) this.registerResumeUntrack(item.runId, item.done);
+    }
+  }
+
+  dropNextEngineLoops(): void {
+    this.nextEngine.drop();
   }
 
   private async loadNextEngineContext(runId: string): Promise<NextEngineRunContext | undefined> {
@@ -1203,6 +1211,8 @@ export class RunManager {
       if (summary.status !== "running") continue;
       const runId = summary.run_id;
       if (this.active.has(runId)) continue;
+      const meta = await this.options.store.readRunMeta(runId).catch(() => undefined);
+      if (meta?.engine === "next") continue;
       try {
         if (await this.tryResumeStalledSchedule(runId)) {
           resumed.push({ runId });
@@ -1454,7 +1464,21 @@ export class RunManager {
       if (meta.status === "succeeded" || meta.status === "failed") {
         return { ok: false, reason: `Run is ${meta.status} and cannot be cancelled`, status: 409 };
       }
-      return this.nextEngine.cancel(runId, trimmedReason);
+      const result = await this.nextEngine.cancel(runId, trimmedReason);
+      if (!result.ok) return result;
+      this.notifyGateClosed(runId);
+      await finaliseStoredRunManifest(this.options.store, runId).catch(() => undefined);
+      await this.refreshRunDiskBytes(runId).catch(() => undefined);
+      await this.interruptLiveStages(runId);
+      await teardownRunBrowsers(
+        this.browserSupport(),
+        {
+          runId,
+          runDir: this.options.store.getWorkspaceDir(runId),
+          events: (stageId) => this.options.store.listStageEvents(runId, stageId),
+        },
+      ).catch(() => undefined);
+      return result;
     }
     if (trimmedReason.length === 0) {
       return {
