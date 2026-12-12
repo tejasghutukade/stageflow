@@ -297,7 +297,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
               if (!isLiveKind(artifact.kind)) {
                 throw new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live");
               }
-              const data = readArtifactSnapshots(db, storageKeyFor(artifact));
+              const data = await readArtifactSnapshots(artifactStore, storageKeyFor(artifact));
               const capped = capArtifactSnapshotsForMcp(data.snapshots);
               return { ...data, snapshots: capped.snapshots, truncated: capped.truncated };
             }

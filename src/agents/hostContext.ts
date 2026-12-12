@@ -258,7 +258,7 @@ export async function createAgentHostContext(options: {
     chat,
     projectRoot: defaultAgentProjectRoot(options.cwd),
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
-    artifacts: { db: options.connection },
+    artifacts: { store: sqliteArtifactStore(options.connection) },
     allowedOrigins: (process.env.STAGEFLOW_PUBLIC_CHAT_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())

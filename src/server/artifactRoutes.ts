@@ -581,7 +581,7 @@ export async function handleArtifactRoutes(
       const root = roots.find((item) => item.project_root === artifact.project.id);
       const storageKey = storageKeyFor(artifact);
       if (data) {
-        json(res, 200, readArtifactSnapshots(db, storageKey));
+        json(res, 200, await readArtifactSnapshots(artifactStore, storageKey));
         return true;
       }
       if (query) {

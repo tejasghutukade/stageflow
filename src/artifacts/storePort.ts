@@ -252,6 +252,42 @@ export type IndexedWriteRow = {
 
 export type StageAttemptRef = { runId: string; stageId: string; attempt: number };
 
+/** A live artifact's row with its current manifest, as refresh and binding queries read it. */
+export type LiveArtifactRow = {
+  kind: string;
+  owner_kind: string;
+  owner_pipeline: string | null;
+  owner_stage: string | null;
+  owner_agent: string | null;
+  project_root_id: string;
+  current_version: number;
+  status: string | null;
+  expired_reason: string | null;
+  manifest_json: string | null;
+  live_status: string | null;
+  last_refreshed_at: string | null;
+  last_error_code: string | null;
+  deleted_at: string | null;
+};
+
+/** The project a refresh was asked for. A stored row of another project counts as missing. */
+export type RefreshProject = { projectRoot: string; projectId?: string };
+
+export type RefreshWriteOutcome =
+  | { kind: "missing" }
+  | { kind: "superseded" }
+  | { kind: "stored"; status: "fresh" | "stale" | "error"; last_refreshed_at: string | null };
+
+/** An artifact of one owner and id in any state, as the save-card path checks for a repeat save. */
+export type SavedArtifactRow = {
+  id: string;
+  current_version: number;
+  project_root_id: string;
+  title: string;
+  deleted_at: string | null;
+  status: string | null;
+};
+
 export type PromoteSessionOutcome = "promoted" | "not_found" | "not_session" | "expired";
 
 export interface ArtifactStorePort {
@@ -291,6 +327,13 @@ export interface ArtifactStorePort {
 
   /** Every version whose content lives in the artifact store (not in a run workspace). */
   listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]>;
+
+  /**
+   * Rebuilds up to `limit` search entries from the repair queue (the store's own batch size when
+   * omitted). Bodies of indexed artifacts are read from run workspaces through `workspaceDirForRun`.
+   * Returns how many entries it examined. A store with no search index returns 0.
+   */
+  reindexDirty(owner: OwnerScope, options?: { limit?: number; workspaceDirForRun?: (runId: string) => string }): Promise<number>;
 
   /** Artifacts waiting for a search index repair. Zero for a store with no search index. */
   countPendingSearch(owner: OwnerScope): Promise<number>;
@@ -372,6 +415,71 @@ export interface ArtifactStorePort {
     owner: OwnerScope,
     input: StageAttemptRef & { rows: readonly IndexedWriteRow[]; pipelineId: string; projectId: string; now: string; expiresAt: string | null },
   ): Promise<void>;
+
+  /** A live artifact's row and current manifest, deleted rows included. */
+  getLiveRow(owner: OwnerScope, storageKey: string): Promise<LiveArtifactRow | undefined>;
+
+  /** One snapshot row, or undefined. */
+  getSnapshot(owner: OwnerScope, storageKey: string, bindingId: string, argsHash: string): Promise<ArtifactSnapshotRow | undefined>;
+
+  /** Marks a refresh as running: live status `refreshing`, last error cleared. */
+  markRefreshing(owner: OwnerScope, storageKey: string, now: string): Promise<void>;
+
+  /**
+   * Stores a refresh's results in one step, unless the artifact was deleted, moved project, or got a
+   * new version since the refresh started. Sets the live status from the snapshots that now exist.
+   */
+  storeRefresh(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      fetchedAt: string;
+      results: ReadonlyArray<{ bindingId: string; argsHash: string; valueJson: string; durationMs: number }>;
+      bindings: readonly LiveBinding[];
+      failed: boolean;
+      lastErrorCode: string | null;
+    },
+  ): Promise<RefreshWriteOutcome>;
+
+  /** Ends a refresh that did not finish: a `refreshing` status becomes stale or error. */
+  forceRefreshTerminal(owner: OwnerScope, storageKey: string): Promise<void>;
+
+  /**
+   * Ends refreshes left `refreshing` by a crash. `startup` takes every one. `sweep` takes only those
+   * not updated since `staleBefore` and not in `heldKeys`. Returns how many changed.
+   */
+  recoverRefreshing(
+    owner: OwnerScope,
+    input: { scope: "startup" } | { scope: "sweep"; staleBefore: string; heldKeys: readonly string[] },
+  ): Promise<number>;
+
+  /**
+   * Stores one variant snapshot (non-default arguments) in one step, evicting the oldest variant
+   * of the binding past `variantCap`. Same missing and superseded rules as `storeRefresh`.
+   */
+  storeVariantSnapshot(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      bindingId: string;
+      defaultArgsHash: string;
+      argsHash: string;
+      valueJson: string;
+      durationMs: number;
+      fetchedAt: string;
+      variantCap: number;
+    },
+  ): Promise<"stored" | "missing" | "superseded">;
+
+  /**
+   * The row of this artifact owner and id in any project, deleted or not, preferring one that is
+   * not deleted. Hidden and eval rows count too.
+   */
+  findSavedArtifact(owner: OwnerScope, query: { artifactOwner: ArtifactOwner; id: string }): Promise<SavedArtifactRow | undefined>;
 
   /** Hidden, deleted-state, kind and current version of one storage key. */
   getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined>;

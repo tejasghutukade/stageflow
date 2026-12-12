@@ -151,7 +151,7 @@ export async function restorePresentSlimmedIndexed(
 
 /** Work the sweep still does on the database directly; it moves to the store with refresh and search. */
 export type IndexedRepairHooks = {
-  recoverRefreshing(): void;
+  recoverRefreshing(): Promise<unknown>;
   repairSearch(): Promise<unknown>;
 };
 
@@ -170,7 +170,7 @@ export async function repairMissingIndexed(
   afterKey = "",
 ): Promise<string> {
   try {
-    hooks.recoverRefreshing();
+    await hooks.recoverRefreshing();
   } catch (error) {
     logArtifactIndexFailure("artifact refresh recovery", error);
   }

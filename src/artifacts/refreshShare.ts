@@ -32,8 +32,8 @@ export type RefreshShare = {
     start: () => Promise<T>,
     again: (options: RefreshShareOptions) => Promise<T>,
     hooks: {
-      onCapacity: () => T;
-      freshCache?: () => T | undefined;
+      onCapacity: () => T | Promise<T>;
+      freshCache?: () => T | undefined | Promise<T | undefined>;
     },
   ): Promise<T>;
 };
@@ -77,8 +77,8 @@ export function createRefreshShare(gate: RefreshLeaderGate): RefreshShare {
     start: () => Promise<T>,
     again: (options: RefreshShareOptions) => Promise<T>,
     hooks: {
-      onCapacity: () => T;
-      freshCache?: () => T | undefined;
+      onCapacity: () => T | Promise<T>;
+      freshCache?: () => T | undefined | Promise<T | undefined>;
     },
   ): Promise<T> {
     const joinable = options.ifStale === true || options.coalesceNonCache === true;
@@ -115,8 +115,10 @@ export function createRefreshShare(gate: RefreshLeaderGate): RefreshShare {
         if (needed.skipBindingIds) next.skipBindingIds = needed.skipBindingIds;
         return again(next);
       }
-      const cached = hooks.freshCache?.();
+      const cached = await hooks.freshCache?.();
       if (cached) return cached;
+      // The cache read awaited the store: a flight that started meanwhile is joined, not raced.
+      if (listFlights(key).some((flight) => covers(flight, options) || overlaps(flight, options))) return again(options);
     }
 
     if (!gate.tryBeginRefreshLeader(key)) return hooks.onCapacity();

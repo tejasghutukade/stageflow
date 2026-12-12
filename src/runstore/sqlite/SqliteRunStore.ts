@@ -95,7 +95,6 @@ import { nextFinishedAt } from "../runStatusClock.js";
 import type { ArtifactExpiredReason } from "../../artifacts/record.js";
 import { indexDeclaredDeliverables } from "../../artifacts/indexDeclared.js";
 import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
-import { repairDirtyArtifactSearch } from "../../artifacts/search.js";
 import { HOST_ARTIFACT_OWNER } from "../../artifacts/store.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
 import { readRunIdentityRow } from "./runIdentity.js";
@@ -872,11 +871,11 @@ export class SqliteRunStore implements RunStore {
       workspaceDirForRun,
       now,
       {
-        recoverRefreshing: () => {
-          if (this.artifactRefresh) this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep");
-          else recoverRefreshingArtifacts(this.db, "sweep");
-        },
-        repairSearch: () => repairDirtyArtifactSearch(this.db, workspaceDirForRun),
+        recoverRefreshing: () =>
+          this.artifactRefresh
+            ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep")
+            : recoverRefreshingArtifacts(this.db, "sweep"),
+        repairSearch: () => this.artifacts().reindexDirty(HOST_ARTIFACT_OWNER, { workspaceDirForRun }),
       },
       limit,
       this.indexedRepairAfterKey,

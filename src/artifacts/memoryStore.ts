@@ -1,11 +1,18 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { artifactOwnerKey, ownerSearchText, type ArtifactOwner } from "./owners.js";
 import type { ArtifactExpiredReason, ArtifactRow } from "./record.js";
-import { argsHash } from "./manifest.js";
+import { loadStoredLiveBindings } from "./htmlManifest.js";
+import { argsHash, type LiveBinding } from "./manifest.js";
+import { storedProjectMatches } from "./projectIdentity.js";
+import { liveRefreshState } from "./refresh.js";
 import { artifactSearchTerms } from "./search.js";
 import type {
   ArtifactContentRow,
   ArtifactHeadRow,
+  SavedArtifactRow,
+  LiveArtifactRow,
+  RefreshProject,
+  RefreshWriteOutcome,
   IndexedWriteRow,
   PublishedRunRow,
   StageAttemptRef,
@@ -627,6 +634,158 @@ export class MemoryArtifactStore implements ArtifactStorePort {
     );
   }
 
+  private liveRow(owner: OwnerScope, storageKey: string): LiveArtifactRow | undefined {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry === undefined) return undefined;
+    const { artifact } = entry;
+    return {
+      kind: artifact.kind,
+      owner_kind: artifact.owner_kind,
+      owner_pipeline: artifact.owner_pipeline,
+      owner_stage: artifact.owner_stage,
+      owner_agent: artifact.owner_agent,
+      project_root_id: artifact.project_root_id,
+      current_version: artifact.current_version,
+      status: artifact.status,
+      expired_reason: artifact.expired_reason,
+      manifest_json: entry.versions.find((version) => version.version === artifact.current_version)?.manifest_json ?? null,
+      live_status: artifact.live_status ?? null,
+      last_refreshed_at: artifact.last_refreshed_at ?? null,
+      last_error_code: artifact.last_error_code ?? null,
+      deleted_at: artifact.deleted_at,
+    };
+  }
+
+  private holds(owner: OwnerScope, storageKey: string, project: RefreshProject): Entry | undefined {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry === undefined || entry.artifact.deleted_at !== null) return undefined;
+    return storedProjectMatches(entry.artifact.project_root_id, { id: project.projectId, path: project.projectRoot }) ? entry : undefined;
+  }
+
+  private putSnapshot(entry: Entry, bindingId: string, hash: string, valueJson: string, fetchedAt: string, durationMs: number): void {
+    entry.snapshots = entry.snapshots.filter((row) => !(row.binding_id === bindingId && row.args_hash === hash));
+    entry.snapshots.push({
+      binding_id: bindingId,
+      args_hash: hash,
+      value_json: valueJson,
+      fetched_at: fetchedAt,
+      duration_ms: Math.max(0, Math.round(durationMs)),
+      status: "ok",
+      error_code: null,
+    });
+  }
+
+  async getLiveRow(owner: OwnerScope, storageKey: string): Promise<LiveArtifactRow | undefined> {
+    return this.liveRow(owner, storageKey);
+  }
+
+  async getSnapshot(owner: OwnerScope, storageKey: string, bindingId: string, hash: string): Promise<ArtifactSnapshotRow | undefined> {
+    const row = this.entries(owner).get(storageKey)?.snapshots.find((item) => item.binding_id === bindingId && item.args_hash === hash);
+    return row === undefined ? undefined : { ...row };
+  }
+
+  async markRefreshing(owner: OwnerScope, storageKey: string, now: string): Promise<void> {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry !== undefined) entry.artifact = { ...entry.artifact, live_status: "refreshing", last_error_code: null, updated_at: now };
+  }
+
+  async storeRefresh(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      fetchedAt: string;
+      results: ReadonlyArray<{ bindingId: string; argsHash: string; valueJson: string; durationMs: number }>;
+      bindings: readonly LiveBinding[];
+      failed: boolean;
+      lastErrorCode: string | null;
+    },
+  ): Promise<RefreshWriteOutcome> {
+    const entry = this.holds(owner, storageKey, input.project);
+    if (entry === undefined) return { kind: "missing" };
+    if (entry.artifact.current_version !== input.startedVersion) return { kind: "superseded" };
+    for (const item of input.results) this.putSnapshot(entry, item.bindingId, item.argsHash, item.valueJson, input.fetchedAt, item.durationMs);
+    const state = liveRefreshState(entry.snapshots, input.bindings, input.failed);
+    entry.artifact = { ...entry.artifact, live_status: state.status, last_refreshed_at: state.last_refreshed_at, last_error_code: input.lastErrorCode };
+    return { kind: "stored", status: state.status, last_refreshed_at: state.last_refreshed_at };
+  }
+
+  async forceRefreshTerminal(owner: OwnerScope, storageKey: string): Promise<void> {
+    const entry = this.entries(owner).get(storageKey);
+    if (entry === undefined || entry.artifact.deleted_at !== null || entry.artifact.live_status !== "refreshing") return;
+    const manifest = this.liveRow(owner, storageKey)?.manifest_json ?? null;
+    const state = liveRefreshState(entry.snapshots, loadStoredLiveBindings(manifest)?.bindings ?? []);
+    entry.artifact = {
+      ...entry.artifact,
+      live_status: state.status === "fresh" ? "stale" : state.status,
+      last_error_code: entry.artifact.last_error_code ?? "artifact.refresh_failed",
+    };
+  }
+
+  async recoverRefreshing(
+    owner: OwnerScope,
+    input: { scope: "startup" } | { scope: "sweep"; staleBefore: string; heldKeys: readonly string[] },
+  ): Promise<number> {
+    let changed = 0;
+    for (const entry of this.all(owner)) {
+      const { artifact } = entry;
+      if (artifact.live_status !== "refreshing" || artifact.deleted_at !== null) continue;
+      if (input.scope === "sweep" && (artifact.updated_at >= input.staleBefore || input.heldKeys.includes(artifact.key))) continue;
+      entry.artifact = {
+        ...artifact,
+        live_status: entry.snapshots.some((row) => row.status === "ok") ? "stale" : "error",
+        last_error_code: "artifact.refresh_failed",
+      };
+      changed += 1;
+    }
+    return changed;
+  }
+
+  async storeVariantSnapshot(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      bindingId: string;
+      defaultArgsHash: string;
+      argsHash: string;
+      valueJson: string;
+      durationMs: number;
+      fetchedAt: string;
+      variantCap: number;
+    },
+  ): Promise<"stored" | "missing" | "superseded"> {
+    const entry = this.holds(owner, storageKey, input.project);
+    if (entry === undefined) return "missing";
+    if (entry.artifact.current_version !== input.startedVersion) return "superseded";
+    const exists = entry.snapshots.some((row) => row.binding_id === input.bindingId && row.args_hash === input.argsHash);
+    if (!exists) {
+      const variants = entry.snapshots
+        .filter((row) => row.binding_id === input.bindingId && row.args_hash !== input.defaultArgsHash)
+        .sort((a, b) => (a.fetched_at === b.fetched_at ? compare(a.args_hash, b.args_hash) : compare(a.fetched_at, b.fetched_at)));
+      if (variants.length >= input.variantCap) {
+        const victim = variants[0]!;
+        entry.snapshots = entry.snapshots.filter((row) => !(row.binding_id === victim.binding_id && row.args_hash === victim.args_hash));
+      }
+    }
+    this.putSnapshot(entry, input.bindingId, input.argsHash, input.valueJson, input.fetchedAt, input.durationMs);
+    return "stored";
+  }
+
+  async findSavedArtifact(owner: OwnerScope, query: { artifactOwner: ArtifactOwner; id: string }): Promise<SavedArtifactRow | undefined> {
+    const wanted = artifactOwnerKey(query.artifactOwner);
+    const rows = this.all(owner)
+      .map(({ artifact }) => artifact)
+      .filter((row) => row.id === query.id && artifactOwnerKey(ownerOf(row)) === wanted)
+      .sort((a, b) => Number(a.deleted_at !== null) - Number(b.deleted_at !== null));
+    const row = rows[0];
+    return row === undefined
+      ? undefined
+      : { id: row.id, current_version: row.current_version, project_root_id: row.project_root_id, title: row.title, deleted_at: row.deleted_at, status: row.status };
+  }
+
   async countArtifacts(owner: OwnerScope): Promise<number> {
     return this.all(owner).filter(({ artifact }) => artifact.deleted_at === null).length;
   }
@@ -643,6 +802,10 @@ export class MemoryArtifactStore implements ArtifactStorePort {
           manifest_json: version.manifest_json,
         })),
     );
+  }
+
+  async reindexDirty(): Promise<number> {
+    return 0;
   }
 
   async countPendingSearch(): Promise<number> {

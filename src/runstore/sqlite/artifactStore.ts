@@ -4,15 +4,18 @@ import type { ArtifactExpiredReason, ArtifactRow } from "../../artifacts/record.
 import {
   ARTIFACT_SEARCH_BM25,
   artifactSearchOwnerText,
-  artifactFtsReady,
-  artifactSearchQueryFailsForTests,
   artifactSearchTerms,
   ftsMatchExpression,
+} from "../../artifacts/search.js";
+import {
+  artifactFtsReady,
+  artifactSearchQueryFailsForTests,
   noteArtifactFtsQueryFailed,
   syncArtifactSearch,
   reindexArtifactSearchKey,
   unindexArtifactSearch,
-} from "../../artifacts/search.js";
+  repairDirtyArtifactSearch,
+} from "./artifactSearchIndex.js";
 import { artifactScopePredicate, EVAL_SESSION_ARTIFACT_EXCLUSION } from "../../artifacts/scopeSql.js";
 import type {
   ArtifactContentRow,
@@ -21,6 +24,10 @@ import type {
   IndexedFileRow,
   IndexedRepairRow,
   ArtifactListFilter,
+  SavedArtifactRow,
+  LiveArtifactRow,
+  RefreshProject,
+  RefreshWriteOutcome,
   IndexedWriteRow,
   PublishedRunRow,
   StageAttemptRef,
@@ -48,6 +55,7 @@ import type {
 import { loadStoredLiveBindings } from "../../artifacts/htmlManifest.js";
 import { argsHash, type LiveBinding } from "../../artifacts/manifest.js";
 import { liveRefreshState, pairKey, successfulSnapshots } from "../../artifacts/refresh.js";
+import { storedProjectMatches } from "../../artifacts/projectIdentity.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { SqliteAgentStore } from "./agentStore.js";
 import type { RunIdentity } from "../port.js";
@@ -483,6 +491,16 @@ export class SqliteArtifactStore implements ArtifactStorePort {
          WHERE owner_scope = ? AND COALESCE(storage, 'store') = 'store'`,
       )
       .all(owner.id) as StoredVersionRow[];
+  }
+
+  async reindexDirty(
+    _owner: OwnerScope,
+    options?: { limit?: number; workspaceDirForRun?: (runId: string) => string },
+  ): Promise<number> {
+    // The repair queue is keyed by storage key; it holds only the local owner's rows today.
+    return options?.limit === undefined
+      ? repairDirtyArtifactSearch(this.db, options?.workspaceDirForRun)
+      : repairDirtyArtifactSearch(this.db, options.workspaceDirForRun, options.limit);
   }
 
   async countPendingSearch(owner: OwnerScope): Promise<number> {
@@ -1003,6 +1021,219 @@ export class SqliteArtifactStore implements ArtifactStorePort {
       },
       { bodyIncomplete: row.bodyIncomplete },
     );
+  }
+
+  private liveRow(owner: OwnerScope, storageKey: string): LiveArtifactRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT a.kind, a.owner_kind, a.owner_pipeline, a.owner_stage, a.owner_agent,
+                a.project_root_id, a.current_version, a.status, a.expired_reason,
+                a.live_status, a.last_refreshed_at, a.last_error_code, a.deleted_at,
+                v.manifest_json
+         ${FROM}
+         WHERE a.owner_scope = ? AND a.key = ?`,
+      )
+      .get(owner.id, storageKey) as LiveArtifactRow | undefined;
+  }
+
+  private snapshotRow(owner: OwnerScope, storageKey: string, bindingId: string, hash: string): ArtifactSnapshotRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT binding_id, args_hash, value_json, fetched_at, duration_ms, status, error_code
+         FROM artifact_snapshots
+         WHERE owner_scope = ? AND artifact_key = ? AND binding_id = ? AND args_hash = ?`,
+      )
+      .get(owner.id, storageKey, bindingId, hash) as ArtifactSnapshotRow | undefined;
+  }
+
+  private projectHolds(row: LiveArtifactRow | undefined, project: RefreshProject): row is LiveArtifactRow {
+    return (
+      row !== undefined &&
+      !row.deleted_at &&
+      storedProjectMatches(row.project_root_id, { id: project.projectId, path: project.projectRoot })
+    );
+  }
+
+  async getLiveRow(owner: OwnerScope, storageKey: string): Promise<LiveArtifactRow | undefined> {
+    return this.liveRow(owner, storageKey);
+  }
+
+  async getSnapshot(owner: OwnerScope, storageKey: string, bindingId: string, hash: string): Promise<ArtifactSnapshotRow | undefined> {
+    return this.snapshotRow(owner, storageKey, bindingId, hash);
+  }
+
+  async markRefreshing(owner: OwnerScope, storageKey: string, now: string): Promise<void> {
+    this.db
+      .prepare(
+        `UPDATE artifacts SET live_status = 'refreshing', last_error_code = NULL, updated_at = ?
+         WHERE owner_scope = ? AND key = ?`,
+      )
+      .run(now, owner.id, storageKey);
+  }
+
+  async storeRefresh(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      fetchedAt: string;
+      results: ReadonlyArray<{ bindingId: string; argsHash: string; valueJson: string; durationMs: number }>;
+      bindings: readonly LiveBinding[];
+      failed: boolean;
+      lastErrorCode: string | null;
+    },
+  ): Promise<RefreshWriteOutcome> {
+    return this.db
+      .transaction((): RefreshWriteOutcome => {
+        const current = this.liveRow(owner, storageKey);
+        if (!this.projectHolds(current, input.project)) return { kind: "missing" };
+        if (current.current_version !== input.startedVersion) return { kind: "superseded" };
+        for (const item of input.results) {
+          this.upsertSnapshot(owner, storageKey, item.bindingId, item.argsHash, item.valueJson, input.fetchedAt, item.durationMs);
+        }
+        const state = liveRefreshState(this.snapshotMeta(owner, storageKey), input.bindings, input.failed);
+        this.db
+          .prepare(
+            `UPDATE artifacts
+             SET live_status = @status, last_refreshed_at = @last_refreshed_at, last_error_code = @last_error_code
+             WHERE owner_scope = @owner_scope AND key = @key AND current_version = @version AND deleted_at IS NULL`,
+          )
+          .run({
+            owner_scope: owner.id,
+            key: storageKey,
+            version: input.startedVersion,
+            status: state.status,
+            last_refreshed_at: state.last_refreshed_at,
+            last_error_code: input.lastErrorCode,
+          });
+        return { kind: "stored", status: state.status, last_refreshed_at: state.last_refreshed_at };
+      })
+      .immediate();
+  }
+
+  private upsertSnapshot(
+    owner: OwnerScope,
+    storageKey: string,
+    bindingId: string,
+    hash: string,
+    valueJson: string,
+    fetchedAt: string,
+    durationMs: number,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO artifact_snapshots (
+           owner_scope, artifact_key, binding_id, args_hash, value_json, fetched_at, duration_ms, status, error_code
+         ) VALUES (
+           @owner_scope, @artifact_key, @binding_id, @args_hash, @value_json, @fetched_at, @duration_ms, 'ok', NULL
+         )
+         ON CONFLICT(artifact_key, binding_id, args_hash) DO UPDATE SET
+           value_json = excluded.value_json,
+           fetched_at = excluded.fetched_at,
+           duration_ms = excluded.duration_ms,
+           status = 'ok',
+           error_code = NULL`,
+      )
+      .run({
+        owner_scope: owner.id,
+        artifact_key: storageKey,
+        binding_id: bindingId,
+        args_hash: hash,
+        value_json: valueJson,
+        fetched_at: fetchedAt,
+        duration_ms: Math.max(0, Math.round(durationMs)),
+      });
+  }
+
+  async forceRefreshTerminal(owner: OwnerScope, storageKey: string): Promise<void> {
+    const row = this.liveRow(owner, storageKey);
+    if (!row || row.deleted_at || row.live_status !== "refreshing") return;
+    const bindings = loadStoredLiveBindings(row.manifest_json)?.bindings ?? [];
+    const state = liveRefreshState(this.snapshotMeta(owner, storageKey), bindings);
+    const status = state.status === "fresh" ? "stale" : state.status;
+    this.db
+      .prepare(
+        `UPDATE artifacts
+         SET live_status = @status, last_error_code = COALESCE(last_error_code, 'artifact.refresh_failed')
+         WHERE owner_scope = @owner_scope AND key = @key AND live_status = 'refreshing' AND deleted_at IS NULL`,
+      )
+      .run({ owner_scope: owner.id, key: storageKey, status });
+  }
+
+  async recoverRefreshing(
+    owner: OwnerScope,
+    input: { scope: "startup" } | { scope: "sweep"; staleBefore: string; heldKeys: readonly string[] },
+  ): Promise<number> {
+    const columns = this.db.prepare(`PRAGMA table_info(artifacts)`).all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "live_status")) return 0;
+    if (!this.hasTable("artifact_snapshots")) return 0;
+    const staleSql = `UPDATE artifacts
+            SET live_status = CASE
+                  WHEN EXISTS (
+                    SELECT 1 FROM artifact_snapshots s
+                     WHERE s.artifact_key = artifacts.key AND s.owner_scope = artifacts.owner_scope AND s.status = 'ok'
+                  ) THEN 'stale'
+                  ELSE 'error'
+                END,
+                last_error_code = 'artifact.refresh_failed'
+          WHERE owner_scope = ? AND live_status = 'refreshing' AND deleted_at IS NULL`;
+    if (input.scope === "startup") return this.db.prepare(staleSql).run(owner.id).changes;
+    const sweepSql = `${staleSql} AND updated_at < ?${
+      input.heldKeys.length > 0 ? ` AND key NOT IN (${input.heldKeys.map(() => "?").join(", ")})` : ""
+    }`;
+    return this.db.prepare(sweepSql).run(owner.id, input.staleBefore, ...input.heldKeys).changes;
+  }
+
+  async storeVariantSnapshot(
+    owner: OwnerScope,
+    storageKey: string,
+    input: {
+      project: RefreshProject;
+      startedVersion: number;
+      bindingId: string;
+      defaultArgsHash: string;
+      argsHash: string;
+      valueJson: string;
+      durationMs: number;
+      fetchedAt: string;
+      variantCap: number;
+    },
+  ): Promise<"stored" | "missing" | "superseded"> {
+    return this.db
+      .transaction((): "stored" | "missing" | "superseded" => {
+        const current = this.liveRow(owner, storageKey);
+        if (!this.projectHolds(current, input.project)) return "missing";
+        if (current.current_version !== input.startedVersion) return "superseded";
+        if (!this.snapshotRow(owner, storageKey, input.bindingId, input.argsHash)) {
+          const variants = this.db
+            .prepare(
+              `SELECT args_hash FROM artifact_snapshots
+               WHERE owner_scope = ? AND artifact_key = ? AND binding_id = ? AND args_hash != ?
+               ORDER BY fetched_at ASC, args_hash ASC`,
+            )
+            .all(owner.id, storageKey, input.bindingId, input.defaultArgsHash) as Array<{ args_hash: string }>;
+          if (variants.length >= input.variantCap) {
+            this.db
+              .prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = ? AND artifact_key = ? AND binding_id = ? AND args_hash = ?`)
+              .run(owner.id, storageKey, input.bindingId, variants[0]!.args_hash);
+          }
+        }
+        this.upsertSnapshot(owner, storageKey, input.bindingId, input.argsHash, input.valueJson, input.fetchedAt, input.durationMs);
+        return "stored";
+      })
+      .immediate();
+  }
+
+  async findSavedArtifact(owner: OwnerScope, query: { artifactOwner: ArtifactOwner; id: string }): Promise<SavedArtifactRow | undefined> {
+    const match = ownerMatchSql(query.artifactOwner);
+    return this.db
+      .prepare(
+        `SELECT id, current_version, project_root_id, title, deleted_at, status FROM artifacts
+         WHERE owner_scope = @owner_scope AND ${match.sql} AND id = @id
+         ORDER BY deleted_at IS NULL DESC LIMIT 1`,
+      )
+      .get({ ...match.params, id: query.id, owner_scope: owner.id }) as SavedArtifactRow | undefined;
   }
 
   async getArtifactHead(owner: OwnerScope, storageKey: string): Promise<ArtifactHeadRow | undefined> {

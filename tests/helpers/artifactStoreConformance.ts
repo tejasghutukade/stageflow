@@ -551,6 +551,88 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
       expect(await listIds(store, LOCAL_OWNER)).toEqual([]);
     });
 
+    it("stores refresh results, ends stuck refreshes and caps variants", async () => {
+      const { store, seed } = await create();
+      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const binding = { id: "rows", function: "f", args: {} };
+      const hash = argsHash({});
+      const project = { projectRoot: PROJECT, projectId: PROJECT };
+      seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow("live3", "board", { kind: "live.declarative", updated_at: "2026-10-01T00:00:00.000Z" }),
+        versions: [versionRow("live3", 1, { manifest_json: JSON.stringify({ kind: "live.declarative", bindings: [binding] }) })],
+      });
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ kind: "live.declarative", current_version: 1, live_status: null });
+      expect(await store.getLiveRow(OTHER, "live3")).toBeUndefined();
+
+      await store.markRefreshing(LOCAL_OWNER, "live3", "2026-10-01T00:00:00.000Z");
+      expect((await store.getLiveRow(LOCAL_OWNER, "live3"))?.live_status).toBe("refreshing");
+      expect(await store.recoverRefreshing(OTHER, { scope: "startup" })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "sweep", staleBefore: "2026-09-01T00:00:00.000Z", heldKeys: [] })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "sweep", staleBefore: "2026-12-01T00:00:00.000Z", heldKeys: ["live3"] })).toBe(0);
+      expect(await store.recoverRefreshing(LOCAL_OWNER, { scope: "startup" })).toBe(1);
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "error", last_error_code: "artifact.refresh_failed" });
+
+      const write = (startedVersion: number, projectRoot = PROJECT) =>
+        store.storeRefresh(LOCAL_OWNER, "live3", {
+          project: { projectRoot, projectId: projectRoot },
+          startedVersion,
+          fetchedAt: NOW,
+          results: [{ bindingId: "rows", argsHash: hash, valueJson: '{"n":1}', durationMs: 4.4 }],
+          bindings: [binding],
+          failed: false,
+          lastErrorCode: null,
+        });
+      expect(await write(2)).toEqual({ kind: "superseded" });
+      expect(await write(1, "elsewhere")).toEqual({ kind: "missing" });
+      expect(await write(1)).toEqual({ kind: "stored", status: "fresh", last_refreshed_at: NOW });
+      expect(await store.getSnapshot(LOCAL_OWNER, "live3", "rows", hash)).toMatchObject({ value_json: '{"n":1}', duration_ms: 4, status: "ok" });
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "fresh", last_refreshed_at: NOW, last_error_code: null });
+
+      await store.markRefreshing(LOCAL_OWNER, "live3", NOW);
+      await store.forceRefreshTerminal(LOCAL_OWNER, "live3");
+      expect(await store.getLiveRow(LOCAL_OWNER, "live3")).toMatchObject({ live_status: "stale", last_error_code: "artifact.refresh_failed" });
+
+      const variant = (argsHashValue: string, at: string) =>
+        store.storeVariantSnapshot(LOCAL_OWNER, "live3", {
+          project,
+          startedVersion: 1,
+          bindingId: "rows",
+          defaultArgsHash: hash,
+          argsHash: argsHashValue,
+          valueJson: "1",
+          durationMs: 1,
+          fetchedAt: at,
+          variantCap: 2,
+        });
+      expect(await variant("v1", "2026-10-15T12:00:01.000Z")).toBe("stored");
+      expect(await variant("v2", "2026-10-15T12:00:02.000Z")).toBe("stored");
+      expect(await variant("v3", "2026-10-15T12:00:03.000Z")).toBe("stored");
+      expect((await store.listSnapshots(LOCAL_OWNER, "live3")).map((row) => row.args_hash).sort()).toEqual([hash, "v2", "v3"].sort());
+      expect(
+        await store.storeVariantSnapshot(LOCAL_OWNER, "live3", {
+          project,
+          startedVersion: 9,
+          bindingId: "rows",
+          defaultArgsHash: hash,
+          argsHash: "v4",
+          valueJson: "1",
+          durationMs: 1,
+          fetchedAt: NOW,
+          variantCap: 2,
+        }),
+      ).toBe("superseded");
+    });
+
+    it("finds a saved artifact in any state, preferring one not deleted", async () => {
+      const { store, seed } = await create();
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/card", "card", { project_root_id: "p1", deleted_at: NOW }) });
+      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/card", "card", { project_root_id: "p2", hidden: 1 }) });
+      expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "card" })).toMatchObject({ project_root_id: "p2", deleted_at: null });
+      expect(await store.findSavedArtifact(OTHER, { artifactOwner: STAGE_OWNER, id: "card" })).toBeUndefined();
+      expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "none" })).toBeUndefined();
+    });
+
     it("isolates one owner's rows from another on every method", async () => {
       const { store, seed } = await create();
       seed({

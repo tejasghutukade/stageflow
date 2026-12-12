@@ -329,7 +329,7 @@ describe("backup and restore published artifacts", () => {
     const restored = createRunStoreWithConnection({ rootDir: restoreRoot, openerMode: "migrate" });
     const tamperHashDir = path.join(restoreRoot, "artifacts", artifactKeyHash(tamperKey), "v1");
     writeFileSync(path.join(tamperHashDir, "body.md"), "changed\n");
-    const doctor = await publishedArtifactStoreDoctorCheck(sqliteConnectionFromStore(restored.store), restoreRoot);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnectionFromStore(restored.store)!), restoreRoot);
     expect(doctor.status).toBe("warn");
     expect(doctor.code).toMatch(/artifact_/);
     await restored.store.close();
@@ -442,7 +442,7 @@ describe("backup and restore published artifacts", () => {
     mkdirSync(staging, { recursive: true });
     const old = new Date(Date.now() - 60 * 60 * 1000);
     utimesSync(staging, old, old);
-    const doctor = await publishedArtifactStoreDoctorCheck(db, home);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(db), home);
     expect(doctor.status).toBe("warn");
     expect(doctor.issues?.map((issue) => issue.code)).toEqual([
       "artifact_hash_mismatch",

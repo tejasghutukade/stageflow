@@ -1,9 +1,8 @@
 import path from "node:path";
-import type Database from "better-sqlite3";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import {
   readPublishedArtifactStoreReport,
   type PublishedArtifactStoreReport,
@@ -58,12 +57,12 @@ function countPhrase(count: number, singular: string, plural: string): string {
 }
 
 function publishedArtifactStoreDoctorCheckEffect(
-  connection: Database.Database,
+  artifacts: ArtifactStorePort,
   homeDir: string,
 ): Effect.Effect<ArtifactStoreDoctorLine, Error> {
   return Effect.gen(function* () {
   const report = yield* Effect.tryPromise({
-    try: () => readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, homeDir),
+    try: () => readPublishedArtifactStoreReport(artifacts, HOST_ARTIFACT_OWNER, homeDir),
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
   });
   const id = "published_artifact_store";
@@ -103,14 +102,14 @@ function publishedArtifactStoreDoctorCheckEffect(
 }
 
 export async function publishedArtifactStoreDoctorCheck(
-  connection: Database.Database,
+  artifacts: ArtifactStorePort,
   homeDir: string,
 ): Promise<ArtifactStoreDoctorLine> {
-  return runEffect(publishedArtifactStoreDoctorCheckEffect(connection, homeDir));
+  return runEffect(publishedArtifactStoreDoctorCheckEffect(artifacts, homeDir));
 }
 
-export async function artifactSearchDoctorCheck(connection: Database.Database): Promise<ArtifactStoreDoctorLine> {
-  const pending = await sqliteArtifactStore(connection).countPendingSearch(HOST_ARTIFACT_OWNER);
+export async function artifactSearchDoctorCheck(artifacts: ArtifactStorePort): Promise<ArtifactStoreDoctorLine> {
+  const pending = await artifacts.countPendingSearch(HOST_ARTIFACT_OWNER);
   return {
     id: "artifact_search_index",
     status: pending > 0 ? "warn" : "pass",
@@ -119,12 +118,12 @@ export async function artifactSearchDoctorCheck(connection: Database.Database): 
 }
 
 export function publishedArtifactStoreReportForApi(
-  connection: Database.Database,
+  artifacts: ArtifactStorePort,
   homeDir: string,
 ): Promise<PublishedArtifactStoreReport> {
   return runEffect(
     Effect.tryPromise({
-      try: () => readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, homeDir),
+      try: () => readPublishedArtifactStoreReport(artifacts, HOST_ARTIFACT_OWNER, homeDir),
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
   );

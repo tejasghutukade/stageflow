@@ -1008,7 +1008,7 @@ describe("live artifact fix pass", () => {
       last_error_code: "artifact.refresh_failed",
     });
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', last_error_code = NULL WHERE key = ?`).run(key);
-    expect(services.refresh.recoverRefreshingArtifacts(db)).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(db)).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     db.prepare(
       `UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`,
@@ -1479,16 +1479,16 @@ stages:
     }, key);
     await entered;
     db.prepare(`UPDATE artifacts SET updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(services.refresh.recoverRefreshingArtifacts(db, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(0);
+    expect(await services.refresh.recoverRefreshingArtifacts(db, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(0);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "refreshing" });
     release();
     await slow;
     db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key = ?`).run(key);
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(services.refresh.recoverRefreshingArtifacts(db, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(db, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(services.refresh.recoverRefreshingArtifacts(db)).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(db)).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
   });
 });

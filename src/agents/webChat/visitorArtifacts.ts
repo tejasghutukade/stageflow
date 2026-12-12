@@ -1,5 +1,4 @@
 import { isUtf8 } from "node:buffer";
-import type Database from "better-sqlite3";
 import { contentTooLarge } from "../../artifacts/content.js";
 import { ARTIFACT_ID_PATTERN } from "../../artifacts/keys.js";
 import { ownerKeyFromRow } from "../../artifacts/owners.js";
@@ -83,8 +82,6 @@ function safeContentType(value: string | null): string | undefined {
  */
 export async function readVisitorArtifact(
   artifacts: ArtifactStorePort,
-  /** Still needed for the live snapshot read, which moves with the refresh code. */
-  db: Database.Database,
   sessionId: string,
   ref: string,
   version: number | undefined,
@@ -130,7 +127,7 @@ export async function readVisitorArtifact(
     const bindings = (manifest?.bindings ?? []).map((binding) => ({ id: binding.id, function: binding.function, args: binding.args }));
     if (bindings.length > 0) view.bindings = bindings;
     try {
-      const snap = readArtifactSnapshots(db, row.key);
+      const snap = await readArtifactSnapshots(artifacts, row.key);
       const snapshots = snap.snapshots.map((item) => ({
         binding_id: item.binding_id,
         value: item.value,
