@@ -93,7 +93,9 @@ Agent definitions and Stageflow state are never writable through a tool that nam
 - an `*.agent.yaml` file under the project's `agents/` directory, or
 - anything under the Stageflow home (`$STAGEFLOW_HOME`), unless the project itself lives inside it (as the Docker workspace does).
 
-Relative paths resolve against the project root. This is a check on arguments, not a sandbox.
+Relative paths resolve against the project root. This is a check on arguments, not a sandbox. The built-in `write` and `edit` tools apply the same rule again just before they write, so a refused target is never created.
+
+**What the built-in tools run with.** `read`, `write`, `edit`, `bash`, `grep`, `find` and `ls` run in the project root through a tool executor. `bash` gets a curated environment built with the stage rules, not the Host's whole environment: the stage allowlist (`PATH`, locale, proxy and certificate settings, and the like), any name in `STAGEFLOW_STAGE_ENV_ALLOW`, and the Host's `HOME`. Provider keys, control tokens and every other Host variable are left out. To give an agent's shell one more Host variable, add its name to `STAGEFLOW_STAGE_ENV_ALLOW`. The processes an agent's tools start are killed when its session is released. For an agent with memories, a `bash` command that names the memory store is refused before it runs, whatever approved the call.
 
 **`bash` is not path-confined.** The runtime sees a command string, not what it does, so an agent granted `bash` can still change agent files and Stageflow state. The editor warns (`agent.shell_not_path_confined`). So that a person reads each command first, **every `bash` call is ask-first**, whether or not `bash` is in `approvals.ask_first`. Do not grant `bash` to an agent that must stay confined.
 

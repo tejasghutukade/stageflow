@@ -78,6 +78,8 @@ export type SessionStepInput = {
   mcp?: { servers: ResolvedMcpServers | undefined; lifecycle: IsolatedMcpAttachOptions["lifecycle"] };
   /** The tools, built once the loader has loaded (MCP tool names are known only then). A string is a refusal. */
   tools: (context: SessionToolsContext) => Promise<SessionToolSpec | string> | SessionToolSpec | string;
+  /** Called once the model runtime is open, before anything else (a runtime API key, for example). May throw. */
+  onModelRuntime?: (runtime: ModelRuntime) => Promise<void> | void;
   /** Called after the session exists and before extensions bind. */
   onSessionCreated?: (session: AgentSession) => void;
   onResolvedModel?: (resolved: { model: string; thinkingLevel?: string }) => Promise<void> | void;
@@ -91,8 +93,8 @@ export type SessionStepInput = {
 
 export type SessionStepFailure =
   | { kind: "model_access_unavailable"; message: string }
-  | { kind: "mcp_failed"; message: string }
-  | { kind: "extension_load_failed"; message: string }
+  | { kind: "mcp_failed"; message: string; error?: unknown }
+  | { kind: "extension_load_failed"; message: string; detail: string }
   | { kind: "tools_rejected"; message: string }
   | { kind: "model_not_found"; message: string }
   | { kind: "set_model_failed"; message: string };
@@ -197,6 +199,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     await shutdownAgentSession(session);
   };
   try {
+    await input.onModelRuntime?.(modelRuntime);
     const servers = input.mcp?.servers;
     attached = await attachIsolatedMcp(servers, {
       ...(input.mcp?.lifecycle !== undefined ? { lifecycle: input.mcp.lifecycle } : {}),
@@ -227,14 +230,20 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     if (!assembled.ok) {
       await cleanup();
       const failure = assembled.failure;
-      if (failure.kind === "mcp_warm_failed") return fail({ kind: "mcp_failed", message: errorText(failure.error) });
+      if (failure.kind === "mcp_warm_failed") {
+        return fail({ kind: "mcp_failed", message: errorText(failure.error), error: failure.error });
+      }
       if (failure.kind === "mcp_metadata_missing") {
         return fail({
           kind: "mcp_failed",
           message: `MCP tool metadata unavailable for: ${Object.keys(servers ?? {}).join(", ")}`,
         });
       }
-      return fail({ kind: "extension_load_failed", message: `Failed to load Pi extension(s): ${failure.detail}` });
+      return fail({
+        kind: "extension_load_failed",
+        message: `Failed to load Pi extension(s): ${failure.detail}`,
+        detail: failure.detail,
+      });
     }
     const loader = assembled.loader;
     const spec = await input.tools({ loader, wiring: contextWiring, mcpAttached: attached.extensionFactories !== undefined });
