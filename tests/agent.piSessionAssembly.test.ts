@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -131,28 +131,84 @@ describe("Pi session assembly", () => {
     ).toEqual({ ok: false, error: "bad" });
   });
 
-  it("is the only place Host Pi sessions build settings and context wiring", async () => {
+  it("only the session step builds a Host Pi session", async () => {
     const root = path.resolve(import.meta.dirname, "..");
-    const step = await readFile(path.join(root, "src/agent/sessionStep.ts"), "utf8");
-    expect(step).toContain("createPiSessionContext(");
-    expect(step).toContain("assemblePiSessionLoader(");
-    expect(step).toContain("createPiAgentSession(");
-    for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts", "src/operatorAgent/piModel.ts"]) {
-      const source = await readFile(path.join(root, file), "utf8");
-      const viaStep = source.includes("openSessionStep(");
-      if (viaStep) {
-        expect(source, file).not.toContain("createPiAgentSession(");
-        expect(source, file).not.toContain("createPiSessionContext(");
-      } else {
-        expect(source, file).toContain("createPiSessionContext(");
-        expect(source, file).toContain("assemblePiSessionLoader(");
+    const files: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.name.endsWith(".ts")) files.push(full);
       }
-      expect(source, file).not.toContain("createPiSettingsManager(");
-      expect(source, file).not.toContain("createSessionContextWiring(");
-      expect(source, file).not.toContain("createSealedResourceLoader(");
-    }
-    for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts"]) {
-      expect(await readFile(path.join(root, file), "utf8"), file).toContain("openSessionStep(");
+    };
+    await walk(path.join(root, "src"));
+    const sources = await Promise.all(
+      files.map(async (file) => [path.relative(root, file).split(path.sep).join("/"), await readFile(file, "utf8")] as const),
+    );
+    const users = (call: string) => sources.filter(([, source]) => source.includes(call)).map(([file]) => file).sort();
+
+    const importBlocks = (source: string, from: string): string[] => {
+      const blocks: string[] = [];
+      const re = new RegExp(`import\\s+(?:type\\s+)?(?:\\{[^}]*\\}|\\*\\s+as\\s+\\w+)\\s+from\\s+['"]${from}['"]`, "g");
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(source)) !== null) blocks.push(match[0]);
+      return blocks;
+    };
+    const namedImportSymbol = (blocks: string[], symbol: string): boolean =>
+      blocks.some((block) => new RegExp(`\\b${symbol}\\b`).test(block));
+    const namespaceAliases = (source: string, from: string): string[] => {
+      const aliases: string[] = [];
+      const re = new RegExp(`import\\s*\\*\\s*as\\s+(\\w+)\\s*from\\s*['"]${from}['"]`, "g");
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(source)) !== null) aliases.push(match[1]!);
+      return aliases;
+    };
+    const usesNamespacedSymbol = (source: string, aliases: string[], symbol: string): boolean =>
+      aliases.some((alias) => new RegExp(`\\b${alias}\\.${symbol}\\b`).test(source));
+
+    // `from` is a regex source for the module specifier.
+    const forbiddenPiImports = (
+      symbol: string,
+      allowed: readonly string[],
+      from = "@earendil-works/pi-coding-agent",
+    ): string[] =>
+      sources
+        .filter(([file, source]) => {
+          if (allowed.includes(file)) return false;
+          const blocks = importBlocks(source, from);
+          if (namedImportSymbol(blocks, symbol)) return true;
+          const aliases = namespaceAliases(source, from);
+          return usesNamespacedSymbol(source, aliases, symbol);
+        })
+        .map(([file]) => file)
+        .sort();
+
+    expect(forbiddenPiImports("createAgentSession", ["src/agent/piSessionFactory.ts"])).toEqual([]);
+    expect(
+      forbiddenPiImports("createPiAgentSession", ["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"], "[./]*[^'\"]*piSessionFactory(?:\\.js)?"),
+    ).toEqual([]);
+    expect(
+      forbiddenPiImports("createPiSessionContext", [
+        "src/agent/piSessionAssembly.ts",
+        "src/agent/sessionStep.ts",
+      ], "[./]*[^'\"]*piSessionAssembly(?:\\.js)?"),
+    ).toEqual([]);
+    expect(
+      forbiddenPiImports("assemblePiSessionLoader", [
+        "src/agent/piSessionAssembly.ts",
+        "src/agent/sessionStep.ts",
+      ], "[./]*[^'\"]*piSessionAssembly(?:\\.js)?"),
+    ).toEqual([]);
+
+    // Each helper appears only where it is defined and in the session step that composes them.
+    expect(users("createAgentSession(")).toEqual(["src/agent/piSessionFactory.ts"]);
+    expect(users("createPiAgentSession(")).toEqual(["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"]);
+    expect(users("createPiSessionContext(")).toEqual(["src/agent/piSessionAssembly.ts", "src/agent/sessionStep.ts"]);
+    expect(users("assemblePiSessionLoader(")).toEqual(["src/agent/piSessionAssembly.ts", "src/agent/sessionStep.ts"]);
+    expect(users("createSealedResourceLoader(")).toEqual(["src/agent/piSessionAssembly.ts", "src/agent/piSessionFactory.ts"]);
+    expect(users("createSessionContextWiring(")).toEqual(["src/agent/piSessionAssembly.ts", "src/compaction/sessionWiring.ts"]);
+    for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts", "src/operatorAgent/piModel.ts"]) {
+      expect(sources.find(([name]) => name === file)?.[1], file).toContain("openSessionStep(");
     }
   });
 });

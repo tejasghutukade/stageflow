@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.28] - 2026-12-13
+
+### Changed
+- Internal: the operator agent, Workshop and Guide open their Pi session through the session-step primitive (`src/agent/sessionStep.ts`). No Host file builds a Pi session any other way; a test checks it. The primitive now binds the built-in file and shell tools to an executor for every session. The operator agent, Workshop and Guide have none, so they pass an executor that refuses every call (`src/toolExecutor/refusing.ts`): a built-in tool added to them later fails instead of running on the Host. No change to what they can do.
+
 ## [0.73.27] - 2026-12-12
 
 ### Changed
