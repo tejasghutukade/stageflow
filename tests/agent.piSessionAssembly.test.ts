@@ -147,18 +147,18 @@ describe("Pi session assembly", () => {
     );
     const users = (call: string) => sources.filter(([, source]) => source.includes(call)).map(([file]) => file).sort();
 
-    const importBlocks = (source: string): string[] => {
+    const importBlocks = (source: string, from: string): string[] => {
       const blocks: string[] = [];
-      const re = /import\s+(?:type\s+)?(?:\{[^}]*\}|\*\s+as\s+\w+)\s+from\s+['"]@earendil-works\/pi-coding-agent['"]/g;
+      const re = new RegExp(`import\\s+(?:type\\s+)?(?:\\{[^}]*\\}|\\*\\s+as\\s+\\w+)\\s+from\\s+['"]${from}['"]`, "g");
       let match: RegExpExecArray | null;
       while ((match = re.exec(source)) !== null) blocks.push(match[0]);
       return blocks;
     };
     const namedImportSymbol = (blocks: string[], symbol: string): boolean =>
       blocks.some((block) => new RegExp(`\\b${symbol}\\b`).test(block));
-    const namespaceAliases = (source: string): string[] => {
+    const namespaceAliases = (source: string, from: string): string[] => {
       const aliases: string[] = [];
-      const re = /import\s*\*\s*as\s+(\w+)\s*from\s*['"]@earendil-works\/pi-coding-agent['"]/g;
+      const re = new RegExp(`import\\s*\\*\\s*as\\s+(\\w+)\\s*from\\s*['"]${from}['"]`, "g");
       let match: RegExpExecArray | null;
       while ((match = re.exec(source)) !== null) aliases.push(match[1]!);
       return aliases;
@@ -166,16 +166,18 @@ describe("Pi session assembly", () => {
     const usesNamespacedSymbol = (source: string, aliases: string[], symbol: string): boolean =>
       aliases.some((alias) => new RegExp(`\\b${alias}\\.${symbol}\\b`).test(source));
 
+    // `from` is a regex source for the module specifier.
     const forbiddenPiImports = (
       symbol: string,
       allowed: readonly string[],
+      from = "@earendil-works/pi-coding-agent",
     ): string[] =>
       sources
         .filter(([file, source]) => {
           if (allowed.includes(file)) return false;
-          const blocks = importBlocks(source);
+          const blocks = importBlocks(source, from);
           if (namedImportSymbol(blocks, symbol)) return true;
-          const aliases = namespaceAliases(source);
+          const aliases = namespaceAliases(source, from);
           return usesNamespacedSymbol(source, aliases, symbol);
         })
         .map(([file]) => file)
@@ -183,19 +185,19 @@ describe("Pi session assembly", () => {
 
     expect(forbiddenPiImports("createAgentSession", ["src/agent/piSessionFactory.ts"])).toEqual([]);
     expect(
-      forbiddenPiImports("createPiAgentSession", ["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"]),
+      forbiddenPiImports("createPiAgentSession", ["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"], "[./]*[^'\"]*piSessionFactory(?:\\.js)?"),
     ).toEqual([]);
     expect(
       forbiddenPiImports("createPiSessionContext", [
         "src/agent/piSessionAssembly.ts",
         "src/agent/sessionStep.ts",
-      ]),
+      ], "[./]*[^'\"]*piSessionAssembly(?:\\.js)?"),
     ).toEqual([]);
     expect(
       forbiddenPiImports("assemblePiSessionLoader", [
         "src/agent/piSessionAssembly.ts",
         "src/agent/sessionStep.ts",
-      ]),
+      ], "[./]*[^'\"]*piSessionAssembly(?:\\.js)?"),
     ).toEqual([]);
 
     // Each helper appears only where it is defined and in the session step that composes them.
