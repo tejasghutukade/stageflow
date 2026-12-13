@@ -1,7 +1,7 @@
 /**
  * Pi implementation of StagePort.
  *
- * One stage = one `createAgentSession` (single-shot SDK path, not
+ * One stage = one session step (`openSessionStep`, single-shot SDK path, not
  * AgentSessionRuntime / interactive / RPC). The session is sealed from host
  * and global Pi resources. The stage assignment is the system prompt. Opt-in
  * checkout AGENTS.md is extra text; the sealed loader stays off. Operator credentials come from

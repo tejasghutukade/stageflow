@@ -1,5 +1,6 @@
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,10 +9,12 @@ import { openSessionStep, runSessionStep, type SessionStepInput } from "../src/a
 import type { ModelAccess, OpenModelRuntimeInput } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createLocalToolExecutor } from "../src/toolExecutor/local.js";
+import { createRefusingToolExecutor } from "../src/toolExecutor/refusing.js";
 import { emptyStageUsage, type StageUsage } from "../src/types/usage.js";
 
 const PROVIDER = "faux-step";
 const MODEL = "tiny";
+const OTHER_MODEL = "tiny-2";
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -22,7 +25,7 @@ afterEach(async () => {
 async function scripted(contextWindow = 100_000) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-"));
   dirs.push(root);
-  const faux = createFauxCore({ models: [{ id: MODEL, contextWindow, maxTokens: 1000 }] });
+  const faux = createFauxCore({ models: [{ id: MODEL, contextWindow, maxTokens: 1000 }, { id: OTHER_MODEL, contextWindow, maxTokens: 1000 }] });
   const opened: OpenModelRuntimeInput[] = [];
   const modelAccess: ModelAccess = {
     async openModelRuntime(input) {
@@ -33,15 +36,15 @@ async function scripted(contextWindow = 100_000) {
         streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
         baseUrl: "http://localhost:0",
         apiKey: "test",
-        models: [{
-          id: MODEL,
-          name: MODEL,
+        models: [MODEL, OTHER_MODEL].map((id) => ({
+          id,
+          name: id,
           contextWindow,
           maxTokens: 1000,
-          input: ["text"],
+          input: ["text" as const],
           reasoning: false,
           cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
-        }],
+        })),
       });
       return runtime;
     },
@@ -209,6 +212,48 @@ describe("runSessionStep", () => {
       expect(ledger.models[MODEL]?.inputTokens).toBe(total.input);
       expect(ledger.models[MODEL]?.outputTokens).toBe(total.output);
       expect(second.usage.models[MODEL]?.outputTokens).toBe(total.output - afterFirst.output);
+    } finally {
+      await step.shutdown();
+    }
+  });
+
+  it("binds a named built-in to a refusing executor, so it fails without running", async () => {
+    const { root, faux, base } = await scripted();
+    const marker = path.join(root, "ran");
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", { command: `touch ${marker}` })),
+      fauxAssistantMessage("done"),
+    ]);
+    const out = await runSessionStep({
+      ...base({
+        tools: () => ({
+          names: ["bash"],
+          custom: [],
+          builtins: {
+            executor: createRefusingToolExecutor({ owner: LOCAL_OWNER, id: "refuse", root, reason: "no shell here" }),
+          },
+        }),
+      }),
+      run: { prompt: "try it" },
+    });
+    if (!out.ok) throw new Error(out.failure.message);
+    expect(toolResultTexts(out.messages)[0]).toContain("no shell here");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("selectModel switches the session to another model of the same runtime", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([fauxAssistantMessage("from the other model")]);
+    const opened = await openSessionStep(base());
+    if (!opened.ok) throw new Error(opened.failure.message);
+    const { step } = opened;
+    try {
+      await expect(step.selectModel("no-such-provider/x")).rejects.toThrow();
+      expect(step.session.model?.id).toBe(MODEL);
+      await expect(step.selectModel(`${PROVIDER}/${OTHER_MODEL}`)).resolves.toEqual({ model: OTHER_MODEL });
+      await step.run({ prompt: "hi" });
+      const last = step.session.messages.at(-1) as { role?: string; model?: string };
+      expect(last).toMatchObject({ role: "assistant", model: OTHER_MODEL });
     } finally {
       await step.shutdown();
     }

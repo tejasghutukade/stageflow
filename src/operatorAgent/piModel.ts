@@ -1,7 +1,7 @@
 /**
  * Live Pi-backed OperatorAgentModel for Workshop Author.
  *
- * Pi backend behind AgentPort, using the shared session factory. Not a StagePort.
+ * Pi backend behind AgentPort; the session opens through `openSessionStep` with a refusing executor. Not a StagePort.
  * Workshop tools only —
  * resolveWorkshopToolNames / assertWorkshopToolsExcludeDiskShell. Durable Pi
  * session per host tool-context (R7). Restart: new Pi + transcript replay (KTD7).
@@ -11,18 +11,12 @@ import path from "node:path";
 import {
   type AgentSession,
   defineTool,
-  resolveCliModel,
+  type ModelRuntime,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import {
-  assemblePiSessionLoader,
-  createPiSessionContext,
-  prepareProviderForSession,
-} from "../agent/piSessionAssembly.js";
-import {
-  createPiAgentSession,
-  resolveWorkshopToolNames,
-} from "../agent/piSessionFactory.js";
+import { prepareProviderForSession } from "../agent/piSessionAssembly.js";
+import { resolveWorkshopToolNames } from "../agent/piSessionFactory.js";
+import { openSessionStep } from "../agent/sessionStep.js";
 import {
   cursorBridgePrompt,
   cursorCredentialMissingReason,
@@ -41,6 +35,7 @@ import {
   isUsableAuthFile,
   resolveCredentialBinding,
 } from "../runtime/credentialBinding.js";
+import { createRefusingToolExecutor } from "../toolExecutor/refusing.js";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
 import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 import {
@@ -390,6 +385,10 @@ async function openDefaultPiSession(
   return operatorAwait(() => openDefaultPiSessionWork(input, modelAccess));
 }
 
+/** Operator, Workshop and Guide sessions have no file or shell tools; this executor refuses any that get named. */
+export const OPERATOR_EXECUTOR_REFUSAL =
+  "The operator agent has no file or shell tools.";
+
 async function openDefaultPiSessionWork(
   input: PiOperatorOpenSessionInput,
   modelAccess: ModelAccess,
@@ -405,125 +404,88 @@ async function openDefaultPiSessionWork(
   const additionalExtensionPaths = preparedProvider.extensionPaths;
   const restoreProvider = preparedProvider.restore;
 
-  await mkdir(input.agentDir, { recursive: true });
-  if (input.piSessionDir) {
-    await mkdir(input.piSessionDir, { recursive: true });
-  }
-
-  const modelRuntime = await modelAccess.openModelRuntime({
-    owner: LOCAL_OWNER,
-    purpose: "operator",
-    ...(input.binding ? { binding: input.binding } : {}),
-  });
-  if (modelRuntime === undefined) throw new Error("Model access is unavailable.");
-  const applyCursorRuntimeKey = async (modelId: string): Promise<void> => {
-    if (!isCursorModelRef(modelId)) return;
-    const key = readCursorApiKey();
-    if (!key) throw new Error(cursorCredentialMissingReason());
-    await modelRuntime.setRuntimeApiKey("cursor", key);
-  };
-  await applyCursorRuntimeKey(input.modelId);
-  const sessionContext = createPiSessionContext({ workingState: true });
-  const { settingsManager, contextWiring } = sessionContext;
-  const assembled = await assemblePiSessionLoader({
-    cwd: input.cwd,
-    agentDir: input.agentDir,
-    context: sessionContext,
-    systemPrompt: input.systemPrompt,
-    ...(additionalExtensionPaths.length > 0 ? { additionalExtensionPaths } : {}),
-  });
-  if (!assembled.ok) {
-    restoreProvider?.();
-    throw new Error(
-      `Failed to load Pi extension(s): ${assembled.failure.kind === "extension_load_failed" ? assembled.failure.detail : assembled.failure.kind}`,
-    );
-  }
-  const loader = assembled.loader;
-
-  const sessionManager = input.piSessionDir
-    ? SessionManager.create(input.cwd, input.piSessionDir)
-    : SessionManager.inMemory(input.cwd);
-
-  let session: AgentSession | undefined;
+  let opened: Awaited<ReturnType<typeof openSessionStep>>;
   try {
-    const created = await createPiAgentSession({
+    await mkdir(input.agentDir, { recursive: true });
+    if (input.piSessionDir) {
+      await mkdir(input.piSessionDir, { recursive: true });
+    }
+    const sessionManager = input.piSessionDir
+      ? SessionManager.create(input.cwd, input.piSessionDir)
+      : SessionManager.inMemory(input.cwd);
+    opened = await openSessionStep({
+      owner: LOCAL_OWNER,
+      purpose: "operator",
+      modelAccess,
+      ...(input.binding ? { binding: input.binding } : {}),
+      modelRef: input.modelId,
       cwd: input.cwd,
       agentDir: input.agentDir,
-      modelRuntime,
       sessionManager,
-      settingsManager,
-      resourceLoader: loader,
-      tools: [...input.toolNames, ...contextWiring.toolNames],
-      customTools: input.customTools,
-    });
-    session = created.session;
-    await session.bindExtensions({});
-
-    const resolved = resolveCliModel({
-      cliModel: input.modelId,
-      modelRuntime,
-    });
-    if (resolved.error || !resolved.model) {
-      throw new Error(
-        resolved.error ?? `Model not found: ${input.modelId}`,
-      );
-    }
-    await session.setModel(resolved.model);
-    if (resolved.thinkingLevel) {
-      session.setThinkingLevel(resolved.thinkingLevel);
-    }
-
-    const live = session;
-    let currentModelId = input.modelId;
-    const applyModel = async (modelId: string): Promise<void> => {
-      if (modelId === currentModelId) return;
-      await applyCursorRuntimeKey(modelId);
-      const nextProvider = findProviderSupport(modelId);
-      if (nextProvider) {
-        const prepared = nextProvider.prepare(modelId);
-        if (prepared.error) {
-          throw new Error(prepared.error);
-        }
-      }
-      const next = resolveCliModel({
-        cliModel: modelId,
-        modelRuntime,
-      });
-      if (next.error || !next.model) {
-        throw new Error(next.error ?? `Model not found: ${modelId}`);
-      }
-      await live.setModel(next.model);
-      if (next.thinkingLevel) {
-        live.setThinkingLevel(next.thinkingLevel);
-      }
-      currentModelId = modelId;
-    };
-
-    return {
-      session: live,
-      sessionManager,
-      restoreProvider,
-      piSessionId: sessionManager.getSessionId(),
+      systemPrompt: input.systemPrompt,
+      context: { workingState: true },
       extensionPaths: additionalExtensionPaths,
-      applyModel,
-      shutdown: async () => {
-        try {
-          live.dispose();
-        } catch {
-          // best-effort
-        }
-        restoreProvider?.();
-      },
-    };
+      onModelRuntime: (runtime) => applyCursorRuntimeKey(runtime, input.modelId),
+      tools: () => ({
+        names: input.toolNames,
+        custom: input.customTools,
+        builtins: {
+          executor: createRefusingToolExecutor({
+            owner: LOCAL_OWNER,
+            id: `operator:${sessionManager.getSessionId()}`,
+            root: input.cwd,
+            reason: OPERATOR_EXECUTOR_REFUSAL,
+          }),
+        },
+      }),
+    });
   } catch (err) {
-    try {
-      session?.dispose();
-    } catch {
-      // best-effort
-    }
     restoreProvider?.();
     throw err;
   }
+  if (!opened.ok) {
+    restoreProvider?.();
+    throw new Error(opened.failure.message);
+  }
+  const { step } = opened;
+
+  let currentModelId = input.modelId;
+  const applyModel = async (modelId: string): Promise<void> => {
+    if (modelId === currentModelId) return;
+    await applyCursorRuntimeKey(step.modelRuntime, modelId);
+    const nextProvider = findProviderSupport(modelId);
+    if (nextProvider) {
+      const prepared = nextProvider.prepare(modelId);
+      if (prepared.error) {
+        throw new Error(prepared.error);
+      }
+    }
+    await step.selectModel(modelId);
+    currentModelId = modelId;
+  };
+
+  return {
+    session: step.session,
+    sessionManager: step.sessionManager,
+    restoreProvider,
+    piSessionId: step.sessionManager.getSessionId(),
+    extensionPaths: additionalExtensionPaths,
+    applyModel,
+    shutdown: async () => {
+      await step.shutdown();
+      restoreProvider?.();
+    },
+  };
+}
+
+async function applyCursorRuntimeKey(
+  runtime: ModelRuntime,
+  modelId: string,
+): Promise<void> {
+  if (!isCursorModelRef(modelId)) return;
+  const key = readCursorApiKey();
+  if (!key) throw new Error(cursorCredentialMissingReason());
+  await runtime.setRuntimeApiKey("cursor", key);
 }
 
 type BoundPiState = {

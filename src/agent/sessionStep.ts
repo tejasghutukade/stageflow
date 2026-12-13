@@ -46,7 +46,11 @@ export type SessionToolSpec = {
    */
   names: string[];
   custom: ToolDefinition[];
-  builtins?: SessionBuiltinTools;
+  /**
+   * Required: every built-in name is bound to this executor whether or not `names` lists it, so no session ever gets
+   * Pi's own Host-side file and shell tools. A session with none passes a refusing executor.
+   */
+  builtins: SessionBuiltinTools;
 };
 
 export type SessionToolsContext = {
@@ -114,6 +118,11 @@ export type SessionStep = {
   toolNames: string[];
   /** Everything the session has used so far, compaction included. */
   usage: StageUsage;
+  /**
+   * Switch the session to another model ref of the same runtime before the next run. Uses the ref's thinking level,
+   * or `defaultThinkingLevel`. Throws when the ref does not resolve.
+   */
+  selectModel(modelRef: string): Promise<{ model: string; thinkingLevel?: string }>;
   run(step: SessionStepRun, options?: { signal?: AbortSignal }): Promise<SessionStepResult>;
   /** Aborts the running turn. Tools see the abort through their signal. */
   abort(): Promise<void>;
@@ -251,17 +260,15 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       await cleanup();
       return fail({ kind: "tools_rejected", message: spec });
     }
-    const customTools = [...spec.custom];
-    if (spec.builtins !== undefined) {
-      const { executor, env, readonlyDir, missingFileGuidance } = spec.builtins;
-      customTools.push(
-        ...createStageFileTools({
-          executor: env !== undefined ? withExecEnv(executor, env) : executor,
-          ...(readonlyDir !== undefined ? { readonlyDir } : {}),
-          ...(missingFileGuidance !== undefined ? { missingFileGuidance } : {}),
-        }),
-      );
-    }
+    const { executor, env, readonlyDir, missingFileGuidance } = spec.builtins;
+    const customTools = [
+      ...spec.custom,
+      ...createStageFileTools({
+        executor: env !== undefined ? withExecEnv(executor, env) : executor,
+        ...(readonlyDir !== undefined ? { readonlyDir } : {}),
+        ...(missingFileGuidance !== undefined ? { missingFileGuidance } : {}),
+      }),
+    ];
     const toolNames = [...spec.names, ...contextWiring.toolNames.filter((name) => !spec.names.includes(name))];
 
     const created = await createPiAgentSession({
@@ -294,19 +301,31 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     await live.bindExtensions({});
     if (attached.connecting !== undefined) await attached.connecting;
 
-    const resolved = resolveCliModel({ cliModel: input.modelRef, modelRuntime });
-    if (resolved.error || !resolved.model) {
-      await cleanup();
-      return fail({ kind: "model_not_found", message: resolved.error ?? `Model not found: ${input.modelRef}` });
-    }
-    try {
+    const resolveModel = (modelRef: string) => {
+      const resolved = resolveCliModel({ cliModel: modelRef, modelRuntime });
+      if (resolved.error || !resolved.model) {
+        return { ok: false as const, message: resolved.error ?? `Model not found: ${modelRef}` };
+      }
+      return { ok: true as const, model: resolved.model, thinkingLevel: resolved.thinkingLevel };
+    };
+    const applyModel = async (resolved: { model: NonNullable<AgentSession["model"]>; thinkingLevel?: string }) => {
       await live.setModel(resolved.model);
-      const thinkingLevel = resolved.thinkingLevel ?? input.defaultThinkingLevel;
+      const thinkingLevel = (resolved.thinkingLevel ?? input.defaultThinkingLevel) as
+        | Parameters<AgentSession["setThinkingLevel"]>[0]
+        | undefined;
       if (thinkingLevel) live.setThinkingLevel(thinkingLevel);
-      await input.onResolvedModel?.({
+      return {
         model: resolved.model.id,
         ...(resolved.thinkingLevel !== undefined ? { thinkingLevel: resolved.thinkingLevel } : {}),
-      });
+      };
+    };
+    const resolved = resolveModel(input.modelRef);
+    if (!resolved.ok) {
+      await cleanup();
+      return fail({ kind: "model_not_found", message: resolved.message });
+    }
+    try {
+      await input.onResolvedModel?.(await applyModel(resolved));
     } catch (error) {
       await cleanup();
       return fail({ kind: "set_model_failed", message: errorText(error) });
@@ -319,6 +338,11 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       modelRuntime,
       toolNames,
       usage,
+      async selectModel(modelRef) {
+        const next = resolveModel(modelRef);
+        if (!next.ok) throw new Error(next.message);
+        return applyModel(next);
+      },
       async run(next, options) {
         const signal = options?.signal;
         const own = emptyStageUsage();
