@@ -97,7 +97,8 @@ export type SessionStepFailure =
   | { kind: "extension_load_failed"; message: string; detail: string }
   | { kind: "tools_rejected"; message: string }
   | { kind: "model_not_found"; message: string }
-  | { kind: "set_model_failed"; message: string };
+  | { kind: "set_model_failed"; message: string }
+  | { kind: "mcp_connect_failed"; message: string };
 
 export type SessionStepRun = { prompt: string } | { continue: true };
 
@@ -251,7 +252,8 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       await cleanup();
       return fail({ kind: "tools_rejected", message: spec });
     }
-    const customTools = [...spec.custom];
+    // Pi keeps each built-in's allowlist slot but runs the last custom tool with the same name; caller customs must follow builtins.
+    const customTools: ToolDefinition[] = [];
     if (spec.builtins !== undefined) {
       const { executor, env, readonlyDir, missingFileGuidance } = spec.builtins;
       customTools.push(
@@ -262,6 +264,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
         }),
       );
     }
+    customTools.push(...spec.custom);
     const toolNames = [...spec.names, ...contextWiring.toolNames.filter((name) => !spec.names.includes(name))];
 
     const created = await createPiAgentSession({
@@ -292,7 +295,14 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     });
 
     await live.bindExtensions({});
-    if (attached.connecting !== undefined) await attached.connecting;
+    if (attached.connecting !== undefined) {
+      try {
+        await attached.connecting;
+      } catch (error) {
+        await cleanup();
+        return fail({ kind: "mcp_connect_failed", message: errorText(error) });
+      }
+    }
 
     const resolved = resolveCliModel({ cliModel: input.modelRef, modelRuntime });
     if (resolved.error || !resolved.model) {

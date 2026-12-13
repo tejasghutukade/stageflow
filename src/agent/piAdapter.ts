@@ -70,11 +70,11 @@ import {
 import { TOOL_OUTPUT_ARTIFACT_DIR } from "./toolOutputSpill.js";
 import { readCheckoutAgentsContext } from "./checkoutContext.js";
 import {
-  addAssistantMessageUsage,
   openSessionStep,
   SESSION_BUILTIN_TOOL_NAMES,
   type SessionBuiltinTools,
   type SessionStep,
+  type SessionStepFailure,
 } from "./sessionStep.js";
 import { isAdvancingEnvelope } from "../envelope/check.js";
 import { formatFeedbackLoopContext } from "../prompt/feedbackLoopContext.js";
@@ -519,7 +519,6 @@ export function extractPartialResultText(partialResult: unknown): string {
 export type RouteSessionEventToProgressOptions = {
   observer: StageActivityObserver;
   verbose: boolean;
-  usage?: StageUsage;
 };
 
 /**
@@ -531,7 +530,7 @@ export function routeSessionEventToProgress(
   event: Record<string, unknown>,
   options: RouteSessionEventToProgressOptions,
 ): void {
-  const { observer, verbose, usage } = options;
+  const { observer, verbose } = options;
 
   if (event.type === "message_update") {
     const ame = event.assistantMessageEvent;
@@ -562,9 +561,6 @@ export function routeSessionEventToProgress(
 
   if (event.type === "message_end" || event.type === "agent_end") {
     observer.onStreamBoundary();
-    if (usage && event.type === "message_end") {
-      addAssistantMessageUsage(usage, event.message);
-    }
   }
 
   if (
@@ -1603,7 +1599,11 @@ async function prepareStageSessionWiring(
     });
     if (!opened.ok) {
       restoreProvider();
-      return { ok: false, reason: opened.failure.message };
+      return {
+        ok: false,
+        reason: opened.failure.message,
+        sessionStepFailure: opened.failure.kind,
+      };
     }
 
     return {
@@ -1620,10 +1620,28 @@ async function prepareStageSessionWiring(
   } catch (err) {
     restoreProvider();
     if (err instanceof StageMcpError) {
-      return { ok: false, reason: err.message };
+      return {
+        ok: false,
+        reason: err.message,
+        sessionStepFailure: "mcp_connect_failed" as const,
+      };
     }
     throw err;
   }
+}
+
+const RECONSTRUCT_PREFIX_FAILURE_KINDS = new Set<SessionStepFailure["kind"]>([
+  "mcp_connect_failed",
+  "set_model_failed",
+]);
+
+function stageSessionReconstructErrorMessage(wiring: Extract<StageRunResult, { ok: false }>): string {
+  const reason = wiring.reason;
+  const kind = wiring.sessionStepFailure as SessionStepFailure["kind"] | undefined;
+  if (kind !== undefined && RECONSTRUCT_PREFIX_FAILURE_KINDS.has(kind)) {
+    return `failed to reconstruct stage session: ${reason}`;
+  }
+  return reason;
 }
 
 /**
@@ -1719,7 +1737,9 @@ export async function reconstructStageSessionForAnswer(
   }
   if (isStageRunResult(wiring)) {
     throw new StageSessionReconstructError(
-      wiring.ok === false ? wiring.reason : "stage session reconstruct failed",
+      wiring.ok === false
+        ? stageSessionReconstructErrorMessage(wiring)
+        : "stage session reconstruct failed",
       { stageId: runtimeStageId(input), sessionFile },
     );
   }
