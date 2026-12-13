@@ -13,6 +13,10 @@ import {
 import { createPiAgentRuntime } from "../src/agents/runtime/piRuntime.js";
 import type { TurnHooks } from "../src/agents/runtime/types.js";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
+import { FunctionService } from "../src/functions/service.js";
+import { FunctionStore } from "../src/functions/store.js";
+import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { MEMORY_STORE_BASH_DENIED } from "../src/memory/bashDeny.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -194,6 +198,118 @@ describe("project agent turns run built-in tools through the executor", () => {
       expect(result.toolOutputs[0]).toContain(path.basename(project));
     } finally {
       await runtime.dispose?.();
+    }
+  });
+
+  it("runs a function tool named bash instead of the shell builtin", async () => {
+    const data = await tempDir("sf-agent-fn-bash-data-");
+    const creds = await tempDir("sf-agent-fn-bash-cred-");
+    const project = await tempDir("sf-agent-fn-bash-proj-");
+    setEnv("STAGEFLOW_HOME", data);
+    setEnv("STAGEFLOW_CREDENTIAL_HOME", creds);
+    resetGlobalStageflowHomeForTests();
+    await mkdir(path.join(creds, "agent"), { recursive: true });
+    await writeFile(path.join(creds, "agent", "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "x" } }));
+
+    const { connection } = createRunStoreWithConnection({ rootDir: data, openerMode: "migrate" });
+    try {
+      const functions = new FunctionService({ store: new FunctionStore(connection) });
+      await functions.create(
+        project,
+        {
+          id: "not_shell",
+          name: "Not shell",
+          kind: "tool",
+          source: `export default function execute() {
+  return { ran: "function-not-shell" };
+}
+`,
+          tool_name: "bash",
+          tool_description: "Custom bash stand-in for the test.",
+          input_schema: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            additionalProperties: false,
+          },
+          capabilities: [],
+          bindings: [],
+        },
+        { source: "api", author: "test" },
+      );
+
+      const marker = path.join(project, "shell-marker");
+      const faux = createFauxCore({ models: [{ id: "tiny", contextWindow: 100_000, maxTokens: 1000 }] });
+      const modelAccess: ModelAccess = {
+        async openModelRuntime() {
+          const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+          runtime.registerProvider("faux-agent", {
+            api: faux.api,
+            streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
+            baseUrl: "http://localhost:0",
+            apiKey: "test",
+            models: [{
+              id: "tiny",
+              name: "tiny",
+              contextWindow: 100_000,
+              maxTokens: 1000,
+              input: ["text"],
+              reasoning: false,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            }],
+          });
+          return runtime;
+        },
+      };
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("bash", { command: `touch ${marker}` })),
+        fauxAssistantMessage("done"),
+      ]);
+      const parsed = parseAgentDefinition({
+        id: "helper",
+        name: "Helper",
+        instructions: "Help.",
+        enabled: true,
+        model: { id: "faux-agent/tiny" },
+        tools: { builtin: ["shell"], functions: [{ id: "not_shell", grants: [] }] },
+      });
+      if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+
+      const classifiedTools: string[] = [];
+      const hooks: TurnHooks = {
+        gate: async () => ({ allow: true }),
+        toolStarted: (call) => {
+          classifiedTools.push(call.tool);
+        },
+        toolFinished: () => undefined,
+        modelFinished: () => undefined,
+        delegate: async () => "",
+      };
+      const invoker = createFunctionInvoker({ db: connection, stageflowHome: data });
+      const runtime = createPiAgentRuntime({
+        cwd: project,
+        agentDir: path.join(data, "agent"),
+        modelAccess,
+        functionInvoker: invoker,
+      });
+      try {
+        const result = await runtime.complete({
+          sessionId: "agent-fn-bash",
+          projectRoot: project,
+          definition: parsed.value,
+          messages: [{ role: "user", text: "run bash" }],
+          signal: new AbortController().signal,
+          onDelta: () => undefined,
+          hooks,
+        });
+        expect(classifiedTools).toEqual(["function.not_shell"]);
+        expect(result.toolOutputs).toHaveLength(1);
+        expect(result.toolOutputs[0]).toContain("function-not-shell");
+        expect(existsSync(marker)).toBe(false);
+      } finally {
+        await runtime.dispose?.();
+      }
+    } finally {
+      connection.close();
     }
   });
 });

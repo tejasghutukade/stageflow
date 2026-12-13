@@ -24,6 +24,7 @@ import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOption
 import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
 import { createPiAgentSession } from "./piSessionFactory.js";
 import { createStageFileTools } from "./stageFileTools.js";
+import type { WorkingTreeWorkspaceLabel } from "./sandboxPiTools.js";
 
 /** The built-in file and shell tool names a session step binds to its executor. */
 export const SESSION_BUILTIN_TOOL_NAMES = ["read", "bash", "write", "edit", "grep", "find", "ls"] as const;
@@ -37,6 +38,7 @@ export type SessionBuiltinTools = {
   env?: Record<string, string>;
   readonlyDir?: string;
   missingFileGuidance?: string;
+  workspaceLabel?: WorkingTreeWorkspaceLabel;
 };
 
 export type SessionToolSpec = {
@@ -262,12 +264,13 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       return fail({ kind: "tools_rejected", message: spec });
     }
     // Pi keeps each built-in's allowlist slot but runs the last custom tool with the same name; caller customs must follow builtins.
-    const { executor, env, readonlyDir, missingFileGuidance } = spec.builtins;
+    const { executor, env, readonlyDir, missingFileGuidance, workspaceLabel } = spec.builtins;
     const customTools: ToolDefinition[] = [
       ...createStageFileTools({
         executor: env !== undefined ? withExecEnv(executor, env) : executor,
         ...(readonlyDir !== undefined ? { readonlyDir } : {}),
         ...(missingFileGuidance !== undefined ? { missingFileGuidance } : {}),
+        ...(workspaceLabel !== undefined ? { workspaceLabel } : {}),
       }),
       ...spec.custom,
     ];
