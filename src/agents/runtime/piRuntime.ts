@@ -1,12 +1,11 @@
 import { sqlitePublishStores } from "../../runstore/sqlite/artifactStore.js";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type AgentSession,
   defineTool,
   type ExtensionFactory,
-  type InlineExtension,
-  resolveCliModel,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -14,9 +13,10 @@ import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
 import { LOCAL_OWNER } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
-import { attachIsolatedMcp } from "../../agent/piIsolatedMcp.js";
-import { assemblePiSessionLoader, createPiSessionContext, prepareProviderForSession } from "../../agent/piSessionAssembly.js";
-import { createPiAgentSession } from "../../agent/piSessionFactory.js";
+import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
+import { openSessionStep } from "../../agent/sessionStep.js";
+import { PROJECT_WORKING_TREE_LABEL } from "../../agent/sandboxPiTools.js";
+import { createAgentToolExecutor, type AgentToolExecutor } from "./agentExecutor.js";
 import {
   cursorCredentialMissingReason,
   isCursorModelRef,
@@ -104,6 +104,8 @@ export type PiRuntimeOptions = {
 export type OpenSessionInput = {
   /** Why the model is opened: an agent turn, or a one-shot judge call. */
   purpose: "agent" | "agent-judge";
+  /** The agent session this Pi session serves; names its tool workspace. */
+  sessionId?: string;
   consumerTools?: import("../../identity/types.js").ConsumerRuntimeTool[];
   projectRoot: string;
   definition: AgentDefinition;
@@ -202,30 +204,19 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
   if (!preparedProvider.ok) throw new AgentError("agent.backend_unavailable", preparedProvider.error);
   const extensionPaths = preparedProvider.extensionPaths;
   const restoreProvider = preparedProvider.restore;
+  let agentTools: AgentToolExecutor | undefined;
   const cleanup = () => {
+    agentTools?.kill();
     restoreProvider?.();
   };
 
-  let attached: Awaited<ReturnType<typeof attachIsolatedMcp>> | undefined;
-  let session: AgentSession | undefined;
   try {
     await mkdir(options.agentDir, { recursive: true });
-    const modelRuntime = await (options.modelAccess ?? createHostModelAccess()).openModelRuntime({
-      owner: LOCAL_OWNER,
-      purpose: input.purpose,
-    });
-    if (modelRuntime === undefined) throw new AgentError("agent.backend_unavailable", "Model access is unavailable.");
-    if (isCursorModelRef(modelId)) {
-      const key = readCursorApiKey();
-      if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
-      await modelRuntime.setRuntimeApiKey("cursor", key);
-    }
     const mcpServers = Object.keys(definition.tools.mcp);
     const resolvedMcp =
       mcpServers.length > 0
         ? await resolveStageMcpServers({ projectRoot, allowlist: mcpServers, env: {}, scope: { kind: "agent" } })
         : undefined;
-    attached = await attachIsolatedMcp(resolvedMcp, { lifecycle: "lazy" });
 
     const skillPaths: string[] = [];
     for (const name of definition.tools.skills) {
@@ -234,196 +225,195 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       skillPaths.push(skill.filePath);
     }
 
-    const sessionContext = createPiSessionContext({ workingState: input.workingState !== false });
-    const { settingsManager, contextWiring } = sessionContext;
-    const gateExtension = createAgentGateExtension(input.gate, contextWiring.isInternalTool);
-    const assembled = await assemblePiSessionLoader({
-      cwd: projectRoot,
-      agentDir: options.agentDir,
-      context: sessionContext,
-      systemPrompt: input.systemPrompt,
-      leadingExtensions: [{ name: "stageflow-agent-gate", factory: gateExtension }],
-      attached,
-      additionalExtensionPaths: extensionPaths,
-      additionalSkillPaths: skillPaths,
-      ...(resolvedMcp ? { warmMcp: { servers: resolvedMcp, cwd: projectRoot } } : {}),
-    });
-    if (!assembled.ok) {
-      const failure = assembled.failure;
-      if (failure.kind === "mcp_warm_failed") throw failure.error;
-      if (failure.kind === "mcp_metadata_missing") {
-        throw new AgentError("agent.backend_unavailable", `MCP tool metadata unavailable for: ${mcpServers.join(", ")}`);
-      }
-      throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${failure.detail}`);
-    }
-    const loader = assembled.loader;
-
-    const toolNames = [...input.toolNames];
-    toolNames.push(...contextWiring.toolNames);
-    if (attached.extensionFactories) {
-      const mcp = collectMcpExtensionToolNames(loader);
-      if (!mcp.ok) throw new AgentError("agent.backend_unavailable", `MCP adapter registered unrequested tool(s): ${mcp.unrequested.join(", ")}`);
-      // Only tools the definition grants are exposed; the gate repeats this check on every call.
-      toolNames.push(
-        ...mcp.names.filter((name) => {
-          const id = grantIdForPiTool(name, mcpServers, []);
-          const dot = id.indexOf(".");
-          if (dot < 0) return false;
-          const allowed = definition.tools.mcp[id.slice(0, dot)];
-          return allowed?.includes("*") || allowed?.includes(id.slice(dot + 1));
-        }),
-      );
-    }
-    const customTools = [];
-    for (const tool of input.consumerTools ?? []) {
-      customTools.push(defineTool({
-        name: tool.name,
-        label: tool.name,
-        description: tool.description,
-        parameters: Type.Unsafe(tool.parameters),
-        constrainedSampling: { type: "json_schema", strict: "prefer" },
-        execute: async (_id: string, args: Record<string, unknown>, signal?: AbortSignal) => ({
-          content: [{ type: "text" as const, text: await tool.execute(args, signal ?? new AbortController().signal) }], details: {},
-        }),
-      }));
-      toolNames.push(tool.name);
-    }
-    if (input.delegateTool) {
-      for (const agentId of definition.sub_agents) {
-        customTools.push(
-          defineTool({
-            name: `agent_${agentId}`,
-            label: `Ask ${agentId}`,
-            description: `Hand a task to the "${agentId}" agent and get its reply.`,
-            parameters: Type.Object({ message: Type.String({ description: "The task or question for the agent." }) }),
-            constrainedSampling: { type: "json_schema", strict: "prefer" },
-            execute: async (callId: string, args: { message: string }) => {
-              const reply = await input.delegateTool!(agentId, args.message, callId);
-              return { content: [{ type: "text" as const, text: reply }], details: {} };
-            },
-          }),
-        );
-        toolNames.push(`agent_${agentId}`);
-      }
-    }
-
-    if (input.memory) {
-      for (const definition of memorySession(input.memory).tools) {
-        customTools.push(defineTool({
-          ...definition,
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-        }));
-        toolNames.push(definition.name);
-      }
-    }
-
-    for (const tool of input.functionTools ?? []) {
-      customTools.push(
-        defineTool({
-          name: tool.name,
-          label: tool.name,
-          description: tool.description,
-          parameters: Type.Unsafe(tool.parameters),
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (callId: string, args: unknown) => {
-            const result = await tool.run(args, callId);
-            if (!result.ok) throw new Error(result.text);
-            return { content: [{ type: "text" as const, text: result.text }], details: {} };
-          },
-        }),
-      );
-      if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
-    }
-
-    if (input.agentPublishTool) {
-      const tool = input.agentPublishTool;
-      customTools.push(
-        defineTool({
-          name: tool.name,
-          label: tool.label,
-          description: tool.description,
-          parameters: tool.parameters,
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (callId: string, args: unknown) => tool.execute(callId, args),
-        }),
-      );
-      if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
-    }
-
-    for (const tool of [input.presentUiTool, input.saveCardTool]) {
-      if (!tool) continue;
-      customTools.push(
-        defineTool({
-          name: tool.name,
-          label: tool.label,
-          description: tool.description,
-          parameters: tool.parameters,
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (callId: string, args: unknown) => tool.execute(callId, args),
-        }),
-      );
-      if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
-    }
-
-    for (const tool of input.stageflowTools ?? []) {
-      customTools.push(
-        defineTool({
-          name: `${STAGEFLOW_PI_PREFIX}${tool.name}`,
-          label: tool.name,
-          description: tool.description,
-          parameters: Type.Unsafe(tool.parameters),
-          constrainedSampling: { type: "json_schema", strict: "prefer" },
-          execute: async (_id: string, args: Record<string, unknown>, signal?: AbortSignal) => {
-            const result = await tool.run(args ?? {}, { signal: signal ?? new AbortController().signal, caller: { agentId: definition.id, definition } });
-            if (!result.ok) throw new Error(result.text);
-            return { content: [{ type: "text" as const, text: result.text }], details: {} };
-          },
-        }),
-      );
-      toolNames.push(`${STAGEFLOW_PI_PREFIX}${tool.name}`);
-    }
-
     const sessionDir = path.join(globalStageflowHome(), "agents", "pi-sessions");
     await mkdir(sessionDir, { recursive: true });
-    const created = await createPiAgentSession({
+    const tools = createAgentToolExecutor({
+      owner: LOCAL_OWNER,
+      sessionId: input.sessionId ?? `${input.purpose}:${randomUUID()}`,
+      projectRoot,
+      stageflowHome: globalStageflowHome(),
+      ...(input.memory ? { memoryHome: memoryHome() } : {}),
+    });
+    agentTools = tools;
+    const opened = await openSessionStep({
+      owner: LOCAL_OWNER,
+      purpose: input.purpose,
+      modelAccess: options.modelAccess ?? createHostModelAccess(),
+      modelRef: modelId,
       cwd: projectRoot,
       agentDir: options.agentDir,
-      modelRuntime,
       sessionManager: SessionManager.create(projectRoot, sessionDir),
-      settingsManager,
-      resourceLoader: loader,
-      tools: toolNames,
-      customTools,
-    });
-    session = created.session;
-    await session.bindExtensions({});
-    const resolved = resolveCliModel({ cliModel: modelId, modelRuntime });
-    if (resolved.error || !resolved.model) throw new AgentError("agent.backend_unavailable", resolved.error ?? `Model not found: ${modelId}`);
-    await session.setModel(resolved.model);
-    session.setThinkingLevel((resolved.thinkingLevel ?? definition.model.thinking) as Parameters<AgentSession["setThinkingLevel"]>[0]);
-
-    const live = session;
-    const live_attached = attached;
-    return {
-      session: live,
-      toolNames,
-      shutdown: async () => {
-        try {
-          live.dispose();
-        } catch {
-          // best-effort
+      systemPrompt: input.systemPrompt,
+      context: { workingState: input.workingState !== false },
+      leadingExtensions: (wiring) => [
+        { name: "stageflow-agent-gate", factory: createAgentGateExtension(input.gate, wiring.isInternalTool) },
+      ],
+      extensionPaths,
+      skillPaths,
+      mcp: { servers: resolvedMcp, lifecycle: "lazy" },
+      onModelRuntime: async (modelRuntime) => {
+        if (!isCursorModelRef(modelId)) return;
+        const key = readCursorApiKey();
+        if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
+        await modelRuntime.setRuntimeApiKey("cursor", key);
+      },
+      ...(definition.model.thinking !== undefined
+        ? { defaultThinkingLevel: definition.model.thinking as Parameters<AgentSession["setThinkingLevel"]>[0] }
+        : {}),
+      tools: ({ loader, wiring, mcpAttached }) => {
+        const toolNames = [...input.toolNames];
+        toolNames.push(...wiring.toolNames);
+        if (mcpAttached) {
+          const mcp = collectMcpExtensionToolNames(loader);
+          if (!mcp.ok) throw new AgentError("agent.backend_unavailable", `MCP adapter registered unrequested tool(s): ${mcp.unrequested.join(", ")}`);
+          // Only tools the definition grants are exposed; the gate repeats this check on every call.
+          toolNames.push(
+            ...mcp.names.filter((name) => {
+              const id = grantIdForPiTool(name, mcpServers, []);
+              const dot = id.indexOf(".");
+              if (dot < 0) return false;
+              const allowed = definition.tools.mcp[id.slice(0, dot)];
+              return allowed?.includes("*") || allowed?.includes(id.slice(dot + 1));
+            }),
+          );
         }
-        live_attached.cancel?.();
+        const customTools = [];
+        for (const tool of input.consumerTools ?? []) {
+          customTools.push(defineTool({
+            name: tool.name,
+            label: tool.name,
+            description: tool.description,
+            parameters: Type.Unsafe(tool.parameters),
+            constrainedSampling: { type: "json_schema", strict: "prefer" },
+            execute: async (_id: string, args: Record<string, unknown>, signal?: AbortSignal) => ({
+              content: [{ type: "text" as const, text: await tool.execute(args, signal ?? new AbortController().signal) }], details: {},
+            }),
+          }));
+          toolNames.push(tool.name);
+        }
+        if (input.delegateTool) {
+          for (const agentId of definition.sub_agents) {
+            customTools.push(
+              defineTool({
+                name: `agent_${agentId}`,
+                label: `Ask ${agentId}`,
+                description: `Hand a task to the "${agentId}" agent and get its reply.`,
+                parameters: Type.Object({ message: Type.String({ description: "The task or question for the agent." }) }),
+                constrainedSampling: { type: "json_schema", strict: "prefer" },
+                execute: async (callId: string, args: { message: string }) => {
+                  const reply = await input.delegateTool!(agentId, args.message, callId);
+                  return { content: [{ type: "text" as const, text: reply }], details: {} };
+                },
+              }),
+            );
+            toolNames.push(`agent_${agentId}`);
+          }
+        }
+
+        if (input.memory) {
+          for (const definition of memorySession(input.memory).tools) {
+            customTools.push(defineTool({
+              ...definition,
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+            }));
+            toolNames.push(definition.name);
+          }
+        }
+
+        for (const tool of input.functionTools ?? []) {
+          customTools.push(
+            defineTool({
+              name: tool.name,
+              label: tool.name,
+              description: tool.description,
+              parameters: Type.Unsafe(tool.parameters),
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (callId: string, args: unknown) => {
+                const result = await tool.run(args, callId);
+                if (!result.ok) throw new Error(result.text);
+                return { content: [{ type: "text" as const, text: result.text }], details: {} };
+              },
+            }),
+          );
+          if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
+        }
+
+        if (input.agentPublishTool) {
+          const tool = input.agentPublishTool;
+          customTools.push(
+            defineTool({
+              name: tool.name,
+              label: tool.label,
+              description: tool.description,
+              parameters: tool.parameters,
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (callId: string, args: unknown) => tool.execute(callId, args),
+            }),
+          );
+          if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
+        }
+
+        for (const tool of [input.presentUiTool, input.saveCardTool]) {
+          if (!tool) continue;
+          customTools.push(
+            defineTool({
+              name: tool.name,
+              label: tool.label,
+              description: tool.description,
+              parameters: tool.parameters,
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (callId: string, args: unknown) => tool.execute(callId, args),
+            }),
+          );
+          if (!toolNames.includes(tool.name)) toolNames.push(tool.name);
+        }
+
+        for (const tool of input.stageflowTools ?? []) {
+          customTools.push(
+            defineTool({
+              name: `${STAGEFLOW_PI_PREFIX}${tool.name}`,
+              label: tool.name,
+              description: tool.description,
+              parameters: Type.Unsafe(tool.parameters),
+              constrainedSampling: { type: "json_schema", strict: "prefer" },
+              execute: async (_id: string, args: Record<string, unknown>, signal?: AbortSignal) => {
+                const result = await tool.run(args ?? {}, { signal: signal ?? new AbortController().signal, caller: { agentId: definition.id, definition } });
+                if (!result.ok) throw new Error(result.text);
+                return { content: [{ type: "text" as const, text: result.text }], details: {} };
+              },
+            }),
+          );
+          toolNames.push(`${STAGEFLOW_PI_PREFIX}${tool.name}`);
+        }
+
+        return {
+          names: toolNames,
+          custom: customTools,
+          builtins: { executor: tools.executor, env: tools.env, workspaceLabel: PROJECT_WORKING_TREE_LABEL },
+        };
+      },
+    });
+    if (!opened.ok) {
+      const failure = opened.failure;
+      if (failure.kind === "mcp_failed") {
+        if (failure.error !== undefined) throw failure.error;
+        throw new AgentError("agent.backend_unavailable", `MCP tool metadata unavailable for: ${mcpServers.join(", ")}`);
+      }
+      if (failure.kind === "extension_load_failed") {
+        throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${failure.detail}`);
+      }
+      throw new AgentError("agent.backend_unavailable", failure.message);
+    }
+    const { step } = opened;
+    return {
+      session: step.session,
+      toolNames: step.toolNames,
+      shutdown: async () => {
+        await step.shutdown();
         cleanup();
       },
     };
   } catch (error) {
-    try {
-      session?.dispose();
-    } catch {
-      // best-effort
-    }
-    attached?.cancel?.();
     cleanup();
     throw error;
   }
@@ -594,6 +584,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
     const systemPrompt = presentSection === undefined ? withArtifacts : `${withArtifacts}\n\n${presentSection}`;
     state.opened = await open({
       purpose: "agent",
+      sessionId: input.sessionId,
       projectRoot,
       definition,
       systemPrompt,

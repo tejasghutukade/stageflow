@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createStageFileTools } from "../src/agent/stageFileTools.js";
+import { PROJECT_WORKING_TREE_LABEL } from "../src/agent/sandboxPiTools.js";
 import { createFakeToolExecutor, type FakeToolExecutor } from "./helpers/fakeToolExecutor.js";
 
 type Tool = {
@@ -32,6 +33,18 @@ async function call(tool: Tool | undefined, params: Record<string, unknown>) {
 }
 
 describe("the stage file tool set over a fake executor", () => {
+  it("uses stage wording for search tools by default and project wording when asked", () => {
+    const fake = createFakeToolExecutor({ root: HOST_ROOT });
+    type Described = { name: string; description?: string };
+    const stageGrep = (createStageFileTools({ executor: fake }) as unknown as Described[]).find((tool) => tool.name === "grep");
+    expect(stageGrep?.description).toContain("this stage's working tree");
+    const projectGrep = (
+      createStageFileTools({ executor: fake, workspaceLabel: PROJECT_WORKING_TREE_LABEL }) as unknown as Described[]
+    ).find((tool) => tool.name === "grep");
+    expect(projectGrep?.description).toContain("the project");
+    expect(projectGrep?.description).not.toContain("working tree");
+  });
+
   it("host mode: every tool does its I/O through the executor", async () => {
     const file = `${HOST_ROOT}/src/a.txt`;
     const fake = createFakeToolExecutor({

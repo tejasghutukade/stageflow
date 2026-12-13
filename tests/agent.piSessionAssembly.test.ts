@@ -151,6 +151,8 @@ describe("Pi session assembly", () => {
       expect(source, file).not.toContain("createSessionContextWiring(");
       expect(source, file).not.toContain("createSealedResourceLoader(");
     }
-    expect(await readFile(path.join(root, "src/agent/piAdapter.ts"), "utf8")).toContain("openSessionStep(");
+    for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts"]) {
+      expect(await readFile(path.join(root, file), "utf8"), file).toContain("openSessionStep(");
+    }
   });
 });
