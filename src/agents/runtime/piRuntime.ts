@@ -15,6 +15,7 @@ import { LOCAL_OWNER } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
 import { openSessionStep } from "../../agent/sessionStep.js";
+import { PROJECT_WORKING_TREE_LABEL } from "../../agent/sandboxPiTools.js";
 import { createAgentToolExecutor, type AgentToolExecutor } from "./agentExecutor.js";
 import {
   cursorCredentialMissingReason,
@@ -385,7 +386,11 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
           toolNames.push(`${STAGEFLOW_PI_PREFIX}${tool.name}`);
         }
 
-        return { names: toolNames, custom: customTools, builtins: { executor: tools.executor, env: tools.env } };
+        return {
+          names: toolNames,
+          custom: customTools,
+          builtins: { executor: tools.executor, env: tools.env, workspaceLabel: PROJECT_WORKING_TREE_LABEL },
+        };
       },
     });
     if (!opened.ok) {
@@ -611,7 +616,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         if (forbiddenWriteTarget(projectRoot, globalStageflowHome(), call.toolName, call.input) !== undefined) {
           return { block: true, reason: "Agent definitions and Stageflow state cannot be written by an agent." };
         }
-        if (memory && call.toolName === "bash") {
+        if (memory && call.toolName === "bash" && functionTool === undefined) {
           const command = call.input.command;
           if (typeof command === "string" && memoryStorePathInCommand(command, memoryHome())) {
             return { block: true, reason: MEMORY_STORE_BASH_DENIED };

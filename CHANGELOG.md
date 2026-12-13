@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.27] - 2026-12-12
 
 ### Changed
-- An agent's `bash` no longer sees the Host environment. Project agent built-in tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) run in the project root through a tool executor, and `bash` gets a curated environment built with the stage rules: the stage allowlist, any name in `STAGEFLOW_STAGE_ENV_ALLOW`, and the Host's `HOME`. Provider keys, control tokens and other Host variables are left out. To pass one more variable, add its name to `STAGEFLOW_STAGE_ENV_ALLOW`. The processes an agent's tools start are killed when its session is released.
+- An agent's `bash` no longer sees the Host environment. Project agent built-in tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) run in the project root through a tool executor, and `bash` gets a curated environment built with the stage rules: the stage allowlist, any name in `STAGEFLOW_STAGE_ENV_ALLOW`, and the Host's `HOME`. Provider keys, control tokens and other Host variables are left out. To pass one more variable, add its name to `STAGEFLOW_STAGE_ENV_ALLOW`. The processes an agent's tools start are killed when its session is released. An agent's `grep`, `find` and `ls` search only inside the project root; `~` paths, paths outside it and symlinked paths are rejected.
 - The agent path guard and the memory-store `bash` check also hold in the executor, before anything is written or run. The agent tool gate, approvals and eval sessions allow exactly what they did.
 - Internal: project agent turns and judge calls open their Pi session through the session-step primitive (`src/agent/sessionStep.ts`), as stage attempts do.
 

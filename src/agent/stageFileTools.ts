@@ -23,6 +23,7 @@ import {
   createWorkingTreeFindTool,
   createWorkingTreeGrepTool,
   createWorkingTreeLsTool,
+  type WorkingTreeWorkspaceLabel,
 } from "./sandboxPiTools.js";
 
 const SAMPLING = { type: "json_schema", strict: "prefer" } as const;
@@ -36,6 +37,7 @@ export function createStageFileTools(options: {
   executor: ToolExecutor;
   readonlyDir?: string;
   missingFileGuidance?: string;
+  workspaceLabel?: WorkingTreeWorkspaceLabel;
 }): ReturnType<typeof defineTool>[] {
   const { executor } = options;
   if (executor.kind === "container") {
@@ -57,10 +59,12 @@ export function createStageFileTools(options: {
     ];
   }
   const cwd = executor.workspace.root;
+  const treeOptions =
+    options.workspaceLabel !== undefined ? { executor, workspaceLabel: options.workspaceLabel } : { executor };
   return [
-    defineTool({ ...createWorkingTreeGrepTool({ executor }), constrainedSampling: SAMPLING }),
-    defineTool({ ...createWorkingTreeFindTool({ executor }), constrainedSampling: SAMPLING }),
-    defineTool({ ...createWorkingTreeLsTool({ executor }), constrainedSampling: SAMPLING }),
+    defineTool({ ...createWorkingTreeGrepTool(treeOptions), constrainedSampling: SAMPLING }),
+    defineTool({ ...createWorkingTreeFindTool(treeOptions), constrainedSampling: SAMPLING }),
+    defineTool({ ...createWorkingTreeLsTool(treeOptions), constrainedSampling: SAMPLING }),
     defineTool(createReadToolDefinition(cwd, { operations: toReadOperations(executor) })),
     defineTool(createWriteToolDefinition(cwd, { operations: toWriteOperations(executor) })),
     defineTool(createEditToolDefinition(cwd, { operations: toEditOperations(executor) })),

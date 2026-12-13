@@ -26,7 +26,25 @@ export type SandboxPiToolOptions = {
   missingFileGuidance?: string;
 };
 
-export type WorkingTreeToolOptions = { executor: ToolExecutor };
+export type WorkingTreeWorkspaceLabel = {
+  scope: string;
+  inside: string;
+};
+
+export const STAGE_WORKING_TREE_LABEL: WorkingTreeWorkspaceLabel = {
+  scope: "this stage's working tree",
+  inside: "the stage working tree",
+};
+
+export const PROJECT_WORKING_TREE_LABEL: WorkingTreeWorkspaceLabel = {
+  scope: "the project",
+  inside: "the project folder",
+};
+
+export type WorkingTreeToolOptions = {
+  executor: ToolExecutor;
+  workspaceLabel?: WorkingTreeWorkspaceLabel;
+};
 
 function textResult(text: string, isError = false) {
   return {
@@ -186,18 +204,24 @@ function hostRunner(executor: ToolExecutor): CommandRunner {
   };
 }
 
-function workingTreeDescription(action: string): string {
-  return `${action} Paths stay inside this stage's working tree. A host path, a ~ path, and a path that escapes the tree are rejected.`;
+function workingTreeDescription(action: string, label: WorkingTreeWorkspaceLabel): string {
+  return `${action} Paths stay inside ${label.scope}. A host path, a ~ path, and a path that escapes the tree are rejected.`;
 }
 
-export function createWorkingTreeGrepTool({ executor }: WorkingTreeToolOptions) {
+function workingTreeLabel(options: WorkingTreeToolOptions): WorkingTreeWorkspaceLabel {
+  return options.workspaceLabel ?? STAGE_WORKING_TREE_LABEL;
+}
+
+export function createWorkingTreeGrepTool(options: WorkingTreeToolOptions) {
+  const label = workingTreeLabel(options);
+  const { executor } = options;
   const cwd = executor.workspace.root;
   const run = hostRunner(executor);
   return {
     name: "grep",
     label: "grep",
-    description: workingTreeDescription("Search file contents in this stage's working tree."),
-    promptSnippet: "Search file contents inside the stage working tree",
+    description: workingTreeDescription(`Search file contents in ${label.scope}.`, label),
+    promptSnippet: `Search file contents inside ${label.inside}`,
     promptGuidelines: ["Use grep inside the working tree. Host paths are rejected."],
     parameters: Type.Object({
       pattern: Type.String({ description: "Search pattern (regex, or a literal string when literal is true)" }),
@@ -219,14 +243,16 @@ export function createWorkingTreeGrepTool({ executor }: WorkingTreeToolOptions) 
   };
 }
 
-export function createWorkingTreeFindTool({ executor }: WorkingTreeToolOptions) {
+export function createWorkingTreeFindTool(options: WorkingTreeToolOptions) {
+  const label = workingTreeLabel(options);
+  const { executor } = options;
   const cwd = executor.workspace.root;
   const run = hostRunner(executor);
   return {
     name: "find",
     label: "find",
-    description: workingTreeDescription("Find files by glob pattern in this stage's working tree."),
-    promptSnippet: "Find files inside the stage working tree",
+    description: workingTreeDescription(`Find files by glob pattern in ${label.scope}.`, label),
+    promptSnippet: `Find files inside ${label.inside}`,
     promptGuidelines: ["Use find inside the working tree. Host paths are rejected."],
     parameters: Type.Object({
       pattern: Type.String({ description: "Glob pattern, e.g. '*.ts' or 'src/**/*.spec.ts'" }),
@@ -244,14 +270,16 @@ export function createWorkingTreeFindTool({ executor }: WorkingTreeToolOptions) 
   };
 }
 
-export function createWorkingTreeLsTool({ executor }: WorkingTreeToolOptions) {
+export function createWorkingTreeLsTool(options: WorkingTreeToolOptions) {
+  const label = workingTreeLabel(options);
+  const { executor } = options;
   const cwd = executor.workspace.root;
   const run = hostRunner(executor);
   return {
     name: "ls",
     label: "ls",
-    description: workingTreeDescription("List a directory in this stage's working tree."),
-    promptSnippet: "List a directory inside the stage working tree",
+    description: workingTreeDescription(`List a directory in ${label.scope}.`, label),
+    promptSnippet: `List a directory inside ${label.inside}`,
     promptGuidelines: ["Use ls inside the working tree. Host paths are rejected."],
     parameters: Type.Object({
       path: Type.Optional(Type.String({ description: "Directory to list (default: the working tree)" })),
