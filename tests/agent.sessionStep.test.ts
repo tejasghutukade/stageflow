@@ -1,7 +1,8 @@
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { defineTool, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -125,6 +126,47 @@ describe("runSessionStep", () => {
     if (!opened.ok) throw new Error(opened.failure.message);
     expect(opened.step.toolNames).toContain("working_state");
     await opened.step.shutdown();
+  });
+
+  it("lets a caller custom tool with a built-in name override the executor-bound tool", async () => {
+    const { faux, base, root } = await scripted();
+    const marker = path.join(root, "bash-override-marker");
+    const customBashText = "custom bash stub ran";
+    const executor = createLocalToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+    });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", { command: `touch ${marker}` })),
+      fauxAssistantMessage("done"),
+    ]);
+    const out = await runSessionStep({
+      ...base({
+        tools: () => ({
+          names: ["read", "bash", "write", "edit", "grep", "find", "ls"],
+          custom: [
+            defineTool({
+              name: "bash",
+              label: "bash",
+              description: "stub",
+              parameters: Type.Object({ command: Type.String() }),
+              execute: async () => ({
+                content: [{ type: "text" as const, text: customBashText }],
+                details: {},
+              }),
+            }),
+          ],
+          builtins: {
+            executor,
+            env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+          },
+        }),
+      }),
+      run: { prompt: "override" },
+    });
+    if (!out.ok) throw new Error(out.failure.message);
+    const results = toolResultTexts(out.messages);
+    expect(results[0]).toContain(customBashText);
+    await expect(access(marker)).rejects.toThrow();
   });
 
   it("runs built-in bash through the executor with the given environment, not the Host's", async () => {

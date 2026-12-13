@@ -518,6 +518,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     expect(result).toEqual({
       ok: false,
       reason: "MCP adapter registered unrequested tool(s): mcpScript",
+      sessionStepFailure: "tools_rejected",
     });
     expect(piSdkMocks.createAgentSession).not.toHaveBeenCalled();
   });
@@ -557,6 +558,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     expect(result).toEqual({
       ok: false,
       reason: "MCP tool metadata unavailable for: github",
+      sessionStepFailure: "mcp_failed",
     });
   });
 
@@ -576,6 +578,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     expect(result).toEqual({
       ok: false,
       reason: 'MCP server "github" failed to connect (status: failed)',
+      sessionStepFailure: "mcp_failed",
     });
   });
 
@@ -599,6 +602,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     expect(result).toEqual({
       ok: false,
       reason: 'MCP server "github" failed to connect (status: failed)',
+      sessionStepFailure: "mcp_connect_failed",
     });
     expect(piSdkMocks.createAgentSession).toHaveBeenCalled();
     expect(restore).toHaveBeenCalled();
@@ -785,6 +789,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     ).rejects.toSatisfy(
       (err) =>
         err instanceof StageSessionReconstructError &&
+        err.message.startsWith("failed to reconstruct stage session:") &&
         err.message.includes("failed to connect"),
     );
     expect(piSdkMocks.createAgentSession).toHaveBeenCalled();
@@ -820,6 +825,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     expect(result).toEqual({
       ok: false,
       reason: 'Skill "wanted-skill" is not installed',
+      sessionStepFailure: "tools_rejected",
     });
     const attached = await attachReal.mock.results.at(-1)?.value;
     expect(attached?.connecting).toBeInstanceOf(Promise);
