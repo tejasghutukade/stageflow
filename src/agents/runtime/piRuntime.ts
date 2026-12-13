@@ -616,7 +616,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         if (forbiddenWriteTarget(projectRoot, globalStageflowHome(), call.toolName, call.input) !== undefined) {
           return { block: true, reason: "Agent definitions and Stageflow state cannot be written by an agent." };
         }
-        if (memory && call.toolName === "bash" && functionTool === undefined) {
+        if (memory && call.toolName === "bash") {
           const command = call.input.command;
           if (typeof command === "string" && memoryStorePathInCommand(command, memoryHome())) {
             return { block: true, reason: MEMORY_STORE_BASH_DENIED };
