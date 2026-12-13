@@ -1214,12 +1214,17 @@ type StageSessionWiring = {
   askWaitChannel: AskOperatorWaitChannel;
 };
 
+/** A wiring failure, with the session step's failure kind for the answer reconstruct's message. Never a stage result. */
+type StageWiringFailure = Extract<StageRunResult, { ok: false }> & {
+  sessionStepFailure?: SessionStepFailure["kind"];
+};
+
 async function prepareStageSessionWiring(
   input: StageRunInput,
   sessionManager: SessionManager,
   modelAccess: ModelAccess,
   existingAskWaitChannel?: AskOperatorWaitChannel,
-): Promise<StageSessionWiring | StageRunResult> {
+): Promise<StageSessionWiring | StageWiringFailure> {
   const { roots } = input;
   if (stageMcpAllowlistRestricts(input.stage) && isCursorModelRef(input.stage.model ?? "")) {
     return { ok: false, reason: STAGE_MCP_NATIVE_TOOLS_REASON };
@@ -1635,9 +1640,9 @@ const RECONSTRUCT_PREFIX_FAILURE_KINDS = new Set<SessionStepFailure["kind"]>([
   "set_model_failed",
 ]);
 
-function stageSessionReconstructErrorMessage(wiring: Extract<StageRunResult, { ok: false }>): string {
+function stageSessionReconstructErrorMessage(wiring: StageWiringFailure): string {
   const reason = wiring.reason;
-  const kind = wiring.sessionStepFailure as SessionStepFailure["kind"] | undefined;
+  const kind = wiring.sessionStepFailure;
   if (kind !== undefined && RECONSTRUCT_PREFIX_FAILURE_KINDS.has(kind)) {
     return `failed to reconstruct stage session: ${reason}`;
   }
@@ -1910,7 +1915,8 @@ export class PiAgentAdapter implements StagePort {
         askWaitChannel,
       );
       if (isStageRunResult(prepared)) {
-        prepareError = prepared;
+        const { sessionStepFailure: _kind, ...failure } = prepared;
+        prepareError = failure;
         return;
       }
       wiring = prepared;
