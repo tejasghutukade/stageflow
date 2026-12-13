@@ -337,8 +337,7 @@ describe("stage worker reload — inline pipeline run", () => {
   // (used by MCP start_run's inline-pipeline path and by run_stage, which is
   // ALWAYS inline) never gets one, so this reload always threw "missing
   // pipeline_path" for any inline-pipeline run in real (non-test) process
-  // mode. `env.VITEST === "true"` auto-forces in-process execution
-  // (src/runtime/stageConcurrency.ts), so no test ever exercised this real
+  // mode. No other test exercised this real
   // worker-subprocess reload path for an inline pipeline before this test —
   // calling runStageWorker directly here (as the pre-existing tests above
   // do) exercises that exact reload path regardless.

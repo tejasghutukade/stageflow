@@ -21,6 +21,7 @@ export const PROCESS_MODE_DEPRECATION =
   "STAGEFLOW_STAGE_EXECUTION=process is deprecated and will be removed in a later release: Pi stages run in the Host by default (inprocess). Claude and cursor/... stages keep their stage worker.";
 
 let processModeWarned = false;
+const unknownExecutionModeWarned = new Set<string>();
 
 /**
  * How Pi stages run: `inprocess` (the default; the model loop runs in the Host, with no crash or memory isolation)
@@ -34,12 +35,21 @@ export function readStageExecutionMode(
   if (override !== undefined) {
     return override;
   }
-  if (env[STAGE_EXECUTION_ENV] === "process") {
+  const raw = env[STAGE_EXECUTION_ENV];
+  if (raw === "process") {
     if (!processModeWarned) {
       processModeWarned = true;
       console.error(`[stageflow] ${PROCESS_MODE_DEPRECATION}`);
     }
     return "process";
+  }
+  if (raw !== undefined && raw !== "" && raw !== "inprocess") {
+    if (!unknownExecutionModeWarned.has(raw)) {
+      unknownExecutionModeWarned.add(raw);
+      console.error(
+        `[stageflow] Unknown STAGEFLOW_STAGE_EXECUTION=${raw}; using inprocess.`,
+      );
+    }
   }
   return "inprocess";
 }

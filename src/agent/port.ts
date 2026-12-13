@@ -139,7 +139,13 @@ export function runtimeStageId(input: Pick<StageRunInput, "stage" | "stageId">):
 
 export type StageRunResult =
   | { ok: true; envelope: StageEnvelope; usage?: StageUsage }
-  | { ok: false; reason: string; envelope?: StageEnvelope; usage?: StageUsage };
+  | {
+      ok: false;
+      reason: string;
+      envelope?: StageEnvelope;
+      usage?: StageUsage;
+      sessionStepFailure?: string;
+    };
 
 /** Opaque wait-request blob; T2 owns concrete prompt shapes later. */
 export type OpaqueWaitRequest = unknown;

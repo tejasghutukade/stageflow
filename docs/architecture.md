@@ -32,7 +32,7 @@ Stageflow is a local-first runtime for configurable multi-stage agent workflows.
 1. **Load and validate.** Stageflow resolves the selected pipeline and task, validates stage references and graph wiring, and resolves the checkout root.
 2. **Create the durable run record.** The runtime persists the task input, pipeline path, resolved DAG snapshot, checkout metadata, and a per-run workspace before scheduling work.
 3. **Schedule ready stages.** The DAG scheduler derives readiness from predecessor states and completed envelopes. Independent nodes can run concurrently up to configured per-run and process limits.
-4. **Open an isolated stage attempt.** In the default process mode, a stage worker opens a fresh agent session with the task, stage instructions, predecessor envelope data, and scoped workspace paths.
+4. **Open an isolated stage attempt.** By default (`STAGEFLOW_STAGE_EXECUTION=inprocess`) the Host opens a fresh agent session in-process with the task, stage instructions, predecessor envelope data, and scoped workspace paths; with `process`, a stage worker child does the same.
 5. **Record activity.** Logs and lifecycle events are appended to the run store while the stage works. Artifacts are written inside the run workspace instead of being embedded into transcripts.
 6. **Validate the handoff.** A successful stage emits a `StageEnvelope`. Stageflow validates its status, summary, artifacts, optional payload schema, and routing fields before downstream stages consume it.
 7. **Run after-phase `verify` when configured.** Stageflow runs the declared `verify` checks after handoff validation, persists per-check evidence and the attempt's verification disposition, and accepts the candidate only when every required check passes.
