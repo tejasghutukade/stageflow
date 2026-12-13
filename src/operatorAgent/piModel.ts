@@ -378,7 +378,7 @@ function extractAssistantText(message: {
   return parts.length > 0 ? parts.join("") : undefined;
 }
 
-async function openDefaultPiSession(
+export async function openDefaultPiSession(
   input: PiOperatorOpenSessionInput,
   modelAccess: ModelAccess,
 ): Promise<PiOperatorSessionHandle> {

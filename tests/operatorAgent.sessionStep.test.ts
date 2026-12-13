@@ -13,7 +13,11 @@ import {
   WORKSHOP_AUTHOR_PROFILE_ID,
 } from "../src/operatorAgent/index.js";
 import { createOperatorAgentHost } from "../src/operatorAgent/host.js";
-import { createPiOperatorAgentModel } from "../src/operatorAgent/piModel.js";
+import {
+  createPiOperatorAgentModel,
+  openDefaultPiSession,
+  OPERATOR_EXECUTOR_REFUSAL,
+} from "../src/operatorAgent/piModel.js";
 import { createWorkshopAuthorProfile } from "../src/operatorAgent/profiles/workshopAuthor.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
@@ -62,7 +66,14 @@ async function fixture() {
     modelAccess,
     resolveModelId: () => `${PROVIDER}/${MODEL}`,
   };
-  return { root, faux, opened, authPath, options };
+  return { root, faux, opened, authPath, options, modelAccess: options.modelAccess };
+}
+
+function toolResultTexts(messages: readonly unknown[]): string[] {
+  return messages
+    .filter((m): m is { role: string; content: Array<{ type: string; text?: string }> } =>
+      typeof m === "object" && m !== null && (m as { role?: unknown }).role === "toolResult")
+    .map((m) => m.content.map((c) => c.text ?? "").join(""));
 }
 
 function openWorkshop(options: Awaited<ReturnType<typeof fixture>>["options"]) {
@@ -105,7 +116,7 @@ describe("operator agent sessions open through the session step", () => {
     }
   });
 
-  it("a built-in tool the model calls is unavailable, and nothing runs", async () => {
+  it("Workshop sessions do not expose bash", async () => {
     const { root, faux, options } = await fixture();
     const marker = path.join(root, "ran");
     faux.setResponses([
@@ -120,6 +131,36 @@ describe("operator agent sessions open through the session step", () => {
       expect(existsSync(marker)).toBe(false);
     } finally {
       await workshop.close();
+    }
+  });
+
+  it("refuses a named built-in through the refusing executor, so nothing runs on the Host", async () => {
+    const { root, faux, authPath, modelAccess, options } = await fixture();
+    const marker = path.join(root, "ran");
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("bash", { command: `touch ${marker}` })),
+      fauxAssistantMessage("ok"),
+    ]);
+    const handle = await openDefaultPiSession(
+      {
+        cwd: root,
+        agentDir: path.join(root, "agent"),
+        systemPrompt: "operator test",
+        toolNames: ["bash"],
+        customTools: [],
+        modelId: options.resolveModelId!(),
+        authPath,
+        binding: { authPath },
+      },
+      modelAccess,
+    );
+    try {
+      await handle.session.prompt("run something");
+      const messages = handle.session.agent?.state.messages;
+      expect(toolResultTexts(messages ?? [])[0]).toContain(OPERATOR_EXECUTOR_REFUSAL);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      await handle.shutdown();
     }
   });
 });

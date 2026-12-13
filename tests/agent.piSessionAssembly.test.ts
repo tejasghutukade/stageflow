@@ -146,6 +146,58 @@ describe("Pi session assembly", () => {
       files.map(async (file) => [path.relative(root, file).split(path.sep).join("/"), await readFile(file, "utf8")] as const),
     );
     const users = (call: string) => sources.filter(([, source]) => source.includes(call)).map(([file]) => file).sort();
+
+    const importBlocks = (source: string): string[] => {
+      const blocks: string[] = [];
+      const re = /import\s+(?:type\s+)?(?:\{[^}]*\}|\*\s+as\s+\w+)\s+from\s+['"]@earendil-works\/pi-coding-agent['"]/g;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(source)) !== null) blocks.push(match[0]);
+      return blocks;
+    };
+    const namedImportSymbol = (blocks: string[], symbol: string): boolean =>
+      blocks.some((block) => new RegExp(`\\b${symbol}\\b`).test(block));
+    const namespaceAliases = (source: string): string[] => {
+      const aliases: string[] = [];
+      const re = /import\s*\*\s*as\s+(\w+)\s*from\s*['"]@earendil-works\/pi-coding-agent['"]/g;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(source)) !== null) aliases.push(match[1]!);
+      return aliases;
+    };
+    const usesNamespacedSymbol = (source: string, aliases: string[], symbol: string): boolean =>
+      aliases.some((alias) => new RegExp(`\\b${alias}\\.${symbol}\\b`).test(source));
+
+    const forbiddenPiImports = (
+      symbol: string,
+      allowed: readonly string[],
+    ): string[] =>
+      sources
+        .filter(([file, source]) => {
+          if (allowed.includes(file)) return false;
+          const blocks = importBlocks(source);
+          if (namedImportSymbol(blocks, symbol)) return true;
+          const aliases = namespaceAliases(source);
+          return usesNamespacedSymbol(source, aliases, symbol);
+        })
+        .map(([file]) => file)
+        .sort();
+
+    expect(forbiddenPiImports("createAgentSession", ["src/agent/piSessionFactory.ts"])).toEqual([]);
+    expect(
+      forbiddenPiImports("createPiAgentSession", ["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"]),
+    ).toEqual([]);
+    expect(
+      forbiddenPiImports("createPiSessionContext", [
+        "src/agent/piSessionAssembly.ts",
+        "src/agent/sessionStep.ts",
+      ]),
+    ).toEqual([]);
+    expect(
+      forbiddenPiImports("assemblePiSessionLoader", [
+        "src/agent/piSessionAssembly.ts",
+        "src/agent/sessionStep.ts",
+      ]),
+    ).toEqual([]);
+
     // Each helper appears only where it is defined and in the session step that composes them.
     expect(users("createAgentSession(")).toEqual(["src/agent/piSessionFactory.ts"]);
     expect(users("createPiAgentSession(")).toEqual(["src/agent/piSessionFactory.ts", "src/agent/sessionStep.ts"]);
