@@ -15,6 +15,7 @@ import {
   extractPartialResultText,
   routeSessionEventToProgress,
 } from "../src/agent/piAdapter.js";
+import { addAssistantMessageUsage } from "../src/agent/sessionStep.js";
 import { FakeAgent } from "../src/agent/fakeAgent.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -313,32 +314,21 @@ describe("activity verbose routing", () => {
     stderr.restore();
   });
 
-  it("merges an assistant message's usage/cost from message_end into the accumulator", () => {
-    const observer = createStageActivityObserver({ writeStderr: true });
+  it("addAssistantMessageUsage records assistant message_end usage and ignores other roles", () => {
     const usage = emptyStageUsage();
-    routeSessionEventToProgress(
-      {
-        type: "message_end",
-        message: {
-          role: "assistant",
-          model: "claude-opus-4-7",
-          usage: {
-            input: 80,
-            output: 40,
-            cacheRead: 5,
-            cacheWrite: 0,
-            totalTokens: 120,
-            cost: { input: 0.01, output: 0.02, cacheRead: 0.001, cacheWrite: 0, total: 0.031 },
-          },
-        },
+    addAssistantMessageUsage(usage, {
+      role: "assistant",
+      model: "claude-opus-4-7",
+      usage: {
+        input: 80,
+        output: 40,
+        cacheRead: 5,
+        cacheWrite: 0,
+        totalTokens: 120,
+        cost: { input: 0.01, output: 0.02, cacheRead: 0.001, cacheWrite: 0, total: 0.031 },
       },
-      { observer, verbose: false, usage },
-    );
-    // a non-assistant message (e.g. a tool result) must not contribute usage
-    routeSessionEventToProgress(
-      { type: "message_end", message: { role: "toolResult", toolCallId: "1" } },
-      { observer, verbose: false, usage },
-    );
+    });
+    addAssistantMessageUsage(usage, { role: "toolResult", toolCallId: "1" });
     expect(usage.costUsd).toBeCloseTo(0.031, 10);
     expect(usage.models["claude-opus-4-7"]).toMatchObject({
       inputTokens: 80,

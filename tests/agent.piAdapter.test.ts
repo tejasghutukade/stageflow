@@ -785,6 +785,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     ).rejects.toSatisfy(
       (err) =>
         err instanceof StageSessionReconstructError &&
+        err.message.startsWith("failed to reconstruct stage session:") &&
         err.message.includes("failed to connect"),
     );
     expect(piSdkMocks.createAgentSession).toHaveBeenCalled();

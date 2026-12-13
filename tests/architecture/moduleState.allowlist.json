@@ -143,6 +143,10 @@
   "src/runtime/stageCacheEnv.ts": {
     "cacheEnsured": "host-constant"
   },
+  "src/runtime/stageConcurrency.ts": {
+    "processModeWarned": "host-constant",
+    "unknownExecutionModeWarned": "host-constant"
+  },
   "src/runtime/stageFunctionChecks.ts": {
     "invokers": "path-lock"
   },

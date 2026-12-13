@@ -330,15 +330,14 @@ describe("stage worker feedback session modes", () => {
 describe("stage worker reload — inline pipeline run", () => {
   // Regression test: a stage worker (this is exactly what `sf internal
   // run-stage` runs — the real subprocess spawned per stage attempt in the
-  // default STAGEFLOW_STAGE_EXECUTION=process mode) has no memory of the
+  // STAGEFLOW_STAGE_EXECUTION=process mode) has no memory of the
   // parent process's in-memory pipeline object. It reloads everything from
   // the store via loadRunContext -> reloadPipelineForRun, which used to
   // require a stored pipeline_path unconditionally — but an inline pipeline
   // (used by MCP start_run's inline-pipeline path and by run_stage, which is
   // ALWAYS inline) never gets one, so this reload always threw "missing
   // pipeline_path" for any inline-pipeline run in real (non-test) process
-  // mode. `env.VITEST === "true"` auto-forces in-process execution
-  // (src/runtime/stageConcurrency.ts), so no test ever exercised this real
+  // mode. No other test exercised this real
   // worker-subprocess reload path for an inline pipeline before this test —
   // calling runStageWorker directly here (as the pre-existing tests above
   // do) exercises that exact reload path regardless.

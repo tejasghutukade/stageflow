@@ -131,15 +131,26 @@ describe("Pi session assembly", () => {
     ).toEqual({ ok: false, error: "bad" });
   });
 
-  it("is the only place the three callers build settings and context wiring", async () => {
+  it("is the only place Host Pi sessions build settings and context wiring", async () => {
     const root = path.resolve(import.meta.dirname, "..");
+    const step = await readFile(path.join(root, "src/agent/sessionStep.ts"), "utf8");
+    expect(step).toContain("createPiSessionContext(");
+    expect(step).toContain("assemblePiSessionLoader(");
+    expect(step).toContain("createPiAgentSession(");
     for (const file of ["src/agent/piAdapter.ts", "src/agents/runtime/piRuntime.ts", "src/operatorAgent/piModel.ts"]) {
       const source = await readFile(path.join(root, file), "utf8");
-      expect(source, file).toContain("createPiSessionContext(");
-      expect(source, file).toContain("assemblePiSessionLoader(");
+      const viaStep = source.includes("openSessionStep(");
+      if (viaStep) {
+        expect(source, file).not.toContain("createPiAgentSession(");
+        expect(source, file).not.toContain("createPiSessionContext(");
+      } else {
+        expect(source, file).toContain("createPiSessionContext(");
+        expect(source, file).toContain("assemblePiSessionLoader(");
+      }
       expect(source, file).not.toContain("createPiSettingsManager(");
       expect(source, file).not.toContain("createSessionContextWiring(");
       expect(source, file).not.toContain("createSealedResourceLoader(");
     }
+    expect(await readFile(path.join(root, "src/agent/piAdapter.ts"), "utf8")).toContain("openSessionStep(");
   });
 });

@@ -1,0 +1,369 @@
+import {
+  type AgentSession,
+  type AgentSessionEvent,
+  type DefaultResourceLoader,
+  type InlineExtension,
+  type ModelRuntime,
+  resolveCliModel,
+  type SessionManager,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { Effect } from "effect";
+import type { SessionContextWiring } from "../compaction/sessionWiring.js";
+import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
+import { runEffect } from "../effect/runEffect.js";
+import { withDeadline } from "../effect/time.js";
+import type { ModelAccess, ModelPurpose } from "../models/modelAccess.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { withExecEnv } from "../toolExecutor/execEnv.js";
+import type { ToolExecutor } from "../toolExecutor/types.js";
+import type { IndependenceLevel } from "../types/stage.js";
+import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.js";
+import { addCompactionUsage, type CompactionEndSessionEvent } from "./compactionEvents.js";
+import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
+import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
+import { createPiAgentSession } from "./piSessionFactory.js";
+import { createStageFileTools } from "./stageFileTools.js";
+
+/** The built-in file and shell tool names a session step binds to its executor. */
+export const SESSION_BUILTIN_TOOL_NAMES = ["read", "bash", "write", "edit", "grep", "find", "ls"] as const;
+
+/**
+ * Built-in `read`, `write`, `edit`, `bash`, `grep`, `find` and `ls`, all bound to one executor. With `env`, every
+ * command runs with exactly that environment (`withExecEnv`), never the Host's.
+ */
+export type SessionBuiltinTools = {
+  executor: ToolExecutor;
+  env?: Record<string, string>;
+  readonlyDir?: string;
+  missingFileGuidance?: string;
+};
+
+export type SessionToolSpec = {
+  /**
+   * The session's tool allowlist, built-in names included. Context tools (`working_state`) the list leaves out are
+   * appended by the step; list `wiring.toolNames` to place them yourself.
+   */
+  names: string[];
+  custom: ToolDefinition[];
+  builtins?: SessionBuiltinTools;
+};
+
+export type SessionToolsContext = {
+  loader: DefaultResourceLoader;
+  wiring: SessionContextWiring;
+  /** Whether MCP servers were attached to this session. */
+  mcpAttached: boolean;
+};
+
+export type SessionStepInput = {
+  owner: OwnerScope;
+  purpose: ModelPurpose;
+  modelAccess: ModelAccess;
+  /** Only the stage worker passes one; see `OpenModelRuntimeInput.binding`. */
+  binding?: { authPath: string };
+  modelRef: string;
+  cwd: string;
+  agentDir: string;
+  sessionManager: SessionManager;
+  systemPrompt: string;
+  /** The caller already put the context guidance (`working_state`) in the system prompt. */
+  systemPromptIncludesGuidance?: boolean;
+  context: { workingState: boolean; independence?: IndependenceLevel };
+  /** Extensions that run before the context wiring's, built from it (for budget exemptions). */
+  leadingExtensions?: (wiring: SessionContextWiring) => InlineExtension[];
+  /** Provider extension paths, from `prepareProviderForSession`. The caller owns their restore. */
+  extensionPaths?: string[];
+  skillPaths?: string[];
+  mcp?: { servers: ResolvedMcpServers | undefined; lifecycle: IsolatedMcpAttachOptions["lifecycle"] };
+  /** The tools, built once the loader has loaded (MCP tool names are known only then). A string is a refusal. */
+  tools: (context: SessionToolsContext) => Promise<SessionToolSpec | string> | SessionToolSpec | string;
+  /** Called after the session exists and before extensions bind. */
+  onSessionCreated?: (session: AgentSession) => void;
+  onResolvedModel?: (resolved: { model: string; thinkingLevel?: string }) => Promise<void> | void;
+  /** Thinking level when the model ref names none. */
+  defaultThinkingLevel?: Parameters<AgentSession["setThinkingLevel"]>[0];
+  /** Every session event, after usage is counted. */
+  onEvent?: (event: AgentSessionEvent, session: AgentSession) => void;
+  /** A ledger the step adds usage to, in place. Defaults to a fresh one. */
+  usage?: StageUsage;
+};
+
+export type SessionStepFailure =
+  | { kind: "model_access_unavailable"; message: string }
+  | { kind: "mcp_failed"; message: string }
+  | { kind: "extension_load_failed"; message: string }
+  | { kind: "tools_rejected"; message: string }
+  | { kind: "model_not_found"; message: string }
+  | { kind: "set_model_failed"; message: string }
+  | { kind: "mcp_connect_failed"; message: string };
+
+export type SessionStepRun = { prompt: string } | { continue: true };
+
+export type SessionStepResult = {
+  /** Usage of this run alone. The handle's `usage` holds the total. */
+  usage: StageUsage;
+  aborted: boolean;
+};
+
+export type SessionStep = {
+  session: AgentSession;
+  sessionManager: SessionManager;
+  modelRuntime: ModelRuntime;
+  toolNames: string[];
+  /** Everything the session has used so far, compaction included. */
+  usage: StageUsage;
+  run(step: SessionStepRun, options?: { signal?: AbortSignal }): Promise<SessionStepResult>;
+  /** Aborts the running turn. Tools see the abort through their signal. */
+  abort(): Promise<void>;
+  /** Abort (bounded), dispose and stop MCP. Safe to call twice. */
+  shutdown(): Promise<void>;
+};
+
+export type OpenSessionStepResult =
+  | { ok: true; step: SessionStep }
+  | { ok: false; failure: SessionStepFailure };
+
+const SHUTDOWN_ABORT_MS = 3_000;
+
+type PiAssistantUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost?: { total?: number };
+};
+
+/** Add one assistant message's usage and cost (as pi-ai reports it) to a ledger. Other messages are ignored. */
+export function addAssistantMessageUsage(usage: StageUsage, message: unknown): void {
+  if (!message || typeof message !== "object") return;
+  const msg = message as { role?: unknown; model?: unknown; usage?: unknown };
+  if (msg.role !== "assistant" || typeof msg.model !== "string" || !msg.usage) return;
+  const u = msg.usage as PiAssistantUsage;
+  addModelUsage(usage, msg.model, {
+    inputTokens: u.input,
+    outputTokens: u.output,
+    cacheReadInputTokens: u.cacheRead,
+    cacheCreationInputTokens: u.cacheWrite,
+    costUsd: u.cost?.total ?? 0,
+  });
+}
+
+/** Abort with a bound (a provider bridge mid-flight can hang `waitForIdle`), then dispose. Errors are ignored. */
+export async function shutdownAgentSession(session: AgentSession | undefined): Promise<void> {
+  if (!session) return;
+  await runEffect(
+    withDeadline(
+      Effect.promise(() => session.abort().catch(() => undefined)),
+      SHUTDOWN_ABORT_MS,
+      () => undefined,
+    ),
+  ).catch(() => undefined);
+  try {
+    session.dispose();
+  } catch {
+    // ignore dispose errors during teardown
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Open one Pi session the way every Host caller must: the model only through `ModelAccess`, settings only through
+ * `createPiSettingsManager()`, compaction and `working_state` only through `createSessionContextWiring`, the
+ * built-in file and shell tools only through the given executor, and usage counted here, once.
+ *
+ * A refusal before the session exists is returned as a failure. An error binding extensions or waiting for MCP is
+ * thrown after the step cleans up, so callers can map their own error types.
+ */
+export async function openSessionStep(input: SessionStepInput): Promise<OpenSessionStepResult> {
+  const fail = (failure: SessionStepFailure): OpenSessionStepResult => ({ ok: false, failure });
+  const modelRuntime = await input.modelAccess.openModelRuntime({
+    owner: input.owner,
+    purpose: input.purpose,
+    ...(input.binding !== undefined ? { binding: input.binding } : {}),
+  });
+  if (modelRuntime === undefined) {
+    return fail({ kind: "model_access_unavailable", message: "Model access is unavailable." });
+  }
+
+  let attached: IsolatedMcpAttach | undefined;
+  let session: AgentSession | undefined;
+  let unsubscribe: (() => void) | undefined;
+  const cleanup = async () => {
+    unsubscribe?.();
+    attached?.cancel?.();
+    await shutdownAgentSession(session);
+  };
+  try {
+    const servers = input.mcp?.servers;
+    attached = await attachIsolatedMcp(servers, {
+      ...(input.mcp?.lifecycle !== undefined ? { lifecycle: input.mcp.lifecycle } : {}),
+    });
+    const sessionContext = createPiSessionContext({
+      workingState: input.context.workingState,
+      ...(input.context.independence !== undefined ? { independence: input.context.independence } : {}),
+    });
+    const { contextWiring, settingsManager } = sessionContext;
+    const assembled = await assemblePiSessionLoader({
+      cwd: input.cwd,
+      agentDir: input.agentDir,
+      context: sessionContext,
+      systemPrompt: input.systemPrompt,
+      ...(input.systemPromptIncludesGuidance === true ? { systemPromptIncludesGuidance: true } : {}),
+      ...(input.leadingExtensions !== undefined
+        ? { leadingExtensions: input.leadingExtensions(contextWiring) }
+        : {}),
+      attached,
+      ...(input.extensionPaths !== undefined && input.extensionPaths.length > 0
+        ? { additionalExtensionPaths: input.extensionPaths }
+        : {}),
+      ...(input.skillPaths !== undefined ? { additionalSkillPaths: input.skillPaths } : {}),
+      ...(attached.extensionFactories !== undefined && servers !== undefined
+        ? { warmMcp: { servers, cwd: input.cwd } }
+        : {}),
+    });
+    if (!assembled.ok) {
+      await cleanup();
+      const failure = assembled.failure;
+      if (failure.kind === "mcp_warm_failed") return fail({ kind: "mcp_failed", message: errorText(failure.error) });
+      if (failure.kind === "mcp_metadata_missing") {
+        return fail({
+          kind: "mcp_failed",
+          message: `MCP tool metadata unavailable for: ${Object.keys(servers ?? {}).join(", ")}`,
+        });
+      }
+      return fail({ kind: "extension_load_failed", message: `Failed to load Pi extension(s): ${failure.detail}` });
+    }
+    const loader = assembled.loader;
+    const spec = await input.tools({ loader, wiring: contextWiring, mcpAttached: attached.extensionFactories !== undefined });
+    if (typeof spec === "string") {
+      await cleanup();
+      return fail({ kind: "tools_rejected", message: spec });
+    }
+    // Pi keeps each built-in's allowlist slot but runs the last custom tool with the same name; caller customs must follow builtins.
+    const customTools: ToolDefinition[] = [];
+    if (spec.builtins !== undefined) {
+      const { executor, env, readonlyDir, missingFileGuidance } = spec.builtins;
+      customTools.push(
+        ...createStageFileTools({
+          executor: env !== undefined ? withExecEnv(executor, env) : executor,
+          ...(readonlyDir !== undefined ? { readonlyDir } : {}),
+          ...(missingFileGuidance !== undefined ? { missingFileGuidance } : {}),
+        }),
+      );
+    }
+    customTools.push(...spec.custom);
+    const toolNames = [...spec.names, ...contextWiring.toolNames.filter((name) => !spec.names.includes(name))];
+
+    const created = await createPiAgentSession({
+      cwd: input.cwd,
+      agentDir: input.agentDir,
+      modelRuntime,
+      tools: toolNames,
+      customTools,
+      resourceLoader: loader,
+      sessionManager: input.sessionManager,
+      settingsManager,
+    });
+    const live = created.session;
+    session = live;
+    input.onSessionCreated?.(live);
+
+    const usage = input.usage ?? emptyStageUsage();
+    let stepUsage: StageUsage | undefined;
+    unsubscribe = live.subscribe((event) => {
+      const raw = event as unknown as { type?: unknown; message?: unknown };
+      for (const ledger of stepUsage !== undefined ? [usage, stepUsage] : [usage]) {
+        if (raw.type === "message_end") addAssistantMessageUsage(ledger, raw.message);
+        if (raw.type === "compaction_end") {
+          addCompactionUsage(ledger, live.model?.id, event as unknown as CompactionEndSessionEvent);
+        }
+      }
+      input.onEvent?.(event, live);
+    });
+
+    await live.bindExtensions({});
+    if (attached.connecting !== undefined) {
+      try {
+        await attached.connecting;
+      } catch (error) {
+        await cleanup();
+        return fail({ kind: "mcp_connect_failed", message: errorText(error) });
+      }
+    }
+
+    const resolved = resolveCliModel({ cliModel: input.modelRef, modelRuntime });
+    if (resolved.error || !resolved.model) {
+      await cleanup();
+      return fail({ kind: "model_not_found", message: resolved.error ?? `Model not found: ${input.modelRef}` });
+    }
+    try {
+      await live.setModel(resolved.model);
+      const thinkingLevel = resolved.thinkingLevel ?? input.defaultThinkingLevel;
+      if (thinkingLevel) live.setThinkingLevel(thinkingLevel);
+      await input.onResolvedModel?.({
+        model: resolved.model.id,
+        ...(resolved.thinkingLevel !== undefined ? { thinkingLevel: resolved.thinkingLevel } : {}),
+      });
+    } catch (error) {
+      await cleanup();
+      return fail({ kind: "set_model_failed", message: errorText(error) });
+    }
+
+    let closed = false;
+    const step: SessionStep = {
+      session: live,
+      sessionManager: input.sessionManager,
+      modelRuntime,
+      toolNames,
+      usage,
+      async run(next, options) {
+        const signal = options?.signal;
+        const own = emptyStageUsage();
+        stepUsage = own;
+        const onAbort = () => void live.abort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          if (signal?.aborted) return { usage: own, aborted: true };
+          if ("prompt" in next) await live.prompt(next.prompt);
+          else await live.agent.continue();
+          return { usage: own, aborted: signal?.aborted === true };
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+          if (stepUsage === own) stepUsage = undefined;
+        }
+      },
+      abort: () => live.abort(),
+      async shutdown() {
+        if (closed) return;
+        closed = true;
+        await cleanup();
+      },
+    };
+    return { ok: true, step };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+/** Open a session, run one step and shut it down. */
+export async function runSessionStep(
+  input: SessionStepInput & { run: SessionStepRun; signal?: AbortSignal },
+): Promise<
+  | { ok: true; result: SessionStepResult; usage: StageUsage; messages: AgentSession["messages"] }
+  | { ok: false; failure: SessionStepFailure }
+> {
+  const opened = await openSessionStep(input);
+  if (!opened.ok) return opened;
+  const { step } = opened;
+  try {
+    const result = await step.run(input.run, input.signal !== undefined ? { signal: input.signal } : {});
+    return { ok: true, result, usage: step.usage, messages: [...step.session.messages] };
+  } finally {
+    await step.shutdown();
+  }
+}
