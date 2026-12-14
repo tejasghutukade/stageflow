@@ -129,7 +129,7 @@ describe("buildArchive", () => {
     expect(manifestOf(dir).files.find((file) => file.path === "identity/consumer-identity.db")?.note).toMatch(/client secrets and refresh tokens removed/);
     const copy = new ConsumerIdentityStore(copyPath, "local");
     expect((await copy.listAssignments()).map((row) => [row.subject, row.accountId, row.active])).toEqual([["alice", "acct-alice", true], ["bob", "acct-bob", false]]);
-    expect(() => copy.oidcClientSecret("directory")).toThrow("identity.setup_required");
+    await expect(copy.oidcClientSecret("directory")).rejects.toThrow("identity.setup_required");
     expect((await copy.oidcSetup("directory")).clientId).toBe("orders-app");
     await copy.close();
     expect(() => new ConsumerIdentityStore(copyPath, "another-workspace")).toThrow(/another Workspace/);
