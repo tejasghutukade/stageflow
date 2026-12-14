@@ -28,7 +28,7 @@ Two package entries carry them:
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
 | `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
-| `RunStore` | none (use `createRunStore` from `stageflow`) | n/a |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory. Eval methods and `snapshotInto` throw, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
 
 ## Run a suite
 
@@ -48,7 +48,7 @@ import { MyBlobStore } from "./myBlobStore.js";
 defineBlobStoreConformance("my store", () => new MyBlobStore());
 ```
 
-Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineRevisionStoreConformance`, `defineRunEventStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
+Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
 
 | Function | Factory returns |
 |----------|-----------------|
@@ -59,6 +59,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
+| `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, feedback loops, fork generations, triggers, delete and retention. Not the eval methods, the artifact index methods or `snapshotInto` |
 | `defineSecretSourceConformance` | `SecretSourceFixture` |
 | `defineTimerStoreConformance` | `TimerStore` |
 | `defineWorkspaceSnapshotsConformance` | `WorkspaceSnapshots`, given a scratch folder; a third argument says what the implementation keeps (`copiesContent`, `discardInvalidatesRestore`, `keepsModes`) |

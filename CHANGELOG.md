@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.31] - 2026-12-14
+
+### Added
+- `stageflow/conformance`: `defineRunStoreConformance`, a suite for `RunStore` covering runs, stages and attempts, gates, run lists, feedback loops, fork generations, triggers, delete and retention. It pins behaviour `SqliteRunStore` had left implicit (default status, `finished_at` stamping, list order, byte-order id sorting, one run per dispatch key, envelope fallback); the eval methods are not covered yet. `stageflow/kernel` adds `MemoryRunStore`, an in-memory implementation for tests. No change to `SqliteRunStore`.
+
 ## [0.73.30] - 2026-12-14
 
 ### Added

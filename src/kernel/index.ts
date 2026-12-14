@@ -155,3 +155,4 @@ export {
 } from "../artifacts/memoryStore.js";
 
 export type { RunStore } from "../runstore/port.js";
+export { MemoryRunStore } from "../runstore/memoryRunStore.js";

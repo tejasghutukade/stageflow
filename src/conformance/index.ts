@@ -15,6 +15,7 @@ export { defineInboundEventStoreConformance } from "./inboundEventStoreConforman
 export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
 export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";
 export { defineRunQueueConformance } from "./runQueueConformance.js";
+export { defineRunStoreConformance, type RunStoreFixture } from "./runStoreConformance.js";
 export { defineSecretSourceConformance, type SecretSourceFixture } from "./secretSourceConformance.js";
 export { defineTimerStoreConformance } from "./timerStoreConformance.js";
 export {
