@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+### Fixed
+- `stageflow/kernel`, `stageflow/conformance` and `stageflow` can be imported by another program without `OPENUI_TELEMETRY_DISABLED=1` set first. Loading `@openuidev/lang-core` used to throw `Refusing to load @openuidev/lang-core` unless the CLI or the Host had set it; Stageflow now sets OpenUI's opt-out itself just before lang-core loads. `stageflow/kernel` and `stageflow/conformance` leave `DO_NOT_TRACK` as it is.
+
 ## [0.73.31] - 2026-12-14
 
 ### Added
