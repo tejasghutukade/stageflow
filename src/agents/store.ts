@@ -58,6 +58,11 @@ export type AgentSession = {
   threadKey: string | null;
   /** Previous session when a channel thread rolled for turns or minutes. */
   rolledFromSessionId?: string;
+  /**
+   * The agent's current revision when the session opened. It differs from `revision` when an entry point
+   * pinned an older one. Absent on sessions from before pins, where it equals `revision`.
+   */
+  currentRevisionAtOpen?: number;
   title: string | null;
   createdAt: string;
   updatedAt: string;

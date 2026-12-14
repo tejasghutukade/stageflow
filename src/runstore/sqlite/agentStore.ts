@@ -96,6 +96,9 @@ function toSession(row: Row): AgentSession {
     ...(strOrNull(row.rolled_from_session_id)
       ? { rolledFromSessionId: strOrNull(row.rolled_from_session_id)! }
       : {}),
+    ...(row.current_revision_at_open !== null && row.current_revision_at_open !== undefined
+      ? { currentRevisionAtOpen: Number(row.current_revision_at_open) }
+      : {}),
     title: strOrNull(row.title),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -710,8 +713,8 @@ export class SqliteAgentStore implements AgentStorePort {
       .prepare(
         `INSERT INTO agent_sessions
            (owner_scope, session_id, project_key, agent_id, revision, backend, status, source, source_ref, thread_key, title,
-            created_at, updated_at, rolled_from_session_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            created_at, updated_at, rolled_from_session_id, current_revision_at_open)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         owner.id,
@@ -728,6 +731,7 @@ export class SqliteAgentStore implements AgentStorePort {
         session.createdAt,
         session.updatedAt,
         session.rolledFromSessionId ?? null,
+        session.currentRevisionAtOpen ?? null,
       );
   }
 

@@ -20,6 +20,7 @@ const ALWAYS_BLOCKED = new Set([
   "archive_agent",
   "set_agent_enabled",
   "save_trigger",
+  "publish_channel",
   "test_connection",
   "import_task",
   "probe_project_mcp",

@@ -42,6 +42,8 @@ export type StartFailureCode =
   | "task.load_error"
   | "trigger.task_override_not_allowed"
   | "trigger.task_required"
+  | "trigger.revision_not_found"
+  | "revision.not_found"
   | "start.token_rejected"
   | "inline_pipeline_too_large"
   | "skills_invalid_name"

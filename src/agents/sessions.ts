@@ -14,7 +14,7 @@ import { PRESENT_UI_TOOL_NAME } from "../genui/tools.js";
 import type { OtlpSink } from "./otlpSink.js";
 import { isToolGranted, requiresAskFirst } from "./policy.js";
 import type { ConversationBackend, ConversationMessage, GateDecision, RuntimeUsage, ToolCall, TurnHooks } from "./runtime/types.js";
-import type { AgentService, AgentSessionDetail } from "./service.js";
+import { consumerSessionCurrent, entryOfSource, type AgentService, type AgentSessionDetail } from "./service.js";
 import { scrubSecrets } from "../compaction/scrub.js";
 import { WORKING_STATE_TOOL_NAME } from "../compaction/types.js";
 import { prepareSpan, type SpanKind } from "./trace.js";
@@ -254,7 +254,14 @@ export class AgentConversation {
     const assertDelivery = async () => {
       if (consumer) {
         const live = await service.get(input.projectRoot, input.agentId);
-        if (!live.definition?.enabled || live.agent.revision !== active.session.revision) throw new ConsumerAccessError("identity.not_available");
+        // The revision this entry point opens on now (its pin, or the current one); a change since the session opened ends delivery.
+        // An entry point whose pin no longer resolves stops delivery the same way a moved pin does.
+        const expected = await service
+          .entryRevision(input.projectRoot, input.agentId, channelConsumer ? "channel" : entryOfSource(active.session.source))
+          .catch(() => Number.NaN);
+        if (!live.definition?.enabled || !consumerSessionCurrent(active.session, live.agent.revision, expected)) {
+          throw new ConsumerAccessError("identity.not_available");
+        }
         await consumerAuth!.validateConversation(sessionId, input.consumerSessionId!, input.agentId, active.session.revision);
       }
     };

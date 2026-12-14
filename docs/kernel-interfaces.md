@@ -18,7 +18,7 @@ Two package entries carry them:
 | `OwnerScope` | n/a | `ownerScope`, `LOCAL_OWNER`, `sameOwner`, `OwnerScopeError` |
 | `BlobStore` | `MemoryBlobStore` | `parseBlobKey`, `parseObjectKey`, `blobKeySegments`, `pageKeys`, `readBlobBytes`, `BlobStoreError` |
 | `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
-| `RevisionStore` | `MemoryRevisionStore` | `PipelineRevision`, `RevisionSources` |
+| `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `CatalogChannelError` |
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
@@ -56,7 +56,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed` and `markEvalSession`, because artifact writes are not on the port yet |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
-| `defineRevisionStoreConformance` | `RevisionStoreFixture` |
+| `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
 | `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, feedback loops, fork generations, triggers, delete and retention. Not the eval methods, the artifact index methods or `snapshotInto` |

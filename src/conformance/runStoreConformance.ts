@@ -914,6 +914,18 @@ export function defineRunStoreConformance(
         expect(await store.listTriggerFires("t1", 10)).toEqual([]);
         await expect(store.recordTriggerFired("nope", "r")).rejects.toThrow("Trigger not found: nope");
 
+        // A failed fire is listed with no run and an error code, and leaves last_run_id alone.
+        await store.recordTriggerFireFailed("t2", { code: "trigger.revision_not_found", message: "no such revision" });
+        const [failed, previous] = await store.listTriggerFires("t2", 2);
+        expect(failed).toEqual({
+          fired_at: failed!.fired_at,
+          run_id: null,
+          error_code: "trigger.revision_not_found",
+          error: "no such revision",
+        });
+        expect(previous).toEqual({ fired_at: previous!.fired_at, run_id: "run-c" });
+        expect((await store.getTrigger("t2"))?.last_run_id).toBe("run-c");
+
         await store.setTriggerNextRun("t1", "2030-01-01T00:00:00.000Z");
         expect((await store.getTrigger("t1"))?.next_run_at).toBe("2030-01-01T00:00:00.000Z");
         await expect(store.setTriggerNextRun("nope", "x")).rejects.toThrow("Trigger not found: nope");

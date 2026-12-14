@@ -152,6 +152,7 @@ export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
   get_trigger: t("triggers", "read", "triggers"),
   save_trigger: t("triggers", "write", "triggers"),
   fire_trigger: t("triggers", "external", "triggers"),
+  publish_channel: t("triggers", "write", "triggers"),
 
   get_agent: t("agents.read", "read", "agents"),
   get_agent_session: t("agents.read", "read", "agents"),

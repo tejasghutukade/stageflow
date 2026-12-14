@@ -1216,6 +1216,8 @@ export type EmailTriggerRule = {
   from?: string;
   subjectContains?: string;
   pipeline: string;
+  revision?: string;
+  channel?: string;
   task: { id: string; goal: string; context?: string; constraints?: string };
   includeBody: boolean;
   bodyLimit: number;
@@ -1306,6 +1308,10 @@ export type TriggerListItem = {
   project_root?: string;
   pipeline: string;
   task?: string;
+  /** Stored pipeline revision hash every fire starts from. */
+  revision?: string;
+  /** Channel every fire resolves to a stored pipeline revision. */
+  channel?: string;
   kind: "manual" | "schedule" | "event";
   schedule?: TriggerSchedule;
   event?: TriggerEvent;
@@ -1318,7 +1324,8 @@ export type TriggerListItem = {
   secret_set?: boolean;
 };
 
-export type TriggerFireRecord = { fired_at: string; run_id: string };
+/** A fire that started no run has `run_id: null` and an error code. */
+export type TriggerFireRecord = { fired_at: string; run_id: string | null; error_code?: string; error?: string };
 
 export type SkillUsageEntry = {
   stage_ids: string[];

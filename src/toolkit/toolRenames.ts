@@ -77,6 +77,7 @@ export const TOOL_RENAMES: Readonly<Record<string, ToolRenameEntry>> = {
   update_trigger: row("save_trigger", { mode: "update" }),
   set_trigger_enabled: row("save_trigger", { mode: "update", enabled_only: true }),
   fire_trigger: row("fire_trigger"),
+  publish_channel: row("publish_channel"),
   list_agents: row("get_agent", { list: true }),
   get_agent: row("get_agent", { view: "definition" }),
   list_agent_revisions: row("get_agent", { view: "revisions" }),

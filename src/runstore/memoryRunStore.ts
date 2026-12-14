@@ -47,6 +47,7 @@ import type {
   StageExecutionPatch,
   StageLogEvent,
   StageSnapshot,
+  TriggerFireRecord,
   TriggerRecord,
   UpsertTriggerInput,
   VerificationCheckResult,
@@ -110,7 +111,14 @@ type StageRecord = { envelope: StageEnvelope | null };
 
 type EventRecord = { attempt: number; event: StageLogEvent };
 
-type TriggerFire = { trigger_id: string; run_id: string; fired_at: string; seq: number };
+type TriggerFire = {
+  trigger_id: string;
+  run_id: string | null;
+  fired_at: string;
+  error_code?: string;
+  error?: string;
+  seq: number;
+};
 
 const EVAL_UNSUPPORTED = "MemoryRunStore does not implement eval methods";
 
@@ -1032,12 +1040,28 @@ export class MemoryRunStore implements RunStore {
     this.fires.push({ trigger_id: id, run_id: runId, fired_at: now, seq: this.seq++ });
   }
 
-  async listTriggerFires(triggerId: string, limit: number): Promise<Array<{ fired_at: string; run_id: string }>> {
+  async recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void> {
+    this.fires.push({
+      trigger_id: id,
+      run_id: null,
+      fired_at: new Date().toISOString(),
+      error_code: failure.code,
+      error: failure.message,
+      seq: this.seq++,
+    });
+  }
+
+  async listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
     return this.fires
       .filter((f) => f.trigger_id === triggerId)
       .sort((a, b) => binary(b.fired_at, a.fired_at) || b.seq - a.seq)
       .slice(0, Math.max(0, limit))
-      .map((f) => ({ fired_at: f.fired_at, run_id: f.run_id }));
+      .map((f) => ({
+        fired_at: f.fired_at,
+        run_id: f.run_id,
+        ...(f.error_code !== undefined ? { error_code: f.error_code } : {}),
+        ...(f.error !== undefined ? { error: f.error } : {}),
+      }));
   }
 
   async setTriggerNextRun(id: string, nextRunAt: string): Promise<void> {

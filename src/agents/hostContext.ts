@@ -34,6 +34,7 @@ import { PublicWebChat } from "./webChat/publicChat.js";
 import { FunctionService } from "../functions/service.js";
 import { FunctionStore } from "../functions/store.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
+import { SqliteRevisionStore } from "../runstore/sqlite/revisionStore.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 
 export type AgentHostContext = {
@@ -151,6 +152,7 @@ export async function createAgentHostContext(options: {
   const service = new AgentService({
     store: new SqliteAgentStore(options.connection),
     inboundEvents: new SqliteInboundEventStore(options.connection),
+    channels: new SqliteRevisionStore(options.connection),
     functions: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),
