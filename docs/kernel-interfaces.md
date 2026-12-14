@@ -28,7 +28,7 @@ Two package entries carry them:
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
 | `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
-| `RunStore` | `MemoryRunStore` (no eval methods; never touches the disk) | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory. Eval methods and `snapshotInto` throw, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
 
 ## Run a suite
 

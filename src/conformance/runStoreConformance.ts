@@ -25,6 +25,8 @@ export type RunStoreFixture = {
  * Where `SqliteRunStore` behaviour is implicit, the suite pins it:
  * - a run starts `running` unless the input names a status; `engine` defaults to `current`;
  * - `finished_at` is stamped on the first terminal status, kept on a second one and cleared when the run leaves a terminal status;
+ * - string ids sort by byte value (SQLite's BINARY collation), so `B` sorts before `a` and `-` before `_`;
+ * - concurrent `createRun` calls with one dispatch key create one run;
  * - lists ordered by `created_at` sort newest first (`listRuns`, `listRunOverviewRows`) or oldest first (`listRunStatRows`, loops, fork generations); the suite never relies on ties;
  * - `readEnvelope` without an attempt reads the latest attempt's envelope, else the stage's last written one;
  * - stage event `at` is stamped by the store, and any `at` on the input is dropped;
@@ -97,6 +99,68 @@ export function defineRunStoreConformance(
         expect(await store.readPipelineBody("r1")).toBeNull();
       });
 
+      it("reads back every stored run field", async () => {
+        const dag = linearCompatDagSnapshot(["a"]);
+        await create({
+          runId: "full",
+          pipelineId: "pipe",
+          taskYaml: "id: task\n",
+          taskId: "task",
+          checkoutRoot: "/co",
+          gitSha: "sha1",
+          ciPrUrl: "https://ci/pr/1",
+          ciJobUrl: "https://ci/job/1",
+          pipelineDag: dag,
+          pipelinePath: "/cat/pipe.pipeline.yaml",
+          taskPath: "/cat/task.task.yaml",
+          projectRoot: "/proj",
+          catalogRevision: "sha256:rev",
+          repository: "acme/app",
+          ref: "main",
+          resolvedSha: "sha2",
+          runBranch: "sf/full",
+          gitAuthorName: "Ada",
+          gitAuthorEmail: "ada@example.com",
+          status: "queued",
+          pipelineSource: "path",
+          callerId: "caller",
+          origin: "cli",
+          engine: "next",
+          runManifest: { m: 1 },
+          skipGates: false,
+        });
+        const meta = await store.readRunMeta("full");
+        expect(meta).toEqual({
+          run_id: "full",
+          pipeline_id: "pipe",
+          created_at: meta.created_at,
+          updated_at: meta.created_at,
+          status: "queued",
+          task_id: "task",
+          checkout_root: "/co",
+          git_sha: "sha1",
+          ci_pr_url: "https://ci/pr/1",
+          ci_job_url: "https://ci/job/1",
+          pipeline_dag: dag,
+          pipeline_path: path.resolve("/cat/pipe.pipeline.yaml"),
+          task_path: path.resolve("/cat/task.task.yaml"),
+          project_root: path.resolve("/proj"),
+          catalog_revision: "sha256:rev",
+          repository: "acme/app",
+          ref: "main",
+          resolved_sha: "sha2",
+          run_branch: "sf/full",
+          git_author_name: "Ada",
+          git_author_email: "ada@example.com",
+          pipeline_source: "path",
+          caller_id: "caller",
+          engine: "next",
+          run_manifest: { m: 1 },
+          skip_gates: false,
+          ownerScope: LOCAL_OWNER.id,
+        });
+      });
+
       it("generates a run id when none is given", async () => {
         const a = await create();
         const b = await create();
@@ -152,6 +216,16 @@ export function defineRunStoreConformance(
         expect(await store.findRunByDispatchKey?.("k1")).toMatchObject({ runId: "r1", created: false });
         expect(await store.findRunByDispatchKey?.("missing")).toBeUndefined();
         await expect(store.readRunMeta("r2")).rejects.toThrow("Run not found: r2");
+      });
+
+      it("creates one run when two calls race on a dispatch key", async () => {
+        const results = await Promise.all([
+          create({ runId: "a", dispatchKey: "k" }),
+          create({ runId: "b", dispatchKey: "k" }),
+        ]);
+        expect(new Set(results.map((r) => r.runId)).size).toBe(1);
+        expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+        expect((await store.listRuns()).map((r) => r.run_id)).toEqual([results[0]!.runId]);
       });
 
       it("records a submission and rejects a second run for the same key", async () => {
@@ -387,6 +461,18 @@ export function defineRunStoreConformance(
         await store.updateStageExecution("r0", "z", 1, { status: "interrupted" });
         const rows = await store.listInterruptedStageExecutions();
         expect(rows.map((e) => `${e.run_id}/${e.stage_id}/${e.attempt}`)).toEqual(["r0/z/1", "r1/b/1", "r1/c/1"]);
+      });
+
+      it("orders stage ids by byte value, not locale", async () => {
+        for (const stageId of ["unit_tests", "unit-lint", "Build"]) {
+          await store.createStageExecution("r1", stageId);
+          await store.updateStageExecution("r1", stageId, 1, { status: "interrupted" });
+        }
+        expect((await store.listInterruptedStageExecutions()).map((e) => e.stage_id)).toEqual([
+          "Build",
+          "unit-lint",
+          "unit_tests",
+        ]);
       });
 
       it("writes envelopes per attempt and reads the latest", async () => {
@@ -659,10 +745,13 @@ export function defineRunStoreConformance(
         });
         expect(pass).toEqual({ run_id: "r1", replay_id: "R1", stage_id: "a", stage_attempt: 2, session_origin_attempt: 1, session_mode: "resume", status: "pending" });
         expect((await store.listFeedbackReplayStagePasses("r1", "R1")).map((p) => p.stage_id)).toEqual(["a", "b"]);
+        await store.createFeedbackReplayStagePass("r1", { replay_id: "R1", stage_id: "B_2", stage_attempt: 2, session_mode: "resume" });
+        await store.createFeedbackReplayStagePass("r1", { replay_id: "R1", stage_id: "B-1", stage_attempt: 2, session_mode: "resume" });
+        expect((await store.listFeedbackReplayStagePasses("r1", "R1")).map((p) => p.stage_id)).toEqual(["B-1", "B_2", "a", "b"]);
         await store.updateFeedbackReplayStagePass("r1", "R1", "a", { status: "succeeded", started_at: "t0", finished_at: "t1", emitted_envelope: envelope("ok") });
-        expect((await store.listFeedbackReplayStagePasses("r1", "R1"))[0]).toMatchObject({ status: "succeeded", started_at: "t0", finished_at: "t1", emitted_envelope: { summary: "ok" } });
+        expect((await store.listFeedbackReplayStagePasses("r1", "R1")).find((p) => p.stage_id === "a")).toMatchObject({ status: "succeeded", started_at: "t0", finished_at: "t1", emitted_envelope: { summary: "ok" } });
         await store.updateFeedbackReplayStagePass("r1", "R1", "a", { finished_at: null, emitted_envelope: null });
-        const cleared = (await store.listFeedbackReplayStagePasses("r1", "R1"))[0]!;
+        const cleared = (await store.listFeedbackReplayStagePasses("r1", "R1")).find((p) => p.stage_id === "a")!;
         expect(cleared.finished_at).toBeUndefined();
         expect(cleared.emitted_envelope).toBeUndefined();
         await expect(store.updateFeedbackReplayStagePass("r1", "R1", "zzz", { status: "failed" })).rejects.toThrow("Feedback replay stage pass not found");
@@ -753,7 +842,20 @@ export function defineRunStoreConformance(
           await store.writeEnvelope(runId, "a", envelope("x"));
           await store.upsertVerificationCheckResult(runId, "a", { check_id: "c", check_type: "command", status: "passed" });
           await store.createFeedbackLoop(runId, { loop_id: "L", source_stage_id: "a", source_attempt: 1, policy });
-          await store.createForkGeneration(runId, { generation_id: "G", fork_parent_stage_id: "a", generation_number: 1, clone_stage_ids: [] });
+          await store.createFeedbackReplay(runId, {
+            replay_id: "R",
+            loop_id: "L",
+            source_stage_id: "a",
+            source_attempt: 1,
+            target_stage_id: "a",
+            replay_number: 1,
+            max_replays: 1,
+            replay_session: "resume",
+            route_stage_ids: ["a"],
+            feedback_envelope: envelope("again"),
+          });
+          await store.createFeedbackReplayStagePass(runId, { replay_id: "R", stage_id: "a", stage_attempt: 2, session_mode: "resume" });
+          await store.createForkGeneration(runId, { generation_id: "G", replay_id: "R", fork_parent_stage_id: "a", generation_number: 1, clone_stage_ids: [] });
         }
         await store.deleteRun("r1");
         expect(await store.readRunIdentity("r1")).toBeUndefined();
@@ -769,10 +871,15 @@ export function defineRunStoreConformance(
         expect(await store.countStageAttempts("r1", "a")).toBe(0);
         expect(await store.listFeedbackLoops("r1")).toEqual([]);
         expect(await store.listForkGenerations("r1")).toEqual([]);
+        await expect(store.getFeedbackReplay("r1", "R")).rejects.toThrow("Feedback replay not found");
+        await store.createFeedbackLoop("r1", { loop_id: "L", source_stage_id: "a", source_attempt: 1, policy });
+        expect(await store.listFeedbackReplays("r1", "L")).toEqual([]);
         expect((await store.readRun("r1")).stages).toEqual([]);
 
         expect((await store.readRun("r2")).stages[0]?.envelope?.summary).toBe("x");
         expect(await store.listFeedbackLoops("r2")).toHaveLength(1);
+        expect(await store.listFeedbackReplayStagePasses("r2", "R")).toHaveLength(1);
+        expect(await store.listForkGenerations("r2", { replayId: "R" })).toHaveLength(1);
       });
     });
 

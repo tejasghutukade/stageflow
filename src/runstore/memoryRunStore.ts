@@ -56,9 +56,10 @@ import type {
 /**
  * In-memory `RunStore` for the conformance suite and tests. It keeps the run,
  * stage, attempt, feedback-loop, fork and trigger rows that `SqliteRunStore`
- * keeps and projects them with the same helpers. It never touches the disk:
+ * keeps and projects them with the same helpers. It writes nothing to disk:
  * `getWorkspaceDir` returns a path that is never created, so stages list no
- * artifacts. Eval methods are not implemented (#238 moves them off `RunStore`),
+ * artifacts. `ensureProject` reads the disk to check the folder exists, as
+ * SQLite's does. Eval methods are not implemented (#238 moves them off `RunStore`),
  * and the artifact index methods do nothing because the store holds no
  * artifact index.
  */
@@ -121,12 +122,17 @@ function clone<T>(value: T): T {
   return value === undefined ? value : structuredClone(value);
 }
 
+/** Byte-order string compare, as SQLite's default BINARY collation sorts `ORDER BY`. */
+function binary(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function newestFirst<T extends { created_at: string; seq: number }>(a: T, b: T): number {
-  return b.created_at.localeCompare(a.created_at) || b.seq - a.seq;
+  return binary(b.created_at, a.created_at) || b.seq - a.seq;
 }
 
 function oldestFirst<T extends { created_at: string; seq: number }>(a: T, b: T): number {
-  return a.created_at.localeCompare(b.created_at) || a.seq - b.seq;
+  return binary(a.created_at, b.created_at) || a.seq - b.seq;
 }
 
 export class MemoryRunStore implements RunStore {
@@ -168,8 +174,10 @@ export class MemoryRunStore implements RunStore {
   // ---- runs ----
 
   async createRun(input: CreateRunInput): Promise<CreatedRun> {
+    // Look up and insert with no await in between, so concurrent calls with
+    // one dispatch key create a single run, as SQLite's ON CONFLICT does.
     if (input.dispatchKey) {
-      const existing = await this.findRunByDispatchKey(input.dispatchKey);
+      const existing = this.runByDispatchKey(input.dispatchKey);
       if (existing) return existing;
     }
     if (input.submission) {
@@ -233,6 +241,10 @@ export class MemoryRunStore implements RunStore {
   }
 
   async findRunByDispatchKey(dispatchKey: string): Promise<CreatedRun | undefined> {
+    return this.runByDispatchKey(dispatchKey);
+  }
+
+  private runByDispatchKey(dispatchKey: string): CreatedRun | undefined {
     for (const run of this.runs.values()) {
       if (run.dispatch_key === dispatchKey) {
         return { runId: run.run_id, workspaceDir: this.getWorkspaceDir(run.run_id), created: false };
@@ -521,7 +533,7 @@ export class MemoryRunStore implements RunStore {
       );
       if (latest?.status === "interrupted") out.push(clone(latest));
     }
-    return out.sort((a, b) => a.run_id.localeCompare(b.run_id) || a.stage_id.localeCompare(b.stage_id));
+    return out.sort((a, b) => binary(a.run_id, b.run_id) || binary(a.stage_id, b.stage_id));
   }
 
   async updateStageExecution(
@@ -859,7 +871,7 @@ export class MemoryRunStore implements RunStore {
   async listFeedbackReplayStagePasses(runId: string, replayId: string): Promise<FeedbackReplayStagePassRecord[]> {
     this.replayRow(runId, replayId);
     const list = this.passes.get(this.stageKey(runId, replayId)) ?? [];
-    return clone([...list].sort((a, b) => a.stage_id.localeCompare(b.stage_id)));
+    return clone([...list].sort((a, b) => binary(a.stage_id, b.stage_id)));
   }
 
   async updateFeedbackReplayStagePass(
@@ -942,7 +954,7 @@ export class MemoryRunStore implements RunStore {
           replay: MemoryRunStore.strip(replay),
           stage_passes: clone(
             [...(this.passes.get(this.stageKey(runId, replay.replay_id)) ?? [])].sort((a, b) =>
-              a.stage_id.localeCompare(b.stage_id),
+              binary(a.stage_id, b.stage_id),
             ),
           ),
           fork_generations: forks.filter((g) => g.replay_id === replay.replay_id),
@@ -951,7 +963,7 @@ export class MemoryRunStore implements RunStore {
     }));
     const active = loops
       .filter((l) => l.state === "active" || l.state === "waiting_for_human")
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.created_at.localeCompare(a.created_at))[0];
+      .sort((a, b) => binary(b.updated_at, a.updated_at) || binary(b.created_at, a.created_at))[0];
     return { history, ...(active !== undefined ? { active } : {}) };
   }
 
@@ -1023,7 +1035,7 @@ export class MemoryRunStore implements RunStore {
   async listTriggerFires(triggerId: string, limit: number): Promise<Array<{ fired_at: string; run_id: string }>> {
     return this.fires
       .filter((f) => f.trigger_id === triggerId)
-      .sort((a, b) => b.fired_at.localeCompare(a.fired_at) || b.seq - a.seq)
+      .sort((a, b) => binary(b.fired_at, a.fired_at) || b.seq - a.seq)
       .slice(0, Math.max(0, limit))
       .map((f) => ({ fired_at: f.fired_at, run_id: f.run_id }));
   }
