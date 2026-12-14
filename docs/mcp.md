@@ -229,12 +229,12 @@ Each tool belongs to one **toolset**. A client that connects to `/mcp` with no `
 | `agents` | Project agent CRUD, chat, approvals |
 | `evals` | Eval and dataset authoring, runs, review, triage |
 | `functions` | Reusable JavaScript functions |
-| `triggers` | Trigger CRUD and fire |
+| `triggers` | Trigger CRUD, fire, and `publish_channel` |
 | `connections` | Host send channels |
 | `memories` | Host memories and cards |
 | `artifacts` | Publish, read and delete artifacts. Off unless the URL asks for it, same as `functions` and `memories` |
 
-**Parse rules.** `toolsets` is comma-separated; names are trimmed and lowercased; duplicates collapse. An empty or missing value means core only. `all` anywhere selects every toolset (all 63 tools). Repeated `toolsets` parameters merge. Any unknown name fails the whole request with HTTP **400** and a JSON-RPC error body `{ "jsonrpc": "2.0", "error": { "code": -32000, "message": "…" }, "id": null }` listing valid names (`core`, the table above, and `all`).
+**Parse rules.** `toolsets` is comma-separated; names are trimmed and lowercased; duplicates collapse. An empty or missing value means core only. `all` anywhere selects every toolset (all 64 tools). Repeated `toolsets` parameters merge. Any unknown name fails the whole request with HTTP **400** and a JSON-RPC error body `{ "jsonrpc": "2.0", "error": { "code": -32000, "message": "…" }, "id": null }` listing valid names (`core`, the table above, and `all`).
 
 **Session binding.** The selection is fixed when a **stateful** session starts at `initialize`. Later requests on that session ignore their query string — sending `?toolsets=all` on a follow-up `tools/list` or `tools/call` does **not** upgrade a core-only session. Open a **new** session (new `initialize` against a URL that includes the toolsets you need), or use the reconnect URL from `get_started`. In **stateless** mode (`sf mcp --mcp-stateless`), each request is parsed again. Toolsets are not permissions: they only change what the external MCP endpoint registers for that session. The toolkit recorder, agent grants, Guide, and eval gates still see the full registry.
 
@@ -351,6 +351,7 @@ Compose with `wait_run`: when `waiting_kind` is `feedback_loop_decision`, call `
 | `get_trigger` | list or `id` |
 | `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement |
 | `fire_trigger` | External |
+| `publish_channel` | `target` (`pipeline:<path>` or `agent:<id>`), `channel`, optional `revision` (pipeline hash or agent revision number) and `project_root`. Without `revision`, compiles the pipeline's files or takes the agent's current revision. Returns `{ target, channel, revision, updated_at, compiled }`. Codes: `channel.reserved`, `channel.invalid_name`, `revision.not_found` (404), `agent.not_found`, `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed`. See [Revisions and channels](yaml-catalog.md#revisions-and-channels) |
 | `get_connection` | Lists connections |
 | `save_connection` | `mode: create` \| `update` |
 | `test_connection`, `remove_connection` | |

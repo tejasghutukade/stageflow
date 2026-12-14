@@ -39,6 +39,10 @@ const ruleInput = z.object({
     context: z.string().max(8192).optional(), constraints: z.string().max(8192).optional(),
     checkout: z.string().min(1).max(4096).optional(),
   }).strict(),
+  /** Stored pipeline revision hash each dispatch starts from. Not with `channel`. */
+  revision: z.string().min(1).max(200).optional(),
+  /** Channel each dispatch resolves to a stored pipeline revision. Not with `revision`. */
+  channel: z.string().min(1).max(64).optional(),
   includeBody: z.boolean().default(false),
   bodyLimit: z.number().int().min(1).max(32768).default(8192),
 }).strict();
@@ -137,7 +141,10 @@ export class EmailTriggers {
       this.assertAccepting();
       const { triggerId: _id, version, activeAfter: _at, ...current } = this.get(triggerId);
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new EmailError("EMAIL_INVALID_INPUT");
-      const parsed = await this.validate({ ...current, ...patch });
+      const merged: Record<string, unknown> = { ...current, ...patch };
+      // null clears an optional revision or channel, so a rule can switch from one to the other.
+      for (const key of ["revision", "channel"]) if (merged[key] === null) delete merged[key];
+      const parsed = await this.validate(merged);
       this.assertAccepting();
       if (this.get(triggerId).version !== version) throw new EmailError("EMAIL_OPERATION_CONFLICT");
       const rule = { ...parsed, triggerId, version: version + 1, activeAfter: this.now().toISOString() };
@@ -424,6 +431,9 @@ export class EmailTriggers {
     return emailAwait(async () => {
       const parsed = ruleInput.safeParse(input);
       if (!parsed.success) throw new EmailError("EMAIL_INVALID_INPUT");
+      if (parsed.data.revision !== undefined && parsed.data.channel !== undefined) {
+        throw new EmailError("trigger.revision_conflict");
+      }
       const account = this.options.accounts.get(parsed.data.accountId, false);
       if (!account.folders.includes(parsed.data.folder)) throw new EmailError("EMAIL_INVALID_INPUT");
       const pipeline = await loadPipelineOutcome(parsed.data.pipeline, { cwd: this.options.cwd, projectRoot: this.options.cwd });
@@ -502,7 +512,9 @@ export class EmailTriggers {
     }
     let result;
     try {
-      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner: LOCAL_OWNER });
+      const { revision, channel } = dispatch.rule;
+      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner: LOCAL_OWNER,
+        ...(revision !== undefined ? { revision: { hash: revision } } : channel !== undefined ? { revision: { channel } } : {}) });
     } catch (error) {
       this.saveOutcome(dispatch, error instanceof PipelineValidationError ? "failed" : "pending",
         error instanceof PipelineValidationError ? "EMAIL_TRIGGER_TARGET_INVALID" : "EMAIL_STORAGE_FAILED"); return;
@@ -511,6 +523,9 @@ export class EmailTriggers {
       const claimed = await this.options.store.findRunByDispatchKey?.(dispatch.dispatchKey);
       if (claimed) {
         this.saveStarted(dispatch, claimed.runId, "EMAIL_TRIGGER_EXISTING_RUN"); return;
+      }
+      if (result.code === "revision.not_found") {
+        this.saveOutcome(dispatch, "failed", "trigger.revision_not_found"); return;
       }
       const temporary = result.code !== undefined || result.status === 500;
       this.saveOutcome(dispatch, temporary ? "pending" : "failed",

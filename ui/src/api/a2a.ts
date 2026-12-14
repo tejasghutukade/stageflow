@@ -32,6 +32,10 @@ export type A2aPublication = {
   callerAnswerableStages: string[];
   repository: string | null;
   ref: string | null;
+  /** Stored pipeline revision every task starts from; kept on save, not edited in the console. */
+  pipelineRevision?: string;
+  /** Channel every task resolves to a stored pipeline revision; kept on save, not edited in the console. */
+  channel?: string;
 };
 
 export type A2aContract = {
@@ -125,6 +129,8 @@ export function projectA2aPublication(value: unknown): A2aPublication {
     callerAnswerableStages: stringList(raw.caller_answerable_stages),
     repository: typeof raw.repository === "string" ? raw.repository : null,
     ref: typeof raw.ref === "string" ? raw.ref : null,
+    ...(typeof raw.pipeline_revision === "string" ? { pipelineRevision: raw.pipeline_revision } : {}),
+    ...(typeof raw.channel === "string" ? { channel: raw.channel } : {}),
   };
 }
 
@@ -156,6 +162,8 @@ export function publicationBody(publication: A2aPublication): Record<string, unk
       artifacts: publication.artifacts,
     },
     caller_answerable_stages: publication.callerAnswerableStages,
+    ...(publication.pipelineRevision !== undefined ? { pipeline_revision: publication.pipelineRevision } : {}),
+    ...(publication.channel !== undefined ? { channel: publication.channel } : {}),
   };
 }
 

@@ -45,7 +45,18 @@ export {
 } from "../engine/events.js";
 export { MemoryRunEventStore, createMemoryRunEventStore } from "../engine/memoryRunEventStore.js";
 
-export type { RevisionStore } from "../catalog/revisionStore.js";
+export {
+  CatalogChannelError,
+  LATEST_CHANNEL,
+  assertSettableChannel,
+  channelTargetKey,
+  type CatalogChannelErrorCode,
+  type ChannelRecord,
+  type ChannelRevision,
+  type ChannelTarget,
+  type RevisionStore,
+} from "../catalog/revisionStore.js";
+export { MemoryRevisionStore, type AgentRevisionLookup } from "../catalog/memoryRevisionStore.js";
 export type { PipelineRevision, RevisionSources } from "../catalog/revision.js";
 
 export {

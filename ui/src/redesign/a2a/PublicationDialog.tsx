@@ -99,6 +99,12 @@ export function PublicationDialog({
           <dt className="shrink-0 text-xs text-[#8b8f98]">Pipeline</dt>
           <dd className={`min-w-0 break-words text-right text-[13px] text-[#ecedee] ${MONO}`}>{publication.pipeline}</dd>
         </div>
+        {publication.channel !== undefined || publication.pipelineRevision !== undefined ? (
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="shrink-0 text-xs text-[#8b8f98]">{publication.channel !== undefined ? "Channel" : "Revision"}</dt>
+            <dd className={`min-w-0 break-words text-right text-[13px] text-[#ecedee] ${MONO}`}>{publication.channel ?? publication.pipelineRevision}</dd>
+          </div>
+        ) : null}
         {schemaFiles === null ? (
           <div className="flex items-baseline justify-between gap-3">
             <dt className="shrink-0 text-xs text-[#8b8f98]">Input schema</dt>

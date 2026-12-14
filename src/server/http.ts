@@ -27,6 +27,8 @@ import type { ChannelService } from "../channels/service.js";
 import type { EvalRunManager } from "../evals/manager.js";
 import type { MemoryHost } from "../memory/host.js";
 import { handleTriggerRoutes } from "./triggerRoutes.js";
+import { handleCatalogChannelRoutes } from "./catalogChannelRoutes.js";
+import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import { guideWriteRoot } from "../guide/writeRoot.js";
 import { handleEvalRoutes } from "./evalRoutes.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -307,6 +309,9 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
     evalServices,
   } = deps;
   const agentConnection = injectedHost ? undefined : sqliteConnectionFromStore(store);
+  const storeConnection = sqliteConnectionFromStore(store);
+  /** Agent revisions read by channel publishing; the same database the agent host uses. */
+  const channelAgentStore = storeConnection ? new SqliteAgentStore(storeConnection) : undefined;
   const agentHost =
     injectedHost ??
     (agentConnection
@@ -531,6 +536,36 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           const outcome = await runsGetCall(() => agentHost.inbound.handle(decodePathSegment(agentInbound[1]!), headers, raw.toString("utf8")));
           json(res, outcome.status, outcome.body ?? {});
           return true;
+        }
+        if (pathname === "/api/channels") {
+          try {
+            const handled = await runsGetCall(() =>
+              handleCatalogChannelRoutes(req, method, pathname, url, res, {
+                store,
+                ...(channelAgentStore ? { agents: channelAgentStore } : {}),
+                json,
+                readJsonBody,
+                resolveProjectRoot: async (requested, write) => {
+                  const fallback = defaultAgentProjectRoot(cwd);
+                  if (requested === undefined || path.resolve(requested) === path.resolve(fallback)) return fallback;
+                  const resolved = write
+                    ? await resolveWritableCatalogRoot({ store, bootCwd: cwd }, requested)
+                    : await resolveCatalogStartInput({ store, bootCwd: cwd }, requested);
+                  return resolved.wireRoot.path;
+                },
+                ...(agentHost
+                  ? { syncAgent: async (projectRoot: string, agentId: string) => { await agentHost.service.get(projectRoot, agentId); } }
+                  : {}),
+              }),
+            );
+            if (handled) return true;
+          } catch (err) {
+            if (err instanceof CatalogPathError) {
+              json(res, 400, catalogPathErrorBody(err));
+              return true;
+            }
+            throw err;
+          }
         }
         if (pathname === "/api/agents" || pathname.startsWith("/api/agents/")) {
           if (!agentHost) { json(res, 503, { code: "agent.store_unavailable" }); return true; }

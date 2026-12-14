@@ -12,6 +12,7 @@ import { EmailError, type EmailReceivedEvent } from "../src/email/port.js";
 import { EmailTriggers } from "../src/email/triggers.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
+import { publishChannel } from "../src/runtime/publishChannel.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { startUiServer } from "../src/server/http.js";
 import { mailServer } from "./fixtures/mailServers.js";
@@ -695,5 +696,63 @@ describe("run dispatch uniqueness", () => {
     const result = await s.manager.startRun({ owner: LOCAL_OWNER,  pipeline: "missing", taskYaml: "invalid", dispatchKey: "existing" });
     expect(result.ok).toBe(true); if (!result.ok) return;
     expect(result.runId).toBe(existing.runId); expect((await result.done).ok).toBe(false); expect(s.executions()).toBe(0);
+  });
+});
+
+describe("email trigger rules on a revision", () => {
+  async function publish(s: Awaited<ReturnType<typeof setup>>) {
+    const published = await publishChannel(
+      { store: s.store },
+      { owner: LOCAL_OWNER, target: { kind: "pipeline", projectRoot: s.cwd, pipelineFile: s.rule.pipeline }, channel: "stable" },
+    );
+    if (!published.ok) throw new Error(published.message);
+    return String(published.revision);
+  }
+
+  it("starts the run from the named revision after the files change", async () => {
+    const s = await setup();
+    const hash = await publish(s);
+    await s.triggers.create({ ...s.rule, revision: hash });
+    await writeFile(path.join(s.cwd, "stages", "action.yaml"), "id: action\nsystem_prompt: EDITED\nmodel: anthropic/claude-sonnet-4-5\nio:\n  input:\n    schema: { type: object }\n  output:\n    schema: { type: object }\n");
+    await s.triggers.accept(s.event());
+    await s.complete();
+    const [dispatch] = s.triggers.history();
+    expect(dispatch).toMatchObject({ status: "started" });
+    expect((await s.store.readRun(dispatch!.runId!)).catalog_revision).toBe(hash);
+  });
+
+  it("starts the run from a channel", async () => {
+    const s = await setup();
+    const hash = await publish(s);
+    await s.triggers.create({ ...s.rule, channel: "stable" });
+    await s.triggers.accept(s.event());
+    await s.complete();
+    const [dispatch] = s.triggers.history();
+    expect((await s.store.readRun(dispatch!.runId!)).catalog_revision).toBe(hash);
+  });
+
+  it("fails the dispatch when the revision is not stored", async () => {
+    const s = await setup();
+    await s.triggers.create({ ...s.rule, revision: `sha256:${"0".repeat(64)}` });
+    await s.triggers.accept(s.event());
+    await s.complete();
+    expect(s.triggers.history()).toEqual([expect.objectContaining({ status: "failed", code: "trigger.revision_not_found" })]);
+    expect(s.executions()).toBe(0);
+  });
+
+  it("switches a rule from a revision to a channel when the revision is cleared with null", async () => {
+    const s = await setup();
+    const rule = await s.triggers.create({ ...s.rule, revision: "sha256:abc" });
+    await expect(s.triggers.update(rule.triggerId, { channel: "stable" })).rejects.toMatchObject({ code: "trigger.revision_conflict" });
+    const updated = await s.triggers.update(rule.triggerId, { revision: null, channel: "stable" });
+    expect(updated).toMatchObject({ channel: "stable" });
+    expect(updated).not.toHaveProperty("revision");
+  });
+
+  it("refuses a rule that sets both revision and channel", async () => {
+    const s = await setup();
+    await expect(s.triggers.create({ ...s.rule, revision: "sha256:abc", channel: "stable" })).rejects.toMatchObject({
+      code: "trigger.revision_conflict",
+    });
   });
 });

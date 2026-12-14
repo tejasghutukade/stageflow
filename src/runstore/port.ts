@@ -595,6 +595,14 @@ export type ListRunStatsFilter = {
  * getWorkspaceDir; the latter returns the opaque run workspace root when a
  * run id is all you have (catalog / rehydrate).
  */
+/** One trigger fire: the run it started, or for a failed fire no run and an error code. */
+export type TriggerFireRecord = {
+  fired_at: string;
+  run_id: string | null;
+  error_code?: string;
+  error?: string;
+};
+
 export interface RunStore {
   /** Pipeline revisions that runs pin. */
   readonly revisions: RevisionStore;
@@ -824,11 +832,10 @@ export interface RunStore {
   listTriggers(): Promise<TriggerRecord[]>;
   /** Record a fire: stamps last_fired_at/last_run_id and appends trigger_fires. Throws if the trigger is missing. */
   recordTriggerFired(id: string, runId: string): Promise<void>;
+  /** Record a fire that started no run, such as one whose revision or channel is not stored. */
+  recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void>;
   /** Newest first. */
-  listTriggerFires(
-    triggerId: string,
-    limit: number,
-  ): Promise<Array<{ fired_at: string; run_id: string }>>;
+  listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]>;
   /** Persist the next computed fire time for a schedule-kind trigger. Throws if the trigger is missing. */
   setTriggerNextRun(id: string, nextRunAt: string): Promise<void>;
   /** Read a single adapter-owned state value for a trigger, or null if unset. */

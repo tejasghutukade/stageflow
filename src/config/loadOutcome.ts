@@ -11,6 +11,7 @@ export type TaskLoadCode =
 export type TriggerLoadCode =
   | "trigger.invalid_shape"
   | "trigger.load_error"
+  | "trigger.revision_conflict"
   | "trigger.unknown_pipeline"
   | "trigger.unknown_task";
 

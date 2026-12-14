@@ -29,6 +29,17 @@ describe("email triggers in the operator console", () => {
     expect(html).not.toContain("never");
   });
 
+  it("shows a rule's channel or revision, and nothing when it follows the files", () => {
+    const channel = renderToStaticMarkup(createElement(EmailTriggerFields, { trigger: { ...rule, channel: "stable" } }));
+    expect(channel).toContain("<dt>Channel</dt>");
+    expect(channel).toContain("stable");
+    const revision = renderToStaticMarkup(createElement(EmailTriggerFields, { trigger: { ...rule, revision: "sha256:abc" } }));
+    expect(revision).toContain("<dt>Revision</dt>");
+    const plain = renderToStaticMarkup(createElement(EmailTriggerFields, { trigger: rule }));
+    expect(plain).not.toContain("<dt>Channel</dt>");
+    expect(plain).not.toContain("<dt>Revision</dt>");
+  });
+
   it("shows disabled rules and optional subject filters", () => {
     const filtered = { ...rule, enabled: false, subjectContains: "hello" };
     expect(emailTriggerFilter(filtered)).toContain("subject contains “hello”");

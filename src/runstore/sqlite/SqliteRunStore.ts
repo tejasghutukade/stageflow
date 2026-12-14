@@ -66,6 +66,7 @@ import {
   type VerificationCheckResult,
   type VerificationCheckResultPatch,
   type ConfigOriginRecord,
+  type TriggerFireRecord,
 } from "../port.js";
 import { projectRunDetail, projectRunSummary, orderStageSnapshots } from "../runProjection.js";
 import { normalizeCatalogPath, normalizeProjectRoot } from "../normalizeCatalogPath.js";
@@ -1785,19 +1786,37 @@ export class SqliteRunStore implements RunStore {
     apply();
   }
 
-  async listTriggerFires(
-    triggerId: string,
-    limit: number,
-  ): Promise<Array<{ fired_at: string; run_id: string }>> {
+  async recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void> {
     await this.ready();
-    return this.db
+    this.db
       .prepare(
-        `SELECT fired_at, run_id FROM trigger_fires
+        `INSERT INTO trigger_fires (trigger_id, run_id, fired_at, error_code, error)
+         VALUES (?, NULL, ?, ?, ?)`,
+      )
+      .run(id, new Date().toISOString(), failure.code, failure.message);
+  }
+
+  async listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
+    await this.ready();
+    const rows = this.db
+      .prepare(
+        `SELECT fired_at, run_id, error_code, error FROM trigger_fires
          WHERE trigger_id = ?
          ORDER BY fired_at DESC, id DESC
          LIMIT ?`,
       )
-      .all(triggerId, limit) as Array<{ fired_at: string; run_id: string }>;
+      .all(triggerId, limit) as Array<{
+      fired_at: string;
+      run_id: string | null;
+      error_code: string | null;
+      error: string | null;
+    }>;
+    return rows.map((row) => ({
+      fired_at: row.fired_at,
+      run_id: row.run_id,
+      ...(row.error_code !== null ? { error_code: row.error_code } : {}),
+      ...(row.error !== null ? { error: row.error } : {}),
+    }));
   }
 
   async setTriggerNextRun(id: string, nextRunAt: string): Promise<void> {

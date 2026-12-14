@@ -31,7 +31,7 @@ const UI_PERSISTENCE_CHOICES: Array<{ value: UiPersistence; label: string; note:
     note: "Each card is also saved as an artifact (kept 30 days unless you promote it). The agent can show existing artifacts and cards can load live data or run buttons. Visitors on the public link do not see console artifacts until you turn on \"Visitors can use tools\".",
   },
 ];
-import { agentsApi, type AgentDefinition, type ChannelContact, type AgentIssue, type AgentRevisionMeta, type BuiltinToolGroup, type ChannelListenerState } from "../../../api/agents";
+import { agentsApi, type AgentDefinition, type ChannelContact, type AgentIssue, type AgentRevisionMeta, type BuiltinToolGroup, type ChannelListenerState, type EntryRevisionPin } from "../../../api/agents";
 import { fetchMemories, type MemorySummary } from "../../../api";
 import { MONO, NOWRAP } from "../agentsTokens";
 import {
@@ -995,6 +995,7 @@ export function AgentDefinitionForm({
           </div>
           {webChat.enabled ? (
             <div className="flex flex-col gap-2 px-3.5 py-3">
+              <EntryRevisionNote pin={webChat} />
               {webChatUrl && !rotating ? (
                 <div className="flex items-center justify-between gap-3">
                   <span className={`${MONO} min-w-0 truncate text-xs text-[var(--sf-text-1)]`} title={webChatUrl}>
@@ -1180,7 +1181,7 @@ export function AgentDefinitionForm({
                   ]}
                   onChange={
                     update
-                      ? (value) => update({ ...def, channel: value === "" ? undefined : { connection_id: value, allow_from: def.channel?.allow_from ?? [] } })
+                      ? (value) => update({ ...def, channel: value === "" ? undefined : { ...def.channel, connection_id: value, allow_from: def.channel?.allow_from ?? [] } })
                       : undefined
                   }
                 />
@@ -1199,6 +1200,7 @@ export function AgentDefinitionForm({
                   </span>
                   {(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider === "imessage" ? <ChannelContactInfo agentId={def.id} allowFrom={def.channel.allow_from} /> : null}
                   <ChannelStatus agentId={def.id} provider={(options.connections ?? []).find((c) => c.id === def.channel!.connection_id)?.provider} enabled={def.enabled} />
+                  <EntryRevisionNote pin={def.channel} />
                   <FieldMessages {...at("channel.allow_from")} />
                   <FieldMessages {...at("channel.connection_id")} />
                 </div>
@@ -1254,6 +1256,7 @@ export function AgentDefinitionForm({
                   </Field>
                 </div>
               ) : null}
+              {def.schedule ? <EntryRevisionNote pin={def.schedule} /> : null}
             </div>
           </ListGroup>
         </Section>
@@ -1420,5 +1423,21 @@ function AgentMemoriesField({
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Read-only: the revision an entry point's new sessions open on, when its YAML pins one. */
+export function EntryRevisionNote({ pin }: { pin: EntryRevisionPin }) {
+  if (pin.channel === undefined && pin.revision === undefined) return null;
+  return (
+    <span className="text-[11px] leading-normal text-[var(--sf-text-3)]">
+      New sessions open on{" "}
+      {pin.channel !== undefined ? (
+        <>channel <span className={MONO}>{pin.channel}</span></>
+      ) : (
+        <>revision <span className={MONO}>{pin.revision}</span></>
+      )}
+      . Set in the agent&apos;s YAML; publish with <span className={MONO}>sf publish</span>.
+    </span>
   );
 }

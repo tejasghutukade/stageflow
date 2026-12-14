@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.30] - 2026-12-14
+
+### Added
+- Channels: a named pointer, such as `stable`, to a stored pipeline or agent revision. `latest` is reserved and stays the default: a pipeline compiles from its files when a run starts. Triggers (`*.trigger.yaml`) and email trigger rules take an optional `revision:` (a pipeline hash) or `channel:`. Each fire runs that stored revision instead of the files, and the run records the hash. Setting both is `trigger.revision_conflict`. A revision that isn't stored fails the fire with `trigger.revision_not_found`, recorded in the trigger's fire history with no run. See [Revisions and channels](docs/yaml-catalog.md#revisions-and-channels).
+- `sf publish <pipeline-file|agent-id> --channel <name> [--revision <hash|n>] [--json]` points a channel at a revision. Without `--revision`, it compiles and stores the pipeline's current files, or reads the agent's file and uses its current revision; an agent file with an invalid edit is refused with `agent.invalid`. The same service backs `POST /api/channels`, `GET /api/channels?target=…` and the MCP tool `publish_channel` (toolset `triggers`).
+- Agent entry points can pin an agent revision: `schedule`, `web_chat` and `channel` in `*.agent.yaml` take `revision:` (a number) or `channel:`. New sessions from that entry point open on it; console, CLI, MCP and eval sessions still take the current revision. An unpublished channel fails the session with `agent.revision_not_found`. A pin freezes instructions, model and tools; access settings, enablement and the open-channel check still come from the current revision, and authenticated conversations still end when the current revision changes. See [Entry point revisions](docs/yaml-catalog.md#agent-entry-revisions).
+- A2A publications take `channel` or `pipeline_revision`; each task starts from that stored pipeline revision. An unpublished one fails `invoke` with `not-found`.
+- The console shows a trigger's revision or channel, a failed fire in its recent fires, an agent entry point's pin, and an A2A publication's channel.
+
+### Changed
+- **Breaking for other `RevisionStore` implementations:** the `stageflow/kernel` `RevisionStore` interface gains `setChannel`, `getChannel` and `listChannels`, and `RevisionStoreFixture` for `defineRevisionStoreConformance` gains a required `seedAgentRevision`. `stageflow/kernel` now also exports `MemoryRevisionStore` and the channel types.
+- A run is now pinned to a catalog revision when its project folder and pipeline path name the same place through a symlink (for example macOS `/var` and `/private/var`). Such runs were left unpinned before.
+- Run store schema 42: a `catalog_channels` table, `trigger_fires` rows may have no run and carry an error code, and agent sessions record the current revision they opened under. Pipeline channels are scoped to their project.
+
 ## [0.73.29] - 2026-12-13
 
 ### Added

@@ -159,11 +159,29 @@ const limitsSchema = z
   })
   .prefault({});
 
-const scheduleSchema = z.strictObject({
-  cron: nonEmpty.refine(isValidCron, "Invalid cron expression"),
-  timezone: nonEmpty.optional(),
-  message: nonEmpty.optional(),
-});
+/**
+ * An entry point (schedule, web chat, channel) may pin the revision its new sessions open on:
+ * a stored revision number, or a published channel resolved when each session opens.
+ */
+const entryRevisionFields = {
+  revision: z.number().int().positive().optional(),
+  channel: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "Use lowercase letters, digits, '.', '_' or '-'").optional(),
+};
+
+function oneEntryRevision(value: { revision?: number | undefined; channel?: string | undefined }, ctx: z.core.$RefinementCtx): void {
+  if (value.revision !== undefined && value.channel !== undefined) {
+    ctx.addIssue({ code: "custom", message: "Set revision or channel, not both", path: ["revision"] });
+  }
+}
+
+const scheduleSchema = z
+  .strictObject({
+    cron: nonEmpty.refine(isValidCron, "Invalid cron expression"),
+    timezone: nonEmpty.optional(),
+    message: nonEmpty.optional(),
+    ...entryRevisionFields,
+  })
+  .superRefine(oneEntryRevision);
 
 export const WEB_CHAT_SLUG_PATTERN = /^[a-z0-9]{16,32}$/;
 
@@ -176,7 +194,9 @@ const webChatSchema = z
     slug: z.string().regex(WEB_CHAT_SLUG_PATTERN, "Use 16 to 32 lowercase letters or digits").optional(),
     rate_limit_per_minute: z.number().int().min(1).max(120).default(10),
     max_message_chars: z.number().int().min(1).max(20_000).default(4_000),
+    ...entryRevisionFields,
   })
+  .superRefine(oneEntryRevision)
   .prefault({});
 
 const channelSchema = z.strictObject({
@@ -187,7 +207,8 @@ const channelSchema = z.strictObject({
     .array(z.string().trim().regex(SENDER_ENTRY, "Use an email, a +phone number, @domain, a Slack user id, a Telegram user id or @username, or *"))
     .default([])
     .refine((list) => new Set(list.map(normalizeEntry)).size === list.length, "Duplicate sender"),
-});
+  ...entryRevisionFields,
+}).superRefine(oneEntryRevision);
 
 const agentDefinitionObject = z.strictObject({
   id: z

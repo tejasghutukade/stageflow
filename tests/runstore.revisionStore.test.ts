@@ -7,6 +7,21 @@ import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
 import { defineRevisionStoreConformance } from "../src/conformance/revisionStoreConformance.js";
+import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
+
+defineRevisionStoreConformance("memory", () => {
+  const agentRevisions = new Set<string>();
+  const key = (owner: string, projectKey: string, agentId: string, revision: number) =>
+    `${owner}|${projectKey}|${agentId}|${revision}`;
+  return {
+    store: new MemoryRevisionStore(async (owner, projectKey, agentId, revision) =>
+      agentRevisions.has(key(owner.id, projectKey, agentId, revision)),
+    ),
+    seedAgentRevision: async (owner, projectKey, agentId, revision) => {
+      agentRevisions.add(key(owner.id, projectKey, agentId, revision));
+    },
+  };
+});
 
 defineRevisionStoreConformance("sqlite", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-revision-store-"));
@@ -14,6 +29,13 @@ defineRevisionStoreConformance("sqlite", async () => {
   applyPendingMigrations(db);
   return {
     store: new SqliteRevisionStore(db),
+    seedAgentRevision: async (owner, projectKey, agentId, revision) => {
+      db.prepare(
+        `INSERT INTO agent_revisions
+           (owner_scope, project_key, agent_id, revision, definition_json, yaml_text, source, created_at)
+         VALUES (?, ?, ?, ?, '{}', '', 'file', ?)`,
+      ).run(owner.id, projectKey, agentId, revision, new Date().toISOString());
+    },
     dispose: async () => {
       db.close();
       await rm(dir, { recursive: true, force: true });
@@ -38,6 +60,10 @@ describe("migration 034 catalog revisions", () => {
   });
 
   it("applies on a fresh store", () => {
+    const fresh = new Database(":memory:");
+    applyPendingMigrations(fresh);
+    expect(fresh.prepare("SELECT count(*) AS n FROM catalog_channels").get()).toEqual({ n: 0 });
+    fresh.close();
     const db = new Database(":memory:");
     applyPendingMigrations(db);
     expect(db.prepare("SELECT count(*) AS n FROM catalog_revisions").get()).toEqual({ n: 0 });
