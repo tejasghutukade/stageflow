@@ -163,10 +163,7 @@ function openIdentityDatabase(filename: string): Database.Database {
       db.exec(SCHEMA);
       db.pragma(`user_version = ${IDENTITY_SCHEMA_VERSION}`);
     } else if (version === 1) {
-      db.pragma("foreign_keys = OFF");
-      copyV1(db);
-      db.pragma("foreign_keys = ON");
-      db.pragma(`user_version = ${IDENTITY_SCHEMA_VERSION}`);
+      upgradeV1(db);
     }
   } catch (error) {
     try { db.close(); } catch { /* already closed */ }
@@ -180,7 +177,31 @@ function column(db: Database.Database, table: string, name: string): string {
   return rows.some((row) => row.name === name) ? name : "NULL";
 }
 
+/**
+ * Rebuilds a v1 file's tables with `owner_scope` in their keys. The copy, the drops, the renames and the
+ * version bump commit together, so an interrupted upgrade leaves the v1 file as it was. `foreign_keys`
+ * must be switched off outside the transaction, because SQLite ignores that pragma inside one.
+ */
+function upgradeV1(db: Database.Database): void {
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      if ((db.pragma("user_version", { simple: true }) as number) !== 1) return;
+      copyV1(db);
+      db.pragma(`user_version = ${IDENTITY_SCHEMA_VERSION}`);
+    }).immediate();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
+function hasTable(db: Database.Database, table: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+}
+
 function copyV1(db: Database.Database): void {
+  // A file left by an upgrade that failed before this one was transactional may still hold these.
+  for (const table of TABLES) db.exec(`DROP TABLE IF EXISTS identity_v2_${table.slice("identity_".length)}`);
   db.exec(SCHEMA.replaceAll("identity_", "identity_v2_"));
   const sessionParent = column(db, "identity_sessions", "parent_session");
   const sessionEvidence = column(db, "identity_sessions", "evidence_at");
@@ -189,30 +210,33 @@ function copyV1(db: Database.Database): void {
   const grantElevated = column(db, "identity_grants", "elevated_assurance");
   const grantUntil = column(db, "identity_grants", "elevated_until");
   const connectionSecret = column(db, "identity_connections", "secret");
-  db.exec(`
-    INSERT INTO identity_v2_workspace (owner_scope, id) SELECT 'local', id FROM identity_workspace;
-    INSERT INTO identity_v2_connections (owner_scope, workspace, id, config, secret, active)
-      SELECT 'local', workspace, id, config, ${connectionSecret}, active FROM identity_connections;
-    INSERT INTO identity_v2_principals (owner_scope, workspace, id, connection, subject, account, mapping_source, permission, revision, active)
-      SELECT 'local', workspace, id, connection, subject, account, mapping_source, permission, revision, active FROM identity_principals;
-    INSERT INTO identity_v2_sessions (owner_scope, workspace, id, principal, agent, expires, principal_revision, active, parent_session, evidence_at, refresh_secret)
-      SELECT 'local', workspace, id, principal, agent, expires, principal_revision, active, ${sessionParent}, ${sessionEvidence}, ${sessionRefresh} FROM identity_sessions;
-    INSERT INTO identity_v2_grants (owner_scope, workspace, id, session, actions, resources, expires, active, assurance, elevated_assurance, elevated_until)
-      SELECT 'local', workspace, id, session, actions, resources, expires, active, ${grantAssurance}, ${grantElevated}, ${grantUntil} FROM identity_grants;
-    INSERT INTO identity_v2_replays (owner_scope, workspace, connection, assertion, expires)
-      SELECT 'local', workspace, connection, assertion, expires FROM identity_replays;
-    INSERT INTO identity_v2_bindings (owner_scope, workspace, conversation, session, agent, revision)
-      SELECT 'local', workspace, conversation, session, agent, revision FROM identity_bindings;
-    INSERT INTO identity_v2_audit (owner_scope, id, workspace, principal, conversation, outcome, reason, at)
-      SELECT 'local', id, workspace, principal, conversation, outcome, reason, at FROM identity_audit;
-    INSERT INTO identity_v2_disclosures (owner_scope, workspace, session, resource, version)
-      SELECT 'local', workspace, session, resource, version FROM identity_disclosures;
-    INSERT INTO identity_v2_oidc_transactions (owner_scope, workspace, state, connection, agent, verifier, nonce, redirect, expires)
-      SELECT 'local', workspace, state, connection, agent, verifier, nonce, redirect, expires FROM identity_oidc_transactions;
-    INSERT INTO identity_v2_step_up (owner_scope, workspace, token_hash, session, agent, account, principal, expires, used)
-      SELECT 'local', workspace, token_hash, session, agent, account, principal, expires, used FROM identity_step_up;
-  `);
-  for (const table of TABLES) db.exec(`DROP TABLE ${table}`);
+  // v1 stamped user_version 1 from its first release and added later tables on open, so an older v1 file
+  // can lack some of them. A missing table has no rows to copy.
+  const copies: Array<[string, string]> = [
+    ["identity_workspace", "INSERT INTO identity_v2_workspace (owner_scope, id) SELECT 'local', id FROM identity_workspace"],
+    ["identity_connections", `INSERT INTO identity_v2_connections (owner_scope, workspace, id, config, secret, active)
+      SELECT 'local', workspace, id, config, ${connectionSecret}, active FROM identity_connections`],
+    ["identity_principals", `INSERT INTO identity_v2_principals (owner_scope, workspace, id, connection, subject, account, mapping_source, permission, revision, active)
+      SELECT 'local', workspace, id, connection, subject, account, mapping_source, permission, revision, active FROM identity_principals`],
+    ["identity_sessions", `INSERT INTO identity_v2_sessions (owner_scope, workspace, id, principal, agent, expires, principal_revision, active, parent_session, evidence_at, refresh_secret)
+      SELECT 'local', workspace, id, principal, agent, expires, principal_revision, active, ${sessionParent}, ${sessionEvidence}, ${sessionRefresh} FROM identity_sessions`],
+    ["identity_grants", `INSERT INTO identity_v2_grants (owner_scope, workspace, id, session, actions, resources, expires, active, assurance, elevated_assurance, elevated_until)
+      SELECT 'local', workspace, id, session, actions, resources, expires, active, ${grantAssurance}, ${grantElevated}, ${grantUntil} FROM identity_grants`],
+    ["identity_replays", `INSERT INTO identity_v2_replays (owner_scope, workspace, connection, assertion, expires)
+      SELECT 'local', workspace, connection, assertion, expires FROM identity_replays`],
+    ["identity_bindings", `INSERT INTO identity_v2_bindings (owner_scope, workspace, conversation, session, agent, revision)
+      SELECT 'local', workspace, conversation, session, agent, revision FROM identity_bindings`],
+    ["identity_audit", `INSERT INTO identity_v2_audit (owner_scope, id, workspace, principal, conversation, outcome, reason, at)
+      SELECT 'local', id, workspace, principal, conversation, outcome, reason, at FROM identity_audit`],
+    ["identity_disclosures", `INSERT INTO identity_v2_disclosures (owner_scope, workspace, session, resource, version)
+      SELECT 'local', workspace, session, resource, version FROM identity_disclosures`],
+    ["identity_oidc_transactions", `INSERT INTO identity_v2_oidc_transactions (owner_scope, workspace, state, connection, agent, verifier, nonce, redirect, expires)
+      SELECT 'local', workspace, state, connection, agent, verifier, nonce, redirect, expires FROM identity_oidc_transactions`],
+    ["identity_step_up", `INSERT INTO identity_v2_step_up (owner_scope, workspace, token_hash, session, agent, account, principal, expires, used)
+      SELECT 'local', workspace, token_hash, session, agent, account, principal, expires, used FROM identity_step_up`],
+  ];
+  for (const [table, sql] of copies) if (hasTable(db, table)) db.exec(sql);
+  for (const table of TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
   for (const table of [...TABLES].reverse()) db.exec(`ALTER TABLE identity_v2_${table.slice("identity_".length)} RENAME TO ${table}`);
 }
 
@@ -305,6 +329,10 @@ class SqliteIdentityTables implements IdentityTables {
 
   deleteGrantsForSession(owner: string, workspace: string, sessionId: string): void {
     this.db.prepare("DELETE FROM identity_grants WHERE owner_scope = ? AND workspace = ? AND session = ?").run(owner, workspace, sessionId);
+  }
+
+  deleteStepUpsForSession(owner: string, workspace: string, sessionId: string): void {
+    this.db.prepare("DELETE FROM identity_step_up WHERE owner_scope = ? AND workspace = ? AND session = ?").run(owner, workspace, sessionId);
   }
 
   deleteSession(owner: string, workspace: string, sessionId: string): void {

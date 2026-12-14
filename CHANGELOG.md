@@ -13,10 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `stageflow/kernel`, `stageflow/conformance` and `stageflow` can be imported by another program without `OPENUI_TELEMETRY_DISABLED=1` set first. Loading `@openuidev/lang-core` used to throw `Refusing to load @openuidev/lang-core` unless the CLI or the Host had set it; Stageflow now sets OpenUI's opt-out itself just before lang-core loads. `stageflow/kernel` and `stageflow/conformance` leave `DO_NOT_TRACK` as it is.
 
-## [0.73.32] - 2026-12-13
+## [0.73.32] - 2026-12-14
 
 ### Changed
-- Internal: consumer identity store behind an async `IdentityStorePort`; no behaviour change. Callers await the port. `ConsumerIdentityStore` stays exported, deprecated, and its methods now return Promises (a breaking signature change of that deprecated export). `ConsumerAuthorization` methods that read or write identity also return Promises. Identity tables record `owner_scope` in `identity/consumer-identity.db` (identity schema version 2).
+- Internal: consumer identity store behind an async `IdentityStorePort`; no behaviour change. Callers await the port. `ConsumerIdentityStore` stays exported, deprecated, and its methods now return Promises (a breaking signature change of that deprecated export); `onChange` now returns `Promise<() => void>`, and `closeAsync()` stays as an alias of `close()`. `ConsumerAuthorization` methods that read or write identity also return Promises. Identity tables record `owner_scope` in `identity/consumer-identity.db` (identity schema version 2). The first start upgrades that file in one transaction, so an interrupted upgrade leaves it as it was; earlier releases cannot open an upgraded file, so back it up before upgrading if you may roll back.
+
+### Fixed
+- Consumer identity: a channel sender whose grant an operator revokes while their message is being admitted no longer gets a new grant.
+- Consumer identity: an expired channel session that an unused step-up link still pointed at no longer makes the next session in that workspace fail with a foreign key error.
 
 ## [0.73.31] - 2026-12-14
 

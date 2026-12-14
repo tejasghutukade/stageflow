@@ -210,6 +210,11 @@ export class ConsumerIdentityStore implements IdentityAccess {
   close(): Promise<void> {
     return this.port.close();
   }
+
+  /** @deprecated Use `close()`, which is async now. */
+  closeAsync(): Promise<void> {
+    return this.close();
+  }
 }
 
 export function memoryIdentityAccess(store: import("./memoryStore.js").MemoryIdentityStore, workspaceId: string, owner: OwnerScope = LOCAL_OWNER): IdentityAccess {

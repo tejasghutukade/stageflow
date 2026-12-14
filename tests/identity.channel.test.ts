@@ -187,6 +187,24 @@ describe("channel sender admission", () => {
     })).toMatchObject({ outcome: "unmapped", reason: "sender_unmapped" });
   });
 
+  it("denies a sender whose grant is revoked while admission is between its check and the new grant", async () => {
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const admitted = await auth.admitChannelSender({
+      agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
+    });
+    if (admitted.outcome !== "admitted") throw new Error(admitted.reason);
+    const grantId = (await store.resolve(admitted.sessionId, "help")).grantId;
+    const latest = store.port.latestChannelSession.bind(store.port);
+    vi.spyOn(store.port, "latestChannelSession").mockImplementationOnce(async (...args) => {
+      const seen = await latest(...args);
+      await store.revoke("grant", grantId);
+      return seen;
+    });
+    expect(await auth.admitChannelSender({
+      agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
+    })).toMatchObject({ outcome: "unmapped", reason: "grant_revoked" });
+  });
+
   it("refuses a channel bearer on web admission and a handoff connection on a channel", async () => {
     const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     await auth.admitChannelSender({

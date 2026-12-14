@@ -183,6 +183,10 @@ class MemoryIdentityTables implements IdentityTables {
     this.data.grants = this.data.grants.filter((row) => !(row.owner === owner && row.workspace === workspace && row.session === sessionId));
   }
 
+  deleteStepUpsForSession(owner: string, workspace: string, sessionId: string): void {
+    this.data.stepUps = this.data.stepUps.filter((row) => !(row.owner === owner && row.workspace === workspace && row.session === sessionId));
+  }
+
   deleteSession(owner: string, workspace: string, sessionId: string): void {
     this.data.sessions = this.data.sessions.filter((row) => !(row.owner === owner && row.workspace === workspace && row.id === sessionId));
   }

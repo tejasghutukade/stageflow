@@ -74,6 +74,7 @@ export interface IdentityTables {
   deleteBindingsForSession(owner: string, workspace: string, sessionId: string): void;
   deleteDisclosuresForSession(owner: string, workspace: string, sessionId: string): void;
   deleteGrantsForSession(owner: string, workspace: string, sessionId: string): void;
+  deleteStepUpsForSession(owner: string, workspace: string, sessionId: string): void;
   deleteSession(owner: string, workspace: string, sessionId: string): void;
   setEvidence(owner: string, workspace: string, sessionId: string, at: number): number;
   evidenceAt(owner: string, workspace: string, sessionId: string): number | null;

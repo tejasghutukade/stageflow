@@ -1,6 +1,6 @@
 import type { CustomerDataAdapter, SenderLookup } from "./customerApi.js";
 import type { IdentityAccess } from "./store.js";
-import { CHANNEL_GRANT_MS, CHANNEL_SENDER_CACHE_MS, type ChannelAssurance, type ChannelProvider } from "./types.js";
+import { CHANNEL_GRANT_MS, CHANNEL_SENDER_CACHE_MS, ConsumerAccessError, type ChannelAssurance, type ChannelProvider } from "./types.js";
 
 export type ChannelAdmission =
   | { outcome: "not_required" }
@@ -80,7 +80,19 @@ export async function admitChannelSender(
   }
 
   const expiresAt = await port.currentTime(owner, workspaceId) + CHANNEL_GRANT_MS;
-  const opened = await port.openChannelSession(owner, workspaceId, channel.id, input.agentId, subject, expiresAt, channel.assurance);
+  let opened: { sessionId: string; token: string };
+  try {
+    opened = await port.openChannelSession(owner, workspaceId, channel.id, input.agentId, subject, expiresAt, channel.assurance);
+  } catch (error) {
+    // The store refuses to open a grant when the sender or their latest grant was revoked after the checks above.
+    if (!(error instanceof ConsumerAccessError)) throw error;
+    const current = await port.principalState(owner, workspaceId, channel.id, subject);
+    if (!current?.active) return deny("sender_revoked", current?.id ?? principal.id);
+    const now = await port.currentTime(owner, workspaceId);
+    const revoked = await port.latestChannelSession(owner, workspaceId, principal.id, input.agentId);
+    if (revoked && !revoked.grantActive && revoked.expires > now) return deny("grant_revoked", principal.id);
+    throw error;
+  }
   return { outcome: "admitted", sessionId: opened.sessionId, accountId: accountId.accountId, assurance: channel.assurance };
 }
 

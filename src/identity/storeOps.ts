@@ -404,13 +404,20 @@ export class IdentityStoreLogic {
   }
 
   openChannelSession(owner: string, workspace: string, connectionIdValue: string, agentId: string, subject: string, expiresAt: number, assurance: ChannelAssurance): { sessionId: string; token: string } {
-    const row = this.connectionRow(owner, workspace, connectionIdValue);
-    const channel = readChannel(row.config, row.active === 1);
-    if (!channel || !channel.active || channel.agentId !== agentId || channel.assurance !== assurance) {
-      throw new ConsumerAccessError("identity.verification_required");
-    }
-    const token = this.establishSession(owner, workspace, connectionIdValue, agentId, subject, `channel:${randomUUID()}`, expiresAt, assurance);
-    return { sessionId: digest(token), token };
+    return this.tables.transaction(() => {
+      const row = this.connectionRow(owner, workspace, connectionIdValue);
+      const channel = readChannel(row.config, row.active === 1);
+      if (!channel || !channel.active || channel.agentId !== agentId || channel.assurance !== assurance) {
+        throw new ConsumerAccessError("identity.verification_required");
+      }
+      // Admission checks the latest grant before it calls here, but a revoke can land between that read and
+      // this write. Checking again in the same transaction keeps a revoked sender from getting a new grant.
+      const principal = this.tables.getPrincipalBySubject(owner, workspace, connectionIdValue, subject);
+      const latest = principal ? this.tables.latestSession(owner, workspace, principal.id, agentId) : undefined;
+      if (latest && latest.grant_active !== 1 && latest.expires > this.now()) throw new ConsumerAccessError("identity.verification_required");
+      const token = this.establishSession(owner, workspace, connectionIdValue, agentId, subject, `channel:${randomUUID()}`, expiresAt, assurance);
+      return { sessionId: digest(token), token };
+    });
   }
 
   registerService(owner: string, workspace: string, id: string, accountId: string, permission: ConsumerPermission): void {
@@ -635,6 +642,7 @@ export class IdentityStoreLogic {
       this.tables.deleteBindingsForSession(owner, workspace, id);
       this.tables.deleteDisclosuresForSession(owner, workspace, id);
       this.tables.deleteGrantsForSession(owner, workspace, id);
+      this.tables.deleteStepUpsForSession(owner, workspace, id);
       this.tables.deleteSession(owner, workspace, id);
     }
   }
