@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdtemp } from "node:fs/promises";
@@ -185,7 +187,7 @@ describe("MCP connect-time toolsets", () => {
       runChangeBus: createRunChangeBus(),
     });
     httpServer = createServer((req, res) => {
-      void handler!.handle(req, res).catch((err: unknown) => {
+      void runWithOwner(LOCAL_OWNER, () => handler!.handle(req, res)).catch((err: unknown) => {
         if (!res.headersSent) {
           res.writeHead(500);
           res.end(String(err));

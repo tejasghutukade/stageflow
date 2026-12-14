@@ -111,7 +111,11 @@ The Host calls it:
 
 A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores.
 
-Host configuration is shared by every owner: provider credentials under `$STAGEFLOW_HOME`, connections, the catalog the Host serves, settings, triggers and retention (`gc`). How a platform authenticates a tenant and maps it to an owner is the resolver's job.
+Every owner shares the catalog the Host serves, settings, triggers and retention (`gc`).
+
+Credentials are not shared. Model access, channel connections, console MCP servers and the Cursor key are read as the owner of the run or request. The local implementations keep them under `$STAGEFLOW_HOME` for the local owner only and refuse any other owner (`MODEL_ACCESS_OWNER_UNSUPPORTED`, `SECRET_OWNER_UNSUPPORTED`). For another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Channels and console MCP servers are not available to other owners yet.
+
+How a platform authenticates a tenant and maps it to an owner is the resolver's job. The eval engine's callbacks skip the resolver: they carry their eval run's token, which names the owner.
 
 ## What still uses disk
 

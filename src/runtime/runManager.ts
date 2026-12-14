@@ -1742,6 +1742,7 @@ export class RunManager {
     let report: RetentionSweepReport;
     try {
       report = await runRetentionSweep(this.options.store, this.a2aStore, {
+        artifactOwner: this.options.entryOwner,
         execute,
         now: options.now,
         windows: options.windows,

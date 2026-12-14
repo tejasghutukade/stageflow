@@ -790,7 +790,7 @@ async function recentStageCosts(c: Ctx, target: { pipelinePath?: string; stageId
   if (target.stageId === undefined) return [];
   const pipelines = [`standalone-${target.stageId}`];
   if (target.pipelinePath !== undefined) pipelines.push(target.pipelinePath);
-  const summaries = (await evalCall(() => Promise.all(pipelines.map((pipeline) => c.store.listRuns({ pipeline }))))).flat();
+  const summaries = (await evalCall(() => Promise.all(pipelines.map((pipeline) => c.store.listRuns({ pipeline, owner: getRequestOwner() }))))).flat();
   summaries.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
   const costs: number[] = [];
   for (const summary of summaries) {
@@ -1506,6 +1506,7 @@ async function casesFromRunsBody(c: Ctx, projectRoot: string, body: Record<strin
   if (!runIds || runIds.length === 0) throw bad(`"run_ids" must be a non-empty array`);
   if (resolved.value.stageId === undefined) throw bad("target does not name a stage");
   return casesFromRuns({
+    owner: getRequestOwner(),
     store: c.store,
     runIds,
     target: {
@@ -1658,6 +1659,7 @@ async function handleCandidates(c: Ctx): Promise<void> {
   const stageId = resolved.value.stageId;
   if (stageId === undefined) throw bad("target does not name a stage");
   const items = await evalCall(() => listDatasetCandidates({
+    owner: getRequestOwner(),
     store: c.store,
     target: {
       stageId,

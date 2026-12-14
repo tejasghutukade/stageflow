@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { A2aStore } from "../src/a2a/store.js";
 import { artifactIdFromRelative } from "../src/artifacts/keys.js";
@@ -208,6 +208,17 @@ async function getRecord(store: RunStore, route: string): Promise<{ status: numb
 }
 
 describe("indexed artifacts follow run retention", () => {
+  it("repairs indexed artifacts for every run's owner without being given the Host's owner", async () => {
+    const project = await temp("sf-art-owner-proj-");
+    const { store, db, root } = await openStore();
+    const a2a = new A2aStore(root, db);
+    await indexFiles(store, { "small.txt": "tiny" }, project);
+    const repair = vi.spyOn(store, "repairMissingIndexedArtifacts");
+
+    await runRetentionSweep(store, a2a, { now: new Date("2026-06-01T00:00:00.000Z"), execute: true });
+    expect(repair.mock.calls.map(([owner]) => owner.id)).toEqual([LOCAL_OWNER.id]);
+  });
+
   it("expires only the files slim drops, leaves a published row, and keeps expired_at", async () => {
     const project = await temp("sf-art-slim-proj-");
     const { store, db, root } = await openStore();

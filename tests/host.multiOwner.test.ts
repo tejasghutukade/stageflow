@@ -201,4 +201,54 @@ describe("one Host serving two owners on the in-memory kernel stores", () => {
       expect((await api(host, BOB, `/api/runs/${aliceRun}`)).status).toBe(404);
     });
   });
+
+  it("keeps an MCP session to the owner that opened it", async () => {
+    const rootDir = await project();
+    const run = new MemoryRunStore({ workspaceRoot: await scratch("sf-multi-owner-ws-") });
+    const host = await createHost({
+      stores: {
+        run,
+        runEvents: new MemoryRunEventStore({ runs: run }),
+        revisions: run.revisions,
+        timers: new MemoryTimerStore(),
+        inboundEvents: new MemoryInboundEventStore(),
+      },
+      blobs: new MemoryBlobStore(),
+      agent: stageKeyedAgent({}),
+      rootDir,
+      cwd: rootDir,
+      listen: { port: 0 },
+      uiDistDir: path.join(rootDir, "no-ui"),
+      resolveOwner,
+    });
+    cleanups.push(() => host.close());
+    const post = (owner: OwnerScope, body: unknown, sessionId?: string) =>
+      fetch(host.mcpUrl, {
+        method: "POST",
+        headers: {
+          ...as(owner),
+          Accept: "application/json, text/event-stream",
+          ...(sessionId !== undefined ? { "mcp-session-id": sessionId } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    const opened = await post(ALICE, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+    });
+    expect(opened.status).toBe(200);
+    const sessionId = opened.headers.get("mcp-session-id");
+    expect(sessionId).toBeTruthy();
+    await opened.text();
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+
+    const stolen = await post(BOB, list, sessionId!);
+    expect(stolen.status).toBe(404);
+    await stolen.text();
+    const own = await post(ALICE, list, sessionId!);
+    expect(own.status).toBe(200);
+    await own.text();
+  });
 });

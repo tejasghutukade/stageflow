@@ -734,6 +734,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
     if (stageId === undefined) throw bad("target does not name a stage");
     return evalDep(() =>
       casesFromRuns({
+        owner: getRequestOwner(),
         store,
         runIds,
         target: {

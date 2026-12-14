@@ -3,7 +3,8 @@ import type { OwnerScope } from "./ownerScope.js";
 
 /**
  * True when the run exists and another owner started it. A missing run is not hidden: the caller's own
- * lookup answers it, so another owner's run and no run at all look the same.
+ * lookup answers it, so another owner's run and no run at all look the same. Any other store failure is
+ * rethrown, so the check never lets a request through on an error.
  */
 export async function runHiddenFrom(
   store: Pick<RunStore, "readRunMeta">,
@@ -13,8 +14,9 @@ export async function runHiddenFrom(
   let stored: string;
   try {
     stored = (await store.readRunMeta(runId)).ownerScope;
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Run not found")) return false;
+    throw error;
   }
   return stored !== owner.id;
 }

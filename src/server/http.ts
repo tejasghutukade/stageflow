@@ -464,6 +464,11 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         });
         return true;
       }
+      // The eval engine's callback authenticates with its eval run token, which also names the owner: no resolver.
+      if (isEvalInternalPath(pathname)) {
+        if (!assertAllowedHttpAccess(allowedHosts, req, res)) return true;
+        if (await runsGetCall(() => handleEvalInternalRoutes(req, method, pathname, evalServices, res, json))) return true;
+      }
       if (pathname.startsWith("/api/")) {
         if (
           !assertAllowedHttpAccess(allowedHosts, req, res, {
@@ -508,7 +513,6 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           return true;
         }
         if (await runsGetCall(() => liveView.handle(req, res))) return true;
-        if (isEvalInternalPath(pathname) && (await runsGetCall(() => handleEvalInternalRoutes(req, method, pathname, evalServices, res, json)))) return true;
 
         if (method === "POST" && isAuthoringTurnPath(pathname)) {
           const refused = hostWorkRefusal();
