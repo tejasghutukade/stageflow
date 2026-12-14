@@ -333,6 +333,20 @@ describe("publication editing", () => {
   });
 });
 
+describe("A2A publication revision", () => {
+  it("keeps a publication's channel or pipeline revision through a save", () => {
+    const base = {
+      id: "p", name: "P", description: "d", project_root: "proj", pipeline: "a.pipeline.yaml", goal: "g",
+      allowed_callers: [], results: { stage: "done", include_payload: true, artifacts: [] }, caller_answerable_stages: [],
+    };
+    expect(publicationBody(projectA2aPublication({ ...base, channel: "stable" }))).toMatchObject({ channel: "stable" });
+    expect(publicationBody(projectA2aPublication({ ...base, pipeline_revision: "sha256:abc" }))).toMatchObject({
+      pipeline_revision: "sha256:abc",
+    });
+    expect(publicationBody(projectA2aPublication(base))).not.toHaveProperty("channel");
+  });
+});
+
 describe("A2A API client", () => {
   it("calls the routes with the right methods and bodies", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ state: "disabled" }));

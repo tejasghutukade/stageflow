@@ -244,6 +244,11 @@ export class A2aInvocations {
           ...(publication.ref !== undefined ? { ref: publication.ref } : {}),
         },
         owner: LOCAL_OWNER,
+        ...(publication.pipeline_revision !== undefined
+          ? { revision: { hash: publication.pipeline_revision } }
+          : publication.channel !== undefined
+            ? { revision: { channel: publication.channel } }
+            : {}),
       },
       { key: submissionKey, requestHash: hash },
     );
@@ -658,6 +663,9 @@ function mapStartFailure(result: { reason: string; status?: number; code?: strin
   }
   if (result.status === 409) {
     return new A2aApplicationError("message-conflict", result.reason);
+  }
+  if (result.code === "revision.not_found") {
+    return new A2aApplicationError("not-found", result.reason);
   }
   return new A2aApplicationError("invalid-input", result.reason);
 }

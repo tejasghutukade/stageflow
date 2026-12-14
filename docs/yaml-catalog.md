@@ -1311,13 +1311,33 @@ An agent is a project-owned definition. The file name is the agent id: `agents/<
 | `guardrails` | no | `{ block_patterns: [regex] }` — applied to assistant text after each turn |
 | `evals` | no | `{ groundedness: bool }` |
 | `observability` | no | `{ capture: off\|metadata\|full, otlp: bool }` |
-| `channel` | no | `{ connection_id, allow_from: [email \| +phone \| @domain \| *] }` — the one connection the agent answers on; an empty `allow_from` lets nobody in. The old `channels: [{ connection_id }]` list still loads as one `channel` |
+| `channel` | no | `{ connection_id, allow_from: [email \| +phone \| @domain \| *], revision?, channel? }` — the one connection the agent answers on; an empty `allow_from` lets nobody in. The old `channels: [{ connection_id }]` list still loads as one `channel`. For `revision` and the inner `channel`, see [Entry point revisions](#agent-entry-revisions) |
 | `memories` | no | Ids of [memories](#memories) every session of this agent can use (cover and cards). A missing id is `agent.memory_unavailable` and blocks save and enable. Sub-agents do not inherit the list |
-| `web_chat` | no | `{ enabled, access (public\|authenticated), public_tools (default false), slug?, rate_limit_per_minute (1-120, default 10), max_message_chars (1-20000, default 4000) }` — the public chat page at `/chat/<slug>`; see [Agents](agents.md#web-chat-public-page). The link opens while the agent is enabled. `public_tools` lets anonymous visitors use granted tools except identity-only builtins and browser |
-| `schedule` | no | `{ cron, timezone?, message? }` |
+| `web_chat` | no | `{ enabled, access (public\|authenticated), public_tools (default false), slug?, rate_limit_per_minute (1-120, default 10), max_message_chars (1-20000, default 4000), revision?, channel? }` — the public chat page at `/chat/<slug>`; see [Agents](agents.md#web-chat-public-page). The link opens while the agent is enabled. `public_tools` lets anonymous visitors use granted tools except identity-only builtins and browser |
+| `schedule` | no | `{ cron, timezone?, message?, revision?, channel? }` |
 | `limits` | no | `{ session_minutes, max_turns, cost_usd: number\|null, long_context: summarize\|truncate, always_on: bool }` — `session_minutes` is idle time since the last message; `always_on` ends no session by idle time or turns and counts `cost_usd` per day |
 
 Unknown keys are rejected. Defaults are omitted when the console writes the file. Every issue carries a field path (`tools.mcp.web`); missing MCP servers, skills or connections are warnings, not errors.
+
+### Entry point revisions {#agent-entry-revisions}
+
+`schedule`, `web_chat` and `channel` each open sessions from configuration. Each can pin the agent revision its new sessions open on:
+
+- **`revision`**: a stored revision number.
+- **`channel`**: a channel name, such as `stable`, resolved when each session opens. Publish it with `sf publish <agent-id> --channel stable` ([Revisions and channels](#revisions-and-channels)). Inside the `channel` block this reads `channel: { connection_id: inbox, channel: stable }`.
+
+Setting both in one block is invalid. With neither, or with `channel: latest`, a new session takes the current revision, as before. A session keeps the revision it opened on. A pin changes only which revision new sessions open on: the current revision still decides whether the agent is enabled and which entry points exist. A channel that was never published, or a revision that isn't stored, fails the session with `agent.revision_not_found`. For authenticated web chat and channel conversations, a session stops delivering replies when the revision its entry point opens on changes.
+
+```yaml
+schedule:
+  cron: "0 9 * * 1"
+  channel: stable
+web_chat:
+  enabled: true
+  revision: 4
+```
+
+Console, CLI, MCP and eval sessions always open on the current revision. The console shows a pinned entry point's channel or revision.
 
 A valid save or a valid edit of the file creates a new revision (recording its source: console, file, author, restore or api) for future sessions; revisions can be compared and restored. An invalid edit leaves the last valid revision in place and reports `agent.invalid` without echoing the file. A console save whose `baseRevision` is not the current revision returns `agent.conflict` and does not write the file. Removing the file archives the agent and keeps its sessions readable.
 
@@ -1562,7 +1582,7 @@ enabled: true
 channel: stable
 ```
 
-Email trigger rules take the same `revision` or `channel` field in their JSON body ([Email](email-accounts.md#start-a-pipeline-from-incoming-email)).
+Email trigger rules take the same `revision` or `channel` field in their JSON body ([Email](email-accounts.md#start-a-pipeline-from-incoming-email)). A2A publications take `pipeline_revision` or `channel` ([A2A](a2a.md)). Agent entry points (schedule, web chat, channel) pin an agent revision: see [Entry point revisions](#agent-entry-revisions).
 
 | Code | When |
 |------|------|

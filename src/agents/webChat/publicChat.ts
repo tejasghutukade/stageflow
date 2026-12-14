@@ -465,7 +465,8 @@ export class PublicWebChat {
 
   private async validateProtectedSession(target: Resolved, visitor: string, session: AgentSession): Promise<void> {
     const live = await this.options.service.get(this.options.projectRoot, target.agentId);
-    if (!live.definition?.enabled || live.agent.revision !== session.revision) throw new ConsumerAccessError("identity.not_available");
+    const expected = await this.options.service.entryRevision(this.options.projectRoot, target.agentId, "web_chat");
+    if (!live.definition?.enabled || expected !== session.revision) throw new ConsumerAccessError("identity.not_available");
     await this.options.consumerAuthorization!.validateConversation(session.id, visitor, target.agentId, session.revision);
   }
 

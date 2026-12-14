@@ -9,6 +9,7 @@ import type { ConversationBackend } from "../../src/agents/sessions.js";
 import { purgeSessionArtifacts } from "../../src/artifacts/sessionScope.js";
 import { SqliteInboundEventStore } from "../../src/runstore/sqlite/inboundEventStore.js";
 import { SqliteAgentStore } from "../../src/runstore/sqlite/agentStore.js";
+import { SqliteRevisionStore } from "../../src/runstore/sqlite/revisionStore.js";
 import { createRunStoreWithConnection } from "../../src/runstore/createStore.js";
 
 export type AgentsFixture = {
@@ -39,6 +40,7 @@ export async function agentsFixture(options: { environment?: AgentEnvironment } 
     store,
     now: () => clock.now,
     inboundEvents: new SqliteInboundEventStore(connection),
+    channels: new SqliteRevisionStore(connection),
     purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, ids),
     ...(options.environment ? { environment: options.environment } : {}),
   });

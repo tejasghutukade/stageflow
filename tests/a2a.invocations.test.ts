@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
@@ -8,6 +8,8 @@ import { loadPublicationRegistry } from "../src/a2a/registry.js";
 import { RateLimiter } from "../src/a2a/limits.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { publishChannel } from "../src/runtime/publishChannel.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { supplierAgent, gatedAgent } from "./fixtures/a2a/agents.js";
 
 const env = { PROCUREMENT_TOKEN: "p".repeat(40), OTHER_TOKEN: "o".repeat(40) };
@@ -136,5 +138,46 @@ describe("A2aInvocations (direct interface)", () => {
       expect.any(Object),
     );
     spy.mockRestore();
+  });
+});
+
+describe("A2A publication on a channel", () => {
+  async function channelSetup(field: Record<string, string>) {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-channel-"));
+    roots.push(root);
+    await cp(path.resolve("tests/fixtures/a2a"), root, { recursive: true });
+    const configPath = path.join(root, "a2a.yaml");
+    const config = parse(await readFile(configPath, "utf8"));
+    Object.assign(config.publications[0], field);
+    await writeFile(configPath, stringify(config));
+    const { store, connection } = createRunStoreWithConnection({ rootDir: path.join(root, ".home") });
+    const manager = new RunManager({ agent: supplierAgent(), store, cwd: root });
+    const spy = vi.spyOn(manager, "startRunOnce");
+    const registry = await loadPublicationRegistry(configPath, env);
+    const invocations = createA2aInvocations(registry, manager, store, root, connection, new RateLimiter());
+    return { root, store, spy, invocations };
+  }
+
+  it("starts tasks from the channel's revision, and refuses with not-found before it is published", async () => {
+    const s = await channelSetup({ channel: "stable" });
+    await expect(
+      s.invocations.send(caller, invoke("supplier_assessment", { supplier: "Northstar" }, "m-1")),
+    ).rejects.toMatchObject({ category: "not-found" });
+    expect(s.spy.mock.calls[0]?.[0]).toMatchObject({ revision: { channel: "stable" } });
+
+    const realRoot = await realpath(s.root);
+    const published = await publishChannel(
+      { store: s.store },
+      { owner: LOCAL_OWNER, target: { kind: "pipeline", projectRoot: realRoot, pipelineFile: "supplier.pipeline.yaml" }, channel: "stable" },
+    );
+    if (!published.ok) throw new Error(published.message);
+    const task = await s.invocations.send(caller, invoke("supplier_assessment", { supplier: "Northstar" }, "m-2"));
+    const runId = s.spy.mock.results.at(-1) && (await s.spy.mock.results.at(-1)!.value as { runId?: string }).runId;
+    expect(task.id).toEqual(expect.any(String));
+    expect((await s.store.readRunMeta(runId!)).catalog_revision).toBe(published.revision);
+  });
+
+  it("rejects a publication that sets both pipeline_revision and channel", async () => {
+    await expect(channelSetup({ channel: "stable", pipeline_revision: "sha256:abc" })).rejects.toThrow(/not both/);
   });
 });

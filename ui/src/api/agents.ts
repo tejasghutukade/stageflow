@@ -15,7 +15,10 @@ export type WebChatConfig = {
   slug?: string;
   rate_limit_per_minute: number;
   max_message_chars: number;
-};
+} & EntryRevisionPin;
+
+/** An entry point may pin the agent revision its new sessions open on: a number, or a published channel. */
+export type EntryRevisionPin = { revision?: number; channel?: string };
 
 export type AgentDefinition = {
   id: string;
@@ -40,9 +43,9 @@ export type AgentDefinition = {
   guardrails: { block_patterns: string[] };
   evals: { groundedness: boolean };
   observability: { capture: CaptureMode; otlp: boolean };
-  channel?: { connection_id: string; allow_from: string[] };
+  channel?: { connection_id: string; allow_from: string[] } & EntryRevisionPin;
   memories?: string[];
-  schedule?: { cron: string; timezone?: string; message?: string };
+  schedule?: { cron: string; timezone?: string; message?: string } & EntryRevisionPin;
   web_chat: WebChatConfig;
   limits: {
     session_minutes: number;

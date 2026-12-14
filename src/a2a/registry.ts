@@ -28,7 +28,18 @@ const publicationSchema = z.object({
     artifacts: z.array(z.string().regex(/^[^/\\.][^/\\]*$/)).default([]),
   }).strict(),
   caller_answerable_stages: z.array(identifier).default([]),
+  /** Start every task from this stored pipeline revision hash instead of the files. Not with `channel`. */
+  pipeline_revision: z.string().min(1).optional(),
+  /** Start every task from the revision this channel points at when the task starts. Not with `pipeline_revision`. */
+  channel: z.string().min(1).max(64).optional(),
 }).strict().superRefine((data, ctx) => {
+  if (data.pipeline_revision !== undefined && data.channel !== undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Set pipeline_revision or channel, not both",
+      path: ["channel"],
+    });
+  }
   const hasRepo = data.repository !== undefined;
   const hasRef = data.ref !== undefined;
   if (hasRepo && !hasRef) {

@@ -27,6 +27,7 @@ import {
 } from "../inbound/inboundEventStore.js";
 import { getRequestOwner } from "../owner/context.js";
 import { LOCAL_OWNER, OwnerScopeError, type OwnerScope } from "../owner/ownerScope.js";
+import { LATEST_CHANNEL, type RevisionStore } from "../catalog/revisionStore.js";
 import { generateAgentId } from "./agentId.js";
 import { newWebChatSlug } from "./webChat/slug.js";
 import { ApprovalBroker } from "./approvalBroker.js";
@@ -177,6 +178,7 @@ export type SessionFunctionPins = {
 export class AgentService {
   private readonly store: AgentStorePort;
   private readonly functions: SessionFunctionPins | undefined;
+  private readonly channels: Pick<RevisionStore, "getChannel"> | undefined;
   private readonly purgeArtifacts: ((sessionIds: readonly string[]) => Promise<unknown>) | undefined;
   private readonly environment: AgentEnvironment;
   private readonly getConsumerPublication: (() => ConsumerPublicationGuard | undefined) | undefined;
@@ -206,7 +208,10 @@ export class AgentService {
     functions?: SessionFunctionPins;
     /** Deletes artifact rows for sessions. Artifacts are another domain; Host wiring supplies the call. */
     purgeSessionArtifacts?: (sessionIds: readonly string[]) => Promise<unknown>;
+    /** Published channels, for entry points that name `channel:`. Without it such an entry point fails to open sessions. */
+    channels?: Pick<RevisionStore, "getChannel">;
   }) {
+    this.channels = options.channels;
     this.store = options.store;
     this.functions = options.functions;
     this.purgeArtifacts = options.purgeSessionArtifacts;
@@ -431,6 +436,36 @@ export class AgentService {
     const revision = await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision);
     if (!revision) throw new AgentError("agent.revision_not_found");
     return { row, revision };
+  }
+
+  /**
+   * The revision a new session from `entry` opens on: the one the entry block pins (a number, or a
+   * channel resolved now), or the current revision. `current` is the agent's current revision.
+   */
+  private async entryRevisionOf(projectRoot: string, current: AgentRevision, entry: AgentEntry): Promise<AgentRevision> {
+    const ref = entryRevisionRef(current.definition, entry);
+    if (ref === undefined) return current;
+    const projectKey = agentProjectKey(projectRoot);
+    let number: number;
+    if ("channel" in ref) {
+      const found = await this.channels?.getChannel(this.owner(), { kind: "agent", projectKey, agentId: current.agentId }, ref.channel);
+      if (!found || typeof found.revision !== "number") {
+        throw new AgentError("agent.revision_not_found", `Channel "${ref.channel}" is not published for agent ${current.agentId}`);
+      }
+      number = found.revision;
+    } else {
+      number = ref.revision;
+    }
+    if (number === current.revision) return current;
+    const pinned = await this.store.getRevision(this.owner(), projectKey, current.agentId, number);
+    if (!pinned) throw new AgentError("agent.revision_not_found", `Revision ${number} of agent ${current.agentId} is not stored`);
+    return pinned;
+  }
+
+  /** The revision number a new session from this entry point would open on now. Delivery checks compare against it. */
+  async entryRevision(projectRoot: string, agentId: string, entry: AgentEntry): Promise<number> {
+    const { revision: current } = await this.currentRevision(projectRoot, agentId);
+    return (await this.entryRevisionOf(projectRoot, current, entry)).revision;
   }
 
   /* ---------- reads ---------- */
@@ -1084,13 +1119,14 @@ export class AgentService {
         throw new AgentError("agent.invalid", "Fix the agent definition before opening a session", row.issues);
       }
       const { revision: current } = await this.currentRevision(projectRoot, agentId);
-      let revision = current;
+      let revision = await this.entryRevisionOf(projectRoot, current, entryOfSource(input.source));
       if (input.eval?.revision !== undefined && input.eval.revision !== current.revision) {
         const pinned = await this.store.getRevision(this.owner(), agentProjectKey(projectRoot), agentId, input.eval.revision);
         if (!pinned) throw new AgentError("agent.revision_not_found");
         revision = pinned;
       }
-      if (!isEval && !revision.definition.enabled) throw new AgentError("agent.disabled");
+      // Whether the agent is on is the current revision's call, whatever revision an entry point pins.
+      if (!isEval && !current.definition.enabled) throw new AgentError("agent.disabled");
       const now = this.iso();
       const session: AgentSession = {
         id: id("ses"),
@@ -1687,11 +1723,12 @@ export class AgentService {
           await this.inboundEvents.complete(owner, claim.eventId, { sessionId: existing.id });
           return { agentId: target.agentId, sessionId: existing.id, duplicate: false };
         }
+        const opening = await this.entryRevisionOf(projectRoot, target, "channel");
         const session: AgentSession = {
           id: id("ses"),
           agentId: target.agentId,
-          revision: target.revision,
-          backend: target.definition.model.backend,
+          revision: opening.revision,
+          backend: opening.definition.model.backend,
           status: "open",
           source: message.provider,
           sourceRef: message.from ?? null,
@@ -1855,4 +1892,26 @@ function stableJson(value: unknown): string {
 function titleFrom(text: string): string {
   const line = text.trim().split("\n")[0] ?? "";
   return line.length > 80 ? `${line.slice(0, 77)}…` : line;
+}
+
+/** The entry point that opened a session: its block may pin the revision new sessions take. */
+export type AgentEntry = "schedule" | "web_chat" | "channel" | "none";
+
+/** Schedule and web chat sessions are known by their source; channel sessions are opened by `receive`. */
+export function entryOfSource(source: string): AgentEntry {
+  if (source === "schedule") return "schedule";
+  if (source === "web" || source === "web_public" || source === "web_consumer") return "web_chat";
+  return "none";
+}
+
+/** What an entry block names: a revision number, a channel, or nothing (the current revision). */
+export function entryRevisionRef(
+  definition: AgentDefinition,
+  entry: AgentEntry,
+): { revision: number } | { channel: string } | undefined {
+  const block = entry === "schedule" ? definition.schedule : entry === "web_chat" ? definition.web_chat : entry === "channel" ? definition.channel : undefined;
+  if (!block) return undefined;
+  if (block.revision !== undefined) return { revision: block.revision };
+  if (block.channel !== undefined && block.channel !== LATEST_CHANNEL) return { channel: block.channel };
+  return undefined;
 }
