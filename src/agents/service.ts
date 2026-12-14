@@ -572,7 +572,12 @@ export class AgentService {
 
   /** The pinned definition, with an eval session's overrides applied. Real sessions get it unchanged. */
   private async effectiveDefinition(projectRoot: string, session: AgentSession): Promise<AgentDefinition> {
-    const base = await this.definitionAt(projectRoot, session.agentId, session.revision);
+    let base = await this.definitionAt(projectRoot, session.agentId, session.revision);
+    if (isPinnedSession(session)) {
+      // A pin freezes instructions, model and tools. Who may reach the agent stays the current revision's call.
+      const { revision: current } = await this.currentRevision(projectRoot, session.agentId);
+      base = withCurrentAccess(base, current.definition);
+    }
     return isEvalSession(session) ? applyEvalOverrides(base, this.evalOverrides.get(session.id) ?? {}) : base;
   }
 
@@ -1132,6 +1137,7 @@ export class AgentService {
         id: id("ses"),
         agentId,
         revision: revision.revision,
+        currentRevisionAtOpen: current.revision,
         backend: revision.definition.model.backend,
         status: "open",
         source: input.source,
@@ -1724,10 +1730,15 @@ export class AgentService {
           return { agentId: target.agentId, sessionId: existing.id, duplicate: false };
         }
         const opening = await this.entryRevisionOf(projectRoot, target, "channel");
+        // boundInbound checked the current revision; a pinned revision brings its own tools to this channel.
+        if (opening !== target && openChannelIssues(withCurrentAccess(opening.definition, target.definition)).length > 0) {
+          throw new AgentError("agent.channel_open_with_tools");
+        }
         const session: AgentSession = {
           id: id("ses"),
           agentId: target.agentId,
           revision: opening.revision,
+          currentRevisionAtOpen: target.revision,
           backend: opening.definition.model.backend,
           status: "open",
           source: message.provider,
@@ -1914,4 +1925,27 @@ export function entryRevisionRef(
   if (block.revision !== undefined) return { revision: block.revision };
   if (block.channel !== undefined && block.channel !== LATEST_CHANNEL) return { channel: block.channel };
   return undefined;
+}
+
+/** True when an entry point opened this session on a revision other than the agent's current one. */
+export function isPinnedSession(session: Pick<AgentSession, "revision" | "currentRevisionAtOpen">): boolean {
+  return session.currentRevisionAtOpen !== undefined && session.currentRevisionAtOpen !== session.revision;
+}
+
+/** A pinned revision's definition with the current revision's access settings: web chat and channel. */
+export function withCurrentAccess(pinned: AgentDefinition, current: AgentDefinition): AgentDefinition {
+  const { channel: _pinnedChannel, ...rest } = pinned;
+  return { ...rest, web_chat: current.web_chat, ...(current.channel ? { channel: current.channel } : {}) };
+}
+
+/**
+ * Whether an open authenticated conversation may still receive replies: the agent's current revision is the
+ * one the session opened under, and its entry point still opens on the session's revision.
+ */
+export function consumerSessionCurrent(
+  session: Pick<AgentSession, "revision" | "currentRevisionAtOpen">,
+  liveRevision: number,
+  entryRevision: number,
+): boolean {
+  return liveRevision === (session.currentRevisionAtOpen ?? session.revision) && entryRevision === session.revision;
 }

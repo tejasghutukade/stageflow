@@ -9,7 +9,7 @@ import {
 } from "../catalog/revisionStore.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
-import { pinPipelineRevision, pipelineCatalogEntry } from "./pinCatalogRevision.js";
+import { pinPipelineRevision, pipelineCatalogEntry, pipelineProjectKey } from "./pinCatalogRevision.js";
 
 /** What to publish, as a caller names it: a pipeline file in a project, or a project agent. */
 export type PublishTargetInput =
@@ -57,7 +57,7 @@ function resolveTarget(input: PublishTargetInput): ChannelTarget | ChannelFailur
   if (entry === undefined) {
     return failure("pipeline.outside_project", `Pipeline ${input.pipelineFile} is not inside the project root ${input.projectRoot}`);
   }
-  return { kind: "pipeline", entry };
+  return { kind: "pipeline", projectKey: pipelineProjectKey(input.projectRoot), entry };
 }
 
 /**

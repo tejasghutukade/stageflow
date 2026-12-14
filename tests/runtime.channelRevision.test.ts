@@ -9,6 +9,7 @@ import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { publishChannel } from "../src/runtime/publishChannel.js";
+import { resolvePipelineRevision } from "../src/runtime/pinCatalogRevision.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { fireTrigger } from "../src/runtime/triggerRunner.js";
 import { okEnvelope } from "./helpers/envelopes.js";
@@ -181,5 +182,38 @@ describe("triggers on a revision or channel", () => {
     expect(result.ok).toBe(true);
     expect(prompts).toEqual(["FIRST prompt"]);
     await waitFor(async () => manager.getActiveCount() === 0);
+  });
+});
+
+describe("pipeline channels per project", () => {
+  it("keeps two projects' channels apart when they share a pipeline path", async () => {
+    const store = createRunStore({ rootDir: await mkdtemp(path.join(tmpdir(), "sf-channel-proj-store-")) });
+    const roots: string[] = [];
+    for (const prompt of ["A prompt", "B prompt"]) {
+      const root = await mkdtemp(path.join(tmpdir(), "sf-channel-proj-"));
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await writeFile(path.join(root, PIPELINE), pipelineYaml(prompt));
+      roots.push(root);
+    }
+    const published = [];
+    for (const root of roots) {
+      const result = await publishChannel(
+        { store },
+        { owner: LOCAL_OWNER, target: { kind: "pipeline", projectRoot: root, pipelineFile: PIPELINE }, channel: "stable" },
+      );
+      if (!result.ok) throw new Error(result.message);
+      published.push(result.revision);
+    }
+    expect(published[0]).not.toBe(published[1]);
+    for (const [index, root] of roots.entries()) {
+      const resolved = await resolvePipelineRevision({
+        store,
+        owner: LOCAL_OWNER,
+        projectRoot: root,
+        pipelineFile: path.join(root, PIPELINE),
+        ref: { channel: "stable" },
+      });
+      expect(resolved.ok && resolved.revision.hash).toBe(published[index]);
+    }
   });
 });

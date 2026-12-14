@@ -7,6 +7,7 @@ import { createFileCatalogSource } from "../config/fileCatalogSource.js";
 import { runEffect } from "../effect/runEffect.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { normalizeProjectRoot } from "../runstore/normalizeCatalogPath.js";
+import { sha256Hex } from "../util/canonicalJson.js";
 import type { LoadedPipeline } from "../config/loadPipeline.js";
 import type { RunPipelineDagSnapshot, RunStore } from "../runstore/port.js";
 
@@ -36,6 +37,11 @@ function relativeInside(root: string, file: string): string | undefined {
   const relative = path.relative(root, file);
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
   return relative;
+}
+
+/** The key that scopes a project's pipeline channels: the same folder gives the same key however it is spelled. */
+export function pipelineProjectKey(projectRoot: string): string {
+  return sha256Hex(normalizeProjectRoot(projectRoot)).slice(0, 16);
 }
 
 /** True when the reference names nothing but the default: follow the files. */
@@ -69,7 +75,11 @@ export async function resolvePipelineRevision(input: {
   }
   let hash: string;
   if ("channel" in input.ref) {
-    const channel = await input.store.revisions.getChannel(input.owner, { kind: "pipeline", entry }, input.ref.channel);
+    const channel = await input.store.revisions.getChannel(
+      input.owner,
+      { kind: "pipeline", projectKey: pipelineProjectKey(input.projectRoot), entry },
+      input.ref.channel,
+    );
     if (!channel) {
       return {
         ok: false,

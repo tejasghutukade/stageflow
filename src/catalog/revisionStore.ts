@@ -2,9 +2,12 @@ import type { CatalogPath } from "../config/catalogSource.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { PipelineRevision, RevisionSources } from "./revision.js";
 
-/** What a channel points into: one pipeline entry file, or one project agent. */
+/**
+ * What a channel points into: one pipeline entry file of one project, or one project agent.
+ * `projectKey` keeps two projects with the same pipeline path from sharing a channel.
+ */
 export type ChannelTarget =
-  | { kind: "pipeline"; entry: CatalogPath }
+  | { kind: "pipeline"; projectKey: string; entry: CatalogPath }
   | { kind: "agent"; projectKey: string; agentId: string };
 
 /** A pipeline revision hash, or an agent revision number. */
@@ -47,7 +50,7 @@ export function assertSettableChannel(channel: string): void {
 }
 
 export function channelTargetKey(target: ChannelTarget): string {
-  return target.kind === "pipeline" ? target.entry : `${target.projectKey}\u0000${target.agentId}`;
+  return `${target.projectKey}\u0000${target.kind === "pipeline" ? target.entry : target.agentId}`;
 }
 
 export function describeChannelTarget(target: ChannelTarget): string {

@@ -588,7 +588,7 @@ It writes the run store under `$STAGEFLOW_HOME` directly, with or without a runn
 ```json
 {
   "ok": true,
-  "target": { "kind": "pipeline", "entry": "pipelines/release.pipeline.yaml" },
+  "target": { "kind": "pipeline", "projectKey": "…", "entry": "pipelines/release.pipeline.yaml" },
   "channel": "stable",
   "revision": "sha256:…",
   "compiled": true,
@@ -596,7 +596,7 @@ It writes the run store under `$STAGEFLOW_HOME` directly, with or without a runn
 }
 ```
 
-An agent target is `{ "kind": "agent", "projectKey": "…", "agentId": "support-bot" }`, and its `revision` is a number. `compiled` is `true` only when the files were compiled for this publish. On failure: `{ "ok": false, "code": "…", "error": "…" }`.
+`projectKey` identifies the project, so two projects with the same pipeline path keep separate channels. An agent target is `{ "kind": "agent", "projectKey": "…", "agentId": "support-bot" }`, and its `revision` is a number. `compiled` is `true` only when the files were compiled for this publish. On failure: `{ "ok": false, "code": "…", "error": "…" }`.
 
 | Exit | When |
 |------|------|

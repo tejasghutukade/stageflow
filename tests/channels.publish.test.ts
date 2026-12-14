@@ -83,7 +83,7 @@ describe("sf publish", () => {
     expect(result.code).toBe(0);
     expect(result.json).toMatchObject({
       ok: true,
-      target: { kind: "pipeline", entry: "pipelines/hello.pipeline.yaml" },
+      target: { kind: "pipeline", projectKey: expect.any(String), entry: "pipelines/hello.pipeline.yaml" },
       channel: "stable",
       compiled: true,
     });
@@ -148,7 +148,7 @@ describe("channels API and MCP tool", () => {
       const listed = await fetch(`${service.baseUrl}/api/channels?target=${encodeURIComponent(target)}`);
       expect(listed.status).toBe(200);
       expect(await listed.json()).toMatchObject({
-        target: { kind: "pipeline", entry: "pipelines/hello.pipeline.yaml" },
+        target: { kind: "pipeline", projectKey: expect.any(String), entry: "pipelines/hello.pipeline.yaml" },
         channels: [{ channel: "stable", revision: body.revision }],
       });
 

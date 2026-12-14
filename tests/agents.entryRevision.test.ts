@@ -3,6 +3,7 @@ import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { consumerSessionCurrent, isPinnedSession } from "../src/agents/service.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -99,5 +100,56 @@ describe("agent entry points on a revision or channel", () => {
     expect(parseAgentDefinition({ ...base, web_chat: { revision: 1, channel: "stable" } }).ok).toBe(false);
     expect(parseAgentDefinition({ ...base, channel: { connection_id: "i", revision: 1, channel: "stable" } }).ok).toBe(false);
     expect(parseAgentDefinition({ ...base, web_chat: { channel: "stable" } }).ok).toBe(true);
+  });
+});
+
+describe("pinned entry points follow the current revision's access", () => {
+  it("refuses an inbound session when the pinned revision has tools and the current channel is open to anyone", async () => {
+    // Revision 1: restricted senders, with tools. Revision 2: open to anyone, no tools, channel pinned to stable = 1.
+    const s = await setup({
+      tools: { builtin: ["read"] },
+      channel: { connection_id: "inbox", allow_from: ["jane@x.com"], channel: "stable" },
+    });
+    await s.publish("stable", s.first);
+    const detail = await s.service.get(s.project, "helper");
+    await s.service.save(
+      s.project,
+      "helper",
+      {
+        baseRevision: detail.agent.revision,
+        definition: { ...detail.definition, tools: { builtin: [] }, channel: { connection_id: "inbox", allow_from: ["*"], channel: "stable" } },
+      },
+      { source: "console" },
+    );
+    await expect(
+      s.service.receive(s.project, { provider: "agentmail", connectionId: "inbox", eventId: "e1", threadId: "t1", text: "hi", from: "anyone@y.com" }),
+    ).rejects.toMatchObject({ code: "agent.channel_open_with_tools" });
+  });
+
+  it("records the current revision a pinned session opened under", async () => {
+    const s = await setup({ schedule: { cron: "0 9 * * *", channel: "stable" } });
+    await s.publish("stable", s.first);
+    const second = await s.saveNewRevision();
+    const session = await s.service.openSession(s.project, "helper", { source: "schedule" });
+    expect(session).toMatchObject({ revision: s.first, currentRevisionAtOpen: second });
+    expect((await s.service.getSession(s.project, session.id)).session.currentRevisionAtOpen).toBe(second);
+  });
+});
+
+describe("consumerSessionCurrent", () => {
+  it("ends delivery when the current revision moves, even if the pin did not", () => {
+    const pinned = { revision: 1, currentRevisionAtOpen: 3 };
+    expect(consumerSessionCurrent(pinned, 3, 1)).toBe(true);
+    expect(consumerSessionCurrent(pinned, 4, 1)).toBe(false);
+    expect(consumerSessionCurrent(pinned, 3, 2)).toBe(false);
+    expect(consumerSessionCurrent(pinned, 3, Number.NaN)).toBe(false);
+  });
+
+  it("keeps the old rule for unpinned sessions and sessions from before pins", () => {
+    expect(consumerSessionCurrent({ revision: 2 }, 2, 2)).toBe(true);
+    expect(consumerSessionCurrent({ revision: 2 }, 3, 3)).toBe(false);
+    expect(consumerSessionCurrent({ revision: 2, currentRevisionAtOpen: 2 }, 3, 3)).toBe(false);
+    expect(isPinnedSession({ revision: 2 })).toBe(false);
+    expect(isPinnedSession({ revision: 1, currentRevisionAtOpen: 2 })).toBe(true);
   });
 });

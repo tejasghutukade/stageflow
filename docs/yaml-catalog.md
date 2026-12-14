@@ -1326,7 +1326,15 @@ Unknown keys are rejected. Defaults are omitted when the console writes the file
 - **`revision`**: a stored revision number.
 - **`channel`**: a channel name, such as `stable`, resolved when each session opens. Publish it with `sf publish <agent-id> --channel stable` ([Revisions and channels](#revisions-and-channels)). Inside the `channel` block this reads `channel: { connection_id: inbox, channel: stable }`.
 
-Setting both in one block is invalid. With neither, or with `channel: latest`, a new session takes the current revision, as before. A session keeps the revision it opened on. A pin changes only which revision new sessions open on: the current revision still decides whether the agent is enabled and which entry points exist. A channel that was never published, or a revision that isn't stored, fails the session with `agent.revision_not_found`. For authenticated web chat and channel conversations, a session stops delivering replies when the revision its entry point opens on changes.
+Setting both in one block is invalid. With neither, or with `channel: latest`, a new session takes the current revision, as before. A session keeps the revision it opened on. A channel that was never published, or a revision that isn't stored, fails the session with `agent.revision_not_found`.
+
+A pin freezes instructions, model and tools. Everything about who may reach the agent stays with the current revision:
+
+- whether the agent is enabled;
+- the `web_chat` and `channel` settings (access, `public_tools`, `allow_from`), which a pinned session reads from the current revision on every turn;
+- the open-channel check: an inbound message is refused with `agent.channel_open_with_tools` when the current `channel` lets anyone in and the pinned revision has tools, skills, memories, project context or sub-agents.
+
+An authenticated web chat or channel conversation stops delivering replies when the agent's current revision changes, as without pins, and also when its entry point's pin moves to another revision.
 
 ```yaml
 schedule:

@@ -71,7 +71,7 @@ export function describeRevisionStoreConformance(
       expect(await store.getPipelineRevision(owner, "sha256:" + "0".repeat(64))).toBeUndefined();
     });
 
-    const pipelineTarget: ChannelTarget = { kind: "pipeline", entry: catalogPath("p.pipeline.yaml") };
+    const pipelineTarget: ChannelTarget = { kind: "pipeline", projectKey: "proj", entry: catalogPath("p.pipeline.yaml") };
     const agentTarget: ChannelTarget = { kind: "agent", projectKey: "proj", agentId: "helper" };
 
     it("sets, gets and lists pipeline channels", async () => {
@@ -105,6 +105,15 @@ export function describeRevisionStoreConformance(
       expect(await store.listChannels(owner, pipelineTarget)).toEqual([]);
     });
 
+    it("keeps two projects' channels for the same pipeline path apart", async () => {
+      const one = await compile("one");
+      await store.putPipelineRevision(owner, one.revision, one.sources);
+      const otherProject: ChannelTarget = { ...pipelineTarget, projectKey: "other-proj" } as ChannelTarget;
+      await store.setChannel(owner, pipelineTarget, "stable", one.revision.hash);
+      expect(await store.getChannel(owner, otherProject, "stable")).toBeUndefined();
+      expect(await store.listChannels(owner, otherProject)).toEqual([]);
+    });
+
     it("keeps owners apart", async () => {
       const one = await compile("one");
       const other = ownerScope("someone-else");
@@ -133,7 +142,7 @@ export function describeRevisionStoreConformance(
         "revision.not_found",
       );
       await store.putPipelineRevision(owner, one.revision, one.sources);
-      const otherEntry: ChannelTarget = { kind: "pipeline", entry: catalogPath("other.pipeline.yaml") };
+      const otherEntry: ChannelTarget = { kind: "pipeline", projectKey: "proj", entry: catalogPath("other.pipeline.yaml") };
       await expectChannelError(store.setChannel(owner, otherEntry, "stable", one.revision.hash), "revision.not_found");
       await expectChannelError(store.setChannel(owner, agentTarget, "stable", 7), "revision.not_found");
       await expectChannelError(store.setChannel(owner, pipelineTarget, "stable", 1), "revision.not_found");

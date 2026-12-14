@@ -42,6 +42,9 @@ function answer(taskId: string, messageId: string, prompt: string, text: string)
   };
 }
 
+/** Polls stay under the per-caller rate limit even when a run takes a while to reach its gate. */
+const pollPause = () => new Promise((resolve) => setTimeout(resolve, 50));
+
 const supplierConfig = path.resolve("tests/fixtures/a2a/a2a.yaml");
 const gatedConfig = path.resolve("tests/fixtures/a2a/gated.yaml");
 
@@ -52,12 +55,14 @@ describe("A2aInvocations (direct interface)", () => {
     expect(["submitted", "working", "input-required"]).toContain(submitted.state);
     let task = submitted;
     for (let i = 0; i < 25 && task.state !== "input-required"; i += 1) {
+      await pollPause();
       task = await invocations.get(caller, submitted.id);
     }
     expect(task.state).toBe("input-required");
     const handle = task.questions![0].handle;
     task = await invocations.send(caller, answer(submitted.id, "m-2", handle, "Yes."));
     for (let i = 0; i < 25 && task.state !== "completed"; i += 1) {
+      await pollPause();
       task = await invocations.get(caller, submitted.id);
     }
     expect(task.state).toBe("completed");

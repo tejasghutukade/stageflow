@@ -2,6 +2,9 @@ import type Database from "better-sqlite3";
 import { PACKAGE_VERSION } from "../../../package-meta.js";
 
 /**
+ * `agent_sessions.current_revision_at_open`: the agent's current revision when a session opened, which
+ * differs from `revision` when an entry point pinned an older one.
+ *
  * `trigger_fires` keeps failed fires too: such a row has no run and carries an error code.
  *
  * Named channels that point at a catalog revision: a pipeline revision hash or an agent
@@ -36,6 +39,8 @@ INSERT INTO trigger_fires_next (id, trigger_id, run_id, fired_at)
 DROP TABLE trigger_fires;
 ALTER TABLE trigger_fires_next RENAME TO trigger_fires;
 CREATE INDEX trigger_fires_trigger_fired ON trigger_fires (trigger_id, fired_at DESC);
+
+ALTER TABLE agent_sessions ADD COLUMN current_revision_at_open INTEGER;
 `);
   },
 };
