@@ -14,6 +14,7 @@ import type { StageGateKind } from "../types/stage.js";
 import type { StageUsage } from "../types/usage.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
 import type { EvalStorePort } from "../evals/storePort.js";
+import type { FunctionStorePort } from "../functions/storePort.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
@@ -587,6 +588,8 @@ export interface RunStore {
   readonly revisions: RevisionStore;
   /** Eval runs, results, reviews, labels, calibrations and suggestions. */
   readonly evals: EvalStorePort;
+  /** Function definitions, revisions, pins and invocation history. */
+  readonly functions: FunctionStorePort;
   /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
   setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */

@@ -47,7 +47,7 @@ import {
   overlayStageBindingEnv,
   type DerivedBindingKind,
 } from "./stageRoots.js";
-import { createFunctionInvoker } from "../functions/invoke.js";
+import { createFunctionInvoker, FunctionInvoker } from "../functions/invoke.js";
 import {
   handleStageFunctionMessage,
   isStageFunctionMessage,
@@ -68,7 +68,7 @@ import {
   type ArtifactWorkerPublishInput,
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
-import { createRunStore, createRunStoreWithConnection, sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { createRunStore, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
 
 export type StageLaunchInput = {
@@ -405,6 +405,7 @@ export class StageProcessLauncher {
   private readonly heapMb: number;
   private readonly functionInvokerOption: StageFunctionHost | undefined;
   private resolvedFunctionInvoker: StageFunctionHost | undefined;
+  private fallbackFunctionInvoker: FunctionInvoker | undefined;
   private readonly functionCalls = new Map<ChildProcess, Set<string>>();
   private readonly mcpCalls = new Map<ChildProcess, Map<string, AbortController>>();
   private artifactStore: RunStore | undefined;
@@ -501,21 +502,23 @@ export class StageProcessLauncher {
   }
 
   private artifactHostServices(): ArtifactHostServices {
-    this.artifactServices ??= createArtifactHostServices();
+    this.artifactServices ??= createArtifactHostServices({ functions: this.ownFunctionInvoker() });
     return this.artifactServices;
   }
 
   private functionHost(): StageFunctionHost {
-    if (!this.resolvedFunctionInvoker) {
-      if (this.functionInvokerOption) {
-        this.resolvedFunctionInvoker = this.functionInvokerOption;
-      } else {
-        const home = globalStageflowHome();
-        const { connection } = createRunStoreWithConnection({ rootDir: home });
-        this.resolvedFunctionInvoker = createFunctionInvoker({ db: connection, stageflowHome: home });
-      }
-    }
+    this.resolvedFunctionInvoker ??= this.functionInvokerOption ?? this.ownFunctionInvoker();
     return this.resolvedFunctionInvoker;
+  }
+
+  /** The injected invoker when it is a full one, else one over this launcher's store. */
+  private ownFunctionInvoker(): FunctionInvoker {
+    if (this.functionInvokerOption instanceof FunctionInvoker) return this.functionInvokerOption;
+    this.fallbackFunctionInvoker ??= createFunctionInvoker({
+      store: this.artifactHostStore().functions,
+      stageflowHome: globalStageflowHome(),
+    });
+    return this.fallbackFunctionInvoker;
   }
 
   private async cancelFunctionInvocations(ids: readonly string[]): Promise<void> {

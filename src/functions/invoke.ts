@@ -13,7 +13,6 @@ import { FunctionError } from "./service.js";
 import { FunctionBroker, type FunctionBrokerOptions, type FunctionGrants } from "./broker.js";
 import {
   diagnosticCode,
-  listFunctionInvocations,
   recordFunctionInvocation,
   type FunctionInvocationKind,
   type FunctionInvocationStatus,
@@ -25,7 +24,8 @@ import type { FunctionFileGrant } from "./files.js";
 import type { FunctionEnvBinding } from "./broker.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { createHostFunctionRuntime, hostFunctionRuntimeFor, type HostFunctionRuntime } from "./hostExecutor.js";
-import { agentProjectKey, FunctionStore } from "./store.js";
+import { agentProjectKey } from "../agents/store.js";
+import type { FunctionStorePort } from "./storePort.js";
 import { FunctionService } from "./service.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
 import type { FunctionInvokeResult, JsonObject, JsonValue } from "./protocol.js";
@@ -80,14 +80,16 @@ export type FunctionRunView = {
 };
 
 export type FunctionInvokerOptions = {
-  db: ConstructorParameters<typeof FunctionStore>[0];
+  store: FunctionStorePort;
+  /** The Host's function service. Defaults to a new one over `store`. */
+  service?: FunctionService;
   now?: () => Date;
   env?: NodeJS.ProcessEnv;
   stageflowHome?: string;
   lookup?: FunctionLookup;
   dial?: FunctionDial;
   launchRunner?: FunctionBrokerOptions["launchRunner"];
-  /** Shared executor for this Host. Defaults to the one bound to `db`, else a new one, unless `launchRunner` is set. */
+  /** Shared executor for this Host. Defaults to the one bound to `store`, else a new one, unless `launchRunner` is set. */
   hostRuntime?: HostFunctionRuntime;
 };
 
@@ -98,20 +100,20 @@ export function createFunctionInvoker(options: FunctionInvokerOptions): Function
 }
 
 export class FunctionInvoker {
-  private readonly db: FunctionInvokerOptions["db"];
-  private readonly service: FunctionService;
+  private readonly store: FunctionStorePort;
+  readonly service: FunctionService;
   private readonly broker: FunctionBroker;
   private readonly env: NodeJS.ProcessEnv;
   private readonly lookup: FunctionLookup | undefined;
   private readonly dial: FunctionDial | undefined;
 
   constructor(options: FunctionInvokerOptions) {
-    this.db = options.db;
-    this.service = new FunctionService({ store: new FunctionStore(options.db), now: options.now });
+    this.store = options.store;
+    this.service = options.service ?? new FunctionService({ store: options.store, ...(options.now ? { now: options.now } : {}) });
     this.env = options.env ?? process.env;
     this.lookup = options.lookup;
     this.dial = options.dial;
-    const hostRuntime = options.launchRunner ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.db) ?? createHostFunctionRuntime());
+    const hostRuntime = options.launchRunner ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.store) ?? createHostFunctionRuntime());
     this.broker = new FunctionBroker({
       env: this.env,
       ...(options.stageflowHome ? { stageflowHome: options.stageflowHome } : {}),
@@ -207,8 +209,8 @@ export class FunctionInvoker {
     });
   }
 
-  list(projectRoot: string, functionId: string, limit?: number): FunctionInvocationView[] {
-    return listFunctionInvocations(this.db, agentProjectKey(projectRoot), functionId, limit);
+  list(projectRoot: string, functionId: string, limit?: number): Promise<FunctionInvocationView[]> {
+    return this.store.listInvocations(this.service.owner, agentProjectKey(projectRoot), functionId, limit);
   }
 
   cancel(invocationId: string): Promise<void> {
@@ -226,7 +228,7 @@ export class FunctionInvoker {
     code: string,
     message: string,
     sourceHash = functionSourceHash(definition.source),
-  ): FunctionRunView {
+  ): Promise<FunctionRunView> {
     return this.finish(projectRoot, {
       definition,
       sourceHash,
@@ -297,7 +299,7 @@ export class FunctionInvoker {
     });
   }
 
-  private finish(
+  private async finish(
     projectRoot: string,
     input: {
       definition: FunctionDefinition;
@@ -313,11 +315,11 @@ export class FunctionInvoker {
       attempt?: number | null;
       sessionId?: string | null;
     },
-  ): FunctionRunView {
+  ): Promise<FunctionRunView> {
     const presented = presentResult(input.result, input.real);
     const status = invocationStatus(presented);
     const code = presented.ok ? null : diagnosticCode(presented.code);
-    const recorded = recordFunctionInvocation(this.db, {
+    const recorded = await recordFunctionInvocation(this.store, this.service.owner, {
       projectKey: agentProjectKey(projectRoot),
       functionId: input.definition.id,
       revision: input.revision,

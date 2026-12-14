@@ -1,12 +1,10 @@
-import type Database from "better-sqlite3";
 import {
   type FunctionCheckRequest,
   type FunctionCheckScope,
 } from "../envelope/functionVerification.js";
 import type { FunctionGrant, FunctionKind } from "../config/loadFunction.js";
-import { createFunctionInvoker, type FunctionInvoker } from "../functions/invoke.js";
-import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
+import type { FunctionInvoker } from "../functions/invoke.js";
+import type { FunctionService } from "../functions/service.js";
 import { stageFunctionCallPlace } from "../functions/stageCall.js";
 import type { JsonValue } from "../functions/protocol.js";
 import type { CompletionCheck, CompletionContract } from "../types/completion.js";
@@ -15,8 +13,6 @@ import type { PreEmitCheck } from "../types/preEmitCheck.js";
 import type { StageConfig } from "../types/stage.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { StageRoots } from "./stageRoots.js";
-
-const invokers = new WeakMap<Database.Database, FunctionInvoker>();
 
 export type StageFunctionGrantLookup = {
   functionId: string;
@@ -92,17 +88,8 @@ export function functionIdsForStage(
   return [...ids];
 }
 
-function functionInvokerFor(db: Database.Database): FunctionInvoker {
-  let invoker = invokers.get(db);
-  if (!invoker) {
-    invoker = createFunctionInvoker({ db });
-    invokers.set(db, invoker);
-  }
-  return invoker;
-}
-
 export async function pinMissingRunFunctions(
-  db: Database.Database,
+  service: FunctionService,
   projectRoot: string,
   runId: string,
   functionIds: readonly string[],
@@ -110,7 +97,6 @@ export async function pinMissingRunFunctions(
   sources?: Readonly<Record<string, string>>,
 ): Promise<void> {
   if (functionIds.length === 0) return;
-  const service = new FunctionService({ store: new FunctionStore(db) });
   const missing: string[] = [];
   for (const functionId of functionIds) {
     const pin = await service.getPin(projectRoot, "run", runId, functionId);
@@ -136,15 +122,15 @@ function envelopeSnapshot(envelope: StageEnvelope): JsonValue {
 }
 
 export function createFunctionCheckScope(input: {
-  db: Database.Database;
+  invoker: FunctionInvoker;
   projectRoot: string;
   runId: string;
   stageId: string;
   attempt: number;
   roots: StageRoots;
 }): FunctionCheckScope {
-  const service = new FunctionService({ store: new FunctionStore(input.db) });
-  const invoker = functionInvokerFor(input.db);
+  const { invoker } = input;
+  const { service } = invoker;
   return {
     runId: input.runId,
     stageId: input.stageId,

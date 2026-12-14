@@ -1,10 +1,7 @@
 import type { StageFunctionCallPlace } from "../functions/stageCall.js";
 import { predecessorEdges } from "../config/pipelineNeeds.js";
 import type { FunctionGrant } from "../config/loadFunction.js";
-import { createFunctionInvoker } from "../functions/invoke.js";
-import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { createFunctionInvoker, type FunctionInvoker } from "../functions/invoke.js";
 import type { FunctionRouteRecord, RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { ResolvedPipelineDag, ResolvedPipelineStageNode } from "../types/pipeline.js";
@@ -111,14 +108,14 @@ async function readStoredRoute(
 }
 
 function realRouteInvoker(input: {
-  db: NonNullable<ReturnType<typeof sqliteConnectionFromStore>>;
+  invoker: FunctionInvoker;
   projectRoot: string;
   routeFunction: { id: string; grants: FunctionGrant[] };
   attempt: number;
   place?: StageFunctionCallPlace;
 }): FunctionRouteInvoker {
-  const service = new FunctionService({ store: new FunctionStore(input.db) });
-  const invoker = createFunctionInvoker({ db: input.db });
+  const { invoker } = input;
+  const { service } = invoker;
   return {
     async invoke(call) {
       const pin = await service.getPin(input.projectRoot, "run", call.runId, input.routeFunction.id);
@@ -175,12 +172,11 @@ export async function commitFunctionRoute(input: {
   const routeFunction = node.routeFunction;
   let decision: FunctionRouteRecord;
   try {
-    const db = sqliteConnectionFromStore(input.store);
     const invoker =
       input.invoker ??
-      (db !== undefined && input.projectRoot !== undefined
+      (input.projectRoot !== undefined
         ? realRouteInvoker({
-            db,
+            invoker: createFunctionInvoker({ store: input.store.functions }),
             projectRoot: input.projectRoot,
             routeFunction,
             attempt,

@@ -11,6 +11,7 @@ import { isInsideStageflowSession } from "../artifacts/sessionEnv.js";
 import { deletePublishedArtifact, publishArtifact } from "../artifacts/publish.js";
 import { promoteSessionArtifact } from "../artifacts/sessionScope.js";
 import { createArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
 import {
   ArtifactQueryError,
   listArtifacts,
@@ -842,7 +843,7 @@ async function runRefreshSubcommand(
       return reportQueryError(new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live"), parsed.json, out);
     }
     const root = roots.find((item) => item.project_root === record.project.id);
-    const artifacts = createArtifactHostServices();
+    const artifacts = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
     const result = await artifactCall(() => artifacts.refresh.refreshArtifact(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
@@ -902,7 +903,7 @@ async function runQuerySubcommand(
     const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const root = roots.find((item) => item.project_root === record.project.id);
     const args = parseQueryArgsJson(parsed.args);
-    const artifacts = createArtifactHostServices();
+    const artifacts = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
     const result = await artifactCall(() => artifacts.queries.queryBinding(
       db,
       { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },

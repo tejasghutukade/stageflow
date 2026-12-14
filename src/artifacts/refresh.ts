@@ -4,10 +4,9 @@ import { scrubSecrets, SECRET_KEY_RE } from "../compaction/scrub.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import type { FunctionDefinition } from "../config/loadFunction.js";
 import type { FunctionCallInput, FunctionRunView } from "../functions/invoke.js";
-import { createFunctionInvoker } from "../functions/invoke.js";
+import type { FunctionInvoker } from "../functions/invoke.js";
 import { FunctionError } from "../functions/service.js";
-import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
+import type { FunctionService } from "../functions/service.js";
 import { createBindingCatalog, type BindingCatalog } from "./bindings.js";
 import { expiredContentMessage } from "./content.js";
 import { LIVE_SNAPSHOT_MAX_BYTES, ArtifactPublishError } from "./limits.js";
@@ -37,6 +36,8 @@ export type ArtifactRefreshDeps = {
   now?: () => string;
   /** Defaults to the Host function invoker. Tests pass a spy. Eligibility failures do not call it. */
   invoke?: (projectRoot: string, input: FunctionCallInput) => Promise<FunctionRunView>;
+  /** The Host's function invoker, for pinned definitions and the default `invoke`. Defaults to the one the refresh was built with. */
+  functions?: FunctionInvoker;
 };
 
 export type ArtifactSnapshotView = {
@@ -191,6 +192,8 @@ function withRefreshLock<T>(
 
 export type ArtifactRefresh = {
   catalog: BindingCatalog;
+  /** The Host's function invoker, when the refresh was built with one. */
+  functions: FunctionInvoker | undefined;
   share: RefreshShare;
   refreshShareIdle(): boolean;
   refreshLockHeld(key: string): boolean;
@@ -208,7 +211,10 @@ export type ArtifactRefresh = {
   ): Promise<number>;
 };
 
-export function createArtifactRefresh(catalog: BindingCatalog = createBindingCatalog()): ArtifactRefresh {
+export function createArtifactRefresh(
+  catalog: BindingCatalog = createBindingCatalog(),
+  functions?: FunctionInvoker,
+): ArtifactRefresh {
   const state: RefreshLockState = {
     held: new AsyncLocalStorage(),
     queues: new Map(),
@@ -221,6 +227,7 @@ export function createArtifactRefresh(catalog: BindingCatalog = createBindingCat
   });
   return {
     catalog,
+    functions,
     share,
     refreshShareIdle: () =>
       share.refreshInFlightCount() === 0 &&
@@ -229,7 +236,8 @@ export function createArtifactRefresh(catalog: BindingCatalog = createBindingCat
       state.queues.size === 0,
     refreshLockHeld: (key) => refreshLockHeld(state, key),
     withRefreshLock: (key, fn, kind) => withRefreshLock(state, key, fn, kind),
-    refreshArtifact: (db, deps, key, options) => runRefreshArtifact(state, share, catalog, db, deps, key, options),
+    refreshArtifact: (db, deps, key, options) =>
+      runRefreshArtifact(state, share, catalog, db, withHostFunctions(deps, functions), key, options),
     recoverRefreshingArtifacts: (db, scope, nowMs) =>
       recoverRefreshingArtifacts(db, scope, nowMs, heldRefreshKeys(state)),
   };
@@ -432,8 +440,19 @@ export async function readArtifactSnapshots(
   };
 }
 
-function defaultInvoke(db: Database.Database): NonNullable<ArtifactRefreshDeps["invoke"]> {
-  const invoker = createFunctionInvoker({ db });
+/** Fills `deps.functions` from the Host's refresh when the caller did not give one. */
+export function withHostFunctions(deps: ArtifactRefreshDeps, functions: FunctionInvoker | undefined): ArtifactRefreshDeps {
+  return deps.functions !== undefined || functions === undefined ? deps : { ...deps, functions };
+}
+
+export function refreshFunctions(deps: ArtifactRefreshDeps): FunctionInvoker {
+  if (deps.functions === undefined) throw new Error("artifact refresh needs the Host's function invoker");
+  return deps.functions;
+}
+
+export function invokeFor(deps: ArtifactRefreshDeps): NonNullable<ArtifactRefreshDeps["invoke"]> {
+  if (deps.invoke) return deps.invoke;
+  const invoker = refreshFunctions(deps);
   return (projectRoot, input) => invoker.call(projectRoot, input);
 }
 
@@ -444,11 +463,10 @@ function errorCode(view: FunctionRunView): string {
 }
 
 export async function loadPinnedFunction(
-  db: Database.Database,
+  service: FunctionService,
   projectRoot: string,
   functionId: string,
 ): Promise<{ definition: FunctionDefinition; revision: number } | undefined> {
-  const service = new FunctionService({ store: new FunctionStore(db) });
   try {
     const detail = await service.get(projectRoot, functionId);
     if (!detail.definition || detail.revision <= 0) return undefined;
@@ -609,7 +627,7 @@ async function refreshLocked(
     const bindingIdsPath = options.bindingIdsIssuePath ?? "bindingIds";
     const selected = selectBindings(manifest, options.bindingIds, bindingIdsPath);
     for (const id of options.skipBindingIds ?? []) selected.delete(id);
-    const invoke = deps.invoke ?? defaultInvoke(db);
+    const invoke = invokeFor(deps);
     const now = deps.now ?? (() => new Date().toISOString());
     const owner = ownerFromRow(row);
     const startedVersion = row.current_version;
@@ -644,7 +662,7 @@ async function refreshLocked(
     for (let index = 0; index < manifest.bindings.length; index += 1) {
       const binding = manifest.bindings[index]!;
       if (!runnable.has(binding.id)) continue;
-      const outcome = await executeLiveBinding(db, deps.projectRoot, owner, binding, index, invoke, catalog);
+      const outcome = await executeLiveBinding(refreshFunctions(deps).service, deps.projectRoot, owner, binding, index, invoke, catalog);
       if (outcome.code) errors.push({ binding_id: binding.id, code: outcome.code });
       else if (outcome.valueJson !== undefined) {
         ready.push({ binding, valueJson: outcome.valueJson, duration: outcome.duration ?? 0 });
@@ -732,7 +750,7 @@ function outputFailure(definition: FunctionDefinition, value: unknown): string |
 }
 
 export async function executeLiveBinding(
-  db: Database.Database,
+  service: FunctionService,
   projectRoot: string,
   owner: ArtifactOwner,
   binding: LiveBinding,
@@ -742,7 +760,7 @@ export async function executeLiveBinding(
   pinned?: { definition: FunctionDefinition; revision: number },
 ): Promise<{ code?: string; valueJson?: string; duration?: number }> {
   try {
-    const loaded = pinned ?? (await loadPinnedFunction(db, projectRoot, binding.function));
+    const loaded = pinned ?? (await loadPinnedFunction(service, projectRoot, binding.function));
     const checked = await catalog.checkBinding(projectRoot, owner, binding, index, loaded?.definition);
     if (checked.failure) return { code: checked.failure.code };
     if (!loaded) return { code: "artifact.function_changed" };

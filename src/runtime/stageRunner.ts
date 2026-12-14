@@ -50,7 +50,7 @@ import type { ChannelHost } from "../channels/host.js";
 import { runWithFunctionChecks, type FunctionCheckScope } from "../envelope/functionVerification.js";
 import { commitFunctionRoute, type FunctionRouteInvoker } from "./functionRoute.js";
 import { stageFunctionCallPlace } from "../functions/stageCall.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
 import { createVerifiedStageExecution } from "./verifiedStageExecution.js";
 import {
   createFunctionCheckScope,
@@ -383,8 +383,7 @@ export async function runStage(
   let functionScope: FunctionCheckScope | undefined;
   const functionIds = functionIdsForStage(stage, dag, stageId);
   if (functionIds.length > 0) {
-    const db = sqliteConnectionFromStore(store);
-    if (factoryCwd === undefined || db === undefined) {
+    if (factoryCwd === undefined) {
       const reason = "function checks require a project store";
       await appendLifecycleEventAndPatchExecution({
         store,
@@ -406,15 +405,16 @@ export async function runStage(
           });
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
+      const invoker = createFunctionInvoker({ store: store.functions });
       await pinMissingRunFunctions(
-        db,
+        invoker.service,
         factoryCwd,
         runId,
         functionIds,
         pinnedRevision?.sources,
       );
       functionScope = createFunctionCheckScope({
-        db,
+        invoker,
         projectRoot: factoryCwd,
         runId,
         stageId,

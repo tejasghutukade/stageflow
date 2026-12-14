@@ -24,7 +24,7 @@ import { WORKING_STATE_TOOL_NAME } from "../src/compaction/types.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { StageMcpError } from "../src/config/resolveStageMcpServers.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 
@@ -964,7 +964,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-pi-fn-home-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     try {
-      const functions = new FunctionService({ store: new FunctionStore(connection) });
+      const functions = new FunctionService({ store: new SqliteFunctionStore(connection) });
       await functions.create(
         runWs,
         {
@@ -1034,7 +1034,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-pi-fn-project-home-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     try {
-      const functions = new FunctionService({ store: new FunctionStore(connection) });
+      const functions = new FunctionService({ store: new SqliteFunctionStore(connection) });
       await functions.create(
         project,
         {
@@ -1072,7 +1072,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-pi-fn-cursor-home-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     try {
-      const functions = new FunctionService({ store: new FunctionStore(connection) });
+      const functions = new FunctionService({ store: new SqliteFunctionStore(connection) });
       await functions.create(
         runWs,
         {

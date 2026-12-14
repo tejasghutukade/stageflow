@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type Database from "better-sqlite3";
 import { scrubSecrets } from "../compaction/scrub.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { FunctionStorePort } from "./storePort.js";
 
 export const FUNCTION_INVOCATION_KINDS = ["test", "verification", "route", "tool", "artifact"] as const;
 export type FunctionInvocationKind = (typeof FUNCTION_INVOCATION_KINDS)[number];
@@ -82,16 +83,15 @@ export type FunctionInvocationView = {
   createdAt: string;
 };
 
-type Row = Record<string, unknown>;
-
 export function diagnosticCode(code: string | null | undefined): string | null {
   if (typeof code !== "string" || code.length === 0) return null;
   if (scrubSecrets(code) !== code || !DIAGNOSTIC_CODES.has(code)) return "exception";
   return code;
 }
 
-export function recordFunctionInvocation(db: Database.Database, draft: FunctionInvocationDraft): FunctionInvocationView {
-  const row: FunctionInvocationView = {
+/** The row to record for a finished invocation: a new id, the time now, a bounded duration and a known code. */
+export function functionInvocationRow(draft: Omit<FunctionInvocationDraft, "projectKey">, now: Date = new Date()): FunctionInvocationView {
+  return {
     id: randomUUID(),
     functionId: draft.functionId,
     revision: draft.revision,
@@ -105,53 +105,18 @@ export function recordFunctionInvocation(db: Database.Database, draft: FunctionI
     stageId: draft.stageId ?? null,
     attempt: draft.attempt ?? null,
     sessionId: draft.sessionId ?? null,
-    createdAt: new Date().toISOString(),
+    createdAt: now.toISOString(),
   };
-  db.prepare(
-    `INSERT INTO function_invocations (
-       id, project_key, function_id, revision, source_hash, kind, status, duration_ms, code,
-       attachment_id, run_id, stage_id, attempt, session_id, created_at
-     ) VALUES (
-       @id, @project_key, @function_id, @revision, @source_hash, @kind, @status, @duration_ms, @code,
-       @attachment_id, @run_id, @stage_id, @attempt, @session_id, @created_at
-     )`,
-  ).run({
-    id: row.id,
-    project_key: draft.projectKey,
-    function_id: row.functionId,
-    revision: row.revision,
-    source_hash: row.sourceHash,
-    kind: row.kind,
-    status: row.status,
-    duration_ms: row.durationMs,
-    code: row.code,
-    attachment_id: row.attachmentId,
-    run_id: row.runId,
-    stage_id: row.stageId,
-    attempt: row.attempt,
-    session_id: row.sessionId,
-    created_at: row.createdAt,
-  });
-  return row;
 }
 
-export function listFunctionInvocations(
-  db: Database.Database,
-  projectKey: string,
-  functionId: string,
-  limit: number = FUNCTION_INVOCATION_LIST_DEFAULT,
-): FunctionInvocationView[] {
-  const rows = db
-    .prepare(
-      `SELECT id, function_id, revision, source_hash, kind, status, duration_ms, code,
-              attachment_id, run_id, stage_id, attempt, session_id, created_at
-         FROM function_invocations
-        WHERE project_key = ? AND function_id = ?
-        ORDER BY created_at DESC, id DESC
-        LIMIT ?`,
-    )
-    .all(projectKey, functionId, boundInvocationLimit(limit)) as Row[];
-  return rows.map(toView);
+export async function recordFunctionInvocation(
+  store: FunctionStorePort,
+  owner: OwnerScope,
+  draft: FunctionInvocationDraft,
+): Promise<FunctionInvocationView> {
+  const row = functionInvocationRow(draft);
+  await store.recordInvocation(owner, draft.projectKey, row);
+  return row;
 }
 
 export function functionHistoryLimits(env: NodeJS.ProcessEnv = process.env): { days: number; maxRows: number } {
@@ -175,70 +140,24 @@ function readPositiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number, 
   return value;
 }
 
-function boundInvocationLimit(limit: number): number {
+export function boundInvocationLimit(limit: number | undefined): number {
+  if (limit === undefined) return FUNCTION_INVOCATION_LIST_DEFAULT;
   if (!Number.isInteger(limit) || limit < 1) return FUNCTION_INVOCATION_LIST_DEFAULT;
   return Math.min(limit, FUNCTION_INVOCATION_LIST_MAX);
 }
 
+/** Prunes one batch of the owner's invocation history to the limits in `env`. Returns how many rows went. */
 export function pruneFunctionInvocations(
-  db: Database.Database,
+  store: FunctionStorePort,
+  owner: OwnerScope,
   now: Date,
   env: NodeJS.ProcessEnv = process.env,
   batch: number = FUNCTION_HISTORY_PRUNE_BATCH,
-): number {
-  const table = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'function_invocations'`).get();
-  if (!table) return 0;
+): Promise<number> {
   const { days, maxRows } = functionHistoryLimits(env);
-  const limit = Math.max(1, Math.min(batch, FUNCTION_HISTORY_PRUNE_BATCH));
-  const cutoff = new Date(now.getTime() - days * DAY_MS).toISOString();
-  const prune = db.transaction(() => {
-    const total = (db.prepare(`SELECT COUNT(*) AS n FROM function_invocations`).get() as { n: number }).n;
-    const older = (
-      db.prepare(`SELECT COUNT(*) AS n FROM function_invocations WHERE created_at < ?`).get(cutoff) as { n: number }
-    ).n;
-    const over = Math.max(0, total - maxRows);
-    if (older === 0 && over === 0) return 0;
-    const deleting = Math.min(limit, older >= over ? older : over);
-    if (older >= over) {
-      return db
-        .prepare(
-          `DELETE FROM function_invocations WHERE id IN (
-             SELECT id FROM function_invocations
-              WHERE created_at < ?
-              ORDER BY created_at ASC, id ASC
-              LIMIT ?
-           )`,
-        )
-        .run(cutoff, deleting).changes;
-    }
-    return db
-      .prepare(
-        `DELETE FROM function_invocations WHERE id IN (
-           SELECT id FROM function_invocations
-            ORDER BY created_at ASC, id ASC
-            LIMIT ?
-         )`,
-      )
-      .run(deleting).changes;
+  return store.pruneInvocations(owner, {
+    cutoff: new Date(now.getTime() - days * DAY_MS).toISOString(),
+    maxRows,
+    limit: Math.max(1, Math.min(batch, FUNCTION_HISTORY_PRUNE_BATCH)),
   });
-  return prune();
-}
-
-function toView(row: Row): FunctionInvocationView {
-  return {
-    id: String(row.id),
-    functionId: String(row.function_id),
-    revision: row.revision === null || row.revision === undefined ? null : Number(row.revision),
-    sourceHash: String(row.source_hash),
-    kind: String(row.kind) as FunctionInvocationKind,
-    status: String(row.status) as FunctionInvocationStatus,
-    durationMs: Number(row.duration_ms),
-    code: row.code === null || row.code === undefined ? null : String(row.code),
-    attachmentId: row.attachment_id === null || row.attachment_id === undefined ? null : String(row.attachment_id),
-    runId: row.run_id === null || row.run_id === undefined ? null : String(row.run_id),
-    stageId: row.stage_id === null || row.stage_id === undefined ? null : String(row.stage_id),
-    attempt: row.attempt === null || row.attempt === undefined ? null : Number(row.attempt),
-    sessionId: row.session_id === null || row.session_id === undefined ? null : String(row.session_id),
-    createdAt: String(row.created_at),
-  };
 }

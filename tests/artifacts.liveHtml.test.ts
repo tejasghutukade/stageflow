@@ -1,4 +1,5 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
@@ -529,7 +530,7 @@ async function call(store: RunStore, method: string, pathname: string, body?: un
     json(response, status, payload);
     sent.status = status;
     sent.body = payload as Record<string, unknown>;
-  }, createArtifactHostServices());
+  }, createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) }));
   return sent;
 }
 

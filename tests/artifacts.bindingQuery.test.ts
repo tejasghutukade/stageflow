@@ -24,8 +24,8 @@ import { deletePublishedArtifact, publishArtifact } from "../src/artifacts/publi
 import { REFRESH_RETRY_AFTER_SECONDS } from "../src/artifacts/refreshPolicy.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
 import { createFunctionInvoker, type FunctionCallInput, type FunctionRunView } from "../src/functions/invoke.js";
-import { listFunctionInvocations } from "../src/functions/history.js";
-import { agentProjectKey } from "../src/functions/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
@@ -129,6 +129,7 @@ async function setup(ids = ["revenue_by_week"], additional = false) {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
+  services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
   const registered = await store.ensureProject(project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
@@ -527,7 +528,7 @@ stages:
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project);
     const invoker = createFunctionInvoker({
-      db,
+      store: store.functions,
       stageflowHome: path.join(project, "home"),
       lookup: async () => ["203.0.113.10"],
     });
@@ -547,7 +548,7 @@ stages:
     expect(result.errors).toEqual([]);
     expect(result.snapshot?.value).toEqual({ weeks: 4 });
     expect(JSON.stringify(result)).not.toContain("edited");
-    const history = listFunctionInvocations(db, agentProjectKey(project), "revenue_by_week");
+    const history = await store.functions.listInvocations(LOCAL_OWNER, agentProjectKey(project), "revenue_by_week");
     expect(history[0]?.kind).toBe("artifact");
     expect(JSON.stringify(history)).not.toContain("weeks");
     await writeFunction(
@@ -571,7 +572,7 @@ stages:
     const dumped = JSON.stringify({
       scrubbed,
       logs,
-      history: listFunctionInvocations(db, agentProjectKey(project), "revenue_by_week"),
+      history: await store.functions.listInvocations(LOCAL_OWNER, agentProjectKey(project), "revenue_by_week"),
       rows: db.prepare(`SELECT value_json FROM artifact_snapshots WHERE artifact_key = ? AND binding_id = 'rows'`).all(key),
     });
     expect(dumped).not.toContain(SECRET);

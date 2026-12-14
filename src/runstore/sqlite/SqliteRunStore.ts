@@ -61,6 +61,8 @@ import {
 import { importDiskRunsIfEmpty } from "./migrateFromDisk.js";
 import { SqliteEvalStore } from "./evalStore.js";
 import type { EvalStorePort } from "../../evals/storePort.js";
+import type { FunctionStorePort } from "../../functions/storePort.js";
+import { SqliteFunctionStore } from "./functionStore.js";
 import {
   applyPendingMigrations,
   assertSchemaVersion,
@@ -400,6 +402,7 @@ export class SqliteRunStore implements RunStore {
   readonly revisions: RevisionStore;
   readonly runEvents: RunEventStore;
   readonly evals: EvalStorePort;
+  readonly functions: FunctionStorePort;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
   private onRunTerminal?: RunTerminalHook;
@@ -427,6 +430,7 @@ export class SqliteRunStore implements RunStore {
       this.revisions = new SqliteRevisionStore(this.db);
       this.runEvents = new SqliteRunEventStore(this.db);
       this.evals = new SqliteEvalStore(this.db, () => this.ready());
+      this.functions = new SqliteFunctionStore(this.db, () => this.ready());
       this.migratePromise = Promise.resolve();
       return;
     }
@@ -436,6 +440,7 @@ export class SqliteRunStore implements RunStore {
     this.revisions = new SqliteRevisionStore(this.db);
     this.runEvents = new SqliteRunEventStore(this.db);
     this.evals = new SqliteEvalStore(this.db, () => this.ready());
+    this.functions = new SqliteFunctionStore(this.db, () => this.ready());
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
   }
 

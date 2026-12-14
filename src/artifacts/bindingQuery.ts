@@ -5,7 +5,7 @@ import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 
 type ArtifactLiveRow = LiveArtifactRow;
 import type { FunctionDefinition } from "../config/loadFunction.js";
-import { createFunctionInvoker } from "../functions/invoke.js";
+import type { FunctionInvoker } from "../functions/invoke.js";
 import { argsFailure } from "./bindings.js";
 import { expiredContentMessage } from "./content.js";
 import { loadStoredLiveBindings } from "./htmlManifest.js";
@@ -24,7 +24,10 @@ import type { RefreshShareOptions } from "./refreshShare.js";
 import {
   createArtifactRefresh,
   executeLiveBinding,
+  invokeFor,
   loadPinnedFunction,
+  refreshFunctions,
+  withHostFunctions,
   projectMatches,
   type ArtifactRefresh,
   type ArtifactRefreshDeps,
@@ -115,7 +118,8 @@ export function createBindingQuery(refresh: ArtifactRefresh): BindingQuery {
     refresh,
   };
   return {
-    queryBinding: (db, deps, storageKey, request) => queryBinding(state, db, deps, storageKey, request),
+    queryBinding: (db, deps, storageKey, request) =>
+      queryBinding(state, db, withHostFunctions(deps, refresh.functions), storageKey, request),
     budgetSize: () => state.budgets.size,
     seedBudget(key, startedAtMs, inFlight = 0) {
       state.budgets.set(key, { inFlight, startedAt: [startedAtMs] });
@@ -131,9 +135,13 @@ export type ArtifactHostServices = {
   programs: ProgramValidationGate;
 };
 
-export function createArtifactHostServices(options?: { readFile?: (file: string) => Promise<string> }): ArtifactHostServices {
-  const catalog = createBindingCatalog(options);
-  const refresh = createArtifactRefresh(catalog);
+export function createArtifactHostServices(options?: {
+  readFile?: (file: string) => Promise<string>;
+  /** The Host's function invoker, for live bindings. */
+  functions?: FunctionInvoker;
+}): ArtifactHostServices {
+  const catalog = createBindingCatalog(options?.readFile ? { readFile: options.readFile } : undefined);
+  const refresh = createArtifactRefresh(catalog, options?.functions);
   const queries = createBindingQuery(refresh);
   const programs = createProgramValidation();
   return { refresh, queries, catalog, programs };
@@ -264,10 +272,6 @@ function mergeArgs(defaults: Record<string, unknown>, viewer: Record<string, unk
   return { ...defaults, ...viewer };
 }
 
-function defaultInvoke(db: Database.Database): NonNullable<ArtifactRefreshDeps["invoke"]> {
-  const invoker = createFunctionInvoker({ db });
-  return (projectRoot, input) => invoker.call(projectRoot, input);
-}
 
 async function capacityResult(db: Database.Database, key: string, bindingId: string, hash: string): Promise<BindingQueryResult> {
   const row = await snapshotRow(db, key, bindingId, hash);
@@ -440,7 +444,7 @@ async function queryBinding(
   if (viewerIssue) throwArgs(viewerIssue);
   const viewer = request.args;
   const merged = mergeArgs(binding.args, viewer);
-  const pinned = await loadPinnedFunction(db, deps.projectRoot, binding.function);
+  const pinned = await loadPinnedFunction(refreshFunctions(deps).service, deps.projectRoot, binding.function);
   if (pinned) {
     const failure = argsFailure(pinned.definition, merged, "args");
     if (failure) {
@@ -541,12 +545,12 @@ async function executeVariant(
     // Invocation history has no generic detail column (kind, code, and ids only).
     // The artifact key, binding id, and args hash are not stored, and neither are args or results.
     const outcome = await executeLiveBinding(
-      db,
+      refreshFunctions(deps).service,
       deps.projectRoot,
       ownerFromRow(row),
       binding,
       index,
-      deps.invoke ?? defaultInvoke(db),
+      invokeFor(deps),
       state.refresh.catalog,
       pinned,
     );

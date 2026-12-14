@@ -21,6 +21,7 @@ import {
   type StageFunctionHost,
 } from "../src/functions/workerIpc.js";
 import type { FunctionCallInput } from "../src/functions/invoke.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createFunctionInvoker, type FunctionRunView } from "../src/functions/invoke.js";
 import { SF_STAGE_WORKER } from "../src/runtime/stageWorkerProtocol.js";
 
@@ -409,7 +410,7 @@ describe("function host queue", () => {
     const db = new Database(":memory:");
     const forked = vi.fn();
     const invoker = createFunctionInvoker({
-      db,
+      store: new SqliteFunctionStore(db),
       launchRunner: forked,
     });
     const previousWorker = process.env[SF_STAGE_WORKER];

@@ -1,6 +1,8 @@
 import { statSync } from "node:fs";
 import { MemoryEvalStore } from "../evals/memoryStore.js";
 import type { EvalStorePort } from "../evals/storePort.js";
+import { MemoryFunctionStore } from "../functions/memoryStore.js";
+import type { FunctionStorePort } from "../functions/storePort.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -146,6 +148,7 @@ function oldestFirst<T extends { created_at: string; seq: number }>(a: T, b: T):
 export class MemoryRunStore implements RunStore {
   readonly revisions: RevisionStore;
   readonly evals: EvalStorePort;
+  readonly functions: FunctionStorePort;
   private readonly workspaceRoot: string;
   private seq = 0;
   private readonly runs = new Map<string, RunRecord>();
@@ -164,11 +167,17 @@ export class MemoryRunStore implements RunStore {
   private readonly fires: TriggerFire[] = [];
   private readonly adapterState = new Map<string, { value: string; updated_at: string }>();
 
-  constructor(options?: { workspaceRoot?: string; revisions?: RevisionStore; evals?: EvalStorePort }) {
+  constructor(options?: {
+    workspaceRoot?: string;
+    revisions?: RevisionStore;
+    evals?: EvalStorePort;
+    functions?: FunctionStorePort;
+  }) {
     this.workspaceRoot =
       options?.workspaceRoot ?? path.join(tmpdir(), `stageflow-memory-runs-${randomBytes(4).toString("hex")}`);
     this.revisions = options?.revisions ?? new MemoryRevisionStore();
     this.evals = options?.evals ?? new MemoryEvalStore();
+    this.functions = options?.functions ?? new MemoryFunctionStore();
   }
 
   async close(): Promise<void> {}

@@ -1,4 +1,6 @@
 import { sqlitePublishStores, sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
 import * as fs from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -519,7 +521,7 @@ ${source
           const key = String(args.key);
           const slash = key.lastIndexOf("/");
           const storageKey = artifactStorageKey(fx.project, key.slice(0, slash), key.slice(slash + 1));
-          const result = await createArtifactRefresh().refreshArtifact(fx.connection, { projectRoot: fx.project }, storageKey, {});
+          const result = await createArtifactRefresh(undefined, createFunctionInvoker({ store: new SqliteFunctionStore(fx.connection) })).refreshArtifact(fx.connection, { projectRoot: fx.project }, storageKey, {});
           return { ok: true, text: JSON.stringify(result) };
         },
       },

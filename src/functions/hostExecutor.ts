@@ -1,6 +1,7 @@
 import { FunctionExecutor } from "./executor.js";
 import type { FunctionRunnerLauncher } from "./runnerLauncher.js";
 import type { FunctionCapabilityRequest, FunctionCapabilityResult } from "./protocol.js";
+import type { FunctionStorePort } from "./storePort.js";
 
 export type HostFunctionCall = {
   answer(
@@ -48,13 +49,13 @@ export function createHostFunctionRuntime(launchRunner?: FunctionRunnerLauncher)
   };
 }
 
-const runtimesByConnection = new WeakMap<object, HostFunctionRuntime>();
+const runtimesByStore = new WeakMap<FunctionStorePort, HostFunctionRuntime>();
 
-/** Makes `runtime` the executor every invoker built on `connection` shares, so the Host has one concurrency cap. */
-export function bindHostFunctionRuntime(connection: object, runtime: HostFunctionRuntime): void {
-  runtimesByConnection.set(connection, runtime);
+/** Makes `runtime` the executor every invoker built on `store` shares, so the Host has one concurrency cap. */
+export function bindHostFunctionRuntime(store: FunctionStorePort, runtime: HostFunctionRuntime): void {
+  runtimesByStore.set(store, runtime);
 }
 
-export function hostFunctionRuntimeFor(connection: object): HostFunctionRuntime | undefined {
-  return runtimesByConnection.get(connection);
+export function hostFunctionRuntimeFor(store: FunctionStorePort): HostFunctionRuntime | undefined {
+  return runtimesByStore.get(store);
 }

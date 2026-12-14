@@ -22,6 +22,7 @@ vi.mock("../src/compaction/scrub.js", async (importOriginal) => {
 });
 import { createAgentPublishArtifactTool } from "../src/agents/artifactTools.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { createBindingCatalog } from "../src/artifacts/bindings.js";
 import { indexDeclaredDeliverables } from "../src/artifacts/indexDeclared.js";
@@ -36,9 +37,8 @@ import { repairDirtyArtifactSearch } from "../src/artifacts/search.js";
 import { publishSessionArtifact } from "../src/artifacts/sessionPublish.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
 import { createFunctionInvoker, type FunctionCallInput, type FunctionRunView } from "../src/functions/invoke.js";
-import { listFunctionInvocations } from "../src/functions/history.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { publishBodyFromToolParams } from "../src/genui/publishParams.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { repairMissingIndexed } from "../src/runstore/artifactRetention.js";
@@ -73,6 +73,7 @@ async function openStore(): Promise<{ store: RunStore; home: string; project: st
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
+  services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
   const registered = await store.ensureProject(project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
@@ -545,7 +546,7 @@ source: |
     await writeStage(project, ["revenue_by_week"], { revenue_by_week: "api_allowed_test" });
     await publishLive(store, project, { manifest: manifest("revenue_by_week", { weeks: 1 }) });
     const db = sqliteConnectionFromStore(store)!;
-    const service = new FunctionService({ store: new FunctionStore(db) });
+    const service = new FunctionService({ store: new SqliteFunctionStore(db) });
     await service.get(project, "revenue_by_week");
     const fixture = await httpFixture({ status: 200, body: '{"ok":true}' });
     cleanups.push(() => fixture.close());
@@ -557,7 +558,7 @@ source: |
       logs.push(args.map(String).join(" "));
     });
     const invoker = createFunctionInvoker({
-      db,
+      store: store.functions,
       env: { API_TOKEN: SECRET, STAGEFLOW_SECRET_REGISTRY: "API_TOKEN" },
       stageflowHome: path.join(project, "home"),
       lookup: async () => ["203.0.113.10"],
@@ -574,7 +575,7 @@ source: |
     );
     errorSpy.mockRestore();
     logSpy.mockRestore();
-    const history = listFunctionInvocations(db, agentProjectKey(project), "revenue_by_week");
+    const history = await store.functions.listInvocations(LOCAL_OWNER, agentProjectKey(project), "revenue_by_week");
     expect(history[0]?.kind).toBe("artifact");
     expect(`${history[0]?.status}:${history[0]?.code}:${result.last_error_code}`).toBe("succeeded:null:null");
     const dumped = JSON.stringify({
@@ -711,7 +712,7 @@ describe("live artifact routes and tools", () => {
     expect(ambiguous.status).toBe(409);
     expect(ambiguous.body?.code).toBe("artifact.ambiguous");
     const db = sqliteConnectionFromStore(store)!;
-    const service = new FunctionService({ store: new FunctionStore(db) });
+    const service = new FunctionService({ store: new SqliteFunctionStore(db) });
     await service.get(project, "revenue_by_week");
     const refreshed = await call(
       store,
@@ -840,7 +841,7 @@ describe("live artifact fix pass", () => {
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
     const invoker = createFunctionInvoker({
-      db,
+      store: store.functions,
       stageflowHome: path.join(project, "home"),
       lookup: async () => ["203.0.113.10"],
     });

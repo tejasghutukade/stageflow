@@ -12,7 +12,7 @@ import { createChannelHost, stageChannels } from "../src/channels/host.js";
 import { registerChannelProvider, unregisterChannelProvider } from "../src/channels/providers.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { StageHitlController } from "../src/hitl/controller.js";
 import { serveStageMcpCall, setStageMcpUpstreamForTests } from "../src/runtime/stageMcpHost.js";
@@ -332,7 +332,7 @@ connections:
     dirs.push(home, project);
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     try {
-      const service = new FunctionService({ store: new FunctionStore(connection) });
+      const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
       const source = `export default function execute() {\n  return { passed: true, note: "${SECRET}" };\n}\n`;
       await service.create(
         project,
@@ -340,7 +340,7 @@ connections:
         { source: "file" },
       );
       const invoker = createFunctionInvoker({
-        db: connection,
+        store: new SqliteFunctionStore(connection),
         env: {},
         stageflowHome: home,
         launchRunner: launcher(() => {

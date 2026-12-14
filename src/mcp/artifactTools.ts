@@ -25,6 +25,7 @@ import {
   type ArtifactListQuery,
 } from "../artifacts/query.js";
 import { createArtifactHostServices } from "../artifacts/bindingQuery.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
 import { readArtifactSnapshots, type ArtifactSnapshotView } from "../artifacts/refresh.js";
 import { artifactOwnerKey, type ArtifactRecord } from "../artifacts/record.js";
 import { capUtf8 } from "../artifacts/search.js";
@@ -241,7 +242,9 @@ function bytesFrom(value: z.infer<typeof saveArtifactSchema>): Buffer {
 }
 
 export function registerArtifactTools(server: McpServer, deps: McpToolDeps): void {
-  const artifacts = deps.artifacts ?? createArtifactHostServices();
+  const artifacts =
+    deps.artifacts ??
+    createArtifactHostServices({ functions: deps.functionInvoker ?? createFunctionInvoker({ store: deps.store.functions }) });
   const open = () => {
     const db = sqliteConnectionFromStore(deps.store);
     if (db === undefined) {

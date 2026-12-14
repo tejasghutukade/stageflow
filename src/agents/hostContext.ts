@@ -31,8 +31,7 @@ import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
 import { defaultAgentProjectRoot } from "./projectRoot.js";
 import { PublicWebChat } from "./webChat/publicChat.js";
-import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
+import type { FunctionInvoker } from "../functions/invoke.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { SqliteRevisionStore } from "../runstore/sqlite/revisionStore.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
@@ -111,7 +110,9 @@ export async function createAgentHostContext(options: {
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
   cwd: string;
   agentDir: string;
-  connection: Parameters<typeof validateChatBindingArgs>[0];
+  connection: ConstructorParameters<typeof SqliteAgentStore>[0];
+  /** The Host's function invoker and service. */
+  functions: FunctionInvoker;
   channels?: Pick<ChannelService, "list" | "host">;
   /** The Host's revision store, for agent channels. Default: the SQLite one on `connection`. */
   revisions?: Pick<import("../catalog/revisionStore.js").RevisionStore, "getChannel">;
@@ -159,7 +160,7 @@ export async function createAgentHostContext(options: {
     channels: options.revisions ?? new SqliteRevisionStore(options.connection),
     functions: {
       pinSession: (projectRoot, sessionId, functionIds) =>
-        new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),
+        options.functions.service.pinSession(projectRoot, sessionId, functionIds),
     },
     purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(options.connection), HOST_ARTIFACT_OWNER, ids),
     environment:
@@ -176,7 +177,7 @@ export async function createAgentHostContext(options: {
     },
   });
   await service.recoverInterruptedTurns();
-  const artifacts = options.artifacts ?? createArtifactHostServices();
+  const artifacts = options.artifacts ?? createArtifactHostServices({ functions: options.functions });
   const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
   let toolkit: ToolkitTool[] | undefined;
   let chatRef: AgentChatController | undefined;
@@ -192,7 +193,7 @@ export async function createAgentHostContext(options: {
       programs: artifacts.programs,
       catalog: artifacts.catalog,
       ...(options.cardRate ? { cardRate: options.cardRate } : {}),
-      ...(options.toolkitDeps?.functionInvoker ? { functionInvoker: options.toolkitDeps.functionInvoker } : {}),
+      functionInvoker: options.functions,
       ...(options.toolkitDeps
         ? {
             toolkit: () =>
@@ -302,11 +303,11 @@ export async function createAgentHostContext(options: {
     query: (artifact, request) =>
       artifacts.queries.queryBinding(
         options.connection,
-        { projectRoot: artifact.projectRoot, projectId: artifact.projectId },
+        { projectRoot: artifact.projectRoot, projectId: artifact.projectId, functions: options.functions },
         artifact.storageKey,
         request,
       ),
-    validateArgs: (projectRoot, functionId, args) => validateChatBindingArgs(options.connection, projectRoot, functionId, args),
+    validateArgs: (projectRoot, functionId, args) => validateChatBindingArgs(options.functions.service, projectRoot, functionId, args),
   });
   channelListeners?.start();
   if (options.listenOnChannels) await delivery.start();

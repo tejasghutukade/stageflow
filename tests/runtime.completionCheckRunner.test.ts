@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { StageRunInput } from "../src/agent/port.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import {
   runCompletionContract,
   type CheckoutCapability,
@@ -419,7 +419,7 @@ describe("function-verify fixture", () => {
     const store = createRunStore({ rootDir: root });
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("run store has no connection");
-    const service = new FunctionService({ store: new FunctionStore(db) });
+    const service = new FunctionService({ store: new SqliteFunctionStore(db) });
     const definition = {
       id: "score",
       name: "Score",

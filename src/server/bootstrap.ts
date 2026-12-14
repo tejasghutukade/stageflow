@@ -18,7 +18,6 @@ import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
-import { FunctionStore } from "../functions/store.js";
 import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
 import type { RunTerminalHook } from "../runstore/port.js";
 import { noteRunTerminal } from "../telemetry/productEvents.js";
@@ -435,7 +434,6 @@ export async function bootstrapStageflowHost(
   // Validate project account configuration before starting host resources.
   const oauthSessions = createOAuthLoginSessionManager();
   const emailHost = createEmailHost(rootDir);
-  const artifacts = createArtifactHostServices();
   const sessionArtifacts = createSessionArtifactScope();
   const consoleLogin = createConsoleLogin();
   const workspaceCatalogState = createWorkspaceCatalogState();
@@ -603,7 +601,7 @@ export async function bootstrapStageflowHost(
       agentAuthorChat,
       guideChat,
       workshopPin,
-      artifacts,
+      artifacts: createArtifactHostServices(),
       sessionArtifacts,
       consoleLogin,
       workspaceCatalogState,
@@ -691,6 +689,11 @@ export async function bootstrapStageflowHost(
   const hostRuntime = createHostRuntime({ telemetry, store });
   startup.add(() => hostRuntime.dispose());
   const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER));
+  const functionRuntime = createHostFunctionRuntime();
+  bindHostFunctionRuntime(rawStore.functions, functionRuntime);
+  const functionService = new FunctionService({ store: rawStore.functions });
+  const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
+  const artifacts = createArtifactHostServices({ functions: functionInvoker });
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
@@ -723,13 +726,6 @@ export async function bootstrapStageflowHost(
     onReload: () => launcherSlot.current?.reloadChannelHosts(),
     onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
   });
-  const functionStore = sqliteConnection !== undefined ? new FunctionStore(sqliteConnection) : undefined;
-  const functionService = functionStore ? new FunctionService({ store: functionStore }) : undefined;
-  const functionRuntime = createHostFunctionRuntime();
-  if (sqliteConnection !== undefined) bindHostFunctionRuntime(sqliteConnection, functionRuntime);
-  const functionInvoker = sqliteConnection !== undefined
-    ? createFunctionInvoker({ db: sqliteConnection, hostRuntime: functionRuntime })
-    : undefined;
   const manager = new RunManager({
     agent: options.agent,
     cwd,
@@ -999,6 +995,7 @@ export async function bootstrapStageflowHost(
           cwd,
           agentDir,
           connection: sqliteConnection,
+          functions: functionInvoker,
           channels,
           revisions: store.revisions,
           inboundEvents,

@@ -9,12 +9,12 @@ import {
   FUNCTION_HISTORY_MAX_ROWS_ENV,
   FUNCTION_INVOCATION_LIST_DEFAULT,
   functionHistoryLimits,
-  listFunctionInvocations,
   pruneFunctionInvocations,
 } from "../src/functions/history.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { agentProjectKey, FunctionStore } from "../src/functions/store.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { handleFunctionRoutes } from "../src/server/functionRoutes.js";
 
@@ -45,23 +45,23 @@ async function open() {
   const home = await mkdtemp(path.join(tmpdir(), "sf-fn-history-"));
   const project = await mkdtemp(path.join(tmpdir(), "sf-fn-history-proj-"));
   dirs.push(home, project);
-  const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
+  const { connection, store } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
   const projectKey = agentProjectKey(project);
-  return { connection, project, projectKey };
+  return { connection, functions: store.functions, project, projectKey };
 }
 
 describe("function invocation history", () => {
   it("lists the newest rows and caps the REST limit", async () => {
-    const { connection, project, projectKey } = await open();
+    const { connection, functions, project, projectKey } = await open();
     insert(connection, projectKey, "old", "2026-01-01T00:00:00.000Z");
     insert(connection, projectKey, "mid", "2026-01-02T00:00:00.000Z");
     insert(connection, projectKey, "new", "2026-01-03T00:00:00.000Z");
-    expect(listFunctionInvocations(connection, projectKey, "score").map((row) => row.id)).toEqual(["new", "mid", "old"]);
-    expect(listFunctionInvocations(connection, projectKey, "score", 2).map((row) => row.id)).toEqual(["new", "mid"]);
+    expect((await functions.listInvocations(LOCAL_OWNER, projectKey, "score")).map((row) => row.id)).toEqual(["new", "mid", "old"]);
+    expect((await functions.listInvocations(LOCAL_OWNER, projectKey, "score", 2)).map((row) => row.id)).toEqual(["new", "mid"]);
     expect(FUNCTION_INVOCATION_LIST_DEFAULT).toBe(200);
 
-    const service = new FunctionService({ store: new FunctionStore(connection) });
-    const invoker = createFunctionInvoker({ db: connection, stageflowHome: path.dirname(project) });
+    const service = new FunctionService({ store: functions });
+    const invoker = createFunctionInvoker({ store: functions, stageflowHome: path.dirname(project) });
     const call = async (url: string) => {
       const sent: { status?: number; body?: { invocations?: Array<{ id: string }>; code?: string } } = {};
       const req = Object.assign(Readable.from([]), { method: "GET", url, headers: {} }) as IncomingMessage;
@@ -82,7 +82,7 @@ describe("function invocation history", () => {
   });
 
   it("prunes the larger of the age and row caps, one batch at a time", () => {
-    return open().then(({ connection, projectKey }) => {
+    return open().then(async ({ connection, functions, projectKey }) => {
       const now = new Date("2026-06-01T00:00:00.000Z");
       for (let index = 0; index < 6; index += 1) {
         insert(connection, projectKey, `old-${index}`, new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000 - index * 1000).toISOString());
@@ -91,7 +91,7 @@ describe("function invocation history", () => {
         insert(connection, projectKey, `new-${index}`, new Date(now.getTime() - index * 1000).toISOString());
       }
       const env = { [FUNCTION_HISTORY_DAYS_ENV]: "30", [FUNCTION_HISTORY_MAX_ROWS_ENV]: "8" };
-      const removed = pruneFunctionInvocations(connection, now, env, 2);
+      const removed = await pruneFunctionInvocations(functions, LOCAL_OWNER, now, env, 2);
       expect(removed).toBe(2);
       const ids = connection.prepare(`SELECT id FROM function_invocations ORDER BY created_at ASC`).all() as Array<{ id: string }>;
       expect(ids.map((row) => row.id)).not.toContain("old-5");
@@ -103,7 +103,7 @@ describe("function invocation history", () => {
       for (let index = 0; index < 6; index += 1) {
         insert(connection, projectKey, `fresh-${index}`, new Date(now.getTime() - (10 - index) * 1000).toISOString());
       }
-      const capped = pruneFunctionInvocations(connection, now, { [FUNCTION_HISTORY_MAX_ROWS_ENV]: "4", [FUNCTION_HISTORY_DAYS_ENV]: "30" }, 3);
+      const capped = await pruneFunctionInvocations(functions, LOCAL_OWNER, now, { [FUNCTION_HISTORY_MAX_ROWS_ENV]: "4", [FUNCTION_HISTORY_DAYS_ENV]: "30" }, 3);
       expect(capped).toBe(3);
       const kept = connection.prepare(`SELECT id FROM function_invocations ORDER BY created_at ASC`).all() as Array<{ id: string }>;
       expect(kept).toHaveLength(7);
