@@ -1,0 +1,23 @@
+// Public entry `stageflow/conformance`: the suites Core runs against its own
+// kernel implementations. Each `define*Conformance` registers vitest tests, so
+// call it at the top level of a test file. Needs the optional peer `vitest`.
+
+export { defineAgentStoreConformance } from "./agentStoreConformance.js";
+export {
+  defineArtifactStoreConformance,
+  artifactRow,
+  versionRow,
+  type ArtifactSeed,
+  type ArtifactStoreHarness,
+} from "./artifactStoreConformance.js";
+export { defineBlobStoreConformance } from "./blobStoreConformance.js";
+export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";
+export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
+export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";
+export { defineRunQueueConformance } from "./runQueueConformance.js";
+export { defineSecretSourceConformance, type SecretSourceFixture } from "./secretSourceConformance.js";
+export { defineTimerStoreConformance } from "./timerStoreConformance.js";
+export {
+  defineWorkspaceSnapshotsConformance,
+  type WorkspaceSnapshotsConformanceOptions,
+} from "./workspaceSnapshotsConformance.js";

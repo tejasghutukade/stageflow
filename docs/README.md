@@ -91,6 +91,7 @@ Stages are **author-defined and domain-agnostic**. Release automation, research 
 | Doc | What you'll learn |
 |-----|-------------------|
 | [Run events](engine-events.md) | The append-only run event log and event store of the next engine (not used by runs yet) |
+| [Kernel interfaces](kernel-interfaces.md) | `stageflow/kernel` and `stageflow/conformance`: build another store, queue or snapshot implementation and test it with Core's suites |
 
 ## Featured example
 

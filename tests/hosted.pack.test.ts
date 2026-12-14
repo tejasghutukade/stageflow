@@ -1,35 +1,44 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { describe, it } from "vitest";
+import { afterAll, beforeAll, describe, it } from "vitest";
 
 const execFileAsync = promisify(execFile);
+const repoRoot = path.resolve(import.meta.dirname, "..");
 
 describe("packed stageflow package", () => {
+  let packDir = "";
+  let consumer = "";
+
+  beforeAll(async () => {
+    await execFileAsync("npm", ["run", "build"], { cwd: repoRoot });
+    packDir = await mkdtemp(path.join(tmpdir(), "sf-pack-"));
+    const { stdout } = await execFileAsync(
+      "npm",
+      ["pack", "--json", "--pack-destination", packDir],
+      { cwd: repoRoot },
+    );
+    const packed = JSON.parse(stdout) as Array<{ filename: string }>;
+    const tarball = path.join(packDir, packed[0]?.filename ?? "");
+    consumer = path.join(packDir, "consumer");
+    await mkdir(consumer);
+    await writeFile(
+      path.join(consumer, "package.json"),
+      JSON.stringify({ name: "hosted-consumer", private: true, type: "module" }),
+    );
+    await execFileAsync("npm", ["install", tarball], { cwd: consumer });
+  }, 360_000);
+
+  afterAll(async () => {
+    if (packDir) await rm(packDir, { recursive: true, force: true });
+  }, 120_000);
+
   it(
     "imports the hosted runtime from the package root",
     async () => {
-      const repoRoot = path.resolve(import.meta.dirname, "..");
-      await execFileAsync("npm", ["run", "build"], { cwd: repoRoot });
-      const packDir = await mkdtemp(path.join(tmpdir(), "sf-pack-"));
-      try {
-        const { stdout } = await execFileAsync(
-          "npm",
-          ["pack", "--json", "--pack-destination", packDir],
-          { cwd: repoRoot },
-        );
-        const packed = JSON.parse(stdout) as Array<{ filename: string }>;
-        const tarball = path.join(packDir, packed[0]?.filename ?? "");
-        const consumer = path.join(packDir, "consumer");
-        await mkdir(consumer);
-        await writeFile(
-          path.join(consumer, "package.json"),
-          JSON.stringify({ name: "hosted-consumer", private: true, type: "module" }),
-        );
-        await execFileAsync("npm", ["install", tarball], { cwd: consumer });
-        const script = `
+      const script = `
           import { readFileSync } from "node:fs";
           import path from "node:path";
           import { pathToFileURL, fileURLToPath } from "node:url";
@@ -56,13 +65,38 @@ describe("packed stageflow package", () => {
           if (response.status !== 200 || response.headers.get("access-control-allow-origin") !== "*") process.exit(7);
           if (!served.equals(bytes)) process.exit(8);
         `;
-        await execFileAsync("node", ["--input-type=module", "-e", script], {
-          cwd: consumer,
-        });
-      } finally {
-        await rm(packDir, { recursive: true, force: true });
-      }
+      await execFileAsync("node", ["--input-type=module", "-e", script], {
+        cwd: consumer,
+      });
     },
     180_000,
+  );
+
+  it(
+    "imports stageflow/kernel and runs a stageflow/conformance suite",
+    async () => {
+      // Without vitest installed: the kernel entry must load on its own.
+      const kernelScript = `
+          import { MemoryBlobStore, ownerScope, LOCAL_OWNER, parseBlobKey } from "stageflow/kernel";
+          if (typeof MemoryBlobStore !== "function") process.exit(1);
+          if (ownerScope("local").id !== LOCAL_OWNER.id) process.exit(2);
+          if (parseBlobKey("artifacts/a.txt") !== "artifacts/a.txt") process.exit(3);
+        `;
+      await execFileAsync("node", ["--input-type=module", "-e", kernelScript], { cwd: consumer });
+
+      const rootPkg = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8")) as {
+        devDependencies: Record<string, string>;
+      };
+      await execFileAsync("npm", ["install", `vitest@${rootPkg.devDependencies.vitest}`], { cwd: consumer });
+      await writeFile(
+        path.join(consumer, "blob.conformance.test.mjs"),
+        `import { MemoryBlobStore } from "stageflow/kernel";
+import { defineBlobStoreConformance } from "stageflow/conformance";
+defineBlobStoreConformance("packed memory", () => new MemoryBlobStore());
+`,
+      );
+      await execFileAsync("npx", ["vitest", "run", "blob.conformance.test.mjs"], { cwd: consumer });
+    },
+    240_000,
   );
 });

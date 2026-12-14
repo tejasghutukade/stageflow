@@ -1,0 +1,157 @@
+// Public entry `stageflow/kernel`: the kernel interfaces, their in-memory
+// implementations and the helpers another implementation needs. No Host wiring.
+// Changing an interface here is a breaking change (docs/kernel-interfaces.md).
+
+export {
+  ownerScope,
+  sameOwner,
+  LOCAL_OWNER,
+  OwnerScopeError,
+  type OwnerScope,
+} from "../owner/ownerScope.js";
+
+export {
+  parseBlobKey,
+  parseObjectKey,
+  blobKeySegments,
+  keyUnderPrefix,
+  pageKeys,
+  compareKeys,
+  BlobStoreError,
+  BLOB_KEY_MAX_BYTES,
+  BLOB_LIST_DEFAULT_LIMIT,
+  type BlobKey,
+  type BlobErrorCode,
+} from "../blobs/blobKey.js";
+export { readBlobBytes, type BlobStore, type BlobBody, type BlobHead } from "../blobs/blobStore.js";
+export { MemoryBlobStore } from "../blobs/memoryBlobStore.js";
+
+export {
+  RunEventStoreError,
+  validateNewEvents,
+  checkAppendRules,
+  normalizeReadOptions,
+  type RunEventStore,
+  type RunEventStoreErrorCode,
+} from "../engine/eventStore.js";
+export {
+  RUN_EVENT_VERSION,
+  runEventSchema,
+  isIsoUtc,
+  type RunEvent,
+  type RunEventType,
+  type StoredRunEvent,
+  type NewRunEvent,
+} from "../engine/events.js";
+export { MemoryRunEventStore, createMemoryRunEventStore } from "../engine/memoryRunEventStore.js";
+
+export {
+  CatalogChannelError,
+  LATEST_CHANNEL,
+  assertSettableChannel,
+  channelTargetKey,
+  type CatalogChannelErrorCode,
+  type ChannelRecord,
+  type ChannelRevision,
+  type ChannelTarget,
+  type RevisionStore,
+} from "../catalog/revisionStore.js";
+export { MemoryRevisionStore, type AgentRevisionLookup } from "../catalog/memoryRevisionStore.js";
+export type { PipelineRevision, RevisionSources } from "../catalog/revision.js";
+
+export {
+  TIMER_KINDS,
+  type TimerStore,
+  type TimerKind,
+  type TimerRecord,
+  type ClaimedTimer,
+} from "../timers/timerStore.js";
+export { MemoryTimerStore } from "../timers/memoryTimerStore.js";
+
+export {
+  INBOUND_EVENT_STALE_AFTER_MS,
+  INBOUND_EVENT_RETENTION_MS,
+  inboundResultReleasesClaim,
+  MemoryInboundEventStore,
+  type InboundEventStore,
+  type InboundResult,
+  type InboundClaim,
+  type InboundClaimInput,
+} from "../inbound/inboundEventStore.js";
+
+export type { RunQueue, QueueEntry, ClaimSkip, ClaimedEntry, ReleaseOutcome } from "../runtime/runQueue.js";
+export { LocalRunQueue } from "../runtime/localRunQueue.js";
+
+export {
+  SecretSourceError,
+  type SecretSource,
+  type SecretNamespace,
+  type SecretSourceErrorCode,
+} from "../secrets/secretSource.js";
+
+export {
+  ModelAccessError,
+  type ModelAccess,
+  type ModelPurpose,
+  type OpenModelRuntimeInput,
+} from "../models/modelAccess.js";
+
+export {
+  toolExecTimeoutError,
+  type ToolExecutor,
+  type ToolWorkspace,
+  type ToolExecInput,
+  type ToolSpawnInput,
+  type ToolProcess,
+  type ToolProcessExit,
+  type ToolAccessMode,
+  type ExecResult,
+} from "../toolExecutor/types.js";
+export { createRefusingToolExecutor } from "../toolExecutor/refusing.js";
+
+export {
+  WorkspaceSnapshotError,
+  type WorkspaceSnapshots,
+  type WorkspaceSnapshotErrorCode,
+} from "../toolExecutor/workspaceSnapshots.js";
+export { MemoryWorkspaceSnapshots } from "../toolExecutor/memoryWorkspaceSnapshots.js";
+
+export type {
+  AgentStorePort,
+  AppendRevisionInput,
+  DefinitionStatePatch,
+  SessionPatch,
+  TurnFinishPatch,
+  DeliveryPatch,
+  ApprovalDecisionPatch,
+  StartTurnInput,
+  StartedTurn,
+  CommitTurnFinishInput,
+  CommitApprovalDecisionInput,
+} from "../agents/storePort.js";
+export type {
+  AgentDefinitionRow,
+  AgentRevision,
+  AgentRevisionMeta,
+  AgentSession,
+  AgentSessionListItem,
+  AgentMessage,
+  AgentTurn,
+  AgentDelivery,
+  AgentSpan,
+  AgentApproval,
+  AgentEvalScore,
+  SessionQuery,
+  SessionStats,
+} from "../agents/store.js";
+export { MemoryAgentStore } from "../agents/memoryStore.js";
+
+export type * from "../artifacts/storePort.js";
+export {
+  MemoryArtifactStore,
+  type MemoryArtifactInput,
+  type MemoryVersionInput,
+  type MemoryArtifactStoreOptions,
+} from "../artifacts/memoryStore.js";
+
+export type { RunStore } from "../runstore/port.js";

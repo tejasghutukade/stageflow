@@ -5,7 +5,7 @@ import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { SqliteInboundEventStore } from "../src/runstore/sqlite/inboundEventStore.js";
 import { applyPendingMigrations, STORE_MIGRATIONS } from "../src/runstore/sqlite/migrations/index.js";
-import { inboundEventStoreConformance } from "./helpers/inboundEventStoreConformance.js";
+import { defineInboundEventStoreConformance } from "../src/conformance/inboundEventStoreConformance.js";
 
 function migratedDb(): Database.Database {
   const db = new Database(":memory:");
@@ -13,8 +13,8 @@ function migratedDb(): Database.Database {
   return db;
 }
 
-inboundEventStoreConformance("memory", () => new MemoryInboundEventStore());
-inboundEventStoreConformance("sqlite", () => new SqliteInboundEventStore(migratedDb()));
+defineInboundEventStoreConformance("memory", () => new MemoryInboundEventStore());
+defineInboundEventStoreConformance("sqlite", () => new SqliteInboundEventStore(migratedDb()));
 
 describe("webhook dedupe key", () => {
   it("uses the first present header and rejects a bad Idempotency-Key", () => {

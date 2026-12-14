@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { applyPendingMigrations, CURRENT_SCHEMA_VERSION, STORE_MIGRATIONS } from "../src/runstore/sqlite/migrations/index.js";
 import { SqliteTimerStore } from "../src/runstore/sqlite/timerStore.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
-import { timerStoreConformance } from "./helpers/timerStoreConformance.js";
+import { defineTimerStoreConformance } from "../src/conformance/timerStoreConformance.js";
 
 function migratedDb(): Database.Database {
   const db = new Database(":memory:");
@@ -11,8 +11,8 @@ function migratedDb(): Database.Database {
   return db;
 }
 
-timerStoreConformance("memory", () => new MemoryTimerStore());
-timerStoreConformance("sqlite", () => new SqliteTimerStore(migratedDb()));
+defineTimerStoreConformance("memory", () => new MemoryTimerStore());
+defineTimerStoreConformance("sqlite", () => new SqliteTimerStore(migratedDb()));
 
 describe("timers migration", () => {
   it("creates the timers table on a fresh store", () => {

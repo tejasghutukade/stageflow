@@ -53,10 +53,12 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `secrets/` | Secret source interface and the file implementation; Stageflow-owned secret files are read and written only here |
 | `models/` | Model catalog and model access. `modelAccess.ts`: the only way to open a Pi model runtime; takes an owner. `localModelAccess.ts` is the local implementation and the only `ModelRuntime.create` call (`tests/architecture.boundaries.test.ts`, rule `model_runtime`) |
 | `blobs/` | File content the Host stores and serves: `BlobStore` interface (`blobStore.ts`), `LocalBlobStore` (keeps each namespace in today's directory; the only place blob I/O lives), `MemoryBlobStore` for tests. Keys are `<namespace>/<path>` (`blobKey.ts`). Artifact content is the first user (`artifacts/store.ts`) |
-| `artifacts/` | Published and indexed artifacts. Every artifact table read and write goes through `ArtifactStorePort` (`storePort.ts`): async, owner first, no handle; multi-step writes (publish, indexing an attempt, storing a refresh) are one atomic method each. `SqliteArtifactStore` (`runstore/sqlite/artifactStore.ts`, with the full-text index in `artifactSearchIndex.ts`) and `MemoryArtifactStore` (`memoryStore.ts`) implement it, and `tests/helpers/artifactStoreConformance.ts` runs against both. `refresh.ts` and `bindingQuery.ts` still take a handle, only for the functions tables a refresh runs |
+| `artifacts/` | Published and indexed artifacts. Every artifact table read and write goes through `ArtifactStorePort` (`storePort.ts`): async, owner first, no handle; multi-step writes (publish, indexing an attempt, storing a refresh) are one atomic method each. `SqliteArtifactStore` (`runstore/sqlite/artifactStore.ts`, with the full-text index in `artifactSearchIndex.ts`) and `MemoryArtifactStore` (`memoryStore.ts`) implement it, and `src/conformance/artifactStoreConformance.ts` runs against both. `refresh.ts` and `bindingQuery.ts` still take a handle, only for the functions tables a refresh runs |
 | `owner/` | Owner scope: the one owner type, its resolver and request context. Code below the HTTP/MCP layer takes an owner as an argument |
+| `kernel/` | Public entry `stageflow/kernel`: re-exports the kernel interfaces, their in-memory implementations and helpers. No Host wiring ([docs/kernel-interfaces.md](docs/kernel-interfaces.md)) |
+| `conformance/` | Public entry `stageflow/conformance`: one `define*Conformance` Vitest suite per kernel interface. Core's tests run them against its own implementations. Only these files may import `vitest` (`tests/packaging.kernelEntries.test.ts`) |
 
-Entry point: `src/cli.ts`. Library exports: `src/index.ts`.
+Entry point: `src/cli.ts`. Library exports: `src/index.ts`, plus `src/kernel/index.ts` (`stageflow/kernel`) and `src/conformance/index.ts` (`stageflow/conformance`).
 
 ## Commands
 
@@ -114,7 +116,7 @@ Feature code reaches the database, child processes and the filesystem only throu
 - Do not add a file to the allowlist to make a feature work. Use or add an interface instead.
 - A new adapter (the one place that talks to the database, a process or the disk for an interface) may be added to the allowlist; say why in the PR.
 - When your change removes the last such import from a file, remove that file from the allowlist. The test fails until you do.
-- A new interface method ships with its conformance test in the same PR.
+- A new interface method ships with its conformance test in the same PR. Suites live in `src/conformance/` and are public (`stageflow/conformance`): changing a kernel interface is a breaking change for other implementations, so its changelog line says so ([docs/kernel-interfaces.md](docs/kernel-interfaces.md#stability)).
 - Do not write to `process.env` in Host code. Pass the value as an argument or in a child process's `env`. `tests/architecture.processEnv.test.ts` allows only Host-wide constants, stage worker flags and values a library reads only from the environment.
 - Do not keep per-user data in module-level variables. Create the state in an object the Host owns and pass it in. `tests/architecture.moduleState.test.ts` lists the module-level state that is allowed and why.
 

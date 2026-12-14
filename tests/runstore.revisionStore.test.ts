@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.js";
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
-import { describeRevisionStoreConformance } from "./helpers/revisionStoreConformance.js";
+import { defineRevisionStoreConformance } from "../src/conformance/revisionStoreConformance.js";
 import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
 
-describeRevisionStoreConformance("memory", () => {
+defineRevisionStoreConformance("memory", () => {
   const agentRevisions = new Set<string>();
   const key = (owner: string, projectKey: string, agentId: string, revision: number) =>
     `${owner}|${projectKey}|${agentId}|${revision}`;
@@ -23,7 +23,7 @@ describeRevisionStoreConformance("memory", () => {
   };
 });
 
-describeRevisionStoreConformance("sqlite", async () => {
+defineRevisionStoreConformance("sqlite", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-revision-store-"));
   const db = new Database(path.join(dir, "state.db"));
   applyPendingMigrations(db);

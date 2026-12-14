@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
-## [0.73.29] - 2026-12-13
+## [0.73.30] - 2026-12-14
 
 ### Added
 - Channels: a named pointer, such as `stable`, to a stored pipeline or agent revision. `latest` is reserved and stays the default: a pipeline compiles from its files when a run starts. Triggers (`*.trigger.yaml`) and email trigger rules take an optional `revision:` (a pipeline hash) or `channel:`. Each fire runs that stored revision instead of the files, and the run records the hash. Setting both is `trigger.revision_conflict`. A revision that isn't stored fails the fire with `trigger.revision_not_found`, recorded in the trigger's fire history with no run. See [Revisions and channels](docs/yaml-catalog.md#revisions-and-channels).
@@ -20,8 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console shows a trigger's revision or channel, a failed fire in its recent fires, an agent entry point's pin, and an A2A publication's channel.
 
 ### Changed
+- **Breaking for other `RevisionStore` implementations:** the `stageflow/kernel` `RevisionStore` interface gains `setChannel`, `getChannel` and `listChannels`, and `RevisionStoreFixture` for `defineRevisionStoreConformance` gains a required `seedAgentRevision`. `stageflow/kernel` now also exports `MemoryRevisionStore` and the channel types.
 - A run is now pinned to a catalog revision when its project folder and pipeline path name the same place through a symlink (for example macOS `/var` and `/private/var`). Such runs were left unpinned before.
 - Run store schema 42: a `catalog_channels` table, `trigger_fires` rows may have no run and carry an error code, and agent sessions record the current revision they opened under. Pipeline channels are scoped to their project.
+
+## [0.73.29] - 2026-12-13
+
+### Added
+- `stageflow/kernel`: a package entry with the kernel interfaces (`OwnerScope`, `BlobStore`, `RunEventStore`, `RevisionStore`, `TimerStore`, `InboundEventStore`, `RunQueue`, `SecretSource`, `ModelAccess`, `ToolExecutor`, `WorkspaceSnapshots`, `AgentStorePort`, `ArtifactStorePort`, `RunStore`), their in-memory implementations and the helpers an implementation needs. No Host wiring.
+- `stageflow/conformance`: a package entry with the suites Core runs against its own implementations, one `define*Conformance` function per interface, so another implementation can be tested with the same checks. `vitest` is an optional peer dependency used only by this entry. Both entries follow semver; an interface change is a breaking change for other implementations and its changelog line says so. See `docs/kernel-interfaces.md`.
 
 ## [0.73.28] - 2026-12-13
 

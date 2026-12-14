@@ -2,9 +2,9 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LOCAL_OWNER, ownerScope } from "../../src/owner/ownerScope.js";
-import type { ToolWorkspace } from "../../src/toolExecutor/types.js";
-import { WorkspaceSnapshotError, type WorkspaceSnapshots } from "../../src/toolExecutor/workspaceSnapshots.js";
+import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
+import type { ToolWorkspace } from "../toolExecutor/types.js";
+import { WorkspaceSnapshotError, type WorkspaceSnapshots } from "../toolExecutor/workspaceSnapshots.js";
 
 const OTHER = ownerScope("other");
 
@@ -36,7 +36,7 @@ export type WorkspaceSnapshotsConformanceOptions = {
 };
 
 /** Behaviour every `WorkspaceSnapshots` shares. `make` gets a scratch folder it may restore into. */
-export function workspaceSnapshotsConformance(
+export function defineWorkspaceSnapshotsConformance(
   name: string,
   make: (scratch: string) => WorkspaceSnapshots,
   options: WorkspaceSnapshotsConformanceOptions,

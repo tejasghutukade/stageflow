@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { parseBlobKey, type BlobKey } from "../../src/blobs/blobKey.js";
-import { readBlobBytes, type BlobStore } from "../../src/blobs/blobStore.js";
-import { LOCAL_OWNER, ownerScope } from "../../src/owner/ownerScope.js";
+import { parseBlobKey, type BlobKey } from "../blobs/blobKey.js";
+import { readBlobBytes, type BlobStore } from "../blobs/blobStore.js";
+import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
 
 const OTHER = ownerScope("other");
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -21,7 +21,7 @@ async function read(store: BlobStore, owner: typeof LOCAL_OWNER, k: BlobKey): Pr
 }
 
 /** Behaviour every `BlobStore` shares. `namespace` is one the store serves. */
-export function blobStoreConformance(name: string, make: () => BlobStore, namespace = "artifacts"): void {
+export function defineBlobStoreConformance(name: string, make: () => BlobStore, namespace = "artifacts"): void {
   const k = (rest: string): BlobKey => key(`${namespace}/${rest}`);
 
   describe(`blob store conformance: ${name}`, () => {
