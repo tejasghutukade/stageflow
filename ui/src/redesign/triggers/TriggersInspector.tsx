@@ -276,6 +276,21 @@ export function TriggersInspector({
               <TagChip>dynamic task</TagChip>
             )}
           </div>
+          {trigger.channel !== undefined || trigger.revision !== undefined ? (
+            <div className="flex items-center gap-3">
+              <span className="w-[60px] shrink-0 text-xs text-[#8b8f98]">revision</span>
+              {trigger.channel !== undefined ? (
+                <>
+                  <span className={`${MONO} truncate text-[13px] text-[#ecedee]`}>{trigger.channel}</span>
+                  <TagChip>channel</TagChip>
+                </>
+              ) : (
+                <span title={trigger.revision} className={`${MONO} truncate text-[13px] text-[#ecedee]`}>
+                  {trigger.revision!.replace(/^sha256:/, "").slice(0, 12)}
+                </span>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <Section label="Last fired">
@@ -336,7 +351,7 @@ export function TriggersInspector({
                 <p className="px-2.5 py-2 text-xs text-[#8b8f98]">No fires yet</p>
               ) : (
                 fires.fires.slice(0, MAX_FIRES).map((record, index, list) => {
-                  const run = runsById.get(record.run_id);
+                  const run = record.run_id !== null ? runsById.get(record.run_id) : undefined;
                   const outcome = runOutcome(run);
                   const duration = runDuration(run);
                   const parsed = new Date(record.fired_at);
@@ -354,12 +369,21 @@ export function TriggersInspector({
                           ? formatRunDate(parsed)
                           : record.fired_at}
                       </span>
-                      <a
-                        href={`#${runStreamPath(record.run_id)}`}
-                        className={`${MONO} min-w-0 flex-1 truncate text-xs text-[#ecedee] hover:underline`}
-                      >
-                        {record.run_id}
-                      </a>
+                      {record.run_id !== null ? (
+                        <a
+                          href={`#${runStreamPath(record.run_id)}`}
+                          className={`${MONO} min-w-0 flex-1 truncate text-xs text-[#ecedee] hover:underline`}
+                        >
+                          {record.run_id}
+                        </a>
+                      ) : (
+                        <span
+                          title={record.error}
+                          className={`${MONO} min-w-0 flex-1 truncate text-xs text-[#f2a7a7]`}
+                        >
+                          {record.error_code ?? "failed"}
+                        </span>
+                      )}
                       {outcome ? <RunOutcomePill outcome={outcome} /> : null}
                       {duration ? (
                         <span

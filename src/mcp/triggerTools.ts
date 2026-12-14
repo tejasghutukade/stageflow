@@ -16,6 +16,11 @@ import { logger as rootLogger } from "../logging/logger.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
+import { publishChannel } from "../runtime/publishChannel.js";
+import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { getRequestOwner } from "../owner/context.js";
+import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import { mapStartFailure } from "../server/operatorResults.js";
 import {
   callerIdFromRequestAuth,
@@ -83,6 +88,60 @@ function isEnabledOnlyUpdate(args: Record<string, unknown>): boolean {
 
 export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void {
   const { store, cwd, manager } = deps;
+
+  server.registerTool(
+    "publish_channel",
+    {
+      description:
+        "Point a channel (e.g. stable) at a stored pipeline or agent revision; triggers and agents naming the channel " +
+        "run it. Without revision, compiles the pipeline's files or takes the agent's current revision. latest is reserved.",
+      inputSchema: z.object({
+        target: z.string().describe('"pipeline:<path>" or "agent:<id>"'),
+        channel: z.string(),
+        revision: z.union([z.string(), z.number().int()]).optional().describe("Pipeline hash or agent revision number"),
+        project_root: z.string().optional(),
+      }),
+    },
+    async ({ target, channel, revision, project_root }) => {
+      let projectRoot = defaultAgentProjectRoot(cwd);
+      if (project_root !== undefined) {
+        try {
+          projectRoot = (await triggerDep(() => resolveWritableCatalogRoot({ store, bootCwd: cwd }, project_root)))
+            .wireRoot.path;
+        } catch (err) {
+          if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
+          throw err;
+        }
+      }
+      const separator = target.indexOf(":");
+      const kind = separator > 0 ? target.slice(0, separator) : "";
+      const value = target.slice(separator + 1).trim();
+      if ((kind !== "pipeline" && kind !== "agent") || value.length === 0) {
+        return schemaError('target must be "pipeline:<path>" or "agent:<id>"');
+      }
+      if (kind === "agent" && revision === undefined) {
+        await deps.agentService?.get(projectRoot, value).catch(() => undefined);
+      }
+      const connection = sqliteConnectionFromStore(store);
+      const result = await triggerDep(() =>
+        publishChannel(
+          { store, ...(connection ? { agents: new SqliteAgentStore(connection) } : {}) },
+          {
+            owner: getRequestOwner(),
+            target:
+              kind === "pipeline"
+                ? { kind: "pipeline", projectRoot, pipelineFile: value }
+                : { kind: "agent", projectRoot, agentId: value },
+            channel,
+            ...(revision !== undefined ? { revision } : {}),
+          },
+        ),
+      );
+      if (!result.ok) return textResult({ code: result.code, message: result.message, status: result.status }, true);
+      const { ok: _ok, ...published } = result;
+      return textResult(published);
+    },
+  );
 
   server.registerTool(
     "get_trigger",

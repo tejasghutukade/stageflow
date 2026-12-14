@@ -18,6 +18,9 @@ import {
  * `RunManager.startRun` — the same internal entry point the CLI/MCP/console use.
  * On a successful start, records the fire on the trigger's store row.
  *
+ * `revision` or `channel` on the definition starts the run from that stored pipeline revision;
+ * when it isn't stored, the fire is recorded as failed with `trigger.revision_not_found`.
+ *
  * `task` presence on the trigger definition is the either/or mode switch: a
  * catalog-mode trigger (`task` set) rejects a supplied `options.task`; a
  * dynamic-mode trigger (`task` absent) requires one.
@@ -113,16 +116,33 @@ export async function fireTrigger(
       ? await store.findRunByDispatchKey?.(options.dispatchKey)
       : undefined;
 
+  const revision =
+    trigger.revision !== undefined
+      ? { hash: trigger.revision }
+      : trigger.channel !== undefined
+        ? { channel: trigger.channel }
+        : undefined;
   const started = await runManager.startRun({
     pipeline: pipelinePath,
     task: taskInput,
     projectRoot: match.rootPath,
     owner: options.owner,
     ...(options.dispatchKey !== undefined ? { dispatchKey: options.dispatchKey } : {}),
+    ...(revision !== undefined ? { revision } : {}),
   });
 
   if (started.ok && replayed === undefined) {
     await store.recordTriggerFired(storeId, started.runId);
+  }
+  if (!started.ok && started.code === "revision.not_found") {
+    const failure = {
+      ok: false as const,
+      reason: `Trigger "${triggerId}": ${started.reason}`,
+      status: started.status,
+      code: "trigger.revision_not_found" as const,
+    };
+    await store.recordTriggerFireFailed(storeId, { code: failure.code, message: failure.reason });
+    return failure;
   }
 
   return started;

@@ -143,6 +143,7 @@ describe("CLI stub", { timeout: 15_000 }, () => {
       "export",
       "runs",
       "trigger",
+      "publish",
       "eval",
       "agents",
       "providers",

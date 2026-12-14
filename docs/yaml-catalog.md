@@ -1330,6 +1330,8 @@ A trigger is a small catalog file that binds one addressable `id` to an existing
 | `id` | yes | Trigger identifier (project-scoped, like pipelines and tasks) |
 | `pipeline` | yes | `id` of a catalog pipeline (`*.pipeline.yaml`) this trigger starts |
 | `task` | no | `id` of a catalog task (`*.task.yaml`); presence is the either/or mode switch — see below |
+| `revision` | no | A stored pipeline revision hash (`sha256:…`). Every fire runs that revision instead of the files. Not with `channel`. See [Revisions and channels](#revisions-and-channels) |
+| `channel` | no | A channel name, such as `stable`. Each fire runs the revision the channel points at when it fires. Not with `revision` |
 | `kind` | yes | `manual` \| `schedule` \| `event` |
 | `enabled` | yes | Whether firing this trigger is allowed; a disabled trigger fails fire with a `409` |
 | `schedule` | no | `{ cron: string, timezone?: string }` — read by the `schedule` adapter; see below |
@@ -1518,7 +1520,8 @@ A trigger file is only discovered under a trigger root: a folder or file listed 
 
 | Code | Meaning |
 |------|---------|
-| `trigger.invalid_shape` | Missing or invalid `id`, `pipeline`, `kind`, or `enabled`, or a `task` present with the wrong type (`task` itself is optional) |
+| `trigger.invalid_shape` | Missing or invalid `id`, `pipeline`, `kind`, or `enabled`, or a `task`, `revision` or `channel` present with the wrong type (each is optional) |
+| `trigger.revision_conflict` | Both `revision` and `channel` are set |
 | `trigger.unknown_pipeline` | `pipeline` does not match any catalog pipeline `id` |
 | `trigger.unknown_task` | `task` does not match any catalog task `id` |
 | `trigger.github_action_required` | `event.source` starts with `github.` but `event.match.action` is missing |
@@ -1527,6 +1530,47 @@ A trigger file is only discovered under a trigger root: a folder or file listed 
 | `trigger.invalid_secret_ref` | `event.config.secretRef` starts with `store:` on a webhook, `github.*` or `email.message` trigger but the name after it is not a valid store name (letters, digits, `.`, `_`, `-`; starts with a letter or digit; at most 200 characters) |
 
 See [`tests/fixtures/triggers/manual-dangling-refs.trigger.yaml`](../tests/fixtures/triggers/manual-dangling-refs.trigger.yaml) — a trigger whose `pipeline`/`task` reference ids that don't exist in the catalog.
+
+## Revisions and channels {#revisions-and-channels}
+
+Every run records the [catalog revision](catalog-revisions.md) it ran: a content hash of the pipeline and every file it read. A **channel** is a named pointer to one stored revision, such as `stable`. Anything that starts a run from configuration can name a revision or a channel, so it keeps running a known version while the files change.
+
+- **`latest`** is the default and is reserved. A pipeline compiles from its files when each run starts, as without a channel. An agent opens new sessions on its current revision. `channel: latest` means the same as naming nothing.
+- **Other channels** exist only once you publish a revision to them. A channel belongs to one target: one pipeline file (its path inside the project) or one project agent.
+- **A channel resolves once, when the run starts.** The run records the hash it resolved to, so publishing again later changes the next run, not one already started.
+- **The pipeline files are not read** for a run started from a revision. The task is still read as usual.
+
+Publish with the CLI, the API or MCP. All three use the same service:
+
+```bash
+sf publish pipelines/release.pipeline.yaml --channel stable          # compile and store the current files
+sf publish pipelines/release.pipeline.yaml --channel stable --revision sha256:…
+sf publish support-bot --channel stable                                # the agent's current revision
+```
+
+`POST /api/channels` takes `{ "target": "pipeline:<path>" | "agent:<id>", "channel": "stable", "revision"?: "<hash>" | <n>, "project_root"?: "…" }`. `GET /api/channels?target=…` lists a target's channels. The MCP tool is [`publish_channel`](mcp.md). See [`sf publish`](cli-reference.md#sf-publish).
+
+A trigger names a revision or a channel next to its pipeline:
+
+```yaml
+id: nightly-release
+pipeline: release
+task: nightly
+kind: schedule
+schedule: { cron: "0 2 * * *" }
+enabled: true
+channel: stable
+```
+
+Email trigger rules take the same `revision` or `channel` field in their JSON body ([Email](email-accounts.md#start-a-pipeline-from-incoming-email)).
+
+| Code | When |
+|------|------|
+| `trigger.revision_conflict` | A trigger or email rule sets both `revision` and `channel` (validation) |
+| `trigger.revision_not_found` | At fire time, the hash is not stored for this pipeline, or the channel was never published. No run starts. The fire is recorded as failed: a catalog trigger's fire history shows it with no run, and an email dispatch ends `failed` with this code |
+| `channel.reserved` | Publishing to `latest` |
+| `channel.invalid_name` | A channel name other than lowercase letters, digits, `.`, `_` and `-` (at most 64 characters) |
+| `revision.not_found` | Publishing a revision that is not stored for the target. A pipeline hash must have been compiled from the same pipeline file |
 
 ## Evals (`*.eval.yaml`) {#evals-eval-yaml}
 

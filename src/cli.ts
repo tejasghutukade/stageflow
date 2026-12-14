@@ -42,6 +42,7 @@ import { RUN_STAGE_USAGE, runRunStageCommand } from "./cli/runStageCommand.js";
 import { RUNS_USAGE, runRunsCommand } from "./cli/runsCommand.js";
 import { AGENTS_USAGE, runAgentsCommand } from "./cli/agentsCommand.js";
 import { TRIGGER_USAGE, runTriggerCommand } from "./cli/triggerCommand.js";
+import { PUBLISH_USAGE, runPublishCommand } from "./cli/publishCommand.js";
 import { EVAL_USAGE, runEvalCommand } from "./cli/evalCommand.js";
 import { resolveOperatorCatalog } from "./cli/operatorCatalog.js";
 import { SKILLS_USAGE, runSkillsCommand } from "./cli/skillsCommand.js";
@@ -120,6 +121,7 @@ const COMMAND_USAGE: Record<string, string> = {
   export: EXPORT_ALL_USAGE,
   runs: RUNS_USAGE,
   trigger: TRIGGER_USAGE,
+  publish: PUBLISH_USAGE,
   eval: EVAL_USAGE,
   agents: AGENTS_USAGE,
   providers: PROVIDERS_USAGE,
@@ -173,6 +175,7 @@ const USAGE = `Usage:
   sf runs abandon --run <runId> --stage <stageId> [--json]
   sf runs rerun --run <runId> [--pinned] [--json]
   sf trigger …   (see sf trigger --help)
+  sf publish <pipeline-file|agent-id> --channel <name> [--revision <hash|n>] [--json]
   sf eval …      (see sf eval --help)
   sf agents …    (see sf agents --help)
   ${UI_USAGE_LINE}
@@ -290,6 +293,7 @@ function parseArgs(argv: string[]): {
     command === "export" ||
     command === "runs" ||
     command === "trigger" ||
+    command === "publish" ||
     command === "eval" ||
     command === "agents" ||
     command === "skills" ||
@@ -738,6 +742,13 @@ export async function main(argv: string[]): Promise<number> {
     if (parsed.command === "trigger") {
       return runTriggerCommand(argv.slice(3), {
         cwd: ctx.invocationCwd,
+      });
+    }
+
+    if (parsed.command === "publish") {
+      return runPublishCommand(argv.slice(3), {
+        cwd: ctx.invocationCwd,
+        projectRoot: ctx.projectRoot,
       });
     }
 

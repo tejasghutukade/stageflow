@@ -1,4 +1,4 @@
-import { pinPipelineRevision } from "./pinCatalogRevision.js";
+import { pinPipelineRevision, type StoredPipelineRevision } from "./pinCatalogRevision.js";
 import { readPinnedRevision } from "./runRevision.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -274,6 +274,8 @@ async function preparePipeline(options: {
   skills?: SkillsPayload;
   owner: OwnerScope;
   engine?: "current" | "next";
+  /** Run this stored revision instead of loading and pinning the pipeline files. */
+  revision?: StoredPipelineRevision;
 }): Promise<PreparedPipeline> {
   // A queued run was validated and pinned when it was enqueued; activating it
   // must run that revision, not whatever the files say now.
@@ -293,6 +295,8 @@ async function preparePipeline(options: {
   let validationFindings: ValidationFinding[] = [];
   if (pinnedForQueuedRun) {
     loaded = pinnedForQueuedRun.revision.compiled.loaded;
+  } else if (options.revision) {
+    loaded = options.revision.loaded;
   } else {
     const loadResult = await loadPipelineValidated(options.pipeline, {
       cwd: options.cwd,
@@ -355,9 +359,12 @@ async function preparePipeline(options: {
           options.cwd,
         );
 
+  // A stored revision's loaded pipeline carries its catalog entry, not the file's path.
   const pipelinePath =
     typeof options.pipeline === "string"
-      ? normalizeCatalogPath(loaded.pipelinePath)
+      ? normalizeCatalogPath(
+          options.revision ? path.resolve(options.cwd, options.pipeline) : loaded.pipelinePath,
+        )
       : undefined;
   const persistence = pipelinePersistenceForStart(options.pipeline);
   if (!persistence.ok) {
@@ -461,7 +468,9 @@ async function preparePipeline(options: {
       namedSecrets,
     });
     const pinned =
-      pipelinePath !== undefined
+      options.revision !== undefined
+        ? { hash: options.revision.hash, dag: options.revision.dag }
+        : pipelinePath !== undefined
         ? await runEffect(
             Effect.tryPromise({
               try: () =>
@@ -749,6 +758,7 @@ export async function startPipeline(options: {
   origin?: RunOrigin;
   skills?: SkillsPayload;
   owner: OwnerScope;
+  revision?: StoredPipelineRevision;
 }): Promise<StartedPipeline> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
@@ -787,6 +797,7 @@ export async function startPipeline(options: {
     ...(options.skills !== undefined ? { skills: options.skills } : {}),
     owner: options.owner,
     ...(options.engine !== undefined ? { engine: options.engine } : {}),
+    ...(options.revision !== undefined ? { revision: options.revision } : {}),
   });
   if (prepared.run.created === false) {
     const meta = await prepared.store.readRunMeta(prepared.run.runId);

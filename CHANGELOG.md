@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.29] - 2026-12-13
+
+### Added
+- Channels: a named pointer, such as `stable`, to a stored pipeline or agent revision. `latest` is reserved and stays the default: a pipeline compiles from its files when a run starts. Triggers (`*.trigger.yaml`) and email trigger rules take an optional `revision:` (a pipeline hash) or `channel:`. Each fire runs that stored revision instead of the files, and the run records the hash. Setting both is `trigger.revision_conflict`. A revision that isn't stored fails the fire with `trigger.revision_not_found`, recorded in the trigger's fire history with no run. See [Revisions and channels](docs/yaml-catalog.md#revisions-and-channels).
+- `sf publish <pipeline-file|agent-id> --channel <name> [--revision <hash|n>] [--json]` points a channel at a revision. Without `--revision`, it compiles and stores the pipeline's current files, or uses the agent's current revision. The same service backs `POST /api/channels`, `GET /api/channels?target=…` and the MCP tool `publish_channel` (toolset `triggers`).
+- The console shows a trigger's revision or channel, and a failed fire in its recent fires.
+
+### Changed
+- Run store schema 42: a `catalog_channels` table, and `trigger_fires` rows may have no run and carry an error code.
+
 ## [0.73.28] - 2026-12-13
 
 ### Changed

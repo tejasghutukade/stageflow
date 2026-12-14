@@ -1,5 +1,58 @@
+import type { CatalogPath } from "../config/catalogSource.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { PipelineRevision, RevisionSources } from "./revision.js";
+
+/** What a channel points into: one pipeline entry file, or one project agent. */
+export type ChannelTarget =
+  | { kind: "pipeline"; entry: CatalogPath }
+  | { kind: "agent"; projectKey: string; agentId: string };
+
+/** A pipeline revision hash, or an agent revision number. */
+export type ChannelRevision = string | number;
+
+export type ChannelRecord = {
+  channel: string;
+  revision: ChannelRevision;
+  updated_at: string;
+};
+
+/** The channel every target follows by default; it is never stored and can't be set. */
+export const LATEST_CHANNEL = "latest";
+
+const CHANNEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export type CatalogChannelErrorCode = "channel.reserved" | "channel.invalid_name" | "revision.not_found";
+
+export class CatalogChannelError extends Error {
+  constructor(
+    readonly code: CatalogChannelErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "CatalogChannelError";
+  }
+}
+
+/** Throws a CatalogChannelError when `channel` can't be set. */
+export function assertSettableChannel(channel: string): void {
+  if (channel === LATEST_CHANNEL) {
+    throw new CatalogChannelError("channel.reserved", `Channel "${LATEST_CHANNEL}" is reserved and can't be set`);
+  }
+  if (!CHANNEL_NAME.test(channel)) {
+    throw new CatalogChannelError(
+      "channel.invalid_name",
+      `Invalid channel name "${channel}": use lowercase letters, digits, ".", "_" or "-" (at most 64 characters)`,
+    );
+  }
+}
+
+export function channelTargetKey(target: ChannelTarget): string {
+  return target.kind === "pipeline" ? target.entry : `${target.projectKey}\u0000${target.agentId}`;
+}
+
+export function describeChannelTarget(target: ChannelTarget): string {
+  return target.kind === "pipeline" ? `pipeline ${target.entry}` : `agent ${target.agentId}`;
+}
 
 export interface RevisionStore {
   /** Idempotent: a second put with the same hash is a no-op and keeps the first stored body. */
@@ -8,4 +61,12 @@ export interface RevisionStore {
     owner: OwnerScope,
     hash: string,
   ): Promise<{ revision: PipelineRevision; sources: RevisionSources } | undefined>;
+  /**
+   * Point a channel at a stored revision. Throws CatalogChannelError: `channel.reserved` for `latest`,
+   * `channel.invalid_name`, and `revision.not_found` when the revision isn't stored for the target.
+   */
+  setChannel(owner: OwnerScope, target: ChannelTarget, channel: string, revision: ChannelRevision): Promise<ChannelRecord>;
+  getChannel(owner: OwnerScope, target: ChannelTarget, channel: string): Promise<ChannelRecord | undefined>;
+  /** Stored channels, sorted by name. `latest` is not listed. */
+  listChannels(owner: OwnerScope, target: ChannelTarget): Promise<ChannelRecord[]>;
 }

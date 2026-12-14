@@ -567,6 +567,44 @@ HTTP: `GET /api/triggers`, `GET /api/triggers/:id`, `POST /api/triggers/:id/fire
 
 There is also `POST /api/triggers/:id/webhook` for a `webhook`-sourced `event`-kind trigger — see [YAML catalog — Webhook adapter](yaml-catalog.md#webhook-adapter-eventsource-webhook). A delivery id is taken from the first header present: `Idempotency-Key` (1 to 255 characters), `X-GitHub-Delivery`, `X-Gitlab-Event-UUID`, `Webhook-Id`, or `Svix-Id`. A repeat of that id does not start another run. It has no `sf trigger`/CLI or MCP counterpart: it's called by whatever external service sends the webhook, not by an operator, and it authenticates via the trigger's own HMAC signature rather than a bearer token.
 
+A trigger with `revision:` or `channel:` whose revision is not stored fails with `trigger.revision_not_found` (HTTP `404`, exit `1`) and starts no run. The fire is still recorded, with no run id. See [Revisions and channels](yaml-catalog.md#revisions-and-channels).
+
+## `sf publish` {#sf-publish}
+
+Point a channel at a stored revision of a pipeline or an agent. Triggers, email rules and agent entry points that name the channel then run that revision until it is published again. See [Revisions and channels](yaml-catalog.md#revisions-and-channels).
+
+```bash
+sf publish <pipeline-file|agent-id> --channel <name> [--revision <hash|n>] [--json]
+```
+
+- **`<pipeline-file>`**: a `*.pipeline.yaml` path inside the project, relative to the current directory. An argument that ends in `.pipeline.yaml` or `.pipeline.yml`, or contains a `/`, is a pipeline file. Anything else is an agent id.
+- **`--channel`**: lowercase letters, digits, `.`, `_` or `-`, at most 64 characters. `latest` is reserved and refused.
+- **`--revision`**: a pipeline revision hash (`sha256:…`), or an agent revision number. Without it, a pipeline's current files are compiled and stored, and an agent's current revision (the one a new session takes) is used.
+
+It writes the run store under `$STAGEFLOW_HOME` directly, with or without a running Host.
+
+`--json` prints one document. On success:
+
+```json
+{
+  "ok": true,
+  "target": { "kind": "pipeline", "entry": "pipelines/release.pipeline.yaml" },
+  "channel": "stable",
+  "revision": "sha256:…",
+  "compiled": true,
+  "updated_at": "2026-12-13T10:00:00.000Z"
+}
+```
+
+An agent target is `{ "kind": "agent", "projectKey": "…", "agentId": "support-bot" }`, and its `revision` is a number. `compiled` is `true` only when the files were compiled for this publish. On failure: `{ "ok": false, "code": "…", "error": "…" }`.
+
+| Exit | When |
+|------|------|
+| `0` | Published |
+| `1` | Refused: missing arguments, `channel.reserved`, `channel.invalid_name`, `revision.not_found`, `agent.not_found` (an agent with no stored revision), `pipeline.invalid` (the files don't compile), `pipeline.outside_project` |
+
+HTTP: `POST /api/channels` with `{ "target": "pipeline:<path>" | "agent:<id>", "channel", "revision"?, "project_root"? }` returns the same fields without `ok` (`404` for `revision.not_found` and `agent.not_found`, `400` otherwise). `GET /api/channels?target=…` returns `{ target, channels: [{ channel, revision, updated_at }] }`. MCP: [`publish_channel`](mcp.md).
+
 ## `sf envelope get`
 
 Read a stage envelope or CI handoff JSON from the run store.

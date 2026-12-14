@@ -96,5 +96,5 @@ Only reads are hashed; `exists` and `list` probes are not. Adding a file the com
 ### Limits
 
 - Revisions are kept forever. `sf runs gc` and deleting a run do not remove them yet.
-- Only pipelines are pinned. Agents and triggers do not reference revisions yet.
+- Triggers and email rules can name a revision or a published channel and run it instead of the files; see [Revisions and channels](yaml-catalog.md#revisions-and-channels).
 - Skills, models, MCP servers and credentials are resolved per run, not from the revision (see above).

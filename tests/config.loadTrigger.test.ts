@@ -185,3 +185,24 @@ describe("findingsForTriggerRefs", () => {
     expect(ok).toEqual([]);
   });
 });
+
+describe("trigger revision and channel", () => {
+  const base = { id: "t", pipeline: "hello", kind: "manual", enabled: true };
+
+  it("parses revision or channel", () => {
+    expect(coerceTriggerFile({ ...base, channel: "stable" })).toMatchObject({ channel: "stable" });
+    expect(coerceTriggerFile({ ...base, revision: "sha256:abc" })).toMatchObject({ revision: "sha256:abc" });
+    expect(coerceTriggerFile({ ...base })).not.toHaveProperty("channel");
+  });
+
+  it("rejects a non-string revision or channel as invalid shape", () => {
+    expect(coerceTriggerFile({ ...base, channel: 3 })).toBeUndefined();
+    expect(coerceTriggerFile({ ...base, revision: 3 })).toBeUndefined();
+  });
+
+  it("rejects setting both with trigger.revision_conflict", () => {
+    const outcome = parseTriggerFile({ ...base, revision: "sha256:abc", channel: "stable" });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.issues[0]?.code).toBe("trigger.revision_conflict");
+  });
+});

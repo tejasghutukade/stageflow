@@ -234,6 +234,8 @@ The same loopback Host and Origin rules apply. Example create body:
 }
 ```
 
+Optional `revision` (a stored pipeline revision hash) or `channel` (such as `stable`) makes every dispatch run that stored revision instead of the pipeline files; see [Revisions and channels](yaml-catalog.md#revisions-and-channels). Setting both returns `trigger.revision_conflict`. In a PATCH, set one to `null` to clear it. When the revision is not stored at dispatch time, the dispatch ends `failed` with `trigger.revision_not_found` and no run starts.
+
 The account, configured receive folder, catalog pipeline, and task template must be valid. The pipeline value is a project-relative `.pipeline.yaml` or `.pipeline.yml` path. Parent-directory segments are not allowed. Task fields are `id`, `goal`, optional `context`, `constraints`, and `checkout`. PATCH replaces the whole task object when supplied. Each successful edit increments the rule version. Concurrent edits with the same starting version return `EMAIL_OPERATION_CONFLICT`; read the rule before you submit another edit.
 
 Sender matching compares the complete address without case distinctions. Subject matching searches for the supplied text without case distinctions. All supplied conditions must match. Two matching rules can each create one run. A focused agent action uses a normal pipeline with one stage, for example:

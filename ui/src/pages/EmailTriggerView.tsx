@@ -42,6 +42,11 @@ export function EmailTriggerFields({ trigger }: { trigger: EmailTriggerRule }) {
   return (
     <dl className="kv">
       <dt>Pipeline</dt><dd>{trigger.pipeline}</dd>
+      {trigger.channel !== undefined ? (
+        <><dt>Channel</dt><dd className="mono">{trigger.channel}</dd></>
+      ) : trigger.revision !== undefined ? (
+        <><dt>Revision</dt><dd className="mono">{trigger.revision}</dd></>
+      ) : null}
       <dt>Task</dt><dd>{trigger.task.id}</dd>
       <dt>Goal</dt><dd>{trigger.task.goal}</dd>
       <dt>Kind</dt><dd>Email</dd>

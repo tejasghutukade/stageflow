@@ -39,6 +39,8 @@ export function coerceTriggerFile(raw: unknown): TriggerFile | undefined {
   if (record.task !== undefined && typeof record.task !== "string") {
     return undefined;
   }
+  if (record.revision !== undefined && typeof record.revision !== "string") return undefined;
+  if (record.channel !== undefined && typeof record.channel !== "string") return undefined;
   if (record.kind !== "manual" && record.kind !== "schedule" && record.kind !== "event") {
     return undefined;
   }
@@ -61,6 +63,8 @@ export function coerceTriggerFile(raw: unknown): TriggerFile | undefined {
     kind: record.kind,
     enabled: record.enabled,
     ...(typeof record.task === "string" ? { task: record.task } : {}),
+    ...(typeof record.revision === "string" ? { revision: record.revision } : {}),
+    ...(typeof record.channel === "string" ? { channel: record.channel } : {}),
     ...(schedule !== undefined ? { schedule } : {}),
     ...(event !== undefined ? { event } : {}),
   };
@@ -88,6 +92,16 @@ function parseTriggerFileEffect(
           message: `Invalid ${source}: id, pipeline, kind, and enabled are required`,
           category: "trigger",
           triggerId: typeof record?.id === "string" ? record.id : undefined,
+        },
+      ] satisfies readonly LoadIssue[]);
+    }
+    if (trigger.revision !== undefined && trigger.channel !== undefined) {
+      return yield* Effect.fail([
+        {
+          code: "trigger.revision_conflict",
+          message: `Invalid ${source}: set revision or channel, not both`,
+          category: "trigger",
+          triggerId: trigger.id,
         },
       ] satisfies readonly LoadIssue[]);
     }

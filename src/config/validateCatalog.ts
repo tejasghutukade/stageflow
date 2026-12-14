@@ -122,6 +122,7 @@ export type ValidationFindingCode =
   | "task.repository_invalid"
   | "trigger.invalid_shape"
   | "trigger.load_error"
+  | "trigger.revision_conflict"
   | "trigger.unknown_pipeline"
   | "trigger.unknown_task"
   | "trigger.github_action_required"

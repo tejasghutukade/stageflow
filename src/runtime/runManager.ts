@@ -44,7 +44,13 @@ import { NextEngineHost, type NextEngineRunContext } from "./nextEngineHost.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { SqliteRunEventStore } from "../runstore/sqlite/runEventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
-import { pinPipelineRevision } from "./pinCatalogRevision.js";
+import {
+  followsLatest,
+  pinPipelineRevision,
+  resolvePipelineRevision,
+  type RevisionRef,
+  type StoredPipelineRevision,
+} from "./pinCatalogRevision.js";
 import { RunRevisionMissingError } from "./runRevision.js";
 import { reconstructTimedOutAndContinue } from "./resumeTimedOut.js";
 import { loadTaskFromYamlOutcome } from "../config/loadTask.js";
@@ -1840,6 +1846,11 @@ export class RunManager {
       origin?: RunOrigin;
       skills?: SkillsPayload;
       owner: OwnerScope;
+      /**
+       * Start from a stored pipeline revision instead of the files: a hash, or a channel
+       * resolved once here. Needs a pipeline path. The `latest` channel follows the files.
+       */
+      revision?: RevisionRef;
     },
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
@@ -1912,6 +1923,28 @@ export class RunManager {
       };
     }
 
+    let revision: StoredPipelineRevision | undefined;
+    if (!followsLatest(input.revision)) {
+      if (typeof input.pipeline !== "string") {
+        return {
+          ok: false,
+          reason: "A revision or channel needs a pipeline path, not an inline pipeline",
+          status: 400,
+        };
+      }
+      const resolvedRevision = await resolvePipelineRevision({
+        store: this.options.store,
+        owner: input.owner,
+        projectRoot: normalizeCatalogPath(derivedProjectRoot ?? this.projectRoot),
+        pipelineFile: path.resolve(cwd, input.pipeline),
+        ref: input.revision!,
+      });
+      if (!resolvedRevision.ok) {
+        return { ok: false, reason: resolvedRevision.reason, status: 404, code: resolvedRevision.code };
+      }
+      revision = resolvedRevision.revision;
+    }
+
     return this.reserveAndStartPipeline(
       taskYaml,
       input.pipeline,
@@ -1933,6 +1966,7 @@ export class RunManager {
         dispatchKey: input.dispatchKey,
         origin: input.origin,
         owner: input.owner,
+        ...(revision !== undefined ? { revision } : {}),
       },
     );
   }
@@ -3077,9 +3111,11 @@ export class RunManager {
       skills?: SkillsPayload;
       dispatchKey?: string;
       origin?: RunOrigin;
+      revision?: StoredPipelineRevision;
     },
   ): Promise<StartRunResult> {
     const pinned = options.pinned;
+    const storedRevision = options.revision;
     const callerId = options.callerId;
     const skills = options.skills;
     const dispatchKey = options.dispatchKey;
@@ -3159,11 +3195,13 @@ export class RunManager {
             : undefined;
       }
 
-      const loadResult = await loadPipelineValidated(pipeline, {
-        cwd,
-        projectRoot: resolvedProjectRoot,
-        validateStages: true,
-      });
+      const loadResult: Awaited<ReturnType<typeof loadPipelineValidated>> = storedRevision
+        ? { ok: true, loaded: storedRevision.loaded, findings: [] }
+        : await loadPipelineValidated(pipeline, {
+            cwd,
+            projectRoot: resolvedProjectRoot,
+            validateStages: true,
+          });
       if (!loadResult.ok) {
         throw new PipelineValidationError(
           buildValidationResult("pipeline", loadResult.findings, false),
@@ -3182,9 +3220,12 @@ export class RunManager {
       }
       pipelineId = loadResult.loaded.pipeline.id;
       pipelineDag = buildPipelineDagSnapshotFromLoaded(loadResult.loaded);
+      // A stored revision's loaded pipeline carries its catalog entry, not the file's path.
       pipelinePath =
         typeof pipeline === "string"
-          ? normalizeCatalogPath(loadResult.loaded.pipelinePath)
+          ? normalizeCatalogPath(
+              storedRevision ? path.resolve(cwd, pipeline) : loadResult.loaded.pipelinePath,
+            )
           : undefined;
       try {
         const pipelineAgent = asAgentBackendId(loadResult.loaded.pipeline.agent);
@@ -3294,7 +3335,9 @@ export class RunManager {
         namedSecrets,
       });
       const revisionPin =
-        pipelinePath !== undefined
+        storedRevision !== undefined
+          ? { hash: storedRevision.hash, dag: storedRevision.dag }
+          : pipelinePath !== undefined
           ? await runEffect(
               Effect.tryPromise({
                 try: () =>
@@ -3440,6 +3483,7 @@ export class RunManager {
         ...(origin !== undefined ? { origin } : {}),
         ...(hasSkills ? { skills: validatedSkills } : {}),
         owner,
+        ...(storedRevision !== undefined ? { revision: storedRevision } : {}),
       });
       if (started.created === false) this.clearReservation(admitted.provisionalId);
       else this.track(admitted.provisionalId, started.runId, started.done);
