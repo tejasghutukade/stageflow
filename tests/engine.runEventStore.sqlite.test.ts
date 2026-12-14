@@ -8,7 +8,7 @@ import { SqliteRunEventStore } from "../src/runstore/sqlite/runEventStore.js";
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
-import { describeRunEventStoreConformance, scheduled, started } from "./helpers/runEventStoreConformance.js";
+import { defineRunEventStoreConformance, scheduled, started } from "../src/conformance/runEventStoreConformance.js";
 
 function insertRun(db: Database.Database, ownerId: string, runId: string): void {
   db.prepare(
@@ -17,7 +17,7 @@ function insertRun(db: Database.Database, ownerId: string, runId: string): void 
   ).run(runId, ownerId);
 }
 
-describeRunEventStoreConformance("sqlite", async () => {
+defineRunEventStoreConformance("sqlite", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-run-events-"));
   const db = new Database(path.join(dir, "state.db"));
   applyPendingMigrations(db);

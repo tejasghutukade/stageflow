@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ownerScope, LOCAL_OWNER } from "../../src/owner/ownerScope.js";
-import type { TimerRecord, TimerStore } from "../../src/timers/timerStore.js";
+import { ownerScope, LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
 
 const OTHER = ownerScope("other");
 
@@ -9,7 +9,7 @@ function timer(partial: Partial<TimerRecord> & { timerId: string; dueAt: string 
 }
 
 /** Shared behaviour every `TimerStore` implementation must have. */
-export function timerStoreConformance(name: string, create: () => Promise<TimerStore> | TimerStore): void {
+export function defineTimerStoreConformance(name: string, create: () => Promise<TimerStore> | TimerStore): void {
   describe(`TimerStore conformance: ${name}`, () => {
     const NOW = "2026-01-01T00:00:00.000Z";
     const PAST = "2025-12-31T23:59:00.000Z";

@@ -29,7 +29,7 @@ export type ClaimedTimer = TimerRecord & { claimToken: string };
 /**
  * Durable "at time T, do X for owner O" rows, claimed by whoever runs timers.
  * Owner-aware from the start. Both implementations pass
- * `tests/helpers/timerStoreConformance.ts`.
+ * `src/conformance/timerStoreConformance.ts`.
  */
 export interface TimerStore {
   /** Upsert by (owner, timerId). Replaces dueAt and payload, and drops any live claim. */

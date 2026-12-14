@@ -1,9 +1,12 @@
-import { Clock, Effect } from "effect";
+import { Clock, Effect, type Scope } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vitest";
-import { LOCAL_OWNER, ownerScope } from "../../src/owner/ownerScope.js";
-import type { QueueEntry, RunQueue } from "../../src/runtime/runQueue.js";
-import { runWithTestClock } from "./effectTest.js";
+import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
+import type { QueueEntry, RunQueue } from "../runtime/runQueue.js";
+
+function runWithTestClock<A, E>(effect: Effect.Effect<A, E, Scope.Scope | TestClock.TestClock>): Promise<A> {
+  return Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(TestClock.layer())));
+}
 
 const OTHER = ownerScope("other");
 
@@ -24,7 +27,7 @@ async function drain(queue: RunQueue): Promise<string[]> {
 }
 
 /** Behaviour every `RunQueue` shares. `make` gets the clock leases are measured on. */
-export function runQueueConformance(name: string, make: (now: () => number) => RunQueue): void {
+export function defineRunQueueConformance(name: string, make: (now: () => number) => RunQueue): void {
   describe(`run queue conformance: ${name}`, () => {
     const fresh = (): RunQueue => make(() => Date.now());
 

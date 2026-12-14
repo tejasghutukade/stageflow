@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.js";
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
-import { describeRevisionStoreConformance } from "./helpers/revisionStoreConformance.js";
+import { defineRevisionStoreConformance } from "../src/conformance/revisionStoreConformance.js";
 
-describeRevisionStoreConformance("sqlite", async () => {
+defineRevisionStoreConformance("sqlite", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-revision-store-"));
   const db = new Database(path.join(dir, "state.db"));
   applyPendingMigrations(db);

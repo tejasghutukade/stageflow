@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   INBOUND_EVENT_STALE_AFTER_MS,
   type InboundEventStore,
-} from "../../src/inbound/inboundEventStore.js";
-import { LOCAL_OWNER, ownerScope } from "../../src/owner/ownerScope.js";
+} from "../inbound/inboundEventStore.js";
+import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
 
 const OTHER = ownerScope("other");
 const SOURCE = "webhook:root::hook";
@@ -11,7 +11,7 @@ const KEY = "delivery-1";
 const NOW = "2026-06-01T00:00:00.000Z";
 
 /** Shared behaviour every `InboundEventStore` implementation must have. */
-export function inboundEventStoreConformance(
+export function defineInboundEventStoreConformance(
   name: string,
   create: () => Promise<InboundEventStore> | InboundEventStore,
 ): void {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { MemoryArtifactInput, MemoryVersionInput } from "../../src/artifacts/memoryStore.js";
-import type { ArtifactSnapshotRow, ArtifactStorePort } from "../../src/artifacts/storePort.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../../src/owner/ownerScope.js";
+import type { MemoryArtifactInput, MemoryVersionInput } from "../artifacts/memoryStore.js";
+import type { ArtifactSnapshotRow, ArtifactStorePort } from "../artifacts/storePort.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 const OTHER = ownerScope("other");
 const NOW = "2026-10-15T12:00:00.000Z";
@@ -86,7 +86,7 @@ async function listIds(store: ArtifactStorePort, owner: OwnerScope, filter: Reco
   return rows.map((row) => row.id);
 }
 
-export function artifactStoreConformance(name: string, create: () => Promise<ArtifactStoreHarness> | ArtifactStoreHarness): void {
+export function defineArtifactStoreConformance(name: string, create: () => Promise<ArtifactStoreHarness> | ArtifactStoreHarness): void {
   describe(`artifact store conformance: ${name}`, () => {
     it("keeps versions and orders them newest first", async () => {
       const { store, seed } = await create();
@@ -435,7 +435,7 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
       const { store, seed } = await create();
       const binding = (id: string, fn: string) => ({ id, function: fn, args: {} });
       const snapshot = (id: string, hash: string): ArtifactSnapshotRow => ({ binding_id: id, args_hash: hash, value_json: "1", fetched_at: NOW, duration_ms: 1, status: "ok", error_code: null });
-      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const { argsHash } = await import("../artifacts/manifest.js");
       const same = argsHash({});
       seed({
         owner: LOCAL_OWNER,
@@ -479,7 +479,7 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
 
     it("drops a snapshot whose binding now calls another function and resets the live status", async () => {
       const { store, seed } = await create();
-      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const { argsHash } = await import("../artifacts/manifest.js");
       const same = argsHash({});
       const liveManifest = (fn: string) =>
         JSON.stringify({
@@ -590,7 +590,7 @@ export function artifactStoreConformance(name: string, create: () => Promise<Art
 
     it("stores refresh results, ends stuck refreshes and caps variants", async () => {
       const { store, seed } = await create();
-      const { argsHash } = await import("../../src/artifacts/manifest.js");
+      const { argsHash } = await import("../artifacts/manifest.js");
       const binding = { id: "rows", function: "revenue_by_week", args: {} };
       const hash = argsHash({});
       const project = { projectRoot: PROJECT, projectId: PROJECT };
