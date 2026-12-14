@@ -46,6 +46,7 @@ export {
 export { MemoryRunEventStore, createMemoryRunEventStore } from "../engine/memoryRunEventStore.js";
 
 export type { RevisionStore } from "../catalog/revisionStore.js";
+export { MemoryRevisionStore } from "../catalog/memoryRevisionStore.js";
 export type { PipelineRevision, RevisionSources } from "../catalog/revision.js";
 
 export {
@@ -144,3 +145,4 @@ export {
 } from "../artifacts/memoryStore.js";
 
 export type { RunStore } from "../runstore/port.js";
+export { MemoryRunStore } from "../runstore/memoryRunStore.js";

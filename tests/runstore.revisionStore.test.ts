@@ -7,6 +7,7 @@ import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
 import { defineRevisionStoreConformance } from "../src/conformance/revisionStoreConformance.js";
+import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
 
 defineRevisionStoreConformance("sqlite", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sf-revision-store-"));
@@ -20,6 +21,8 @@ defineRevisionStoreConformance("sqlite", async () => {
     },
   };
 });
+
+defineRevisionStoreConformance("memory", () => ({ store: new MemoryRevisionStore() }));
 
 describe("migration 034 catalog revisions", () => {
   it("adds the table and the run column on a store at version 33", () => {
