@@ -31,9 +31,30 @@ export function artifactKeyHash(storageKey: string): string {
   return createHash("sha256").update(storageKey).digest("hex").slice(0, 32);
 }
 
-/** The blob store that holds artifact content: the `artifacts` namespace, in today's directory. */
+let installedBlobs: BlobStore | undefined;
+
+/**
+ * Makes `blobs` hold this process's artifact content in place of the local directory. Returns the undo.
+ * One store at a time: installing a second while one is installed throws.
+ */
+export function installArtifactBlobStore(blobs: BlobStore): () => void {
+  if (installedBlobs !== undefined && installedBlobs !== blobs) {
+    throw new Error("an artifact blob store is already installed in this process");
+  }
+  installedBlobs = blobs;
+  return () => {
+    if (installedBlobs === blobs) installedBlobs = undefined;
+  };
+}
+
+/** Whether artifact content lives in an injected blob store rather than today's directory. */
+export function artifactBlobsInjected(): boolean {
+  return installedBlobs !== undefined;
+}
+
+/** The blob store that holds artifact content: the installed one, else the `artifacts` namespace in today's directory. */
 export function artifactBlobStore(): BlobStore {
-  return new LocalBlobStore({ namespaces: { artifacts: artifactStoreRoot } });
+  return installedBlobs ?? new LocalBlobStore({ namespaces: { artifacts: artifactStoreRoot } });
 }
 
 /** Host wiring: artifact rows and content belong to the local owner. */
@@ -161,6 +182,7 @@ function containedStorePath(root: string, ...segments: string[]): string {
  * this is file-level cleanup of that older layout.
  */
 export function sweepStaleStagingDirectoriesSync(storageKey: string, now = Date.now()): void {
+  if (artifactBlobsInjected()) return;
   const { keyDir } = keyDirectory(storageKey);
   const rootStat = lstatIfExists(keyDir);
   if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return;

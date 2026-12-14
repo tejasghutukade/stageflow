@@ -43,7 +43,7 @@ export {
   type StoredRunEvent,
   type NewRunEvent,
 } from "../engine/events.js";
-export { MemoryRunEventStore, createMemoryRunEventStore } from "../engine/memoryRunEventStore.js";
+export { MemoryRunEventStore, createMemoryRunEventStore, type MemoryRunEventStoreRuns } from "../engine/memoryRunEventStore.js";
 
 export {
   CatalogChannelError,

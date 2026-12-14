@@ -55,10 +55,11 @@ Stageflow is a runtime for **configurable multi-stage agent workflows**, with a 
 | `blobs/` | File content the Host stores and serves: `BlobStore` interface (`blobStore.ts`), `LocalBlobStore` (keeps each namespace in today's directory; the only place blob I/O lives), `MemoryBlobStore` for tests. Keys are `<namespace>/<path>` (`blobKey.ts`). Artifact content is the first user (`artifacts/store.ts`) |
 | `artifacts/` | Published and indexed artifacts. Every artifact table read and write goes through `ArtifactStorePort` (`storePort.ts`): async, owner first, no handle; multi-step writes (publish, indexing an attempt, storing a refresh) are one atomic method each. `SqliteArtifactStore` (`runstore/sqlite/artifactStore.ts`, with the full-text index in `artifactSearchIndex.ts`) and `MemoryArtifactStore` (`memoryStore.ts`) implement it, and `src/conformance/artifactStoreConformance.ts` runs against both. `refresh.ts` and `bindingQuery.ts` still take a handle, only for the functions tables a refresh runs |
 | `owner/` | Owner scope: the one owner type, its resolver and request context. Code below the HTTP/MCP layer takes an owner as an argument |
+| `host/` | Public entry `stageflow/host`: `createHost` starts a Host (HTTP API, console, `/mcp`) on injected stores, blobs and model access; anything not given is the local implementation ([docs/embedding-a-host.md](docs/embedding-a-host.md)). The next engine reads its `RunEventStore` from `RunManager`'s `runEvents` option, else the run store's own (`runEventStoreFromStore`) |
 | `kernel/` | Public entry `stageflow/kernel`: re-exports the kernel interfaces, their in-memory implementations and helpers. No Host wiring ([docs/kernel-interfaces.md](docs/kernel-interfaces.md)) |
 | `conformance/` | Public entry `stageflow/conformance`: one `define*Conformance` Vitest suite per kernel interface. Core's tests run them against its own implementations. Only these files may import `vitest` (`tests/packaging.kernelEntries.test.ts`) |
 
-Entry point: `src/cli.ts`. Library exports: `src/index.ts`, plus `src/kernel/index.ts` (`stageflow/kernel`) and `src/conformance/index.ts` (`stageflow/conformance`).
+Entry point: `src/cli.ts`. Library exports: `src/index.ts`, plus `src/kernel/index.ts` (`stageflow/kernel`), `src/conformance/index.ts` (`stageflow/conformance`) and `src/host/index.ts` (`stageflow/host`).
 
 ## Commands
 

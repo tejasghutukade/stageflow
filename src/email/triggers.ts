@@ -67,6 +67,8 @@ type Options = {
   cwd: string; accounts: EmailAccounts; mailbox: EmailMailbox; manager: RunManager; store: RunStore;
   now?: () => Date;
   queue?: z.input<typeof queueInput>;
+  /** `:memory:` keeps rules and dispatches in memory, for a Host whose run store is not SQLite. Default: a file under the project's `.stageflow`. */
+  filename?: ":memory:";
   /** Fault injection at the durable dispatch seam. */
   checkpoint?: (point: "beforeRun" | "afterRun", dispatch: EmailDispatch) => Promise<void>;
 };
@@ -94,10 +96,14 @@ export class EmailTriggers {
   constructor(private readonly options: Options) {
     this.queue = queueInput.parse(options.queue ?? {});
     this.now = options.now ?? (() => new Date());
-    const root = storeRootFor(options.cwd);
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    this.db = new Database(path.join(root, "email-triggers.db"));
-    chmodSync(path.join(root, "email-triggers.db"), 0o600);
+    if (options.filename === ":memory:") {
+      this.db = new Database(":memory:");
+    } else {
+      const root = storeRootFor(options.cwd);
+      mkdirSync(root, { recursive: true, mode: 0o700 });
+      this.db = new Database(path.join(root, "email-triggers.db"));
+      chmodSync(path.join(root, "email-triggers.db"), 0o600);
+    }
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
     this.db.exec(`

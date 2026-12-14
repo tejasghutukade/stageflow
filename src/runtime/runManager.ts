@@ -41,8 +41,8 @@ import {
 import { newRunId } from "../runstore/paths.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import { NextEngineHost, type NextEngineRunContext } from "./nextEngineHost.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { SqliteRunEventStore } from "../runstore/sqlite/runEventStore.js";
+import { runEventStoreFromStore } from "../runstore/createStore.js";
+import type { RunEventStore } from "../engine/eventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
 import {
   followsLatest,
@@ -468,7 +468,10 @@ export class RunManager {
   private ownedBrowser: StageBrowserSupport | undefined;
   private a2aStore: A2aStore | undefined;
   private readonly hitl: StageHitlController;
-  private readonly nextEngine = new NextEngineHost((runId) => this.loadNextEngineContext(runId));
+  private readonly nextEngine = new NextEngineHost(
+    (runId) => this.loadNextEngineContext(runId),
+    (store) => this.runEvents(store),
+  );
   private readonly attachedWaiting = new Set<string>();
   private readonly retryCoordinator = new RunRetryCoordinator();
   private readonly retryTracking: RetryTrackingPort = {
@@ -517,6 +520,8 @@ export class RunManager {
       operatorCatalog?: OperatorCatalog;
       functionRouteInvoker?: FunctionRouteInvoker;
       engine?: "current" | "next";
+      /** The next engine's event log. Default: the one the run store keeps beside its rows (SQLite). */
+      runEvents?: RunEventStore;
       seams?: HitlSeams;
       maxConcurrent?: number;
       maxQueued?: number;
@@ -925,9 +930,9 @@ export class RunManager {
     if (meta?.engine !== "next" || meta.pipeline_dag === undefined) return undefined;
     const loaded = await loadRunContext(this.options.store, runId, meta.project_root ?? this.projectRoot);
     let originalDag = loaded.meta.pipeline_dag ?? meta.pipeline_dag;
-    const db = sqliteConnectionFromStore(this.options.store);
-    if (db !== undefined) {
-      const events = await new SqliteRunEventStore(db).read(ownerScope(meta.ownerScope), runId);
+    const runEvents = this.runEvents(this.options.store);
+    if (runEvents !== undefined) {
+      const events = await runEvents.read(ownerScope(meta.ownerScope), runId);
       const started = events.find((item) => item.event.type === "RunStarted");
       if (started?.event.type === "RunStarted") originalDag = started.event.dag;
     }
@@ -961,6 +966,10 @@ export class RunManager {
       functionRouteInvoker: this.options.functionRouteInvoker,
       stageBinding: binding,
     };
+  }
+
+  private runEvents(store: RunStore): RunEventStore | undefined {
+    return this.options.runEvents ?? runEventStoreFromStore(store);
   }
 
   private async isNextEngine(runId: string): Promise<boolean> {

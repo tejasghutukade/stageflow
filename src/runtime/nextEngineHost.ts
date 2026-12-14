@@ -17,8 +17,7 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import { logger } from "../logging/logger.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunPipelineDagSnapshot, RunStore } from "../runstore/port.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { SqliteRunEventStore } from "../runstore/sqlite/runEventStore.js";
+import { runEventStoreFromStore } from "../runstore/createStore.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
 import type { TaskFile } from "../types/task.js";
 import { engineActionFailure, type EngineActionFailure } from "./engineActionResult.js";
@@ -34,6 +33,9 @@ import type { StageHitlController } from "../hitl/controller.js";
 import { stageBindingEnvFromRun } from "./stageRoots.js";
 
 const log = logger.child({ component: "runtime" });
+
+export const NEXT_ENGINE_NEEDS_EVENTS =
+  "next engine needs a run event store: this run store keeps none, and the Host was given none";
 
 export type NextEngineRunContext = {
   owner: OwnerScope;
@@ -76,7 +78,14 @@ type Live = {
 export class NextEngineHost {
   private readonly live = new Map<string, Live>();
 
-  constructor(private readonly load: (runId: string) => Promise<NextEngineRunContext | undefined>) {}
+  /**
+   * `events` picks the run event log for a run store. Default: the log the store keeps beside its rows
+   * (the SQLite store's). A Host on other stores passes the `RunEventStore` it was given.
+   */
+  constructor(
+    private readonly load: (runId: string) => Promise<NextEngineRunContext | undefined>,
+    private readonly events: (store: RunStore) => RunEventStore | undefined = runEventStoreFromStore,
+  ) {}
 
   async run(ctx: NextEngineRunContext): Promise<PipelineRunResult> {
     this.remember(ctx);
@@ -247,9 +256,8 @@ export class NextEngineHost {
   }
 
   private openStore(ctx: NextEngineRunContext): RunEventStore {
-    const db = sqliteConnectionFromStore(ctx.store);
-    if (db === undefined) throw new Error("next engine requires the sqlite run store");
-    const inner = new SqliteRunEventStore(db);
+    const inner = this.events(ctx.store);
+    if (inner === undefined) throw new Error(NEXT_ENGINE_NEEDS_EVENTS);
     return projectingEventStore(inner, async (owner, runId, batch) => {
       const started = await inner.read(owner, runId);
       let original = ctx.originalDag;

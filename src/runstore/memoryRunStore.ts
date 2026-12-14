@@ -6,6 +6,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { StageLogLine } from "../agent/activity.js";
 import { MemoryRevisionStore } from "../catalog/memoryRevisionStore.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
@@ -171,6 +172,12 @@ export class MemoryRunStore implements RunStore {
   }
 
   async close(): Promise<void> {}
+
+  /** The run's owner, or undefined when there is no such run. Pairs a `MemoryRunEventStore` with this store. */
+  ownerOf(runId: string): OwnerScope | undefined {
+    const run = this.runs.get(runId);
+    return run === undefined ? undefined : ownerScope(run.owner_scope);
+  }
 
   async snapshotInto(): Promise<{ userVersion: number }> {
     throw new Error("MemoryRunStore cannot snapshot: only SqliteRunStore implements snapshotInto");

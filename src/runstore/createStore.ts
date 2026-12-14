@@ -7,6 +7,7 @@ import {
 } from "../project/globalHome.js";
 import type { EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
+import type { RunEventStore } from "../engine/eventStore.js";
 import type { RunStore, RunTerminalHook } from "./port.js";
 import {
   flattenNestedGlobalStore,
@@ -147,6 +148,15 @@ export function sqliteConnectionFromStore(store: RunStore): Database.Database | 
   const connection = (store as { connection?: unknown }).connection;
   if (connection !== null && typeof (connection as { prepare?: unknown } | undefined)?.prepare === "function") {
     return connection as Database.Database;
+  }
+  return undefined;
+}
+
+/** The event log a run store keeps beside its rows (the SQLite store's `runEvents`), when it has one. */
+export function runEventStoreFromStore(store: RunStore): RunEventStore | undefined {
+  const events = (store as { runEvents?: unknown }).runEvents;
+  if (events !== null && typeof (events as { append?: unknown } | undefined)?.append === "function") {
+    return events as RunEventStore;
   }
   return undefined;
 }

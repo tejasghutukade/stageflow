@@ -35,6 +35,9 @@ import {
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { findProjectRoot } from "../project/findProjectRoot.js";
 import type { RunStore } from "../runstore/port.js";
+import type { RunEventStore } from "../engine/eventStore.js";
+import type { RevisionStore } from "../catalog/revisionStore.js";
+import type { TimerStore } from "../timers/timerStore.js";
 import { warnDurableRootDiskIfNeeded } from "../runstore/diskUsage.js";
 import { assertStoreFilesystemSupported } from "../runstore/storeFilesystem.js";
 import type { StoreFilesystemClassification } from "../runstore/storeFilesystem.js";
@@ -153,6 +156,17 @@ import type { InstallDescriptor } from "../update/types.js";
 
 export const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000;
 
+/** The run store with `revisions` answered by the given store; the run store itself when none is given. */
+function withRevisionStore(store: RunStore, revisions: RevisionStore | undefined): RunStore {
+  if (revisions === undefined || revisions === store.revisions) return store;
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (prop === "revisions") return revisions;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 function hostBootCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
@@ -170,6 +184,14 @@ export type StageflowHostOptions = {
   rootDir?: string;
   store?: RunStore;
   storeKind?: RunStoreKind;
+  /** The next engine's event log. Default: the one the run store keeps beside its rows (SQLite). */
+  runEvents?: RunEventStore;
+  /** Pipeline and agent revisions runs pin. Default: the run store's own `revisions`. */
+  revisions?: RevisionStore;
+  /** Durable timers for schedule triggers, GitHub polls and agent schedules. Default: SQLite, or memory without it. */
+  timerStore?: TimerStore;
+  /** Webhook and agent delivery dedupe. Default: SQLite, or memory without it. */
+  inboundEvents?: InboundEventStore;
   maxConcurrent?: number;
   providerAuthContext?: ProviderAuthContext;
   /** Test seam: inject fake model access. Production builds the local implementation. */
@@ -606,7 +628,7 @@ export async function bootstrapStageflowHost(
     noteRunTerminal(rawStore, event);
   };
   if (options.store) {
-    rawStore = options.store;
+    rawStore = withRevisionStore(options.store, options.revisions);
     sqliteConnection = sqliteConnectionFromStore(rawStore);
     const hookable = rawStore as RunStore & {
       setOnRunTerminal?: (hook: RunTerminalHook) => void;
@@ -620,7 +642,7 @@ export async function bootstrapStageflowHost(
         openerMode: "migrate",
         onRunTerminal,
       });
-      rawStore = created.store;
+      rawStore = withRevisionStore(created.store, options.revisions);
       sqliteConnection = created.connection;
     } catch (err) {
       if (isSqliteCorruptError(err)) {
@@ -712,6 +734,7 @@ export async function bootstrapStageflowHost(
     projectRoot: rootDir,
     isGitProject,
     store,
+    ...(options.runEvents ? { runEvents: options.runEvents } : {}),
     ...(options.stageProcessLauncher
       ? {
           stageProcessLauncher: options.stageProcessLauncher,
@@ -818,10 +841,11 @@ export async function bootstrapStageflowHost(
   };
   startup.add(() => stopGcInterval());
 
-  const timerStore = sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore();
-  const inboundEvents: InboundEventStore = sqliteConnection
-    ? new SqliteInboundEventStore(sqliteConnection)
-    : new MemoryInboundEventStore();
+  const timerStore =
+    options.timerStore ?? (sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore());
+  const inboundEvents: InboundEventStore =
+    options.inboundEvents ??
+    (sqliteConnection ? new SqliteInboundEventStore(sqliteConnection) : new MemoryInboundEventStore());
   let timerDriver: ReturnType<typeof createLocalTimerDriver> | undefined;
   const pokeTimers = (): void => timerDriver?.poke();
   const hostTimers: HostTimers = { store: timerStore, poke: pokeTimers, agentSchedule: {} };
@@ -917,7 +941,16 @@ export async function bootstrapStageflowHost(
   // With inbound email switched off the Host watches no mailbox and fires no email trigger.
   const inboundEmail = isCapabilityEnabled("inbound_email", env);
   if (inboundEmail) await hostBootCall(() => emailSource.start(onTriggerFire));
-  const emailTriggers = new EmailTriggers({ cwd: rootDir, accounts: emailHost.accounts, mailbox: emailHost.mailbox, manager, store, queue: options.emailTriggerQueue });
+  const emailTriggers = new EmailTriggers({
+    cwd: rootDir,
+    accounts: emailHost.accounts,
+    mailbox: emailHost.mailbox,
+    manager,
+    store,
+    queue: options.emailTriggerQueue,
+    // An injected run store without SQLite: keep trigger state off the project's disk too.
+    ...(options.store !== undefined && sqliteConnection === undefined ? { filename: ":memory:" as const } : {}),
+  });
   let stoppingEmail: Promise<void> | undefined;
   const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
   if (inboundEmail) void emailTriggers.recover().catch(() => undefined);
@@ -960,6 +993,8 @@ export async function bootstrapStageflowHost(
           agentDir,
           connection: sqliteConnection,
           channels,
+          revisions: store.revisions,
+          inboundEvents,
           modelCatalog,
           modelAccess,
           artifacts,

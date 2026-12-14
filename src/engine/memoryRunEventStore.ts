@@ -10,8 +10,17 @@ import { RUN_EVENT_VERSION, type NewRunEvent, type StoredRunEvent } from "./even
 
 type MemoryRun = { owner: OwnerScope; events: StoredRunEvent[] };
 
+/** Where a paired run store says which runs exist, as a SQLite event store reads its `runs` table. */
+export type MemoryRunEventStoreRuns = {
+  /** The run's owner, or undefined when there is no such run. */
+  ownerOf(runId: string): OwnerScope | undefined;
+};
+
 export class MemoryRunEventStore implements RunEventStore {
   private readonly runs = new Map<string, MemoryRun>();
+
+  /** With `runs`, a run the paired store holds needs no `registerRun`. */
+  constructor(private readonly options?: { runs?: MemoryRunEventStoreRuns }) {}
 
   /** Stands in for a row in `runs`. */
   registerRun(owner: OwnerScope, runId: string): void {
@@ -23,7 +32,19 @@ export class MemoryRunEventStore implements RunEventStore {
   }
 
   private find(owner: OwnerScope, runId: string): MemoryRun {
-    const run = this.runs.get(runId);
+    let run = this.runs.get(runId);
+    const paired = this.options?.runs;
+    if (paired !== undefined) {
+      const owner = paired.ownerOf(runId);
+      if (owner === undefined) {
+        // The run store deleted the run: its log goes with it, as a SQLite delete cascades.
+        this.runs.delete(runId);
+        run = undefined;
+      } else if (run === undefined) {
+        run = { owner, events: [] };
+        this.runs.set(runId, run);
+      }
+    }
     if (run === undefined || !sameOwner(run.owner, owner)) {
       throw new RunEventStoreError("EVENT_RUN_NOT_FOUND", runId);
     }
@@ -77,6 +98,6 @@ export class MemoryRunEventStore implements RunEventStore {
   }
 }
 
-export function createMemoryRunEventStore(): MemoryRunEventStore {
-  return new MemoryRunEventStore();
+export function createMemoryRunEventStore(options?: { runs?: MemoryRunEventStoreRuns }): MemoryRunEventStore {
+  return new MemoryRunEventStore(options);
 }

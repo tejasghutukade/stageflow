@@ -4,7 +4,7 @@ Added in Stageflow **0.73.29**.
 
 Stageflow reaches storage, queues, secrets, models and workspaces through a small set of interfaces, called the kernel. The package publishes them so you can build another implementation, for example one backed by a different database, object store or queue. You test it with the same suites Core runs against its own implementations.
 
-Two package entries carry them:
+Two package entries carry them. To start a Host on your implementations, see [Embedding a Host](embedding-a-host.md) (`stageflow/host`).
 
 | Entry | What it has |
 |-------|-------------|
@@ -17,7 +17,7 @@ Two package entries carry them:
 |-----------|--------------------------|-------------------|
 | `OwnerScope` | n/a | `ownerScope`, `LOCAL_OWNER`, `sameOwner`, `OwnerScopeError` |
 | `BlobStore` | `MemoryBlobStore` | `parseBlobKey`, `parseObjectKey`, `blobKeySegments`, `pageKeys`, `readBlobBytes`, `BlobStoreError` |
-| `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
+| `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` (pass `{ runs: memoryRunStore }` so it knows the runs a `MemoryRunStore` holds; otherwise call `registerRun`) | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
 | `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `CatalogChannelError` |
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |

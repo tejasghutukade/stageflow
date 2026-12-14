@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.34] - 2026-12-14
+
+### Added
+- `stageflow/host`: `createHost({ stores, blobs, modelAccess, agent, listen, … })` starts a Host in your own program. It serves what `sf ui` serves (HTTP API, operator console, `/mcp`, control-token and Host-header checks). `stores` takes `run`, `runEvents`, `revisions`, `timers` and `inboundEvents`; `blobs` holds artifact content. Each one left out is today's local implementation, so `sf ui` is unchanged. `close()` stops serving without failing runs in flight; a Host started later on the same stores resumes them. Option names are semver-stable. See [Embedding a Host](docs/embedding-a-host.md).
+- `MemoryRunEventStore` takes `{ runs }`, for example a `MemoryRunStore`, so it knows which runs exist without `registerRun`. `MemoryRunStore.ownerOf(runId)` answers it.
+
+### Changed
+- The next engine (`SF_ENGINE=next`) no longer requires the SQLite run store: it uses the `RunEventStore` the Host was given, else the run store's own log, and projects into the injected `RunStore`.
+- With an injected run store that is not SQLite, email trigger rules are kept in memory instead of `<project>/.stageflow/email-triggers.db`.
+
 ## [0.73.33] - 2026-12-14
 
 ### Added
