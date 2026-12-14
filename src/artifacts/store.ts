@@ -32,18 +32,27 @@ export function artifactKeyHash(storageKey: string): string {
 }
 
 let installedBlobs: BlobStore | undefined;
+/** Hosts holding the current choice: `installedBlobs`, or the local directory when that is undefined. */
+let blobHolders = 0;
+
+export const ARTIFACT_BLOBS_CONFLICT =
+  "another Host in this process keeps artifact content in a different blob store; close it first";
 
 /**
- * Makes `blobs` hold this process's artifact content in place of the local directory. Returns the undo.
- * One store at a time: installing a second while one is installed throws.
+ * Claims where this process keeps artifact content for one Host: `blobs`, or today's directory when undefined.
+ * Hosts in one process must agree: a claim that differs from a held one throws `ARTIFACT_BLOBS_CONFLICT`.
+ * Returns the release, which is safe to call more than once; the choice is dropped when the last holder releases.
  */
-export function installArtifactBlobStore(blobs: BlobStore): () => void {
-  if (installedBlobs !== undefined && installedBlobs !== blobs) {
-    throw new Error("an artifact blob store is already installed in this process");
-  }
+export function claimArtifactBlobStore(blobs: BlobStore | undefined): () => void {
+  if (blobHolders > 0 && installedBlobs !== blobs) throw new Error(ARTIFACT_BLOBS_CONFLICT);
   installedBlobs = blobs;
+  blobHolders += 1;
+  let released = false;
   return () => {
-    if (installedBlobs === blobs) installedBlobs = undefined;
+    if (released) return;
+    released = true;
+    blobHolders -= 1;
+    if (blobHolders === 0) installedBlobs = undefined;
   };
 }
 

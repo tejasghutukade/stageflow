@@ -51,7 +51,7 @@ The handle `createHost` returns has `url`, `mcpUrl`, `port`, `store` (the run st
 
 ## Stopping and restarting
 
-`close()` stops serving, stops the timer driver and trigger sources, and stops the engine loops. It does not fail or cancel runs in flight, and it does not close stores you passed in: they belong to you.
+`close()` stops serving, stops the timer driver and trigger sources, and stops the engine loops. It does not fail or cancel runs in flight, and it does not close stores you passed in: they belong to you. A run store the Host opened itself (no `stores.run`) is closed.
 
 A Host started later on the same stores resumes the runs still marked running. A run on the next engine continues from its event log. A stage that had already finished does not run again; the stage that was running when the first Host stopped is opened again.
 
@@ -97,5 +97,5 @@ Features that need the SQLite connection are off when `stores.run` is not SQLite
 ## Limits
 
 - One owner per Host. Multi-owner Hosts are [#257](https://github.com/tejasghutukade/stageflow/issues/257).
-- One injected `blobs` per process: a second `createHost` with a different `BlobStore` throws until the first is closed.
+- Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

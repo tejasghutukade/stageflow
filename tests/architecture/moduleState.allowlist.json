@@ -26,6 +26,7 @@
     "publishChains": "path-lock"
   },
   "src/artifacts/store.ts": {
+    "blobHolders": "host-constant",
     "failAfterRename": "test-only",
     "failNextWrite": "test-only",
     "installedBlobs": "host-constant"

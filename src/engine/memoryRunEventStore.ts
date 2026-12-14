@@ -35,13 +35,13 @@ export class MemoryRunEventStore implements RunEventStore {
     let run = this.runs.get(runId);
     const paired = this.options?.runs;
     if (paired !== undefined) {
-      const owner = paired.ownerOf(runId);
-      if (owner === undefined) {
+      const pairedOwner = paired.ownerOf(runId);
+      if (pairedOwner === undefined) {
         // The run store deleted the run: its log goes with it, as a SQLite delete cascades.
         this.runs.delete(runId);
         run = undefined;
       } else if (run === undefined) {
-        run = { owner, events: [] };
+        run = { owner: pairedOwner, events: [] };
         this.runs.set(runId, run);
       }
     }

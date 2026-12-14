@@ -8,7 +8,7 @@
  */
 import type { StagePort } from "../agent/port.js";
 import { globalStageBackendFromManifest, resolveStagePort } from "../agent/resolveStagePort.js";
-import { installArtifactBlobStore } from "../artifacts/store.js";
+import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
@@ -41,7 +41,7 @@ export type HostStores = {
 
 export type CreateHostOptions = {
   stores?: HostStores;
-  /** Artifact content. Default: files under `$STAGEFLOW_HOME/artifacts`. One per process. */
+  /** Artifact content. Default: files under `$STAGEFLOW_HOME/artifacts`. Hosts running in one process must agree on it. */
   blobs?: BlobStore;
   /** How the Host opens model runtimes. Default: the local implementation and `$STAGEFLOW_HOME` credentials. */
   modelAccess?: ModelAccess;
@@ -74,7 +74,7 @@ export type StageflowHost = {
   manager: RunManager;
   /**
    * Stop serving. Runs in flight are not failed or cancelled: a Host started later on the same stores resumes
-   * them. Injected stores are left open; they belong to the caller.
+   * them. Injected stores are left open; they belong to the caller. A run store the Host opened itself is closed.
    */
   close(): Promise<void>;
 };
@@ -103,7 +103,13 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
   const agent =
     options.agent ??
     resolveStagePort({ global: globalStageBackendFromManifest((await resolveStageflowContext(cwd)).manifest) });
-  const uninstallBlobs = options.blobs !== undefined ? installArtifactBlobStore(options.blobs) : () => {};
+  let uninstallBlobs: () => void;
+  try {
+    uninstallBlobs = claimArtifactBlobStore(options.blobs);
+  } catch (error) {
+    if (error instanceof Error && error.message === ARTIFACT_BLOBS_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
   let started: UiServerHandle;
   try {
     started = await startUiServer({
@@ -147,6 +153,8 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
         manager.dropNextEngineLoops();
         try {
           await closeHandle(started);
+          // A store the Host opened itself is the Host's to close; injected stores belong to the caller.
+          if (stores.run === undefined) await store.close();
         } finally {
           uninstallBlobs();
         }

@@ -159,10 +159,12 @@ export const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000;
 /** The run store with `revisions` answered by the given store; the run store itself when none is given. */
 function withRevisionStore(store: RunStore, revisions: RevisionStore | undefined): RunStore {
   if (revisions === undefined || revisions === store.revisions) return store;
+  // Methods and accessors run against the store itself, so a store with #private fields keeps working.
   return new Proxy(store, {
-    get(target, prop, receiver) {
+    get(target, prop) {
       if (prop === "revisions") return revisions;
-      return Reflect.get(target, prop, receiver);
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
     },
   });
 }

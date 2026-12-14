@@ -876,8 +876,8 @@ async function launchUiServer(
 ): Promise<UiServerHandle> {
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
-  const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
-  const controlTokens = options.controlTokens ?? loadControlTokens();
+  const allowedHosts = options.allowedHosts ?? resolveAllowedHosts(options.env);
+  const controlTokens = options.controlTokens ?? loadControlTokens(options.env);
 
   let shutdown: ShutdownController | undefined;
   const routes: OperatorRoutes | ((ctx: HttpHostRouteContext) => Promise<boolean>) =
@@ -945,8 +945,8 @@ async function launchUiServer(
       listenHost: host,
       port: envelope.port,
       allowedHosts,
-      publicUrl: resolveHostInfo().publicUrl,
-      publicChatUrl: resolveHostInfo().publicChatUrl,
+      publicUrl: resolveHostInfo(options.env).publicUrl,
+      publicChatUrl: resolveHostInfo(options.env).publicChatUrl,
     }),
     hostPort: envelope.port,
     listenHost: host,
@@ -956,7 +956,7 @@ async function launchUiServer(
   boot.sandboxOrigins = sandbox.origins;
   if (boot.sandboxAdvertised) {
     boot.sandboxAdvertised.origins = [...sandbox.origins];
-    boot.sandboxAdvertised.cardsReachable = htmlCardsReachable(sandbox.origins, resolveHostInfo().publicUrl, resolveHostInfo().publicChatUrl);
+    boot.sandboxAdvertised.cardsReachable = htmlCardsReachable(sandbox.origins, resolveHostInfo(options.env).publicUrl, resolveHostInfo(options.env).publicChatUrl);
   }
   attachSandboxShutdown(envelope.server, sandbox);
   shutdown = installShutdownController({
