@@ -1,8 +1,7 @@
 import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { SqliteIdentityStore } from "../runstore/sqlite/identityStore.js";
-import type { IdentityStoreLogic } from "./storeOps.js";
-import type { IdentityStorePort } from "./storePort.js";
+import type { IdentityAccess, IdentityStorePort } from "./storePort.js";
 import type { ChannelAssurance, ConsumerAuthority, ConsumerPermission } from "./types.js";
 import type {
   ChannelConnectionRecord,
@@ -15,6 +14,7 @@ import type {
 } from "./storeModel.js";
 import type { SessionAssurance } from "./assurance.js";
 
+export type { IdentityAccess } from "./storePort.js";
 export type {
   ChannelConnectionRecord,
   ConsumerAssignmentView,
@@ -27,18 +27,9 @@ export type {
 } from "./storeModel.js";
 export { DEFAULT_OIDC_FRESHNESS_MS } from "./storeModel.js";
 
-/** The port plus the owner and workspace bound into every call. */
-export type IdentityAccess = {
-  readonly port: IdentityStorePort;
-  readonly owner: OwnerScope;
-  readonly workspaceId: string;
-  sync<T>(fn: (logic: IdentityStoreLogic, ownerId: string) => T): T;
-  subscribe(listener: () => void): () => void;
-};
-
 /**
  * @deprecated Use {@link IdentityStorePort}. This builds the SQLite implementation and binds
- * `LOCAL_OWNER` and the workspace passed to the constructor. Its methods stay synchronous.
+ * `LOCAL_OWNER` and the workspace passed to the constructor. Every method returns a Promise.
  */
 export class ConsumerIdentityStore implements IdentityAccess {
   readonly owner = LOCAL_OWNER;
@@ -57,187 +48,170 @@ export class ConsumerIdentityStore implements IdentityAccess {
     this.port = this.sqlite;
   }
 
-  sync<T>(fn: (logic: IdentityStoreLogic, ownerId: string) => T): T {
-    return this.sqlite.sync(this.owner, this.workspaceId, fn);
+  registerHandoff(connection: HandoffConnection): Promise<void> {
+    return this.port.registerHandoff(this.owner, this.workspaceId, connection);
   }
-
-  subscribe(listener: () => void): () => void {
-    return this.sqlite.subscribe(this.owner, this.workspaceId, listener);
+  connection(id: string): Promise<HandoffConnection> {
+    return this.port.connection(this.owner, this.workspaceId, id);
   }
-
-  registerHandoff(connection: HandoffConnection): void {
-    return this.sync((logic, owner) => logic.registerHandoff(owner, this.workspaceId, connection));
+  registerOidc(input: Omit<OidcConnection, "status" | "subjectClaim"> & { freshnessMs?: number }, clientSecret: string, allowLoopback = false): Promise<void> {
+    return this.port.registerOidc(this.owner, this.workspaceId, input, clientSecret, allowLoopback);
   }
-  connection(id: string): HandoffConnection {
-    return this.sync((logic, owner) => logic.connection(owner, this.workspaceId, id));
+  oidcConnection(id: string): Promise<OidcConnection> {
+    return this.port.oidcConnection(this.owner, this.workspaceId, id);
   }
-  registerOidc(input: Omit<OidcConnection, "status" | "subjectClaim"> & { freshnessMs?: number }, clientSecret: string, allowLoopback = false): void {
-    return this.sync((logic, owner) => logic.registerOidc(owner, this.workspaceId, input, clientSecret, allowLoopback));
+  oidcSetup(id: string): Promise<OidcConnection> {
+    return this.port.oidcSetup(this.owner, this.workspaceId, id);
   }
-  oidcConnection(id: string): OidcConnection {
-    return this.sync((logic, owner) => logic.oidcConnection(owner, this.workspaceId, id));
+  oidcClientSecret(id: string): Promise<string> {
+    return this.port.oidcClientSecret(this.owner, this.workspaceId, id);
   }
-  oidcSetup(id: string): OidcConnection {
-    return this.sync((logic, owner) => logic.oidcSetup(owner, this.workspaceId, id));
+  markOidcValidated(id: string): Promise<void> {
+    return this.port.markOidcValidated(this.owner, this.workspaceId, id);
   }
-  oidcClientSecret(id: string): string {
-    return this.sync((logic, owner) => logic.oidcClientSecret(owner, this.workspaceId, id));
+  activateOidc(id: string): Promise<void> {
+    return this.port.activateOidc(this.owner, this.workspaceId, id);
   }
-  markOidcValidated(id: string): void {
-    return this.sync((logic, owner) => logic.markOidcValidated(owner, this.workspaceId, id));
-  }
-  activateOidc(id: string): void {
-    return this.sync((logic, owner) => logic.activateOidc(owner, this.workspaceId, id));
-  }
-  beginOidc(state: string, connectionId: string, agentId: string, verifier: string, nonce: string, redirect: string, expiresAt: number): void {
-    return this.sync((logic, owner) => logic.beginOidc(owner, this.workspaceId, state, connectionId, agentId, verifier, nonce, redirect, expiresAt));
+  beginOidc(state: string, connectionId: string, agentId: string, verifier: string, nonce: string, redirect: string, expiresAt: number): Promise<void> {
+    return this.port.beginOidc(this.owner, this.workspaceId, state, connectionId, agentId, verifier, nonce, redirect, expiresAt);
   }
   consumeOidc(state: string) {
-    return this.sync((logic, owner) => logic.consumeOidc(owner, this.workspaceId, state));
+    return this.port.consumeOidc(this.owner, this.workspaceId, state);
   }
   assign(connectionId: string, subject: string, accountId: string, mappingSource: string, permission: ConsumerPermission, expectedRevision?: number) {
-    return this.sync((logic, owner) => logic.assign(owner, this.workspaceId, connectionId, subject, accountId, mappingSource, permission, expectedRevision));
+    return this.port.assign(this.owner, this.workspaceId, connectionId, subject, accountId, mappingSource, permission, expectedRevision);
   }
   admit(connection: HandoffConnection, subject: string, assertionId: string, expiresAt: number) {
-    return this.sync((logic, owner) => logic.admit(owner, this.workspaceId, connection, subject, assertionId, expiresAt));
+    return this.port.admit(this.owner, this.workspaceId, connection, subject, assertionId, expiresAt);
   }
   establishSession(connectionId: string, agentId: string, subject: string, assertionId: string, expiresAt: number, assurance?: ChannelAssurance) {
-    return this.sync((logic, owner) => logic.establishSession(owner, this.workspaceId, connectionId, agentId, subject, assertionId, expiresAt, assurance));
+    return this.port.establishSession(this.owner, this.workspaceId, connectionId, agentId, subject, assertionId, expiresAt, assurance);
   }
   authenticate(token: string, agentId: string) {
-    return this.sync((logic, owner) => logic.authenticate(owner, this.workspaceId, token, agentId));
+    return this.port.authenticate(this.owner, this.workspaceId, token, agentId);
   }
   resolve(sessionId: string, agentId: string) {
-    return this.sync((logic, owner) => logic.resolve(owner, this.workspaceId, sessionId, agentId));
+    return this.port.resolve(this.owner, this.workspaceId, sessionId, agentId);
   }
-  bind(conversation: string, sessionId: string, agentId: string, revision: number): void {
-    return this.sync((logic, owner) => logic.bind(owner, this.workspaceId, conversation, sessionId, agentId, revision));
+  bind(conversation: string, sessionId: string, agentId: string, revision: number): Promise<void> {
+    return this.port.bind(this.owner, this.workspaceId, conversation, sessionId, agentId, revision);
   }
   conversation(conversation: string, sessionId: string, agentId: string, revision?: number) {
-    return this.sync((logic, owner) => logic.conversation(owner, this.workspaceId, conversation, sessionId, agentId, revision));
+    return this.port.conversation(this.owner, this.workspaceId, conversation, sessionId, agentId, revision);
   }
-  revoke(kind: "session" | "principal" | "connection" | "grant", id: string): void {
-    return this.sync((logic, owner) => logic.revoke(owner, this.workspaceId, kind, id));
+  revoke(kind: "session" | "principal" | "connection" | "grant", id: string): Promise<void> {
+    return this.port.revoke(this.owner, this.workspaceId, kind, id);
   }
-  onChange(listener: () => void): () => void {
-    return this.subscribe(listener);
+  onChange(listener: () => void): Promise<() => void> {
+    return this.port.onChange(this.owner, this.workspaceId, listener);
   }
-  recordDisclosure(sessionId: string, resource: string, version: string): void {
-    return this.sync((logic, owner) => logic.recordDisclosure(owner, this.workspaceId, sessionId, resource, version));
+  recordDisclosure(sessionId: string, resource: string, version: string): Promise<void> {
+    return this.port.recordDisclosure(this.owner, this.workspaceId, sessionId, resource, version);
   }
   disclosures(sessionId: string) {
-    return this.sync((logic, owner) => logic.disclosures(owner, this.workspaceId, sessionId));
+    return this.port.disclosures(this.owner, this.workspaceId, sessionId);
   }
-  audit(principal: string | null, conversation: string | null, outcome: "allow" | "deny", reason: string): void {
-    return this.sync((logic, owner) => logic.audit(owner, this.workspaceId, principal, conversation, outcome, reason));
+  audit(principal: string | null, conversation: string | null, outcome: "allow" | "deny", reason: string): Promise<void> {
+    return this.port.audit(this.owner, this.workspaceId, principal, conversation, outcome, reason);
   }
   currentTime() {
-    return this.sync((logic) => logic.currentTime());
+    return this.port.currentTime(this.owner, this.workspaceId);
   }
   listConnections() {
-    return this.sync((logic, owner) => logic.listConnections(owner, this.workspaceId));
+    return this.port.listConnections(this.owner, this.workspaceId);
   }
   listAssignments() {
-    return this.sync((logic, owner) => logic.listAssignments(owner, this.workspaceId));
+    return this.port.listAssignments(this.owner, this.workspaceId);
   }
   listAudit(limit: number) {
-    return this.sync((logic, owner) => logic.listAudit(owner, this.workspaceId, limit));
+    return this.port.listAudit(this.owner, this.workspaceId, limit);
   }
-  disableConnection(id: string): void {
-    return this.sync((logic, owner) => logic.disableConnection(owner, this.workspaceId, id));
+  disableConnection(id: string): Promise<void> {
+    return this.port.disableConnection(this.owner, this.workspaceId, id);
   }
-  rotateOidcSecret(id: string, clientSecret: string): void {
-    return this.sync((logic, owner) => logic.rotateOidcSecret(owner, this.workspaceId, id, clientSecret));
+  rotateOidcSecret(id: string, clientSecret: string): Promise<void> {
+    return this.port.rotateOidcSecret(this.owner, this.workspaceId, id, clientSecret);
   }
-  markOidcTested(id: string): void {
-    return this.sync((logic, owner) => logic.markOidcTested(owner, this.workspaceId, id));
+  markOidcTested(id: string): Promise<void> {
+    return this.port.markOidcTested(this.owner, this.workspaceId, id);
   }
   oidcTested(id: string) {
-    return this.sync((logic, owner) => logic.oidcTested(owner, this.workspaceId, id));
+    return this.port.oidcTested(this.owner, this.workspaceId, id);
   }
-  setFreshnessMs(id: string, freshnessMs: number): void {
-    return this.sync((logic, owner) => logic.setFreshnessMs(owner, this.workspaceId, id, freshnessMs));
+  setFreshnessMs(id: string, freshnessMs: number): Promise<void> {
+    return this.port.setFreshnessMs(this.owner, this.workspaceId, id, freshnessMs);
   }
-  setRevocationSource(connectionId: string, url: string | null): void {
-    return this.sync((logic, owner) => logic.setRevocationSource(owner, this.workspaceId, connectionId, url));
+  setRevocationSource(connectionId: string, url: string | null): Promise<void> {
+    return this.port.setRevocationSource(this.owner, this.workspaceId, connectionId, url);
   }
-  registerChannel(input: Omit<ChannelConnectionRecord, "active" | "assurance"> & { assurance?: ChannelAssurance }): void {
-    return this.sync((logic, owner) => logic.registerChannel(owner, this.workspaceId, input));
+  registerChannel(input: Omit<ChannelConnectionRecord, "active" | "assurance"> & { assurance?: ChannelAssurance }): Promise<void> {
+    return this.port.registerChannel(this.owner, this.workspaceId, input);
   }
   findChannelConnection(agentId: string, channelConnectionId: string, provider: string) {
-    return this.sync((logic, owner) => logic.findChannelConnection(owner, this.workspaceId, agentId, channelConnectionId, provider));
+    return this.port.findChannelConnection(this.owner, this.workspaceId, agentId, channelConnectionId, provider);
   }
   principalState(connectionId: string, subject: string) {
-    return this.sync((logic, owner) => logic.principalState(owner, this.workspaceId, connectionId, subject));
+    return this.port.principalState(this.owner, this.workspaceId, connectionId, subject);
   }
   upsertLookupPrincipal(connectionId: string, subject: string, accountId: string) {
-    return this.sync((logic, owner) => logic.upsertLookupPrincipal(owner, this.workspaceId, connectionId, subject, accountId));
+    return this.port.upsertLookupPrincipal(this.owner, this.workspaceId, connectionId, subject, accountId);
   }
   latestChannelSession(principalId: string, agentId: string) {
-    return this.sync((logic, owner) => logic.latestChannelSession(owner, this.workspaceId, principalId, agentId));
+    return this.port.latestChannelSession(this.owner, this.workspaceId, principalId, agentId);
   }
   bindingFor(conversation: string) {
-    return this.sync((logic, owner) => logic.bindingFor(owner, this.workspaceId, conversation));
+    return this.port.bindingFor(this.owner, this.workspaceId, conversation);
   }
   openChannelSession(connectionId: string, agentId: string, subject: string, expiresAt: number, assurance: ChannelAssurance) {
-    return this.sync((logic, owner) => logic.openChannelSession(owner, this.workspaceId, connectionId, agentId, subject, expiresAt, assurance));
+    return this.port.openChannelSession(this.owner, this.workspaceId, connectionId, agentId, subject, expiresAt, assurance);
   }
-  registerService(id: string, accountId: string, permission: ConsumerPermission): void {
-    return this.sync((logic, owner) => logic.registerService(owner, this.workspaceId, id, accountId, permission));
+  registerService(id: string, accountId: string, permission: ConsumerPermission): Promise<void> {
+    return this.port.registerService(this.owner, this.workspaceId, id, accountId, permission);
   }
   openServiceAuthority(agentId: string) {
-    return this.sync((logic, owner) => logic.openServiceAuthority(owner, this.workspaceId, agentId));
+    return this.port.openServiceAuthority(this.owner, this.workspaceId, agentId);
   }
   narrowAuthority(parent: ConsumerAuthority, childAgentId: string, narrowing: { actions?: string[]; resources?: string[] | null; expiresAt?: number }) {
-    return this.sync((logic, owner) => logic.narrowAuthority(owner, this.workspaceId, parent, childAgentId, narrowing));
+    return this.port.narrowAuthority(this.owner, this.workspaceId, parent, childAgentId, narrowing);
   }
-  touchEvidence(sessionId: string, at: number): void {
-    return this.sync((logic, owner) => logic.touchEvidence(owner, this.workspaceId, sessionId, at));
+  touchEvidence(sessionId: string, at: number): Promise<void> {
+    return this.port.touchEvidence(this.owner, this.workspaceId, sessionId, at);
   }
   evidenceAt(sessionId: string) {
-    return this.sync((logic, owner) => logic.evidenceAt(owner, this.workspaceId, sessionId));
+    return this.port.evidenceAt(this.owner, this.workspaceId, sessionId);
   }
-  saveRefreshSecret(sessionId: string, token: string | null): void {
-    return this.sync((logic, owner) => logic.saveRefreshSecret(owner, this.workspaceId, sessionId, token));
+  saveRefreshSecret(sessionId: string, token: string | null): Promise<void> {
+    return this.port.saveRefreshSecret(this.owner, this.workspaceId, sessionId, token);
   }
   refreshSecret(sessionId: string) {
-    return this.sync((logic, owner) => logic.refreshSecret(owner, this.workspaceId, sessionId));
+    return this.port.refreshSecret(this.owner, this.workspaceId, sessionId);
   }
   refreshMaterial(sessionId: string) {
-    return this.sync((logic, owner) => logic.refreshMaterial(owner, this.workspaceId, sessionId));
+    return this.port.refreshMaterial(this.owner, this.workspaceId, sessionId);
   }
   sessionAssurance(sessionId: string) {
-    return this.sync((logic, owner) => logic.sessionAssurance(owner, this.workspaceId, sessionId));
+    return this.port.sessionAssurance(this.owner, this.workspaceId, sessionId);
   }
-  insertStepUp(input: { token: string; channelSessionId: string; agentId: string; accountId: string; principalId: string; expiresAt: number }): void {
-    return this.sync((logic, owner) => logic.insertStepUp(owner, this.workspaceId, input));
+  insertStepUp(input: { token: string; channelSessionId: string; agentId: string; accountId: string; principalId: string; expiresAt: number }): Promise<void> {
+    return this.port.insertStepUp(this.owner, this.workspaceId, input);
   }
   peekStepUp(token: string) {
-    return this.sync((logic, owner) => logic.peekStepUp(owner, this.workspaceId, token));
+    return this.port.peekStepUp(this.owner, this.workspaceId, token);
   }
   consumeStepUp(token: string) {
-    return this.sync((logic, owner) => logic.consumeStepUp(owner, this.workspaceId, token));
+    return this.port.consumeStepUp(this.owner, this.workspaceId, token);
   }
-  elevateChannelSession(sessionId: string, assurance: SessionAssurance, until: number): void {
-    return this.sync((logic, owner) => logic.elevateChannelSession(owner, this.workspaceId, sessionId, assurance, until));
+  elevateChannelSession(sessionId: string, assurance: SessionAssurance, until: number): Promise<void> {
+    return this.port.elevateChannelSession(this.owner, this.workspaceId, sessionId, assurance, until);
   }
-  sessionProtection(sessionId: string): SessionProtection {
-    return this.sync((logic, owner) => logic.sessionProtection(owner, this.workspaceId, sessionId));
+  sessionProtection(sessionId: string): Promise<SessionProtection> {
+    return this.port.sessionProtection(this.owner, this.workspaceId, sessionId);
   }
-  close(): void {
-    this.sqlite.closeSync();
-  }
-  closeAsync(): Promise<void> {
+  close(): Promise<void> {
     return this.port.close();
   }
 }
 
 export function memoryIdentityAccess(store: import("./memoryStore.js").MemoryIdentityStore, workspaceId: string, owner: OwnerScope = LOCAL_OWNER): IdentityAccess {
-  return {
-    port: store,
-    owner,
-    workspaceId,
-    sync: (fn) => store.sync(owner, workspaceId, fn),
-    subscribe: (listener) => store.subscribe(owner, workspaceId, listener),
-  };
+  return { port: store, owner, workspaceId };
 }

@@ -53,8 +53,8 @@ describe("managed consumer identity runtime", () => {
     const second = runtimeFor(dir);
     second.init();
     expect(second.status().enabled).toBe(true);
-    expect(second.current()!.listConnections().map((row) => row.id)).toEqual(["nightly"]);
-    expect(second.current()!.listAssignments()).toEqual([expect.objectContaining({ subject: "service:nightly", accountId: "acct-reports" })]);
+    expect((await second.current()!.listConnections()).map((row) => row.id)).toEqual(["nightly"]);
+    expect(await second.current()!.listAssignments()).toEqual([expect.objectContaining({ subject: "service:nightly", accountId: "acct-reports" })]);
     expect((await stat(path.join(dir, "identity"))).mode & 0o077).toBe(0);
   });
 
@@ -174,7 +174,7 @@ describe("managed consumer identity runtime", () => {
     runtime.disable();
     expect(runtime.current()).toBeUndefined();
     runtime.enable();
-    expect(runtime.current()!.listConnections()).toHaveLength(1);
+    expect(await runtime.current()!.listConnections()).toHaveLength(1);
   });
 
   it("refuses enable when settings.resources is present but invalid", async () => {

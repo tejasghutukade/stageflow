@@ -13,17 +13,6 @@ export class IdentityStoreBase implements IdentityStorePort {
     this.logic.claim(owner.id, workspaceId);
   }
 
-  subscribe(owner: OwnerScope, workspaceId: string, listener: () => void): () => void {
-    this.logic.claim(owner.id, workspaceId);
-    return this.listeners.subscribe(owner.id, workspaceId, listener);
-  }
-
-  /** Runs the same rules as the port, before returning. For callers whose signature is still synchronous. */
-  sync<T>(owner: OwnerScope, workspaceId: string, fn: (logic: IdentityStoreLogic, ownerId: string) => T): T {
-    this.logic.claim(owner.id, workspaceId);
-    return fn(this.logic, owner.id);
-  }
-
   private call<T>(owner: OwnerScope, workspaceId: string, fn: () => T): Promise<T> {
     this.logic.claim(owner.id, workspaceId);
     return Promise.resolve(fn());

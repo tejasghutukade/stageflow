@@ -138,13 +138,13 @@ export class AgentInboundRouter {
     return { status: 200, body: { ok: true } };
   }
 
-  private boundConversationAccount(agentId: string, sessionId: string): string | undefined {
+  private async boundConversationAccount(agentId: string, sessionId: string): Promise<string | undefined> {
     const auth = this.options.consumerAuthorization;
     if (!auth) return undefined;
-    const binding = auth.bindingFor(sessionId);
+    const binding = await auth.bindingFor(sessionId);
     if (binding?.agentId !== agentId) return undefined;
     try {
-      return auth.conversation(sessionId, binding.sessionId, binding.agentId).principal.accountId;
+      return (await auth.conversation(sessionId, binding.sessionId, binding.agentId)).principal.accountId;
     } catch {
       return undefined;
     }
@@ -163,7 +163,7 @@ export class AgentInboundRouter {
     const definition = (await this.options.service.get(this.options.projectRoot, prepared.agentId)).definition;
     const authenticated = definition?.channel?.access === "authenticated";
     if (!auth) return authenticated ? { status: "refused" } : { status: "not_required" };
-    const sessionBoundAccountId = prepared.sessionId ? this.boundConversationAccount(prepared.agentId, prepared.sessionId) : undefined;
+    const sessionBoundAccountId = prepared.sessionId ? await this.boundConversationAccount(prepared.agentId, prepared.sessionId) : undefined;
     const admission = await auth.admitChannelSender({
       agentId: prepared.agentId,
       channelConnectionId: message.connectionId,
@@ -194,7 +194,7 @@ export class AgentInboundRouter {
     const auth = this.options.consumerAuthorization;
     if (!auth) return;
     const detail = await this.options.service.getSession(this.options.projectRoot, sessionId);
-    auth.bind(sessionId, consumerSessionId, agentId, detail.session.revision);
+    await auth.bind(sessionId, consumerSessionId, agentId, detail.session.revision);
   }
 
   private verify(provider: string, secret: string, connectionId: string, headers: Headers, rawBody: string): boolean {

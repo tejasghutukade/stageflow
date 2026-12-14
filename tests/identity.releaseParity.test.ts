@@ -47,12 +47,12 @@ async function deployment(directory: string, name: string) {
   const authorization = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), orders(name, reads), "consumer_v1");
   const keys = await generateKeyPair("ES256");
   const issuer = `https://issuer.${name}.example`;
-  store.registerHandoff({
+  await store.registerHandoff({
     id: "app", issuer, agentId: "support", audience: `stageflow:${name}:support`, algorithms: ["ES256"],
     publicJwks: { keys: [{ ...await exportJWK(keys.publicKey), kid: "key", alg: "ES256" }] },
   });
-  store.assign("app", "alice", "acct-alice", "directory", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-  store.assign("app", "bob", "acct-bob", "directory", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await store.assign("app", "alice", "acct-alice", "directory", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await store.assign("app", "bob", "acct-bob", "directory", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
   return { name, file, store, authorization, reads, keys, issuer, token: "", assertion: "" };
 }
 
@@ -60,8 +60,8 @@ async function decide(opened: Awaited<ReturnType<typeof deployment>>) {
   const assertion = await sign(opened, "alice", "jti-alice");
   opened.assertion = assertion;
   opened.token = (await opened.authorization.admit("app", "support", assertion)).token;
-  const authority = opened.store.authenticate(opened.token, "support");
-  opened.store.bind("chat-alice", authority.sessionId, "support", authority.principal.revision);
+  const authority = await opened.store.authenticate(opened.token, "support");
+  await opened.store.bind("chat-alice", authority.sessionId, "support", authority.principal.revision);
   const tool = opened.authorization.tools("chat-alice", authority.sessionId, "support")[0]!;
   const signal = new AbortController().signal;
   const own = JSON.parse(await tool.execute({ orderId: "alice-order" }, signal)) as { status: string };
@@ -69,10 +69,10 @@ async function decide(opened: Awaited<ReturnType<typeof deployment>>) {
   const other = await tool.execute({ orderId: "bob-order" }, signal).then(() => "allowed", (error: Error) => error.message);
   const otherRead = opened.reads.slice(before).includes("bob-order");
   const replay = await opened.authorization.admit("app", "support", assertion).then(() => "opened", (error: Error) => error.message);
-  opened.store.revoke("principal", authority.principal.id);
+  await opened.store.revoke("principal", authority.principal.id);
   let revoked = "open";
   try {
-    opened.store.authenticate(opened.token, "support");
+    await opened.store.authenticate(opened.token, "support");
   } catch (error) {
     revoked = error instanceof Error ? error.message : "denied";
   }
@@ -81,19 +81,19 @@ async function decide(opened: Awaited<ReturnType<typeof deployment>>) {
 
 async function restart(opened: Awaited<ReturnType<typeof deployment>> & { assertion?: string }) {
   const assertion = opened.assertion;
-  opened.store.close();
+  await opened.store.close();
   const reopened = new ConsumerIdentityStore(opened.file, opened.name);
   const restarted = new ConsumerAuthorization(reopened, createScopeAuthorizationEngine(), orders(opened.name, []), "consumer_v1");
   let restartResult = "open";
   try {
-    reopened.authenticate(opened.token, "support");
+    await reopened.authenticate(opened.token, "support");
   } catch (error) {
     restartResult = error instanceof Error ? error.message : "denied";
   }
   const replayAfterRestart = assertion
     ? await restarted.admit("app", "support", assertion).then(() => "opened", (error: Error) => error.message)
     : "missing";
-  reopened.close();
+  await reopened.close();
   return { restart: restartResult, replayAfterRestart };
 }
 

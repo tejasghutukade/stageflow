@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.32] - 2026-12-13
 
 ### Changed
-- Internal: consumer identity store behind an interface; no behaviour change. `ConsumerIdentityStore` remains exported as a deprecated alias of the SQLite implementation. Identity tables record `owner_scope` in `identity/consumer-identity.db` (identity schema version 2).
+- Internal: consumer identity store behind an async `IdentityStorePort`; no behaviour change. Callers await the port. `ConsumerIdentityStore` stays exported, deprecated, and its methods now return Promises (a breaking signature change of that deprecated export). `ConsumerAuthorization` methods that read or write identity also return Promises. Identity tables record `owner_scope` in `identity/consumer-identity.db` (identity schema version 2).
 
 ## [0.73.31] - 2026-12-14
 

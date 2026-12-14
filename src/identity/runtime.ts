@@ -13,7 +13,7 @@ import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerAp
 import { DEFAULT_RESOURCE_TYPES, parseResourceTypes, type ResourceTypeDefinition } from "./resourceContract.js";
 import { createScopeAuthorizationEngine, previewAuthority } from "./scope.js";
 import { SqliteIdentityStore } from "../runstore/sqlite/identityStore.js";
-import type { IdentityAccess } from "./store.js";
+import type { IdentityAccess } from "./storePort.js";
 import { identityAwait } from "./identityEffect.js";
 import { ConsumerAccessError, type AuthorizationEngine, type OwnedResource } from "./types.js";
 
@@ -281,8 +281,9 @@ export class ConsumerIdentityRuntime {
 
   close(): void {
     this.authorization = undefined;
-    this.store?.closeSync();
+    const store = this.store;
     this.store = undefined;
+    if (store) void store.close();
     this.orders = undefined;
   }
 
@@ -296,13 +297,7 @@ export class ConsumerIdentityRuntime {
     let access: IdentityAccess;
     try {
       store.claimWorkspace(LOCAL_OWNER, this.workspaceId);
-      access = {
-        port: store,
-        owner: LOCAL_OWNER,
-        workspaceId: this.workspaceId,
-        sync: (fn) => store.sync(LOCAL_OWNER, this.workspaceId, fn),
-        subscribe: (listener) => store.subscribe(LOCAL_OWNER, this.workspaceId, listener),
-      };
+      access = { port: store, owner: LOCAL_OWNER, workspaceId: this.workspaceId };
     } catch (error) {
       store.closeSync();
       throw error;

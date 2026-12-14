@@ -23,11 +23,11 @@ async function fixture() {
   const home = await mkdtemp(path.join(tmpdir(), "sf-identity-service-"));
   const identities = new ConsumerIdentityStore(path.join(home, "consumers.sqlite"), "business-a");
   const { publicKey, privateKey } = await generateKeyPair("ES256");
-  identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
+  await identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
     publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
-  identities.assign("app", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-  identities.assign("app", "bob", "bob", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-  identities.registerService("nightly", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.assign("app", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.assign("app", "bob", "bob", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.registerService("nightly", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
   const records = new Map<string, OwnedResource>([
     ["alice-order", { id: "alice-order", workspaceId: "business-a", ownerAccountId: "alice", assignedAccountIds: [], version: "v1" }],
     ["bob-order", { id: "bob-order", workspaceId: "business-a", ownerAccountId: "bob", assignedAccountIds: [], version: "v1" }],
@@ -67,13 +67,13 @@ async function fixture() {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no port");
   const base = `http://127.0.0.1:${address.port}`;
-  cleanups.push(async () => { await closeServer(server); identities.close(); await agents.cleanup(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await closeServer(server); await identities.close(); await agents.cleanup(); await rm(home, { recursive: true, force: true }); });
   const assertion = (subject: string) => new SignJWT({ workspace: "business-a", agent: "support" })
     .setProtectedHeader({ alg: "ES256", kid: "app-key", typ: "stageflow-agent-handoff+jwt" })
     .setIssuer("https://business.example").setAudience("stageflow:business-a:support").setSubject(subject)
     .setIssuedAt().setExpirationTime("4m").setJti(randomUUID()).sign(privateKey);
   return { identities, auth, agents, conversation, backend, definition, base, seen: () => seen, reads: () => reads, released: () => released, assertion,
-    servicePrincipal: identities.listAssignments().find((row) => row.subject === "service:nightly")!.id };
+    servicePrincipal: (await identities.listAssignments()).find((row) => row.subject === "service:nightly")!.id };
 }
 
 describe("service identity for scheduled consumer turns", () => {
@@ -81,9 +81,9 @@ describe("service identity for scheduled consumer turns", () => {
     const host = await fixture();
     const admission = await host.auth.admit("app", "support", await host.assertion("bob"));
     const customerToken = admission.token;
-    const customer = host.auth.authenticate(customerToken, "support");
+    const customer = await host.auth.authenticate(customerToken, "support");
     const customerSession = await host.agents.service.openSession(host.agents.project, "support", { source: "web_consumer", sourceRef: customer.sessionId });
-    host.identities.bind(customerSession.id, customer.sessionId, "support", customerSession.revision);
+    await host.identities.bind(customerSession.id, customer.sessionId, "support", customerSession.revision);
     const detail = await host.conversation.send({ projectRoot: host.agents.project, agentId: "support", text: "alice-order", source: "schedule" });
     expect(detail.session.source).toBe("schedule");
     expect(host.released()).toEqual([detail.session.id]);
@@ -119,19 +119,19 @@ describe("service identity for scheduled consumer turns", () => {
       .rejects.toThrow("identity.verification_required");
     await expect(host.conversation.send({ projectRoot: host.agents.project, agentId: "other", text: "alice-order", source: "schedule" }))
       .rejects.toThrow("identity.not_available");
-    const minted = host.identities.establishSession("nightly", "support", "service:nightly", `service:${randomUUID()}`, Date.now() + 60_000);
+    const minted = await host.identities.establishSession("nightly", "support", "service:nightly", `service:${randomUUID()}`, Date.now() + 60_000);
     expect(() => host.identities.authenticate(minted, "support")).toThrow("identity.verification_required");
     const rejected = await fetch(`${host.base}/api/public/chat/${host.definition.web_chat.slug}/threads`, { headers: { Authorization: `Bearer ${minted}` } });
     expect(rejected.status).toBe(401);
     expect(host.backend.calls).toBe(calls);
     expect(host.reads()).toBe(0);
-    host.identities.revoke("principal", host.servicePrincipal);
+    await host.identities.revoke("principal", host.servicePrincipal);
     await expect(host.conversation.send({ projectRoot: host.agents.project, agentId: "support", text: "alice-order", source: "schedule" }))
       .rejects.toThrow("identity.not_available");
-    host.identities.registerService("morning", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+    await host.identities.registerService("morning", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
     const first = await host.conversation.send({ projectRoot: host.agents.project, agentId: "support", text: "alice-order", source: "schedule" });
     expect(first.messages.at(-1)!.text).toContain("private-alice-order");
-    host.identities.disableConnection("morning");
+    await host.identities.disableConnection("morning");
     const reads = host.reads();
     const after = host.backend.calls;
     await expect(host.conversation.send({ projectRoot: host.agents.project, agentId: "support", text: "alice-order", source: "schedule" }))

@@ -111,12 +111,12 @@ describe("buildArchive", () => {
     const clientSecret = `oidc-client-${CANARY}`;
     const refresh = `refresh-${CANARY}`;
     const live = new ConsumerIdentityStore(identityPath, "local");
-    live.registerOidc({ id: "directory", issuer: "https://login.example.com", clientId: "orders-app", agentId: "support", redirectUri: "https://chat.example/api/public/chat/slug/oidc/callback", algorithms: ["ES256"] }, clientSecret);
+    await live.registerOidc({ id: "directory", issuer: "https://login.example.com", clientId: "orders-app", agentId: "support", redirectUri: "https://chat.example/api/public/chat/slug/oidc/callback", algorithms: ["ES256"] }, clientSecret);
     const permission = { scope: "own" as const, agents: ["support"], actions: ["conversation:use" as const, "order:read" as const] };
-    live.assign("directory", "alice", "acct-alice", "business-directory:v1", permission);
-    const bob = live.assign("directory", "bob", "acct-bob", "business-directory:v1", permission);
-    live.revoke("principal", bob);
-    live.close();
+    await live.assign("directory", "alice", "acct-alice", "business-directory:v1", permission);
+    const bob = await live.assign("directory", "bob", "acct-bob", "business-directory:v1", permission);
+    await live.revoke("principal", bob);
+    await live.close();
     const raw = new Database(identityPath);
     raw.prepare("INSERT INTO identity_sessions(workspace, id, principal, agent, expires, principal_revision, active, refresh_secret) SELECT 'local', 'ses1', id, 'support', 9999999999999, revision, 1, ? FROM identity_principals WHERE subject = 'alice'").run(refresh);
     raw.close();
@@ -128,23 +128,23 @@ describe("buildArchive", () => {
     expect(readFileSync(copyPath).includes(CANARY)).toBe(false);
     expect(manifestOf(dir).files.find((file) => file.path === "identity/consumer-identity.db")?.note).toMatch(/client secrets and refresh tokens removed/);
     const copy = new ConsumerIdentityStore(copyPath, "local");
-    expect(copy.listAssignments().map((row) => [row.subject, row.accountId, row.active])).toEqual([["alice", "acct-alice", true], ["bob", "acct-bob", false]]);
+    expect((await copy.listAssignments()).map((row) => [row.subject, row.accountId, row.active])).toEqual([["alice", "acct-alice", true], ["bob", "acct-bob", false]]);
     expect(() => copy.oidcClientSecret("directory")).toThrow("identity.setup_required");
-    expect(copy.oidcSetup("directory").clientId).toBe("orders-app");
-    copy.close();
+    expect((await copy.oidcSetup("directory")).clientId).toBe("orders-app");
+    await copy.close();
     expect(() => new ConsumerIdentityStore(copyPath, "another-workspace")).toThrow(/another Workspace/);
     // The live database is untouched.
     const still = new ConsumerIdentityStore(identityPath, "local");
-    expect(still.oidcClientSecret("directory")).toBe(clientSecret);
-    still.close();
+    expect(await still.oidcClientSecret("directory")).toBe(clientSecret);
+    await still.close();
 
     const full = await build(true);
     const fullDir = extract(full.path);
     expect(manifestOf(fullDir).contains_secrets).toBe(true);
     const kept = new ConsumerIdentityStore(path.join(fullDir, "identity", "consumer-identity.db"), "local");
-    expect(kept.oidcClientSecret("directory")).toBe(clientSecret);
-    expect(kept.refreshSecret("ses1")).toBe(refresh);
-    kept.close();
+    expect(await kept.oidcClientSecret("directory")).toBe(clientSecret);
+    expect(await kept.refreshSecret("ses1")).toBe(refresh);
+    await kept.close();
   });
 
   it("includes secrets, the paired OAuth files together, and marks the archive", async () => {

@@ -11,7 +11,7 @@ import { SignJWT, type JWTPayload } from "jose";
 const stores: ConsumerIdentityStore[] = [];
 const fixtures: OrderApiFixture[] = [];
 afterEach(async () => {
-  for (const store of stores.splice(0)) store.close();
+  for (const store of stores.splice(0)) await store.close();
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.close()));
 });
 
@@ -35,12 +35,12 @@ async function host(fixture: OrderApiFixture) {
     allowLoopback: true,
     audience: fixture.audience,
     credential: async () => fixture.credential,
-    signContext: (claims) => new SignJWT(claims as JWTPayload).setProtectedHeader({ alg: "HS256" }).sign(new TextEncoder().encode(fixture.secret)),
+    signContext: async (claims) => new SignJWT(claims as JWTPayload).setProtectedHeader({ alg: "HS256" }).sign(new TextEncoder().encode(fixture.secret)),
   });
   const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), customer, "consumer_v1");
-  store.registerService("svc", authority().principal.accountId, authority().principal.permission);
-  const live = store.openServiceAuthority("support");
-  auth.bind("conv", live.sessionId, "support", live.principal.revision);
+  await store.registerService("svc", authority().principal.accountId, authority().principal.permission);
+  const live = await store.openServiceAuthority("support");
+  await auth.bind("conv", live.sessionId, "support", live.principal.revision);
   return { store, auth, sessionId: live.sessionId };
 }
 

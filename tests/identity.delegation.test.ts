@@ -27,18 +27,18 @@ async function fixture() {
   const workspace = "business-a";
   const identities = new ConsumerIdentityStore(path.join(home, "consumers.sqlite"), workspace);
   const { publicKey, privateKey } = await generateKeyPair("ES256");
-  identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: `stageflow:${workspace}:support`,
+  await identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: `stageflow:${workspace}:support`,
     publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
   const permission = { scope: "own" as const, agents: ["support", "helper"], actions: ["conversation:use", "order:read"] };
-  const alice = identities.assign("app", "alice", "alice", "business-directory:v1", permission);
-  identities.assign("app", "narrow", "narrow", "business-directory:v1", { ...permission, scope: "selected", resources: ["alice-order"] });
+  const alice = await identities.assign("app", "alice", "alice", "business-directory:v1", permission);
+  await identities.assign("app", "narrow", "narrow", "business-directory:v1", { ...permission, scope: "selected", resources: ["alice-order"] });
   const records = new Map<string, OwnedResource>([
     ["alice-order", { id: "alice-order", workspaceId: workspace, ownerAccountId: "alice", assignedAccountIds: [], version: "v1" }],
     ["bob-order", { id: "bob-order", workspaceId: workspace, ownerAccountId: "bob", assignedAccountIds: [], version: "v1" }],
   ]);
   let reads = 0;
   const seen: ConsumerAuthority[] = [];
-  let revoke: () => void = () => {};
+  let revoke: () => void | Promise<void> = () => {};
   const auth = new ConsumerAuthorization(identities, createScopeAuthorizationEngine(), {
     ownership: async (_workspace, id) => {
       const record = records.get(id);
@@ -74,7 +74,7 @@ async function fixture() {
   const host = await startUiServer({ agent: scriptedFakeAgent([]), cwd: home, rootDir: home, store: runtimeStore, port: 0,
     uiDistDir: path.join(home, "missing"), controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: "d".repeat(32) }),
     agentConversationBackend: backend, consumerAuthorization: auth });
-  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); identities.close(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); await identities.close(); await rm(home, { recursive: true, force: true }); });
   const address = host.server.address();
   if (!address || typeof address === "string") throw new Error("no port");
   const base = `http://127.0.0.1:${address.port}`;
@@ -117,20 +117,20 @@ async function fixture() {
     return { status: response.status, text: await response.text() };
   };
   return { identities, alice, backend, pub, login, open, send, admin, base, seen: () => seen, reads: () => reads,
-    armRevoke: (fn: () => void) => { revoke = fn; } };
+    armRevoke: (fn: () => void | Promise<void>) => { revoke = fn; } };
 }
 
 describe("narrowed consumer delegation", () => {
   it("opens the child as the same person and reads only an order the narrowed grant allows", async () => {
     const host = await fixture();
     const token = await host.login();
-    const parent = host.identities.authenticate(token, "support");
+    const parent = await host.identities.authenticate(token, "support");
     const result = await host.send(token, await host.open(token), "delegate");
     expect(result.text).toContain("private-alice-order");
     expect(host.reads()).toBe(1);
     expect(host.seen()[0]).toMatchObject({ agentId: "helper", principal: { id: parent.principal.id, subject: "alice" } });
     expect(host.seen()[0]!.sessionId).not.toBe(parent.sessionId);
-    expect(host.seen()[0]!.actions.every((action) => parent.actions.includes(action))).toBe(true);
+    expect(host.seen()[0]!.actions.every(async (action) => parent.actions.includes(action))).toBe(true);
     const denied = await host.send(token, await host.open(token), "delegate-bob");
     expect(denied.text).not.toContain("private-bob-order");
     expect(host.reads()).toBe(1);
@@ -139,7 +139,7 @@ describe("narrowed consumer delegation", () => {
   it("refuses a wider resource, a longer expiry, or a service subject before any order read", async () => {
     const host = await fixture();
     const token = await host.login("narrow");
-    const parent = host.identities.authenticate(token, "support");
+    const parent = await host.identities.authenticate(token, "support");
     expect(parent.resources).toEqual(["alice-order"]);
     expect(() => host.identities.narrowAuthority(parent, "helper", { resources: ["alice-order", "bob-order"] })).toThrow("identity.not_available");
     expect(() => host.identities.narrowAuthority(parent, "helper", { expiresAt: parent.expiresAt + 1_000 })).toThrow("identity.not_available");
@@ -154,14 +154,14 @@ describe("narrowed consumer delegation", () => {
   it("stops the child tool body when the parent session or grant is revoked", async () => {
     const host = await fixture();
     const token = await host.login();
-    const parent = host.identities.authenticate(token, "support");
-    host.armRevoke(() => host.identities.revoke("session", parent.sessionId));
+    const parent = await host.identities.authenticate(token, "support");
+    host.armRevoke(async () => await host.identities.revoke("session", parent.sessionId));
     const bySession = await host.send(token, await host.open(token), "revoke-parent");
     expect(bySession.text).not.toContain("private");
     expect(host.reads()).toBe(0);
     const again = await host.login();
-    const grant = host.identities.authenticate(again, "support");
-    host.armRevoke(() => host.identities.revoke("grant", grant.grantId));
+    const grant = await host.identities.authenticate(again, "support");
+    host.armRevoke(async () => await host.identities.revoke("grant", grant.grantId));
     const byGrant = await host.send(again, await host.open(again), "revoke-parent");
     expect(byGrant.text).not.toContain("private");
     expect(host.reads()).toBe(0);
@@ -207,7 +207,7 @@ describe("narrowed consumer delegation", () => {
       opened.push(input);
       const listeners = new Set<(event: unknown) => void>();
       return { toolNames: input.toolNames, shutdown: vi.fn(async () => undefined), session: {
-        subscribe: (listener: (event: unknown) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+        subscribe: (listener: (event: unknown) => void) => { listeners.add(listener); return async () => listeners.delete(listener); },
         prompt: async () => { await input.delegateTool?.("helper", "task", "call-1"); },
         dispose: () => undefined, abort: async () => undefined,
       } } as never;

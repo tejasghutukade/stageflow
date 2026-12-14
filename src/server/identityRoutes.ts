@@ -185,7 +185,7 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/api\/identity\/connections$/,
     handle: async (ctx) => {
-      ctx.json(ctx.res, 200, { workspaceId: ctx.authorization.workspaceId, connections: ctx.authorization.listConnections() });
+      ctx.json(ctx.res, 200, { workspaceId: ctx.authorization.workspaceId, connections: await ctx.authorization.listConnections() });
     },
   },
   {
@@ -193,8 +193,8 @@ const routes: Route[] = [
     pattern: /^\/api\/identity\/connections\/handoff$/,
     handle: async (ctx) => {
       const connection = handoffConnection(await readBody(ctx.req));
-      ctx.authorization.registerHandoff(connection);
-      const summary = ctx.authorization.connectionView(connection.id);
+      await ctx.authorization.registerHandoff(connection);
+      const summary = await ctx.authorization.connectionView(connection.id);
       ctx.json(ctx.res, 201, summary ?? { id: connection.id });
     },
   },
@@ -212,8 +212,8 @@ const routes: Route[] = [
         redirectUri: requireText(body.redirectUri),
         algorithms: algorithmsOf(body.algorithms),
       };
-      ctx.authorization.registerOidc(input, clientSecret, false);
-      ctx.json(ctx.res, 201, ctx.authorization.oidcSummary(input.id));
+      await ctx.authorization.registerOidc(input, clientSecret, false);
+      ctx.json(ctx.res, 201, await ctx.authorization.oidcSummary(input.id));
     },
   },
   {
@@ -227,7 +227,7 @@ const routes: Route[] = [
       }
       const resources = optionalResources(body.resources);
       const id = requireText(body.id);
-      ctx.authorization.registerChannel({
+      await ctx.authorization.registerChannel({
         id,
         channelConnectionId: requireText(body.channelConnectionId),
         agentId: requireText(body.agentId),
@@ -235,7 +235,7 @@ const routes: Route[] = [
         unmappedReply: requireText(body.unmappedReply),
         permission: permission(requireScope(body.scope), requireAgents(body.agents), resources),
       });
-      ctx.json(ctx.res, 201, ctx.authorization.connectionView(id) ?? { id });
+      ctx.json(ctx.res, 201, await ctx.authorization.connectionView(id) ?? { id });
     },
   },
   {
@@ -245,8 +245,8 @@ const routes: Route[] = [
       const body = await readBody(ctx.req);
       const resources = optionalResources(body.resources);
       const id = requireText(body.id);
-      ctx.authorization.registerService(id, requireText(body.accountId), permission(requireScope(body.scope), requireAgents(body.agents), resources));
-      ctx.json(ctx.res, 201, ctx.authorization.connectionView(id) ?? { id });
+      await ctx.authorization.registerService(id, requireText(body.accountId), permission(requireScope(body.scope), requireAgents(body.agents), resources));
+      ctx.json(ctx.res, 201, await ctx.authorization.connectionView(id) ?? { id });
     },
   },
   {
@@ -254,8 +254,8 @@ const routes: Route[] = [
     pattern: /^\/api\/identity\/connections\/([^/]+)\/disable$/,
     handle: async (ctx) => {
       const id = ctx.params[0]!;
-      ctx.authorization.disableConnection(id);
-      ctx.json(ctx.res, 200, ctx.authorization.connectionView(id) ?? { id });
+      await ctx.authorization.disableConnection(id);
+      ctx.json(ctx.res, 200, await ctx.authorization.connectionView(id) ?? { id });
     },
   },
   {
@@ -270,7 +270,7 @@ const routes: Route[] = [
         ctx.json(ctx.res, statusFor(code), { code, message: "OIDC preparation failed" });
         return;
       }
-      ctx.json(ctx.res, 200, ctx.authorization.oidcSummary(id));
+      ctx.json(ctx.res, 200, await ctx.authorization.oidcSummary(id));
     },
   },
   {
@@ -280,7 +280,7 @@ const routes: Route[] = [
       const body = await readBody(ctx.req);
       if (Object.keys(body).some((key) => TOKEN_FIELDS.has(key))) throw new ConsumerAccessError("identity.setup_required");
       const id = ctx.params[0]!;
-      ctx.authorization.markOidcTested(id);
+      await ctx.authorization.markOidcTested(id);
       ctx.json(ctx.res, 200, { id, tested: true });
     },
   },
@@ -289,12 +289,12 @@ const routes: Route[] = [
     pattern: /^\/api\/identity\/connections\/([^/]+)\/oidc\/activate$/,
     handle: async (ctx) => {
       const id = ctx.params[0]!;
-      if (ctx.authorization.oidcTested(id) !== true) {
+      if (await ctx.authorization.oidcTested(id) !== true) {
         ctx.json(ctx.res, 409, { code: "identity.verification_required" });
         return;
       }
-      ctx.authorization.activateOidc(id);
-      ctx.json(ctx.res, 200, ctx.authorization.oidcSummary(id));
+      await ctx.authorization.activateOidc(id);
+      ctx.json(ctx.res, 200, await ctx.authorization.oidcSummary(id));
     },
   },
   {
@@ -303,8 +303,8 @@ const routes: Route[] = [
     handle: async (ctx) => {
       const id = ctx.params[0]!;
       const clientSecret = requireSecret((await readBody(ctx.req)).clientSecret);
-      ctx.authorization.rotateOidcSecret(id, clientSecret);
-      ctx.json(ctx.res, 200, ctx.authorization.oidcSummary(id));
+      await ctx.authorization.rotateOidcSecret(id, clientSecret);
+      ctx.json(ctx.res, 200, await ctx.authorization.oidcSummary(id));
     },
   },
   {
@@ -316,15 +316,15 @@ const routes: Route[] = [
       const url = body.url;
       if (url !== null && (typeof url !== "string" || url.length === 0)) throw new ConsumerAccessError("identity.setup_required");
       const id = ctx.params[0]!;
-      ctx.authorization.setRevocationSource(id, url);
-      ctx.json(ctx.res, 200, ctx.authorization.connectionView(id) ?? { id });
+      await ctx.authorization.setRevocationSource(id, url);
+      ctx.json(ctx.res, 200, await ctx.authorization.connectionView(id) ?? { id });
     },
   },
   {
     method: "GET",
     pattern: /^\/api\/identity\/assignments$/,
     handle: async (ctx) => {
-      ctx.json(ctx.res, 200, { assignments: ctx.authorization.listAssignments() });
+      ctx.json(ctx.res, 200, { assignments: await ctx.authorization.listAssignments() });
     },
   },
   {
@@ -341,7 +341,7 @@ const routes: Route[] = [
         expectedRevision = body.expectedRevision;
       }
       const mappingSource = body.mappingSource === undefined ? "operator" : requireText(body.mappingSource);
-      const id = ctx.authorization.assign(
+      const id = await ctx.authorization.assign(
         requireText(body.connectionId),
         requireText(body.subject),
         requireText(body.accountId),
@@ -349,7 +349,7 @@ const routes: Route[] = [
         permission(requireScope(body.scope), requireAgents(body.agents), resources),
         expectedRevision,
       );
-      const assignment = ctx.authorization.listAssignments().find((row) => row.id === id);
+      const assignment = (await ctx.authorization.listAssignments()).find((row) => row.id === id);
       ctx.json(ctx.res, 201, assignment ?? { id });
     },
   },
@@ -358,8 +358,8 @@ const routes: Route[] = [
     pattern: /^\/api\/identity\/assignments\/([^/]+)\/revoke$/,
     handle: async (ctx) => {
       const id = ctx.params[0]!;
-      ctx.authorization.revokePrincipal(id);
-      const assignment = ctx.authorization.listAssignments().find((row) => row.id === id);
+      await ctx.authorization.revokePrincipal(id);
+      const assignment = (await ctx.authorization.listAssignments()).find((row) => row.id === id);
       ctx.json(ctx.res, 200, assignment ?? { id, active: false });
     },
   },
@@ -384,7 +384,7 @@ const routes: Route[] = [
     method: "GET",
     pattern: /^\/api\/identity\/audit$/,
     handle: async (ctx) => {
-      ctx.json(ctx.res, 200, { audit: ctx.authorization.listAudit(auditLimit(ctx.url)) });
+      ctx.json(ctx.res, 200, { audit: await ctx.authorization.listAudit(auditLimit(ctx.url)) });
     },
   },
 ];

@@ -140,6 +140,22 @@ export function defineIdentityStoreConformance(
       expect(() => store.oidcClientSecret(OTHER, WS, "directory")).toThrow(ConsumerAccessError);
       expect(() => store.consumeOidc(OTHER, WS, "state-value-123456")).toThrow(ConsumerAccessError);
       expect(() => store.openServiceAuthority(OTHER, WS, "support")).toThrow(ConsumerAccessError);
+      expect(() => store.conversation(OTHER, WS, "chat", authority.sessionId, "support")).toThrow(ConsumerAccessError);
+      expect(() => store.oidcConnection(OTHER, WS, "directory")).toThrow(ConsumerAccessError);
+      expect(() => store.oidcSetup(OTHER, WS, "directory")).toThrow(ConsumerAccessError);
+      expect(() => store.oidcTested(OTHER, WS, "directory")).toThrow(ConsumerAccessError);
+      expect(() => store.sessionProtection(OTHER, WS, authority.sessionId)).toThrow(ConsumerAccessError);
+      expect(() => store.disableConnection(OTHER, WS, "app")).toThrow(ConsumerAccessError);
+      expect(() => store.touchEvidence(OTHER, WS, authority.sessionId, START)).toThrow(ConsumerAccessError);
+      expect(() => store.saveRefreshSecret(OTHER, WS, authority.sessionId, "refresh-token-value")).toThrow(ConsumerAccessError);
+      expect(await store.findChannelConnection(OTHER, WS, "support", "none", "telegram")).toBeUndefined();
+      expect(await store.latestChannelSession(OTHER, WS, authority.principal.id, "support")).toBeUndefined();
+      expect(await store.evidenceAt(OTHER, WS, authority.sessionId)).toBeNull();
+      expect(await store.refreshSecret(OTHER, WS, authority.sessionId)).toBeNull();
+      expect(await store.refreshMaterial(OTHER, WS, authority.sessionId)).toBeNull();
+      expect(await store.peekStepUp(OTHER, WS, "no-such-token")).toBeUndefined();
+      await store.revoke(OTHER, WS, "principal", authority.principal.id);
+      expect((await store.authenticate(LOCAL_OWNER, WS, token, "support")).principal.subject).toBe("alice");
 
       await store.registerHandoff(OTHER, WS, handoff());
       expect((await store.listConnections(LOCAL_OWNER, WS)).some((row) => row.id === "app" && row.kind === "handoff")).toBe(true);

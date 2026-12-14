@@ -6,7 +6,7 @@ export async function admitEmbeddedConsumer(store: IdentityAccess, connectionId:
   now: () => number = Date.now): Promise<string> {
   try {
     if (assertion.length > 16_384) throw new Error("invalid");
-    const connection = store.sync((logic, owner) => logic.connection(owner, store.workspaceId, connectionId));
+    const connection = await store.port.connection(store.owner, store.workspaceId, connectionId);
     if (connection.agentId !== agentId) throw new Error("invalid");
     const { payload } = await jwtVerify(assertion, createLocalJWKSet(connection.publicJwks), {
       issuer: connection.issuer,
@@ -25,7 +25,7 @@ export async function admitEmbeddedConsumer(store: IdentityAccess, connectionId:
     const subject = payload.sub;
     const assertionId = payload.jti;
     if (!subject || !assertionId) throw new Error("invalid");
-    return store.sync((logic, owner) => logic.admit(owner, store.workspaceId, connection, subject, assertionId, Math.min(payload.exp! * 1000, now() + 300_000)));
+    return await store.port.admit(store.owner, store.workspaceId, connection, subject, assertionId, Math.min(payload.exp! * 1000, now() + 300_000));
   } catch {
     throw new ConsumerAccessError("identity.verification_required");
   }

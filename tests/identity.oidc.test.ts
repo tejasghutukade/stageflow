@@ -49,7 +49,7 @@ async function fixture(options: { subject?: string; jwksUri?: string; corruptSig
   const host = await startUiServer({ agent: scriptedFakeAgent([]), cwd: home, rootDir: home, store: runtimeStore, port: 0,
     uiDistDir: path.join(home, "missing"), controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: "d".repeat(32) }),
     agentConversationBackend: backend, consumerAuthorization: auth });
-  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); identities.close(); await provider.close(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); await identities.close(); await provider.close(); await rm(home, { recursive: true, force: true }); });
   const address = host.server.address();
   if (!address || typeof address === "string") throw new Error("no port");
   const base = `http://127.0.0.1:${address.port}`;
@@ -64,8 +64,8 @@ async function fixture(options: { subject?: string; jwksUri?: string; corruptSig
   await admin("POST", "/api/agents/support/enable");
   const slug = made.body.definition!.web_chat.slug;
   const redirectUri = `${base}/api/public/chat/${slug}/oidc/callback`;
-  identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"] }, provider.clientSecret, true);
-  identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"] }, provider.clientSecret, true);
+  await identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
   const pub = (suffix: string, init: RequestInit = {}) => fetch(`${base}/api/public/chat/${slug}${suffix}`, init);
   return { identities, provider, pub, redirectUri, reads: () => reads };
 }
@@ -82,7 +82,7 @@ async function login(host: Awaited<ReturnType<typeof fixture>>, cookie?: string)
 describe("OIDC admission through public chat", () => {
   it("rejects issuers that would make discovery a private-network fetch", () => {
     const store = new ConsumerIdentityStore(":memory:", "business-a");
-    cleanups.push(async () => store.close());
+    cleanups.push(async () => await store.close());
     const secret = "c".repeat(16);
     const redirectUri = "https://chat.example/api/public/chat/slug/oidc/callback";
     for (const issuer of ["http://169.254.169.254", "https://169.254.169.254", "https://metadata.google.internal", "http://example.com", "https://example.com/path"]) {
@@ -93,7 +93,7 @@ describe("OIDC admission through public chat", () => {
 
   it("keeps the client secret out of connection reads and signs in only after validation", async () => {
     const host = await fixture();
-    expect(JSON.stringify(host.identities.oidcSetup("directory"))).not.toContain(host.provider.clientSecret);
+    expect(JSON.stringify(await host.identities.oidcSetup("directory"))).not.toContain(host.provider.clientSecret);
     expect(() => host.identities.connection("directory")).toThrow("identity.verification_required");
     expect((await host.pub("/oidc/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connectionId: "directory" }) })).status).toBe(503);
     await prepareOidcConnection(host.identities, "directory", true);
@@ -120,7 +120,7 @@ describe("OIDC admission through public chat", () => {
   it("consumes login state once and ignores a callback without the browser cookie", async () => {
     const host = await fixture();
     await prepareOidcConnection(host.identities, "directory", true);
-    host.identities.activateOidc("directory");
+    await host.identities.activateOidc("directory");
     const first = await login(host);
     expect(first.completed.status).toBe(201);
     const replay = await fetch(first.authorized.headers.get("location")!, { headers: { Cookie: first.stateCookie! } });
@@ -137,7 +137,7 @@ describe("OIDC admission through public chat", () => {
   it("rejects a token signed by a key that is not in the provider JWKS", async () => {
     const host = await fixture({ corruptSignature: true });
     await prepareOidcConnection(host.identities, "directory", true);
-    host.identities.activateOidc("directory");
+    await host.identities.activateOidc("directory");
     expect((await login(host)).completed.status).toBe(401);
     expect(host.reads()).toBe(0);
   });
@@ -145,24 +145,24 @@ describe("OIDC admission through public chat", () => {
   it("rejects an unmapped provider subject before any order read", async () => {
     const host = await fixture({ subject: "stranger" });
     await prepareOidcConnection(host.identities, "directory", true);
-    host.identities.activateOidc("directory");
+    await host.identities.activateOidc("directory");
     expect((await login(host)).completed.status).toBe(401);
     expect(host.reads()).toBe(0);
   });
 
   it("does not fetch a key set outside the issuer origin", async () => {
     const sink = await startRequestSink();
-    cleanups.push(() => sink.close());
+    cleanups.push(async () => { await sink.close(); });
     const host = await fixture({ jwksUri: sink.url });
     await expect(prepareOidcConnection(host.identities, "directory", true)).rejects.toThrow("identity.setup_required");
     expect(sink.hits()).toBe(0);
-    expect(host.identities.oidcSetup("directory").status).toBe("draft");
+    expect((await host.identities.oidcSetup("directory")).status).toBe("draft");
   });
 
   it("rejects a sign-in start from a foreign origin", async () => {
     const host = await fixture();
     await prepareOidcConnection(host.identities, "directory", true);
-    host.identities.activateOidc("directory");
+    await host.identities.activateOidc("directory");
     expect((await host.pub("/oidc/start", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: JSON.stringify({ connectionId: "directory" }) })).status).toBe(403);
   });
 });

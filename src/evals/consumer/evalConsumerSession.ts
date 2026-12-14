@@ -13,12 +13,12 @@ export type EvalConsumerHandle = {
   close: () => void;
 };
 
-export function createEvalConsumerSession(input: {
+export async function createEvalConsumerSession(input: {
   principalId: string;
   agentId: string;
   conversationSessionId: string;
   adapterOptions?: EvalFixtureAdapterOptions;
-}): EvalConsumerHandle {
+}): Promise<EvalConsumerHandle> {
   const principal = evalFixturePrincipal(input.principalId);
   if (!principal) throw new Error(`eval principal ${input.principalId} is not in the fixture catalog`);
   const store = new MemoryIdentityStore();
@@ -29,12 +29,12 @@ export function createEvalConsumerSession(input: {
     createEvalFixtureAdapter(input.adapterOptions),
     "eval_fixture_v1",
   );
-  access.port.registerService(access.owner, access.workspaceId, `eval-${input.principalId}`, principal.accountId, {
+  await access.port.registerService(access.owner, access.workspaceId, `eval-${input.principalId}`, principal.accountId, {
     ...principal.permission,
     agents: [input.agentId],
   });
-  const live = access.sync((logic, owner) => logic.openServiceAuthority(owner, access.workspaceId, input.agentId));
-  auth.bind(input.conversationSessionId, live.sessionId, input.agentId, live.principal.revision);
+  const live = await access.port.openServiceAuthority(access.owner, access.workspaceId, input.agentId);
+  await auth.bind(input.conversationSessionId, live.sessionId, input.agentId, live.principal.revision);
   return {
     auth,
     consumerSessionId: live.sessionId,

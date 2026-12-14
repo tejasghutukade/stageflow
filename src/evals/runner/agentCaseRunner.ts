@@ -245,7 +245,7 @@ export function createAgentCaseRunner(deps: AgentCaseRunnerDeps): StageCaseRunne
     });
     evalGates.set(sessionId, gate);
     const principalId = casePrincipalId(planCase);
-    let evalConsumer = principalId ? createEvalConsumerSession({ principalId, agentId: target.agentId, conversationSessionId: sessionId }) : undefined;
+    let evalConsumer = principalId ? await createEvalConsumerSession({ principalId, agentId: target.agentId, conversationSessionId: sessionId }) : undefined;
     if (evalConsumer) evalConsumers?.set(sessionId, evalConsumer);
 
     const usage = { simCost: 0, simIn: 0, simOut: 0, simCalls: 0, simEstimated: false };

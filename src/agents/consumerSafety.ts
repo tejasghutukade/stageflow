@@ -276,13 +276,13 @@ export async function assertConsumerChannelPublication(
   definition: AgentDefinition,
   options: {
     hasConsumerAuthorization: boolean;
-    hasChannelConnection: (agentId: string, channelConnectionId: string) => boolean;
+    hasChannelConnection: (agentId: string, channelConnectionId: string) => Promise<boolean>;
     loadSubAgent: (id: string) => Promise<AgentDefinition | null>;
   },
 ): Promise<void> {
   const authenticated = definition.channel?.access === "authenticated";
   if (!authenticated) return;
-  if (!definition.channel?.connection_id || !options.hasChannelConnection(definition.id, definition.channel.connection_id)) {
+  if (!definition.channel?.connection_id || !await options.hasChannelConnection(definition.id, definition.channel.connection_id)) {
     throw new ConsumerAccessError("identity.setup_required");
   }
   await assertConsumerPublication(definition, true, options);
@@ -292,7 +292,7 @@ export async function consumerChannelIssues(
   definition: AgentDefinition,
   options: {
     hasConsumerAuthorization: boolean;
-    hasChannelConnection: (agentId: string, channelConnectionId: string) => boolean;
+    hasChannelConnection: (agentId: string, channelConnectionId: string) => Promise<boolean>;
     loadSubAgent: (id: string) => Promise<AgentDefinition | null>;
   },
 ): Promise<AgentIssue[]> {

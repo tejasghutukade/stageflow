@@ -76,7 +76,7 @@ export type AgentEnvironment = {
 
 export type ConsumerPublicationGuard = {
   identityEnabled: boolean;
-  hasChannelConnection(agentId: string, channelConnectionId: string): boolean;
+  hasChannelConnection(agentId: string, channelConnectionId: string): Promise<boolean>;
 };
 
 const NO_ENVIRONMENT: AgentEnvironment = {

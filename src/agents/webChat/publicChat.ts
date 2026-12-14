@@ -144,7 +144,7 @@ export class PublicWebChat {
         this.throttle(slug, req.socket.remoteAddress ?? "unknown", req, target, "thread");
         const admitted = await this.options.consumerAuthorization.admit(body.connectionId, target.agentId, body.assertion);
         const stepUp = readStepUpCookie(req);
-        if (stepUp) this.options.consumerAuthorization.completeStepUpFromWebSession(stepUp, admitted.sessionId, target.agentId);
+        if (stepUp) await this.options.consumerAuthorization.completeStepUpFromWebSession(stepUp, admitted.sessionId, target.agentId);
         return this.json(res, 201, { token: admitted.token, tokenType: "Bearer", expiresIn: Math.max(0, Math.floor((admitted.expiresAt - this.now()) / 1000)) });
       }
       if (parts.length === 3 && threads === "oidc" && (threadId === "start" || threadId === "callback")) {
@@ -191,7 +191,7 @@ export class PublicWebChat {
       }
       if (method === "POST") this.assertOrigin(req);
       const protectedChat = target.definition.web_chat.access === "authenticated";
-      const visitor = protectedChat ? this.consumerSession(req, target) : this.visitorOf(req);
+      const visitor = protectedChat ? await this.consumerSession(req, target) : this.visitorOf(req);
       if (parts.length === 2) return await this.collection(req, res, method, target, visitor);
       const session = await this.ownedSession(target, visitor, decodeURIComponent(threadId!));
       if (protectedChat) await this.validateProtectedSession(target, visitor, session);
@@ -247,8 +247,8 @@ export class PublicWebChat {
     } catch {
       return page(res, 429, STEP_UP_PAGES.busy);
     }
-    if (!auth || token.length < 16 || auth.stepUpAgent(token) !== target.agentId) return page(res, 401, STEP_UP_PAGES.expired);
-    const signIn = auth.stepUpSignIn(target.agentId);
+    if (!auth || token.length < 16 || await auth.stepUpAgent(token) !== target.agentId) return page(res, 401, STEP_UP_PAGES.expired);
+    const signIn = await auth.stepUpSignIn(target.agentId);
     if (!signIn || signIn.slug !== slug) return page(res, 503, STEP_UP_PAGES.unavailable);
     let started: { authorizationUrl: string; state: string };
     try {
@@ -277,7 +277,7 @@ export class PublicWebChat {
     let outcome: StepUpOutcome;
     try {
       const admitted = await auth.completeOidc(target.agentId, currentUrl);
-      outcome = auth.completeStepUpFromWebSession(token, admitted.sessionId, target.agentId);
+      outcome = await auth.completeStepUpFromWebSession(token, admitted.sessionId, target.agentId);
     } catch {
       return page(res, 401, STEP_UP_PAGES.failed);
     }
@@ -301,7 +301,7 @@ export class PublicWebChat {
       throw new WebChatError("web_chat.limit_reached", undefined, "You have too many conversations. Please reuse an earlier one.");
     }
     const session = await service.openSession(projectRoot, target.agentId, { source: this.source(target), sourceRef: visitor });
-    if (target.definition.web_chat.access === "authenticated") this.options.consumerAuthorization!.bind(session.id, visitor, target.agentId, session.revision);
+    if (target.definition.web_chat.access === "authenticated") await this.options.consumerAuthorization!.bind(session.id, visitor, target.agentId, session.revision);
     return this.json(res, 201, { thread: this.threadView(session) });
   }
 
@@ -474,12 +474,12 @@ export class PublicWebChat {
     await this.options.consumerAuthorization!.validateConversation(session.id, visitor, target.agentId, session.revision);
   }
 
-  private consumerSession(req: IncomingMessage, target: Resolved): string {
+  private async consumerSession(req: IncomingMessage, target: Resolved): Promise<string> {
     const auth = this.options.consumerAuthorization;
     if (!auth) throw new ConsumerAccessError("identity.setup_required");
     const header = req.headers.authorization;
     if (!header?.startsWith("Bearer ")) throw new ConsumerAccessError("identity.verification_required");
-    return auth.authenticate(header.slice(7), target.agentId).sessionId;
+    return (await auth.authenticate(header.slice(7), target.agentId)).sessionId;
   }
 
   private assertOrigin(req: IncomingMessage): void {

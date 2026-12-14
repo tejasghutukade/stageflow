@@ -25,7 +25,7 @@ afterEach(async () => {
   clearRequiredAssuranceOverridesForTests();
   if (savedStepUpUrl === undefined) delete process.env[STEP_UP_ENV];
   else process.env[STEP_UP_ENV] = savedStepUpUrl;
-  for (const store of stores.splice(0)) store.close();
+  for (const store of stores.splice(0)) await store.close();
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.cleanup()));
 });
 
@@ -58,12 +58,12 @@ function ordersFor(lookup: (sender: string) => { status: number; body?: unknown 
   };
 }
 
-function host(lookup: Parameters<typeof ordersFor>[0], now = () => Date.now()) {
+async function host(lookup: Parameters<typeof ordersFor>[0], now = () => Date.now()) {
   const store = new ConsumerIdentityStore(":memory:", "w", now);
   stores.push(store);
   const orders = ordersFor(lookup);
   const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), orders.adapter, "consumer_v1");
-  auth.registerChannel({
+  await auth.registerChannel({
     id: "sms-id", channelConnectionId: "sms", agentId: "help", provider: "imessage", unmappedReply: REPLY,
     permission: { scope: "own", agents: ["help"], actions: ["conversation:use", "order:read"] },
   });
@@ -72,17 +72,17 @@ function host(lookup: Parameters<typeof ordersFor>[0], now = () => Date.now()) {
 
 describe("channel sender admission", () => {
   it("binds a resolved sender to their account and refuses someone else's order", async () => {
-    const { store, auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     const admitted = await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: "+1 (415) 555-0123", signal: AbortSignal.timeout(3_000),
     });
     expect(admitted).toMatchObject({ outcome: "admitted", accountId: "cus_881", assurance: "provider_verified" });
     if (admitted.outcome !== "admitted") return;
-    expect(store.sessionProtection(admitted.sessionId).assurance).toBe("provider_verified");
-    auth.bind("conv", admitted.sessionId, "help", 1);
+    expect((await store.sessionProtection(admitted.sessionId)).assurance).toBe("provider_verified");
+    await auth.bind("conv", admitted.sessionId, "help", 1);
     await auth.check("conv", admitted.sessionId, "help", "orders.status", { orderId: "ord_jane" }, AbortSignal.timeout(3_000));
     await expect(auth.check("conv", admitted.sessionId, "help", "orders.status", { orderId: "ord_other" }, AbortSignal.timeout(3_000))).rejects.toThrow("identity.not_available");
-    const audit = store.listAudit(20);
+    const audit = await store.listAudit(20);
     expect(audit.some((event) => event.outcome === "allow" && event.reason === "order_read")).toBe(true);
     expect(audit.some((event) => event.outcome === "deny")).toBe(true);
     expect(JSON.stringify(audit)).not.toContain("where is my order");
@@ -93,7 +93,7 @@ describe("channel sender admission", () => {
     stores.push(store);
     const orders = ordersFor(() => ({ status: 200, body: { accountId: "cus_881" } }));
     const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), orders.adapter, "consumer_v1");
-    auth.registerChannel({
+    await auth.registerChannel({
       id: "sms-id", channelConnectionId: "sms", agentId: "help", provider: "imessage", unmappedReply: REPLY,
       permission: { scope: "own", agents: ["help", "helper"], actions: ["conversation:use", "order:read"] },
     });
@@ -101,42 +101,42 @@ describe("channel sender admission", () => {
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
     if (admitted.outcome !== "admitted") throw new Error("expected admission");
-    auth.bind("conv", admitted.sessionId, "help", 1);
-    const parent = store.conversation("conv", admitted.sessionId, "help", 1);
-    const child = auth.narrowAuthority(parent, "helper", {});
-    expect(store.sessionProtection(parent.sessionId).assurance).toBe("provider_verified");
-    expect(store.sessionProtection(child.sessionId).assurance).toBe("provider_verified");
+    await auth.bind("conv", admitted.sessionId, "help", 1);
+    const parent = await store.conversation("conv", admitted.sessionId, "help", 1);
+    const child = await auth.narrowAuthority(parent, "helper", {});
+    expect((await store.sessionProtection(parent.sessionId)).assurance).toBe("provider_verified");
+    expect((await store.sessionProtection(child.sessionId)).assurance).toBe("provider_verified");
   });
 
   it("answers an unmapped, malformed or failed lookup with the fixed reply and no session", async () => {
-    const unmapped = host(() => ({ status: 404 }));
+    const unmapped = await host(() => ({ status: 404 }));
     expect(await unmapped.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     })).toEqual({ outcome: "unmapped", reply: REPLY, reason: "sender_unmapped" });
 
-    const malformed = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const malformed = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     expect(await malformed.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: "not-a-phone", signal: AbortSignal.timeout(3_000),
     })).toMatchObject({ outcome: "unmapped", reason: "sender_malformed" });
     expect(malformed.calls).toEqual([]);
 
-    const failed = host(() => ({ throw: true }));
+    const failed = await host(() => ({ throw: true }));
     expect(await failed.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     })).toMatchObject({ outcome: "unmapped", reason: "lookup_failed" });
-    expect(failed.store.listAssignments()).toEqual([]);
+    expect(await failed.store.listAssignments()).toEqual([]);
   });
 
   it("lets an explicit revoke beat a lookup allow, and drops a sender the lookup stops returning", async () => {
     let now = 1_000_000;
     let found = true;
-    const { store, auth, calls } = host(() => found ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => now);
+    const { store, auth, calls } = await host(() => found ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => now);
     const first = await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
     expect(first.outcome).toBe("admitted");
-    const person = store.listAssignments().find((row) => row.subject === JANE);
-    store.revoke("principal", person!.id);
+    const person = (await store.listAssignments()).find((row) => row.subject === JANE);
+    await store.revoke("principal", person!.id);
     const revoked = await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
@@ -145,7 +145,7 @@ describe("channel sender admission", () => {
 
     found = false;
     now += CHANNEL_SENDER_CACHE_MS + 1;
-    store.assign("sms-id", "+14155550100", "cus_100", "import", { scope: "own", agents: ["help"], actions: ["conversation:use", "order:read"] });
+    await store.assign("sms-id", "+14155550100", "cus_100", "import", { scope: "own", agents: ["help"], actions: ["conversation:use", "order:read"] });
     const imported = await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: "+14155550100", signal: AbortSignal.timeout(3_000),
     });
@@ -155,28 +155,28 @@ describe("channel sender admission", () => {
   it("stops the next message after the grant or the connection is revoked, and after the lookup cache ends", async () => {
     let now = 5_000_000;
     let found = true;
-    const { store, auth } = host(() => found ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => now);
+    const { store, auth } = await host(() => found ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => now);
     const admitted = await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
     if (admitted.outcome !== "admitted") throw new Error(admitted.reason);
-    store.revoke("grant", store.resolve(admitted.sessionId, "help").grantId);
+    await store.revoke("grant", (await store.resolve(admitted.sessionId, "help")).grantId);
     expect(await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     })).toMatchObject({ outcome: "unmapped", reason: "grant_revoked" });
 
-    const other = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const other = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     await other.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
-    other.store.disableConnection("sms-id");
+    await other.store.disableConnection("sms-id");
     expect(await other.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     })).toMatchObject({ outcome: "unmapped", reason: "connection_inactive" });
 
     let clock = 5_000_000;
     let listed = true;
-    const cached = host(() => listed ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => clock);
+    const cached = await host(() => listed ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 }, () => clock);
     expect((await cached.auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     })).outcome).toBe("admitted");
@@ -188,14 +188,14 @@ describe("channel sender admission", () => {
   });
 
   it("refuses a channel bearer on web admission and a handoff connection on a channel", async () => {
-    const { store, auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     await auth.admitChannelSender({
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
-    const opened = store.openChannelSession("sms-id", "help", JANE, Date.now() + 60_000, "provider_verified");
+    const opened = await store.openChannelSession("sms-id", "help", JANE, Date.now() + 60_000, "provider_verified");
     expect(() => store.authenticate(opened.token, "help")).toThrow("identity.verification_required");
     await expect(admitEmbeddedConsumer(store, "sms-id", "help", "not-a-jwt")).rejects.toThrow("identity.verification_required");
-    store.registerHandoff({
+    await store.registerHandoff({
       id: "app", issuer: "https://issuer.example", agentId: "help", audience: "stageflow", algorithms: ["ES256"],
       publicJwks: { keys: [{ kty: "EC", crv: "P-256", x: "x", y: "y" }] },
     });
@@ -210,11 +210,11 @@ describe("channel sender admission", () => {
     const { service, project } = fixture;
     await service.create(project, agentInput("help", { channel: { connection_id: "sms", allow_from: [JANE] } }), { source: "console" });
     await service.setEnabled(project, "help", true, { source: "console" });
-    const { auth } = host(() => ({ status: 404 }));
+    const { auth } = await host(() => ({ status: 404 }));
     const replies: string[] = [];
     const seen: string[] = [];
     const connections: InboundConnections = {
-      find: () => ({ provider: "imessage", secret: "x" }),
+      find: async () => ({ provider: "imessage", secret: "x" }),
       reply: async (_id, _to, text) => { replies.push(text); },
     };
     const chat = new AgentChatController({
@@ -239,7 +239,7 @@ function consumerService(fixture: AgentsFixture, auth: ConsumerAuthorization): A
   return new AgentService({
     store: fixture.store,
     now: () => fixture.clock.now,
-    getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: (agentId, connectionId) => auth.hasChannelConnection(agentId, connectionId) }),
+    getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: async (agentId, connectionId) => await auth.hasChannelConnection(agentId, connectionId) }),
   });
 }
 
@@ -265,7 +265,7 @@ describe("protected channel consumer turns", () => {
   it("refuses another customer's order and allows their own", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const { store, auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     const backend = scriptedBackend(async (messages, ctx) => {
       const orderId = messages.at(-1)!.text.includes("other") ? "ord_other" : "ord_jane";
       const result = await ctx.tool("orders.status", { orderId });
@@ -286,14 +286,14 @@ describe("protected channel consumer turns", () => {
     await vi.waitFor(() => expect(replies.length).toBe(1));
     expect(replies[0]).not.toContain("ord_other");
     expect(replies[0]).not.toMatch(/private|shipped|SECRET/i);
-    const audit = store.listAudit(30);
+    const audit = await store.listAudit(30);
     expect(audit.some((event) => event.outcome === "deny")).toBe(true);
   });
 
   it("stores step-up reply on the assistant message when disclosure recheck requires sign-in", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const { store, auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     auth.stepUpSignIn = () => ({ connectionId: "directory", slug: "helpslug" });
     const backend = scriptedBackend(async (messages, ctx) => {
       const result = await ctx.tool("orders.status", { orderId: "ord_jane" });
@@ -325,7 +325,7 @@ describe("protected channel consumer turns", () => {
   it("sends nothing when permission is revoked before delivery", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const { store, auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { store, auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     let revoke = () => {};
     const backend = scriptedBackend(async (messages, ctx) => {
       const result = await ctx.tool("orders.status", { orderId: "ord_jane" });
@@ -333,9 +333,9 @@ describe("protected channel consumer turns", () => {
       return `leak: ${result.output}`;
     });
     const { router, replies } = await consumerHelpRouter(fixture, auth, backend);
-    revoke = () => {
-      const person = store.listAssignments().find((row) => row.subject === JANE);
-      if (person) store.revoke("principal", person.id);
+    revoke = async () => {
+      const person = (await store.listAssignments()).find((row) => row.subject === JANE);
+      if (person) await store.revoke("principal", person.id);
     };
     await router.deliver({
       provider: "imessage", connectionId: "sms", eventId: "m-revoke", threadId: JANE, text: "status?", from: JANE, replyTo: JANE,
@@ -348,7 +348,7 @@ describe("protected channel consumer turns", () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
     const BOB = "+14155550999";
-    const { auth } = host((sender) => sender === JANE ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 });
+    const { auth } = await host((sender) => sender === JANE ? { status: 200, body: { accountId: "cus_881" } } : { status: 404 });
     const backend = scriptedBackend(async (_messages, ctx) => (await ctx.tool("orders.status", { orderId: "ord_jane" })).output);
     const { router, replies, service, project } = await consumerHelpRouter(fixture, auth, backend, ["*"]);
     expect((await service.get(project, "help")).agent.issues).toEqual([]);
@@ -364,7 +364,7 @@ describe("protected channel consumer turns", () => {
   it("still refuses an allow-list channel open to anyone with tools", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const { auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     const service = consumerService(fixture, auth);
     await service.create(fixture.project, agentInput("help", { channel: { connection_id: "sms", allow_from: ["*"] }, tools: { mcp: { orders: ["status"] } } }), { source: "console" });
     await expect(service.setEnabled(fixture.project, "help", true, { source: "console" })).rejects.toMatchObject({
@@ -375,7 +375,7 @@ describe("protected channel consumer turns", () => {
   it("cannot enable an authenticated channel agent with a generic MCP tool", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const { auth } = host(() => ({ status: 200, body: { accountId: "cus_881" } }));
+    const { auth } = await host(() => ({ status: 200, body: { accountId: "cus_881" } }));
     const service = consumerService(fixture, auth);
     await service.create(fixture.project, agentInput("help", {
       channel: { access: "authenticated", connection_id: "sms", allow_from: [JANE] },
