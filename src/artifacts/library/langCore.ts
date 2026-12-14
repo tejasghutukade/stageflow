@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
-import { assertOpenUiTelemetryDisabled } from "./telemetryGuard.js";
+import { disableOpenUiTelemetry } from "./telemetryGuard.js";
 
-assertOpenUiTelemetryDisabled();
+disableOpenUiTelemetry();
 
 const require = createRequire(import.meta.url);
 const lang = require("@openuidev/lang-core") as typeof import("@openuidev/lang-core");

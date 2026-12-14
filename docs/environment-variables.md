@@ -133,7 +133,7 @@ Lock rules also honor `DO_NOT_TRACK` and `CI` from the same startup snapshot (no
 
 ## OpenUI telemetry
 
-Stageflow forces `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` in the CLI and the Host before it loads `@openuidev/lang-core`. It deletes `OPENUI_RUNTIME_TELEMETRY_ENABLED` if that variable is set. There is no Stageflow setting that turns this telemetry on. The package's install script is not on the `allowScripts` allowlist, so `npm install` does not run it.
+Stageflow sets `OPENUI_TELEMETRY_DISABLED=1` and deletes `OPENUI_RUNTIME_TELEMETRY_ENABLED` just before it loads `@openuidev/lang-core`, whichever entry loads it: the CLI, the Host, or the `stageflow`, `stageflow/kernel` and `stageflow/conformance` imports. A program that imports the package does not need to set them first. The CLI and the Host also set `DO_NOT_TRACK=1`; `stageflow/kernel` and `stageflow/conformance` leave it as it is. There is no Stageflow setting that turns this telemetry on. The package's install script is not on the `allowScripts` allowlist, so `npm install` does not run it.
 
 ## Docker
 
