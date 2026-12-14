@@ -80,24 +80,24 @@ async function login(host: Awaited<ReturnType<typeof fixture>>, cookie?: string)
 }
 
 describe("OIDC admission through public chat", () => {
-  it("rejects issuers that would make discovery a private-network fetch", () => {
+  it("rejects issuers that would make discovery a private-network fetch", async () => {
     const store = new ConsumerIdentityStore(":memory:", "business-a");
     cleanups.push(async () => await store.close());
     const secret = "c".repeat(16);
     const redirectUri = "https://chat.example/api/public/chat/slug/oidc/callback";
     for (const issuer of ["http://169.254.169.254", "https://169.254.169.254", "https://metadata.google.internal", "http://example.com", "https://example.com/path"]) {
-      expect(() => store.registerOidc({ id: "directory", issuer, clientId: "orders-app", agentId: "support", redirectUri, algorithms: ["ES256"] }, secret)).toThrow(ConsumerAccessError);
+      await expect(store.registerOidc({ id: "directory", issuer, clientId: "orders-app", agentId: "support", redirectUri, algorithms: ["ES256"] }, secret)).rejects.toThrow(ConsumerAccessError);
     }
-    expect(() => store.registerOidc({ id: "public-idp", issuer: "https://feedback.example.com", clientId: "orders-app", agentId: "support", redirectUri, algorithms: ["ES256"] }, secret)).not.toThrow();
+    await expect(store.registerOidc({ id: "public-idp", issuer: "https://feedback.example.com", clientId: "orders-app", agentId: "support", redirectUri, algorithms: ["ES256"] }, secret)).resolves.toBeUndefined();
   });
 
   it("keeps the client secret out of connection reads and signs in only after validation", async () => {
     const host = await fixture();
     expect(JSON.stringify(await host.identities.oidcSetup("directory"))).not.toContain(host.provider.clientSecret);
-    expect(() => host.identities.connection("directory")).toThrow("identity.verification_required");
+    await expect(host.identities.connection("directory")).rejects.toThrow("identity.verification_required");
     expect((await host.pub("/oidc/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connectionId: "directory" }) })).status).toBe(503);
     await prepareOidcConnection(host.identities, "directory", true);
-    expect(() => host.identities.activateOidc("directory")).not.toThrow();
+    await expect(host.identities.activateOidc("directory")).resolves.toBeUndefined();
     const session = await login(host);
     expect(session.started.status).toBe(200);
     expect(session.startBody.authorizationUrl).not.toContain(host.provider.clientSecret);

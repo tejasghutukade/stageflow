@@ -90,7 +90,7 @@ describe("OIDC evidence freshness and upstream revocation", () => {
     const host = await fixture();
     expect(DEFAULT_OIDC_FRESHNESS_MS).toBe(300_000);
     const session = await login(host);
-    expect(() => host.identities.authenticate(host.provider.accessToken()!, "support")).toThrow("identity.verification_required");
+    await expect(host.identities.authenticate(host.provider.accessToken()!, "support")).rejects.toThrow("identity.verification_required");
     host.clock.now += DEFAULT_OIDC_FRESHNESS_MS;
     expect((await readOrder(host, session.token))).toContain("private-alice-order");
     host.clock.now += 1;
@@ -195,9 +195,9 @@ describe("consumer identity bindings and expiry", () => {
     await store.bind("conversation", first.sessionId, "support", 1);
     const secondToken = await store.establishSession("app", "support", "alice", "assert-2", now + 60_000);
     const second = await store.authenticate(secondToken, "support");
-    expect(() => store.bind("conversation", second.sessionId, "support", 2)).not.toThrow();
+    await expect(store.bind("conversation", second.sessionId, "support", 2)).resolves.toBeUndefined();
     expect((await store.conversation("conversation", second.sessionId, "support", 2)).sessionId).toBe(second.sessionId);
-    expect(() => store.conversation("conversation", first.sessionId, "support", 1)).toThrow("identity.not_available");
+    await expect(store.conversation("conversation", first.sessionId, "support", 1)).rejects.toThrow("identity.not_available");
 
     await store.registerService("nightly", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
     const early = await store.openServiceAuthority("support");
@@ -211,9 +211,9 @@ describe("consumer identity bindings and expiry", () => {
     expect(sessions.n).toBe(1);
     expect(grants.n).toBe(1);
     expect((await store.resolve(live.sessionId, "support")).sessionId).toBe(live.sessionId);
-    expect(() => store.resolve(early.sessionId, "support")).toThrow("identity.verification_required");
-    expect(() => store.resolve(first.sessionId, "support")).toThrow("identity.verification_required");
-    expect(() => store.resolve(second.sessionId, "support")).toThrow("identity.verification_required");
+    await expect(store.resolve(early.sessionId, "support")).rejects.toThrow("identity.verification_required");
+    await expect(store.resolve(first.sessionId, "support")).rejects.toThrow("identity.verification_required");
+    await expect(store.resolve(second.sessionId, "support")).rejects.toThrow("identity.verification_required");
   });
 });
 
@@ -237,10 +237,10 @@ describe("consumer identity operator store", () => {
       publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
     const permission = { scope: "own" as const, agents: ["support"], actions: ["conversation:use", "order:read"] };
     const created = await store.assign("app", "alice", "alice", "directory:v1", permission, 0);
-    expect(() => store.assign("app", "alice", "alice", "directory:v2", permission, 0)).toThrow("identity.conflict");
+    await expect(store.assign("app", "alice", "alice", "directory:v2", permission, 0)).rejects.toThrow("identity.conflict");
     expect((await store.listAssignments()).find((row) => row.id === created)?.revision).toBe(1);
     expect(await store.assign("app", "alice", "moved", "directory:v2", permission, 1)).toBe(created);
-    expect(() => store.assign("app", "carol", "carol", "directory:v1", permission, 4)).toThrow("identity.conflict");
+    await expect(store.assign("app", "carol", "carol", "directory:v1", permission, 4)).rejects.toThrow("identity.conflict");
     expect((await store.listAssignments()).some((row) => row.subject === "carol")).toBe(false);
     expect(await store.listAssignments()).toEqual([expect.objectContaining({ id: created, accountId: "moved", revision: 2, resources: null })]);
     for (let index = 0; index < 205; index += 1) await store.audit(null, null, "deny", "order_not_available");
@@ -252,7 +252,7 @@ describe("consumer identity operator store", () => {
       redirectUri: "http://127.0.0.1:9/api/public/chat/slug/oidc/callback", algorithms: ["ES256"] }, provider.clientSecret, true);
     await prepareOidcConnection(store, "directory", true);
     expect(await store.oidcTested("directory")).toBe(false);
-    expect(() => store.activateOidc("directory")).not.toThrow();
+    await expect(store.activateOidc("directory")).resolves.toBeUndefined();
     await store.markOidcTested("directory");
     expect(await store.oidcTested("directory")).toBe(true);
     const before = (await store.listAssignments()).find((row) => row.id === created)!;

@@ -2,7 +2,7 @@ import type { OwnerScope } from "../owner/ownerScope.js";
 import type { IdentityStoreLogic, IdentityListeners } from "./storeOps.js";
 import type { IdentityStorePort } from "./storePort.js";
 
-/** Shared port methods. Work runs before the returned promise settles, and failures throw. */
+/** Shared port methods. Work runs before the returned promise settles; a failure rejects the promise. */
 export class IdentityStoreBase implements IdentityStorePort {
   constructor(
     protected readonly logic: IdentityStoreLogic,
@@ -14,8 +14,12 @@ export class IdentityStoreBase implements IdentityStorePort {
   }
 
   private call<T>(owner: OwnerScope, workspaceId: string, fn: () => T): Promise<T> {
-    this.logic.claim(owner.id, workspaceId);
-    return Promise.resolve(fn());
+    try {
+      this.logic.claim(owner.id, workspaceId);
+      return Promise.resolve(fn());
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
 
   registerHandoff(owner: OwnerScope, workspaceId: string, connection: Parameters<IdentityStorePort["registerHandoff"]>[2]): Promise<void> {

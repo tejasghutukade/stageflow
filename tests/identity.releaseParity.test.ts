@@ -18,7 +18,7 @@ describe("self-hosted and hosted workspaces", () => {
     const hosted = await deployment(directory, "hosted");
     const selfDecisions = await decide(selfHosted);
     const hostedDecisions = await decide(hosted);
-    expect(() => hosted.store.authenticate(selfHosted.token, "support")).toThrow("identity.verification_required");
+    await expect(hosted.store.authenticate(selfHosted.token, "support")).rejects.toThrow("identity.verification_required");
     expect(await selfHosted.authorization.preview("acct-alice", "own", null, {
       id: "bob-order", workspaceId: "self-hosted", ownerAccountId: "acct-bob", assignedAccountIds: [], version: "v1",
     }, AbortSignal.timeout(1_000))).toBe(false);

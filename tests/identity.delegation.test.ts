@@ -141,9 +141,9 @@ describe("narrowed consumer delegation", () => {
     const token = await host.login("narrow");
     const parent = await host.identities.authenticate(token, "support");
     expect(parent.resources).toEqual(["alice-order"]);
-    expect(() => host.identities.narrowAuthority(parent, "helper", { resources: ["alice-order", "bob-order"] })).toThrow("identity.not_available");
-    expect(() => host.identities.narrowAuthority(parent, "helper", { expiresAt: parent.expiresAt + 1_000 })).toThrow("identity.not_available");
-    expect(() => host.identities.narrowAuthority(parent, "helper", { subject: "service:batch" } as { actions?: string[] })).toThrow("identity.not_available");
+    await expect(host.identities.narrowAuthority(parent, "helper", { resources: ["alice-order", "bob-order"] })).rejects.toThrow("identity.not_available");
+    await expect(host.identities.narrowAuthority(parent, "helper", { expiresAt: parent.expiresAt + 1_000 })).rejects.toThrow("identity.not_available");
+    await expect(host.identities.narrowAuthority(parent, "helper", { subject: "service:batch" } as { actions?: string[] })).rejects.toThrow("identity.not_available");
     expect(host.reads()).toBe(0);
     const missing = await host.send(token, await host.open(token), "delegate-missing");
     expect(missing.text).not.toContain("private");

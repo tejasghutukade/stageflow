@@ -120,7 +120,7 @@ describe("service identity for scheduled consumer turns", () => {
     await expect(host.conversation.send({ projectRoot: host.agents.project, agentId: "other", text: "alice-order", source: "schedule" }))
       .rejects.toThrow("identity.not_available");
     const minted = await host.identities.establishSession("nightly", "support", "service:nightly", `service:${randomUUID()}`, Date.now() + 60_000);
-    expect(() => host.identities.authenticate(minted, "support")).toThrow("identity.verification_required");
+    await expect(host.identities.authenticate(minted, "support")).rejects.toThrow("identity.verification_required");
     const rejected = await fetch(`${host.base}/api/public/chat/${host.definition.web_chat.slug}/threads`, { headers: { Authorization: `Bearer ${minted}` } });
     expect(rejected.status).toBe(401);
     expect(host.backend.calls).toBe(calls);

@@ -193,7 +193,7 @@ describe("channel sender admission", () => {
       agentId: "help", channelConnectionId: "sms", provider: "imessage", sender: JANE, signal: AbortSignal.timeout(3_000),
     });
     const opened = await store.openChannelSession("sms-id", "help", JANE, Date.now() + 60_000, "provider_verified");
-    expect(() => store.authenticate(opened.token, "help")).toThrow("identity.verification_required");
+    await expect(store.authenticate(opened.token, "help")).rejects.toThrow("identity.verification_required");
     await expect(admitEmbeddedConsumer(store, "sms-id", "help", "not-a-jwt")).rejects.toThrow("identity.verification_required");
     await store.registerHandoff({
       id: "app", issuer: "https://issuer.example", agentId: "help", audience: "stageflow", algorithms: ["ES256"],

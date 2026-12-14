@@ -51,7 +51,7 @@ describe("maintained handoff verification", () => {
     const authority = await store.authenticate(token, "support");
     expect(authority.principal.accountId).toBe("business-account");
     await store.assign("app", "alice", "business-account", "directory:v4", { scope: "own", agents: ["support"], actions: ["conversation:use"] });
-    expect(() => store.resolve(authority.sessionId, "support")).toThrow("identity.verification_required");
+    await expect(store.resolve(authority.sessionId, "support")).rejects.toThrow("identity.verification_required");
   });
 
   it("expires a session with its verified proof", async () => {
@@ -61,7 +61,7 @@ describe("maintained handoff verification", () => {
       const token = await admitEmbeddedConsumer(store, "app", "support", await sign());
       expect((await store.authenticate(token, "support")).principal.subject).toBe("alice");
       vi.advanceTimersByTime(240_000);
-      expect(() => store.authenticate(token, "support")).toThrow("identity.verification_required");
+      await expect(store.authenticate(token, "support")).rejects.toThrow("identity.verification_required");
     } finally {
       vi.useRealTimers();
     }
