@@ -1,27 +1,27 @@
 import { decodeProtectedHeader } from "jose";
 import * as client from "openid-client";
 import { isLoopbackHostname, trustedEndpoint, trustedIssuer } from "./http.js";
-import { ConsumerIdentityStore, type OidcConnection, type OidcSigningAlgorithm } from "./store.js";
+import type { IdentityAccess, OidcConnection, OidcSigningAlgorithm } from "./store.js";
 import { ConsumerAccessError } from "./types.js";
 
 const STATE_MS = 10 * 60 * 1000;
 const SESSION_MS = 60 * 60 * 1000;
 const RESPONSE_BYTES = 65_536;
 
-export async function prepareOidcConnection(store: ConsumerIdentityStore, connectionId: string, allowLoopback = false): Promise<void> {
+export async function prepareOidcConnection(store: IdentityAccess, connectionId: string, allowLoopback = false): Promise<void> {
   try {
-    const connection = store.oidcSetup(connectionId);
+    const connection = await store.port.oidcSetup(store.owner, store.workspaceId, connectionId);
     if (connection.status !== "draft" && connection.status !== "validated") throw new ConsumerAccessError("identity.setup_required");
     await discovered(store, connection, allowLoopback);
-    store.markOidcValidated(connectionId);
+    await store.port.markOidcValidated(store.owner, store.workspaceId, connectionId);
   } catch (error) {
     if (error instanceof ConsumerAccessError) throw error;
     throw new ConsumerAccessError("identity.setup_required");
   }
 }
 
-export async function startOidcSignIn(store: ConsumerIdentityStore, connectionId: string, agentId: string, allowLoopback = false): Promise<{ authorizationUrl: string; state: string }> {
-  const connection = store.oidcConnection(connectionId);
+export async function startOidcSignIn(store: IdentityAccess, connectionId: string, agentId: string, allowLoopback = false): Promise<{ authorizationUrl: string; state: string }> {
+  const connection = await store.port.oidcConnection(store.owner, store.workspaceId, connectionId);
   if (connection.agentId !== agentId) throw new ConsumerAccessError("identity.verification_required");
   try {
     const config = await discovered(store, connection, allowLoopback);
@@ -29,7 +29,7 @@ export async function startOidcSignIn(store: ConsumerIdentityStore, connectionId
     const state = client.randomState();
     const nonce = client.randomNonce();
     const expiresAt = Date.now() + STATE_MS;
-    store.beginOidc(state, connection.id, agentId, verifier, nonce, connection.redirectUri, expiresAt);
+    await store.port.beginOidc(store.owner, store.workspaceId, state, connection.id, agentId, verifier, nonce, connection.redirectUri, expiresAt);
     const authorizationUrl = client.buildAuthorizationUrl(config, {
       redirect_uri: connection.redirectUri,
       scope: "openid",
@@ -46,7 +46,7 @@ export async function startOidcSignIn(store: ConsumerIdentityStore, connectionId
   }
 }
 
-export async function completeOidcSignIn(store: ConsumerIdentityStore, agentId: string, currentUrl: URL, allowLoopback = false): Promise<string> {
+export async function completeOidcSignIn(store: IdentityAccess, agentId: string, currentUrl: URL, allowLoopback = false): Promise<string> {
   try {
     if (![...currentUrl.searchParams.keys()].every((key) => key === "code" || key === "state" || key === "iss")) {
       throw new Error("unexpected");
@@ -54,12 +54,12 @@ export async function completeOidcSignIn(store: ConsumerIdentityStore, agentId: 
     const state = currentUrl.searchParams.get("state") ?? "";
     const code = currentUrl.searchParams.get("code") ?? "";
     if (!/^[A-Za-z0-9_-]{16,256}$/.test(state) || code.length < 8 || code.length > 2048) throw new Error("invalid");
-    const pending = store.consumeOidc(state);
+    const pending = await store.port.consumeOidc(store.owner, store.workspaceId, state);
     const redirect = new URL(currentUrl.href);
     redirect.search = "";
     redirect.hash = "";
     if (pending.agentId !== agentId || pending.redirect !== redirect.origin + redirect.pathname) throw new Error("mismatch");
-    const connection = store.oidcConnection(pending.connectionId);
+    const connection = await store.port.oidcConnection(store.owner, store.workspaceId, pending.connectionId);
     if (connection.agentId !== agentId) throw new Error("mismatch");
     const issuer = currentUrl.searchParams.get("iss");
     if (issuer !== null && issuer !== connection.issuer) throw new Error("issuer");
@@ -76,12 +76,12 @@ export async function completeOidcSignIn(store: ConsumerIdentityStore, agentId: 
     const header = decodeProtectedHeader(idToken);
     if (!connection.algorithms.includes(header.alg as OidcSigningAlgorithm)) throw new Error("algorithm");
     const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : undefined;
-    const token = store.establishSession(connection.id, agentId, claims.sub, `oidc:${state}`, Date.now() + SESSION_MS);
-    const authority = store.authenticate(token, agentId);
+    const token = await store.port.establishSession(store.owner, store.workspaceId, connection.id, agentId, claims.sub, `oidc:${state}`, Date.now() + SESSION_MS);
+    const authority = await store.port.authenticate(store.owner, store.workspaceId, token, agentId);
     if (refreshToken && refreshToken.length >= 8 && refreshToken.length <= 512 && !/\s/.test(refreshToken)) {
-      store.saveRefreshSecret(authority.sessionId, refreshToken);
+      await store.port.saveRefreshSecret(store.owner, store.workspaceId, authority.sessionId, refreshToken);
     }
-    store.audit(authority.principal.id, null, "allow", "oidc_verified");
+    await store.port.audit(store.owner, store.workspaceId, authority.principal.id, null, "allow", "oidc_verified");
     return token;
   } catch (error) {
     if (error instanceof ConsumerAccessError) throw error;
@@ -89,13 +89,13 @@ export async function completeOidcSignIn(store: ConsumerIdentityStore, agentId: 
   }
 }
 
-export async function refreshOidcEvidence(store: ConsumerIdentityStore, sessionId: string, allowLoopback: boolean): Promise<boolean> {
-  const material = store.refreshMaterial(sessionId);
+export async function refreshOidcEvidence(store: IdentityAccess, sessionId: string, allowLoopback: boolean): Promise<boolean> {
+  const material = await store.port.refreshMaterial(store.owner, store.workspaceId, sessionId);
   if (!material) return false;
   try {
-    const protection = store.sessionProtection(sessionId);
+    const protection = await store.port.sessionProtection(store.owner, store.workspaceId, sessionId);
     if (protection.kind !== "oidc") return false;
-    const connection = store.oidcConnection(protection.connectionId);
+    const connection = await store.port.oidcConnection(store.owner, store.workspaceId, protection.connectionId);
     const issuer = trustedIssuer(connection.issuer, allowLoopback);
     const config = await discovered(store, connection, allowLoopback);
     const tokenEndpointValue = config.serverMetadata().token_endpoint;
@@ -105,7 +105,7 @@ export async function refreshOidcEvidence(store: ConsumerIdentityStore, sessionI
     const response = await fetch(tokenEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: material.secret, client_id: connection.clientId, client_secret: store.oidcClientSecret(connection.id) }),
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: material.secret, client_id: connection.clientId, client_secret: await store.port.oidcClientSecret(store.owner, store.workspaceId, connection.id) }),
       redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
@@ -113,10 +113,10 @@ export async function refreshOidcEvidence(store: ConsumerIdentityStore, sessionI
     if (!parsed) return false;
     const nextRefresh = typeof parsed.refresh_token === "string" ? parsed.refresh_token : undefined;
     if (nextRefresh && (nextRefresh.length < 8 || nextRefresh.length > 512 || /\s/.test(nextRefresh))) return false;
-    if (nextRefresh) store.saveRefreshSecret(material.holderId, nextRefresh);
-    const at = store.currentTime();
-    store.touchEvidence(sessionId, at);
-    if (material.holderId !== sessionId) store.touchEvidence(material.holderId, at);
+    if (nextRefresh) await store.port.saveRefreshSecret(store.owner, store.workspaceId, material.holderId, nextRefresh);
+    const at = await store.port.currentTime(store.owner, store.workspaceId);
+    await store.port.touchEvidence(store.owner, store.workspaceId, sessionId, at);
+    if (material.holderId !== sessionId) await store.port.touchEvidence(store.owner, store.workspaceId, material.holderId, at);
     return true;
   } catch {
     return false;
@@ -149,10 +149,10 @@ async function readTokenResponse(response: Response): Promise<{ access_token: st
   }
 }
 
-async function discovered(store: ConsumerIdentityStore, connection: OidcConnection, allowLoopback: boolean): Promise<client.Configuration> {
+async function discovered(store: IdentityAccess, connection: OidcConnection, allowLoopback: boolean): Promise<client.Configuration> {
   const issuer = trustedIssuer(connection.issuer, allowLoopback);
   const config = await client.discovery(issuer, connection.clientId, {
-    client_secret: store.oidcClientSecret(connection.id),
+    client_secret: await store.port.oidcClientSecret(store.owner, store.workspaceId, connection.id),
     [client.clockTolerance]: 0,
     ...(connection.algorithms.length === 1 ? { id_token_signed_response_alg: connection.algorithms[0] } : {}),
   }, undefined, {

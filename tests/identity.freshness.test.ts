@@ -42,7 +42,7 @@ async function fixture(options: { issueRefresh?: boolean; freshnessMs?: number; 
   const host = await startUiServer({ agent: scriptedFakeAgent([]), cwd: home, rootDir: home, store: runtimeStore, port: 0,
     uiDistDir: path.join(home, "missing"), controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: "d".repeat(32) }),
     agentConversationBackend: backend, consumerAuthorization: auth });
-  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); identities.close(); await provider.close(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); await identities.close(); await provider.close(); await rm(home, { recursive: true, force: true }); });
   const address = host.server.address();
   if (!address || typeof address === "string") throw new Error("no port");
   const base = `http://127.0.0.1:${address.port}`;
@@ -57,11 +57,11 @@ async function fixture(options: { issueRefresh?: boolean; freshnessMs?: number; 
   await admin("POST", "/api/agents/support/enable");
   const slug = made.body.definition!.web_chat.slug;
   const redirectUri = `${base}/api/public/chat/${slug}/oidc/callback`;
-  identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"],
+  await identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"],
     ...(options.freshnessMs ? { freshnessMs: options.freshnessMs } : {}) }, provider.clientSecret, true);
-  identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: options.agents ?? ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: options.agents ?? ["support"], actions: ["conversation:use", "order:read"] });
   await prepareOidcConnection(identities, "directory", true);
-  identities.activateOidc("directory");
+  await identities.activateOidc("directory");
   const pub = (suffix: string, init: RequestInit = {}) => fetch(`${base}/api/public/chat/${slug}${suffix}`, init);
   return { identities, auth, provider, pub, clock, reads: () => reads, slug };
 }
@@ -74,8 +74,8 @@ async function login(host: Awaited<ReturnType<typeof fixture>>) {
   const completed = await fetch(authorized.headers.get("location")!, { headers: { Cookie: cookie } });
   const body = await completed.json() as { token: string };
   expect(completed.status).toBe(201);
-  const authority = host.identities.authenticate(body.token, "support");
-  return { token: body.token, authority, evidenceAt: host.identities.evidenceAt(authority.sessionId) };
+  const authority = await host.identities.authenticate(body.token, "support");
+  return { token: body.token, authority, evidenceAt: await host.identities.evidenceAt(authority.sessionId) };
 }
 
 async function readOrder(host: Awaited<ReturnType<typeof fixture>>, token: string) {
@@ -90,15 +90,15 @@ describe("OIDC evidence freshness and upstream revocation", () => {
     const host = await fixture();
     expect(DEFAULT_OIDC_FRESHNESS_MS).toBe(300_000);
     const session = await login(host);
-    expect(() => host.identities.authenticate(host.provider.accessToken()!, "support")).toThrow("identity.verification_required");
+    await expect(host.identities.authenticate(host.provider.accessToken()!, "support")).rejects.toThrow("identity.verification_required");
     host.clock.now += DEFAULT_OIDC_FRESHNESS_MS;
     expect((await readOrder(host, session.token))).toContain("private-alice-order");
     host.clock.now += 1;
     const denied = await readOrder(host, session.token);
     expect(denied).toContain("identity.not_available");
     expect(denied).not.toContain("private-alice-order");
-    expect(host.identities.listAudit(20).some((row) => row.reason === "evidence_stale" && row.outcome === "deny")).toBe(true);
-    expect(host.identities.evidenceAt(session.authority.sessionId)).toBe(session.evidenceAt);
+    expect((await host.identities.listAudit(20)).some((row) => row.reason === "evidence_stale" && row.outcome === "deny")).toBe(true);
+    expect(await host.identities.evidenceAt(session.authority.sessionId)).toBe(session.evidenceAt);
     expect(host.provider.refreshCalls()).toBe(0);
     expect(host.reads()).toBe(1);
   });
@@ -110,13 +110,13 @@ describe("OIDC evidence freshness and upstream revocation", () => {
     const allowed = await readOrder(host, session.token);
     expect(allowed).toContain("private-alice-order");
     expect(host.provider.refreshCalls()).toBe(1);
-    const after = host.identities.authenticate(session.token, "support");
+    const after = await host.identities.authenticate(session.token, "support");
     expect(after.grantId).toBe(session.authority.grantId);
     expect(after.actions).toEqual(session.authority.actions);
     expect(after.resources).toEqual(session.authority.resources);
     expect(after.expiresAt).toBe(session.authority.expiresAt);
     expect(after.principal.revision).toBe(session.authority.principal.revision);
-    expect(host.identities.evidenceAt(after.sessionId)).toBe(host.clock.now);
+    expect(await host.identities.evidenceAt(after.sessionId)).toBe(host.clock.now);
     const reads = host.reads();
     host.provider.setRefreshMode("deny");
     host.clock.now += 1_001;
@@ -125,28 +125,28 @@ describe("OIDC evidence freshness and upstream revocation", () => {
     expect(denied).not.toContain("private");
     expect(host.provider.refreshCalls()).toBe(2);
     expect(host.reads()).toBe(reads);
-    expect(host.identities.listAudit(20).some((row) => row.reason === "evidence_stale")).toBe(true);
+    expect((await host.identities.listAudit(20)).some((row) => row.reason === "evidence_stale")).toBe(true);
   });
 
   it("refreshes a narrowed child from the parent token and leaves that token on the parent", async () => {
     const host = await fixture({ issueRefresh: true, freshnessMs: 1_000, agents: ["support", "helper"] });
     const session = await login(host);
-    const child = host.identities.narrowAuthority(session.authority, "helper", {});
-    expect(host.identities.refreshSecret(child.sessionId)).toBeNull();
-    expect(host.identities.sessionProtection(child.sessionId).hasRefresh).toBe(true);
+    const child = await host.identities.narrowAuthority(session.authority, "helper", {});
+    expect(await host.identities.refreshSecret(child.sessionId)).toBeNull();
+    expect((await host.identities.sessionProtection(child.sessionId)).hasRefresh).toBe(true);
     host.clock.now += 1_001;
-    host.identities.bind("child-conversation", child.sessionId, "helper", 1);
+    await host.identities.bind("child-conversation", child.sessionId, "helper", 1);
     await host.auth.check("child-conversation", child.sessionId, "helper", "orders.status", { orderId: "alice-order" }, AbortSignal.timeout(3_000));
     expect(host.provider.refreshCalls()).toBe(1);
-    expect(host.identities.evidenceAt(child.sessionId)).toBe(host.clock.now);
-    expect(host.identities.evidenceAt(session.authority.sessionId)).toBe(host.clock.now);
-    expect(host.identities.refreshSecret(child.sessionId)).toBeNull();
-    expect(host.identities.refreshSecret(session.authority.sessionId)).toEqual(expect.any(String));
+    expect(await host.identities.evidenceAt(child.sessionId)).toBe(host.clock.now);
+    expect(await host.identities.evidenceAt(session.authority.sessionId)).toBe(host.clock.now);
+    expect(await host.identities.refreshSecret(child.sessionId)).toBeNull();
+    expect(await host.identities.refreshSecret(session.authority.sessionId)).toEqual(expect.any(String));
   });
 
   it("reports local-only revocation until a same-origin source is configured, then fails closed", async () => {
     const host = await fixture({ issueRefresh: true });
-    const listed = host.identities.listConnections().find((row) => row.id === "directory");
+    const listed = (await host.identities.listConnections()).find((row) => row.id === "directory");
     expect(listed).toMatchObject({ kind: "oidc", upstreamRevocation: "local_only", upstreamNote: LOCAL_NOTE, issuerChecks: [
       "HTTPS issuer",
       "Discovery, keys, and token URLs stay on the issuer origin",
@@ -154,9 +154,9 @@ describe("OIDC evidence freshness and upstream revocation", () => {
       "Subject claim must be sub",
       "Callback must be this Host's /api/public/chat/:slug/oidc/callback",
     ] });
-    expect(JSON.stringify(host.identities.listConnections())).not.toContain(host.provider.clientSecret);
-    host.identities.setRevocationSource("directory", `${host.provider.issuer}/active`);
-    expect(host.identities.listConnections().find((row) => row.id === "directory")).toMatchObject({
+    expect(JSON.stringify(await host.identities.listConnections())).not.toContain(host.provider.clientSecret);
+    await host.identities.setRevocationSource("directory", `${host.provider.issuer}/active`);
+    expect((await host.identities.listConnections()).find((row) => row.id === "directory")).toMatchObject({
       upstreamRevocation: "connected", upstreamNote: CONNECTED_NOTE,
     });
     const seen: string[] = [];
@@ -165,12 +165,12 @@ describe("OIDC evidence freshness and upstream revocation", () => {
     expect(await readOrder(host, session.token)).toContain("private-alice-order");
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((subject) => subject === "alice")).toBe(true);
-    host.provider.setRevocation(() => ({ status: 500, body: { detail: "SECRET-UPSTREAM" } }));
+    host.provider.setRevocation(async () => ({ status: 500, body: { detail: "SECRET-UPSTREAM" } }));
     const broken = await readOrder(host, session.token);
     expect(broken).toContain("identity.not_available");
     expect(broken).not.toContain("SECRET-UPSTREAM");
-    expect(host.identities.listAudit(20).some((row) => row.reason.includes("SECRET"))).toBe(false);
-    host.provider.setRevocation(() => ({ status: 200, body: { active: false, note: "SECRET-UPSTREAM" } }));
+    expect((await host.identities.listAudit(20)).some((row) => row.reason.includes("SECRET"))).toBe(false);
+    host.provider.setRevocation(async () => ({ status: 200, body: { active: false, note: "SECRET-UPSTREAM" } }));
     const reads = host.reads();
     const revoked = await readOrder(host, session.token);
     expect(revoked).toContain("identity.not_available");
@@ -185,42 +185,42 @@ describe("consumer identity bindings and expiry", () => {
     const file = path.join(await mkdtemp(path.join(tmpdir(), "sf-identity-bind-")), "consumers.sqlite");
     let now = 1_700_000_000_000;
     const store = new ConsumerIdentityStore(file, "business-a", () => now);
-    cleanups.push(async () => { store.close(); await rm(path.dirname(file), { recursive: true, force: true }); });
+    cleanups.push(async () => { await store.close(); await rm(path.dirname(file), { recursive: true, force: true }); });
     const { publicKey } = await generateKeyPair("ES256");
-    store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
+    await store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
       publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
-    store.assign("app", "alice", "alice", "directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-    const firstToken = store.establishSession("app", "support", "alice", "assert-1", now + 1_000);
-    const first = store.authenticate(firstToken, "support");
-    store.bind("conversation", first.sessionId, "support", 1);
-    const secondToken = store.establishSession("app", "support", "alice", "assert-2", now + 60_000);
-    const second = store.authenticate(secondToken, "support");
-    expect(() => store.bind("conversation", second.sessionId, "support", 2)).not.toThrow();
-    expect(store.conversation("conversation", second.sessionId, "support", 2).sessionId).toBe(second.sessionId);
-    expect(() => store.conversation("conversation", first.sessionId, "support", 1)).toThrow("identity.not_available");
+    await store.assign("app", "alice", "alice", "directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+    const firstToken = await store.establishSession("app", "support", "alice", "assert-1", now + 1_000);
+    const first = await store.authenticate(firstToken, "support");
+    await store.bind("conversation", first.sessionId, "support", 1);
+    const secondToken = await store.establishSession("app", "support", "alice", "assert-2", now + 60_000);
+    const second = await store.authenticate(secondToken, "support");
+    await expect(store.bind("conversation", second.sessionId, "support", 2)).resolves.toBeUndefined();
+    expect((await store.conversation("conversation", second.sessionId, "support", 2)).sessionId).toBe(second.sessionId);
+    await expect(store.conversation("conversation", first.sessionId, "support", 1)).rejects.toThrow("identity.not_available");
 
-    store.registerService("nightly", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-    const early = store.openServiceAuthority("support");
+    await store.registerService("nightly", "alice", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+    const early = await store.openServiceAuthority("support");
     now += 5 * 60 * 1000 + 1;
-    const live = store.openServiceAuthority("support");
+    const live = await store.openServiceAuthority("support");
     const Database = (await import("better-sqlite3")).default;
     const db = new Database(file);
     const sessions = db.prepare("SELECT COUNT(*) AS n FROM identity_sessions WHERE workspace = ?").get("business-a") as { n: number };
     const grants = db.prepare("SELECT COUNT(*) AS n FROM identity_grants WHERE workspace = ?").get("business-a") as { n: number };
-    db.close();
+    await db.close();
     expect(sessions.n).toBe(1);
     expect(grants.n).toBe(1);
-    expect(store.resolve(live.sessionId, "support").sessionId).toBe(live.sessionId);
-    expect(() => store.resolve(early.sessionId, "support")).toThrow("identity.verification_required");
-    expect(() => store.resolve(first.sessionId, "support")).toThrow("identity.verification_required");
-    expect(() => store.resolve(second.sessionId, "support")).toThrow("identity.verification_required");
+    expect((await store.resolve(live.sessionId, "support")).sessionId).toBe(live.sessionId);
+    await expect(store.resolve(early.sessionId, "support")).rejects.toThrow("identity.verification_required");
+    await expect(store.resolve(first.sessionId, "support")).rejects.toThrow("identity.verification_required");
+    await expect(store.resolve(second.sessionId, "support")).rejects.toThrow("identity.verification_required");
   });
 });
 
 describe("consumer identity operator store", () => {
   it("previews scope, conflicts on a stale revision, and keeps secrets out of lists", async () => {
     const store = new ConsumerIdentityStore(":memory:", "business-a");
-    cleanups.push(async () => store.close());
+    cleanups.push(async () => await store.close());
     const order = { id: "alice-order", workspaceId: "business-a", ownerAccountId: "alice", assignedAccountIds: ["sam"], version: "v1" };
     const allow = (accountId: string, scope: "own" | "assigned" | "selected" | "workspace", resources: string[] | null, sample = order) =>
       scopeAllows({ workspaceId: "business-a", accountId, scope, resources, order: sample });
@@ -233,50 +233,50 @@ describe("consumer identity operator store", () => {
     expect(allow("stranger", "workspace", null)).toBe(true);
     expect(allow("alice", "workspace", null, { ...order, workspaceId: "other" })).toBe(false);
     const { publicKey } = await generateKeyPair("ES256");
-    store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
+    await store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
       publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
     const permission = { scope: "own" as const, agents: ["support"], actions: ["conversation:use", "order:read"] };
-    const created = store.assign("app", "alice", "alice", "directory:v1", permission, 0);
-    expect(() => store.assign("app", "alice", "alice", "directory:v2", permission, 0)).toThrow("identity.conflict");
-    expect(store.listAssignments().find((row) => row.id === created)?.revision).toBe(1);
-    expect(store.assign("app", "alice", "moved", "directory:v2", permission, 1)).toBe(created);
-    expect(() => store.assign("app", "carol", "carol", "directory:v1", permission, 4)).toThrow("identity.conflict");
-    expect(store.listAssignments().some((row) => row.subject === "carol")).toBe(false);
-    expect(store.listAssignments()).toEqual([expect.objectContaining({ id: created, accountId: "moved", revision: 2, resources: null })]);
-    for (let index = 0; index < 205; index += 1) store.audit(null, null, "deny", "order_not_available");
-    expect(store.listAudit(500)).toHaveLength(200);
-    expect(JSON.stringify(store.listAudit(5))).not.toContain("refresh_secret");
+    const created = await store.assign("app", "alice", "alice", "directory:v1", permission, 0);
+    await expect(store.assign("app", "alice", "alice", "directory:v2", permission, 0)).rejects.toThrow("identity.conflict");
+    expect((await store.listAssignments()).find((row) => row.id === created)?.revision).toBe(1);
+    expect(await store.assign("app", "alice", "moved", "directory:v2", permission, 1)).toBe(created);
+    await expect(store.assign("app", "carol", "carol", "directory:v1", permission, 4)).rejects.toThrow("identity.conflict");
+    expect((await store.listAssignments()).some((row) => row.subject === "carol")).toBe(false);
+    expect(await store.listAssignments()).toEqual([expect.objectContaining({ id: created, accountId: "moved", revision: 2, resources: null })]);
+    for (let index = 0; index < 205; index += 1) await store.audit(null, null, "deny", "order_not_available");
+    expect(await store.listAudit(500)).toHaveLength(200);
+    expect(JSON.stringify(await store.listAudit(5))).not.toContain("refresh_secret");
     const provider = await startLocalOidcProvider();
-    cleanups.push(() => provider.close());
-    store.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support",
+    cleanups.push(async () => await provider.close());
+    await store.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support",
       redirectUri: "http://127.0.0.1:9/api/public/chat/slug/oidc/callback", algorithms: ["ES256"] }, provider.clientSecret, true);
     await prepareOidcConnection(store, "directory", true);
-    expect(store.oidcTested("directory")).toBe(false);
-    expect(() => store.activateOidc("directory")).not.toThrow();
-    store.markOidcTested("directory");
-    expect(store.oidcTested("directory")).toBe(true);
-    const before = store.listAssignments().find((row) => row.id === created)!;
-    store.rotateOidcSecret("directory", "r".repeat(24));
-    expect(store.oidcClientSecret("directory")).toBe("r".repeat(24));
-    expect(store.listAssignments().find((row) => row.id === created)).toEqual(before);
-    store.disableConnection("directory");
-    expect(store.listConnections().find((row) => row.id === "directory")).toMatchObject({ active: false, status: "disabled" });
-    expect(store.oidcClientSecret("directory")).toBe("r".repeat(24));
-    expect(store.listConnections().find((row) => row.id === "app")).toMatchObject({ kind: "handoff", upstreamRevocation: "local_only", upstreamNote: LOCAL_NOTE });
+    expect(await store.oidcTested("directory")).toBe(false);
+    await expect(store.activateOidc("directory")).resolves.toBeUndefined();
+    await store.markOidcTested("directory");
+    expect(await store.oidcTested("directory")).toBe(true);
+    const before = (await store.listAssignments()).find((row) => row.id === created)!;
+    await store.rotateOidcSecret("directory", "r".repeat(24));
+    expect(await store.oidcClientSecret("directory")).toBe("r".repeat(24));
+    expect((await store.listAssignments()).find((row) => row.id === created)).toEqual(before);
+    await store.disableConnection("directory");
+    expect((await store.listConnections()).find((row) => row.id === "directory")).toMatchObject({ active: false, status: "disabled" });
+    expect(await store.oidcClientSecret("directory")).toBe("r".repeat(24));
+    expect((await store.listConnections()).find((row) => row.id === "app")).toMatchObject({ kind: "handoff", upstreamRevocation: "local_only", upstreamNote: LOCAL_NOTE });
   });
 });
 
 describe("scope stays in front of the authorization engine", () => {
   it("denies an order the relation refuses when the engine allows every check", async () => {
     const store = new ConsumerIdentityStore(":memory:", "business-a");
-    cleanups.push(async () => store.close());
+    cleanups.push(async () => await store.close());
     const { publicKey } = await generateKeyPair("ES256");
-    store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
+    await store.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: "stageflow:business-a:support",
       publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
-    store.assign("app", "alice", "alice", "directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
-    const token = store.establishSession("app", "support", "alice", "assert-1", Date.now() + 60_000);
-    const authority = store.authenticate(token, "support");
-    store.bind("conversation", authority.sessionId, "support", 1);
+    await store.assign("app", "alice", "alice", "directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+    const token = await store.establishSession("app", "support", "alice", "assert-1", Date.now() + 60_000);
+    const authority = await store.authenticate(token, "support");
+    await store.bind("conversation", authority.sessionId, "support", 1);
     const alice = { id: "alice-order", workspaceId: "business-a", ownerAccountId: "alice", assignedAccountIds: [], version: "v1" };
     const bob = { id: "bob-order", workspaceId: "business-a", ownerAccountId: "bob", assignedAccountIds: [], version: "v1" };
     let checks = 0;

@@ -49,7 +49,7 @@ async function harness() {
       return { orderId: resource.id, status: STATUS, updatedAt: "2026-10-30T12:00:00.000Z" };
     },
   }, "consumer_v1");
-  cleanups.push(async () => { store.close(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await store.close(); await rm(home, { recursive: true, force: true }); });
 
   const call = async (method: string, target: string, payload?: unknown): Promise<Reply> => {
     const req = Readable.from(payload === undefined ? [] : [Buffer.from(JSON.stringify(payload))]) as IncomingMessage;
@@ -139,9 +139,9 @@ describe("operator identity routes", () => {
 
     const listed = await call("GET", "/api/identity/connections");
     expect(listed.status).toBe(200);
-    expect(connectionsOf(listed.body)).toEqual(store.listConnections());
+    expect(connectionsOf(listed.body)).toEqual(await store.listConnections());
     for (const row of connectionsOf(listed.body)) {
-      const stored = store.listConnections().find((item) => item.id === row.id);
+      const stored = (await store.listConnections()).find((item) => item.id === row.id);
       expect(row.upstreamNote).toBe(stored?.upstreamNote);
     }
 
@@ -166,19 +166,19 @@ describe("operator identity routes", () => {
     const { publicKey } = await generateKeyPair("ES256");
     expect((await call("POST", "/api/identity/connections/handoff", handoffBody("app", [await exportJWK(publicKey)]))).status).toBe(201);
     const first = (await call("POST", "/api/identity/assignments", assignmentBody("alice", "own"))).body;
-    const priorToken = store.establishSession("app", "support", "alice", "assert-before-revoke", Date.now() + 60_000);
-    expect(store.authenticate(priorToken, "support").principal.revision).toBe(1);
+    const priorToken = await store.establishSession("app", "support", "alice", "assert-before-revoke", Date.now() + 60_000);
+    expect((await store.authenticate(priorToken, "support")).principal.revision).toBe(1);
     expect((await call("POST", `/api/identity/assignments/${first.id}/revoke`)).body).toMatchObject({ active: false });
     expect(assignmentsOf((await call("GET", "/api/identity/assignments")).body)[0]).toMatchObject({ active: false, revision: 1 });
-    expect(() => store.authenticate(priorToken, "support")).toThrow("identity.verification_required");
+    await expect(store.authenticate(priorToken, "support")).rejects.toThrow("identity.verification_required");
 
     const again = await call("POST", "/api/identity/assignments", { ...assignmentBody("alice", "assigned"), expectedRevision: 1 });
     expect(again.status).toBe(201);
     expect(again.body).toMatchObject({ id: first.id, active: true, scope: "assigned", revision: 2 });
-    expect(store.listAssignments()).toEqual([expect.objectContaining({ id: first.id, active: true, revision: 2 })]);
-    expect(() => store.authenticate(priorToken, "support")).toThrow("identity.verification_required");
-    const nextToken = store.establishSession("app", "support", "alice", "assert-after-regrant", Date.now() + 60_000);
-    expect(store.authenticate(nextToken, "support").principal.revision).toBe(2);
+    expect(await store.listAssignments()).toEqual([expect.objectContaining({ id: first.id, active: true, revision: 2 })]);
+    await expect(store.authenticate(priorToken, "support")).rejects.toThrow("identity.verification_required");
+    const nextToken = await store.establishSession("app", "support", "alice", "assert-after-regrant", Date.now() + 60_000);
+    expect((await store.authenticate(nextToken, "support")).principal.revision).toBe(2);
   });
 
   it("assigns each scope, previews without writing, then records the assignment", async () => {
@@ -284,20 +284,20 @@ describe("operator identity routes", () => {
     expect(registered.body.clientSecret).toBeUndefined();
     expect(registered.body.secret).toBeUndefined();
     expect(JSON.stringify(registered.body)).not.toContain(SECRET);
-    const listedConnection = store.listConnections().find((row) => row.id === "directory");
+    const listedConnection = (await store.listConnections()).find((row) => row.id === "directory");
     expect(registered.body.callbackPath).toBe(listedConnection?.callbackPath);
     expect(registered.body.issuerChecks).toEqual(listedConnection?.issuerChecks);
-    expect(JSON.stringify(store.oidcSetup("directory"))).not.toContain(SECRET);
+    expect(JSON.stringify(await store.oidcSetup("directory"))).not.toContain(SECRET);
     const listed = await call("GET", "/api/identity/connections");
     expect(JSON.stringify(listed.body)).not.toContain(SECRET);
-    expect(JSON.stringify(store.listConnections())).not.toContain(SECRET);
-    expect(store.oidcClientSecret("directory")).toBe(SECRET);
+    expect(JSON.stringify(await store.listConnections())).not.toContain(SECRET);
+    expect(await store.oidcClientSecret("directory")).toBe(SECRET);
   });
 
   it("refuses activation until a test sign-in is recorded", async () => {
     const { store, call } = await harness();
     expect((await call("POST", "/api/identity/connections/oidc", oidcBody("directory", SECRET))).status).toBe(201);
-    store.markOidcValidated("directory");
+    await store.markOidcValidated("directory");
     const activate = await call("POST", "/api/identity/connections/directory/oidc/activate");
     expect(activate.status).toBe(409);
     expect(activate.body).toEqual({ code: "identity.verification_required" });
@@ -309,7 +309,7 @@ describe("operator identity routes", () => {
   it("activates after a recorded test on a validated connection", async () => {
     const { store, call } = await harness();
     expect((await call("POST", "/api/identity/connections/oidc", oidcBody("directory", SECRET))).status).toBe(201);
-    store.markOidcValidated("directory");
+    await store.markOidcValidated("directory");
     expect((await call("POST", "/api/identity/connections/directory/oidc/tested")).status).toBe(200);
     const activate = await call("POST", "/api/identity/connections/directory/oidc/activate");
     expect(activate.status).toBe(200);
@@ -337,7 +337,7 @@ describe("operator identity routes", () => {
     const text = JSON.stringify(rotated.body);
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(NEXT_SECRET);
-    expect(store.oidcClientSecret("directory")).toBe(NEXT_SECRET);
+    expect(await store.oidcClientSecret("directory")).toBe(NEXT_SECRET);
     const row = assignmentsOf((await call("GET", "/api/identity/assignments")).body).find((item) => item.id === created.body.id);
     expect(row?.revision).toBe(revision);
   });
@@ -345,25 +345,25 @@ describe("operator identity routes", () => {
   it("disables a connection without deleting the client secret", async () => {
     const { store, call } = await harness();
     expect((await call("POST", "/api/identity/connections/oidc", oidcBody("directory", SECRET))).status).toBe(201);
-    store.markOidcValidated("directory");
+    await store.markOidcValidated("directory");
     expect((await call("POST", "/api/identity/connections/directory/oidc/tested")).status).toBe(200);
     expect((await call("POST", "/api/identity/connections/directory/oidc/activate")).status).toBe(200);
     const disabled = await call("POST", "/api/identity/connections/directory/disable");
     expect(disabled.status).toBe(200);
     expect(JSON.stringify(disabled.body)).not.toContain(SECRET);
-    expect(store.oidcClientSecret("directory")).toBe(SECRET);
+    expect(await store.oidcClientSecret("directory")).toBe(SECRET);
     const row = connectionsOf((await call("GET", "/api/identity/connections")).body).find((item) => item.id === "directory");
     expect(row?.active).toBe(false);
     expect(["disabled", "inactive"]).toContain(row?.status);
-    expect(row?.upstreamNote).toBe(store.listConnections().find((item) => item.id === "directory")?.upstreamNote);
+    expect(row?.upstreamNote).toBe((await store.listConnections()).find((item) => item.id === "directory")?.upstreamNote);
   });
 
   it("keeps another active connection active when a failed test never records success", async () => {
     const { store, call } = await harness();
     expect((await call("POST", "/api/identity/connections/oidc", oidcBody("directory", SECRET))).status).toBe(201);
     expect((await call("POST", "/api/identity/connections/oidc", oidcBody("other", NEXT_SECRET))).status).toBe(201);
-    store.markOidcValidated("directory");
-    store.markOidcValidated("other");
+    await store.markOidcValidated("directory");
+    await store.markOidcValidated("other");
     expect((await call("POST", "/api/identity/connections/directory/oidc/tested")).status).toBe(200);
     expect((await call("POST", "/api/identity/connections/directory/oidc/activate")).status).toBe(200);
     const refused = await call("POST", "/api/identity/connections/other/oidc/activate");

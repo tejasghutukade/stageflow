@@ -14,7 +14,7 @@ import { orderCustomerStub } from "./helpers/customerAdapterStub.js";
 const fixtures: AgentsFixture[] = [];
 const identityStores: ConsumerIdentityStore[] = [];
 afterEach(async () => {
-  for (const store of identityStores.splice(0)) store.close();
+  for (const store of identityStores.splice(0)) await store.close();
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.cleanup()));
 });
 
@@ -37,7 +37,7 @@ async function setup(script: Array<unknown | undefined>) {
   };
   const chat = new AgentChatController({ service, backend: scriptedBackend((m) => `re: ${m.at(-1)!.text}`) });
   const delivery = new ReplyDelivery({ service, projectRoot: project, reply, backoffMs: [1, 1, 1] });
-  const router = new AgentInboundRouter({ service, chat, connections: { find: () => undefined, reply }, projectRoot: project, delivery });
+  const router = new AgentInboundRouter({ service, chat, connections: { find: async () => undefined, reply }, projectRoot: project, delivery });
   const turnOf = async () => {
     const sessions = (await service.listSessions(project, "pal", { limit: 5 })).sessions;
     return service.getSession(project, sessions[0]!.id);
@@ -137,14 +137,14 @@ describe("reply delivery", () => {
     const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), orderCustomerStub({
       resolveSender: async () => ({ status: "found", accountId: "cus_881" }),
     }), "consumer_v1");
-    auth.registerChannel({
+    await auth.registerChannel({
       id: "sms-id", channelConnectionId: "sms", agentId: "help", provider: "imessage", unmappedReply: "unmapped",
       permission: { scope: "own", agents: ["help"], actions: ["conversation:use"] },
     });
     const service = new AgentService({
       store: fixture.store,
       now: () => fixture.clock.now,
-      getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: (agentId, connectionId) => auth.hasChannelConnection(agentId, connectionId) }),
+      getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: async (agentId, connectionId) => await auth.hasChannelConnection(agentId, connectionId) }),
     });
     const { project } = fixture;
     await service.create(project, agentInput("help", {

@@ -23,7 +23,7 @@ export async function sessionContinuityFailure(
   now: number,
   signal: AbortSignal,
   refresh: () => Promise<boolean>,
-  revokePrincipal: (id: string) => void,
+  revokePrincipal: (id: string) => void | Promise<void>,
   options?: SessionContinuityOptions,
 ): Promise<string | null> {
   const checkUpstream = options?.upstreamSubjectActive ?? upstreamSubjectActive;
@@ -31,7 +31,7 @@ export async function sessionContinuityFailure(
     try {
       const active = await checkUpstream(protection.revocationUrl, protection.issuer, authority.principal.subject, signal);
       if (!active) {
-        revokePrincipal(authority.principal.id);
+        await revokePrincipal(authority.principal.id);
         return "upstream_revoked";
       }
     } catch {

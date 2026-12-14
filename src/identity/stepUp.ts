@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { STEP_UP_LINK_MS, SIGNED_IN_ELEVATION_MS, stepUpReply } from "./assurance.js";
-import type { ConsumerIdentityStore } from "./store.js";
+import type { IdentityAccess } from "./store.js";
 import { ConsumerAccessError } from "./types.js";
 
 export function buildStepUpPath(slug: string, token: string): string {
@@ -24,14 +24,15 @@ export function resolveStepUpOrigin(env: NodeJS.ProcessEnv = process.env): strin
   return originFromEnvValue(env.STAGEFLOW_PUBLIC_CHAT_URL) ?? originFromEnvValue(env.STAGEFLOW_PUBLIC_URL);
 }
 
-export function issueStepUp(
-  store: ConsumerIdentityStore,
+export async function issueStepUp(
+  store: IdentityAccess,
   input: { channelSessionId: string; agentId: string; accountId: string; principalId: string; slug: string },
   origin: string,
-): { token: string; url: string; reply: string } {
+): Promise<{ token: string; url: string; reply: string }> {
+  const { port, owner, workspaceId } = store;
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = store.currentTime() + STEP_UP_LINK_MS;
-  store.insertStepUp({
+  const expiresAt = await port.currentTime(owner, workspaceId) + STEP_UP_LINK_MS;
+  await port.insertStepUp(owner, workspaceId, {
     token,
     channelSessionId: input.channelSessionId,
     agentId: input.agentId,
@@ -39,7 +40,7 @@ export function issueStepUp(
     principalId: input.principalId,
     expiresAt,
   });
-  store.audit(input.principalId, null, "allow", "step_up_issued");
+  await port.audit(owner, workspaceId, input.principalId, null, "allow", "step_up_issued");
   const path = buildStepUpPath(input.slug, token);
   const absolute = `${origin}${path}`;
   return { token, url: absolute, reply: stepUpReply(absolute) };
@@ -47,25 +48,27 @@ export function issueStepUp(
 
 export type StepUpOutcome = "completed" | "account_mismatch" | "expired";
 
-export function tryCompleteStepUp(store: ConsumerIdentityStore, token: string, signedInAccountId: string): StepUpOutcome {
-  const peeked = store.peekStepUp(token);
+export async function tryCompleteStepUp(store: IdentityAccess, token: string, signedInAccountId: string): Promise<StepUpOutcome> {
+  const { port, owner, workspaceId } = store;
+  const peeked = await port.peekStepUp(owner, workspaceId, token);
   if (!peeked) {
-    store.consumeStepUp(token);
+    await port.consumeStepUp(owner, workspaceId, token);
     return "expired";
   }
   if (peeked.accountId !== signedInAccountId) {
-    store.audit(peeked.principalId, null, "deny", "step_up_denied_account_mismatch");
+    await port.audit(owner, workspaceId, peeked.principalId, null, "deny", "step_up_denied_account_mismatch");
     return "account_mismatch";
   }
-  const row = store.consumeStepUp(token);
+  const row = await port.consumeStepUp(owner, workspaceId, token);
   if (!row) return "expired";
-  store.elevateChannelSession(row.channelSessionId, "signed_in", store.currentTime() + SIGNED_IN_ELEVATION_MS);
-  store.audit(row.principalId, null, "allow", "step_up_completed");
+  const until = await port.currentTime(owner, workspaceId) + SIGNED_IN_ELEVATION_MS;
+  await port.elevateChannelSession(owner, workspaceId, row.channelSessionId, "signed_in", until);
+  await port.audit(owner, workspaceId, row.principalId, null, "allow", "step_up_completed");
   return "completed";
 }
 
-export function peekStepUpAccount(store: ConsumerIdentityStore, token: string): string | undefined {
-  return store.peekStepUp(token)?.accountId;
+export async function peekStepUpAccount(store: IdentityAccess, token: string): Promise<string | undefined> {
+  return (await store.port.peekStepUp(store.owner, store.workspaceId, token))?.accountId;
 }
 
 const CALLBACK_PATH = /^\/api\/public\/chat\/([a-z0-9]{16,32})\/oidc\/callback$/;
@@ -74,8 +77,8 @@ const CALLBACK_PATH = /^\/api\/public\/chat\/([a-z0-9]{16,32})\/oidc\/callback$/
  * Where a step-up link signs the person in: the agent's active OIDC connection and the web chat slug its callback is
  * registered on. Without one a link could never be completed, so none is issued.
  */
-export function stepUpSignIn(store: ConsumerIdentityStore, agentId: string): { connectionId: string; slug: string } | undefined {
-  for (const connection of store.listConnections()) {
+export async function stepUpSignIn(store: IdentityAccess, agentId: string): Promise<{ connectionId: string; slug: string } | undefined> {
+  for (const connection of await store.port.listConnections(store.owner, store.workspaceId)) {
     if (connection.kind !== "oidc" || connection.status !== "active" || connection.agentId !== agentId || !connection.callbackPath) continue;
     const slug = CALLBACK_PATH.exec(connection.callbackPath)?.[1];
     if (slug) return { connectionId: connection.id, slug };

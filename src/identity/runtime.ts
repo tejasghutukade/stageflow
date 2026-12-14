@@ -12,7 +12,8 @@ import { createCerbosAuthorizationEngine } from "./cerbos.js";
 import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerApi.js";
 import { DEFAULT_RESOURCE_TYPES, parseResourceTypes, type ResourceTypeDefinition } from "./resourceContract.js";
 import { createScopeAuthorizationEngine, previewAuthority } from "./scope.js";
-import { ConsumerIdentityStore } from "./store.js";
+import { SqliteIdentityStore } from "../runstore/sqlite/identityStore.js";
+import type { IdentityAccess } from "./storePort.js";
 import { identityAwait } from "./identityEffect.js";
 import { ConsumerAccessError, type AuthorizationEngine, type OwnedResource } from "./types.js";
 
@@ -99,7 +100,7 @@ export class ConsumerIdentityRuntime {
   private readonly allowLoopback: boolean;
   private readonly fetcher: typeof fetch | undefined;
   private settings: Settings = { version: SETTINGS_VERSION, enabled: false, engine: { kind: "scope" } };
-  private store: ConsumerIdentityStore | undefined;
+  private store: SqliteIdentityStore | undefined;
   private authorization: ConsumerAuthorization | undefined;
   private engine: AuthorizationEngine = createScopeAuthorizationEngine();
   private orders: CustomerDataAdapter | undefined;
@@ -280,8 +281,9 @@ export class ConsumerIdentityRuntime {
 
   close(): void {
     this.authorization = undefined;
-    this.store?.close();
+    const store = this.store;
     this.store = undefined;
+    if (store) void store.close();
     this.orders = undefined;
   }
 
@@ -291,7 +293,15 @@ export class ConsumerIdentityRuntime {
 
   private open(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const store = new ConsumerIdentityStore(path.join(this.dir, "consumer-identity.db"), this.workspaceId);
+    const store = new SqliteIdentityStore(path.join(this.dir, "consumer-identity.db"));
+    let access: IdentityAccess;
+    try {
+      store.claimWorkspace(LOCAL_OWNER, this.workspaceId);
+      access = { port: store, owner: LOCAL_OWNER, workspaceId: this.workspaceId };
+    } catch (error) {
+      store.closeSync();
+      throw error;
+    }
     try {
       this.engine = this.buildEngine(this.settings.engine);
       this.orders = this.settings.orders && this.secrets.has(SIGNING_SECRET) ? this.buildOrders() : undefined;
@@ -305,10 +315,10 @@ export class ConsumerIdentityRuntime {
           ? this.orders.resolveSender(workspaceId, channel, sender, signal)
           : Promise.resolve({ status: "unavailable" }),
       };
-      this.authorization = new ConsumerAuthorization(store, engine, orders, POLICY_REVISION, this.allowLoopback, this.resourceTypes);
+      this.authorization = new ConsumerAuthorization(access, engine, orders, POLICY_REVISION, this.allowLoopback, this.resourceTypes);
       this.store = store;
     } catch (error) {
-      store.close();
+      store.closeSync();
       throw error;
     }
   }

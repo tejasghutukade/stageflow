@@ -68,7 +68,7 @@ export class ReplyDelivery {
     const definition = (await this.options.service.get(this.options.projectRoot, session.agentId)).definition;
     if (!isAuthenticatedChannelSource(session.source, definition)) return;
     if (!auth) throw new ConsumerAccessError("identity.not_available");
-    const binding = auth.bindingFor(session.id);
+    const binding = await auth.bindingFor(session.id);
     if (!binding) throw new ConsumerAccessError("identity.not_available");
     await auth.validateConversation(session.id, binding.sessionId, binding.agentId, session.revision);
   }

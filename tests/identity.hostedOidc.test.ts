@@ -47,7 +47,7 @@ async function fixture(options: { provider?: LocalOidcProvider; workspace?: stri
   cleanups.push(async () => {
     await closeServer(host.server);
     await runtimeStore.close();
-    identities.close();
+    await identities.close();
     if (ownsProvider) await provider.close();
     await rm(home, { recursive: true, force: true });
   });
@@ -65,12 +65,12 @@ async function fixture(options: { provider?: LocalOidcProvider; workspace?: stri
   await admin("POST", "/api/agents/support/enable");
   const slug = made.body.definition!.web_chat.slug;
   const redirectUri = `${base}/api/public/chat/${slug}/oidc/callback`;
-  identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"] }, provider.clientSecret, true);
-  identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await identities.registerOidc({ id: "directory", issuer: provider.issuer, clientId: provider.clientId, agentId: "support", redirectUri, algorithms: ["ES256"] }, provider.clientSecret, true);
+  await identities.assign("directory", "alice", "alice", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
   if (!options.deny) {
     await prepareOidcConnection(identities, "directory", true);
-    expect(identities.oidcTested("directory")).toBe(false);
-    identities.activateOidc("directory");
+    expect(await identities.oidcTested("directory")).toBe(false);
+    await identities.activateOidc("directory");
   }
   const pub = (suffix: string, init: RequestInit = {}) => fetch(`${base}/api/public/chat/${slug}${suffix}`, init);
   return { identities, auth, provider, pub, base, slug, redirectUri, reads: () => reads };
@@ -93,7 +93,7 @@ describe("hosted test identity provider", () => {
     expect(host.provider.name).toBe(HOSTED_TEST_IDP_NAME);
     const session = await login(host);
     expect(session.completed.status).toBe(201);
-    const audits = host.identities.listAudit(20);
+    const audits = await host.identities.listAudit(20);
     const checks = host.provider.checks();
     expect({
       provider: host.provider.name,
@@ -130,13 +130,13 @@ describe("hosted test identity provider", () => {
   it("does not create a session for a cancelled, replayed, or cross-workspace callback", async () => {
     const cancelled = await fixture({ deny: true });
     await prepareOidcConnection(cancelled.identities, "directory", true);
-    cancelled.identities.activateOidc("directory");
+    await cancelled.identities.activateOidc("directory");
     const denied = await login(cancelled);
     expect(denied.authorized.status).toBe(302);
     expect(denied.authorized.headers.get("location")).toContain("error=access_denied");
     expect(denied.completed.status).not.toBe(201);
     expect(denied.body.token).toBeUndefined();
-    expect(cancelled.identities.listAudit(20).some((row) => row.reason === "oidc_verified")).toBe(false);
+    expect((await cancelled.identities.listAudit(20)).some((row) => row.reason === "oidc_verified")).toBe(false);
     expect(cancelled.reads()).toBe(0);
 
     const host = await fixture();
@@ -144,10 +144,10 @@ describe("hosted test identity provider", () => {
     expect(first.completed.status).toBe(201);
     const replay = await fetch(first.authorized.headers.get("location")!, { headers: { Cookie: first.stateCookie! }, redirect: "manual" });
     expect(replay.status).not.toBe(201);
-    expect(host.identities.listAudit(20).filter((row) => row.reason === "oidc_verified")).toHaveLength(1);
+    expect((await host.identities.listAudit(20)).filter((row) => row.reason === "oidc_verified")).toHaveLength(1);
 
     const provider = await startHostedOidcProvider();
-    cleanups.push(() => provider.close());
+    cleanups.push(async () => { await provider.close(); });
     const left = await fixture({ provider, workspace: "business-a" });
     const right = await fixture({ provider, workspace: "business-b" });
     const started = await left.pub("/oidc/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connectionId: "directory" }) });
@@ -158,8 +158,8 @@ describe("hosted test identity provider", () => {
     presented.search = callback.search;
     const foreign = await fetch(presented, { headers: { Cookie: started.headers.get("set-cookie")!.split(";")[0]! }, redirect: "manual" });
     expect(foreign.status).not.toBe(201);
-    expect(left.identities.listAudit(20).some((row) => row.reason === "oidc_verified")).toBe(false);
-    expect(right.identities.listAudit(20).some((row) => row.reason === "oidc_verified")).toBe(false);
+    expect((await left.identities.listAudit(20)).some((row) => row.reason === "oidc_verified")).toBe(false);
+    expect((await right.identities.listAudit(20)).some((row) => row.reason === "oidc_verified")).toBe(false);
     expect(left.reads()).toBe(0);
     expect(right.reads()).toBe(0);
   });
@@ -172,13 +172,13 @@ describe("hosted test identity provider", () => {
     });
     const stepUpFor = async (host: Awaited<ReturnType<typeof fixture>>, account: string) => {
       process.env.STAGEFLOW_PUBLIC_CHAT_URL = host.base;
-      host.identities.registerChannel({ id: "mail", channelConnectionId: "inbox", agentId: "support", provider: "agentmail", unmappedReply: "no match",
+      await host.identities.registerChannel({ id: "mail", channelConnectionId: "inbox", agentId: "support", provider: "agentmail", unmappedReply: "no match",
         permission: { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] } });
-      host.identities.assign("mail", "jane@acme.com", account, "import", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+      await host.identities.assign("mail", "jane@acme.com", account, "import", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
       const admitted = await host.auth.admitChannelSender({ agentId: "support", channelConnectionId: "inbox", provider: "agentmail", sender: "jane@acme.com", dmarcPass: true, signal: AbortSignal.timeout(3_000) });
       if (admitted.outcome !== "admitted") throw new Error("not admitted");
-      host.auth.bind("mail-conv", admitted.sessionId, "support", 1);
-      const failure = await host.auth.check("mail-conv", admitted.sessionId, "support", "orders.status", { orderId: "alice-order" }, AbortSignal.timeout(3_000)).catch((error) => error);
+      await host.auth.bind("mail-conv", admitted.sessionId, "support", 1);
+      const failure = await host.auth.check("mail-conv", admitted.sessionId, "support", "orders.status", { orderId: "alice-order" }, AbortSignal.timeout(3_000)).catch(async (error) => error);
       expect(failure).toBeInstanceOf(ConsumerStepUpRequired);
       const link = /https?:\/\/\S+/.exec((failure as ConsumerStepUpRequired).reply)![0];
       expect(link).toContain(`/api/public/chat/${host.slug}/step-up?token=`);
@@ -197,13 +197,13 @@ describe("hosted test identity provider", () => {
 
     const host = await fixture();
     const { sessionId, link } = await stepUpFor(host, "alice");
-    expect(host.identities.sessionAssurance(sessionId)).toBe("address_only");
+    expect(await host.identities.sessionAssurance(sessionId)).toBe("address_only");
     const done = await follow(link);
     expect(done.completed.status).toBe(200);
     expect(done.completed.headers.get("content-type")).toContain("text/html");
     expect(done.html).toContain("You're signed in");
     expect(done.html).not.toContain("token");
-    expect(host.identities.sessionAssurance(sessionId)).toBe("signed_in");
+    expect(await host.identities.sessionAssurance(sessionId)).toBe("signed_in");
     await host.auth.check("mail-conv", sessionId, "support", "orders.status", { orderId: "alice-order" }, AbortSignal.timeout(3_000));
 
     const reused = await fetch(link, { redirect: "manual" });
@@ -214,11 +214,11 @@ describe("hosted test identity provider", () => {
     expect(forged.status).toBe(401);
 
     const other = await fixture({ subject: "bob" });
-    other.identities.assign("directory", "bob", "bob", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+    await other.identities.assign("directory", "bob", "bob", "business-directory:v1", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
     const mismatch = await stepUpFor(other, "alice");
     const wrong = await follow(mismatch.link);
     expect(wrong.completed.status).toBe(403);
     expect(wrong.html).toContain("different account");
-    expect(other.identities.sessionAssurance(mismatch.sessionId)).toBe("address_only");
+    expect(await other.identities.sessionAssurance(mismatch.sessionId)).toBe("address_only");
   });
 });

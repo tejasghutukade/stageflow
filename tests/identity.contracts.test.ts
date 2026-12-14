@@ -8,15 +8,15 @@ import { createOrderApiAdapter } from "../src/identity/orders.js";
 import type { AuthorizationInput } from "../src/identity/types.js";
 
 const stores: ConsumerIdentityStore[] = [];
-afterEach(() => { for (const store of stores.splice(0)) store.close(); });
+afterEach(async () => { for (const store of stores.splice(0)) await store.close(); });
 
 async function admission() {
   const store = new ConsumerIdentityStore(":memory:", "w");
   stores.push(store);
   const keys = await generateKeyPair("ES256");
-  store.registerHandoff({ id: "app", issuer: "https://issuer.example", agentId: "support", audience: "stageflow:w:support",
+  await store.registerHandoff({ id: "app", issuer: "https://issuer.example", agentId: "support", audience: "stageflow:w:support",
     algorithms: ["ES256"], publicJwks: { keys: [{ ...await exportJWK(keys.publicKey), kid: "key" }] } });
-  store.assign("app", "alice", "business-account", "directory:v3", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
+  await store.assign("app", "alice", "business-account", "directory:v3", { scope: "own", agents: ["support"], actions: ["conversation:use", "order:read"] });
   const now = Math.floor(Date.now() / 1000);
   const sign = (overrides: Record<string, unknown> = {}, header: Record<string, unknown> = {}) => new SignJWT({
     iss: "https://issuer.example", aud: "stageflow:w:support", sub: "alice", workspace: "w", agent: "support", iat: now, exp: now + 240, jti: randomUUID(), ...overrides,
@@ -48,10 +48,10 @@ describe("maintained handoff verification", () => {
   it("invalidates old permission revisions", async () => {
     const { store, sign } = await admission();
     const token = await admitEmbeddedConsumer(store, "app", "support", await sign());
-    const authority = store.authenticate(token, "support");
+    const authority = await store.authenticate(token, "support");
     expect(authority.principal.accountId).toBe("business-account");
-    store.assign("app", "alice", "business-account", "directory:v4", { scope: "own", agents: ["support"], actions: ["conversation:use"] });
-    expect(() => store.resolve(authority.sessionId, "support")).toThrow("identity.verification_required");
+    await store.assign("app", "alice", "business-account", "directory:v4", { scope: "own", agents: ["support"], actions: ["conversation:use"] });
+    await expect(store.resolve(authority.sessionId, "support")).rejects.toThrow("identity.verification_required");
   });
 
   it("expires a session with its verified proof", async () => {
@@ -59,9 +59,9 @@ describe("maintained handoff verification", () => {
     try {
       const { store, sign } = await admission();
       const token = await admitEmbeddedConsumer(store, "app", "support", await sign());
-      expect(store.authenticate(token, "support").principal.subject).toBe("alice");
+      expect((await store.authenticate(token, "support")).principal.subject).toBe("alice");
       vi.advanceTimersByTime(240_000);
-      expect(() => store.authenticate(token, "support")).toThrow("identity.verification_required");
+      await expect(store.authenticate(token, "support")).rejects.toThrow("identity.verification_required");
     } finally {
       vi.useRealTimers();
     }

@@ -21,22 +21,22 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 async function fixture(options: { workspace?: string; engine?: AuthorizationEngine; askFirst?: boolean;
-  beforeRead?: () => void; beforeReply?: () => void } = {}) {
+  beforeRead?: () => void; beforeReply?: () => void | Promise<void> } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), "sf-identity-"));
   const workspace = options.workspace ?? "business-a";
   const storePath = path.join(home, "consumers.sqlite");
   let identities = new ConsumerIdentityStore(storePath, workspace);
   const { publicKey, privateKey } = await generateKeyPair("ES256");
-  identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: `stageflow:${workspace}:support`,
+  await identities.registerHandoff({ id: "app", issuer: "https://business.example", agentId: "support", audience: `stageflow:${workspace}:support`,
     publicJwks: { keys: [{ ...await exportJWK(publicKey), kid: "app-key" }] }, algorithms: ["ES256"] });
-  const assign = (subject: string, account = subject, scope: ConsumerScope = "own", resources?: string[]) => identities.assign("app", subject, account, "business-directory:v1", {
+  const assign = async (subject: string, account = subject, scope: ConsumerScope = "own", resources?: string[]) => await identities.assign("app", subject, account, "business-directory:v1", {
     scope, agents: ["support"], actions: ["conversation:use", "order:read"], ...(resources ? { resources } : {}),
   });
-  const alice = assign("alice");
-  assign("bob");
-  assign("supporter", "supporter", "assigned");
-  assign("supervisor", "supervisor", "workspace");
-  assign("selected", "selected", "selected", ["alice-order"]);
+  const alice = await assign("alice");
+  await assign("bob");
+  await assign("supporter", "supporter", "assigned");
+  await assign("supervisor", "supervisor", "workspace");
+  await assign("selected", "selected", "selected", ["alice-order"]);
   const records = new Map<string, OwnedResource>([
     ["alice-order", { id: "alice-order", workspaceId: workspace, ownerAccountId: "alice", assignedAccountIds: ["supporter"], version: "v1" }],
     ["bob-order", { id: "bob-order", workspaceId: workspace, ownerAccountId: "bob", assignedAccountIds: [], version: "v1" }],
@@ -70,12 +70,12 @@ async function fixture(options: { workspace?: string; engine?: AuthorizationEngi
   });
   bindStageflowHomeForTests(home);
   let runtimeStore = createRunStore({ rootDir: home });
-  const start = () => startUiServer({ agent: scriptedFakeAgent([]), cwd: home, rootDir: home,
+  const start = async () => startUiServer({ agent: scriptedFakeAgent([]), cwd: home, rootDir: home,
     store: runtimeStore, port: 0, uiDistDir: path.join(home, "missing"),
     controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: "d".repeat(32) }),
     agentConversationBackend: backend, consumerAuthorization: auth });
   let host = await start();
-  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); identities.close(); await rm(home, { recursive: true, force: true }); });
+  cleanups.push(async () => { await closeServer(host.server); await runtimeStore.close(); await identities.close(); await rm(home, { recursive: true, force: true }); });
   const address = host.server.address();
   if (!address || typeof address === "string") throw new Error("no port");
   let base = `http://127.0.0.1:${address.port}`;
@@ -118,7 +118,7 @@ async function fixture(options: { workspace?: string; engine?: AuthorizationEngi
     restart: async () => {
       await closeServer(host.server);
       await runtimeStore.close();
-      identities.close();
+      await identities.close();
       identities = new ConsumerIdentityStore(storePath, workspace);
       runtimeStore = createRunStore({ rootDir: home });
       auth = createAuthorization();
@@ -215,10 +215,10 @@ describe("verified consumers through public chat", () => {
     let approvals: any[] = [];
     for (let attempt = 0; attempt < 100 && approvals.length === 0; attempt += 1) {
       approvals = (await host.admin("GET", "/api/agents/approvals")).body.approvals ?? [];
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>(async (resolve) => setImmediate(resolve));
     }
     expect(approvals).toHaveLength(1);
-    host.identities.revoke("principal", host.alice);
+    await host.identities.revoke("principal", host.alice);
     await host.admin("POST", `/api/agents/support/sessions/${conversation}/approval/approve`);
     expect((await sending).text).not.toContain("private-alice-order");
     expect(host.reads()).toBe(0);
@@ -226,9 +226,9 @@ describe("verified consumers through public chat", () => {
 
   it("withholds buffered output if permission is removed after retrieval", async () => {
     let revoke = () => {};
-    const host = await fixture({ beforeReply: () => revoke() });
+    const host = await fixture({ beforeReply: async () => revoke() });
     const token = await host.login();
-    revoke = () => host.identities.revoke("principal", host.alice);
+    revoke = async () => { await host.identities.revoke("principal", host.alice); };
     expect((await host.send(token, await host.open(token), "alice-order")).text).not.toContain("private-alice-order");
     expect(host.reads()).toBe(1);
   });
@@ -251,14 +251,14 @@ describe("verified consumers through public chat", () => {
     const token = (await (await host.pub("/admission", undefined, { connectionId: "app", assertion: proof })).json()).token as string;
     const other = await host.login("bob");
     const conversation = await host.open(token);
-    const authority = host.identities.authenticate(token, "support");
+    const authority = await host.identities.authenticate(token, "support");
     expect((await host.send(token, conversation, "alice-order")).text).toContain("private-alice-order");
     await host.restart();
     expect((await host.pub(`/threads/${conversation}`, token)).status).toBe(200);
     expect((await host.pub(`/threads/${conversation}`, other)).status).toBe(404);
     expect((await host.pub("/admission", undefined, { connectionId: "app", assertion: proof })).status).toBe(401);
     expect((await host.send(token, conversation, "alice-order")).text).toContain("private-alice-order");
-    host.identities.revoke("grant", authority.grantId);
+    await host.identities.revoke("grant", authority.grantId);
     await host.restart();
     expect((await host.pub(`/threads/${conversation}`, token)).status).toBe(401);
     expect((await host.send(token, conversation, "alice-order")).status).toBe(401);

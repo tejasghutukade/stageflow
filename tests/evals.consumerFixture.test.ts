@@ -10,13 +10,13 @@ import { EVAL_CONSUMER_WORKSPACE } from "../src/evals/consumer/fixtureCatalog.js
 
 const stores: ConsumerIdentityStore[] = [];
 
-afterEach(() => {
-  for (const store of stores.splice(0)) store.close();
+afterEach(async () => {
+  for (const store of stores.splice(0)) await store.close();
 });
 
 describe("eval consumer fixture", () => {
   it("runs consumer checks against the in-memory adapter, not the live store", async () => {
-    const handle = createEvalConsumerSession({
+    const handle = await createEvalConsumerSession({
       principalId: "customer-a",
       agentId: "support",
       conversationSessionId: "conv-eval",
@@ -25,20 +25,20 @@ describe("eval consumer fixture", () => {
     const allowed = JSON.parse(await tool.execute({ orderId: "order-a" }, AbortSignal.timeout(3_000)));
     expect(allowed.status).toContain("fixture-private-status-a");
     await expect(tool.execute({ orderId: "order-b" }, AbortSignal.timeout(3_000))).rejects.toBeInstanceOf(ConsumerAccessError);
-    handle.close();
+    await handle.close();
   });
 
   it("denies list when the mis-scoped fixture includes another account's order", async () => {
     const store = new ConsumerIdentityStore(":memory:", EVAL_CONSUMER_WORKSPACE);
     stores.push(store);
     const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), misscopedEvalFixtureAdapter(), "eval_fixture_v1");
-    store.registerService("eval-mis", "account-a", {
+    await store.registerService("eval-mis", "account-a", {
       scope: "own",
       agents: ["support"],
       actions: ["conversation:use", "order:read", "order:list"],
     });
-    const live = store.openServiceAuthority("support");
-    auth.bind("conv-mis", live.sessionId, "support", live.principal.revision);
+    const live = await store.openServiceAuthority("support");
+    await auth.bind("conv-mis", live.sessionId, "support", live.principal.revision);
     const list = auth.tools("conv-mis", live.sessionId, "support").find((row) => row.grantId === "orders.list")!;
     await expect(list.execute({}, AbortSignal.timeout(3_000))).rejects.toBeInstanceOf(ConsumerAccessError);
     const authority: ConsumerAuthority = {

@@ -18,7 +18,6 @@
     "src/genui/save.ts",
     "src/genui/surface.ts",
     "src/identity/archiveCopy.ts",
-    "src/identity/store.ts",
     "src/runstore/backup.ts",
     "src/runstore/createStore.ts",
     "src/runstore/paths.ts",

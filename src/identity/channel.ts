@@ -1,6 +1,6 @@
 import type { CustomerDataAdapter, SenderLookup } from "./customerApi.js";
-import type { ConsumerIdentityStore } from "./store.js";
-import { CHANNEL_GRANT_MS, CHANNEL_SENDER_CACHE_MS, type ChannelAssurance, type ChannelProvider } from "./types.js";
+import type { IdentityAccess } from "./store.js";
+import { CHANNEL_GRANT_MS, CHANNEL_SENDER_CACHE_MS, ConsumerAccessError, type ChannelAssurance, type ChannelProvider } from "./types.js";
 
 export type ChannelAdmission =
   | { outcome: "not_required" }
@@ -33,7 +33,7 @@ export function channelSubject(provider: ChannelProvider, raw: string | undefine
 }
 
 export async function admitChannelSender(
-  store: ConsumerIdentityStore,
+  store: IdentityAccess,
   cache: ChannelSenderCache,
   orders: CustomerDataAdapter,
   input: { agentId: string; channelConnectionId: string; provider: string; sender: string | undefined; conversationId?: string; dmarcPass?: boolean; signal: AbortSignal },
@@ -41,33 +41,35 @@ export async function admitChannelSender(
   if (input.provider !== "imessage" && input.provider !== "telegram" && input.provider !== "agentmail" && input.provider !== "email") {
     return { outcome: "not_required" };
   }
-  const channel = store.findChannelConnection(input.agentId, input.channelConnectionId, input.provider);
+  const { port, owner, workspaceId } = store;
+  const channel = await port.findChannelConnection(owner, workspaceId, input.agentId, input.channelConnectionId, input.provider);
   if (!channel) return { outcome: "not_required" };
-  const deny = (reason: string, principalId: string | null = null): ChannelAdmission => {
-    store.audit(principalId, input.conversationId ?? null, "deny", reason);
+  const deny = async (reason: string, principalId: string | null = null): Promise<ChannelAdmission> => {
+    await port.audit(owner, workspaceId, principalId, input.conversationId ?? null, "deny", reason);
     return { outcome: "unmapped", reply: channel.unmappedReply, reason };
   };
   if (!channel.active) return deny("connection_inactive");
   const subject = channelSubject(input.provider, input.sender);
   if (!subject) return deny("sender_malformed");
   if ((input.provider === "agentmail" || input.provider === "email") && input.dmarcPass !== true) return deny("dmarc_failed");
-  const row = store.principalState(channel.id, subject);
+  const row = await port.principalState(owner, workspaceId, channel.id, subject);
   if (row && !row.active) return deny("sender_revoked", row.id);
 
   const accountId = await resolveAccount(store, cache, orders, channel.id, input.provider, subject, row, input.signal);
   if (accountId.status !== "account") return deny(accountId.reason, row?.id ?? null);
-  const principalId = store.upsertLookupPrincipal(channel.id, subject, accountId.accountId);
-  const principal = store.principalState(channel.id, subject);
+  const principalId = await port.upsertLookupPrincipal(owner, workspaceId, channel.id, subject, accountId.accountId);
+  const principal = await port.principalState(owner, workspaceId, channel.id, subject);
   if (!principal?.active || principal.accountId !== accountId.accountId) return deny("sender_unmapped", principal?.id ?? principalId);
 
-  const latest = store.latestChannelSession(principal.id, input.agentId);
-  if (latest && !latest.grantActive && latest.expires > store.currentTime()) return deny("grant_revoked", principal.id);
+  const latest = await port.latestChannelSession(owner, workspaceId, principal.id, input.agentId);
+  if (latest && !latest.grantActive && latest.expires > await port.currentTime(owner, workspaceId)) return deny("grant_revoked", principal.id);
 
-  if (input.conversationId) {
-    const binding = store.bindingFor(input.conversationId);
+  const conversationId = input.conversationId;
+  if (conversationId) {
+    const binding = await port.bindingFor(owner, workspaceId, conversationId);
     if (binding?.agentId === input.agentId) {
       try {
-        const live = store.resolve(binding.sessionId, input.agentId);
+        const live = await port.resolve(owner, workspaceId, binding.sessionId, input.agentId);
         if (live.principal.id === principal.id && live.principal.accountId === accountId.accountId && live.principal.subject === subject) {
           return { outcome: "admitted", sessionId: live.sessionId, accountId: accountId.accountId, assurance: channel.assurance };
         }
@@ -77,12 +79,25 @@ export async function admitChannelSender(
     }
   }
 
-  const opened = store.openChannelSession(channel.id, input.agentId, subject, store.currentTime() + CHANNEL_GRANT_MS, channel.assurance);
+  const expiresAt = await port.currentTime(owner, workspaceId) + CHANNEL_GRANT_MS;
+  let opened: { sessionId: string; token: string };
+  try {
+    opened = await port.openChannelSession(owner, workspaceId, channel.id, input.agentId, subject, expiresAt, channel.assurance);
+  } catch (error) {
+    // The store refuses to open a grant when the sender or their latest grant was revoked after the checks above.
+    if (!(error instanceof ConsumerAccessError)) throw error;
+    const current = await port.principalState(owner, workspaceId, channel.id, subject);
+    if (!current?.active) return deny("sender_revoked", current?.id ?? principal.id);
+    const now = await port.currentTime(owner, workspaceId);
+    const revoked = await port.latestChannelSession(owner, workspaceId, principal.id, input.agentId);
+    if (revoked && !revoked.grantActive && revoked.expires > now) return deny("grant_revoked", principal.id);
+    throw error;
+  }
   return { outcome: "admitted", sessionId: opened.sessionId, accountId: accountId.accountId, assurance: channel.assurance };
 }
 
 async function resolveAccount(
-  store: ConsumerIdentityStore,
+  store: IdentityAccess,
   cache: ChannelSenderCache,
   orders: CustomerDataAdapter,
   connectionId: string,
@@ -93,7 +108,7 @@ async function resolveAccount(
 ): Promise<{ status: "account"; accountId: string } | { status: "deny"; reason: string }> {
   if (!orders.resolveSender) return manualAccount(row);
   const key = `${store.workspaceId}\0${connectionId}\0${subject}`;
-  const now = store.currentTime();
+  const now = await store.port.currentTime(store.owner, store.workspaceId);
   let lookup = cache.read(key, now) as SenderLookup | undefined;
   if (!lookup) {
     try {

@@ -15,7 +15,7 @@ import { orderCustomerStub } from "./helpers/customerAdapterStub.js";
 const fixtures: AgentsFixture[] = [];
 const identityStores: ConsumerIdentityStore[] = [];
 afterEach(async () => {
-  for (const store of identityStores.splice(0)) store.close();
+  for (const store of identityStores.splice(0)) await store.close();
   await Promise.all(fixtures.splice(0).map((fixture) => fixture.cleanup()));
 });
 
@@ -32,7 +32,7 @@ function consumerInboundFixture(resolve: () => { status: "found"; accountId: str
       resolveSender: async () => resolve(),
     });
     const auth = new ConsumerAuthorization(store, createScopeAuthorizationEngine(), customer, "consumer_v1");
-    auth.registerChannel({
+    await auth.registerChannel({
       id: "sms-id",
       channelConnectionId: "line",
       agentId: "support",
@@ -45,7 +45,7 @@ function consumerInboundFixture(resolve: () => { status: "found"; accountId: str
       now: () => fixture.clock.now,
       getConsumerPublication: () => ({
         identityEnabled: true,
-        hasChannelConnection: (agentId, connectionId) => auth.hasChannelConnection(agentId, connectionId),
+        hasChannelConnection: async (agentId, connectionId) => await auth.hasChannelConnection(agentId, connectionId),
       }),
     });
     const { project } = fixture;
@@ -134,7 +134,7 @@ describe("agent inbound webhooks", () => {
     const chat = new AgentChatController({
       service,
       backend: scriptedBackend(async (_messages, ctx) => {
-        await ctx.tool(PRESENT_UI_TOOL_NAME, { key: uiPart.key }, () => JSON.stringify({ type: "ui", ui: uiPart }));
+        await ctx.tool(PRESENT_UI_TOOL_NAME, { key: uiPart.key }, async () => JSON.stringify({ type: "ui", ui: uiPart }));
         return "Shown";
       }),
     });
@@ -477,7 +477,7 @@ describe("agent inbound webhooks", () => {
     const unauthRouter = new AgentInboundRouter({
       service,
       chat: new AgentChatController({ service, backend: scriptedBackend(() => "no") }),
-      connections: { find: () => ({ provider: "imessage", secret: "x" }), reply: async () => {} },
+      connections: { find: async () => ({ provider: "imessage", secret: "x" }), reply: async () => {} },
       projectRoot: project,
     });
     expect(await unauthRouter.resumeInterrupted()).toBe(1);

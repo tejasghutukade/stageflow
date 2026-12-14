@@ -113,13 +113,13 @@ export class AgentConversation {
     if (input.source === "schedule" && this.options.consumerAuthorization) {
       const agent = await service.get(input.projectRoot, input.agentId);
       input = agent.definition?.web_chat.access === "authenticated"
-        ? { ...input, consumerSessionId: this.options.consumerAuthorization.openServiceAuthority(input.agentId).sessionId }
+        ? { ...input, consumerSessionId: (await this.options.consumerAuthorization.openServiceAuthority(input.agentId)).sessionId }
         : { ...input, consumerSessionId: undefined };
     }
     const controller = new AbortController();
     this.controller = controller;
     const onParentAbort = () => controller.abort();
-    const unsubscribe = input.consumerSessionId ? this.options.consumerAuthorization?.onChange(() => controller.abort()) : undefined;
+    const unsubscribe = input.consumerSessionId ? await this.options.consumerAuthorization?.onChange(() => controller.abort()) : undefined;
     this.parentSignal?.addEventListener("abort", onParentAbort, { once: true });
     let releaseSessionId = input.sessionId;
     try {
@@ -160,9 +160,9 @@ export class AgentConversation {
       }
       if (input.source === "schedule" && input.consumerSessionId && this.options.consumerAuthorization) {
         try {
-          this.options.consumerAuthorization.conversation(sessionId, input.consumerSessionId, input.agentId, existing.revision);
+          await this.options.consumerAuthorization.conversation(sessionId, input.consumerSessionId, input.agentId, existing.revision);
         } catch {
-          this.options.consumerAuthorization.bind(sessionId, input.consumerSessionId, input.agentId, existing.revision);
+          await this.options.consumerAuthorization.bind(sessionId, input.consumerSessionId, input.agentId, existing.revision);
         }
       }
       if (existing.source === "web_consumer") {
@@ -641,12 +641,12 @@ export class AgentConversation {
         try { return (await service.get(input.projectRoot, id)).definition; } catch { return null; }
       }) : null;
       if (!safe) throw new ConsumerAccessError("identity.not_available");
-      const parent = consumerAuth.conversation(sessionId, input.consumerSessionId, input.agentId);
-      const childAuthority = consumerAuth.narrowAuthority(parent, agentId, {
+      const parent = await consumerAuth.conversation(sessionId, input.consumerSessionId, input.agentId);
+      const childAuthority = await consumerAuth.narrowAuthority(parent, agentId, {
         actions: parent.actions, resources: parent.resources, expiresAt: parent.expiresAt,
       });
       const opened = await service.openSession(input.projectRoot, agentId, { source: "web_consumer", sourceRef: sessionId });
-      consumerAuth.bind(opened.id, childAuthority.sessionId, agentId, opened.revision);
+      await consumerAuth.bind(opened.id, childAuthority.sessionId, agentId, opened.revision);
       const child = new AgentConversation(this.options, this.depth + 1, controller.signal);
       const detail = await child.send({
         projectRoot: input.projectRoot, agentId, sessionId: opened.id, consumerSessionId: childAuthority.sessionId,
