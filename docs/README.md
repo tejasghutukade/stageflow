@@ -26,6 +26,7 @@ Stages are **author-defined and domain-agnostic**. Release automation, research 
 |-----|-------------------|
 | [Architecture](architecture.md) | Runtime boundaries, execution flow, persistence, recovery, and design tradeoffs |
 | [Hosted runtime](hosted.md) | Public library contract for embedding one inline pipeline run |
+| [Embedding a Host](embedding-a-host.md) | `stageflow/host`: start a full Host (API, console, `/mcp`) in your own program on stores and model access you supply |
 | [Context and compaction](context-and-compaction.md) | What happens when a stage or agent fills its context window: assignment in the system prompt, tool-output caps, `working_state`, automatic compaction, cost and visibility |
 | [Envelopes](envelopes.md) | Stage handoff contract (`emit_stage_envelope`, artifacts) |
 | [Artifacts](artifacts.md) | Indexed deliverables: what is recorded, what is left out, and how projects scope the index |

@@ -31,6 +31,10 @@ describe("kernel and conformance entries", () => {
       types: "./dist/conformance/index.d.ts",
       import: "./dist/conformance/index.js",
     });
+    expect(pkg.exports["./host"]).toEqual({
+      types: "./dist/host/index.d.ts",
+      import: "./dist/host/index.js",
+    });
     expect(pkg.peerDependencies?.vitest).toBeDefined();
     expect(pkg.peerDependenciesMeta?.vitest?.optional).toBe(true);
   });
@@ -75,5 +79,9 @@ describe("kernel and conformance entries", () => {
 
   it("imports the package root without the OpenUI opt-out set", () => {
     expect(importInCleanEnv(["index.ts"]).openui).toBe("1");
+  }, 120_000);
+
+  it("imports the host entry without the OpenUI opt-out set", () => {
+    expect(importInCleanEnv(["host/index.ts"]).openui).toBe("1");
   }, 120_000);
 });

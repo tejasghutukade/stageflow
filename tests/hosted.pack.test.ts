@@ -83,6 +83,12 @@ describe("packed stageflow package", () => {
           if (parseBlobKey("artifacts/a.txt") !== "artifacts/a.txt") process.exit(3);
         `;
       await execFileAsync("node", ["--input-type=module", "-e", kernelScript], { cwd: consumer });
+      const hostScript = `
+          import { createHost, CreateHostError } from "stageflow/host";
+          if (typeof createHost !== "function") process.exit(1);
+          if (typeof CreateHostError !== "function") process.exit(2);
+        `;
+      await execFileAsync("node", ["--input-type=module", "-e", hostScript], { cwd: consumer });
 
       const rootPkg = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8")) as {
         devDependencies: Record<string, string>;

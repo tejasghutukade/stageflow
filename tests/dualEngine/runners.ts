@@ -465,7 +465,8 @@ async function withFakeBrowser<T>(
       else process.env[key] = value;
     }
     resetGlobalStageflowHomeForTests();
-    await rm(root, { recursive: true, force: true });
+    // Browser teardown can still be writing session and lock files when the run reports done; retry on ENOTEMPTY.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

@@ -113,6 +113,10 @@ export async function createAgentHostContext(options: {
   agentDir: string;
   connection: Parameters<typeof validateChatBindingArgs>[0];
   channels?: Pick<ChannelService, "list" | "host">;
+  /** The Host's revision store, for agent channels. Default: the SQLite one on `connection`. */
+  revisions?: Pick<import("../catalog/revisionStore.js").RevisionStore, "getChannel">;
+  /** The Host's webhook and delivery dedupe. Default: the SQLite one on `connection`. */
+  inboundEvents?: import("../inbound/inboundEventStore.js").InboundEventStore;
   backend?: ConversationBackend;
   environment?: AgentEnvironment;
   otlpSink?: OtlpSink | undefined;
@@ -151,8 +155,8 @@ export async function createAgentHostContext(options: {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const service = new AgentService({
     store: new SqliteAgentStore(options.connection),
-    inboundEvents: new SqliteInboundEventStore(options.connection),
-    channels: new SqliteRevisionStore(options.connection),
+    inboundEvents: options.inboundEvents ?? new SqliteInboundEventStore(options.connection),
+    channels: options.revisions ?? new SqliteRevisionStore(options.connection),
     functions: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),

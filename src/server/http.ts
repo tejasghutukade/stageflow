@@ -98,6 +98,13 @@ import { runsGetCall, readJsonBody, readBodyBytes, HttpBodyError, decodePathSegm
 const auditLog = rootLogger.child({ component: "audit" });
 
 
+/** A started operator console Host: the HTTP envelope, its shutdown controller and the bootstrap behind it. */
+export type UiServerHandle = HttpHostEnvelope & {
+  shutdown: ShutdownController;
+  consoleLogin: StageflowHostBootstrap["consoleLogin"];
+  boot: StageflowHostBootstrap;
+};
+
 export type UiServerOptions = {
   agent: StagePort;
   cwd?: string;
@@ -125,6 +132,13 @@ export type UiServerOptions = {
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
   /** Test seam: inject a fake model catalog into Host bootstrap. */
   modelCatalog?: ModelCatalog;
+  /** Host stores and model access an embedder supplies; see `StageflowHostOptions`. */
+  runEvents?: StageflowHostOptions["runEvents"];
+  revisions?: StageflowHostOptions["revisions"];
+  timerStore?: StageflowHostOptions["timerStore"];
+  inboundEvents?: StageflowHostOptions["inboundEvents"];
+  modelAccess?: StageflowHostOptions["modelAccess"];
+  env?: NodeJS.ProcessEnv;
 };
 
 /** Raw bytes, unparsed — for callers (webhook signature verification) that need the exact wire body. */
@@ -859,11 +873,11 @@ async function launchUiServer(
   host: string,
   port: number,
   uiDistDir: string,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
+): Promise<UiServerHandle> {
   const { cwd, agentDir, rootDir } = boot;
   const providerAuthContext = boot.providerAuthContext;
-  const allowedHosts = options.allowedHosts ?? resolveAllowedHosts();
-  const controlTokens = options.controlTokens ?? loadControlTokens();
+  const allowedHosts = options.allowedHosts ?? resolveAllowedHosts(options.env);
+  const controlTokens = options.controlTokens ?? loadControlTokens(options.env);
 
   let shutdown: ShutdownController | undefined;
   const routes: OperatorRoutes | ((ctx: HttpHostRouteContext) => Promise<boolean>) =
@@ -931,8 +945,8 @@ async function launchUiServer(
       listenHost: host,
       port: envelope.port,
       allowedHosts,
-      publicUrl: resolveHostInfo().publicUrl,
-      publicChatUrl: resolveHostInfo().publicChatUrl,
+      publicUrl: resolveHostInfo(options.env).publicUrl,
+      publicChatUrl: resolveHostInfo(options.env).publicChatUrl,
     }),
     hostPort: envelope.port,
     listenHost: host,
@@ -942,7 +956,7 @@ async function launchUiServer(
   boot.sandboxOrigins = sandbox.origins;
   if (boot.sandboxAdvertised) {
     boot.sandboxAdvertised.origins = [...sandbox.origins];
-    boot.sandboxAdvertised.cardsReachable = htmlCardsReachable(sandbox.origins, resolveHostInfo().publicUrl, resolveHostInfo().publicChatUrl);
+    boot.sandboxAdvertised.cardsReachable = htmlCardsReachable(sandbox.origins, resolveHostInfo(options.env).publicUrl, resolveHostInfo(options.env).publicChatUrl);
   }
   attachSandboxShutdown(envelope.server, sandbox);
   shutdown = installShutdownController({
@@ -978,12 +992,12 @@ async function launchUiServer(
     }
     if ("dispose" in routes) void routes.dispose();
   });
-  return { ...envelope, shutdown, consoleLogin: boot.consoleLogin };
+  return { ...envelope, shutdown, consoleLogin: boot.consoleLogin, boot };
 }
 
 export async function startUiServer(
   options: UiServerOptions,
-): Promise<HttpHostEnvelope & { shutdown: ShutdownController; consoleLogin: StageflowHostBootstrap["consoleLogin"] }> {
+): Promise<UiServerHandle> {
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? DEFAULT_PORT;
   const uiDistDir = options.uiDistDir ?? defaultUiDistDir();

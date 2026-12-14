@@ -1,0 +1,176 @@
+/**
+ * Public entry `stageflow/host`: start a Host on stores and model access the caller supplies.
+ *
+ * The Host serves what `sf ui` serves: the HTTP API, the operator console, `/mcp`, and the control-token and
+ * Host-header checks. Every store not given falls back to today's local implementation (SQLite under
+ * `$STAGEFLOW_HOME`, artifact content on disk), so a caller can swap one store at a time.
+ * Option names here are semver-stable. See docs/embedding-a-host.md.
+ */
+import type { StagePort } from "../agent/port.js";
+import { globalStageBackendFromManifest, resolveStagePort } from "../agent/resolveStagePort.js";
+import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
+import type { BlobStore } from "../blobs/blobStore.js";
+import type { RevisionStore } from "../catalog/revisionStore.js";
+import type { RunEventStore } from "../engine/eventStore.js";
+import type { InboundEventStore } from "../inbound/inboundEventStore.js";
+import type { ModelAccess } from "../models/modelAccess.js";
+import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
+import { runEventStoreFromStore } from "../runstore/createStore.js";
+import type { RunStore } from "../runstore/port.js";
+import { engineFromEnv } from "../runtime/engineChoice.js";
+import type { RunManager } from "../runtime/runManager.js";
+import type { AllowedHosts } from "../server/allowedHosts.js";
+import type { ControlTokens } from "../server/controlToken.js";
+import { DEFAULT_PORT } from "../server/createHttpHost.js";
+import { startUiServer, type UiServerHandle } from "../server/http.js";
+import type { TimerStore } from "../timers/timerStore.js";
+
+/** The kernel stores a Host runs on. Each one left out is the local implementation. */
+export type HostStores = {
+  /** Runs, stages and attempts. Default: SQLite under `$STAGEFLOW_HOME`. */
+  run?: RunStore;
+  /** The next engine's event log (`SF_ENGINE=next`). Default: the run store's own, which only the SQLite store keeps. */
+  runEvents?: RunEventStore;
+  /** Pipeline and agent revisions runs pin, and channels. Default: the run store's `revisions`. */
+  revisions?: RevisionStore;
+  /** Durable timers: schedule triggers, GitHub polls, agent schedules. Default: SQLite, or memory with an injected run store. */
+  timers?: TimerStore;
+  /** Webhook and agent delivery dedupe. Default: SQLite, or memory with an injected run store. */
+  inboundEvents?: InboundEventStore;
+};
+
+export type CreateHostOptions = {
+  stores?: HostStores;
+  /** Artifact content. Default: files under `$STAGEFLOW_HOME/artifacts`. Hosts running in one process must agree on it. */
+  blobs?: BlobStore;
+  /** How the Host opens model runtimes. Default: the local implementation and `$STAGEFLOW_HOME` credentials. */
+  modelAccess?: ModelAccess;
+  /** Runs stage attempts. Default: the backend the manifest selects, as `sf ui` uses. */
+  agent?: StagePort;
+  /** Address to listen on. Default `127.0.0.1` and port 3847; port 0 picks a free port. */
+  listen?: { host?: string; port?: number };
+  /** Project root runs default to. Default: the project that contains `cwd`. */
+  rootDir?: string;
+  /** Where the Host resolves its Stageflow context from. Default: `process.cwd()`. */
+  cwd?: string;
+  /** Host header allow list. Default: read from the environment, as `sf ui` does. */
+  allowedHosts?: AllowedHosts;
+  /** Bearer tokens the API and `/mcp` accept. Default: read from the environment and `$STAGEFLOW_HOME`. */
+  controlTokens?: ControlTokens;
+  /** Built console assets. Default: the package's `dist/ui`. */
+  uiDistDir?: string;
+  /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
+  env?: NodeJS.ProcessEnv;
+};
+
+export type StageflowHost = {
+  /** Base URL of the operator console and HTTP API. */
+  url: string;
+  /** URL of the MCP endpoint. */
+  mcpUrl: string;
+  port: number;
+  /** The run store the Host serves, wrapped with its change notifications. */
+  store: RunStore;
+  manager: RunManager;
+  /**
+   * Stop serving. Runs in flight are not failed or cancelled: a Host started later on the same stores resumes
+   * them. Injected stores are left open; they belong to the caller. A run store the Host opened itself is closed.
+   */
+  close(): Promise<void>;
+};
+
+export class CreateHostError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CreateHostError";
+  }
+}
+
+export async function createHost(options: CreateHostOptions = {}): Promise<StageflowHost> {
+  const stores = options.stores ?? {};
+  const env = options.env ?? process.env;
+  if (
+    stores.run !== undefined &&
+    stores.runEvents === undefined &&
+    runEventStoreFromStore(stores.run) === undefined &&
+    engineFromEnv(process.env) === "next"
+  ) {
+    throw new CreateHostError(
+      "SF_ENGINE=next needs stores.runEvents: the injected run store keeps no run event log",
+    );
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const agent =
+    options.agent ??
+    resolveStagePort({ global: globalStageBackendFromManifest((await resolveStageflowContext(cwd)).manifest) });
+  let uninstallBlobs: () => void;
+  try {
+    uninstallBlobs = claimArtifactBlobStore(options.blobs);
+  } catch (error) {
+    if (error instanceof Error && error.message === ARTIFACT_BLOBS_CONFLICT) throw new CreateHostError(error.message);
+    throw error;
+  }
+  let started: UiServerHandle;
+  try {
+    started = await startUiServer({
+      agent,
+      cwd,
+      env,
+      host: options.listen?.host ?? "127.0.0.1",
+      port: options.listen?.port ?? DEFAULT_PORT,
+      ...(options.rootDir !== undefined ? { rootDir: options.rootDir } : {}),
+      ...(stores.run !== undefined ? { store: stores.run } : {}),
+      ...(stores.runEvents !== undefined ? { runEvents: stores.runEvents } : {}),
+      ...(stores.revisions !== undefined ? { revisions: stores.revisions } : {}),
+      ...(stores.timers !== undefined ? { timerStore: stores.timers } : {}),
+      ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
+      ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
+      ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
+      ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
+      ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),
+    });
+  } catch (error) {
+    uninstallBlobs();
+    throw error;
+  }
+  const { boot, manager, store } = started;
+  if (manager === undefined || store === undefined) {
+    const reason = boot.serveBlocked?.reason ?? "the Host started without a run store";
+    await closeHandle(started);
+    uninstallBlobs();
+    throw new CreateHostError(`Host cannot serve: ${reason}`);
+  }
+  let closing: Promise<void> | undefined;
+  return {
+    url: started.url,
+    mcpUrl: started.mcpUrl,
+    port: started.port,
+    store,
+    manager,
+    close: () =>
+      (closing ??= (async () => {
+        manager.stopAcceptingWork();
+        manager.dropNextEngineLoops();
+        try {
+          await closeHandle(started);
+          // A store the Host opened itself is the Host's to close; injected stores belong to the caller.
+          if (stores.run === undefined) await store.close();
+        } finally {
+          uninstallBlobs();
+        }
+      })()),
+  };
+}
+
+async function closeHandle(started: UiServerHandle): Promise<void> {
+  const { boot } = started;
+  boot.stopGcInterval();
+  boot.stopScheduleSource();
+  boot.stopGithubPollSource();
+  boot.stopEmailSource();
+  await boot.stopTimerDriver();
+  await new Promise<void>((resolve, reject) => {
+    started.server.close((error) => (error ? reject(error) : resolve()));
+    started.server.closeAllConnections?.();
+  });
+}
