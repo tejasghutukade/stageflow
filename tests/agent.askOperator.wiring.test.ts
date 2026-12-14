@@ -63,6 +63,7 @@ const freeTextAnswer2 = {
 async function freshInput(): Promise<StageRunInput> {
   const root = await mkdtemp(path.join(tmpdir(), "sf-ask-wire-"));
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(root, "clarify"),
     stage: {
       id: "clarify",
@@ -286,7 +287,8 @@ describe("ask_operator wiring (U3)", () => {
         },
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),

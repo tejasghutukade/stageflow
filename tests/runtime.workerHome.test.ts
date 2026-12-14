@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,7 +40,7 @@ describe("stage worker home", () => {
       cliEntry: workerPath,
       env: { RECORD_PATH: recordPath },
     });
-    await launcher.launch({ runId: "r1", stageId: "s1", rootDir: root });
+    await launcher.launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "s1", rootDir: root });
     const recorded = JSON.parse(await readFile(recordPath, "utf8")) as {
       argv: string[];
       home?: string;

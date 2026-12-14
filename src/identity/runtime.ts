@@ -4,7 +4,7 @@ import path from "node:path";
 import { SignJWT, exportJWK, generateKeyPair, importJWK, jwtVerify, type JWK } from "jose";
 import { z } from "zod";
 import { ChannelSecretStore } from "../channels/secretStore.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import { ConsumerAuthorization } from "./authorization.js";
@@ -63,6 +63,8 @@ export type OrdersTestResult =
   | { ok: false; reason: "not_configured" | "no_credential" | "no_signing_key" | "failed" };
 
 export type ConsumerIdentityRuntimeOptions = {
+  /** Whose identity rows and secrets this runtime keeps. */
+  owner: OwnerScope;
   /** `$STAGEFLOW_HOME`. Settings and the identity database live under `identity/`. */
   homeDir: string;
   /** Where the order API credential and the signing key live (`identity` namespace). Wins over `secretsFile`. */
@@ -94,6 +96,7 @@ function setupRequired(): never {
  */
 export class ConsumerIdentityRuntime {
   readonly workspaceId: string;
+  private readonly owner: OwnerScope;
   private readonly dir: string;
   private readonly settingsFile: string;
   private readonly secrets: ChannelSecretStore;
@@ -107,6 +110,7 @@ export class ConsumerIdentityRuntime {
   private resourceTypes: ResourceTypeDefinition[] = DEFAULT_RESOURCE_TYPES;
 
   constructor(options: ConsumerIdentityRuntimeOptions) {
+    this.owner = options.owner;
     this.workspaceId = options.workspaceId?.trim() || "local";
     this.dir = path.join(options.homeDir, "identity");
     this.settingsFile = path.join(this.dir, "settings.json");
@@ -114,7 +118,7 @@ export class ConsumerIdentityRuntime {
     this.secrets = new ChannelSecretStore(
       options.secretSource ??
         createFileSecretSource({ credentialRoot: path.dirname(options.secretsFile!), home: options.homeDir }),
-      LOCAL_OWNER,
+      this.owner,
       "identity",
     );
     this.allowLoopback = options.allowLoopback === true;
@@ -296,8 +300,8 @@ export class ConsumerIdentityRuntime {
     const store = new SqliteIdentityStore(path.join(this.dir, "consumer-identity.db"));
     let access: IdentityAccess;
     try {
-      store.claimWorkspace(LOCAL_OWNER, this.workspaceId);
-      access = { port: store, owner: LOCAL_OWNER, workspaceId: this.workspaceId };
+      store.claimWorkspace(this.owner, this.workspaceId);
+      access = { port: store, owner: this.owner, workspaceId: this.workspaceId };
     } catch (error) {
       store.closeSync();
       throw error;

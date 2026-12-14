@@ -270,7 +270,7 @@ export async function readPublishedArtifactContent(
     let bytes: Buffer;
     try {
       bytes = await ioPromise(() =>
-        readStoredArtifactFile(storageKeyForRecord(record), row.version, row.relative_path!),
+        readStoredArtifactFile(scope, storageKeyForRecord(record), row.version, row.relative_path!),
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

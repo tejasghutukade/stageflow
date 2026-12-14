@@ -1,5 +1,5 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -42,7 +42,6 @@ import type { StageConfig } from "../src/types/stage.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const cleanups: Array<() => Promise<void>> = [];
@@ -184,6 +183,7 @@ function publishTool(
   workspace = "/tmp/run-ws",
 ) {
   return createPublishArtifactTool({
+    owner: LOCAL_OWNER,
     runWorkspaceDir: workspace,
     stageId: "publish-note",
     attempt: 1,
@@ -461,17 +461,17 @@ describe("session publish adapter", () => {
     const result = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
         source: { runId: "run-1", stageId: "publish-note", attempt: 2 },
       },
       { id: "weekly-note", kind: "static.markdown", title: "Weekly", bytes: Buffer.from("# Weekly\n") },
     );
     expect(result).toMatchObject({ key: "stage:publish-note:publish-note/weekly-note", version: 1 });
-    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt: 2 })).toEqual([
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: "run-1", stageId: "publish-note", attempt: 2 })).toEqual([
       "weekly-note",
     ]);
-    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt: 1 })).toEqual([]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: "run-1", stageId: "publish-note", attempt: 1 })).toEqual([]);
     const row = db.prepare(`SELECT source, source_run_id, source_stage_id, source_attempt FROM artifacts WHERE id = ?`).get("weekly-note") as {
       source: string;
       source_run_id: string;
@@ -516,6 +516,7 @@ describe("worker IPC", () => {
       pipelineId: "publish-note",
       stage,
       attempt: 3,
+    owner: LOCAL_OWNER,
     });
     expect(result).toEqual({ type: "succeeded" });
     const db = sqliteConnectionFromStore(store);
@@ -551,6 +552,7 @@ describe("worker IPC", () => {
       pipelineId: "publish-note",
       stage,
       attempt: 1,
+    owner: LOCAL_OWNER,
     });
     expect(result).toEqual({ type: "failed", reason: "artifact.too_large" });
     const db = sqliteConnectionFromStore(store);
@@ -637,14 +639,14 @@ describe("expect attempts and eval publishes", () => {
       publishSessionArtifact(
         { stores: sqlitePublishStores(db), roots },
         {
-          owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+          ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
           projectRoot: project,
           source: { runId, stageId: "publish-note", attempt },
         },
         body,
       );
     await publish("run-1", 1);
-    const ids = (attempt: number) => listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: "run-1", stageId: "publish-note", attempt });
+    const ids = (attempt: number) => listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: "run-1", stageId: "publish-note", attempt });
     await expect(
       assertPreEmitChecks(
         { status: "success", summary: "ok", artifacts: [], payload: {} },
@@ -701,7 +703,7 @@ describe("expect attempts and eval publishes", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
         source: { runId: evalRun.runId, stageId: "publish-note", attempt: 1 },
       },
@@ -710,7 +712,7 @@ describe("expect attempts and eval publishes", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
         source: { runId: normal.runId, stageId: "publish-note", attempt: 1 },
       },
@@ -720,9 +722,9 @@ describe("expect attempts and eval publishes", () => {
       { id: "eval-note", hidden: 1 },
       { id: "visible-note", hidden: 0 },
     ]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { q: "note", limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
-    await expect(readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "stage:publish-note:publish-note", "eval-note", project, roots)).rejects.toThrow(/not found|artifact.not_found/i);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { q: "note", limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.id)).toEqual(["visible-note"]);
+    await expect(readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:publish-note:publish-note", "eval-note", project, roots)).rejects.toThrow(/not found|artifact.not_found/i);
     const lines: string[] = [];
     const code = await runArtifactCommand(["list", "--json"], {
       cwd: project,
@@ -754,13 +756,13 @@ describe("expect attempts and eval publishes", () => {
     const owner = { kind: "stage" as const, pipeline: "publish-note", stage: "publish-note" };
     const first = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
-      { owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 1 } },
+      { ownerScope: LOCAL_OWNER, owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 1 } },
       { id: "note", kind: "static.markdown", title: "Production", bytes: Buffer.from("# production\n") },
     );
     const before = db.prepare(`SELECT key, hidden, current_version, title FROM artifacts WHERE id = 'note'`).all();
     const evalPublish = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
-      { owner, projectRoot: project, source: { runId: evalRun.runId, stageId: "publish-note", attempt: 1 } },
+      { ownerScope: LOCAL_OWNER, owner, projectRoot: project, source: { runId: evalRun.runId, stageId: "publish-note", attempt: 1 } },
       { id: "note", kind: "static.markdown", title: "Eval copy", bytes: Buffer.from("# eval copy\n") },
     );
     expect(evalPublish.key).toBe("eval:stage:publish-note:publish-note/note");
@@ -768,21 +770,22 @@ describe("expect attempts and eval publishes", () => {
       db.prepare(`SELECT key FROM artifacts WHERE id = 'note' AND hidden = 0`).pluck().get(),
     )).toEqual(before[0]);
     expect(db.prepare(`SELECT hidden FROM artifacts WHERE key LIKE '%eval:stage:%'`).get()).toEqual({ hidden: 1 });
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.title)).toEqual(["Production"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20 }, roots)).artifacts.map((row) => row.title)).toEqual(["Production"]);
     const again = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
-      { owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 2 } },
+      { ownerScope: LOCAL_OWNER, owner, projectRoot: project, source: { runId: production.runId, stageId: "publish-note", attempt: 2 } },
       { id: "note", kind: "static.markdown", title: "Production 2", bytes: Buffer.from("# production two\n") },
     );
     expect(again.version).toBe(2);
     expect(again.key).toBe(first.key);
     expect(
-      await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
+      await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: evalRun.runId, stageId: "publish-note", attempt: 1 }),
     ).toEqual(["note"]);
     const listed = await withPublishedArtifacts(store, evalRun.runId, [{ stage_id: "publish-note", status: "succeeded" }]);
     expect(listed[0]?.published_artifacts?.[0]?.key).toBe("eval:stage:publish-note:publish-note/note");
     await expect(
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner: { kind: "stage", pipeline: "eval:publish-note", stage: "publish-note" },
         projectRoot: project,
         id: "note",
@@ -813,7 +816,7 @@ describe("expect attempts and eval publishes", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "pipe-p", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "pipe-p", stage: "publish-note" },
         projectRoot: rootA,
         source: { runId: runA.runId, stageId: "publish-note", attempt: 1 },
       },
@@ -822,7 +825,7 @@ describe("expect attempts and eval publishes", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "pipe-q", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "pipe-q", stage: "publish-note" },
         projectRoot: rootB,
         source: { runId: runB.runId, stageId: "publish-note", attempt: 1 },
       },
@@ -841,16 +844,16 @@ describe("expect attempts and eval publishes", () => {
       { key: "stage:pipe-q:publish-note/note", version: 1, kind: "static.markdown", title: "From Q" },
     ]);
     expect((await withPublishedArtifacts(store, runC.runId, stages))[0]?.published_artifacts).toBeUndefined();
-    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runA.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
-    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runB.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
-    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runC.runId, stageId: "publish-note", attempt: 1 })).toEqual([]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: runA.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: runB.runId, stageId: "publish-note", attempt: 1 })).toEqual(["note"]);
+    expect(await listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: runC.runId, stageId: "publish-note", attempt: 1 })).toEqual([]);
     await expect(
       assertPreEmitChecks(
         { status: "success", summary: "ok", artifacts: [], payload: {} },
         {
           expectedArtifactIds: ["note"],
           readPublishedArtifactIds: async () =>
-            listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: runB.runId, stageId: "publish-note", attempt: 1 }),
+            listPublishedIdsForAttempt(sqlitePublishStores(db), LOCAL_OWNER, { runId: runB.runId, stageId: "publish-note", attempt: 1 }),
         },
       ),
     ).resolves.toBeUndefined();

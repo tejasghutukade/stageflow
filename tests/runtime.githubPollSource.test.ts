@@ -1,3 +1,5 @@
+import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -115,6 +117,8 @@ describe("GithubPollSource", () => {
       ]);
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -170,6 +174,8 @@ describe("GithubPollSource", () => {
       ]);
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -211,6 +217,8 @@ describe("GithubPollSource", () => {
       ]);
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -258,6 +266,8 @@ describe("GithubPollSource", () => {
       ]);
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -290,6 +300,8 @@ describe("GithubPollSource", () => {
       const logError = vi.fn();
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -320,6 +332,8 @@ describe("GithubPollSource", () => {
       const logError = vi.fn();
 
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: {},
@@ -352,6 +366,8 @@ describe("GithubPollSource", () => {
       });
       const { client } = scriptedClient([{ status: 200, etag: "W/\"etag-1\"", items: [seedPr] }]);
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -423,6 +439,8 @@ describe("GithubPollSource", () => {
         },
       ]);
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -485,6 +503,8 @@ describe("GithubPollSource", () => {
         { status: 200, etag: "W/\"etag-2\"", items: [coldAged, seedPr] },
       ]);
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -543,6 +563,8 @@ describe("GithubPollSource", () => {
         { status: 200, etag: "W/\"etag-2\"", items: [pushedPr] },
       ]);
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -608,6 +630,8 @@ describe("GithubPollSource", () => {
         { status: 200, etag: "W/\"etag-2\"", items: [metaPr] },
       ]);
       const source = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store,
         cwd: root,
         env: { GH_TOKEN: "test-token" },
@@ -736,6 +760,8 @@ describe("defaultCreateGithubClient", () => {
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       const missing = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store, cwd: root, env: { GH_TOKEN: "env-token" }, logError,
         secrets: { get: () => undefined },
         createGithubClient: (token) => { tokens.push(token); return client; },
@@ -745,6 +771,8 @@ describe("defaultCreateGithubClient", () => {
       expect(logError).toHaveBeenCalledWith(expect.stringContaining("store:trigger.github-store.secret"));
 
       const present = new GithubPollSource({
+  owner: LOCAL_OWNER,
+  timers: new MemoryTimerStore(),
         store, cwd: root, env: {}, logError,
         secrets: { get: (name) => (name === "trigger.github-store.secret" ? "store-token" : undefined) },
         createGithubClient: (token) => { tokens.push(token); return client; },

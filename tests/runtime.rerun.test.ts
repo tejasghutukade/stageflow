@@ -58,6 +58,7 @@ describe("run manager re-run", () => {
     ]);
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       cwd: fixtures,
       store,
@@ -118,6 +119,7 @@ describe("run manager re-run", () => {
     };
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       cwd: fixtures,
       store,
@@ -221,7 +223,8 @@ describe("run manager re-run", () => {
       { type: "emit", envelope: envelope("plan", "success") },
     ]);
 
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -268,7 +271,8 @@ describe("run manager re-run", () => {
       successEnvelope("2b"),
       successEnvelope("3b"),
     ]);
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,

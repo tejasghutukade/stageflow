@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,6 +60,7 @@ async function input(stage: Partial<StageRunInput["stage"]> = {}): Promise<Stage
   const runWs = await mkdtemp(path.join(tmpdir(), "sf-pi-reminder-"));
   tempDirs.push(runWs);
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(runWs, "clarify"),
     stage: { id: "clarify", system_prompt: "x", model: "anthropic/claude-sonnet-4-5", ...stage },
     task: { id: "t", goal: "g" },

@@ -411,6 +411,7 @@ describe("CLI stub", { timeout: 15_000 }, () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-cli-ci-stamp-"));
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([
         {
           type: "emit",

@@ -85,7 +85,7 @@ export async function purgeSessionArtifacts(
   for (const key of keys) {
     await store.deleteArtifactRows(owner, key);
     try {
-      await removeStoredArtifact(key);
+      await removeStoredArtifact(owner, key);
     } catch (error) {
       console.error(
         `session artifact purge: failed to remove store directory for ${key}: ${

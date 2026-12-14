@@ -7,7 +7,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAgentAdapter } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
-import { ownerScope } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import {
   STAGEFLOW_AGENT_AUTH_PATH_ENV,
@@ -43,7 +43,7 @@ function launchCapturingChildEnv(): Promise<Record<string, string>> {
   }) as never;
   const launcher = new StageProcessLauncher({ forkFn, cliEntry: "unused" });
   return launcher
-    .launch({ runId: "r1", stageId: "s1", rootDir: process.cwd(), attemptHome: path.join(os.tmpdir(), "sf-empty-attempt-home") })
+    .launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "s1", rootDir: process.cwd(), attemptHome: path.join(os.tmpdir(), "sf-empty-attempt-home") })
     .then(() => captured);
 }
 
@@ -139,6 +139,7 @@ async function withSplitCredentialRoot<T>(
 
 function stageInput(roots: StageRoots, model = "anthropic/claude-sonnet-4-5"): StageRunInput {
   return {
+    owner: LOCAL_OWNER,
     roots,
     stage: {
       id: "clarify",

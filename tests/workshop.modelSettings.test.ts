@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { LAST_RESORT_MODEL, ModelCatalog } from "../src/models/catalog.js";
 import {
@@ -225,6 +226,7 @@ describe("Save As destination behavior", () => {
     );
     writeFactorySettings(root, { workshopModel: MODEL });
     const catalog = new ModelCatalog({
+      owner: LOCAL_OWNER,
       cwd: root,
       createRuntime: async () => ({
         getProviders: () => [],

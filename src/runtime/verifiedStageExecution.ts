@@ -36,7 +36,7 @@ import {
 } from "../browser/loginCheck.js";
 import type { StageRoots } from "./stageRoots.js";
 import type { FunctionCheckScope } from "../envelope/functionVerification.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import { createLocalToolExecutor } from "../toolExecutor/local.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
@@ -71,9 +71,10 @@ type VerifyRoots = Pick<StageRoots, "cwd" | "checkoutRoot" | "containerName" | "
 export function verifyCommandExecutor(options: {
   roots: VerifyRoots;
   id: string;
+  owner: OwnerScope;
   commandEnv?: NodeJS.ProcessEnv;
 }): ToolExecutor {
-  const { roots, id, commandEnv } = options;
+  const { roots, id, owner, commandEnv } = options;
   if (roots.containerName !== undefined) {
     const root =
       roots.checkoutRoot !== undefined && roots.cwd === roots.checkoutRoot
@@ -81,14 +82,14 @@ export function verifyCommandExecutor(options: {
         : SANDBOX_MOUNT_PATH;
     const shellEnv = sandboxBrowserEnv({ ...process.env, ...commandEnv });
     return createContainerToolExecutor({
-      workspace: { owner: LOCAL_OWNER, id, root },
+      workspace: { owner, id, root },
       containerName: roots.containerName,
       ...(roots.containerDockerBin !== undefined ? { dockerBin: roots.containerDockerBin } : {}),
       ...(shellEnv !== undefined ? { shellEnv } : {}),
     });
   }
   return createLocalToolExecutor({
-    workspace: { owner: LOCAL_OWNER, id, root: roots.cwd },
+    workspace: { owner, id, root: roots.cwd },
     ...(commandEnv !== undefined
       ? { spawnHook: (context) => ({ ...context, env: commandEnv }) }
       : {}),
@@ -99,9 +100,9 @@ export function verifyCommandExecutor(options: {
  * The checkout snapshot reads the Host checkout, which the sandbox desk syncs back before verify. A
  * worktree's `.git` copied into the container points at a Host path, so git cannot run there yet.
  */
-function checkoutExecutor(checkoutRoot: string, id: string): ToolExecutor {
+function checkoutExecutor(checkoutRoot: string, id: string, owner: OwnerScope): ToolExecutor {
   return createLocalToolExecutor({
-    workspace: { owner: LOCAL_OWNER, id, root: checkoutRoot },
+    workspace: { owner, id, root: checkoutRoot },
   });
 }
 
@@ -173,6 +174,11 @@ export function createVerifiedStageExecution(options: {
     options;
   const contract = dag?.nodes.find((node) => node.id === stageId)?.completion;
   const executorId = `${runId}:${stageId}:${attempt}`;
+  let cachedOwner: OwnerScope | undefined;
+  const runOwner = async (): Promise<OwnerScope> => {
+    cachedOwner ??= ownerScope((await store.readRunMeta(runId)).ownerScope);
+    return cachedOwner;
+  };
   let checkout: CheckoutCapability | undefined;
   let checkoutBefore: CheckoutSnapshot | undefined;
   let checkoutError: string | undefined;
@@ -188,7 +194,7 @@ export function createVerifiedStageExecution(options: {
         return;
       }
       checkout = createGitCheckoutCapability(
-        checkoutExecutor(roots.checkoutRoot, executorId),
+        checkoutExecutor(roots.checkoutRoot, executorId, await runOwner()),
       );
       try {
         const baseline = await resolveStageCheckoutBaseline({
@@ -232,6 +238,7 @@ export function createVerifiedStageExecution(options: {
           commandExecutor: verifyCommandExecutor({
             roots,
             id: executorId,
+            owner: await runOwner(),
             ...(commandEnv !== undefined ? { commandEnv } : {}),
           }),
           gates: gateDecisionsForAttempt({ store, runId, stageId, attempt }),

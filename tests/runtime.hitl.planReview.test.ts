@@ -115,7 +115,8 @@ describe("runtime HITL plan-review proving (U3)", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("plan-review-proving"),
@@ -188,7 +189,8 @@ describe("runtime HITL plan-review proving (U3)", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("plan-review-proving"),
@@ -257,6 +259,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
       },
     ]);
     const manager2 = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,
@@ -311,7 +314,8 @@ describe("runtime HITL plan-review proving (U3)", () => {
             },
           },
         ]);
-        const manager = new RunManager({ agent, store, cwd: fixtures });
+        const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
         const started = await manager.startRun({
           owner: LOCAL_OWNER,
           pipeline: pipelinePath("single"),

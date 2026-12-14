@@ -57,8 +57,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       waitRequests: ["need-input"],
       envelope: waitEnvelope,
     });
-    const handle = agent.openStage({
-      roots: buildStageRoots(store.getWorkspaceDir(run.runId), "clarify"),
+    const handle = agent.openStage({ owner: LOCAL_OWNER, roots: buildStageRoots(store.getWorkspaceDir(run.runId), "clarify"),
       stage: {
         id: "clarify",
         system_prompt: "x",
@@ -177,6 +176,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       };
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,

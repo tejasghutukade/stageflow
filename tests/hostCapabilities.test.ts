@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createOAuthLoginSessionManager } from "../src/agent/oauthSessionManager.js";
 import { makeMutationLock } from "../src/agent/providerAuth.js";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
@@ -332,6 +333,7 @@ describe("validation and stored runs", () => {
       await writeFile(pipeline, ["id: p", "stages:", "  - id: worker", "    uses: ./stages/worker.yaml", ""].join("\n"));
       const store = createRunStore({ rootDir: storeRoot });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([{ type: "never_emit" }, { type: "emit", envelope: okEnvelope("worker") }]),
         store,
         cwd: root,

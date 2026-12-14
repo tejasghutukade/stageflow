@@ -220,7 +220,7 @@ connections:
     secrets: { token: env:CH_FEATURE_TOKEN }
 `,
     );
-    const host = createChannelHost(root);
+    const host = createChannelHost(root, { owner: LOCAL_OWNER });
     const stage = {
       id: "notify",
       system_prompt: "x",
@@ -374,7 +374,7 @@ connections:
       const db = sqliteConnectionFromStore(store)!;
       const roots = await catalogRootsForArtifacts(store);
       const body = {
-        owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
         projectRoot: registered,
         id: "weekly",
         kind: "static.markdown",

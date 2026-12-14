@@ -15,7 +15,7 @@ import { consoleUrl } from "../mcp/writeTarget.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
@@ -61,13 +61,14 @@ export type AgentHostContext = {
 
 /** Read-only lookups the editor warnings use: `.mcp.json`, skills, and channel connections. */
 export function createAgentEnvironment(options: {
+  owner: OwnerScope;
   agentDir: string;
   cwd: string;
   channels?: Pick<ChannelService, "list">;
   channelHost?: () => ChannelHost | undefined;
   modelCatalog?: Pick<ModelCatalog, "snapshot" | "defaultModel">;
 }): AgentEnvironment {
-  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd });
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd, owner: options.owner });
   return {
     async mcpServerNames(projectRoot) {
       const catalog = await listProjectMcpCatalog(projectRoot);
@@ -106,6 +107,7 @@ export function createAgentEnvironment(options: {
  * since nothing can resume them.
  */
 export async function createAgentHostContext(options: {
+  hostOwner: OwnerScope;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
@@ -154,6 +156,7 @@ export async function createAgentHostContext(options: {
 }): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const service = new AgentService({
+    owner: options.hostOwner,
     store: new SqliteAgentStore(options.connection),
     inboundEvents: options.inboundEvents ?? new SqliteInboundEventStore(options.connection),
     channels: options.revisions ?? new SqliteRevisionStore(options.connection),
@@ -161,10 +164,11 @@ export async function createAgentHostContext(options: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         new FunctionService({ store: new FunctionStore(options.connection) }).pinSession(projectRoot, sessionId, functionIds),
     },
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(options.connection), HOST_ARTIFACT_OWNER, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(options.connection), options.hostOwner, ids),
     environment:
       options.environment ??
       createAgentEnvironment({
+        owner: options.hostOwner,
         agentDir: options.agentDir,
         cwd: options.cwd,
         ...(options.channels ? { channels: options.channels, channelHost: () => options.channels?.host() } : {}),
@@ -183,6 +187,7 @@ export async function createAgentHostContext(options: {
   const backend =
     options.backend ??
     createPiAgentRuntime({
+      owner: options.hostOwner,
       cwd: options.cwd,
       agentDir: options.agentDir,
       ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
@@ -208,7 +213,7 @@ export async function createAgentHostContext(options: {
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
                 { stores: sqlitePublishStores(db), roots, catalog: artifacts.catalog, programs: artifacts.programs },
-                { owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
+                { ownerScope: options.hostOwner, owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );
             },
@@ -264,7 +269,7 @@ export async function createAgentHostContext(options: {
     chat,
     projectRoot: defaultAgentProjectRoot(options.cwd),
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
-    artifacts: { store: sqliteArtifactStore(options.connection) },
+    artifacts: { store: sqliteArtifactStore(options.connection), owner: options.hostOwner },
     allowedOrigins: (process.env.STAGEFLOW_PUBLIC_CHAT_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())
@@ -297,12 +302,12 @@ export async function createAgentHostContext(options: {
     chat,
     loadArtifact: async (projectRoot, key) => {
       const roots = options.toolkitDeps?.store ? await catalogRootsForArtifacts(options.toolkitDeps.store) : [];
-      return loadChatArtifact(sqliteArtifactStore(options.connection), roots, projectRoot, key);
+      return loadChatArtifact(sqliteArtifactStore(options.connection), options.hostOwner, roots, projectRoot, key);
     },
     query: (artifact, request) =>
       artifacts.queries.queryBinding(
         options.connection,
-        { projectRoot: artifact.projectRoot, projectId: artifact.projectId },
+        { owner: options.hostOwner, projectRoot: artifact.projectRoot, projectId: artifact.projectId },
         artifact.storageKey,
         request,
       ),

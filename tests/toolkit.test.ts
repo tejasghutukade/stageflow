@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { parseAgentDefinition, parseAgentYaml, serializeAgentDefinition, grantedToolIds } from "../src/config/loadAgent.js";
 import type { AgentDefinition } from "../src/config/loadAgent.js";
@@ -330,7 +331,8 @@ describe("conversation-reading grants", () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "sf-toolkit-webchat-"));
     const project = await mkdtemp(path.join(os.tmpdir(), "sf-toolkit-webchat-proj-"));
     try {
-      const service = new AgentService({ stageflowHome: home });
+      const { MemoryAgentStore } = await import("../src/agents/memoryStore.js");
+      const service = new AgentService({ owner: LOCAL_OWNER, store: new MemoryAgentStore() });
       const base = { web_chat: { enabled: true, slug: "abcdefghijklmnop" } };
       const warn = (extra: Record<string, unknown>) =>
         service

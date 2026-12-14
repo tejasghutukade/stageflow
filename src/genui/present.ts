@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { ARTIFACT_TITLE_MAX_CHARS, ArtifactPublishError } from "../artifacts/limits.js";
 import { artifactStorageKey, publicArtifactKey } from "../artifacts/keys.js";
@@ -33,6 +33,7 @@ import { genUiKind } from "./kinds.js";
 import { assertGenUiSize, validateGenUi } from "./validate.js";
 
 export type PresentArtifactInput = {
+  ownerScope: OwnerScope;
   db: Database.Database;
   roots: readonly CatalogRoot[];
   projectRoot: string;
@@ -100,13 +101,14 @@ function kindRequired(allowedKinds: readonly string[]): PresentArtifactResult {
 
 async function readScoped(
   db: Database.Database,
+  ownerScope: OwnerScope,
   roots: readonly CatalogRoot[],
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
 ): Promise<{ record?: Awaited<ReturnType<typeof readArtifact>>; missing: boolean; elsewhere: boolean }> {
   try {
-    return { record: await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots), missing: false, elsewhere: false };
+    return { record: await readArtifact(sqliteArtifactStore(db), ownerScope, ownerKey, id, projectRoot, roots), missing: false, elsewhere: false };
   } catch (error) {
     if (error instanceof ArtifactQueryError && (error.status === 404 || error.status === 409)) {
       return { missing: error.status === 404, elsewhere: error.status === 409 };
@@ -133,11 +135,12 @@ export async function presentInline(input: PresentArtifactInput): Promise<Presen
   const nowMs = input.nowMs ?? Date.now();
   const sessions = input.sessionArtifacts ?? createSessionArtifactScope();
   try {
-    await sessions.assertSessionArtifactCaps(sqliteArtifactStore(input.db), HOST_ARTIFACT_OWNER, sessionId, input.presentedInMessage ?? 1, nowMs);
+    await sessions.assertSessionArtifactCaps(sqliteArtifactStore(input.db), input.ownerScope, sessionId, input.presentedInMessage ?? 1, nowMs);
     const title = presentedTitle(input.title, manifest, program);
     const artifactManifest = entry.toArtifactManifest(manifest, program);
     const published = await runGenUiPort(() =>
       publishArtifact(sqlitePublishStores(input.db), {
+        ownerScope: input.ownerScope,
         owner,
         projectRoot: input.projectRoot,
         id: newSessionArtifactId(),
@@ -259,9 +262,9 @@ export async function presentArtifact(input: PresentArtifactInput): Promise<Pres
   if (input.version !== undefined && (!Number.isInteger(input.version) || input.version < 1)) {
     return toolFailure("artifact.invalid_id", "Version must be a positive integer");
   }
-  const scoped = await readScoped(input.db, input.roots, ownerKey, id, input.projectRoot);
+  const scoped = await readScoped(input.db, input.ownerScope, input.roots, ownerKey, id, input.projectRoot);
   if (!scoped.record) {
-    const anywhere = await readScoped(input.db, input.roots, ownerKey, id, undefined);
+    const anywhere = await readScoped(input.db, input.ownerScope, input.roots, ownerKey, id, undefined);
     if (anywhere.record || anywhere.elsewhere || scoped.elsewhere) {
       return toolFailure("ui.cross_project", "That artifact belongs to another project");
     }
@@ -283,7 +286,7 @@ export async function presentArtifact(input: PresentArtifactInput): Promise<Pres
   if (version !== undefined) {
     if (version > record.version) return toolFailure("artifact.not_found", "That version does not exist");
     if (version < record.version) {
-      const row = await readArtifactVersionRow(sqliteArtifactStore(input.db), HOST_ARTIFACT_OWNER, artifactStorageKey(record.project.id, ownerKey, id), version);
+      const row = await readArtifactVersionRow(sqliteArtifactStore(input.db), input.ownerScope, artifactStorageKey(record.project.id, ownerKey, id), version);
       if (!row) return toolFailure("artifact.not_found", "That version does not exist");
     }
   }

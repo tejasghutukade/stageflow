@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import { isStageTimeoutReason } from "../../agent/stageTimeout.js";
 import { loadPipelineOutcome } from "../../config/loadPipeline.js";
 import { readYamlObject } from "../../config/readYamlObject.js";
-import { LOCAL_OWNER } from "../../owner/ownerScope.js";
+import { getRequestOwner } from "../../owner/context.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import { projectRun } from "../../projection/projectRun.js";
 import { isWaitingProjection } from "../../runread/waitRun.js";
 import type { RunStore, StageSnapshot } from "../../runstore/port.js";
@@ -24,6 +25,8 @@ export const EVAL_RUNNER_BUSY_BACKOFF_MS = { initial: 1_000, max: 5_000 } as con
 export type StageCaseRunnerDeps = {
   manager: Pick<RunManager, "startRun" | "cancelRun">;
   store: Pick<RunStore, "readRun" | "listStageExecutions">;
+  /** Owner of the stage runs this runner starts. Defaults to the request owner. */
+  owner?: () => OwnerScope;
   pollIntervalMs?: number;
   busyBackoffMs?: { initial: number; max: number };
   timeoutGraceMs?: number;
@@ -187,6 +190,7 @@ function failure(
 
 export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunner {
   const { manager, store } = deps;
+  const ownerOf = deps.owner ?? getRequestOwner;
   const pollMs = deps.pollIntervalMs ?? EVAL_RUNNER_POLL_INTERVAL_MS;
   const backoff = deps.busyBackoffMs ?? EVAL_RUNNER_BUSY_BACKOFF_MS;
   const graceMs = deps.timeoutGraceMs ?? EVAL_STAGE_TIMEOUT_GRACE_MS;
@@ -346,7 +350,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
     const startedAt = Date.now();
     let started;
     try {
-      started = await startWithRetry(state, { pipeline, task, projectRoot: plan.projectRoot, origin: "eval", owner: LOCAL_OWNER });
+      started = await startWithRetry(state, { pipeline, task, projectRoot: plan.projectRoot, origin: "eval", owner: ownerOf() });
     } catch (err) {
       if (err instanceof PipelineValidationError) {
         const first = err.result.findings.find((f) => f.severity === "error") ?? err.result.findings[0];

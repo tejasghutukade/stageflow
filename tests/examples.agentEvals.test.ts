@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -38,7 +39,8 @@ async function agentProject(manifest: string | null = MANIFEST) {
   const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
   await store.ensureProject(root);
   cleanups.push(() => store.close());
-  const service = new AgentService({ store: new SqliteAgentStore(connection) });
+  const service = new AgentService({
+  owner: LOCAL_OWNER, store: new SqliteAgentStore(connection) });
   return { root, service };
 }
 

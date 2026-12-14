@@ -1,3 +1,5 @@
+import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,7 +64,8 @@ describe("ScheduleSource", () => {
       const store = createRunStore({ rootDir: await mkdtempHome() });
       const wireRoot = await store.ensureProject(root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
-      const source = new ScheduleSource({ store, cwd: root, now: clock.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire);
@@ -86,7 +89,8 @@ describe("ScheduleSource", () => {
       const store = createRunStore({ rootDir: await mkdtempHome() });
       const wireRoot = await store.ensureProject(root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
-      const source = new ScheduleSource({ store, cwd: root, now: clock.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire);
@@ -123,7 +127,8 @@ describe("ScheduleSource", () => {
       const store = createRunStore({ rootDir: await mkdtempHome() });
       const wireRoot = await store.ensureProject(root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
-      const source = new ScheduleSource({ store, cwd: root, now: clock.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire);
@@ -151,7 +156,8 @@ describe("ScheduleSource", () => {
       const store = createRunStore({ rootDir: await mkdtempHome() });
       const wireRoot = await store.ensureProject(root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
-      const source = new ScheduleSource({ store, cwd: root, now: clock.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire);
@@ -173,7 +179,8 @@ describe("ScheduleSource", () => {
       const store = createRunStore({ rootDir: await mkdtempHome() });
       const wireRoot = await store.ensureProject(root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
-      const source = new ScheduleSource({ store, cwd: root, now: clock.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire); // seed: next_run_at -> 00:01:00

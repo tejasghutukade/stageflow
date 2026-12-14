@@ -32,6 +32,7 @@ async function runSingle(): Promise<{ runId: string; workspaceDir: string; root:
   const root = await mkdtemp(path.join(tmpdir(), "sf-shadow-"));
   const store = createRunStore({ rootDir: root });
   const manager = new RunManager({
+    entryOwner: LOCAL_OWNER,
     agent: new FakeAgent({ type: "emit", envelope }),
     store,
     cwd: FIXTURES_ROOT,
@@ -115,6 +116,7 @@ describe("engine shadow", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shadow-restart-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: new FakeAgent({
         type: "wait_then_emit",
         waitRequests: ["need-input"],
@@ -160,6 +162,7 @@ describe("engine shadow", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shadow-gate-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: new FakeAgent({
         type: "wait_then_emit",
         waitRequests: [{ kind: "free_text", id: "need-input", message: "Go ahead?" }],
@@ -204,6 +207,7 @@ describe("engine shadow", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shadow-retry-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: new FakeAgent({ type: "throw", message: "scripted failure" }),
       store,
       cwd: FIXTURES_ROOT,

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdtemp } from "node:fs/promises";
@@ -12,6 +13,7 @@ import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import type { StagePort } from "../src/agent/port.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { supplierAgent } from "./fixtures/a2a/agents.js";
 
 const env = { PROCUREMENT_TOKEN: "p".repeat(40), OTHER_TOKEN: "o".repeat(40) };
@@ -26,8 +28,9 @@ async function host(agent: StagePort = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-limits-"));
   roots.push(root);
   const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-  const manager = new RunManager({ agent, store, cwd: root });
-  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, connection };
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
+  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, connection, ownerResolver: localOwnerResolver };
   const a2a = await createA2aHost(runtime, configPath, env);
   const server = createServer(async (req, res) => {
     if (!(await a2a.handle(req, res, new URL(req.url!, "http://localhost").pathname))) {

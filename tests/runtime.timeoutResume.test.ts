@@ -129,7 +129,8 @@ describe("timeout resume", () => {
       { type: "throw", message: stageTimeoutReason(timeoutMs) },
       { type: "emit", envelope: okEnvelope("clarify-resumed") },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -223,7 +224,8 @@ describe("timeout resume", () => {
       const root = await mkdtemp(path.join(tmpdir(), "sf-timeout-resume-reject-"));
       const store = createRunStore({ rootDir: root });
       const agent = countingAgent(behaviors);
-      const manager = new RunManager({ agent, store, cwd: fixtures });
+      const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
@@ -279,7 +281,8 @@ describe("timeout resume", () => {
       { type: "never_emit" },
       { type: "emit", envelope: okEnvelope("clarify-resumed") },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -344,7 +347,8 @@ describe("boot auto-resume cap", () => {
           { type: "never_emit" },
           { type: "emit", envelope: okEnvelope("clarify-resumed") },
         ]);
-        const manager = new RunManager({ agent, store, cwd: fixtures });
+        const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
         const started = await manager.startRun({
           owner: LOCAL_OWNER,
           task: SAMPLE_TASK,
@@ -429,7 +433,8 @@ describe("boot auto-resume cap", () => {
         const root = await mkdtemp(path.join(tmpdir(), "sf-auto-resume-off-"));
         const store = createRunStore({ rootDir: root });
         const agent = countingAgent([{ type: "never_emit" }]);
-        const manager = new RunManager({ agent, store, cwd: fixtures });
+        const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
         const started = await manager.startRun({
           owner: LOCAL_OWNER,
           task: SAMPLE_TASK,
@@ -480,7 +485,8 @@ describe("boot auto-resume cap", () => {
           { type: "never_emit" },
           { type: "emit", envelope: okEnvelope("clarify-auto") },
         ]);
-        const manager = new RunManager({ agent, store, cwd: fixtures });
+        const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
         const started = await manager.startRun({
           owner: LOCAL_OWNER,
           task: SAMPLE_TASK,

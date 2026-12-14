@@ -156,7 +156,7 @@ describe("GET /api/update/preflight", () => {
             pipelineDag: linearCompatDagSnapshot(["s1"]),
           });
           await store.createStageExecution(run.runId, "s1");
-          void launcher.launch({ runId: run.runId, stageId: "s1", rootDir: home });
+          void launcher.launch({ runId: run.runId, stageId: "s1", rootDir: home, owner: LOCAL_OWNER });
           await waitFor(() => launcher.activeCount() === 1, { timeout: 3_000 });
           await fetch(`${started.url}/api/update/check`, {
             method: "POST",

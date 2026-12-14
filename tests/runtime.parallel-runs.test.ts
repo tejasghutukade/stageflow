@@ -121,6 +121,7 @@ describe("parallel pipeline runs (U1)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -171,6 +172,7 @@ describe("parallel pipeline runs (U1)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -236,6 +238,7 @@ describe("parallel pipeline runs (U1)", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       cwd: fixtures,
       store,
@@ -287,6 +290,7 @@ describe("parallel pipeline runs (U1)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -326,6 +330,7 @@ describe("parallel pipeline runs (U1)", () => {
       release2 = resolve;
     });
     const manager2 = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate2),
       cwd: fixtures,
       store,
@@ -353,6 +358,7 @@ describe("parallel pipeline runs (U1)", () => {
     const checkout = await mkdtemp(path.join(tmpdir(), "sf-checkout-f-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       cwd: fixtures,
       store,
@@ -373,6 +379,7 @@ describe("parallel pipeline runs (U1)", () => {
       release = resolve;
     });
     const manager2 = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -440,6 +447,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       cwd: fixtures,
       store,
@@ -613,6 +621,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,
@@ -702,6 +711,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,
@@ -767,6 +777,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
 
     const store2 = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([
         {
           type: "wait_then_emit",
@@ -853,6 +864,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
 
     const store2 = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store: store2,
       cwd: fixtures,
@@ -920,6 +932,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
 
     const store2 = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store: store2,
       cwd: fixtures,
@@ -959,6 +972,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -1022,6 +1036,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,
@@ -1076,6 +1091,7 @@ function createCliEquivalentManager(opts: {
   maxConcurrent: number;
 }): RunManager {
   return new RunManager({
+    entryOwner: LOCAL_OWNER,
     agent: opts.agent,
     store: opts.store,
     cwd: opts.cwd,

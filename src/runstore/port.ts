@@ -552,6 +552,8 @@ export type ListRunsFilter = {
   caller_id?: string;
   /** Default (undefined) hides eval stage runs; `"any"` includes them; `"eval"` returns only them. */
   origin?: Extract<RunOrigin, "eval"> | "any";
+  /** Only runs this owner started. Default: every owner's runs. */
+  owner?: OwnerScope;
 };
 
 /** Light rows for run_stats. Inclusive window on created_at. Eval-origin runs are omitted. */
@@ -566,6 +568,8 @@ export type ListRunStatsFilter = {
   until: string;
   status?: RunStatus;
   pipeline?: string;
+  /** Only runs this owner started. Default: every owner's runs. */
+  owner?: OwnerScope;
 };
 
 /**
@@ -662,7 +666,7 @@ export interface RunStore {
    * INDEXED_ARTIFACT_REPAIR_BATCH. A missing run row is run_deleted; a
    * finished run with no file is file_missing. Running runs are left alone.
    */
-  repairMissingIndexedArtifacts(now: string, limit?: number): Promise<void>;
+  repairMissingIndexedArtifacts(owner: OwnerScope, now: string, limit?: number): Promise<void>;
   /** Hard-delete every run-scoped row. Throws `Run not found: …` when missing. */
   deleteRun(runId: string): Promise<void>;
   readRunMeta(runId: string): Promise<RunMeta>;
@@ -747,7 +751,7 @@ export interface RunStore {
   /** Status, pipeline and created_at only. No stages. Eval-origin runs are omitted. */
   listRunStatRows(filter: ListRunStatsFilter): Promise<RunStatRow[]>;
   /** One light row per run created at or after `since` (ISO), newest first, with summed stage cost. No stages are loaded. */
-  listRunOverviewRows(since: string): Promise<OverviewRunRow[]>;
+  listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]>;
   /** Idempotent upsert; returns the realpath/resolve-normalized absolute key. */
   ensureProject(absPath: string): Promise<string>;
   /** Absolute roots from the durable projects registry. */

@@ -27,7 +27,8 @@ describe("durable run submissions", () => {
       } })),
       runStage(stage) { return runStageViaOpen(this, stage); },
     };
-    const manager = new RunManager({ agent, store, cwd: root, maxConcurrent: 1 });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, maxConcurrent: 1 });
     try {
       const results = await Promise.all(Array.from({ length: 10 }, () => manager.startRunOnce(input, submission)));
       expect(results.every((result) => result.ok)).toBe(true);
@@ -50,7 +51,8 @@ describe("durable run submissions", () => {
     const reopened = createRunStore({ rootDir: root });
     const agent = scriptedFakeAgent([]);
     const launch = vi.spyOn(agent, "openStage");
-    const manager = new RunManager({ agent, store: reopened, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store: reopened, cwd: root });
     expect(await manager.startRunOnce(input, submission)).toEqual({ ok: true, reused: true, runId: created.runId });
     expect(launch).not.toHaveBeenCalled();
     expect(await reopened.listRuns()).toHaveLength(1);

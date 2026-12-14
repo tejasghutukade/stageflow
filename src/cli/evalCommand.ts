@@ -9,6 +9,7 @@ import {
 } from "../config/validateCatalog.js";
 import { loadEvalCatalog } from "../config/evalCatalog.js";
 import { ModelCatalog } from "../models/catalog.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { evalStem, findEvalFile, manifestForWrite } from "../config/evalWriteRoots.js";
 import { loadEvalOutcome } from "../config/loadEval.js";
 import { EngineError } from "../evals/engine/promptfoo/errors.js";
@@ -487,7 +488,7 @@ export async function runEvalCommand(
       const manifest = await evalCmdCall(() => manifestForWrite(projectRoot));
       const entries = await evalCmdCall(() =>
         loadEvalCatalog(manifest, {
-          catalog: new ModelCatalog({ cwd: projectRoot }),
+          catalog: new ModelCatalog({ cwd: projectRoot, owner: LOCAL_OWNER }),
         }),
       );
       if (positionals.length === 1) {

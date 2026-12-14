@@ -105,7 +105,8 @@ describe("runRunsCommand mutate", () => {
       { type: "emit", envelope: okEnvelope("clarify-ok") },
       { type: "emit", envelope: failEnvelope("design-fail") },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -231,6 +232,7 @@ describe("runRunsCommand mutate", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-runs-rerun-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([{ type: "emit", envelope: successEnvelope }]),
       store,
       cwd: fixtures,

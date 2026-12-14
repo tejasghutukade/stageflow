@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { createPiAgentRuntime, type OpenSessionInput } from "../src/agents/runtime/piRuntime.js";
@@ -60,7 +61,8 @@ describe("Pi agent runtime", () => {
       controller.abort();
       emit({ type: "message_end", message: { role: "assistant", model: "m", content: [{ type: "text", text: "partial" }], usage: { input: 0, output: 0, cost: { total: 0 } } } });
     });
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     const result = await runtime.complete({ sessionId: "stopped", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "go" }],
       signal: controller.signal, onDelta: () => undefined, hooks: hooks() });
     expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 9, costUsd: 0.003 });
@@ -79,7 +81,8 @@ describe("Pi agent runtime", () => {
       opened.session.getSessionStats = () => stats;
       return opened as never;
     };
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open });
     const result = await runtime.complete({ sessionId: "stopped2", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "go" }],
       signal: controller.signal, onDelta: () => undefined, hooks: hooks() });
     expect(result.usage?.inputTokens).toBe(60);
@@ -94,7 +97,8 @@ describe("Pi agent runtime", () => {
     const fake = fakeOpen(async (_emit, input) => {
       decision = await input.gate({ toolCallId: "consumer-call", toolName: "consumer_order_status", input: { orderId: "order-1" } });
     });
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     const consumerTool = { name: "consumer_order_status", grantId: "orders.status", description: "Order status",
       parameters: { type: "object", properties: {} }, execute: vi.fn(async () => "private") };
     await runtime.complete({ sessionId: "consumer", projectRoot: "/p", definition: definition({
@@ -117,7 +121,8 @@ describe("Pi agent runtime", () => {
     const run = vi.fn(async () => ({ ok: true, text: "ok" }));
     const tool = (name: string) => ({ name, grantId: `stageflow.${name}`, group: "runs.read", risk: "read", description: name, parameters: { type: "object", properties: {} }, run }) as never;
     const { open, opened } = fakeOpen(async (emit) => emit(assistantEnd));
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open, toolkit: () => [tool("get_run"), tool("cancel_run"), tool("wait_run")] });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open, toolkit: () => [tool("get_run"), tool("cancel_run"), tool("wait_run")] });
     await runtime.complete({
       sessionId: "s1", projectRoot: "/p", signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks(),
       definition: definition({ tools: { stageflow: { groups: [], tools: ["get_run"] } } }),
@@ -145,7 +150,8 @@ describe("Pi agent runtime", () => {
         } as never;
       };
       const run = (open: ReturnType<typeof sessionFor>, h = hooks()) =>
-        createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open }).complete({
+        createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open }).complete({
           sessionId: "s", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "x" }],
           signal: new AbortController().signal, onDelta: () => undefined, hooks: h,
         });
@@ -166,7 +172,8 @@ describe("Pi agent runtime", () => {
   });
 
   it("refuses Cursor models, whose native tools bypass the grants", async () => {
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a" });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a" });
     await expect(
       runtime.complete({ sessionId: "s", projectRoot: "/p", definition: definition({ model: { id: "cursor/auto" } }), messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks() }),
     ).rejects.toMatchObject({ code: "agent.backend_unavailable" });
@@ -174,7 +181,8 @@ describe("Pi agent runtime", () => {
 
   it("exposes only the granted builtin tool groups", async () => {
     const fake = fakeOpen(async () => undefined);
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     await runtime.complete({ sessionId: "s", projectRoot: "/p", definition: definition({ tools: { builtin: ["read", "write"] } }), messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks() });
     expect(fake.opened[0]!.toolNames.sort()).toEqual(["edit", "find", "grep", "ls", "read", "write"]);
     expect(fake.opened[0]!.systemPrompt).toContain("Help.");
@@ -182,7 +190,8 @@ describe("Pi agent runtime", () => {
 
   it("puts the channel sender in the system prompt", async () => {
     const fake = fakeOpen(async () => undefined);
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     await runtime.complete({ sessionId: "s", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks(), senderFact: "## Sender\nTheir phone number: +14155550123" });
     expect(fake.opened[0]!.systemPrompt).toMatch(/Help\.[\s\S]*## Sender\nTheir phone number: \+14155550123/);
   });
@@ -196,7 +205,8 @@ describe("Pi agent runtime", () => {
       emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "hi" } });
       emit(assistantEnd);
     });
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     const deltas: string[] = [];
     const result = await runtime.complete({ sessionId: "s", projectRoot: "/p", definition: definition({ tools: { builtin: ["read"] } }), messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: (t) => deltas.push(t), hooks: h });
     expect(result).toMatchObject({ text: "hi", toolOutputs: ["body"], usage: { inputTokens: 7, outputTokens: 3, costUsd: 0.002 } });
@@ -206,7 +216,8 @@ describe("Pi agent runtime", () => {
 
   it("reuses one model session per conversation and replays prior messages only when starting fresh", async () => {
     const fake = fakeOpen(async () => undefined);
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     const base = { sessionId: "s", projectRoot: "/p", definition: definition(), signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks() };
     await runtime.complete({ ...base, messages: [{ role: "user", text: "one" }, { role: "assistant", text: "r1" }, { role: "user", text: "two" }] });
     await runtime.complete({ ...base, messages: [{ role: "user", text: "three" }] });
@@ -225,7 +236,8 @@ describe("Pi agent runtime", () => {
       blocked = await input.gate({ toolCallId: "1", toolName: "write", input: { path: "/p/agents/x.agent.yaml" } });
       deferred = await input.gate({ toolCallId: "2", toolName: "write", input: { path: "/p/notes.md" } });
     });
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     await runtime.complete({ sessionId: "s", projectRoot: "/p", definition: definition({ tools: { builtin: ["write"] } }), messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: () => undefined, hooks: h });
     expect(blocked).toMatchObject({ block: true, reason: expect.stringMatching(/cannot be written/) });
     expect(deferred).toMatchObject({ block: true, reason: "no" });
@@ -233,7 +245,8 @@ describe("Pi agent runtime", () => {
   });
 
   it("refuses the claude backend and sandbox execution without a runner", async () => {
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fakeOpen(async () => undefined).open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fakeOpen(async () => undefined).open });
     const call = (def: ReturnType<typeof definition>) => runtime.complete({ sessionId: Math.random().toString(), projectRoot: "/p", definition: def, messages: [{ role: "user", text: "x" }], signal: new AbortController().signal, onDelta: () => undefined, hooks: hooks() });
     await expect(call(definition({ model: { backend: "claude" } }))).rejects.toMatchObject({ code: "agent.backend_unavailable" });
     await expect(call(definition({ execution: "sandbox" }))).rejects.toMatchObject({ code: "agent.sandbox_unavailable" });
@@ -241,7 +254,8 @@ describe("Pi agent runtime", () => {
 
   it("judges with a tool-less session", async () => {
     const fake = fakeOpen(async (emit) => emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "0.7" } }));
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open });
     const out = await runtime.judge!({ projectRoot: "/p", definition: definition({ tools: { builtin: ["shell"] } }), prompt: "rate", signal: new AbortController().signal });
     expect(out).toBe("0.7");
     expect(fake.opened[0]!.toolNames).toEqual([]);

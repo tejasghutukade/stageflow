@@ -19,7 +19,7 @@ import {
 } from "./repositoryMaterialize.js";
 import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
 import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
@@ -36,6 +36,7 @@ export type RetentionSweepReport = {
 };
 
 export type RunRetentionSweepOptions = {
+  artifactOwner?: OwnerScope;
   now?: Date;
   /** When false (default), compute candidates but skip mutating calls. */
   execute?: boolean;
@@ -427,10 +428,13 @@ export async function runRetentionSweep(
 
   if (execute) {
     try {
-      await store.repairMissingIndexedArtifacts(
-        now.toISOString(),
-        options.artifactRepairBatch,
-      );
+      if (options.artifactOwner !== undefined) {
+        await store.repairMissingIndexedArtifacts(
+          options.artifactOwner,
+          now.toISOString(),
+          options.artifactRepairBatch,
+        );
+      }
     } catch (err) {
       logArtifactIndexFailure("runRetentionSweep repair", err);
     }
@@ -450,7 +454,9 @@ export async function runRetentionSweep(
       const db = sqliteConnectionFromStore(store);
       if (db) {
         pruneFunctionInvocations(db, now, env);
-        await expireDueSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, now.toISOString());
+        if (options.artifactOwner !== undefined) {
+          await expireDueSessionArtifacts(sqliteArtifactStore(db), options.artifactOwner, now.toISOString());
+        }
         new SqliteInboundEventStore(db).pruneOlderThan(
           new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
         );

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   existsSync,
   mkdirSync,
@@ -52,8 +53,7 @@ describe("restore", () => {
     await store.close();
 
     await expect(
-      applyRestoreArchive({
-        archivePath: backup.path,
+      applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
         homeDir: home,
         probe: async () => "up",
       }),
@@ -78,7 +78,7 @@ describe("restore", () => {
     );
     try {
       await expect(
-        applyRestoreArchive({ archivePath: backup.path, homeDir: home, probe: async () => "unreachable" }),
+        applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path, homeDir: home, probe: async () => "unreachable" }),
       ).rejects.toMatchObject({ code: "restore_host_live" });
       expect(existsSync(path.join(home, "host.lock"))).toBe(true);
     } finally {
@@ -119,8 +119,7 @@ describe("restore", () => {
     writeFileSync(path.join(home, "state.db-wal"), "stale");
     writeFileSync(path.join(home, "state.db-shm"), "stale");
 
-    const result = await applyRestoreArchive({
-      archivePath: backup.path,
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: home,
       probe: async () => "unreachable",
     });
@@ -172,7 +171,7 @@ describe("restore", () => {
 
     const staged = await stageRestoreForBoot({ archivePath: backup.path, homeDir: home });
     expect(existsSync(staged.stagedPath)).toBe(true);
-    const applied = await applyPendingRestoreAtBoot(home);
+    const applied = await applyPendingRestoreAtBoot(home, LOCAL_OWNER);
     expect(applied.status).toBe("applied");
     expect(existsSync(staged.stagedPath)).toBe(false);
 
@@ -187,15 +186,15 @@ describe("restore", () => {
       }),
     );
 
-    const fail1 = await applyPendingRestoreAtBoot(home);
+    const fail1 = await applyPendingRestoreAtBoot(home, LOCAL_OWNER);
     expect(fail1.status).toBe("failed");
     if (fail1.status === "failed") expect(fail1.attempts).toBe(1);
 
-    const fail2 = await applyPendingRestoreAtBoot(home);
+    const fail2 = await applyPendingRestoreAtBoot(home, LOCAL_OWNER);
     expect(fail2.status).toBe("failed");
     expect(existsSync(restoreFailedPath(home))).toBe(true);
 
-    const blocked = await applyPendingRestoreAtBoot(home);
+    const blocked = await applyPendingRestoreAtBoot(home, LOCAL_OWNER);
     expect(blocked.status).toBe("blocked");
   });
 
@@ -255,8 +254,7 @@ describe("restore", () => {
       });
       writeFileSync(path.join(home, "settings.json"), '{"from":"live"}\n');
 
-      await applyRestoreArchive({
-        archivePath: backup.path,
+      await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
         homeDir: home,
         probe: async () => "unreachable",
       });
@@ -311,8 +309,7 @@ describe("restore", () => {
       });
       writeFileSync(path.join(home, "settings.json"), '{"from":"live"}\n');
 
-      await applyRestoreArchive({
-        archivePath: backup.path,
+      await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
         homeDir: home,
         probe: async () => "unreachable",
       });

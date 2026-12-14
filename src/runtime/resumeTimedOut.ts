@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
@@ -15,7 +16,12 @@ import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
+
+function requiredEntryOwner(owner: OwnerScope | undefined): OwnerScope {
+  return owner ?? getRequestOwner();
+}
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { acquireStageProfile } from "../browser/stageProfileLock.js";
@@ -59,6 +65,7 @@ export type ResumeTimedOutContext = {
   maxActiveStagesPerRun: number;
   operatorCatalog?: OperatorCatalog;
   browser?: StageBrowserSupport;
+  entryOwner?: OwnerScope;
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
 };
@@ -170,6 +177,7 @@ export async function reconstructTimedOutAndContinue(
         hitl: ctx.hitl,
         operatorCatalog: ctx.operatorCatalog,
         ...(ctx.browser !== undefined ? { browser: ctx.browser } : {}),
+        ...(ctx.entryOwner !== undefined ? { entryOwner: ctx.entryOwner } : {}),
         ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
         ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       },
@@ -231,7 +239,7 @@ export async function reconstructTimedOutAndContinue(
         );
         return { ok: false, reason };
       }
-      const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store)));
+      const browser = (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, requiredEntryOwner(ctx.entryOwner))));
       let prep;
       try {
         prep = await prepareResumeAttemptHome({
@@ -302,6 +310,7 @@ export async function reconstructTimedOutAndContinue(
           .launch({
             runId,
             stageId,
+            owner: ownerScope(meta.ownerScope),
             rootDir: factoryCwd,
             factoryCwd,
             pipelineId: meta.pipeline_id,
@@ -391,7 +400,7 @@ export async function reconstructTimedOutAndContinue(
           task,
           stage,
           dag,
-          browser: (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store))),
+          browser: (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, requiredEntryOwner(ctx.entryOwner)))),
         });
       } catch (err) {
         const reason = secretUnavailableMessage(err);

@@ -537,8 +537,7 @@ describe.skipIf(process.platform === "win32")("command checks on the Host execut
       contract: commandContract(command, { timeout_ms: 200 }),
       envelope: envelope(),
       artifactsDir: root,
-      commandExecutor: verifyCommandExecutor({
-        roots: { cwd: root },
+      commandExecutor: verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: root },
         id: "timeout",
         commandEnv: { ...process.env, VERIFY_GRANDCHILD_PID_FILE: pidFile },
       }),
@@ -581,8 +580,7 @@ describe.skipIf(process.platform === "win32")("command checks on the Host execut
       contract: commandContract('[[ -n "$SF_VERIFY_MARK" ]] && [[ -z "${SF_VERIFY_HOST_ONLY:-}" ]] && pwd', { cwd: "sub" }),
       envelope: envelope(),
       artifactsDir: root,
-      commandExecutor: verifyCommandExecutor({
-        roots: { cwd: root },
+      commandExecutor: verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: root },
         id: "bash",
         commandEnv: { PATH: process.env.PATH, SF_VERIFY_MARK: "1" },
       }),
@@ -600,7 +598,7 @@ describe.skipIf(process.platform === "win32")("command checks on the Host execut
       contract: commandContract("head -c 10000000 /dev/zero | tr '\\0' x; head -c 9000000 /dev/zero | tr '\\0' y >&2"),
       envelope: envelope(),
       artifactsDir: root,
-      commandExecutor: verifyCommandExecutor({ roots: { cwd: root }, id: "verbose" }),
+      commandExecutor: verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: root }, id: "verbose" }),
     });
     expect(outcome.checks[0]).toMatchObject({ outcome: "passed", evidence: { exit_code: 0 } });
     const evidence = outcome.checks[0]?.evidence as { stdout: string; stderr: string };
@@ -614,7 +612,7 @@ describe.skipIf(process.platform === "win32")("command checks on the Host execut
       contract: commandContract("true", { cwd: "nope" }),
       envelope: envelope(),
       artifactsDir: root,
-      commandExecutor: verifyCommandExecutor({ roots: { cwd: root }, id: "missing" }),
+      commandExecutor: verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: root }, id: "missing" }),
     });
     expect(outcome.checks[0]).toMatchObject({ outcome: "error" });
     expect(outcome.checks[0]?.message).toContain("Working directory does not exist");
@@ -691,12 +689,11 @@ describe("command checks in a stage container", () => {
 
   it("maps the stage cwd onto the container desk", () => {
     const container = { containerName: "stage-box", containerDockerBin: "docker" };
-    const bound = verifyCommandExecutor({
-      roots: { cwd: "/host/checkout", checkoutRoot: "/host/checkout", ...container },
+    const bound = verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: "/host/checkout", checkoutRoot: "/host/checkout", ...container },
       id: "bound",
     });
-    const unbound = verifyCommandExecutor({ roots: { cwd: "/host/attempt", ...container }, id: "unbound" });
-    const host = verifyCommandExecutor({ roots: { cwd: "/host/checkout" }, id: "host" });
+    const unbound = verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: "/host/attempt", ...container }, id: "unbound" });
+    const host = verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: "/host/checkout" }, id: "host" });
     expect([bound.kind, bound.workspace.root]).toEqual(["container", "/workspace/checkout"]);
     expect([unbound.kind, unbound.workspace.root]).toEqual(["container", "/workspace"]);
     expect([host.kind, host.workspace.root]).toEqual(["host", "/host/checkout"]);

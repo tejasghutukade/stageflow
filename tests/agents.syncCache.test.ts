@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -64,7 +65,8 @@ describe("agent directory sync cache", () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
     const { project, store } = fixture;
-    const service = new AgentService({ store, treeTrustMs: 0 });
+    const service = new AgentService({
+  owner: LOCAL_OWNER, store, treeTrustMs: 0 });
     const file = path.join(project, "agents", "pal.agent.yaml");
     await writeFile(file, yaml("First"));
     await age(file, HOUR);

@@ -1,4 +1,5 @@
 import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { publishedArtifactsForRun } from "../artifacts/sessionPublish.js";
 import { projectRun } from "../projection/projectRun.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -193,7 +194,7 @@ export async function withPublishedArtifacts<T extends { stage_id: string }>(
   if (!db) return stages;
   let grouped: Awaited<ReturnType<typeof publishedArtifactsForRun>>;
   try {
-    grouped = await publishedArtifactsForRun(sqlitePublishStores(db), runId);
+    grouped = await publishedArtifactsForRun(sqlitePublishStores(db), LOCAL_OWNER, runId);
   } catch {
     return stages;
   }

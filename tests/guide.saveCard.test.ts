@@ -1,9 +1,10 @@
 import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { UI_PART_KIND_ARTIFACT_REF, UI_PART_SCHEMA_VERSION } from "../src/artifacts/uiPart.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { listArtifacts } from "../src/artifacts/query.js";
@@ -123,13 +124,13 @@ describe("Guide save_card", () => {
 
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
-    const listed = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots));
+    const listed = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots));
     expect(listed.artifacts.map((record) => record.owner)).toEqual([{ kind: "guide" }]);
     const kept = listed.artifacts.find((record) => record.title === "Kept chart");
     expect(kept).toMatchObject({ kind: "live.html", scope: "project", title: "Kept chart" });
     expect(kept?.live?.libraries).toEqual(libraries);
     const id = ui.key.slice("guide/".length);
-    const body = await readArtifactContent(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, store, "guide", id, project, roots);
+    const body = await readArtifactContent(sqliteArtifactStore(db), LOCAL_OWNER, store, "guide", id, project, roots);
     expect(body.bytes.toString("utf8")).toBe(program);
   });
 
@@ -147,13 +148,13 @@ describe("Guide save_card", () => {
     const id = key.slice("guide/".length);
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, q: "guide" }, roots)).artifacts.map((record) => record.id)).toContain(id);
-    await deletePublishedArtifact(sqliteArtifactStore(db), "guide", id, project, roots);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, q: "guide" }, roots)).artifacts.map((record) => record.id)).toContain(id);
+    await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "guide", id, project, roots);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toEqual([]);
     const again = await tool.handler({ card_id: "card-1" }, ctx(thread.id));
     expect(again.ok).toBe(true);
     if (!again.ok) return;
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toHaveLength(1);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toHaveLength(1);
   });
 
   it("saves the latest card when no id is given, or the card with that title, as one artifact", async () => {

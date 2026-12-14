@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import {
   CONVERSATION_CARD_KINDS,
   genUiPresentPrompt,
@@ -66,6 +67,7 @@ export function createGuidePresentUiTool(
       key,
       id: threadId,
       owner: { kind: "guide" },
+      ownerScope: getRequestOwner(),
       projectRoot,
       policy,
       budget: budgets.for(key, context.turn),

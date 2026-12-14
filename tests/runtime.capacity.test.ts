@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,6 +57,7 @@ describe("RunManager.setMaxConcurrent", () => {
   it("throws with the shared message and leaves the prior cap in place", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cap-reject-"));
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store: createRunStore({ rootDir: root }),
       cwd: root,
@@ -69,6 +71,7 @@ describe("RunManager.setMaxConcurrent", () => {
   it("returns capacity health and persists a valid cap", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cap-set-"));
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store: createRunStore({ rootDir: root }),
       cwd: root,
@@ -92,6 +95,7 @@ describe("RunManager.setMaxConcurrent", () => {
     const rootA = await mkdtemp(path.join(tmpdir(), "sf-cap-cross-a-"));
     const rootB = await mkdtemp(path.join(tmpdir(), "sf-cap-cross-b-"));
     const managerA = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store: createRunStore({ rootDir: rootA }),
       cwd: rootA,
@@ -101,6 +105,7 @@ describe("RunManager.setMaxConcurrent", () => {
     expect(managerA.setMaxConcurrent(5)).toMatchObject({ maxConcurrent: 5 });
 
     const managerB = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store: createRunStore({ rootDir: rootB }),
       cwd: rootB,
@@ -111,6 +116,7 @@ describe("RunManager.setMaxConcurrent", () => {
     expect(managerB.setMaxConcurrent(2)).toMatchObject({ maxConcurrent: 2 });
 
     const managerC = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store: createRunStore({ rootDir: rootA }),
       cwd: rootA,
@@ -124,6 +130,7 @@ describe("RunManager.setMaxConcurrent", () => {
     process.env.STAGEFLOW_MAX_CONCURRENT_RUNS = "7";
     try {
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store: createRunStore({ rootDir: root }),
         cwd: root,

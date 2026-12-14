@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createLocalToolExecutor } from "../toolExecutor/local.js";
 import type { ToolExecutor, ToolProcess } from "../toolExecutor/types.js";
 
@@ -41,11 +41,11 @@ function defaultRunnerBundlePath(): string {
  * copies the self-contained runner bundle to `/tmp` once and starts it with the image's `node`.
  */
 export function createFunctionRunnerLauncher(
-  options: { bundlePath?: string; localRoot?: string; containerDir?: string } = {},
+  options: { owner: OwnerScope; bundlePath?: string; localRoot?: string; containerDir?: string },
 ): FunctionRunnerLauncher {
   const bundlePath = options.bundlePath ?? defaultRunnerBundlePath();
   const noRun = createLocalToolExecutor({
-    workspace: { owner: LOCAL_OWNER, id: "functions", root: options.localRoot ?? tmpdir() },
+    workspace: { owner: options.owner, id: "functions", root: options.localRoot ?? tmpdir() },
   });
   let bundle: Promise<{ text: string; name: string }> | undefined;
   const readBundle = () => {

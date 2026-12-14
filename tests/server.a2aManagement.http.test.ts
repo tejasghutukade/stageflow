@@ -50,6 +50,8 @@ async function startHost(options: { withoutManagement?: boolean } = {}) {
     mcpStateless: true,
   });
   const routes = await createOperatorRoutes({
+    hostOwner: boot.hostOwner,
+    modelAccess: boot.modelAccess,
     manager: boot.manager!,
     store: boot.store!,
     cwd: boot.cwd,

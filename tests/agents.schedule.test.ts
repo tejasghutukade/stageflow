@@ -1,5 +1,7 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentScheduleSource } from "../src/agents/scheduleSource.js";
+import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -19,7 +21,15 @@ describe("agent schedule source", () => {
       { source: "console" },
     );
     await service.setEnabled(project, "digest", true, { source: "console" });
-    const source = new AgentScheduleSource({ service, projectRoot: project, intervalMs: 0, now: () => clock.now });
+    const timers = new MemoryTimerStore();
+    const source = new AgentScheduleSource({
+      owner: LOCAL_OWNER,
+      service,
+      projectRoot: project,
+      timers,
+      intervalMs: 0,
+      now: () => clock.now,
+    });
     const onFire = vi.fn(async () => undefined);
 
     await source.tick(onFire);
@@ -40,7 +50,15 @@ describe("agent schedule source", () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
     const { service, project, clock } = fixture;
-    const source = new AgentScheduleSource({ service, projectRoot: project, intervalMs: 60_000, now: () => clock.now });
+    const timers = new MemoryTimerStore();
+    const source = new AgentScheduleSource({
+      owner: LOCAL_OWNER,
+      service,
+      projectRoot: project,
+      timers,
+      intervalMs: 60_000,
+      now: () => clock.now,
+    });
     expect(await source.nextFireAt()).toBeNull();
     for (const [id, cron] of [["digest", "0 9 * * *"], ["early", "0 7 * * *"], ["off", "0 1 * * *"]] as const) {
       await service.create(project, agentInput(id, { schedule: { cron, timezone: "UTC" } }), { source: "console" });
@@ -59,7 +77,15 @@ describe("agent schedule source", () => {
     const { service, project, clock } = fixture;
     await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
     await service.setEnabled(project, "digest", true, { source: "console" });
-    const off = new AgentScheduleSource({ service, projectRoot: project, intervalMs: 0, now: () => clock.now });
+    const timers = new MemoryTimerStore();
+    const off = new AgentScheduleSource({
+      owner: LOCAL_OWNER,
+      service,
+      projectRoot: project,
+      timers,
+      intervalMs: 0,
+      now: () => clock.now,
+    });
     expect(await off.nextFireAt()).toBeNull();
   });
 
@@ -68,7 +94,15 @@ describe("agent schedule source", () => {
     fixtures.push(fixture);
     const { service, project, clock } = fixture;
     await service.create(project, agentInput("digest", { schedule: { cron: "* * * * *" } }), { source: "console" });
-    const source = new AgentScheduleSource({ service, projectRoot: project, intervalMs: 0, now: () => clock.now });
+    const timers = new MemoryTimerStore();
+    const source = new AgentScheduleSource({
+      owner: LOCAL_OWNER,
+      service,
+      projectRoot: project,
+      timers,
+      intervalMs: 0,
+      now: () => clock.now,
+    });
     await source.tick(vi.fn());
     expect(await service.schedules.nextRun(project, "digest")).toBeUndefined();
   });

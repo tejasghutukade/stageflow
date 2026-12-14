@@ -217,6 +217,6 @@ export class ConsumerIdentityStore implements IdentityAccess {
   }
 }
 
-export function memoryIdentityAccess(store: import("./memoryStore.js").MemoryIdentityStore, workspaceId: string, owner: OwnerScope = LOCAL_OWNER): IdentityAccess {
+export function memoryIdentityAccess(store: import("./memoryStore.js").MemoryIdentityStore, workspaceId: string, owner: OwnerScope): IdentityAccess {
   return { port: store, owner, workspaceId };
 }

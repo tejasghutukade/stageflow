@@ -283,8 +283,7 @@ describe("update apply", () => {
         expect(raw.includes(Buffer.from("settings-keep"))).toBe(true);
 
         const restored = await mkdtemp(path.join(tmpdir(), "sf-update-restore-"));
-        await applyRestoreArchive({
-          archivePath: journal!.backupPath!,
+        await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: journal!.backupPath!,
           homeDir: restored,
           probe: async () => "unreachable",
         });
@@ -322,6 +321,7 @@ describe("update apply", () => {
         },
       } as unknown as StageProcessLauncher;
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         cwd: homeDir,
@@ -358,6 +358,7 @@ describe("update apply", () => {
       const homeDir = globalStageflowHome();
       const { store } = createRunStoreWithConnection({ rootDir: homeDir, openerMode: "migrate" });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([
           { type: "emit", envelope: okEnvelope("after-cancel") },
           { type: "emit", envelope: okEnvelope("after-timeout") },

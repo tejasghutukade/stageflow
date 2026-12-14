@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import path from "node:path";
 import type { AgentDefinition } from "../config/loadAgent.js";
 import { grantedStageflowTools } from "../toolkit/meta.js";
@@ -120,6 +121,8 @@ export type AgentPublishTool = GenUiPiTool<ReturnType<typeof publishArtifactPara
 
 /** publish_artifact for an agent session: the agent publishes as itself, and paths resolve inside its project. */
 export function createAgentPublishArtifactTool(options: {
+  /** Owner of the session the tool serves. */
+  ownerScope: OwnerScope;
   agentId: string;
   projectRoot: string;
   stageflowHome: string;
@@ -132,6 +135,7 @@ export function createAgentPublishArtifactTool(options: {
     key: surfaceKey("agent", id),
     id,
     owner: { kind: "agent", agent: options.agentId },
+    ownerScope: options.ownerScope,
     projectRoot: options.projectRoot,
     policy: publishOnlyPolicy(PUBLISH_KINDS),
     publish: {

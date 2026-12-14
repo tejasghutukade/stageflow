@@ -16,6 +16,7 @@ import type { StepUpOutcome } from "../../identity/stepUp.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPart.js";
 import { UI_PART_KIND_ARTIFACT_REF } from "../../artifacts/uiPart.js";
 import type { ArtifactStorePort } from "../../artifacts/storePort.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import { readVisitorArtifact, sessionArtifactVisible, type VisitorArtifactView } from "./visitorArtifacts.js";
 
 const SOURCE = "web_public";
@@ -37,6 +38,7 @@ export type PublicChatOptions = {
   /** Session-artifact lookup. Absent means visitors see no artifact refs and the read route answers 404. */
   artifacts?: {
     store: ArtifactStorePort;
+    owner: OwnerScope;
   };
   now?: () => number;
   logError?: (message: string) => void;
@@ -345,7 +347,7 @@ export class PublicWebChat {
   private async artifactVisible(sessionId: string, part: UiPartArtifactRef): Promise<boolean> {
     const store = this.options.artifacts?.store;
     if (!store) return false;
-    return sessionArtifactVisible(store, sessionId, part, new Date(this.now()).toISOString());
+    return sessionArtifactVisible(store, this.options.artifacts!.owner, sessionId, part, new Date(this.now()).toISOString());
   }
 
   private async artifact(req: IncomingMessage, res: ServerResponse, target: Resolved, session: AgentSession, ref: string): Promise<boolean> {
@@ -361,7 +363,7 @@ export class PublicWebChat {
     }
     let view: VisitorArtifactView | null;
     try {
-      view = await readVisitorArtifact(store, session.id, ref, version, new Date(this.now()).toISOString());
+      view = await readVisitorArtifact(store, this.options.artifacts!.owner, session.id, ref, version, new Date(this.now()).toISOString());
     } catch {
       view = null;
     }

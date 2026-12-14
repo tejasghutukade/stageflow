@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -92,7 +93,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         runId === undefined && scopePath !== undefined
           ? (findProjectRoot(path.resolve(cwd, scopePath)) ?? path.resolve(cwd, scopePath))
           : undefined;
-      const waiting = await controlDep(() => projectWaitingGates(store, { runId, projectRoot }));
+      const waiting = await controlDep(() => projectWaitingGates(store, { runId, projectRoot, owner: getRequestOwner() }));
       if (detail === "summary") {
         const runs = waiting.map((item) => ({
           runId: item.runId as string,

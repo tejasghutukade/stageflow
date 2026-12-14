@@ -73,7 +73,7 @@ import { nextFinishedAt } from "../runStatusClock.js";
 import type { ArtifactExpiredReason } from "../../artifacts/record.js";
 import { indexDeclaredDeliverables } from "../../artifacts/indexDeclared.js";
 import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
-import { HOST_ARTIFACT_OWNER } from "../../artifacts/store.js";
+import { ownerScope, type OwnerScope } from "../../owner/ownerScope.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
 import { readRunIdentityRow } from "./runIdentity.js";
 import {
@@ -641,7 +641,7 @@ export class SqliteRunStore implements RunStore {
       .run(params);
     if (result.changes > 0 && decision.action === "stamp") {
       try {
-        await stampIndexedExpiresAt(this.artifacts(), HOST_ARTIFACT_OWNER, runId, status, decision.finishedAt);
+        await stampIndexedExpiresAt(this.artifacts(), this.runStoreOwner(runId), runId, status, decision.finishedAt);
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
       }
@@ -823,7 +823,11 @@ export class SqliteRunStore implements RunStore {
     now: string,
   ): Promise<void> {
     await this.ready();
-    await expireIndexedRun(this.artifacts(), HOST_ARTIFACT_OWNER, runId, reason, now);
+    const row = this.db
+      .prepare(`SELECT owner_scope FROM runs WHERE run_id = ?`)
+      .get(runId) as { owner_scope: string } | undefined;
+    if (!row) return;
+    await expireIndexedRun(this.artifacts(), ownerScope(row.owner_scope), runId, reason, now);
   }
 
   async markSlimmedIndexedArtifacts(
@@ -832,7 +836,7 @@ export class SqliteRunStore implements RunStore {
     now: string,
   ): Promise<string[]> {
     await this.ready();
-    return expireSlimmedIndexed(this.artifacts(), HOST_ARTIFACT_OWNER, this.getWorkspaceDir(runId), runId, maxBytes, now);
+    return expireSlimmedIndexed(this.artifacts(), this.runStoreOwner(runId), this.getWorkspaceDir(runId), runId, maxBytes, now);
   }
 
   async restorePresentSlimmedIndexedArtifacts(
@@ -840,23 +844,23 @@ export class SqliteRunStore implements RunStore {
     keys: readonly string[],
   ): Promise<void> {
     await this.ready();
-    await restorePresentSlimmedIndexed(this.artifacts(), HOST_ARTIFACT_OWNER, this.getWorkspaceDir(runId), keys);
+    await restorePresentSlimmedIndexed(this.artifacts(), this.runStoreOwner(runId), this.getWorkspaceDir(runId), keys);
   }
 
-  async repairMissingIndexedArtifacts(now: string, limit?: number): Promise<void> {
+  async repairMissingIndexedArtifacts(owner: OwnerScope, now: string, limit?: number): Promise<void> {
     await this.ready();
     const workspaceDirForRun = (runId: string) => this.getWorkspaceDir(runId);
     this.indexedRepairAfterKey = await repairMissingIndexed(
       this.artifacts(),
-      HOST_ARTIFACT_OWNER,
+      owner,
       workspaceDirForRun,
       now,
       {
         recoverRefreshing: () =>
           this.artifactRefresh
-            ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, "sweep")
-            : recoverRefreshingArtifacts(this.db, "sweep"),
-        repairSearch: () => this.artifacts().reindexDirty(HOST_ARTIFACT_OWNER, { workspaceDirForRun }),
+            ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, owner, "sweep")
+            : recoverRefreshingArtifacts(this.db, owner, "sweep"),
+        repairSearch: () => this.artifacts().reindexDirty(owner, { workspaceDirForRun }),
       },
       limit,
       this.indexedRepairAfterKey,
@@ -1428,6 +1432,10 @@ export class SqliteRunStore implements RunStore {
       clauses.push("caller_id = ?");
       params.push(filter.caller_id);
     }
+    if (filter?.owner !== undefined) {
+      clauses.push("owner_scope = ?");
+      params.push(filter.owner.id);
+    }
     if (filter?.origin === "eval") {
       clauses.push("origin = 'eval'");
     } else if (filter?.origin !== "any") {
@@ -1471,6 +1479,10 @@ export class SqliteRunStore implements RunStore {
       clauses.push("(pipeline_id = ? OR pipeline_path = ? OR pipeline_path = ?)");
       params.push(pipeline, pipeline, normalized);
     }
+    if (filter.owner !== undefined) {
+      clauses.push("owner_scope = ?");
+      params.push(filter.owner.id);
+    }
     const rows = this.db
       .prepare(
         `SELECT pipeline_id, status, created_at FROM runs WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC`,
@@ -1479,17 +1491,17 @@ export class SqliteRunStore implements RunStore {
     return rows;
   }
 
-  async listRunOverviewRows(since: string): Promise<OverviewRunRow[]> {
+  async listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]> {
     await this.ready();
     const rows = this.db
       .prepare(
         `SELECT r.run_id, r.pipeline_id, r.status, r.created_at, r.finished_at,
                 (SELECT SUM(e.cost_usd) FROM stage_executions e WHERE e.run_id = r.run_id) AS cost_usd
          FROM runs r
-         WHERE r.created_at >= ? AND r.origin IS NOT 'eval'
+         WHERE r.created_at >= ? AND r.origin IS NOT 'eval' AND (? IS NULL OR r.owner_scope = ?)
          ORDER BY r.created_at DESC`,
       )
-      .all(since) as Array<{
+      .all(since, owner?.id ?? null, owner?.id ?? null) as Array<{
       run_id: string;
       pipeline_id: string;
       status: RunStatus;
@@ -2263,6 +2275,10 @@ export class SqliteRunStore implements RunStore {
       .get(runId) as RunRow | undefined;
     if (!row) throw new Error(`Run not found: ${runId}`);
     return row;
+  }
+
+  private runStoreOwner(runId: string): OwnerScope {
+    return ownerScope(this.getRunRow(runId).owner_scope);
   }
 
   private loadEvents(

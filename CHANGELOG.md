@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `stageflow/host`: `createHost({ resolveOwner })` lets one Host serve several owners. The resolver gets each API and `/mcp` request (`{ surface, callerId, request }`), each trigger fire (`{ surface: "trigger", triggerId }`) and, once at start, Host-level work (`{ surface: "system" }`), and returns the owner. A request it refuses (returns `undefined`) gets `401 owner_required`. Runs keep the owner that started them: run lists, waiting gates, run stats and the overview show only the caller's own runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run. The default resolver returns the local owner, so `sf ui` and `sf serve` are unchanged. See [Embedding a Host](docs/embedding-a-host.md#several-owners).
+- `ListRunsFilter.owner`, `ListRunStatsFilter.owner` and `RunStore.listRunOverviewRows(since, owner?)` keep a list to one owner's runs. `defineRunStoreConformance` checks the `listRuns` filter, so another `RunStore` implementation must support it (a breaking change for other implementations).
+
+### Changed
+- Artifact code no longer has a Host-wide owner (`HOST_ARTIFACT_OWNER` is removed): it takes the owner from the request or the run it serves.
+
 ## [0.73.34] - 2026-12-14
 
 ### Added

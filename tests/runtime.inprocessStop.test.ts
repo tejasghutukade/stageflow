@@ -85,7 +85,8 @@ describe("stopping an in-process stage", () => {
   it("cancel closes the live stage session", async () => {
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const { agent, closed } = closableAgent(() => true);
-    const manager = new RunManager({ agent, store, cwd: root, executionMode: "inprocess" });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, executionMode: "inprocess" });
     const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline: pipelinePath("single") });
     if (!started.ok) throw new Error(JSON.stringify(started));
     await waitFor(async () => (await store.readRun(started.runId)).stages.some((s) => s.status === "running"));
@@ -102,7 +103,8 @@ describe("stopping an in-process stage", () => {
   it("abandon closes only that stage's session and records the abandon reason", async () => {
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const { agent, closed } = closableAgent((id) => id === "improve-a" || id === "improve-b");
-    const manager = new RunManager({ agent, store, cwd: root, executionMode: "inprocess" });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, executionMode: "inprocess" });
     const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline: pipelinePath("parallel-track-fanout") });
     if (!started.ok) throw new Error(JSON.stringify(started));
     const runId = started.runId;
@@ -155,7 +157,8 @@ describe("stopping an in-process stage", () => {
         throw new Error("not used");
       },
     };
-    const manager = new RunManager({ agent, store, cwd: root, executionMode: "inprocess" });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, executionMode: "inprocess" });
     const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline: pipelinePath("single") });
     if (!started.ok) throw new Error(JSON.stringify(started));
     await waitFor(async () => manager.getHitlController().hasLiveWait(started.runId, "clarify"));

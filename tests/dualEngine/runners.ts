@@ -622,6 +622,7 @@ async function runOnCurrentEngineWith(
       reason = result.reason;
     } else if (nextEngine || scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent,
         store,
         cwd: FIXTURES_ROOT,

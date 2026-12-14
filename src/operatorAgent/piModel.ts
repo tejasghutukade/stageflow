@@ -29,7 +29,7 @@ import { logger as rootLogger } from "../logging/logger.js";
 import type { McpToolDeps } from "../mcp/deps.js";
 import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import {
   isUsableAuthFile,
@@ -74,6 +74,8 @@ export type WorkshopTranscriptSeedMessage = {
 
 export type PiOperatorAgentModelOptions = {
   cwd: string;
+  /** Owner of operator-agent model sessions. */
+  owner: OwnerScope;
   /** Sealed Pi agent dir; defaults under `$STAGEFLOW_HOME/workshop/agent`. */
   agentDir?: string;
   /** Override credential auth.json; defaults via resolveCredentialBinding(cwd). */
@@ -105,6 +107,7 @@ export type PiOperatorOpenSessionInput = {
   customTools: ReturnType<typeof defineTool>[];
   modelId: string;
   authPath: string;
+  owner: OwnerScope;
   /** Set only when the caller pinned an auth.json; otherwise model access resolves it. */
   binding?: { authPath: string };
   piSessionDir?: string;
@@ -414,7 +417,7 @@ async function openDefaultPiSessionWork(
       ? SessionManager.create(input.cwd, input.piSessionDir)
       : SessionManager.inMemory(input.cwd);
     opened = await openSessionStep({
-      owner: LOCAL_OWNER,
+      owner: input.owner,
       purpose: "operator",
       modelAccess,
       ...(input.binding ? { binding: input.binding } : {}),
@@ -425,13 +428,13 @@ async function openDefaultPiSessionWork(
       systemPrompt: input.systemPrompt,
       context: { workingState: true },
       extensionPaths: additionalExtensionPaths,
-      onModelRuntime: (runtime) => applyCursorRuntimeKey(runtime, input.modelId),
+      onModelRuntime: (runtime) => applyCursorRuntimeKey(runtime, input.modelId, input.owner),
       tools: () => ({
         names: input.toolNames,
         custom: input.customTools,
         builtins: {
           executor: createRefusingToolExecutor({
-            owner: LOCAL_OWNER,
+            owner: input.owner,
             id: `operator:${sessionManager.getSessionId()}`,
             root: input.cwd,
             reason: OPERATOR_EXECUTOR_REFUSAL,
@@ -452,7 +455,7 @@ async function openDefaultPiSessionWork(
   let currentModelId = input.modelId;
   const applyModel = async (modelId: string): Promise<void> => {
     if (modelId === currentModelId) return;
-    await applyCursorRuntimeKey(step.modelRuntime, modelId);
+    await applyCursorRuntimeKey(step.modelRuntime, modelId, input.owner);
     const nextProvider = findProviderSupport(modelId);
     if (nextProvider) {
       const prepared = nextProvider.prepare(modelId);
@@ -481,9 +484,10 @@ async function openDefaultPiSessionWork(
 async function applyCursorRuntimeKey(
   runtime: ModelRuntime,
   modelId: string,
+  owner: OwnerScope,
 ): Promise<void> {
   if (!isCursorModelRef(modelId)) return;
-  const key = readCursorApiKey();
+  const key = readCursorApiKey(process.env, undefined, owner);
   if (!key) throw new Error(cursorCredentialMissingReason());
   await runtime.setRuntimeApiKey("cursor", key);
 }
@@ -596,6 +600,7 @@ export function createPiOperatorAgentModel(
         customTools,
         modelId: modelId ?? resolveModelId(),
         authPath: resolveAuthPath(),
+        owner: options.owner,
         ...(options.authPath ? { binding: { authPath: options.authPath } } : {}),
         ...(options.piSessionDir ? { piSessionDir: options.piSessionDir } : {}),
       }),
@@ -791,6 +796,7 @@ export function createLiveWorkshopOperatorHost(
   return createOperatorAgentHost(
     createPiOperatorAgentModel({
       cwd,
+      owner: options.owner,
       ...(agentDir !== undefined ? { agentDir } : {}),
       ...(authPath !== undefined ? { authPath } : {}),
       ...(modelAccess !== undefined ? { modelAccess } : {}),

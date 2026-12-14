@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -208,7 +209,8 @@ describe("host-login preflight and sf run --json", () => {
         throw new Error("stage should not start");
       },
     };
-    const manager = new RunManager({ agent, store, cwd: root, projectRoot: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, projectRoot: root });
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     try {
       execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });

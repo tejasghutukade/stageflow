@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,10 +24,11 @@ const REQUIRED_IO = {
 async function setup(configPath: string, agent = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-run-stage-"));
   const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-  const manager = new RunManager({ agent, store, cwd: root });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
   const registry = await loadPublicationRegistry(configPath, env);
   // A roomy limiter: these tests poll task state and are not about rate limits (the default burst is 20).
-  const invocations = createA2aInvocations(registry, manager, store, root, connection, new RateLimiter(10_000, 600_000));
+  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter(10_000, 600_000));
   return { invocations, manager, store, root };
 }
 
@@ -348,13 +351,15 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     // original bug did against the real global home directory.
     const { store, connection } = createRunStoreWithConnection({ rootDir: projectRoot });
     await store.ensureProject(projectRoot);
-    const manager = new RunManager({ agent: supplierAgent(), store, cwd: projectRoot });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: projectRoot });
     const registry = await loadPublicationRegistry(supplierConfig, env);
     const invocations = createA2aInvocations(
       registry,
       manager,
       store,
       projectRoot,
+      localOwnerResolver,
       connection,
       new RateLimiter(),
     );
@@ -375,14 +380,9 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     const { store: store2, connection: connection2 } = createRunStoreWithConnection({
       rootDir: decoyHome,
     });
-    const manager2 = new RunManager({ agent: supplierAgent(), store: store2, cwd: decoyHome });
-    const invocationsWithWrongRoot = createA2aInvocations(
-      registry,
-      manager2,
-      store2,
-      decoyHome,
-      connection2,
-      new RateLimiter(),
+    const manager2 = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store: store2, cwd: decoyHome });
+    const invocationsWithWrongRoot = createA2aInvocations(registry, manager2, store2, decoyHome, localOwnerResolver, connection2, new RateLimiter(),
     );
     await expect(
       invocationsWithWrongRoot.send(

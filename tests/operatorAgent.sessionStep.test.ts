@@ -60,6 +60,7 @@ async function fixture() {
     },
   };
   const options = {
+    owner: LOCAL_OWNER,
     cwd: root,
     agentDir: path.join(root, "agent"),
     authPath,
@@ -143,6 +144,7 @@ describe("operator agent sessions open through the session step", () => {
     ]);
     const handle = await openDefaultPiSession(
       {
+        owner: LOCAL_OWNER,
         cwd: root,
         agentDir: path.join(root, "agent"),
         systemPrompt: "operator test",

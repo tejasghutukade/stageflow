@@ -185,6 +185,7 @@ export type PreparedPipeline = {
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
+  entryOwner?: import("../owner/ownerScope.js").OwnerScope;
   findings?: ValidationFinding[];
 };
 
@@ -201,13 +202,14 @@ function resolveStageProcessLauncher(
   return new StageProcessLauncher();
 }
 
-export function startPreflightEffect(loaded: LoadedPipeline, projectRoot: string) {
+export function startPreflightEffect(loaded: LoadedPipeline, projectRoot: string, owner: OwnerScope) {
   return Effect.gen(function* () {
     const result = yield* Effect.tryPromise({
       try: () =>
         runPipelinePreflight(loaded, {
           projectRoot,
           forStart: true,
+          owner,
         }),
       catch: (cause) =>
         cause instanceof Error ? cause : new Error(String(cause)),
@@ -221,8 +223,8 @@ export function startPreflightEffect(loaded: LoadedPipeline, projectRoot: string
   });
 }
 
-export function runStartPreflight(loaded: LoadedPipeline, projectRoot: string) {
-  return Effect.runPromiseExit(startPreflightEffect(loaded, projectRoot));
+export function runStartPreflight(loaded: LoadedPipeline, projectRoot: string, owner: OwnerScope) {
+  return Effect.runPromiseExit(startPreflightEffect(loaded, projectRoot, owner));
 }
 
 function errorFromPreflightExit(squashed: unknown): Error {
@@ -302,6 +304,7 @@ async function preparePipeline(options: {
       cwd: options.cwd,
       projectRoot: options.projectRoot ?? options.cwd,
       validateStages: true,
+      owner: options.owner,
     });
     if (!loadResult.ok) {
       throw new PipelineValidationError(
@@ -315,6 +318,7 @@ async function preparePipeline(options: {
   const preflightExit = await runStartPreflight(
     loaded,
     options.projectRoot ?? options.cwd,
+    options.owner,
   );
   if (Exit.isFailure(preflightExit)) {
     throw errorFromPreflightExit(Cause.squash(preflightExit.cause));
@@ -555,6 +559,7 @@ async function preparePipeline(options: {
     ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
+    entryOwner: options.owner,
     ...(warningFindings.length > 0 ? { findings: warningFindings } : {}),
   };
 }

@@ -119,6 +119,7 @@ describe("resume attempt prep (U12)", () => {
 
     const launch = vi.fn();
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: root,
@@ -147,6 +148,7 @@ describe("resume attempt prep (U12)", () => {
     const { store, run } = await seedTimedOutClarifyRun(root);
     const launch = vi.fn().mockResolvedValue({ type: "waiting" });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -192,6 +194,7 @@ describe("resume attempt prep (U12)", () => {
       return { type: "failed", reason: "stage process exited (SIGTERM)" };
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -236,6 +239,7 @@ describe("resume attempt prep (U12)", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -287,6 +291,7 @@ describe("resume attempt prep (U12)", () => {
       { type: "emit", envelope: okEnvelope("clarify-resumed") },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -403,6 +408,7 @@ describe("resume attempt prep (U12)", () => {
           return { type: "waiting" };
         });
         const manager = new RunManager({
+          entryOwner: LOCAL_OWNER,
           agent: { openStage: vi.fn(), runStage: vi.fn() },
           store,
           cwd: root,

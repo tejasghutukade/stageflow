@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { loadPipelineOutcome } from "../config/loadPipeline.js";
 import { storeRootFor } from "../runstore/paths.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -65,6 +65,8 @@ const queueInput = z.object({
 }).strict();
 type Options = {
   cwd: string; accounts: EmailAccounts; mailbox: EmailMailbox; manager: RunManager; store: RunStore;
+  /** Resolves the owner of a fired rule (`surface: "trigger"`, `triggerId` is the rule id). */
+  ownerResolver: OwnerResolver;
   now?: () => Date;
   queue?: z.input<typeof queueInput>;
   /** `:memory:` keeps rules and dispatches in memory, for a Host whose run store is not SQLite. Default: a file under the project's `.stageflow`. */
@@ -519,7 +521,8 @@ export class EmailTriggers {
     let result;
     try {
       const { revision, channel } = dispatch.rule;
-      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner: LOCAL_OWNER,
+      const owner = await resolveOwnerOrThrow(this.options.ownerResolver, { surface: "trigger", callerId: null, triggerId: dispatch.triggerId });
+      result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner,
         ...(revision !== undefined ? { revision: { hash: revision } } : channel !== undefined ? { revision: { channel } } : {}) });
     } catch (error) {
       this.saveOutcome(dispatch, error instanceof PipelineValidationError ? "failed" : "pending",

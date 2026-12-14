@@ -499,6 +499,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     });
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },

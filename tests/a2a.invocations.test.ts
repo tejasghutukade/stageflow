@@ -10,6 +10,7 @@ import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { publishChannel } from "../src/runtime/publishChannel.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { supplierAgent, gatedAgent } from "./fixtures/a2a/agents.js";
 
 const env = { PROCUREMENT_TOKEN: "p".repeat(40), OTHER_TOKEN: "o".repeat(40) };
@@ -21,9 +22,10 @@ async function setup(configPath: string, agent = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-invocations-"));
   roots.push(root);
   const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-  const manager = new RunManager({ agent, store, cwd: root });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
   const registry = await loadPublicationRegistry(configPath, env);
-  const invocations = createA2aInvocations(registry, manager, store, root, connection, new RateLimiter());
+  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter());
   return { invocations, manager };
 }
 
@@ -114,7 +116,8 @@ describe("A2aInvocations (direct interface)", () => {
     await writeFile(configPath, stringify(config));
 
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const manager = new RunManager({ agent: supplierAgent(), store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
     const spy = vi.spyOn(manager, "startRunOnce").mockResolvedValue({
       ok: false,
       reason: "stopped for assertion",
@@ -126,6 +129,7 @@ describe("A2aInvocations (direct interface)", () => {
       manager,
       store,
       root,
+      localOwnerResolver,
       connection,
       new RateLimiter(),
     );
@@ -156,10 +160,11 @@ describe("A2A publication on a channel", () => {
     Object.assign(config.publications[0], field);
     await writeFile(configPath, stringify(config));
     const { store, connection } = createRunStoreWithConnection({ rootDir: path.join(root, ".home") });
-    const manager = new RunManager({ agent: supplierAgent(), store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
     const spy = vi.spyOn(manager, "startRunOnce");
     const registry = await loadPublicationRegistry(configPath, env);
-    const invocations = createA2aInvocations(registry, manager, store, root, connection, new RateLimiter());
+    const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter());
     return { root, store, spy, invocations };
   }
 

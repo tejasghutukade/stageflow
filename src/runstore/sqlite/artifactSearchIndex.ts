@@ -12,6 +12,7 @@ import {
   readBoundedSearchFile,
 } from "../../artifacts/search.js";
 import { readStoredArtifactFile } from "../../artifacts/store.js";
+import { ownerScope } from "../../owner/ownerScope.js";
 
 /**
  * The artifact full-text index and its dirty queue. Only the SQLite artifact store and the Host's
@@ -379,12 +380,13 @@ export function hideArtifactFromSearch(db: Database.Database, key: string, owner
 
 export async function loadArtifactSearchBody(
   row: SearchRow,
+  blobOwner: string,
   workspaceDirForRun?: (runId: string) => string,
 ): Promise<{ body: string; incomplete: boolean }> {
   if (!artifactSearchBodyKind(row.kind)) return { body: "", incomplete: false };
   try {
     if (row.storage === "store" && row.relative_path) {
-      const bytes = await readStoredArtifactFile(row.key, row.current_version, row.relative_path);
+      const bytes = await readStoredArtifactFile(ownerScope(blobOwner), row.key, row.current_version, row.relative_path);
       return { body: extractSearchBody(row.kind, bytes), incomplete: false };
     }
     if (
@@ -479,7 +481,7 @@ export async function repairDirtyArtifactSearch(
     let body = "";
     let incomplete = false;
     if (row !== undefined && row.hidden === 0 && row.deleted_at == null) {
-      const loaded = await loadArtifactSearchBody(row, workspaceDirForRun);
+      const loaded = await loadArtifactSearchBody(row, ownerScope, workspaceDirForRun);
       body = loaded.body;
       incomplete = loaded.incomplete;
     }

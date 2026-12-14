@@ -21,6 +21,7 @@ import type { RunStore } from "../src/runstore/port.js";
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";
 import { grantedStageflowTools, TOOL_META, toolsInGroup } from "../src/toolkit/meta.js";
 import { mcpUrl } from "./helpers/mcpCall.js";
+import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
@@ -84,7 +85,7 @@ function record(deps: McpToolDeps): RecordedTool[] {
 async function call(tools: RecordedTool[], name: string, args: Record<string, unknown>) {
   const tool = tools.find((entry) => entry.name === name);
   expect(tool, name).toBeDefined();
-  const result = await tool!.handler(args);
+  const result = await runWithOwner(LOCAL_OWNER, () => tool!.handler(args));
   return {
     isError: result.isError === true,
     payload: JSON.parse(result.content[0]?.text ?? "{}") as Record<string, unknown>,
@@ -230,6 +231,7 @@ describe("artifact MCP tools", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store) },
       {
+        ownerScope: LOCAL_OWNER,
         owner: OWNER,
         projectRoot: project,
         source: { runId: evalRun.runId, stageId: "summarize", attempt: 1 },
@@ -539,7 +541,7 @@ stages:
       { mcpStateless: true },
     );
     const server = createServer((req, res) => {
-      void handler.handle(req, res).catch((error: unknown) => {
+      void runWithOwner(LOCAL_OWNER, () => handler.handle(req, res)).catch((error: unknown) => {
         if (!res.headersSent) {
           res.writeHead(500);
           res.end(String(error));

@@ -96,7 +96,8 @@ describe("run locator persistence", () => {
     await started.done;
 
     const wrongCwd = await mkdtemp(path.join(tmpdir(), "sf-run-loc-wrong-"));
-    const manager = new RunManager({ agent, cwd: wrongCwd, store, projectRoot: wrongCwd });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: wrongCwd, store, projectRoot: wrongCwd });
     const result = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
 

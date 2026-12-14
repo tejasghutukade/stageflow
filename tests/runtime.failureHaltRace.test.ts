@@ -91,6 +91,7 @@ describe("failure halts scheduling before skipped writes finish", () => {
     const started: string[] = [];
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },

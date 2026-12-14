@@ -63,6 +63,7 @@ function readEnvSecretValue(
 export function loadSecretRegistry(
   env: NodeJS.ProcessEnv = process.env,
   home: string = globalStageflowHome(),
+  owner?: import("../owner/ownerScope.js").OwnerScope,
 ): SecretRegistry {
   const registry: SecretRegistry = new Map();
   const fileCreds = readFileCredentialRegistry(home);
@@ -99,7 +100,7 @@ export function loadSecretRegistry(
   }
   // Console-stored MCP secrets: a stage may declare them so its `mcp:` servers can be filled.
   try {
-    for (const name of Object.keys(readMcpSecrets(home))) {
+    for (const name of Object.keys(readMcpSecrets(home, undefined, owner))) {
       if (!isForeverDeniedSecret(name) && !registry.has(name)) registry.set(name, { kind: "console", name });
     }
   } catch {

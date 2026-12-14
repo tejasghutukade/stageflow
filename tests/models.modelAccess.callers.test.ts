@@ -8,6 +8,7 @@ import { createJudgePriceLoader } from "../src/evals/engine/promptfoo/judgeServi
 import { ModelCatalog } from "../src/models/catalog.js";
 import { createLocalModelAccess } from "../src/models/localModelAccess.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
+import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 
@@ -36,7 +37,7 @@ describe("callers open model runtimes through model access", () => {
   it("catalog asks for purpose catalog, local owner, ifExists, no refresh", async () => {
     const openModelRuntime = vi.fn(async () => fakeRuntime());
     const access: ModelAccess = { openModelRuntime };
-    const catalog = new ModelCatalog({ cwd: home, modelAccess: access, cursor: () => ({ connected: false, modelIds: [] }) });
+    const catalog = new ModelCatalog({ owner: LOCAL_OWNER, cwd: home, modelAccess: access, cursor: () => ({ connected: false, modelIds: [] }) });
     const snapshot = await catalog.snapshot();
     expect(snapshot.models).toEqual(["openrouter/m"]);
     expect(openModelRuntime).toHaveBeenCalledWith({
@@ -49,14 +50,14 @@ describe("callers open model runtimes through model access", () => {
 
   it("catalog treats no runtime as nothing connected", async () => {
     const access: ModelAccess = { openModelRuntime: async () => undefined };
-    const catalog = new ModelCatalog({ cwd: home, modelAccess: access, cursor: () => ({ connected: false, modelIds: [] }) });
+    const catalog = new ModelCatalog({ owner: LOCAL_OWNER, cwd: home, modelAccess: access, cursor: () => ({ connected: false, modelIds: [] }) });
     expect((await catalog.snapshot()).providers).toEqual([]);
   });
 
   it("provider auth asks for purpose provider-auth, local owner, no refresh", async () => {
     const openModelRuntime = vi.fn(async () => fakeRuntime());
     const authPath = path.join(home, "named", "auth.json");
-    const runtime = await createProviderAuthRuntime({ openModelRuntime })(authPath);
+    const runtime = await runWithOwner(LOCAL_OWNER, () => createProviderAuthRuntime({ openModelRuntime })(authPath));
     expect(runtime).toBeDefined();
     expect(openModelRuntime).toHaveBeenCalledWith({
       owner: LOCAL_OWNER,
@@ -69,9 +70,9 @@ describe("callers open model runtimes through model access", () => {
   it("provider auth honors an explicit authPath that differs from the credential binding", async () => {
     const create = vi.fn(async () => fakeRuntime());
     const named = path.join(home, "named", "auth.json");
-    const runtime = await createProviderAuthRuntime(
+    const runtime = await runWithOwner(LOCAL_OWNER, () => createProviderAuthRuntime(
       createLocalModelAccess({ resolveAuthPath: () => path.join(home, "host", "auth.json"), create }),
-    )(named);
+    )(named));
     expect(runtime).toBeDefined();
     expect(create).toHaveBeenCalledWith({
       authPath: named,
@@ -82,7 +83,7 @@ describe("callers open model runtimes through model access", () => {
 
   it("judge prices ask for purpose eval-prices, local owner, ifExists, no refresh", async () => {
     const openModelRuntime = vi.fn(async () => fakeRuntime());
-    const prices = await createJudgePriceLoader({ openModelRuntime })(["openrouter/m"], home);
+    const prices = await createJudgePriceLoader({ openModelRuntime }, LOCAL_OWNER)(["openrouter/m"], home);
     expect(prices.get("openrouter/m")).toEqual({ inputPerMillion: 1, outputPerMillion: 2 });
     expect(openModelRuntime).toHaveBeenCalledWith({
       owner: LOCAL_OWNER,
@@ -93,7 +94,7 @@ describe("callers open model runtimes through model access", () => {
   });
 
   it("judge prices are empty when there is no runtime", async () => {
-    const prices = await createJudgePriceLoader({ openModelRuntime: async () => undefined })(["openrouter/m"], home);
+    const prices = await createJudgePriceLoader({ openModelRuntime: async () => undefined }, LOCAL_OWNER)(["openrouter/m"], home);
     expect(prices.size).toBe(0);
   });
 });

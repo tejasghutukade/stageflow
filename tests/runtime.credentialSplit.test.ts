@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -62,6 +64,7 @@ function loginRuntime(): ProviderAuthRuntime {
 
 async function authorMessage(cwd: string, agentDir: string): Promise<string> {
   const host = createLiveWorkshopOperatorHost({
+    owner: LOCAL_OWNER,
     cwd,
     agentDir,
     model: AUTHOR_MODEL,
@@ -105,6 +108,7 @@ describe("credential root split from the data directory", () => {
     process.env[CREDENTIAL_HOME_ENV] = creds;
     resetGlobalStageflowHomeForTests();
     try {
+      await runWithOwner(LOCAL_OWNER, async () => {
       expect(path.resolve(data)).not.toBe(path.resolve(creds));
       expect(existsSync(dataAuth)).toBe(false);
       expect(existsSync(operatorAuth)).toBe(false);
@@ -157,6 +161,7 @@ describe("credential root split from the data directory", () => {
       expect(await readFile(dataAuth, "utf8")).toBe(USABLE_AUTH);
       expect(existsSync(operatorAuth)).toBe(false);
       expect(detectPiHome(cwd).authConfigured).toBe(false);
+      });
     } finally {
       restoreEnv("HOME", prev.HOME);
       restoreEnv("USERPROFILE", prev.USERPROFILE);

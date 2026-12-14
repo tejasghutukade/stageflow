@@ -20,7 +20,7 @@ import {
 } from "../runtime/credentialBinding.js";
 import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
 import { getCursorHostStatus } from "./cursorProvider.js";
 import {
   readPersistedCredentialSourceFromContext,
@@ -158,7 +158,7 @@ function isAccessBacked(create: CreateProviderAuthRuntime): create is AccessBack
 export function createProviderAuthRuntime(access: ModelAccess): AccessBackedProviderAuthRuntime {
   const create: CreateProviderAuthRuntime = async (authPath) => {
     const runtime = await access.openModelRuntime({
-      owner: LOCAL_OWNER,
+      owner: getRequestOwner(),
       purpose: "provider-auth",
       binding: { authPath },
       refreshOnCreate: false,

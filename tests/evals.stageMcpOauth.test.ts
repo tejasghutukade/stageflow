@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createCompletedOnlyStageHandle, type StagePort, type StageRunInput } from "../src/agent/port.js";
 import { runEvalCommand } from "../src/cli/evalCommand.js";
 import { saveHostMcpServer } from "../src/config/mcpHostCatalog.js";
@@ -191,6 +192,7 @@ graders:
   const store = createRunStore({ rootDir: home });
   await store.ensureProject(root);
   const pipeline = new RunManager({
+    entryOwner: LOCAL_OWNER,
     agent: recordingAgent(seen, listed),
     store,
     cwd: root,

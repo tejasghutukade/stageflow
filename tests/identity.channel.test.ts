@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearRequiredAssuranceOverridesForTests, setRequiredAssuranceForTests } from "../src/identity/assurance.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
@@ -255,6 +256,7 @@ describe("channel sender admission", () => {
 
 function consumerService(fixture: AgentsFixture, auth: ConsumerAuthorization): AgentService {
   return new AgentService({
+    owner: LOCAL_OWNER,
     store: fixture.store,
     now: () => fixture.clock.now,
     getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: async (agentId, connectionId) => await auth.hasChannelConnection(agentId, connectionId) }),

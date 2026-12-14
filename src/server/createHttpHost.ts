@@ -33,6 +33,7 @@ import {
   type ControlTokens,
 } from "./controlToken.js";
 import { runWithOwner } from "../owner/context.js";
+import { resolveRequestOwner } from "./requestOwner.js";
 import {
   requestAuthFromBearer,
   runWithRequestAuth,
@@ -270,12 +271,15 @@ export async function createHttpHost(
       res.setTimeout(0);
       try {
         const auth = requestAuthFromBearer(mcpAuth.auth, "mcp");
+        const owner = await resolveRequestOwner(
+          boot.ownerResolver,
+          { surface: "mcp", callerId: auth?.caller_id ?? null, request: req },
+          res,
+        );
+        if (owner === undefined) return;
         await hostHttpCall(() =>
           runWithRequestAuth(auth, () =>
-            runWithOwner(
-              boot.ownerResolver({ surface: "mcp", callerId: auth?.caller_id ?? null }),
-              () => hostHttpCall(() => boot.mcpHandler.handle(req, res)),
-            ),
+            runWithOwner(owner, () => hostHttpCall(() => boot.mcpHandler.handle(req, res))),
           ),
         );
       } catch (err) {

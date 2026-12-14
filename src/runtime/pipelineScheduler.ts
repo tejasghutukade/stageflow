@@ -1,4 +1,6 @@
 import { Effect } from "effect";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import type { StagePort } from "../agent/port.js";
@@ -120,6 +122,8 @@ type SchedulerPreparedPipeline = {
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
   browser?: StageBrowserSupport;
+  /** Entry owner used when this prepared run has no browser support of its own. */
+  entryOwner?: OwnerScope;
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
 };
@@ -772,6 +776,14 @@ export function hydratedScheduleHasRunnableWork(
 export async function runPipelineDag(
   options: RunPipelineDagOptions,
 ): Promise<PipelineRunResult> {
+  // The scheduler does the run's work on every path (start, resume, retry, Host restart): run it as the run's owner.
+  const owner = ownerScope((await options.prepared.store.readRunMeta(options.prepared.run.runId)).ownerScope);
+  return runWithOwner(owner, () => runPipelineDagAsOwner(options));
+}
+
+async function runPipelineDagAsOwner(
+  options: RunPipelineDagOptions,
+): Promise<PipelineRunResult> {
   const { prepared, maxActiveStagesPerRun } = options;
   const executionMode = options.executionMode ?? "process";
   const {
@@ -786,7 +798,11 @@ export async function runPipelineDag(
     projectRoot,
   } = prepared;
   const factoryCwd = projectRoot ?? cwd ?? process.cwd();
-  const browserOf = (): StageBrowserSupport => (prepared.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store)));
+  const browserOf = (): StageBrowserSupport => {
+    if (prepared.browser !== undefined) return prepared.browser;
+    prepared.browser = defaultStageBrowserSupport(storedBrowserOwners(store, prepared.entryOwner ?? getRequestOwner()));
+    return prepared.browser;
+  };
   const fallbackDag = buildPipelineDagSnapshotFromLoaded(loaded);
   let {
     states,

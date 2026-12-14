@@ -163,6 +163,7 @@ async function prepareCloneChainParallelRun(root: string, agent: StagePort) {
   });
   return {
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },

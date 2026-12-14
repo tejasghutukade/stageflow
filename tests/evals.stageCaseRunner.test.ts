@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,6 +57,7 @@ function makePlan(over: Partial<EvalPlan> = {}): EvalPlan {
 
 function managerFor(agent: StagePort, maxConcurrent = 3, maxQueued?: number): RunManager {
   return new RunManager({
+    entryOwner: LOCAL_OWNER,
     agent,
     store,
     cwd: root,

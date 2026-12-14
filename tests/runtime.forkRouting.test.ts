@@ -281,7 +281,8 @@ describe("fork routing integration", () => {
         "join-doc": [{ type: "emit", envelope: okEnvelope("join-ok") }],
       });
 
-      const manager = new RunManager({ agent, store, cwd: fixtures });
+      const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
@@ -324,7 +325,8 @@ describe("fork routing integration", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join-ok") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -413,6 +415,7 @@ describe("fork routing integration", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir },
@@ -477,6 +480,7 @@ describe("fork routing integration", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir },
@@ -544,6 +548,7 @@ describe("forward route if eq scheduling", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -606,7 +611,8 @@ describe("forward route if eq scheduling", () => {
       notify: [{ type: "emit", envelope: okEnvelope("notify-ok") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -646,7 +652,8 @@ describe("resume after exclusive route-if", () => {
       "branch-b": [{ type: "emit", envelope: okEnvelope("branch-b-ok") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -703,6 +710,7 @@ describe("resume after exclusive route-if", () => {
 
     const result = await resumeRun({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -804,6 +812,7 @@ describe("function route", () => {
       pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
     });
     const prepared = {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -954,6 +963,7 @@ describe("function route", () => {
     const invoker = routeInvoker(() => ({ nextStageIds: ["left", "right"] }));
     const result = await resumeRun({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -1013,6 +1023,7 @@ describe("function route", () => {
     );
     const result = await resumeRun({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },

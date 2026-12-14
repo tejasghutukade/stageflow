@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { Socket } from "node:net";
@@ -5,7 +6,8 @@ import { connect as netConnect } from "node:net";
 import { lstat, mkdir, mkdtemp, open, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
 import { FunctionBroker } from "../src/functions/broker.js";
 import { createFunctionRunnerLauncher, type FunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
@@ -15,7 +17,7 @@ import { Agent, setGlobalDispatcher } from "undici";
 
 /** Container calls run their code on the Host here; `runnerTargets` records where the broker sent each one. */
 const runnerTargets: string[] = [];
-const hostRunner = createFunctionRunnerLauncher();
+const hostRunner = createFunctionRunnerLauncher({ owner: LOCAL_OWNER });
 const runnerOnHost: FunctionRunnerLauncher = (target) => {
   runnerTargets.push(target === undefined ? "no-run" : `${target.kind}:${target.workspace.root}`);
   return hostRunner(undefined);

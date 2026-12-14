@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -117,6 +118,7 @@ describe("function catalog", () => {
       now: () => clock.now,
     });
     const agents = new AgentService({
+      owner: LOCAL_OWNER,
       store: new SqliteAgentStore(connection),
       now: () => clock.now,
       functions: { pinSession: (root, sessionId, ids) => service.pinSession(root, sessionId, ids) },

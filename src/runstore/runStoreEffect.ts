@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { Context, Effect, Layer } from "effect";
 import type { StageLogLine } from "../agent/activity.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
@@ -74,6 +75,7 @@ export class RunStoreService extends Context.Service<
     ) => Effect.Effect<RunStatRow[], RunStoreFailure>;
     readonly listRunOverviewRows: (
       since: string,
+      owner?: OwnerScope,
     ) => Effect.Effect<OverviewRunRow[], RunStoreFailure>;
     readonly getRunBySubmission: (
       key: string,
@@ -162,8 +164,8 @@ export function runStoreFromInstance(store: RunStore) {
       runStoreAttempt(() => store.appendStageEvent(runId, stageId, event, options)),
     listRuns: (filter) => runStoreAttempt(() => store.listRuns(filter)),
     listRunStatRows: (filter) => runStoreAttempt(() => store.listRunStatRows(filter)),
-    listRunOverviewRows: (since) =>
-      runStoreAttempt(() => store.listRunOverviewRows(since)),
+    listRunOverviewRows: (since, owner) =>
+      runStoreAttempt(() => store.listRunOverviewRows(since, owner)),
     getRunBySubmission: (key) => runStoreAttempt(() => store.getRunBySubmission(key)),
     findRunByDispatchKey: (dispatchKey) =>
       runStoreAttempt(() =>

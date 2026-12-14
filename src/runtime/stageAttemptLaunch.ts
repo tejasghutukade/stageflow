@@ -1,8 +1,10 @@
+import { runWithOwner } from "../owner/context.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { resolveStageBrowserEnv } from "../browser/stageBrowserEnv.js";
 import {
@@ -95,6 +97,12 @@ export type StageAttemptLaunchInput = {
  * the same success and failure bookkeeping it did before this was extracted.
  */
 export async function launchStageAttempt(input: StageAttemptLaunchInput): Promise<void> {
+  // A stage attempt is its run's work, whether a request, a trigger or a Host restart started it.
+  const owner = ownerScope((await input.store.readRunMeta(input.run.runId)).ownerScope);
+  return runWithOwner(owner, () => launchStageAttemptAsOwner(input));
+}
+
+async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promise<void> {
   const {
     stageId,
     dag,
@@ -247,6 +255,7 @@ export async function launchStageAttempt(input: StageAttemptLaunchInput): Promis
     try {
       launchResult = await launcher.launch({
         runId: run.runId,
+        owner: ownerScope((await input.store.readRunMeta(run.runId)).ownerScope),
         stageId,
         rootDir: input.factoryCwd,
         stage,

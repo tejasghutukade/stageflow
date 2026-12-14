@@ -8,7 +8,7 @@ import { waitRun } from "../runread/waitRun.js";
 import { readYamlObject } from "../config/readYamlObject.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -77,8 +77,13 @@ export class A2aInvocations {
     /** Base directory a `stage`/`pipeline` filesystem reference in a run_stage call resolves against. */
     private readonly rootDir: string,
     private readonly store: A2aStore,
+    private readonly ownerResolver: OwnerResolver,
     private readonly rateLimiter: RateLimiter = new RateLimiter(),
   ) {}
+
+  private ownerFor(callerId: string) {
+    return resolveOwnerOrThrow(this.ownerResolver, { surface: "a2a", callerId });
+  }
 
   close(): void {
     this.shutdown.abort();
@@ -243,7 +248,7 @@ export class A2aInvocations {
             : {}),
           ...(publication.ref !== undefined ? { ref: publication.ref } : {}),
         },
-        owner: LOCAL_OWNER,
+        owner: await this.ownerFor(caller.id),
         ...(publication.pipeline_revision !== undefined
           ? { revision: { hash: publication.pipeline_revision } }
           : publication.channel !== undefined
@@ -399,7 +404,7 @@ export class A2aInvocations {
           pipeline: pipelineArg,
           task: taskInput,
           ...(runProjectRoot !== undefined ? { projectRoot: runProjectRoot } : {}),
-          owner: LOCAL_OWNER,
+          owner: await this.ownerFor(caller.id),
         },
         { key: submissionKey, requestHash: hash },
       );
@@ -675,6 +680,7 @@ export function createA2aInvocations(
   manager: RunManager,
   runStore: RunStore,
   rootDir: string,
+  ownerResolver: OwnerResolver,
   connection?: Database.Database,
   rateLimiter?: RateLimiter,
   a2aStore?: A2aStore,
@@ -685,5 +691,5 @@ export function createA2aInvocations(
   if (!store) {
     throw new Error("A2A requires the Host SQLite connection");
   }
-  return new A2aInvocations(registry, manager, runStore, rootDir, store, rateLimiter);
+  return new A2aInvocations(registry, manager, runStore, rootDir, store, ownerResolver, rateLimiter);
 }

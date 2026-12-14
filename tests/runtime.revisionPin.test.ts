@@ -117,7 +117,8 @@ async function startGated(root: string, store: ReturnType<typeof createRunStore>
     gate: [{ type: "wait_then_emit", waitRequests: [prompt], envelope: okEnvelope("gate-ok") }],
     after: [{ type: "emit", envelope: okEnvelope("after-ok") }],
   });
-  const manager = new RunManager({ agent, store, cwd: root });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
   const started = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
   if (!started.ok) throw new Error(`start failed: ${started.reason}`);
   await waitFor(async () => {
@@ -168,7 +169,8 @@ describe("runs pin a catalog revision", () => {
         { type: "emit", envelope: okEnvelope("work-ok") },
       ],
     });
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const started = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!started.ok) throw new Error(started.reason);
     await waitFor(async () => (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "work")?.status === "failed");
@@ -207,7 +209,8 @@ describe("runs pin a catalog revision", () => {
   it("stores one revision for two runs of the same files", async () => {
     const files = await writeRetryProject(root);
     const { agent } = recordingAgent({ work: [{ type: "emit", envelope: okEnvelope("a") }, { type: "emit", envelope: okEnvelope("b") }] });
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const first = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     const second = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!first.ok || !second.ok) throw new Error("start failed");
@@ -228,7 +231,8 @@ describe("runs pin a catalog revision", () => {
   it("records no revision for an inline pipeline and reloads it from its body", async () => {
     const files = await writeRetryProject(root);
     const { agent } = recordingAgent({ work: [{ type: "emit", envelope: okEnvelope("a") }] });
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: files.task,
@@ -260,7 +264,8 @@ describe("runs pin a catalog revision", () => {
       },
       runStage: held.runStage.bind(held),
     };
-    const manager = new RunManager({ agent, store, cwd: root, maxConcurrent: 1 });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root, maxConcurrent: 1 });
     const first = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     const queued = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!first.ok || !queued.ok) throw new Error("start failed");
@@ -296,7 +301,8 @@ describe("runs pin a catalog revision", () => {
     await store.appendStageEvent(run.runId, "gate", { event: "succeeded" });
     sqliteConnectionFromStore(store)!.prepare("DELETE FROM catalog_revisions").run();
 
-    const manager = new RunManager({ agent: recordingAgent({}).agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: recordingAgent({}).agent, store, cwd: root });
     await manager.resumeStalledSchedules();
 
     const detail = await store.readRun(run.runId);

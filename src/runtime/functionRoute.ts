@@ -1,3 +1,5 @@
+import { runWithOwner } from "../owner/context.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import type { StageFunctionCallPlace } from "../functions/stageCall.js";
 import { predecessorEdges } from "../config/pipelineNeeds.js";
 import type { FunctionGrant } from "../config/loadFunction.js";
@@ -161,6 +163,16 @@ export async function commitFunctionRoute(input: {
 }): Promise<FunctionRouteRecord | undefined> {
   const node = routeNode(input.dag, input.stageId);
   if (input.dag === undefined || node?.routeFunction === undefined) return undefined;
+  // The route function is the run's work, also when a Host restart resumes the run.
+  const owner = ownerScope((await input.store.readRunMeta(input.runId)).ownerScope);
+  return runWithOwner(owner, () => commitFunctionRouteAsOwner(input, node));
+}
+
+async function commitFunctionRouteAsOwner(
+  input: Parameters<typeof commitFunctionRoute>[0],
+  node: NonNullable<ReturnType<typeof routeNode>>,
+): Promise<FunctionRouteRecord | undefined> {
+  if (input.dag === undefined || node.routeFunction === undefined) return undefined;
   if (input.envelope.status !== "success") return undefined;
   if (input.envelope.feedback_loop?.action === "send_back") return undefined;
   const attempt =

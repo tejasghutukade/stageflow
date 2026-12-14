@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAgentAdapter, resolveStageToolNames } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   bindPiAgentDirEnv,
   buildStageRoots,
@@ -55,6 +56,7 @@ describe("stage MCP with the real pi-mcp-adapter", () => {
       const unbind = bindPiAgentDirEnv(roots.agentDir);
       try {
         const input: StageRunInput = {
+          owner: LOCAL_OWNER,
           roots,
           stage: {
             id: "clarify",

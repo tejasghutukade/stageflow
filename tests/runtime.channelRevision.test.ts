@@ -105,7 +105,8 @@ describe("triggers on a revision or channel", () => {
 
     await writeFile(path.join(root, PIPELINE), pipelineYaml("SECOND prompt"));
     const { prompts, agent } = recordingAgent();
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const result = await fire(manager);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -125,7 +126,8 @@ describe("triggers on a revision or channel", () => {
     );
     await writeFile(path.join(root, PIPELINE), pipelineYaml("SECOND prompt"));
     const { prompts, agent } = recordingAgent();
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const result = await fire(manager);
     expect(result.ok).toBe(true);
     expect(prompts).toEqual(["SECOND prompt"]);
@@ -145,7 +147,8 @@ describe("triggers on a revision or channel", () => {
     );
     await writeFile(path.join(root, PIPELINE), pipelineYaml("SECOND prompt"));
     const { prompts, agent } = recordingAgent();
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const result = await fire(manager);
     expect(result.ok).toBe(true);
     expect(prompts).toEqual(["FIRST prompt"]);
@@ -155,7 +158,8 @@ describe("triggers on a revision or channel", () => {
   it("records a failed fire for an unknown hash and starts no run", async () => {
     await seed(root, `revision: "sha256:${"0".repeat(64)}"\n`);
     const { prompts, agent } = recordingAgent();
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const result = await fire(manager);
     expect(result).toMatchObject({ ok: false, code: "trigger.revision_not_found", status: 404 });
     expect(prompts).toEqual([]);
@@ -169,7 +173,8 @@ describe("triggers on a revision or channel", () => {
 
   it("records a failed fire for a channel that was never published", async () => {
     await seed(root, "channel: stable\n");
-    const manager = new RunManager({ agent: recordingAgent().agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: recordingAgent().agent, store, cwd: root });
     const result = await fire(manager);
     expect(result).toMatchObject({ ok: false, code: "trigger.revision_not_found" });
   });
@@ -177,7 +182,8 @@ describe("triggers on a revision or channel", () => {
   it("treats the latest channel as following the files", async () => {
     await seed(root, "channel: latest\n");
     const { prompts, agent } = recordingAgent();
-    const manager = new RunManager({ agent, store, cwd: root });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const result = await fire(manager);
     expect(result.ok).toBe(true);
     expect(prompts).toEqual(["FIRST prompt"]);

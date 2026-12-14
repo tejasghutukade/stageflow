@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChannelError } from "../src/channels/errors.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
@@ -142,6 +143,7 @@ describe("reply delivery", () => {
       permission: { scope: "own", agents: ["help"], actions: ["conversation:use"] },
     });
     const service = new AgentService({
+      owner: LOCAL_OWNER,
       store: fixture.store,
       now: () => fixture.clock.now,
       getConsumerPublication: () => ({ identityEnabled: true, hasChannelConnection: async (agentId, connectionId) => await auth.hasChannelConnection(agentId, connectionId) }),

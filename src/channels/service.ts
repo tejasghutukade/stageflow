@@ -11,6 +11,7 @@ import { ChannelHealthMonitor, type ChannelHealthOptions } from "./health.js";
 import { createChannelHost, type ChannelHost } from "./host.js";
 import { ChannelRegistry, connectionsFilePath, defaultSecretStore, sealed } from "./registry.js";
 import { STORE_NAME_PATTERN, type ChannelSecretStore } from "./secretStore.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { stageChannelLimit } from "./stageChannels.js";
 import type { ConnectionHealth, ConnectionSummary, ProviderMeta, ResolvedConnection, SecretRef } from "./types.js";
 
@@ -95,10 +96,10 @@ const applyConnectionEdit = (connectionEdits: ConnectionEdits, edit: ConnectionE
  */
 export function startChannelService(
   cwd: string,
-  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { secrets?: ChannelSecretStore; onReload?: () => void; onStop?: () => Promise<void> } = {},
+  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { owner: OwnerScope; secrets?: ChannelSecretStore; onReload?: () => void; onStop?: () => Promise<void> },
 ): ChannelService {
   const file = (): string => connectionsFilePath(cwd);
-  const store = options.secrets ?? defaultSecretStore();
+  const store = options.secrets ?? defaultSecretStore(options.owner);
   let host: ChannelHost | undefined;
   let monitor: ChannelHealthMonitor | undefined;
   let error: ChannelErrorCode | undefined;
@@ -118,7 +119,7 @@ export function startChannelService(
   const load = (): void => {
     error = undefined;
     try {
-      host = createChannelHost(cwd, { secretStore: store });
+      host = createChannelHost(cwd, { owner: options.owner, secretStore: store });
     } catch (caught) {
       host = undefined;
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";

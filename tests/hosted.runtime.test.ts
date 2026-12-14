@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -203,6 +204,7 @@ describe("hosted runtime", () => {
       eventSink: sink,
     });
     const result = await runtime.run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -259,6 +261,7 @@ describe("hosted runtime", () => {
         localStore: store,
         eventSink: sink,
       }).run({
+        owner: LOCAL_OWNER,
         packageRoot,
         pipeline: "smoke.pipeline.yaml",
         taskYaml: TASK,
@@ -282,6 +285,7 @@ describe("hosted runtime", () => {
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -309,6 +313,7 @@ describe("hosted runtime", () => {
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -331,6 +336,7 @@ describe("hosted runtime", () => {
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: "id: only\n",
@@ -355,6 +361,7 @@ describe("hosted runtime", () => {
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: path.join(packageRoot, "missing"),
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -381,6 +388,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -398,6 +406,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -427,6 +436,7 @@ stages:
         localStore: store,
         eventSink: sink,
       }).run({
+        owner: LOCAL_OWNER,
         packageRoot,
         pipeline: "smoke.pipeline.yaml",
         taskYaml: TASK,
@@ -450,6 +460,7 @@ stages:
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -474,6 +485,7 @@ stages:
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -495,6 +507,7 @@ stages:
       eventSink: creating,
       eventDeliveryTimeoutMs: 200,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: created.packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -514,6 +527,7 @@ stages:
       localStore: during.store,
       eventSink: stageSink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: during.packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -537,6 +551,7 @@ stages:
       localStore: finished.store,
       eventSink: terminalSink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: finished.packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -559,6 +574,7 @@ stages:
       eventSink: sink,
       eventDeliveryTimeoutMs: 30,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -578,6 +594,7 @@ stages:
       localStore: before.store,
       eventSink: beforeSink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: before.packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -602,6 +619,7 @@ stages:
       localStore: during.store,
       eventSink: duringSink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot: during.packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -630,6 +648,7 @@ stages:
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -655,6 +674,7 @@ stages:
       localStore: store,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -673,6 +693,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -714,6 +735,7 @@ stages:
       localStore: wrappedStore,
       eventSink: sink,
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -766,6 +788,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -817,6 +840,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,
@@ -850,6 +874,7 @@ stages:
       localStore: store,
       eventSink: new MemorySink(),
     }).run({
+      owner: LOCAL_OWNER,
       packageRoot,
       pipeline: "smoke.pipeline.yaml",
       taskYaml: TASK,

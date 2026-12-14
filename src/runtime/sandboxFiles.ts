@@ -1,5 +1,5 @@
 import path from "node:path";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import type { SandboxExecResult } from "./sandboxContainer.js";
 import { SANDBOX_MOUNT_PATH } from "./sandboxContainer.js";
@@ -54,6 +54,7 @@ export function confineSandboxSearchPath(inputPath: string, readonlyDir?: string
 }
 
 export type SandboxFileTarget = {
+  owner: OwnerScope;
   containerName: string;
   dockerBin?: string;
   /** Env the stage's shell commands get inside the sandbox (a remote browser's settings); see `sandboxBrowserEnv`. */
@@ -73,7 +74,7 @@ function isToolExecutor(target: SandboxFileTarget | ToolExecutor): target is Too
 function executorFor(target: SandboxFileTarget | ToolExecutor): ToolExecutor {
   if (isToolExecutor(target)) return target;
   return createContainerToolExecutor({
-    workspace: { owner: LOCAL_OWNER, id: target.containerName, root: SANDBOX_MOUNT_PATH },
+    workspace: { owner: target.owner, id: target.containerName, root: SANDBOX_MOUNT_PATH },
     containerName: target.containerName,
     dockerBin: target.dockerBin,
     shellEnv: target.shellEnv,

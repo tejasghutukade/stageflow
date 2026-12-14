@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { currentOwner } from "../owner/context.js";
+import { getRequestOwner } from "../owner/context.js";
 import { evalScope } from "../evals/storePort.js";
 import path from "node:path";
 import { Effect } from "effect";
@@ -304,7 +304,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
 
   const roots = { store, bootCwd: cwd };
   /** The request owner's eval rows. */
-  const scope = () => evalScope(store, currentOwner());
+  const scope = () => evalScope(store, getRequestOwner());
 
   const projectRootFor = async (wire: string | undefined): Promise<string> => {
     const { wireRoot } = await evalDep(() => resolveCatalogStartInput(roots, wire));
@@ -374,7 +374,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         if (input.eval_id === undefined) {
           const { items } = await evalDep(() => loadAggregatedEvalList({
             options: { store, bootCwd: cwd },
-            owner: currentOwner(),
+            owner: getRequestOwner(),
             wire: input.project_root,
             now: new Date(),
             ...agentsInput(),
@@ -384,7 +384,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         const evalId = input.eval_id;
         if ((input.view ?? "definition") === "calibrations") {
           const { projectRoot } = await evalDep(() => locateEval({ store, bootCwd: cwd }, input.project_root, evalId));
-          const items = await evalDep(() => store.evals.listEvalCalibrations(currentOwner(), 
+          const items = await evalDep(() => store.evals.listEvalCalibrations(getRequestOwner(), 
             projectRoot,
             evalId,
             input.grader_id!,
@@ -539,7 +539,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
       manager();
       const row = await evalDep(() => runByIdOr404(scope(), eval_run_id));
       try {
-        const result = await evalDep(() => triage().sort(currentOwner(), row, {
+        const result = await evalDep(() => triage().sort(getRequestOwner(), row, {
           classifier: classifier ?? "auto",
           ...(only_unsorted !== undefined ? { onlyUnsorted: only_unsorted } : {}),
           ...(limit !== undefined ? { limit } : {}),
@@ -570,7 +570,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         const row = await evalDep(() => runByIdOr404(scope(), input.eval_run_id));
         const view = input.view ?? "suggestions";
         if (view === "sort_status") return textResult(await evalDep(() => triage().status(row)));
-        return textResult(await evalDep(() => triage().list(currentOwner(), row, input.status)));
+        return textResult(await evalDep(() => triage().list(getRequestOwner(), row, input.status)));
       } catch (err) {
         return errorResult(err);
       }
@@ -925,7 +925,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         manager();
         const row = await evalDep(() => runByIdOr404(scope(), input.eval_run_id));
         if (input.action === "accept") {
-          const result = await evalDep(() => triage().accept(currentOwner(), row, {
+          const result = await evalDep(() => triage().accept(getRequestOwner(), row, {
             ...(input.ids !== undefined ? { ids: input.ids } : {}),
             ...(input.min_confidence !== undefined ? { minConfidence: input.min_confidence } : {}),
             ...(isTriageBucket(input.bucket) ? { bucket: input.bucket } : {}),
@@ -934,7 +934,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           return textResult(result);
         }
         if (input.action === "dismiss") {
-          const result = await evalDep(() => triage().dismiss(currentOwner(), row, input.ids!));
+          const result = await evalDep(() => triage().dismiss(getRequestOwner(), row, input.ids!));
           audit("eval_suggestions_dismiss", "ok", input.eval_run_id);
           return textResult(result);
         }
@@ -955,7 +955,7 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
           }
           patch.tags = input.tags;
         }
-        const review = await evalDep(() => store.evals.putEvalReview(currentOwner(), input.eval_run_id, input.case_id!, input.repeat_index!, patch));
+        const review = await evalDep(() => store.evals.putEvalReview(getRequestOwner(), input.eval_run_id, input.case_id!, input.repeat_index!, patch));
         audit("eval_review", "ok", input.eval_run_id);
         return textResult({ label: review.label, note: review.note, tags: review.tags });
       } catch (err) {
@@ -976,8 +976,8 @@ export function registerEvalTools(server: McpServer, deps: McpToolDeps): void {
         throw new EvalApiError(409, "EVAL_RUN_ACTIVE", "Eval run is still running; cancel it first");
       }
       const sessionIds =
-        row.targetKind === "agent" ? await evalDep(() => store.evals.listEvalSubjectRefs(currentOwner(), eval_run_id, "agent")) : [];
-      const stageRunIds = await evalDep(() => store.evals.deleteEvalRun(currentOwner(), eval_run_id));
+        row.targetKind === "agent" ? await evalDep(() => store.evals.listEvalSubjectRefs(getRequestOwner(), eval_run_id, "agent")) : [];
+      const stageRunIds = await evalDep(() => store.evals.deleteEvalRun(getRequestOwner(), eval_run_id));
       for (const runId of stageRunIds) {
         await evalDep(() => deps.manager.deleteRun(runId, { channel: "rest" }).catch(() => undefined));
       }

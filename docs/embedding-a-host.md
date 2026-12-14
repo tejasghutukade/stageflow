@@ -43,6 +43,7 @@ await host.close();
 | `allowedHosts` | Host-header allow list | Read from the environment, as `sf ui` does |
 | `controlTokens` | Bearer tokens the API and `/mcp` accept | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
+| `resolveOwner` | Who owns each request and trigger. See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
 
 The interfaces, their in-memory implementations and their conformance suites come from `stageflow/kernel` and `stageflow/conformance` ([Kernel interfaces](kernel-interfaces.md)). Test your own store against its suite before you pass it here.
@@ -84,6 +85,34 @@ const host = await createHost({
 });
 ```
 
+## Several owners
+
+One Host can run work for several owners at once. Give `createHost` a `resolveOwner` function; it returns the owner (`ownerScope(id)` from `stageflow/kernel`) or `undefined`:
+
+```ts
+import { createHost, type OwnerResolver } from "stageflow/host";
+import { ownerScope } from "stageflow/kernel";
+
+const resolveOwner: OwnerResolver = async ({ surface, request, triggerId }) => {
+  if (surface === "system") return ownerScope("platform");
+  if (surface === "trigger") return ownerOfTrigger(triggerId);
+  const tenant = await tenantFor(request);
+  return tenant === undefined ? undefined : ownerScope(tenant.id);
+};
+
+const host = await createHost({ stores, resolveOwner });
+```
+
+The Host calls it:
+
+- for every API and `/mcp` request, with `surface` (`rest` or `mcp`), the control token's `callerId` and the `request`. Returning `undefined` refuses the request with `401 owner_required`;
+- for every schedule and GitHub poll trigger fire, with `surface: "trigger"` and the `triggerId`;
+- once at start, with `surface: "system"`, for Host-level work no request starts (startup recovery, retention sweeps, the Host's own timers). The Host does not start if this returns `undefined`.
+
+A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores.
+
+Host configuration is shared by every owner: provider credentials under `$STAGEFLOW_HOME`, connections, the catalog the Host serves, settings, triggers and retention (`gc`). How a platform authenticates a tenant and maps it to an owner is the resolver's job.
+
 ## What still uses disk
 
 When every store is injected, the Host opens no SQLite database and writes nothing under `rootDir`. Some things still live outside the stores:
@@ -97,6 +126,5 @@ Features that need the SQLite connection are off when `stores.run` is not SQLite
 
 ## Limits
 
-- One owner per Host. Multi-owner Hosts are [#257](https://github.com/tejasghutukade/stageflow/issues/257).
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

@@ -18,7 +18,7 @@ import type { StageEnvelope } from "../types/envelope.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { contentTypeForKind, inferStaticKind } from "./kinds.js";
 import { artifactSearchBodyKind, extractSearchBody, readBoundedSearchFile } from "./search.js";
-import { HOST_ARTIFACT_OWNER } from "./store.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, IndexedWriteRow } from "./storePort.js";
 import {
   ArtifactKeyError,
@@ -102,8 +102,11 @@ export async function indexDeclaredDeliverables(input: {
   attempt: number;
   envelope: StageEnvelope;
 }): Promise<void> {
+  const meta = await input.store.readRunMeta(input.runId);
+  if (meta === undefined) return;
+  const storeOwner = ownerScope(meta.ownerScope);
   if (input.envelope.status !== "success" || input.envelope.artifacts.length === 0) {
-    await input.artifacts.clearIndexedAttempt(HOST_ARTIFACT_OWNER, {
+    await input.artifacts.clearIndexedAttempt(storeOwner, {
       runId: input.runId,
       stageId: input.stageId,
       attempt: input.attempt,
@@ -162,7 +165,7 @@ export async function indexDeclaredDeliverables(input: {
     row.title = titles[index] ?? row.title;
   });
 
-  await input.artifacts.writeIndexedAttempt(HOST_ARTIFACT_OWNER, {
+  await input.artifacts.writeIndexedAttempt(storeOwner, {
     runId: input.runId,
     stageId: input.stageId,
     attempt: input.attempt,

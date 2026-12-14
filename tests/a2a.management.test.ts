@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -67,11 +69,12 @@ async function setup(options: { env?: NodeJS.ProcessEnv } = {}) {
   const storeRoot = path.join(base, "store");
   const { store, connection } = createRunStoreWithConnection({ rootDir: storeRoot });
   await store.ensureProject(projectRoot);
-  const manager = new RunManager({ agent: supplierAgent(), store, cwd: base });
-  const secrets = new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }));
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
+  const secrets = new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }), LOCAL_OWNER);
   const env = { STAGEFLOW_PUBLIC_URL: "https://ws.stage-flow.dev", ...options.env };
   const configFile = path.join(base, "home", "a2a.yaml");
-  const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, connection }, undefined, env, secrets);
+  const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, connection, ownerResolver: localOwnerResolver }, undefined, env, secrets);
   const management = new A2aManagement({ host, secrets, store, env, configPath: () => configFile });
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url!, "http://localhost").pathname;
@@ -483,8 +486,9 @@ describe("A2A management API", () => {
     await api("POST", "/api/a2a/enable", {});
     await api("POST", "/api/a2a/disable");
     const { store, connection } = createRunStoreWithConnection({ rootDir: path.join(base, "again") });
-    const manager = new RunManager({ agent: supplierAgent(), store, cwd: base });
-    const restarted = await createA2aHost({ manager, runStore: store, rootDir: path.join(base, "again"), connection }, configFile, env, secrets);
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
+    const restarted = await createA2aHost({ manager, runStore: store, rootDir: path.join(base, "again"), connection, ownerResolver: localOwnerResolver }, configFile, env, secrets);
     expect(restarted.status.state).toBe("disabled");
     expect(restarted.status.configPath).toBe(await realpath(configFile));
     restarted.close();
@@ -560,8 +564,9 @@ describe("A2A live reload", () => {
     const base = await mkdtemp(path.join(tmpdir(), "sf-a2a-reload-"));
     roots.push(base);
     const { store, connection } = createRunStoreWithConnection({ rootDir: base });
-    const manager = new RunManager({ agent: supplierAgent(), store, cwd: base });
-    const host = await createA2aHost({ manager, runStore: store, rootDir: base, connection }, configPath, env, secrets);
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
+    const host = await createA2aHost({ manager, runStore: store, rootDir: base, connection, ownerResolver: localOwnerResolver }, configPath, env, secrets);
     const server = createServer(async (req, res) => {
       if (!(await host.handle(req, res, new URL(req.url!, "http://localhost").pathname))) { res.writeHead(404); res.end(); }
     });
@@ -688,7 +693,7 @@ describe("token_store callers", () => {
     const config = parse(await readFile(configPath, "utf8"));
     config.callers = callers;
     await writeFile(configPath, stringify(config));
-    return { configPath, secrets: new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base })) };
+    return { configPath, secrets: new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }), LOCAL_OWNER) };
   };
 
   it("authenticates a stored digest and rejects missing, malformed or ambiguous entries without printing values", async () => {

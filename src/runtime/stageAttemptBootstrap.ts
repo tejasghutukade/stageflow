@@ -807,6 +807,7 @@ export async function openStageAttempt(
   const publishContext: SessionPublishContext | undefined = publishOptIn
     ? {
         owner: { kind: "stage", pipeline: meta.pipeline_id, stage: input.stage.id },
+        ownerScope: ownerScope(meta.ownerScope),
         ...(input.factoryCwd !== undefined ? { projectRoot: input.factoryCwd } : {}),
         source: { runId: input.runId, stageId, attempt },
       }
@@ -835,7 +836,7 @@ export async function openStageAttempt(
         if (!db) {
           throw new SessionPublishError("artifact.invalid_shape", "published artifacts cannot be verified");
         }
-        return listPublishedIdsForAttempt(sqlitePublishStores(db), { runId: input.runId, stageId, attempt });
+        return listPublishedIdsForAttempt(sqlitePublishStores(db), publishContext.ownerScope, { runId: input.runId, stageId, attempt });
       };
     }
   }
@@ -858,7 +859,7 @@ export async function openStageAttempt(
   }
   const hostChannels =
     process.env.SF_STAGE_WORKER !== "1" && input.stage.channels?.length
-      ? (input.channelHost ?? createChannelHost(input.factoryCwd ?? process.cwd()))
+      ? (input.channelHost ?? createChannelHost(input.factoryCwd ?? process.cwd(), { owner: ownerScope(meta.ownerScope) }))
       : undefined;
   if (hostChannels) {
     try { validateStageChannelConnections(hostChannels, input.stage); }

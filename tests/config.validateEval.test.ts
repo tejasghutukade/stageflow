@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -442,6 +444,7 @@ describe("loadEvalCatalog and duplicate ids", () => {
 
   it("checks judges against the Host model catalog when it lists models", async () => {
     const catalog = new ModelCatalog({
+      owner: LOCAL_OWNER,
       cwd: root,
       cursor: () => ({ connected: false, modelIds: [] }),
       createRuntime: async () => ({

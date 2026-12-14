@@ -377,6 +377,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -460,6 +461,7 @@ describe("runtime stage recovery reconcile", () => {
         expect(listed).toEqual([]);
 
         const manager = new RunManager({
+          entryOwner: LOCAL_OWNER,
           agent: reconcileAgent(),
           store,
           cwd: fixtures,
@@ -497,6 +499,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "cancelled");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -536,6 +539,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.appendStageEvent(run.runId, "build", { event: "started" });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -580,6 +584,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -615,6 +620,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -668,6 +674,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([
         {
           type: "wait_then_emit",
@@ -739,6 +746,7 @@ describe("runtime stage recovery reconcile", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -789,6 +797,7 @@ describe("runtime stage recovery abandon", () => {
     await store.updateRunStatus(run.runId, "running");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -838,6 +847,7 @@ describe("runtime stage recovery abandon", () => {
     } as unknown as StageProcessLauncher;
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -879,13 +889,11 @@ describe("runtime stage recovery abandon", () => {
       cliEntry: mockWorker,
       env: { MOCK_DELAY: "60000" },
     });
-    const design = launcher.launch({
-      runId: run.runId,
+    const design = launcher.launch({ owner: LOCAL_OWNER, runId: run.runId,
       stageId: "design-doc",
       rootDir: root,
     });
-    const impl = launcher.launch({
-      runId: run.runId,
+    const impl = launcher.launch({ owner: LOCAL_OWNER, runId: run.runId,
       stageId: "implementation-plan",
       rootDir: root,
     });
@@ -895,6 +903,7 @@ describe("runtime stage recovery abandon", () => {
       });
 
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: reconcileAgent(),
         store,
         cwd: fixtures,
@@ -936,6 +945,7 @@ describe("runtime stage recovery abandon", () => {
     await store.appendStageEvent(run.runId, "build", { event: "failed" });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -976,6 +986,7 @@ describe("runtime stage recovery abandon", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -999,7 +1010,8 @@ describe("runtime stage recovery abandon", () => {
       { type: "emit", envelope: okEnvelope("design-ok-retry") },
       { type: "emit", envelope: okEnvelope("plan-ok") },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -1060,7 +1072,8 @@ describe("runtime stage recovery abandon", () => {
         },
         { holdDesignRetry: designGate },
       );
-      const manager = new RunManager({ agent, store, cwd: fixtures });
+      const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
 
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
@@ -1200,7 +1213,8 @@ describe("runtime stage recovery abandon parallel interaction", () => {
         },
       };
 
-      const manager = new RunManager({ agent, store, cwd: fixtures });
+      const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
         task: SAMPLE_TASK,

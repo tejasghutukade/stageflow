@@ -44,6 +44,7 @@ describe("SF_ENGINE=next operator actions", () => {
       ],
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: FIXTURES_ROOT,
@@ -336,6 +337,7 @@ describe("SF_ENGINE=next operator actions", () => {
     roots.push(root);
     const store = createRunStore({ rootDir: root });
     const firstManager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: FIXTURES_ROOT,
@@ -364,10 +366,11 @@ describe("SF_ENGINE=next operator actions", () => {
         projectRoot: FIXTURES_ROOT,
         status: "running",
         engine: "next",
-        owner: LOCAL_OWNER,
+      owner: LOCAL_OWNER,
       });
       firstManager.dropNextEngineLoops();
       const restarted = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent,
         store,
         cwd: FIXTURES_ROOT,
@@ -402,6 +405,7 @@ describe("SF_ENGINE=next operator actions", () => {
       roots.push(root);
       const store = createRunStore({ rootDir: root });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: stageKeyedAgent({ clarify: [{ type: "emit", envelope: okEnvelope("clarify") }] }),
         store,
         cwd: FIXTURES_ROOT,
@@ -428,6 +432,7 @@ function setup(agent: StagePort) {
     roots.push(root);
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: FIXTURES_ROOT,
