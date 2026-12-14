@@ -4,6 +4,7 @@ import { EvalApiError } from "../evals/read/api.js";
 import { SUGGESTION_STATUSES, TRIAGE_BUCKETS, TRIAGE_MAX_LIMIT } from "../evals/triage/constants.js";
 import { isTriageBucket, TriageService, type ClassifierRequest } from "../evals/triage/service.js";
 import { ClassifierError } from "../evals/triage/types.js";
+import { currentOwner } from "../owner/context.js";
 import { audit, bad, optStringArray, readOptionalBody, runByIdOr404, type Ctx } from "./evalRouteContext.js";
 
 function triageOf(c: Ctx): TriageService {
@@ -40,7 +41,7 @@ async function handleSort(c: Ctx, id: string): Promise<void> {
   }
   try {
     const result = await triageCall(() =>
-      triageOf(c).sort(row, {
+      triageOf(c).sort(currentOwner(), row, {
         classifier: classifier as ClassifierRequest,
         ...(body.only_unsorted !== undefined ? { onlyUnsorted: body.only_unsorted as boolean } : {}),
         ...(body.limit !== undefined ? { limit: body.limit as number } : {}),
@@ -63,7 +64,7 @@ async function handleSuggestionsList(c: Ctx, id: string): Promise<void> {
   c.json(
     c.res,
     200,
-    await triageCall(() => triageOf(c).list(row, status as (typeof SUGGESTION_STATUSES)[number] | undefined)),
+    await triageCall(() => triageOf(c).list(currentOwner(), row, status as (typeof SUGGESTION_STATUSES)[number] | undefined)),
   );
 }
 
@@ -82,7 +83,7 @@ async function handleSuggestionsAccept(c: Ctx, id: string): Promise<void> {
   }
   if (body.bucket !== undefined && !isTriageBucket(body.bucket)) throw bad(`"bucket" must be one of ${TRIAGE_BUCKETS.join(", ")}`);
   const result = await triageCall(() =>
-    triageOf(c).accept(row, {
+    triageOf(c).accept(currentOwner(), row, {
       ...(ids !== undefined ? { ids } : {}),
       ...(typeof body.min_confidence === "number" ? { minConfidence: body.min_confidence } : {}),
       ...(isTriageBucket(body.bucket) ? { bucket: body.bucket } : {}),
@@ -95,7 +96,7 @@ async function handleSuggestionsAccept(c: Ctx, id: string): Promise<void> {
 async function handleSuggestionsDismiss(c: Ctx, id: string): Promise<void> {
   const body = await readOptionalBody(c);
   const row = await triageCall(() => runByIdOr404(c, id));
-  const result = await triageCall(() => triageOf(c).dismiss(row, idsOf(body, true) as string[]));
+  const result = await triageCall(() => triageOf(c).dismiss(currentOwner(), row, idsOf(body, true) as string[]));
   audit(c, "eval_suggestions_dismiss", "ok", id);
   c.json(c.res, 200, result);
 }

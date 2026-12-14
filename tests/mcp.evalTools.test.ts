@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -235,7 +236,7 @@ describe("MCP eval tools", () => {
     expect(res.isError).toBe(false);
     expect(res.payload.status).toBe("completed");
     expect(res.payload).toEqual(await h.api(`/api/eval-runs/${res.payload.eval_run_id}`));
-    const row = await h.store.getEvalRun(res.payload.eval_run_id);
+    const row = await h.store.evals.getEvalRun(LOCAL_OWNER, res.payload.eval_run_id);
     expect(row?.startedVia).toBe("mcp");
   });
 

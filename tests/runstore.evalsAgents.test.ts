@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { mkdir, mkdtemp } from "node:fs/promises";
@@ -112,42 +113,42 @@ describe("migration 016", () => {
 describe("agent eval results in the store", () => {
   it("stage results default subjectRef to the stage run id", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
-    await store.insertEvalCases(run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1" } }]);
-    await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 0, status: "completed", stageRunId: "run-1" });
-    const [row] = await store.listEvalResults(run.evalRunId);
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
+    await store.evals.insertEvalCases(LOCAL_OWNER, run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1" } }]);
+    await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 0, status: "completed", stageRunId: "run-1" });
+    const [row] = await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId);
     expect(row).toMatchObject({ stageRunId: "run-1", subjectRef: "run-1", turns: null, toolCallCount: null });
-    expect(await store.listEvalSubjectRefs(run.evalRunId, "stage")).toEqual(["run-1"]);
-    expect(await store.listEvalSubjectRefs(run.evalRunId, "agent")).toEqual([]);
+    expect(await store.evals.listEvalSubjectRefs(LOCAL_OWNER, run.evalRunId, "stage")).toEqual(["run-1"]);
+    expect(await store.evals.listEvalSubjectRefs(LOCAL_OWNER, run.evalRunId, "agent")).toEqual([]);
   });
 
   it("round-trips an agent result, lists session refs and keeps deleteEvalRun to stage ids", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, 
       runInput({ targetKind: "agent", targetRef: { agent_id: "support" }, evalId: "support-basics" }),
     );
-    await store.insertEvalCases(run.evalRunId, [
+    await store.evals.insertEvalCases(LOCAL_OWNER, run.evalRunId, [
       { caseId: "c1", position: 0, case: { id: "c1" } },
       { caseId: "c2", position: 1, case: { id: "c2" } },
     ]);
-    await store.upsertEvalResult({
+    await store.evals.upsertEvalResult(LOCAL_OWNER, {
       evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 0, status: "completed",
       subjectRef: "sess-1", turns: 3, toolCallCount: 2,
     });
-    await store.upsertEvalResult({
+    await store.evals.upsertEvalResult(LOCAL_OWNER, {
       evalRunId: run.evalRunId, caseId: "c2", repeatIndex: 0, status: "stage_failed", errorCode: "EVAL_AGENT_FAILED",
       subjectRef: "sess-2",
     });
-    await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c2", repeatIndex: 1, status: "error" });
+    await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c2", repeatIndex: 1, status: "error" });
 
-    const rows = await store.listEvalResults(run.evalRunId);
+    const rows = await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId);
     expect(rows[0]).toMatchObject({ caseId: "c1", stageRunId: null, subjectRef: "sess-1", turns: 3, toolCallCount: 2 });
     expect(rows[1]).toMatchObject({ caseId: "c2", repeatIndex: 0, subjectRef: "sess-2", turns: null });
-    expect(await store.listEvalSubjectRefs(run.evalRunId, "agent")).toEqual(["sess-1", "sess-2"]);
-    expect(await store.listEvalSubjectRefs(run.evalRunId, "stage")).toEqual([]);
-    expect((await store.listEvalRuns({ subjectRef: "sess-2", limit: 10 })).items.map((r) => r.evalRunId)).toEqual([run.evalRunId]);
-    expect((await store.listEvalRuns({ subjectRef: "nope", limit: 10 })).items).toEqual([]);
+    expect(await store.evals.listEvalSubjectRefs(LOCAL_OWNER, run.evalRunId, "agent")).toEqual(["sess-1", "sess-2"]);
+    expect(await store.evals.listEvalSubjectRefs(LOCAL_OWNER, run.evalRunId, "stage")).toEqual([]);
+    expect((await store.evals.listEvalRuns(LOCAL_OWNER, { subjectRef: "sess-2", limit: 10 })).items.map((r) => r.evalRunId)).toEqual([run.evalRunId]);
+    expect((await store.evals.listEvalRuns(LOCAL_OWNER, { subjectRef: "nope", limit: 10 })).items).toEqual([]);
 
-    expect(await store.deleteEvalRun(run.evalRunId)).toEqual([]);
+    expect(await store.evals.deleteEvalRun(LOCAL_OWNER, run.evalRunId)).toEqual([]);
   });
 });

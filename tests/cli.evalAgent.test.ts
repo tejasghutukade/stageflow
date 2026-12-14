@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -118,7 +119,7 @@ describe("sf eval with agent targets", () => {
     expect(refused.code).toBe(1);
     expect(refused.stderr.join("\n")).toMatch(/EVAL_REAL_TOOLS_NOT_CONFIRMED/);
     expect(refused.stderr.join("\n")).toMatch(/--allow-real-tools/);
-    expect(await h.store.listEvalRuns({ evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
 
     const refusedJson = await cli(["run", "real-ok", "--json"]);
     expect(refusedJson.code).toBe(1);

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -270,7 +271,7 @@ describe("evals end to end (in-process Host, fake engine, scripted stage runner)
     expect(stale.body).toMatchObject({ code: "FILE_CHANGED", current_hash: saved.body.file_hash });
 
     // Delete run 1 together with its eval stage runs.
-    const stageRuns = [...new Set((await w.store.listEvalResults(first)).map((r) => r.stageRunId))];
+    const stageRuns = [...new Set((await w.store.evals.listEvalResults(LOCAL_OWNER, first)).map((r) => r.stageRunId))];
     expect((await w.call("DELETE", `/api/eval-runs/${first}`)).status).toBe(204);
     expect((await w.call("GET", `/api/eval-runs/${first}`)).status).toBe(404);
     expect([...w.deletedRuns].sort()).toEqual([...stageRuns].sort());

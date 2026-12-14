@@ -28,7 +28,8 @@ Two package entries carry them:
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
 | `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
-| `RunStore` | `MemoryRunStore`: keeps run state in memory. Eval methods and `snapshotInto` throw, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
+| `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
 
 ## Run a suite
 
@@ -48,19 +49,20 @@ import { MyBlobStore } from "./myBlobStore.js";
 defineBlobStoreConformance("my store", () => new MyBlobStore());
 ```
 
-Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
+Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineEvalStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
 
 | Function | Factory returns |
 |----------|-----------------|
 | `defineAgentStoreConformance` | `AgentStorePort` |
 | `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed` and `markEvalSession`, because artifact writes are not on the port yet |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
+| `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
-| `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, feedback loops, fork generations, triggers, delete and retention. Not the eval methods, the artifact index methods or `snapshotInto` |
+| `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, feedback loops, fork generations, triggers, delete and retention. Not the eval rows (`defineEvalStoreConformance`), the artifact index methods or `snapshotInto` |
 | `defineSecretSourceConformance` | `SecretSourceFixture` |
 | `defineTimerStoreConformance` | `TimerStore` |
 | `defineWorkspaceSnapshotsConformance` | `WorkspaceSnapshots`, given a scratch folder; a third argument says what the implementation keeps (`copiesContent`, `discardInvalidatesRestore`, `keepsModes`) |

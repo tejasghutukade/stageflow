@@ -18,7 +18,8 @@ import { resolveEvalTarget } from "../../config/resolveEvalTarget.js";
 import { parseEvalOutcome, resolveEvalPaths, type LoadedEval } from "../../config/loadEval.js";
 import type { ValidationFinding } from "../../config/validateCatalog.js";
 import { evalFindingsFromIssues } from "../../config/validateEval.js";
-import type { RunStore } from "../../runstore/port.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
+import { evalScope, type EvalScope } from "../storePort.js";
 import { EVAL_RUN_STATUSES } from "../constants.js";
 import type { EngineStatus } from "../engine/promptfoo/status.js";
 import { PINNED_PROMPTFOO_VERSION } from "../engine/promptfoo/pinned.js";
@@ -81,8 +82,8 @@ export async function findEvalOr404(projectRoot: string, id: string) {
   return ref;
 }
 
-export async function runByIdOr404(store: RunStore, id: string): Promise<EvalRunRow> {
-  const row = await store.getEvalRun(id);
+export async function runByIdOr404(store: EvalScope, id: string): Promise<EvalRunRow> {
+  const row = await store.evals.getEvalRun(store.owner, id);
   if (row === null) throw new EvalApiError(404, "EVAL_RUN_NOT_FOUND", `Eval run not found: ${id}`);
   return row;
 }
@@ -118,7 +119,7 @@ export type EvalDetailWire = {
 };
 
 export async function buildEvalDetail(input: {
-  store: RunStore;
+  store: EvalScope;
   projectRoot: string;
   absPath: string;
   isKnownModel?: IsKnownModel;
@@ -133,7 +134,7 @@ export async function buildEvalDetail(input: {
   let runsCount = 0;
   let cursor: string | undefined;
   do {
-    const page = await store.listEvalRuns({ projectRoot, evalId: id, limit: MAX_LIMIT, ...(cursor ? { cursor } : {}) });
+    const page = await store.evals.listEvalRuns(store.owner, { projectRoot, evalId: id, limit: MAX_LIMIT, ...(cursor ? { cursor } : {}) });
     runsCount += page.items.length;
     cursor = page.nextCursor ?? undefined;
   } while (cursor !== undefined);
@@ -219,7 +220,7 @@ export async function validateEvalText(input: {
 }
 
 export async function listEvalRunsPage(
-  store: RunStore,
+  store: EvalScope,
   input: {
     projectRoot?: string;
     wireRootOf?: (projectRoot: string) => string;
@@ -237,7 +238,7 @@ export async function listEvalRunsPage(
   }
   let page;
   try {
-    page = await store.listEvalRuns({
+    page = await store.evals.listEvalRuns(store.owner, {
       ...(projectRoot !== undefined ? { projectRoot } : {}),
       ...(evalId !== undefined ? { evalId } : {}),
       ...(status !== undefined ? { status: status as (typeof EVAL_RUN_STATUSES)[number] } : {}),
@@ -260,7 +261,7 @@ export async function listEvalRunsPage(
         project_root: input.wireRootOf?.(row.projectRoot) ?? row.projectRoot,
       };
       if (stageRunId === undefined && subjectRef === undefined) return headline;
-      const match = (await store.listEvalResults(row.evalRunId)).find((r) =>
+      const match = (await store.evals.listEvalResults(store.owner, row.evalRunId)).find((r) =>
         stageRunId !== undefined ? r.stageRunId === stageRunId : r.subjectRef === subjectRef,
       );
       return {
@@ -273,7 +274,7 @@ export async function listEvalRunsPage(
 }
 
 export async function buildResultsPage(
-  store: RunStore,
+  store: EvalScope,
   id: string,
   input: { status?: string; grader?: string; q?: string; tag?: string; limit: number; cursor?: string | null },
 ) {
@@ -284,9 +285,9 @@ export async function buildResultsPage(
   }
   const offset = decodeOffset(input.cursor);
   const [cases, results, reviews] = await Promise.all([
-    store.getEvalCases(row.evalRunId),
-    store.listEvalResults(row.evalRunId),
-    store.getEvalReviews(row.evalRunId),
+    store.evals.getEvalCases(store.owner, row.evalRunId),
+    store.evals.listEvalResults(store.owner, row.evalRunId),
+    store.evals.getEvalReviews(store.owner, row.evalRunId),
   ]);
   const { rows, counts } = buildResultRows({
     targetKind: row.targetKind,
@@ -308,14 +309,14 @@ export async function buildResultsPage(
   };
 }
 
-export async function buildResultDetail(store: RunStore, id: string, caseId: string) {
+export async function buildResultDetail(store: EvalScope, id: string, caseId: string) {
   const row = await runByIdOr404(store, id);
   const [cases, results, reviews, suggestions, graderLabels] = await Promise.all([
-    store.getEvalCases(row.evalRunId),
-    store.getEvalResultsForCase(row.evalRunId, caseId),
-    store.getEvalReviews(row.evalRunId),
-    store.listEvalSuggestions(row.evalRunId),
-    store.listEvalGraderLabels(row.evalRunId),
+    store.evals.getEvalCases(store.owner, row.evalRunId),
+    store.evals.getEvalResultsForCase(store.owner, row.evalRunId, caseId),
+    store.evals.getEvalReviews(store.owner, row.evalRunId),
+    store.evals.listEvalSuggestions(store.owner, row.evalRunId),
+    store.evals.listEvalGraderLabels(store.owner, row.evalRunId),
   ]);
   const caseRow = cases.find((x) => x.caseId === caseId);
   if (!caseRow || results.length === 0) {
@@ -352,7 +353,7 @@ async function exists(abs: string): Promise<boolean> {
 }
 
 export async function loadEvalListItems(input: {
-  store: RunStore;
+  store: EvalScope;
   projectRoot: string;
   wireRoot?: string;
   isKnownModel?: IsKnownModel;
@@ -398,19 +399,21 @@ export async function wireRootOf(options: RootsOptions): Promise<(projectRoot: s
 
 export async function loadAggregatedEvalList(input: {
   options: RootsOptions;
+  owner: OwnerScope;
   wire: string | undefined;
   now: Date;
   isKnownModel?: IsKnownModel;
   agents?: AgentCatalogPort;
 }) {
   const roots = await evalScopeRoots(input.options, input.wire);
+  const scope = evalScope(input.options.store, input.owner);
   const groups: Array<{ root: CatalogRoot; items: EvalListItem[] }> = [];
   const bannerInputs: BannerEvalInput[] = [];
   let datasets = 0;
   let cost = 0;
   for (const root of roots) {
     const loaded = await loadEvalListItems({
-      store: input.options.store,
+      store: scope,
       projectRoot: root.path,
       wireRoot: root.project_root,
       ...(input.isKnownModel ? { isKnownModel: input.isKnownModel } : {}),
@@ -419,7 +422,7 @@ export async function loadAggregatedEvalList(input: {
     groups.push({ root, items: loaded.items });
     bannerInputs.push(...loaded.bannerInputs);
     datasets += (await listDatasetFiles(loaded.manifest)).length;
-    cost += await costLastSevenDays(input.options.store, root.path, input.now);
+    cost += await costLastSevenDays(scope, root.path, input.now);
   }
   return {
     groups,

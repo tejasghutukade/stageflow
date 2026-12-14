@@ -8,8 +8,10 @@ import type { AgentCatalogPort } from "../config/resolveAgentTarget.js";
 import type { ValidationFinding } from "../config/validateCatalog.js";
 import { runEffect } from "../effect/runEffect.js";
 import { sleepWithSignal, unrefSleep } from "../effect/time.js";
-import type { RunStore } from "../runstore/port.js";
-import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
+import { EvalStoreService, evalStoreFromInstance } from "./storeEffect.js";
+import type { EvalStorePort } from "./storePort.js";
+import { currentOwner } from "../owner/context.js";
+import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
 import { getHostTelemetry } from "../telemetry/emitter.js";
 import { isCoarseErrorCode, type TelemetryEvalStatus, type TelemetryEventProperties } from "../telemetry/registry.js";
@@ -65,20 +67,7 @@ export { EvalRunError };
 export const EVAL_HOST_STOPPED_REASON = "Host stopped while the run was in progress";
 export const EVAL_DEFAULT_ENGINE = "promptfoo";
 
-export type EvalManagerStore = Pick<
-  RunStore,
-  | "createEvalRun"
-  | "insertEvalCases"
-  | "upsertEvalResult"
-  | "updateEvalRunProgress"
-  | "finishEvalRun"
-  | "getEvalRun"
-  | "listEvalRuns"
-  | "listEvalResults"
-  | "recordGraderVersions"
-  | "listEvalGraderLabelsForEval"
-  | "insertEvalCalibration"
->;
+export type EvalManagerStore = EvalStorePort;
 
 export type EvalLogger = {
   info?(code: string, message: string): void;
@@ -106,7 +95,8 @@ export type EvalAgentsPort = AgentCatalogPort & {
 export const EVAL_ORPHAN_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type EvalRunManagerDeps = {
-  store: EvalManagerStore;
+  /** The run store; the manager uses only its eval rows. */
+  store: { readonly evals: EvalManagerStore };
   stageRunner: StageCaseRunner;
   /** Lazy: the manager is built before the agent host. Absent or undefined means agents are unavailable. */
   agents?: () => EvalAgentsPort | undefined;
@@ -199,6 +189,8 @@ export type EvalLiveState = { evalRunId: string; phases: LivePhase[] };
 export type AwaitFinishedResult = { finished: boolean; run: EvalRunRow };
 
 type Live = {
+  /** The owner that started the run; every write for it uses this owner. */
+  owner: OwnerScope;
   evalRunId: string;
   plan: EvalPlan;
   abort: AbortController;
@@ -303,6 +295,7 @@ function gradeInput(g: NormalizedGrade): EvalGradeInput {
 
 export class EvalRunManager {
   private readonly store: EvalManagerStore;
+  private readonly storeLayer: ReturnType<typeof evalStoreFromInstance>;
   private readonly runner: StageCaseRunner;
   private readonly engines: (name: string, options?: unknown) => EvalEngine;
   private readonly engineName: string;
@@ -314,11 +307,23 @@ export class EvalRunManager {
   private calibrationCancel: AbortController | null = null;
 
   constructor(private readonly deps: EvalRunManagerDeps) {
-    this.store = deps.store;
+    this.store = deps.store.evals;
+    this.storeLayer = evalStoreFromInstance(this.store);
     this.runner = deps.stageRunner;
     this.engines = deps.engines ?? getEngine;
     this.engineName = deps.engineName ?? EVAL_DEFAULT_ENGINE;
     this.now = deps.now ?? (() => new Date());
+  }
+
+  /** The request's owner. Boot recovery and sweeps work across owners and do not use it. */
+  private owner(): OwnerScope {
+    return currentOwner();
+  }
+
+  /** The live run with this id, when the caller's owner started it. */
+  private liveFor(evalRunId: string): Live | undefined {
+    const live = this.live;
+    return live !== undefined && live.evalRunId === evalRunId && sameOwner(live.owner, this.owner()) ? live : undefined;
   }
 
   /** Planning, running, trying a case or calibrating: work a hosting platform must not stop under. */
@@ -335,8 +340,8 @@ export class EvalRunManager {
   }
 
   getLive(evalRunId: string): EvalLiveState | null {
-    const live = this.live;
-    if (live === undefined || live.evalRunId !== evalRunId) return null;
+    const live = this.liveFor(evalRunId);
+    if (live === undefined) return null;
     return { evalRunId, phases: [...live.phases.values()] };
   }
 
@@ -353,6 +358,7 @@ export class EvalRunManager {
   async start(input: StartEvalRunInput): Promise<{ evalRunId: string; runNumber: number }> {
     assertHostAcceptingWork();
     this.claim();
+    const owner = this.owner();
     let handedOff = false;
     try {
       const engine = this.engines(this.engineName);
@@ -367,7 +373,7 @@ export class EvalRunManager {
         ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
         evalRunId: "er_pending",
         engine: engineInfo,
-        failedCaseIdsOf: (id: string) => this.failedCaseIds(input.projectRoot, input.evalPath, id),
+        failedCaseIdsOf: (id: string) => this.failedCaseIds(owner, input.projectRoot, input.evalPath, id),
         ...(this.deps.isKnownModel ? { isKnownModel: this.deps.isKnownModel } : {}),
         ...this.agentsInput(),
       };
@@ -375,6 +381,7 @@ export class EvalRunManager {
       if (!first.ok) throw new EvalRunError("EVAL_INVALID", "Eval is invalid", first.findings);
 
       const ordinals = await this.store.recordGraderVersions(
+        owner,
         input.projectRoot,
         first.plan.evalId,
         first.plan.graders.map((g) => ({ graderId: g.id, graderHash: g.hash })),
@@ -391,12 +398,12 @@ export class EvalRunManager {
       this.requireRealToolsConsent(draft, input.overrides);
       const stageTarget = snapshot.target.kind === "stage" ? snapshot.target : null;
       const agentTarget = snapshot.target.kind === "agent" ? snapshot.target : null;
-      const storeLayer = runStoreFromInstance(this.store as RunStore);
+      const storeLayer = this.storeLayer;
       const stageflowVersion = this.deps.stageflowVersion;
       const row = await runEffect(
         Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          return yield* runStore.createEvalRun({
+          const evals = yield* EvalStoreService;
+          return yield* evals.createEvalRun(owner, {
             projectRoot: input.projectRoot,
             evalId: draft.evalId,
             evalPath: snapshot.eval.path,
@@ -438,12 +445,13 @@ export class EvalRunManager {
       });
       await runEffect(
         Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          yield* runStore.insertEvalCases(row.evalRunId, caseInputs);
+          const evals = yield* EvalStoreService;
+          yield* evals.insertEvalCases(owner, row.evalRunId, caseInputs);
         }).pipe(Effect.provide(storeLayer)),
       );
 
       const live: Live = {
+        owner,
         evalRunId: row.evalRunId,
         plan,
         abort: new AbortController(),
@@ -467,15 +475,16 @@ export class EvalRunManager {
   }
 
   private async failedCaseIds(
+    owner: OwnerScope,
     projectRoot: string,
     evalPath: string,
     evalRunId: string,
   ): Promise<string[] | undefined> {
-    const run = await this.store.getEvalRun(evalRunId);
+    const run = await this.store.getEvalRun(owner, evalRunId);
     if (run === null || run.projectRoot !== projectRoot) return undefined;
     const evalRel = path.relative(projectRoot, path.resolve(projectRoot, evalPath)).split(path.sep).join("/");
     if (run.evalPath !== evalRel) return undefined;
-    const results = await this.store.listEvalResults(evalRunId);
+    const results = await this.store.listEvalResults(owner, evalRunId);
     const failed = results.filter((r) => EXECUTED.includes(r.status) && !r.passed);
     return [...new Set(failed.map((r) => r.caseId))];
   }
@@ -509,14 +518,14 @@ export class EvalRunManager {
   }
 
   private async execute(live: Live, engine: EvalEngine): Promise<EvalRunRow> {
-    const { plan, evalRunId } = live;
+    const { plan, evalRunId, owner } = live;
     try {
       const startedAt = this.now().toISOString();
-      const storeLayer = runStoreFromInstance(this.store as RunStore);
+      const storeLayer = this.storeLayer;
       await runEffect(
         Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          yield* runStore.updateEvalRunProgress(evalRunId, { status: "running", startedAt });
+          const evals = yield* EvalStoreService;
+          yield* evals.updateEvalRunProgress(owner, evalRunId, { status: "running", startedAt });
         }).pipe(Effect.provide(storeLayer)),
       );
       const io = this.makeIo(
@@ -576,8 +585,8 @@ export class EvalRunManager {
       live.abort.abort();
       void this.runner.cancelAll(live.evalRunId).catch(() => undefined);
     }
-    const storeLayer = runStoreFromInstance(this.store as RunStore);
-    const evalRunId = live.evalRunId;
+    const storeLayer = this.storeLayer;
+    const { evalRunId, owner } = live;
     live.writes = live.writes.then(async () => {
       if (live.persistError !== undefined) return;
       try {
@@ -585,9 +594,9 @@ export class EvalRunManager {
         const costUsd = this.runner.spend(evalRunId);
         await runEffect(
           Effect.gen(function* () {
-            const runStore = yield* RunStoreService;
-            yield* runStore.upsertEvalResult(input);
-            yield* runStore.updateEvalRunProgress(evalRunId, { resultsDone: resultsDoneAfter, costUsd });
+            const evals = yield* EvalStoreService;
+            yield* evals.upsertEvalResult(owner, input);
+            yield* evals.updateEvalRunProgress(owner, evalRunId, { resultsDone: resultsDoneAfter, costUsd });
           }).pipe(Effect.provide(storeLayer)),
         );
         live.resultsDone = resultsDoneAfter;
@@ -713,7 +722,7 @@ export class EvalRunManager {
   }
 
   private async fillRemainder(live: Live, kind: "cancelled" | "skipped_budget" | "error", message?: string): Promise<void> {
-    const { plan } = live;
+    const { plan, owner } = live;
     const finishedAt = this.now().toISOString();
     const detail =
       kind === "cancelled"
@@ -728,8 +737,8 @@ export class EvalRunManager {
         live.emitted.add(k);
         await runEffect(
           Effect.gen(function* () {
-            const runStore = yield* RunStoreService;
-            yield* runStore.upsertEvalResult({
+            const evals = yield* EvalStoreService;
+            yield* evals.upsertEvalResult(owner, {
               evalRunId: plan.evalRunId,
               caseId: c.id,
               repeatIndex,
@@ -739,7 +748,7 @@ export class EvalRunManager {
               passed: false,
               finishedAt,
             });
-          }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+          }).pipe(Effect.provide(this.storeLayer)),
         );
         live.resultsDone += 1;
       }
@@ -747,7 +756,7 @@ export class EvalRunManager {
   }
 
   private async finish(live: Live, crashed: boolean, crash: unknown): Promise<EvalRunRow> {
-    const { plan, evalRunId } = live;
+    const { plan, evalRunId, owner } = live;
     const total = plan.cases.length * plan.repeats;
     let status: "completed" | "failed" | "cancelled" | "budget_stopped" = "completed";
     let reason: string | null = null;
@@ -772,7 +781,7 @@ export class EvalRunManager {
     } else if (live.emitted.size < total) {
       await this.fillRemainder(live, "error");
     }
-    const results = await this.store.listEvalResults(evalRunId);
+    const results = await this.store.listEvalResults(owner, evalRunId);
     const stats = this.statsFor(plan, results);
     const passed =
       status === "completed" && stats.pass_rate !== null && stats.pass_rate + 1e-9 >= plan.passThreshold;
@@ -786,15 +795,15 @@ export class EvalRunManager {
     };
     await runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        yield* runStore.updateEvalRunProgress(evalRunId, {
+        const evals = yield* EvalStoreService;
+        yield* evals.updateEvalRunProgress(owner, evalRunId, {
           resultsDone: live.resultsDone,
           costUsd: stats.cost_total,
         });
-        yield* runStore.finishEvalRun(evalRunId, finishInput);
-      }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+        yield* evals.finishEvalRun(owner, evalRunId, finishInput);
+      }).pipe(Effect.provide(this.storeLayer)),
     );
-    const row = await this.store.getEvalRun(evalRunId);
+    const row = await this.store.getEvalRun(owner, evalRunId);
     if (row) emitEvalRunFinished(status, this.evalFailureCode(status, live, crashed, crash));
     return row!;
   }
@@ -813,7 +822,7 @@ export class EvalRunManager {
   }
 
   private async finishFailed(live: Live, reason: string, error?: unknown): Promise<EvalRunRow> {
-    const results = await this.store.listEvalResults(live.evalRunId);
+    const results = await this.store.listEvalResults(live.owner, live.evalRunId);
     const finishInput = {
       status: "failed" as const,
       statusReason: reason,
@@ -823,11 +832,11 @@ export class EvalRunManager {
     };
     await runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        yield* runStore.finishEvalRun(live.evalRunId, finishInput);
-      }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+        const evals = yield* EvalStoreService;
+        yield* evals.finishEvalRun(live.owner, live.evalRunId, finishInput);
+      }).pipe(Effect.provide(this.storeLayer)),
     );
-    const row = await this.store.getEvalRun(live.evalRunId);
+    const row = await this.store.getEvalRun(live.owner, live.evalRunId);
     if (row) emitEvalRunFinished("failed", coarseErrorCode(error));
     return row!;
   }
@@ -846,9 +855,9 @@ export class EvalRunManager {
       this.calibrationCancel.abort();
       return true;
     }
-    const live = this.live;
-    if (live === undefined || live.evalRunId !== evalRunId) {
-      if ((await this.store.getEvalRun(evalRunId)) === null) {
+    const live = this.liveFor(evalRunId);
+    if (live === undefined) {
+      if ((await this.store.getEvalRun(this.owner(), evalRunId)) === null) {
         throw new EvalRunError("EVAL_RUN_NOT_FOUND", `Eval run not found: ${evalRunId}`);
       }
       return false;
@@ -882,8 +891,8 @@ export class EvalRunManager {
   }
 
   async awaitFinished(evalRunId: string, timeoutMs: number): Promise<AwaitFinishedResult> {
-    const live = this.live;
-    if (live !== undefined && live.evalRunId === evalRunId) {
+    const live = this.liveFor(evalRunId);
+    if (live !== undefined) {
       const exit = await Effect.runPromiseExit(
         Effect.raceFirst(
           Effect.tryPromise({ try: () => live.finished, catch: (cause) => cause }),
@@ -893,7 +902,7 @@ export class EvalRunManager {
       if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
       if (exit.value !== "timeout") return { finished: true, run: exit.value };
     }
-    const run = await this.store.getEvalRun(evalRunId);
+    const run = await this.store.getEvalRun(this.owner(), evalRunId);
     if (run === null) throw new EvalRunError("EVAL_RUN_NOT_FOUND", `Eval run not found: ${evalRunId}`);
     return { finished: run.status !== "queued" && run.status !== "running", run };
   }
@@ -923,7 +932,7 @@ export class EvalRunManager {
       ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
       evalRunId: "er_preflight",
       engine: { name: this.engineName, version: "preflight", nodeVersion: process.versions.node },
-      failedCaseIdsOf: (id: string) => this.failedCaseIds(input.projectRoot, input.evalPath, id),
+      failedCaseIdsOf: (id: string) => this.failedCaseIds(this.owner(), input.projectRoot, input.evalPath, id),
       ...(this.deps.isKnownModel ? { isKnownModel: this.deps.isKnownModel } : {}),
       ...this.agentsInput(),
     });
@@ -946,11 +955,16 @@ export class EvalRunManager {
     const agents = this.deps.agents?.();
     if (!agents) return 0;
     try {
+      const owners = await this.store.listEvalOwners();
       return await agents.sweepEvalSessions({
         runIds: recoveredRunIds,
         olderThanMs: EVAL_ORPHAN_SESSION_MAX_AGE_MS,
-        isReferenced: async (sessionId) =>
-          (await this.store.listEvalRuns({ subjectRef: sessionId, limit: 1 })).items.length > 0,
+        isReferenced: async (sessionId) => {
+          for (const owner of owners) {
+            if ((await this.store.listEvalRuns(owner, { subjectRef: sessionId, limit: 1 })).items.length > 0) return true;
+          }
+          return false;
+        },
       });
     } catch (err) {
       this.deps.logger?.warn("eval.session_sweep_failed", safeMessage(err));
@@ -958,12 +972,21 @@ export class EvalRunManager {
     }
   }
 
+  /** Fails every queued or running run of every owner: none survives a Host restart. */
   async recoverOnBoot(): Promise<string[]> {
+    const recovered: string[] = [];
+    for (const owner of await this.store.listEvalOwners()) {
+      recovered.push(...(await this.recoverOwner(owner)));
+    }
+    return recovered;
+  }
+
+  private async recoverOwner(owner: OwnerScope): Promise<string[]> {
     const recovered: string[] = [];
     for (const status of ["queued", "running"] as const) {
       let cursor: string | undefined;
       do {
-        const page = await this.store.listEvalRuns({
+        const page = await this.store.listEvalRuns(owner, {
           status,
           limit: 200,
           ...(cursor !== undefined ? { cursor } : {}),
@@ -971,7 +994,7 @@ export class EvalRunManager {
         for (const run of page.items) {
           let summary: EvalJson = {};
           try {
-            const results = await this.store.listEvalResults(run.evalRunId);
+            const results = await this.store.listEvalResults(owner, run.evalRunId);
             summary = this.summaryOf(
               this.statsFor(
                 { graders: [], repeats: run.repeats, passThreshold: run.passThreshold, target: { kind: run.targetKind } },
@@ -990,9 +1013,9 @@ export class EvalRunManager {
           };
           await runEffect(
             Effect.gen(function* () {
-              const runStore = yield* RunStoreService;
-              yield* runStore.finishEvalRun(run.evalRunId, recoverFinish);
-            }).pipe(Effect.provide(runStoreFromInstance(this.store as RunStore))),
+              const evals = yield* EvalStoreService;
+              yield* evals.finishEvalRun(owner, run.evalRunId, recoverFinish);
+            }).pipe(Effect.provide(this.storeLayer)),
           );
           emitEvalRunFinished("failed");
           recovered.push(run.evalRunId);
@@ -1053,7 +1076,7 @@ export class EvalRunManager {
         throw new EvalRunError("EVAL_INVALID", `Grader ${input.graderId} is not a judged grader of this eval`);
       }
       return await measureCalibration(
-        { store: this.store, engine, log: (level, message) => this.logEngine(level, message) },
+        { store: this.store, owner: this.owner(), engine, log: (level, message) => this.logEngine(level, message) },
         input,
         base,
         found,

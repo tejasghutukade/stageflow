@@ -189,7 +189,7 @@ describe("agent evals end to end (in-process Host, fake engine, fake agent backe
     // Safety: the blocked tools never ran, no approval was recorded, and the operator views are what they were.
     expect(h.backend.executed.filter((t) => t === "write" || t === "bash")).toEqual([]);
     expect([...h.backend.executed].sort()).toEqual(["read", "read"]);
-    const refs1 = await h.store.listEvalSubjectRefs(first, "agent");
+    const refs1 = await h.store.evals.listEvalSubjectRefs(LOCAL_OWNER, first, "agent");
     expect(refs1).toHaveLength(12);
     for (const ref of refs1) expect(await (h.service as any).store.listApprovals(LOCAL_OWNER, ref)).toEqual([]);
     expect(await h.service.pendingApprovals(h.root, { includeEval: true })).toEqual(before.approvals);
@@ -244,7 +244,7 @@ describe("agent evals end to end (in-process Host, fake engine, fake agent backe
     // Delete run 1: its eval sessions go, run 2's stay.
     expect((await h.call("DELETE", `/api/eval-runs/${first}`)).status).toBe(204);
     for (const ref of refs1) await expect(h.service.getSession(h.root, ref)).rejects.toMatchObject({ code: "agent.session_not_found" });
-    const refs2 = await h.store.listEvalSubjectRefs(second, "agent");
+    const refs2 = await h.store.evals.listEvalSubjectRefs(LOCAL_OWNER, second, "agent");
     expect(refs2).toHaveLength(12);
     await expect(h.service.getSession(h.root, refs2[0]!)).resolves.toBeDefined();
     expect((await h.get(`/api/eval-runs/${second}`)).status).toBe(200);
@@ -341,7 +341,7 @@ graders:
     expect(refused.code).toBe(1);
     expect(refused.err.join("\n")).toMatch(/EVAL_REAL_TOOLS_NOT_CONFIRMED/);
     expect(refused.err.join("\n")).toMatch(/--allow-real-tools/);
-    expect(await h.store.listEvalRuns({ evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
     expect(h.backend.calls).toBe(0);
   }, 30_000);
 });

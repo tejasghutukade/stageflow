@@ -1,5 +1,4 @@
 import type { StageLogLine } from "../agent/activity.js";
-import type { EvalTargetKind } from "../evals/constants.js";
 import type { ConfigOriginRecord } from "../config/configOrigin.js";
 import type { RunSubmission, RunSubmissionRecord } from "./submission.js";
 import { predecessorEdges } from "../config/pipelineNeeds.js";
@@ -14,27 +13,7 @@ import type { CompletionCheck } from "../types/completion.js";
 import type { StageGateKind } from "../types/stage.js";
 import type { StageUsage } from "../types/usage.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
-import type {
-  CreateEvalRunInput,
-  EvalCaseInput,
-  EvalCaseRow,
-  EvalGraderVersionInput,
-  EvalResultInput,
-  EvalResultWithGrades,
-  EvalReviewPatch,
-  EvalCalibrationInput,
-  EvalCalibrationRow,
-  EvalGraderLabelPatch,
-  EvalGraderLabelRow,
-  EvalReviewRow,
-  EvalRunPage,
-  EvalRunProgress,
-  EvalRunRow,
-  FinishEvalRunInput,
-  ListEvalRunsQuery,
-} from "../evals/storeTypes.js";
-import type { SuggestionStatus } from "../evals/triage/constants.js";
-import type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
+import type { EvalStorePort } from "../evals/storePort.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
@@ -606,6 +585,8 @@ export type TriggerFireRecord = {
 export interface RunStore {
   /** Pipeline revisions that runs pin. */
   readonly revisions: RevisionStore;
+  /** Eval runs, results, reviews, labels, calibrations and suggestions. */
+  readonly evals: EvalStorePort;
   /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
   setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */
@@ -767,61 +748,6 @@ export interface RunStore {
   listRunStatRows(filter: ListRunStatsFilter): Promise<RunStatRow[]>;
   /** One light row per run created at or after `since` (ISO), newest first, with summed stage cost. No stages are loaded. */
   listRunOverviewRows(since: string): Promise<OverviewRunRow[]>;
-  createEvalRun(input: CreateEvalRunInput): Promise<EvalRunRow>;
-  insertEvalCases(evalRunId: string, cases: EvalCaseInput[]): Promise<void>;
-  /** Result row and its grade rows in one transaction; replaces any earlier grades for the same result. */
-  upsertEvalResult(result: EvalResultInput): Promise<void>;
-  updateEvalRunProgress(evalRunId: string, progress: EvalRunProgress): Promise<void>;
-  finishEvalRun(evalRunId: string, input: FinishEvalRunInput): Promise<void>;
-  getEvalRun(evalRunId: string): Promise<EvalRunRow | null>;
-  getEvalRunByNumber(projectRoot: string, evalId: string, runNumber: number): Promise<EvalRunRow | null>;
-  listEvalRuns(query: ListEvalRunsQuery): Promise<EvalRunPage>;
-  listEvalResults(evalRunId: string): Promise<EvalResultWithGrades[]>;
-  getEvalResultsForCase(evalRunId: string, caseId: string): Promise<EvalResultWithGrades[]>;
-  getEvalCases(evalRunId: string): Promise<EvalCaseRow[]>;
-  /** `tags` replaces the tag set and is accepted only for results with `passed = 0`. */
-  putEvalReview(evalRunId: string, caseId: string, repeatIndex: number, patch: EvalReviewPatch): Promise<EvalReviewRow>;
-  getEvalReviews(evalRunId: string): Promise<EvalReviewRow[]>;
-  /** `label: null` clears. Rejects a result that does not exist. */
-  putEvalGraderLabel(
-    evalRunId: string,
-    caseId: string,
-    repeatIndex: number,
-    graderId: string,
-    patch: EvalGraderLabelPatch,
-  ): Promise<EvalGraderLabelRow | null>;
-  listEvalGraderLabels(evalRunId: string): Promise<EvalGraderLabelRow[]>;
-  /** Which results a grader graded in a run, keys only. */
-  listGradedResultKeys(evalRunId: string, graderId: string): Promise<Array<{ caseId: string; repeatIndex: number }>>;
-  /** Across all runs of the eval, newest label first. */
-  listEvalGraderLabelsForEval(projectRoot: string, evalId: string, graderId: string): Promise<EvalGraderLabelRow[]>;
-  insertEvalCalibration(input: EvalCalibrationInput): Promise<EvalCalibrationRow>;
-  listEvalCalibrations(
-    projectRoot: string,
-    evalId: string,
-    graderId?: string,
-    includeCandidates?: boolean,
-    limit?: number,
-  ): Promise<EvalCalibrationRow[]>;
-  /** The eval's failure-type vocabulary, most recently used first. */
-  listFailureTypes(projectRoot: string, evalId: string): Promise<string[]>;
-  /** Inserts unseen grader hashes with the next ordinal per grader id; returns grader id to ordinal. */
-  recordGraderVersions(
-    projectRoot: string,
-    evalId: string,
-    graders: EvalGraderVersionInput[],
-  ): Promise<Record<string, number>>;
-  /** Deletes the eval run and its rows; returns the stage run ids it started so the caller can delete those runs. */
-  deleteEvalRun(evalRunId: string): Promise<string[]>;
-  /** Distinct non-null result subject refs (stage run ids or agent session ids) when the run's target kind matches. */
-  listEvalSubjectRefs(evalRunId: string, targetKind: EvalTargetKind): Promise<string[]>;
-  /** Inserts or replaces pending suggestions (accepted and dismissed are kept); returns the rows written. */
-  upsertEvalSuggestions(evalRunId: string, inputs: SuggestionInput[]): Promise<SuggestionRow[]>;
-  listEvalSuggestions(evalRunId: string, status?: SuggestionStatus): Promise<SuggestionRow[]>;
-  /** Pending only; returns how many changed. */
-  dismissEvalSuggestions(evalRunId: string, ids: string[]): Promise<number>;
-  /** Pending only; adds the failure type and `bucket:` tags through the review write path. */
-  acceptEvalSuggestions(evalRunId: string, ids: string[]): Promise<{ accepted: number; tagged: number }>;
   /** Idempotent upsert; returns the realpath/resolve-normalized absolute key. */
   ensureProject(absPath: string): Promise<string>;
   /** Absolute roots from the durable projects registry. */

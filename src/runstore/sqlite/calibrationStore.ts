@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
-import { EVAL_LIMITS } from "../../evals/constants.js";
 import { EvalStoreError } from "../../evals/storeError.js";
+import { assertNoteLength } from "../../evals/storeRules.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import type {
   EvalCalibrationDisagreement,
   EvalCalibrationInput,
@@ -54,34 +55,34 @@ const labelFromDb = (r: LabelDbRow): EvalGraderLabelRow => ({
 /** Sets, changes or (label null) clears one grader label on a stored result. */
 export function putEvalGraderLabel(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   caseId: string,
   repeatIndex: number,
   graderId: string,
   patch: EvalGraderLabelPatch,
 ): EvalGraderLabelRow | null {
-  if (typeof patch.note === "string" && patch.note.length > EVAL_LIMITS.reviewNoteMaxChars) {
-    throw new Error(`Label note must be at most ${EVAL_LIMITS.reviewNoteMaxChars} characters`);
-  }
+  assertNoteLength("Label", patch.note);
   const exists = db
-    .prepare(`SELECT 1 AS ok FROM eval_results WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ?`)
-    .get(evalRunId, caseId, repeatIndex);
+    .prepare(`SELECT 1 AS ok FROM eval_results WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ?`)
+    .get(owner.id, evalRunId, caseId, repeatIndex);
   if (!exists) throw new EvalStoreError("EVAL_RUN_NOT_FOUND", `No result for ${caseId}#${repeatIndex} in ${evalRunId}`);
   if (patch.label === null) {
     db.prepare(
-      `DELETE FROM eval_grader_labels WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ? AND grader_id = ?`,
-    ).run(evalRunId, caseId, repeatIndex, graderId);
+      `DELETE FROM eval_grader_labels WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ? AND grader_id = ?`,
+    ).run(owner.id, evalRunId, caseId, repeatIndex, graderId);
     return null;
   }
   const at = now();
   db.prepare(
-    `INSERT INTO eval_grader_labels (eval_run_id, case_id, repeat_index, grader_id, label, note, created_at, updated_at)
-     VALUES (@run, @case, @repeat, @grader, @label, @note, @at, @at)
+    `INSERT INTO eval_grader_labels (owner_scope, eval_run_id, case_id, repeat_index, grader_id, label, note, created_at, updated_at)
+     VALUES (@owner_scope, @run, @case, @repeat, @grader, @label, @note, @at, @at)
      ON CONFLICT (eval_run_id, case_id, repeat_index, grader_id) DO UPDATE SET
        label = excluded.label,
        note = ${patch.note === undefined ? "eval_grader_labels.note" : "excluded.note"},
        updated_at = excluded.updated_at`,
   ).run({
+    owner_scope: owner.id,
     run: evalRunId,
     case: caseId,
     repeat: repeatIndex,
@@ -93,23 +94,26 @@ export function putEvalGraderLabel(
   return labelFromDb(
     db
       .prepare(
-        `SELECT * FROM eval_grader_labels WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ? AND grader_id = ?`,
+        `SELECT * FROM eval_grader_labels WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ? AND grader_id = ?`,
       )
-      .get(evalRunId, caseId, repeatIndex, graderId) as LabelDbRow,
+      .get(owner.id, evalRunId, caseId, repeatIndex, graderId) as LabelDbRow,
   );
 }
 
-export function listEvalGraderLabels(db: Database.Database, evalRunId: string): EvalGraderLabelRow[] {
+export function listEvalGraderLabels(db: Database.Database, owner: OwnerScope, evalRunId: string): EvalGraderLabelRow[] {
   return (
     db
-      .prepare(`SELECT * FROM eval_grader_labels WHERE eval_run_id = ? ORDER BY case_id, repeat_index, grader_id`)
-      .all(evalRunId) as LabelDbRow[]
+      .prepare(
+        `SELECT * FROM eval_grader_labels WHERE owner_scope = ? AND eval_run_id = ? ORDER BY case_id, repeat_index, grader_id`,
+      )
+      .all(owner.id, evalRunId) as LabelDbRow[]
   ).map(labelFromDb);
 }
 
 /** Labels across every run of one eval, newest label first. */
 export function listEvalGraderLabelsForEval(
   db: Database.Database,
+  owner: OwnerScope,
   projectRoot: string,
   evalId: string,
   graderId: string,
@@ -119,10 +123,10 @@ export function listEvalGraderLabelsForEval(
       .prepare(
         `SELECT l.* FROM eval_grader_labels l
            JOIN eval_runs r ON r.eval_run_id = l.eval_run_id
-          WHERE r.project_root = ? AND r.eval_id = ? AND l.grader_id = ?
+          WHERE l.owner_scope = ? AND r.owner_scope = l.owner_scope AND r.project_root = ? AND r.eval_id = ? AND l.grader_id = ?
           ORDER BY l.updated_at DESC, l.eval_run_id, l.case_id, l.repeat_index`,
       )
-      .all(projectRoot, evalId, graderId) as LabelDbRow[]
+      .all(owner.id, projectRoot, evalId, graderId) as LabelDbRow[]
   ).map(labelFromDb);
 }
 
@@ -142,14 +146,15 @@ const calibrationFromDb = (r: CalibrationDbRow): EvalCalibrationRow => ({
   createdAt: r.created_at,
 });
 
-export function insertEvalCalibration(db: Database.Database, input: EvalCalibrationInput): EvalCalibrationRow {
+export function insertEvalCalibration(db: Database.Database, owner: OwnerScope, input: EvalCalibrationInput): EvalCalibrationRow {
   const id = `cal_${randomBytes(6).toString("hex")}`;
   const createdAt = now();
   db.prepare(
     `INSERT INTO eval_calibrations
-       (id, project_root, eval_id, grader_id, grader_hash, judge, prompt_version, split, candidate, stats_json, disagreements_json, cost_usd, created_at)
-     VALUES (@id, @project_root, @eval_id, @grader_id, @grader_hash, @judge, @prompt_version, @split, @candidate, @stats_json, @disagreements_json, @cost_usd, @created_at)`,
+       (owner_scope, id, project_root, eval_id, grader_id, grader_hash, judge, prompt_version, split, candidate, stats_json, disagreements_json, cost_usd, created_at)
+     VALUES (@owner_scope, @id, @project_root, @eval_id, @grader_id, @grader_hash, @judge, @prompt_version, @split, @candidate, @stats_json, @disagreements_json, @cost_usd, @created_at)`,
   ).run({
+    owner_scope: owner.id,
     id,
     project_root: input.projectRoot,
     eval_id: input.evalId,
@@ -170,6 +175,7 @@ export function insertEvalCalibration(db: Database.Database, input: EvalCalibrat
 /** Newest first. Candidate (unsaved-rubric) calibrations are included only on request. */
 export function listEvalCalibrations(
   db: Database.Database,
+  owner: OwnerScope,
   projectRoot: string,
   evalId: string,
   graderId?: string,
@@ -180,9 +186,9 @@ export function listEvalCalibrations(
     db
       .prepare(
         `SELECT * FROM eval_calibrations
-          WHERE project_root = ? AND eval_id = ? AND (? IS NULL OR grader_id = ?) AND (candidate = 0 OR ?)
+          WHERE owner_scope = ? AND project_root = ? AND eval_id = ? AND (? IS NULL OR grader_id = ?) AND (candidate = 0 OR ?)
           ORDER BY created_at DESC LIMIT ?`,
       )
-      .all(projectRoot, evalId, graderId ?? null, graderId ?? null, includeCandidates ? 1 : 0, limit) as CalibrationDbRow[]
+      .all(owner.id, projectRoot, evalId, graderId ?? null, graderId ?? null, includeCandidates ? 1 : 0, limit) as CalibrationDbRow[]
   ).map(calibrationFromDb);
 }

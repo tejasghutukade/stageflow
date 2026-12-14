@@ -1,3 +1,7 @@
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { runWithOwner } from "../src/owner/context.js";
+import { scopeOf } from "../src/server/evalRouteContext.js";
+import { runByIdOr404 } from "../src/evals/read/api.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -191,7 +195,7 @@ describe("EvalRunManager.start: full success", () => {
       flaky_count: 0,
     });
 
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     for (const r of results) {
       expect(r).toMatchObject({ status: "completed", passed: true, score: 1, hasGraderErrors: false });
@@ -199,7 +203,7 @@ describe("EvalRunManager.start: full success", () => {
       expect(r.grades[0]).toMatchObject({ graderId: "verdict-ok", status: "graded", passed: true });
       expect(r.output).toMatchObject({ status: "success", payload: { verdict: "ok" } });
     }
-    expect(await store.getEvalCases(evalRunId)).toHaveLength(4);
+    expect(await store.evals.getEvalCases(LOCAL_OWNER, evalRunId)).toHaveLength(4);
     expect(manager.activeRunId()).toBeNull();
   });
 
@@ -211,7 +215,7 @@ describe("EvalRunManager.start: full success", () => {
     await manager.awaitFinished(second.evalRunId, 10_000);
     expect(second.runNumber).toBe(2);
     const snap = async (id: string) =>
-      (await store.getEvalRun(id))!.config as { graders: Array<{ id: string; version_ordinal: number }> };
+      (await store.evals.getEvalRun(LOCAL_OWNER, id))!.config as { graders: Array<{ id: string; version_ordinal: number }> };
     expect((await snap(first.evalRunId)).graders[0].version_ordinal).toBe(1);
     expect((await snap(second.evalRunId)).graders[0].version_ordinal).toBe(1);
 
@@ -232,7 +236,7 @@ describe("EvalRunManager.start: full success", () => {
     expect(run.status).toBe("completed");
     expect(run.passed).toBe(false);
     expect(run.summary).toMatchObject({ pass_rate: 0.5, results_passed: 4 });
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     const bad = results.filter((r) => r.caseId === "c1");
     expect(bad).toHaveLength(2);
     for (const r of bad) {
@@ -260,7 +264,7 @@ describe("EvalRunManager.start: full success", () => {
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run.status).toBe("completed");
     expect(run.costUsd).toBeCloseTo(0.12, 6);
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results[0].grades.map((g) => g.graderId).sort()).toEqual(["clear", "verdict-ok"]);
   });
 });
@@ -273,7 +277,7 @@ describe("EvalRunManager.start: validation", () => {
     expect(err).toBeInstanceOf(EvalRunError);
     expect(err).toMatchObject({ code: "EVAL_INVALID" });
     expect((err as EvalRunError).findings?.length).toBeGreaterThan(0);
-    const page = await store.listEvalRuns({ limit: 10 });
+    const page = await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 10 });
     expect(page.items).toHaveLength(0);
     expect(manager.activeRunId()).toBeNull();
   });
@@ -297,7 +301,7 @@ describe("EvalRunManager: one run at a time", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(rejected.reason).toMatchObject({ code: "EVAL_RUN_ACTIVE" });
-    await manager.awaitFinished((await store.listEvalRuns({ limit: 5 })).items[0].evalRunId, 10_000);
+    await manager.awaitFinished((await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 5 })).items[0].evalRunId, 10_000);
   });
 });
 
@@ -309,7 +313,7 @@ describe("EvalRunManager: budget", () => {
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run).toMatchObject({ status: "budget_stopped", passed: false, resultsDone: 8 });
     expect(run.statusReason).toBe("Reached the $0.05 cost limit");
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     expect(results.filter((r) => r.status === "completed")).toHaveLength(3);
     const skipped = results.filter((r) => r.status === "skipped_budget");
@@ -335,7 +339,7 @@ describe("EvalRunManager: budget", () => {
     const { evalRunId } = await start(manager);
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run.status).toBe("budget_stopped");
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     expect(results.filter((r) => r.status === "skipped_budget").length).toBeGreaterThan(0);
   });
@@ -360,7 +364,7 @@ describe("EvalRunManager: provider failure stop", () => {
     const { evalRunId } = await start(manager);
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run).toMatchObject({ status: "failed", passed: false, statusReason: reason });
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     expect(results.filter((r) => r.errorCode === "EVAL_AGENT_EMPTY_REPLY").every((r) => r.status === "error")).toBe(true);
     expect(results.filter((r) => r.status === "cancelled").length).toBeGreaterThan(0);
@@ -378,7 +382,7 @@ describe("EvalRunManager.cancel", () => {
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run).toMatchObject({ status: "cancelled", passed: false, resultsDone: 8 });
     expect(runner.cancelled.has(evalRunId)).toBe(true);
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     expect(results.every((r) => r.status === "cancelled")).toBe(true);
     expect(await manager.cancel(evalRunId)).toBe(false);
@@ -395,9 +399,9 @@ describe("EvalRunManager.drain", () => {
     const outcome = await manager.drain(10_000);
     expect(outcome).toEqual({ forced: false });
     expect(manager.isBusy()).toBe(false);
-    const row = await store.getEvalRun(evalRunId);
+    const row = await store.evals.getEvalRun(LOCAL_OWNER, evalRunId);
     expect(row).toMatchObject({ status: "cancelled", passed: false });
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(8);
     expect(results.every((r) => r.status === "cancelled")).toBe(true);
   });
@@ -428,7 +432,7 @@ describe("EvalRunManager: engine failure", () => {
     expect(run.passed).toBe(false);
     expect(run.statusReason).toBe("fake engine failed after 3 results");
     expect(run.statusReason).not.toMatch(/\n|at .*\(/);
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(3);
   });
 
@@ -446,7 +450,7 @@ describe("EvalRunManager: engine failure", () => {
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run.status).toBe("failed");
     expect(run.statusReason).toBe("Eval engine not installed. Run: sf eval engine install");
-    expect(await store.listEvalResults(evalRunId)).toHaveLength(0);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, evalRunId)).toHaveLength(0);
   });
 });
 
@@ -472,8 +476,8 @@ describe("EvalRunManager: progress", () => {
     };
     const manager = makeManager(engine, fakeRunner({ costPerCase: 0.01 }));
     const started = await start(manager);
-    await waitFor(async () => (await store.listEvalResults(started.evalRunId)).length === 1);
-    const mid = await store.getEvalRun(started.evalRunId);
+    await waitFor(async () => (await store.evals.listEvalResults(LOCAL_OWNER, started.evalRunId)).length === 1);
+    const mid = await store.evals.getEvalRun(LOCAL_OWNER, started.evalRunId);
     expect(runId).toBe(started.evalRunId);
     expect(mid).toMatchObject({ status: "running", resultsDone: 1 });
     expect(mid!.costUsd).toBeCloseTo(0.01, 6);
@@ -515,7 +519,7 @@ describe("EvalRunManager.tryOne", () => {
     expect(out.stageRunId).toBe("sr_c2_0");
     expect(out.costUsd).toBeCloseTo(0.02, 6);
     expect(events).toEqual(["start:true", "finish"]);
-    expect((await store.listEvalRuns({ limit: 10 })).items).toHaveLength(0);
+    expect((await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 10 })).items).toHaveLength(0);
     expect(manager.activeRunId()).toBeNull();
   });
 
@@ -548,7 +552,7 @@ describe("EvalRunManager.tryOne", () => {
 describe("EvalRunManager.recoverOnBoot", () => {
   it("turns queued and running runs into failed", async () => {
     const mk = async (status: "queued" | "running", n: number) => {
-      const row = await store.createEvalRun({
+      const row = await store.evals.createEvalRun(LOCAL_OWNER, {
         projectRoot: root,
         evalId: `e${n}`,
         evalPath: `evals/e${n}.eval.yaml`,
@@ -580,7 +584,7 @@ describe("EvalRunManager.recoverOnBoot", () => {
     const recovered = await manager.recoverOnBoot();
     expect(recovered.sort()).toEqual([queued, running].sort());
     for (const id of [queued, running]) {
-      const run = await store.getEvalRun(id);
+      const run = await store.evals.getEvalRun(LOCAL_OWNER, id);
       expect(run).toMatchObject({
         status: "failed",
         passed: false,
@@ -589,6 +593,66 @@ describe("EvalRunManager.recoverOnBoot", () => {
       expect(run!.finishedAt).not.toBeNull();
     }
     expect(await manager.recoverOnBoot()).toEqual([]);
+  });
+});
+
+describe("EvalRunManager: request owner", () => {
+  const OTHER = ownerScope("other");
+
+  it("runs under the owner that started it, and other owners neither see nor control the run", async () => {
+    const runner = fakeRunner({ delayMs: 200 });
+    const manager = makeManager(fake(), runner);
+    const { evalRunId, runNumber } = await runWithOwner(OTHER, () => start(manager));
+    expect(runNumber).toBe(1);
+    await waitFor(() => runner.calls.length > 0);
+
+    expect(await store.evals.getEvalRun(LOCAL_OWNER, evalRunId)).toBeNull();
+    expect(manager.getLive(evalRunId)).toBeNull();
+    await expect(manager.cancel(evalRunId)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+    await expect(manager.awaitFinished(evalRunId, 10)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+    await expect(runByIdOr404(scopeOf({ store }), evalRunId)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+
+    const { finished, run } = await runWithOwner(OTHER, () => manager.awaitFinished(evalRunId, 10_000));
+    expect(finished).toBe(true);
+    expect(run).toMatchObject({ status: "completed", resultsDone: 8 });
+    expect(await store.evals.listEvalResults(OTHER, evalRunId)).toHaveLength(8);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, evalRunId)).toEqual([]);
+    expect((await runWithOwner(OTHER, () => runByIdOr404(scopeOf({ store }), evalRunId))).evalRunId).toBe(evalRunId);
+    expect((await start(makeManager(fake(), fakeRunner()))).runNumber).toBe(1);
+  });
+
+  it("recovers interrupted runs of every owner at boot", async () => {
+    const mk = (owner: typeof OTHER, evalId: string) =>
+      store.evals.createEvalRun(owner, {
+        projectRoot: root,
+        evalId,
+        evalPath: `evals/${evalId}.eval.yaml`,
+        evalHash: "h",
+        targetKind: "stage",
+        targetRef: { file: "stages/review.yaml" },
+        targetVersionHash: "t",
+        datasetPath: "datasets/d.jsonl",
+        datasetHash: "d",
+        config: {},
+        configFingerprint: "abcd1234",
+        configComponents: {},
+        status: "running",
+        repeats: 1,
+        passThreshold: 0.8,
+        maxCostUsd: 1,
+        casesTotal: 2,
+        resultsTotal: 2,
+        engineName: "fake",
+        engineVersion: "1",
+        stageflowVersion: "9.9.9",
+        startedVia: "cli",
+      });
+    const ours = await mk(LOCAL_OWNER, "e1");
+    const theirs = await mk(OTHER, "e2");
+    const recovered = await makeManager(fake(), fakeRunner()).recoverOnBoot();
+    expect(recovered.sort()).toEqual([ours.evalRunId, theirs.evalRunId].sort());
+    expect(await store.evals.getEvalRun(OTHER, theirs.evalRunId)).toMatchObject({ status: "failed" });
+    expect(await store.evals.getEvalRun(LOCAL_OWNER, ours.evalRunId)).toMatchObject({ status: "failed" });
   });
 });
 

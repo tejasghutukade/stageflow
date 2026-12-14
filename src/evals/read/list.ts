@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { EvalScope } from "../storePort.js";
 import type { EvalCatalogEntry } from "../../config/evalCatalog.js";
 import { EVAL_DEFAULT_REPEATS, resolveConversation, resolveEvalPaths } from "../../config/loadEval.js";
 import type { AgentCatalogPort } from "../../config/resolveAgentTarget.js";
@@ -18,7 +19,6 @@ import {
   type ActiveRun,
   runHeadline,
   statsOfRun,
-  type ReadStore,
   type RunHeadline,
 } from "./runs.js";
 
@@ -116,8 +116,8 @@ export function filterEvalListItems(
   });
 }
 
-async function listRunSummary(store: ReadStore, row: EvalRunRow): Promise<ListRunSummary> {
-  const stats = statsOfRun(row, await store.listEvalResults(row.evalRunId));
+async function listRunSummary(store: EvalScope, row: EvalRunRow): Promise<ListRunSummary> {
+  const stats = statsOfRun(row, await store.evals.listEvalResults(store.owner, row.evalRunId));
   return {
     runNumber: row.runNumber,
     passed: row.passed === true,
@@ -128,7 +128,7 @@ async function listRunSummary(store: ReadStore, row: EvalRunRow): Promise<ListRu
 }
 
 export async function buildEvalListItems(input: {
-  store: ReadStore;
+  store: EvalScope;
   projectRoot: string;
   entries: readonly EvalCatalogEntry[];
   datasetCases: (absPath: string) => number;
@@ -251,7 +251,7 @@ export async function buildEvalListItems(input: {
 }
 
 export async function costLastSevenDays(
-  store: Pick<ReadStore, "listEvalRuns">,
+  store: EvalScope,
   projectRoot: string,
   now: Date,
 ): Promise<number> {
@@ -260,7 +260,7 @@ export async function costLastSevenDays(
   let total = 0;
   let cursor: string | undefined;
   for (let pages = 0; pages < 50; pages += 1) {
-    const page = await store.listEvalRuns({ projectRoot, limit: 200, ...(cursor ? { cursor } : {}) });
+    const page = await store.evals.listEvalRuns(store.owner, { projectRoot, limit: 200, ...(cursor ? { cursor } : {}) });
     for (const run of page.items) {
       if (run.finishedAt !== null && Date.parse(run.finishedAt) >= cutoff) total += run.costUsd;
     }

@@ -12,7 +12,8 @@ import type {
   EvalJson,
 } from "./storeTypes.js";
 import type { EngineIo, EvalEngine, EvalPlan, JudgeSettings, NormalizedGrade, PlanCase, RubricExample } from "./types.js";
-import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { EvalStorePort } from "./storePort.js";
 import { EvalRunError } from "./errors.js";
 
 export type CalibrateInput = {
@@ -39,7 +40,8 @@ export type CalibrateResult = {
 };
 
 export type CalibrationDeps = {
-  store: CalibrationStore & Pick<RunStore, "insertEvalCalibration">;
+  store: CalibrationStore & Pick<EvalStorePort, "insertEvalCalibration">;
+  owner: OwnerScope;
   engine: EvalEngine;
   log: (level: "info" | "warn" | "error", message: string) => void;
 };
@@ -54,7 +56,7 @@ const key = (caseId: string, repeatIndex: number): string => `${caseId}:${repeat
  * plan and `found` is the saved grader; the caller owns the one-at-a-time claim and the work directory.
  */
 export async function measureCalibration(
-  { store, engine, log }: CalibrationDeps,
+  { store, owner, engine, log }: CalibrationDeps,
   input: CalibrateInput,
   base: EvalPlan,
   found: JudgedGrader,
@@ -89,7 +91,7 @@ export async function measureCalibration(
     grader = { ...grader, judgeSettings: { ...(grader.judgeSettings ?? {}), votes: stabilityVotes } };
   }
   const split = input.split ?? "all";
-  const samples = await collectCalibrationSamples(store, input.projectRoot, base.evalId, grader.id, split);
+  const samples = await collectCalibrationSamples(store, owner, input.projectRoot, base.evalId, grader.id, split);
   const casesById = new Map(base.cases.map((c) => [c.id, c]));
   const usable = samples.filter((s) => casesById.has(s.caseId));
   if (usable.length === 0) {
@@ -176,7 +178,7 @@ export async function measureCalibration(
   }
   const stats = computeCalibration(measured);
   const stability = stabilityVotes !== undefined ? computeStability(voteSets, stabilityVotes) : undefined;
-  const calibration = await store.insertEvalCalibration({
+  const calibration = await store.insertEvalCalibration(owner, {
     projectRoot: input.projectRoot,
     evalId: base.evalId,
     graderId: grader.id,

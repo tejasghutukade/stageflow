@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -533,7 +534,7 @@ describe("eval routes: evals", () => {
     expect(draft.status).toBe(200);
     expect(draft.body.result.passed).toBe(true);
     expect((await readdir(path.join(h.root, "evals"))).includes("draft.eval.yaml")).toBe(false);
-    expect(await h.store.listEvalRuns({ limit: 10 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { limit: 10 })).toMatchObject({ items: [] });
 
     const both = await h.post("/api/evals/try", { project_root: h.root, eval_id: "review", definition: {}, case_id: "c1" });
     expect(both.status).toBe(400);
@@ -910,7 +911,7 @@ describe("eval routes: eval runs", () => {
     expect((await h.get("/api/eval-runs?status=completed")).body.items).toHaveLength(3);
     expect((await h.get("/api/eval-runs?status=running")).body.items).toEqual([]);
 
-    const results = await h.store.listEvalResults(b);
+    const results = await h.store.evals.listEvalResults(LOCAL_OWNER, b);
     const stageRunId = results[0]!.stageRunId as string;
     const byStage = await h.get(`/api/eval-runs?stage_run_id=${stageRunId}`);
     expect(byStage.body.items).toHaveLength(1);
@@ -951,7 +952,7 @@ describe("eval routes: eval runs", () => {
   it("deletes a finished run with its eval stage runs", async () => {
     const h = await setup();
     const id = await startRun(h, "review");
-    const stageRuns = [...new Set((await h.store.listEvalResults(id)).map((r) => r.stageRunId))];
+    const stageRuns = [...new Set((await h.store.evals.listEvalResults(LOCAL_OWNER, id)).map((r) => r.stageRunId))];
     const del = await call(h, "DELETE", `/api/eval-runs/${id}`);
     expect(del.status).toBe(204);
     expect((await h.get(`/api/eval-runs/${id}`)).status).toBe(404);

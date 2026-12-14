@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,7 +103,7 @@ describe("EvalRunManager.calibrate", () => {
 
     // Human: c1, c2 pass; c3, c4 fail. Fake judge below passes c1, c3 only.
     for (const [caseId, label] of [["c1", "pass"], ["c2", "pass"], ["c3", "fail"], ["c4", "fail"]] as const) {
-      await store.putEvalGraderLabel(evalRunId, caseId, 0, "clear", { label });
+      await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, caseId, 0, "clear", { label });
     }
 
     const replayCalls: string[] = [];
@@ -121,9 +122,9 @@ describe("EvalRunManager.calibrate", () => {
     expect(out.disagreements.map((d) => d.caseId).sort()).toEqual(["c2", "c3"]);
     expect(out.disagreements.find((d) => d.caseId === "c3")).toMatchObject({ label: "fail", judge: "pass", reason: "r-c3" });
     expect(out.costUsd).toBeCloseTo(0.04, 6);
-    expect((await store.listEvalRuns({ limit: 10 })).items).toHaveLength(1);
+    expect((await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 10 })).items).toHaveLength(1);
 
-    const stored = await store.listEvalCalibrations(root, "review", "clear");
+    const stored = await store.evals.listEvalCalibrations(LOCAL_OWNER, root, "review", "clear");
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ candidate: false, split: "all", judge: "anthropic/claude-sonnet-4-5" });
     expect(m.activeRunId()).toBeNull();
@@ -133,7 +134,7 @@ describe("EvalRunManager.calibrate", () => {
     const first = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const { evalRunId } = await first.start({ projectRoot: root, evalPath: EVAL_REL, startedVia: "cli" });
     await first.awaitFinished(evalRunId, 10_000);
-    for (const id of ["c1", "c2", "c3", "c4"]) await store.putEvalGraderLabel(evalRunId, id, 0, "clear", { label: "pass" });
+    for (const id of ["c1", "c2", "c3", "c4"]) await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, id, 0, "clear", { label: "pass" });
 
     const calls = new Map<string, number>();
     const m = manager(
@@ -154,7 +155,7 @@ describe("EvalRunManager.calibrate", () => {
     expect(out.stability).toEqual({ k: 3, n: 4, unstable: 1, flip_rate: 0.25 });
     expect(out.stats.confusion).toEqual({ tp: 2, fp: 0, tn: 0, fn: 2 });
     expect(out.costUsd).toBeCloseTo(0.12, 6);
-    const stored = (await store.listEvalCalibrations(root, "review", "clear"))[0]!;
+    const stored = (await store.evals.listEvalCalibrations(LOCAL_OWNER, root, "review", "clear"))[0]!;
     expect((stored.stats as { stability: { flip_rate: number } }).stability.flip_rate).toBe(0.25);
   });
 
@@ -162,7 +163,7 @@ describe("EvalRunManager.calibrate", () => {
     const first = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const { evalRunId } = await first.start({ projectRoot: root, evalPath: EVAL_REL, startedVia: "cli" });
     await first.awaitFinished(evalRunId, 10_000);
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "clear", { label: "pass" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "clear", { label: "pass" });
     const seen: string[] = [];
     const m = manager(
       new FakeEngine({
@@ -180,22 +181,22 @@ describe("EvalRunManager.calibrate", () => {
     });
     expect(seen).toEqual(["Stricter rubric"]);
     expect(out.calibration.candidate).toBe(true);
-    expect(await store.listEvalCalibrations(root, "review", "clear")).toHaveLength(0);
-    expect(await store.listEvalCalibrations(root, "review", "clear", true)).toHaveLength(1);
+    expect(await store.evals.listEvalCalibrations(LOCAL_OWNER, root, "review", "clear")).toHaveLength(0);
+    expect(await store.evals.listEvalCalibrations(LOCAL_OWNER, root, "review", "clear", true)).toHaveLength(1);
   });
 
   it("stores nothing and frees the claim when the check is cancelled", async () => {
     const first = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const { evalRunId } = await first.start({ projectRoot: root, evalPath: EVAL_REL, startedVia: "cli" });
     await first.awaitFinished(evalRunId, 10_000);
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "clear", { label: "pass" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "clear", { label: "pass" });
     const m = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const cancelled = new AbortController();
     cancelled.abort();
     await expect(
       m.calibrate({ projectRoot: root, evalPath: EVAL_REL, graderId: "clear", signal: cancelled.signal }),
     ).rejects.toMatchObject({ code: "EVAL_CALIBRATION_CANCELLED" });
-    expect(await store.listEvalCalibrations(root, "review", "clear", true)).toHaveLength(0);
+    expect(await store.evals.listEvalCalibrations(LOCAL_OWNER, root, "review", "clear", true)).toHaveLength(0);
     const again = await m.calibrate({ projectRoot: root, evalPath: EVAL_REL, graderId: "clear" });
     expect(again.stats.n).toBe(1);
   });
@@ -215,14 +216,14 @@ describe("EvalRunManager.calibrate", () => {
     const first = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const { evalRunId } = await first.start({ projectRoot: root, evalPath: EVAL_REL, startedVia: "cli" });
     await first.awaitFinished(evalRunId, 10_000);
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "clear", { label: "pass", note: "ok" });
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "other", { label: "fail" });
-    expect(await store.listEvalGraderLabels(evalRunId)).toHaveLength(2);
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "clear", { label: null });
-    expect((await store.listEvalGraderLabels(evalRunId)).map((l) => l.graderId)).toEqual(["other"]);
-    await expect(store.putEvalGraderLabel(evalRunId, "zz", 0, "clear", { label: "pass" })).rejects.toThrow();
-    await store.deleteEvalRun(evalRunId);
-    expect(await store.listEvalGraderLabels(evalRunId)).toEqual([]);
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "clear", { label: "pass", note: "ok" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "other", { label: "fail" });
+    expect(await store.evals.listEvalGraderLabels(LOCAL_OWNER, evalRunId)).toHaveLength(2);
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "clear", { label: null });
+    expect((await store.evals.listEvalGraderLabels(LOCAL_OWNER, evalRunId)).map((l) => l.graderId)).toEqual(["other"]);
+    await expect(store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "zz", 0, "clear", { label: "pass" })).rejects.toThrow();
+    await store.evals.deleteEvalRun(LOCAL_OWNER, evalRunId);
+    expect(await store.evals.listEvalGraderLabels(LOCAL_OWNER, evalRunId)).toEqual([]);
   });
 });
 
@@ -231,10 +232,10 @@ describe("suggestExamples", () => {
     const first = manager(new FakeEngine({ judge: () => ({ verdict: "pass" }) }));
     const { evalRunId } = await first.start({ projectRoot: root, evalPath: EVAL_REL, startedVia: "cli" });
     await first.awaitFinished(evalRunId, 10_000);
-    await store.putEvalGraderLabel(evalRunId, "c1", 0, "clear", { label: "fail" });
-    await store.putEvalGraderLabel(evalRunId, "c4", 0, "clear", { label: "pass" });
-    await store.putEvalGraderLabel(evalRunId, "c2", 0, "clear", { label: "fail", note: "not actionable" });
-    await store.putEvalGraderLabel(evalRunId, "c3", 0, "clear", { label: "pass" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c1", 0, "clear", { label: "fail" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c4", 0, "clear", { label: "pass" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c2", 0, "clear", { label: "fail", note: "not actionable" });
+    await store.evals.putEvalGraderLabel(LOCAL_OWNER, evalRunId, "c3", 0, "clear", { label: "pass" });
 
     // c2 and c4 are dev rows, c1 and c3 are held-out rows. The judge is wrong on all four.
     const m = manager(
@@ -243,7 +244,7 @@ describe("suggestExamples", () => {
     const out = await m.calibrate({ projectRoot: root, evalPath: EVAL_REL, graderId: "clear" });
     expect(out.disagreements.map((d) => d.caseId).sort()).toEqual(["c1", "c2", "c3", "c4"]);
 
-    const items = await suggestExamples(store, {
+    const items = await suggestExamples(store.evals, LOCAL_OWNER, {
       projectRoot: root,
       evalId: "review",
       graderId: "clear",
@@ -258,7 +259,7 @@ describe("suggestExamples", () => {
     expect(byCase.get("c4")).toMatchObject({ verdict: "pass" });
     expect("reason" in byCase.get("c4")!).toBe(false);
 
-    const scored = await suggestExamples(store, {
+    const scored = await suggestExamples(store.evals, LOCAL_OWNER, {
       projectRoot: root,
       evalId: "review",
       graderId: "clear",
@@ -271,7 +272,7 @@ describe("suggestExamples", () => {
   });
 
   it("skips disagreements stored without a run id", async () => {
-    const items = await suggestExamples(store, {
+    const items = await suggestExamples(store.evals, LOCAL_OWNER, {
       projectRoot: root,
       evalId: "review",
       graderId: "clear",

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -99,7 +100,7 @@ describe("MCP eval tools with agent targets", () => {
     expect(res.payload.status).toBe("completed");
     expect(res.payload.stats.mean_turns).toBeGreaterThan(0);
     expect(res.payload).toEqual((await h.get(`/api/eval-runs/${res.payload.eval_run_id}`)).body);
-    expect((await h.store.getEvalRun(res.payload.eval_run_id))?.startedVia).toBe("mcp");
+    expect((await h.store.evals.getEvalRun(LOCAL_OWNER, res.payload.eval_run_id))?.startedVia).toBe("mcp");
 
     const result = await h.tool("get_eval_results", { eval_run_id: res.payload.eval_run_id, case_id: "t1" });
     expect(result.isError).toBe(false);
@@ -116,7 +117,7 @@ describe("MCP eval tools with agent targets", () => {
     expect(refused.payload.code).toBe("EVAL_REAL_TOOLS_NOT_CONFIRMED");
     const viaApi = await h.post("/api/evals/real-ok/runs", { project_root: h.root });
     expect(refused.payload.code).toBe(viaApi.body.code);
-    expect(await h.store.listEvalRuns({ evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
 
     const allowed = await h.tool("run_eval", { eval_id: "real-ok", project_root: h.root, allow_real_tools: true, wait: true });
     expect(allowed.isError).toBe(false);

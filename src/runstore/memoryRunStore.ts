@@ -1,4 +1,6 @@
 import { statSync } from "node:fs";
+import { MemoryEvalStore } from "../evals/memoryStore.js";
+import type { EvalStorePort } from "../evals/storePort.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -60,9 +62,8 @@ import type {
  * keeps and projects them with the same helpers. It writes nothing to disk:
  * `getWorkspaceDir` returns a path that is never created, so stages list no
  * artifacts. `ensureProject` reads the disk to check the folder exists, as
- * SQLite's does. Eval methods are not implemented (#238 moves them off `RunStore`),
- * and the artifact index methods do nothing because the store holds no
- * artifact index.
+ * SQLite's does. Eval rows live in a `MemoryEvalStore` (`evals`), and the
+ * artifact index methods do nothing because the store holds no artifact index.
  */
 
 type RunRecord = {
@@ -120,8 +121,6 @@ type TriggerFire = {
   seq: number;
 };
 
-const EVAL_UNSUPPORTED = "MemoryRunStore does not implement eval methods";
-
 function notFound(what: string, id: string): Error {
   return new Error(`${what} not found: ${id}`);
 }
@@ -145,6 +144,7 @@ function oldestFirst<T extends { created_at: string; seq: number }>(a: T, b: T):
 
 export class MemoryRunStore implements RunStore {
   readonly revisions: RevisionStore;
+  readonly evals: EvalStorePort;
   private readonly workspaceRoot: string;
   private seq = 0;
   private readonly runs = new Map<string, RunRecord>();
@@ -163,10 +163,11 @@ export class MemoryRunStore implements RunStore {
   private readonly fires: TriggerFire[] = [];
   private readonly adapterState = new Map<string, { value: string; updated_at: string }>();
 
-  constructor(options?: { workspaceRoot?: string; revisions?: RevisionStore }) {
+  constructor(options?: { workspaceRoot?: string; revisions?: RevisionStore; evals?: EvalStorePort }) {
     this.workspaceRoot =
       options?.workspaceRoot ?? path.join(tmpdir(), `stageflow-memory-runs-${randomBytes(4).toString("hex")}`);
     this.revisions = options?.revisions ?? new MemoryRevisionStore();
+    this.evals = options?.evals ?? new MemoryEvalStore();
   }
 
   async close(): Promise<void> {}
@@ -1082,34 +1083,4 @@ export class MemoryRunStore implements RunStore {
   async setTriggerAdapterState(triggerId: string, key: string, value: string): Promise<void> {
     this.adapterState.set(`${triggerId}\0${key}`, { value, updated_at: new Date().toISOString() });
   }
-
-  // ---- evals: not implemented here (#238 moves them off RunStore) ----
-
-  async createEvalRun(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async insertEvalCases(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async upsertEvalResult(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async updateEvalRunProgress(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async finishEvalRun(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async getEvalRun(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async getEvalRunByNumber(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalRuns(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalResults(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async getEvalResultsForCase(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async getEvalCases(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async putEvalReview(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async getEvalReviews(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async putEvalGraderLabel(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalGraderLabels(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listGradedResultKeys(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalGraderLabelsForEval(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async insertEvalCalibration(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalCalibrations(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listFailureTypes(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async recordGraderVersions(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async deleteEvalRun(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalSubjectRefs(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async upsertEvalSuggestions(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async listEvalSuggestions(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async dismissEvalSuggestions(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
-  async acceptEvalSuggestions(): Promise<never> { throw new Error(EVAL_UNSUPPORTED); }
 }

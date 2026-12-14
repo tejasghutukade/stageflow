@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -370,7 +371,7 @@ describe("eval host-login confirm", () => {
     });
     expect(skippedCode, stderr.join("\n")).toBe(0);
     const skipped = JSON.parse(stdout.join("\n")) as { eval_run_id: string; fingerprint: string };
-    const skippedRun = await world.store.getEvalRun(skipped.eval_run_id);
+    const skippedRun = await world.store.evals.getEvalRun(LOCAL_OWNER, skipped.eval_run_id);
     expect(skippedRun?.config).toMatchObject({ overrides: {} });
     expect((skippedRun?.config as { overrides?: { allow_host_login?: boolean } }).overrides?.allow_host_login).toBeUndefined();
     expectSkipped(world.seen, world.listed);
@@ -388,7 +389,7 @@ describe("eval host-login confirm", () => {
     });
     expect(confirmedCode, stderr.join("\n")).toBe(0);
     const confirmed = JSON.parse(stdout.join("\n")) as { eval_run_id: string; fingerprint: string };
-    const confirmedRun = await world.store.getEvalRun(confirmed.eval_run_id);
+    const confirmedRun = await world.store.evals.getEvalRun(LOCAL_OWNER, confirmed.eval_run_id);
     expect(confirmedRun?.config).toMatchObject({ overrides: { allow_host_login: true } });
     expect(confirmed.fingerprint).toBe(skipped.fingerprint);
     expectConfirmed(world.seen, world.listed);

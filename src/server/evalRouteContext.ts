@@ -5,6 +5,7 @@ import type { EngineStatus } from "../evals/engine/promptfoo/status.js";
 import type { TokenPrice } from "../evals/estimate.js";
 import type { EvalAgentsPort, EvalRunManager } from "../evals/manager.js";
 import { badRequest, EvalApiError, runByIdOr404 as runByIdOr404Shared } from "../evals/read/api.js";
+import { evalScope, type EvalScope } from "../evals/storePort.js";
 import type { EvalRunRow } from "../evals/storeTypes.js";
 import type { TriageDeps } from "../evals/triage/service.js";
 import { writeAudit } from "../logging/audit.js";
@@ -12,6 +13,7 @@ import type { Logger } from "../logging/logger.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
+import { currentOwner } from "../owner/context.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
 import { HttpBodyError } from "./routeSupport.js";
 
@@ -90,6 +92,11 @@ export function optStringArray(body: Record<string, unknown>, key: string): stri
   return value as string[];
 }
 
+/** The request owner's eval rows. */
+export function scopeOf(c: Pick<Ctx, "store">): EvalScope {
+  return evalScope(c.store, currentOwner());
+}
+
 export async function runByIdOr404(c: Ctx, id: string): Promise<EvalRunRow> {
-  return runByIdOr404Shared(c.store, id);
+  return runByIdOr404Shared(scopeOf(c), id);
 }

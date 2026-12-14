@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -62,7 +63,7 @@ describe("agent eval routes: a full run over HTTP", () => {
     expect(exported.status).toBe(200);
     expect(exported.text).toContain('"kind":"conversation"');
 
-    const refs = await h.store.listEvalSubjectRefs(id, "agent");
+    const refs = await h.store.evals.listEvalSubjectRefs(LOCAL_OWNER, id, "agent");
     expect(refs).toHaveLength(4);
     await expect(h.service.getSession(h.root, refs[0]!)).resolves.toBeDefined();
     const deleted = await h.call("DELETE", `/api/eval-runs/${id}`);
@@ -139,7 +140,7 @@ describe("agent eval routes: tool safety", () => {
     const refused = await h.post("/api/evals/real-ok/runs", { project_root: h.root });
     expect(refused.status).toBe(422);
     expect(refused.body.code).toBe("EVAL_REAL_TOOLS_NOT_CONFIRMED");
-    expect(await h.store.listEvalRuns({ evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "real-ok", limit: 5 })).toMatchObject({ items: [] });
 
     const falseFlag = await h.post("/api/evals/real-ok/runs", { project_root: h.root, allow_real_tools: false });
     expect(falseFlag.body.code).toBe("EVAL_REAL_TOOLS_NOT_CONFIRMED");
@@ -181,7 +182,7 @@ describe("agent eval routes: tool safety", () => {
     const badApprovals = await h.post("/api/evals/script-basics/runs", { project_root: h.root, approvals: "auto_approve_read" });
     expect(badApprovals.status).toBe(422);
     expect((await h.post("/api/evals/script-basics/runs", { project_root: h.root, tools: 3 })).status).toBe(400);
-    expect(await h.store.listEvalRuns({ evalId: "mocked-deny", limit: 5 })).toMatchObject({ items: [] });
+    expect(await h.store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "mocked-deny", limit: 5 })).toMatchObject({ items: [] });
   });
 
   it("rejects agent-only overrides on a stage eval", async () => {
@@ -353,7 +354,7 @@ describe("agent eval routes: datasets", () => {
       tags: ["from-session"],
       metadata: { source_session: first.session.id },
     });
-    const refs = await h.store.listEvalSubjectRefs((await h.store.listEvalRuns({ limit: 1 })).items[0]!.evalRunId, "agent");
+    const refs = await h.store.evals.listEvalSubjectRefs(LOCAL_OWNER, (await h.store.evals.listEvalRuns(LOCAL_OWNER, { limit: 1 })).items[0]!.evalRunId, "agent");
     const evalSession = refs[0]!;
     const refused = await h.post("/api/datasets", {
       project_root: h.root,

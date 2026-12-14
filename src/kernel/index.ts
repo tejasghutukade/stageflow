@@ -156,3 +156,7 @@ export {
 
 export type { RunStore } from "../runstore/port.js";
 export { MemoryRunStore } from "../runstore/memoryRunStore.js";
+
+export type { EvalStorePort, EvalScope } from "../evals/storePort.js";
+export type * from "../evals/storeTypes.js";
+export { MemoryEvalStore, type MemoryEvalStoreOptions } from "../evals/memoryStore.js";

@@ -10,6 +10,8 @@ import { MemoryError } from "../memory/host.js";
 import type { McpToolDeps } from "../mcp/deps.js";
 import { buildEvalDetail, buildResultsPage, EvalApiError, locateEval, runByIdOr404 } from "../evals/read/api.js";
 import { buildRunDetail } from "../evals/read/runs.js";
+import { evalScope } from "../evals/storePort.js";
+import { currentOwner } from "../owner/context.js";
 import type { OperatorAgentTool, OperatorAgentToolResult } from "../operatorAgent/types.js";
 import {
   buildChoicesUi,
@@ -282,7 +284,7 @@ async function evalResource(
 ): Promise<Omit<ResourceUi, "component" | "title">> {
   const located = await locateEval({ store: deps.store, bootCwd: deps.cwd }, projectRoot, id);
   const detail = await buildEvalDetail({
-    store: deps.store,
+    store: evalScope(deps.store, currentOwner()),
     projectRoot: located.projectRoot,
     absPath: located.ref.absPath,
     ...(deps.agentService !== undefined ? { agents: deps.agentService } : {}),
@@ -403,9 +405,10 @@ async function resourceUi(deps: McpToolDeps, args: Record<string, unknown>): Pro
 
 async function evalReportUi(deps: McpToolDeps, args: Record<string, unknown>): Promise<GuideUi> {
   const input = parseArgs(evalReportArgs, args);
-  const row = await runByIdOr404(deps.store, input.eval_run_id);
+  const scope = evalScope(deps.store, currentOwner());
+  const row = await runByIdOr404(scope, input.eval_run_id);
   const detail = await buildRunDetail({
-    store: deps.store,
+    store: scope,
     row,
     live: deps.evalRunManager?.getLive(row.evalRunId) ?? null,
     ...(deps.agentService !== undefined ? { agents: deps.agentService } : {}),
@@ -413,7 +416,7 @@ async function evalReportUi(deps: McpToolDeps, args: Record<string, unknown>): P
   const failures: Array<{ caseId: string; reason: string }> = [];
   for (const status of ["failed", "errored"] as const) {
     if (failures.length >= MAX_FAILURES) break;
-    const page = await buildResultsPage(deps.store, row.evalRunId, { status, limit: MAX_FAILURES - failures.length });
+    const page = await buildResultsPage(scope, row.evalRunId, { status, limit: MAX_FAILURES - failures.length });
     for (const item of page.items) {
       failures.push({
         caseId: item.case_id,

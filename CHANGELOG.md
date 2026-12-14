@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.33] - 2026-12-14
+
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
+
+### Changed
+- Internal: eval storage behind an async, owner-scoped `EvalStorePort`; no behaviour change. The eval methods move off `RunStore` to `RunStore.evals` (a breaking change for other `RunStore` implementations), and every method takes the owner first. `stageflow/kernel` adds `EvalStorePort` and `MemoryEvalStore`; `stageflow/conformance` adds `defineEvalStoreConformance`. `state.db` migration 043 records `owner_scope` on every `eval_*` table (existing rows are the local owner) and keys run numbers, grader versions and failure types per owner; earlier releases cannot open a migrated store, so copy `$STAGEFLOW_HOME/state.db` (with its `-wal` and `-shm` files) before upgrading if you may roll back. Host start recovers interrupted eval runs of every owner, not only the local one.
 
 ### Fixed
 - `stageflow/kernel`, `stageflow/conformance` and `stageflow` can be imported by another program without `OPENUI_TELEMETRY_DISABLED=1` set first. Loading `@openuidev/lang-core` used to throw `Refusing to load @openuidev/lang-core` unless the CLI or the Host had set it; Stageflow now sets OpenUI's opt-out itself just before lang-core loads. `stageflow/kernel` and `stageflow/conformance` leave `DO_NOT_TRACK` as it is.

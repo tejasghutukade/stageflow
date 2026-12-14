@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { EvalStoreError } from "../../evals/storeError.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import { BUCKET_TAG_PREFIX } from "../../evals/triage/constants.js";
 import type { SuggestionInput, SuggestionRow } from "../../evals/triage/types.js";
-import { getEvalReviews, putEvalReview } from "./evalStore.js";
+import { getEvalReviews, putEvalReview, requireRun } from "./evalStore.js";
 
 type SuggestionDbRow = {
   id: string;
@@ -52,19 +53,21 @@ function suggestionFromDb(row: SuggestionDbRow): SuggestionRow {
 /** Inserts or replaces pending suggestions; accepted and dismissed ones are kept. Returns the rows this call wrote. */
 export function upsertEvalSuggestions(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   inputs: SuggestionInput[],
 ): SuggestionRow[] {
   const written: SuggestionRow[] = [];
   const at = now();
   db.transaction(() => {
+    requireRun(db, owner, evalRunId);
     for (const input of inputs) {
       const info = db
         .prepare(
           `INSERT INTO eval_result_suggestions
-             (id, eval_run_id, case_id, repeat_index, source, bucket, failure_type, confidence, probabilities_json,
+             (owner_scope, id, eval_run_id, case_id, repeat_index, source, bucket, failure_type, confidence, probabilities_json,
               grader_false_alarms_json, model, prompt_version, status, batch_id, cost_usd, state_truncated, created_at)
-           VALUES (@id, @eval_run_id, @case_id, @repeat_index, @source, @bucket, @failure_type, @confidence, @probabilities_json,
+           VALUES (@owner_scope, @id, @eval_run_id, @case_id, @repeat_index, @source, @bucket, @failure_type, @confidence, @probabilities_json,
               @grader_false_alarms_json, @model, @prompt_version, 'pending', @batch_id, @cost_usd, @state_truncated, @at)
            ON CONFLICT (eval_run_id, case_id, repeat_index, source) DO UPDATE SET
              bucket = excluded.bucket, failure_type = excluded.failure_type, confidence = excluded.confidence,
@@ -74,6 +77,7 @@ export function upsertEvalSuggestions(
            WHERE eval_result_suggestions.status = 'pending'`,
         )
         .run({
+          owner_scope: owner.id,
           id: `sg_${randomBytes(8).toString("hex")}`,
           eval_run_id: evalRunId,
           case_id: input.caseId,
@@ -94,9 +98,10 @@ export function upsertEvalSuggestions(
       if (info.changes === 0) continue;
       const row = db
         .prepare(
-          `SELECT * FROM eval_result_suggestions WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ? AND source = ?`,
+          `SELECT * FROM eval_result_suggestions
+            WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ? AND source = ?`,
         )
-        .get(evalRunId, input.caseId, input.repeatIndex, input.source) as SuggestionDbRow;
+        .get(owner.id, evalRunId, input.caseId, input.repeatIndex, input.source) as SuggestionDbRow;
       written.push(suggestionFromDb(row));
     }
   })();
@@ -105,28 +110,37 @@ export function upsertEvalSuggestions(
 
 export function listEvalSuggestions(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   status?: SuggestionRow["status"],
 ): SuggestionRow[] {
   const rows = (
     status !== undefined
       ? db
-          .prepare(`SELECT * FROM eval_result_suggestions WHERE eval_run_id = ? AND status = ? ORDER BY case_id, repeat_index, source`)
-          .all(evalRunId, status)
+          .prepare(
+            `SELECT * FROM eval_result_suggestions WHERE owner_scope = ? AND eval_run_id = ? AND status = ?
+              ORDER BY case_id, repeat_index, source`,
+          )
+          .all(owner.id, evalRunId, status)
       : db
-          .prepare(`SELECT * FROM eval_result_suggestions WHERE eval_run_id = ? ORDER BY case_id, repeat_index, source`)
-          .all(evalRunId)
+          .prepare(
+            `SELECT * FROM eval_result_suggestions WHERE owner_scope = ? AND eval_run_id = ? ORDER BY case_id, repeat_index, source`,
+          )
+          .all(owner.id, evalRunId)
   ) as SuggestionDbRow[];
   return rows.map(suggestionFromDb);
 }
 
-export function dismissEvalSuggestions(db: Database.Database, evalRunId: string, ids: string[]): number {
+export function dismissEvalSuggestions(db: Database.Database, owner: OwnerScope, evalRunId: string, ids: string[]): number {
   let changed = 0;
   db.transaction(() => {
     for (const id of ids) {
       changed += db
-        .prepare(`UPDATE eval_result_suggestions SET status = 'dismissed' WHERE eval_run_id = ? AND id = ? AND status = 'pending'`)
-        .run(evalRunId, id).changes;
+        .prepare(
+          `UPDATE eval_result_suggestions SET status = 'dismissed'
+            WHERE owner_scope = ? AND eval_run_id = ? AND id = ? AND status = 'pending'`,
+        )
+        .run(owner.id, evalRunId, id).changes;
     }
   })();
   return changed;
@@ -138,6 +152,7 @@ export function dismissEvalSuggestions(db: Database.Database, evalRunId: string,
  */
 export function acceptEvalSuggestions(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   ids: string[],
 ): { accepted: number; tagged: number } {
@@ -146,8 +161,8 @@ export function acceptEvalSuggestions(
   db.transaction(() => {
     for (const id of ids) {
       const found = db
-        .prepare(`SELECT * FROM eval_result_suggestions WHERE eval_run_id = ? AND id = ? AND status = 'pending'`)
-        .get(evalRunId, id) as SuggestionDbRow | undefined;
+        .prepare(`SELECT * FROM eval_result_suggestions WHERE owner_scope = ? AND eval_run_id = ? AND id = ? AND status = 'pending'`)
+        .get(owner.id, evalRunId, id) as SuggestionDbRow | undefined;
       if (found === undefined) continue;
       const suggestion = suggestionFromDb(found);
       const add = [
@@ -155,21 +170,21 @@ export function acceptEvalSuggestions(
         `${BUCKET_TAG_PREFIX}${suggestion.bucket}`,
       ];
       const have =
-        getEvalReviews(db, evalRunId).find(
+        getEvalReviews(db, owner, evalRunId).find(
           (r) => r.caseId === suggestion.caseId && r.repeatIndex === suggestion.repeatIndex,
         )?.tags ?? [];
       const haveKeys = new Set(have.map((t) => t.toLowerCase()));
       const fresh = add.filter((t) => !haveKeys.has(t.toLowerCase()));
       if (fresh.length > 0) {
         try {
-          putEvalReview(db, evalRunId, suggestion.caseId, suggestion.repeatIndex, { tags: [...have, ...fresh] });
+          putEvalReview(db, owner, evalRunId, suggestion.caseId, suggestion.repeatIndex, { tags: [...have, ...fresh] });
           tagged += 1;
         } catch (err) {
           if (err instanceof EvalStoreError && err.code === "EVAL_TAGS_ON_PASSED_RESULT") continue;
           throw err;
         }
       }
-      db.prepare(`UPDATE eval_result_suggestions SET status = 'accepted' WHERE id = ?`).run(id);
+      db.prepare(`UPDATE eval_result_suggestions SET status = 'accepted' WHERE owner_scope = ? AND id = ?`).run(owner.id, id);
       accepted += 1;
     }
   })();

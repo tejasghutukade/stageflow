@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -26,7 +27,7 @@ async function setup(hasKey = true) {
   const store = createRunStore({ rootDir: home });
   const fixture = await startSystemOneFixture();
   const projectRoot = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-mcp-triage-proj-")));
-  const run = await store.createEvalRun({
+  const run = await store.evals.createEvalRun(LOCAL_OWNER, {
     projectRoot,
     evalId: "review",
     evalPath: "evals/review.eval.yaml",
@@ -49,8 +50,8 @@ async function setup(hasKey = true) {
     stageflowVersion: "1",
     startedVia: "mcp",
   });
-  await store.insertEvalCases(run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1", input: {} } }]);
-  await store.upsertEvalResult({
+  await store.evals.insertEvalCases(LOCAL_OWNER, run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1", input: {} } }]);
+  await store.evals.upsertEvalResult(LOCAL_OWNER, {
     evalRunId: run.evalRunId,
     caseId: "c1",
     repeatIndex: 0,
@@ -59,7 +60,7 @@ async function setup(hasKey = true) {
     output: { kind: "envelope", status: "success", summary: "bad", payload: {}, artifacts: [] },
     grades: [{ graderId: "g", graderType: "code", status: "graded", passed: false, reason: "no" }],
   });
-  await store.finishEvalRun(run.evalRunId, { status: "completed", passed: false, summary: {}, finishedAt: new Date().toISOString() });
+  await store.evals.finishEvalRun(LOCAL_OWNER, run.evalRunId, { status: "completed", passed: false, summary: {}, finishedAt: new Date().toISOString() });
   const mcpDeps = {
     manager: {} as unknown as RunManager,
     store,

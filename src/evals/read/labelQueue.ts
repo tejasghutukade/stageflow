@@ -1,4 +1,4 @@
-import type { RunStore } from "../../runstore/port.js";
+import type { EvalScope } from "../storePort.js";
 import type { EvalGradeRow } from "../storeTypes.js";
 import { resultKey } from "../statsTypes.js";
 import { EvalApiError, runByIdOr404 } from "./api.js";
@@ -13,13 +13,13 @@ export type LabelCounts = { pass: number; fail: number };
  * conversation, what the case expects, the judge's answer and the author's label so far. Results the judge errored on
  * are left out (there is no verdict to compare with), and so are results that never ran.
  */
-export async function buildLabelQueue(store: RunStore, id: string, graderId: string) {
+export async function buildLabelQueue(store: EvalScope, id: string, graderId: string) {
   const row = await runByIdOr404(store, id);
   const [cases, results, labels, evalLabels] = await Promise.all([
-    store.getEvalCases(row.evalRunId),
-    store.listEvalResults(row.evalRunId),
-    store.listEvalGraderLabels(row.evalRunId),
-    store.listEvalGraderLabelsForEval(row.projectRoot, row.evalId, graderId),
+    store.evals.getEvalCases(store.owner, row.evalRunId),
+    store.evals.listEvalResults(store.owner, row.evalRunId),
+    store.evals.listEvalGraderLabels(store.owner, row.evalRunId),
+    store.evals.listEvalGraderLabelsForEval(store.owner, row.projectRoot, row.evalId, graderId),
   ]);
   const caseById = new Map(cases.map((c) => [c.caseId, c]));
   const labelByKey = new Map(
@@ -69,12 +69,12 @@ export async function buildLabelQueue(store: RunStore, id: string, graderId: str
  * The label counts across the eval's runs, and which results of this run the judge graded that still have no label
  * from you. No conversations: this is for a progress line and the Cases filter.
  */
-export async function buildLabelSummary(store: RunStore, id: string, graderId: string) {
+export async function buildLabelSummary(store: EvalScope, id: string, graderId: string) {
   const row = await runByIdOr404(store, id);
   const [labels, runLabels, graded] = await Promise.all([
-    store.listEvalGraderLabelsForEval(row.projectRoot, row.evalId, graderId),
-    store.listEvalGraderLabels(row.evalRunId),
-    store.listGradedResultKeys(row.evalRunId, graderId),
+    store.evals.listEvalGraderLabelsForEval(store.owner, row.projectRoot, row.evalId, graderId),
+    store.evals.listEvalGraderLabels(store.owner, row.evalRunId),
+    store.evals.listGradedResultKeys(store.owner, row.evalRunId, graderId),
   ]);
   const labeled = new Set(runLabels.filter((l) => l.graderId === graderId).map((l) => resultKey(l.caseId, l.repeatIndex)));
   const unlabeled = graded

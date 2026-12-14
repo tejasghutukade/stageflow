@@ -1,10 +1,11 @@
 import { compareRuns, type CompareResult, type CompareRunInput } from "../compare.js";
 import { toGradeRecords, toResultRecord } from "../statsAdapter.js";
 import type { EvalRunRow } from "../storeTypes.js";
-import { graderRefsOf, type ReadStore } from "./runs.js";
+import type { EvalScope } from "../storePort.js";
+import { graderRefsOf } from "./runs.js";
 
-async function compareInput(store: ReadStore, row: EvalRunRow): Promise<CompareRunInput> {
-  const results = await store.listEvalResults(row.evalRunId);
+async function compareInput(store: EvalScope, row: EvalRunRow): Promise<CompareRunInput> {
+  const results = await store.evals.listEvalResults(store.owner, row.evalRunId);
   const target = (row.config as { target?: { stage_definition?: unknown; definition?: unknown; revision?: unknown } })
     .target;
   const isAgent = row.targetKind === "agent";
@@ -37,7 +38,7 @@ async function compareInput(store: ReadStore, row: EvalRunRow): Promise<CompareR
   };
 }
 
-export async function buildCompare(store: ReadStore, a: EvalRunRow, b: EvalRunRow): Promise<CompareResult> {
+export async function buildCompare(store: EvalScope, a: EvalRunRow, b: EvalRunRow): Promise<CompareResult> {
   const [left, right] = await Promise.all([compareInput(store, a), compareInput(store, b)]);
   return compareRuns(left, right);
 }

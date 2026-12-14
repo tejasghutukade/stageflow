@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -27,7 +28,7 @@ async function setup() {
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
   const projectRoot = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-eval-labels-proj-")));
-  const run = await store.createEvalRun({
+  const run = await store.evals.createEvalRun(LOCAL_OWNER, {
     projectRoot,
     evalId: "review",
     evalPath: "evals/review.eval.yaml",
@@ -50,8 +51,8 @@ async function setup() {
     stageflowVersion: "1",
     startedVia: "cli",
   });
-  await store.insertEvalCases(run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1", input: { q: 1 } } }]);
-  await store.upsertEvalResult({
+  await store.evals.insertEvalCases(LOCAL_OWNER, run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1", input: { q: 1 } } }]);
+  await store.evals.upsertEvalResult(LOCAL_OWNER, {
     evalRunId: run.evalRunId,
     caseId: "c1",
     repeatIndex: 0,
