@@ -20,7 +20,7 @@ import {
   vocabularyPrompt,
 } from "../src/artifacts/library/index.js";
 import { applyOpenUiTelemetryEnv } from "../src/artifacts/library/telemetryEnv.js";
-import { assertOpenUiTelemetryDisabled } from "../src/artifacts/library/telemetryGuard.js";
+import { disableOpenUiTelemetry } from "../src/artifacts/library/telemetryGuard.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { publishArtifact } from "../src/artifacts/publish.js";
 import { reconcileProgram, validateProgram } from "../src/artifacts/program.js";
@@ -634,13 +634,15 @@ describe("live program regression harness", () => {
 });
 
 describe("openui telemetry guard", () => {
-  it("forces the opt-out and refuses to load lang-core without it", () => {
+  it("forces the opt-out before lang-core loads", () => {
     process.env.OPENUI_RUNTIME_TELEMETRY_ENABLED = "1";
     applyOpenUiTelemetryEnv();
     expect(process.env.OPENUI_TELEMETRY_DISABLED).toBe("1");
     expect(process.env.DO_NOT_TRACK).toBe("1");
     expect(process.env.OPENUI_RUNTIME_TELEMETRY_ENABLED).toBeUndefined();
-    expect(() => assertOpenUiTelemetryDisabled({ OPENUI_TELEMETRY_DISABLED: "" })).toThrow(/OPENUI_TELEMETRY_DISABLED/);
+    const libraryEnv: NodeJS.ProcessEnv = { OPENUI_TELEMETRY_DISABLED: "0", OPENUI_RUNTIME_TELEMETRY_ENABLED: "1" };
+    disableOpenUiTelemetry(libraryEnv);
+    expect(libraryEnv).toEqual({ OPENUI_TELEMETRY_DISABLED: "1" });
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { allowScripts?: Record<string, boolean> };
     expect(Object.keys(pkg.allowScripts ?? {}).some((name) => name.startsWith("@openuidev/"))).toBe(false);
     const uiPkg = JSON.parse(readFileSync("ui/package.json", "utf8")) as { allowScripts?: Record<string, boolean> };
@@ -673,7 +675,7 @@ describe("openui telemetry guard", () => {
         "tsx",
         "--input-type=module",
         "-e",
-        "delete process.env.OPENUI_TELEMETRY_DISABLED; delete process.env.DO_NOT_TRACK; await import('./src/artifacts/library/langCore.ts');",
+        "delete process.env.OPENUI_TELEMETRY_DISABLED; delete process.env.DO_NOT_TRACK; process.env.OPENUI_RUNTIME_TELEMETRY_ENABLED = '1'; await import('./src/artifacts/library/langCore.ts'); console.log(JSON.stringify([process.env.OPENUI_TELEMETRY_DISABLED, process.env.OPENUI_RUNTIME_TELEMETRY_ENABLED ?? null]));",
       ],
       {
         cwd: process.cwd(),
@@ -681,7 +683,7 @@ describe("openui telemetry guard", () => {
         env: { ...process.env, OPENUI_TELEMETRY_DISABLED: "", DO_NOT_TRACK: "" },
       },
     );
-    expect(child.status).not.toBe(0);
-    expect(`${child.stderr}\n${child.stdout}`).toContain("OPENUI_TELEMETRY_DISABLED");
+    expect(child.status, child.stderr).toBe(0);
+    expect(JSON.parse(child.stdout.trim())).toEqual(["1", null]);
   });
 });
