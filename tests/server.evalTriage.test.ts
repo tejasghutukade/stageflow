@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -84,18 +85,18 @@ async function setup(options: { judge?: string | null } = {}): Promise<Harness> 
     stageflowVersion: "1",
     startedVia: "cli" as const,
   };
-  const run = await store.createEvalRun({ ...base, projectRoot });
-  const active = await store.createEvalRun({ ...base, projectRoot, status: "running" });
-  await store.insertEvalCases(
+  const run = await store.evals.createEvalRun(LOCAL_OWNER, { ...base, projectRoot });
+  const active = await store.evals.createEvalRun(LOCAL_OWNER, { ...base, projectRoot, status: "running" });
+  await store.evals.insertEvalCases(LOCAL_OWNER, 
     run.evalRunId,
     ["c1", "c2", "c3", "c4"].map((id, position) => ({ caseId: id, position, case: { id, title: `Case ${id}`, input: { q: id } } })),
   );
   const out = (summary: string) => ({ kind: "envelope", status: "success", summary, payload: {}, artifacts: [] });
-  await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 0, status: "completed", passed: false, output: out("FALSE_ALARM fine"), grades: grades(false) });
-  await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c2", repeatIndex: 0, status: "completed", passed: false, output: out("bad"), grades: grades(false) });
-  await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c3", repeatIndex: 0, status: "completed", passed: true, output: out("good"), grades: grades(true) });
-  await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c4", repeatIndex: 0, status: "error", errorCode: "EVAL_ENGINE_ERROR", errorMessage: "UNSURE what happened", passed: false });
-  await store.finishEvalRun(run.evalRunId, { status: "completed", passed: false, summary: {}, finishedAt: new Date().toISOString() });
+  await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 0, status: "completed", passed: false, output: out("FALSE_ALARM fine"), grades: grades(false) });
+  await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c2", repeatIndex: 0, status: "completed", passed: false, output: out("bad"), grades: grades(false) });
+  await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c3", repeatIndex: 0, status: "completed", passed: true, output: out("good"), grades: grades(true) });
+  await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c4", repeatIndex: 0, status: "error", errorCode: "EVAL_ENGINE_ERROR", errorMessage: "UNSURE what happened", passed: false });
+  await store.evals.finishEvalRun(LOCAL_OWNER, run.evalRunId, { status: "completed", passed: false, summary: {}, finishedAt: new Date().toISOString() });
 
   const triage: { current: Omit<TriageDeps, "store"> } = {
     current: {
@@ -238,13 +239,13 @@ describe("failure sorting routes", () => {
     const h = await setup();
     const sorted = await h.call("POST", sortPath(h), {});
     const c2 = sorted.body.suggestions.find((s: any) => s.case_id === "c2");
-    await h.store.putEvalReview(h.runId, "c2", 0, { tags: ["mine"] });
+    await h.store.evals.putEvalReview(LOCAL_OWNER, h.runId, "c2", 0, { tags: ["mine"] });
     const res = await h.call("POST", `${listPath(h)}/accept`, { ids: [c2.id] });
     expect(res.body).toEqual({ accepted: 1, tagged: 1 });
     const detail = await h.call("GET", `/api/eval-runs/${h.runId}/results/c2`);
     expect(detail.body.repeats[0].tags).toEqual(["mine", "wrong_value", "bucket:agent_wrong"]);
     expect(detail.body.repeats[0].suggestion.status).toBe("accepted");
-    expect(await h.store.listFailureTypes(h.projectRoot, "review")).toEqual(expect.arrayContaining(["wrong_value", "bucket:agent_wrong"]));
+    expect(await h.store.evals.listFailureTypes(LOCAL_OWNER, h.projectRoot, "review")).toEqual(expect.arrayContaining(["wrong_value", "bucket:agent_wrong"]));
     const again = await h.call("POST", `${listPath(h)}/accept`, { ids: [c2.id] });
     expect(again.body).toEqual({ accepted: 0, tagged: 0 });
   });

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -411,9 +412,16 @@ function fakeRunner(options: { costPerCase?: number; delayMs?: number; failAfter
 }
 
 function failingProgress(store: RunStore, error: Error): RunStore {
-  return new Proxy(store, {
+  const evals = new Proxy(store.evals, {
     get(target, prop, receiver) {
       if (prop === "updateEvalRunProgress") return () => Promise.reject(error);
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (prop === "evals") return evals;
       const value = Reflect.get(target, prop, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
@@ -501,7 +509,7 @@ describe("eval_run_finished", () => {
     const world = await stageWorld();
     world.telemetry.enable();
     const mk = async (status: "queued" | "running", n: number) => {
-      const row = await world.store.createEvalRun({
+      const row = await world.store.evals.createEvalRun(LOCAL_OWNER, {
         projectRoot: world.root,
         evalId: `e${n}`,
         evalPath: `evals/e${n}.eval.yaml`,
@@ -602,7 +610,7 @@ describe("eval_run_finished", () => {
     expect(run.status).toBe("completed");
     expect(run.statusReason).toBeNull();
     await expect(world.telemetry.emitter.flush()).resolves.toBeUndefined();
-    expect((await world.store.getEvalRun(evalRunId))?.status).toBe("completed");
+    expect((await world.store.evals.getEvalRun(LOCAL_OWNER, evalRunId))?.status).toBe("completed");
 
     useEmitter(throwingEmitter());
     const again = makeManager(world, new FakeEngine(), fakeRunner());
@@ -681,7 +689,7 @@ graders:
     });
     const { run } = await manager.awaitFinished(evalRunId, 10_000);
     expect(run.status).toBe("completed");
-    const results = await store.listEvalResults(evalRunId);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, evalRunId);
     expect(results).toHaveLength(1);
     expect(results[0]?.subjectRef).toMatch(/^ses_/);
     await telemetry.emitter.flush();

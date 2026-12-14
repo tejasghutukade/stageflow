@@ -1,3 +1,5 @@
+import { evalScope } from "../src/evals/storePort.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -525,8 +527,8 @@ describe("show_ui with the run store", () => {
     await h.evalRunManager.awaitFinished(started.evalRunId, 15_000);
 
     const ui = uiOf(await buildGuideUi(h.deps, { component: "eval_report", eval_run_id: started.evalRunId }));
-    const row = await h.store.getEvalRun(started.evalRunId);
-    const detail = await buildRunDetail({ store: h.store, row: row! });
+    const row = await h.store.evals.getEvalRun(LOCAL_OWNER, started.evalRunId);
+    const detail = await buildRunDetail({ store: evalScope(h.store, LOCAL_OWNER), row: row! });
     expect(ui).toEqual({
       component: "eval_report",
       title: `review run #${detail.run_number}`,

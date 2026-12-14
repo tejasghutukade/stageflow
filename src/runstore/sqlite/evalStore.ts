@@ -1,13 +1,28 @@
-import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
-import { EVAL_LIMITS, EVAL_RUN_ID_PREFIX, type EvalBudgetWarning, type EvalTargetKind } from "../../evals/constants.js";
+import type { EvalBudgetWarning, EvalTargetKind } from "../../evals/constants.js";
 import { EvalStoreError } from "../../evals/storeError.js";
+import type { EvalStorePort } from "../../evals/storePort.js";
+import {
+  assertNoteLength,
+  decodeEvalRunCursor,
+  encodeEvalRunCursor,
+  evalRunNotFound,
+  newEvalRunId,
+  normalizeEvalTags,
+} from "../../evals/storeRules.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
+import * as calibrationStore from "./calibrationStore.js";
+import * as suggestionStore from "./suggestionStore.js";
 import type {
   CreateEvalRunInput,
+  EvalCalibrationInput,
+  EvalCalibrationRow,
   EvalCaseInput,
   EvalCaseRow,
   EvalGradeInput,
   EvalGradeRow,
+  EvalGraderLabelPatch,
+  EvalGraderLabelRow,
   EvalGraderVersionInput,
   EvalResultInput,
   EvalResultRow,
@@ -20,6 +35,8 @@ import type {
   FinishEvalRunInput,
   ListEvalRunsQuery,
 } from "../../evals/storeTypes.js";
+import type { SuggestionStatus } from "../../evals/triage/constants.js";
+import type { SuggestionInput, SuggestionRow } from "../../evals/triage/types.js";
 
 type EvalRunDbRow = {
   eval_run_id: string;
@@ -194,6 +211,7 @@ function gradeFromDb(row: EvalGradeDbRow): EvalGradeRow {
 
 function insertGrade(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   caseId: string,
   repeatIndex: number,
@@ -201,12 +219,13 @@ function insertGrade(
 ): void {
   db.prepare(
     `INSERT INTO eval_grades
-       (eval_run_id, case_id, repeat_index, grader_id, grader_type, status, passed, score, raw_value, reason,
+       (owner_scope, eval_run_id, case_id, repeat_index, grader_id, grader_type, status, passed, score, raw_value, reason,
         details_json, error_code, judge_model, judge_cost_usd, judge_tokens_in, judge_tokens_out)
      VALUES
-       (@eval_run_id, @case_id, @repeat_index, @grader_id, @grader_type, @status, @passed, @score, @raw_value, @reason,
+       (@owner_scope, @eval_run_id, @case_id, @repeat_index, @grader_id, @grader_type, @status, @passed, @score, @raw_value, @reason,
         @details_json, @error_code, @judge_model, @judge_cost_usd, @judge_tokens_in, @judge_tokens_out)`,
   ).run({
+    owner_scope: owner.id,
     eval_run_id: evalRunId,
     case_id: caseId,
     repeat_index: repeatIndex,
@@ -226,28 +245,29 @@ function insertGrade(
   });
 }
 
-export function createEvalRun(db: Database.Database, input: CreateEvalRunInput): EvalRunRow {
-  const evalRunId = `${EVAL_RUN_ID_PREFIX}${randomBytes(6).toString("hex")}`;
+export function createEvalRun(db: Database.Database, owner: OwnerScope, input: CreateEvalRunInput): EvalRunRow {
+  const evalRunId = newEvalRunId();
   db.transaction(() => {
     const counter = db
       .prepare(
-        `INSERT INTO eval_run_counters (project_root, eval_id, last_number) VALUES (?, ?, 1)
-         ON CONFLICT (project_root, eval_id) DO UPDATE SET last_number = last_number + 1
+        `INSERT INTO eval_run_counters (owner_scope, project_root, eval_id, last_number) VALUES (?, ?, ?, 1)
+         ON CONFLICT (owner_scope, project_root, eval_id) DO UPDATE SET last_number = last_number + 1
          RETURNING last_number`,
       )
-      .get(input.projectRoot, input.evalId) as { last_number: number };
+      .get(owner.id, input.projectRoot, input.evalId) as { last_number: number };
     db.prepare(
       `INSERT INTO eval_runs
-         (eval_run_id, project_root, eval_id, run_number, eval_path, eval_hash, target_kind, target_ref_json,
+         (owner_scope, eval_run_id, project_root, eval_id, run_number, eval_path, eval_hash, target_kind, target_ref_json,
           target_version_hash, dataset_path, dataset_hash, config_json, config_fingerprint, config_components_json,
           status, repeats, pass_threshold, max_cost_usd, cases_total, results_total, engine_name, engine_version,
           stageflow_version, label, started_via, caller_id, created_at)
        VALUES
-         (@eval_run_id, @project_root, @eval_id, @run_number, @eval_path, @eval_hash, @target_kind, @target_ref_json,
+         (@owner_scope, @eval_run_id, @project_root, @eval_id, @run_number, @eval_path, @eval_hash, @target_kind, @target_ref_json,
           @target_version_hash, @dataset_path, @dataset_hash, @config_json, @config_fingerprint, @config_components_json,
           @status, @repeats, @pass_threshold, @max_cost_usd, @cases_total, @results_total, @engine_name, @engine_version,
           @stageflow_version, @label, @started_via, @caller_id, @created_at)`,
     ).run({
+      owner_scope: owner.id,
       eval_run_id: evalRunId,
       project_root: input.projectRoot,
       eval_id: input.evalId,
@@ -277,26 +297,28 @@ export function createEvalRun(db: Database.Database, input: CreateEvalRunInput):
       created_at: now(),
     });
   })();
-  return getEvalRun(db, evalRunId)!;
+  return getEvalRun(db, owner, evalRunId)!;
 }
 
-export function insertEvalCases(db: Database.Database, evalRunId: string, cases: EvalCaseInput[]): void {
+export function insertEvalCases(db: Database.Database, owner: OwnerScope, evalRunId: string, cases: EvalCaseInput[]): void {
   const insert = db.prepare(
-    `INSERT INTO eval_cases (eval_run_id, case_id, position, case_json) VALUES (?, ?, ?, ?)`,
+    `INSERT INTO eval_cases (owner_scope, eval_run_id, case_id, position, case_json) VALUES (?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
-    for (const c of cases) insert.run(evalRunId, c.caseId, c.position, JSON.stringify(c.case));
+    requireRun(db, owner, evalRunId);
+    for (const c of cases) insert.run(owner.id, evalRunId, c.caseId, c.position, JSON.stringify(c.case));
   })();
 }
 
-export function upsertEvalResult(db: Database.Database, input: EvalResultInput): void {
+export function upsertEvalResult(db: Database.Database, owner: OwnerScope, input: EvalResultInput): void {
   db.transaction(() => {
+    requireRun(db, owner, input.evalRunId);
     db.prepare(
       `INSERT INTO eval_results
-         (eval_run_id, case_id, repeat_index, status, error_code, error_message, stage_run_id, subject_ref, turns, tool_call_count, output_json, latency_ms,
+         (owner_scope, eval_run_id, case_id, repeat_index, status, error_code, error_message, stage_run_id, subject_ref, turns, tool_call_count, output_json, latency_ms,
           cost_usd, tokens_in, tokens_out, score, passed, has_grader_errors, budget_warnings_json, started_at, finished_at)
        VALUES
-         (@eval_run_id, @case_id, @repeat_index, @status, @error_code, @error_message, @stage_run_id, @subject_ref, @turns, @tool_call_count, @output_json, @latency_ms,
+         (@owner_scope, @eval_run_id, @case_id, @repeat_index, @status, @error_code, @error_message, @stage_run_id, @subject_ref, @turns, @tool_call_count, @output_json, @latency_ms,
           @cost_usd, @tokens_in, @tokens_out, @score, @passed, @has_grader_errors, @budget_warnings_json, @started_at, @finished_at)
        ON CONFLICT (eval_run_id, case_id, repeat_index) DO UPDATE SET
          status = excluded.status, error_code = excluded.error_code, error_message = excluded.error_message,
@@ -307,6 +329,7 @@ export function upsertEvalResult(db: Database.Database, input: EvalResultInput):
          budget_warnings_json = excluded.budget_warnings_json, started_at = excluded.started_at,
          finished_at = excluded.finished_at`,
     ).run({
+      owner_scope: owner.id,
       eval_run_id: input.evalRunId,
       case_id: input.caseId,
       repeat_index: input.repeatIndex,
@@ -329,20 +352,26 @@ export function upsertEvalResult(db: Database.Database, input: EvalResultInput):
       started_at: input.startedAt ?? null,
       finished_at: input.finishedAt ?? null,
     });
-    db.prepare(`DELETE FROM eval_grades WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ?`).run(
+    db.prepare(`DELETE FROM eval_grades WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ?`).run(
+      owner.id,
       input.evalRunId,
       input.caseId,
       input.repeatIndex,
     );
     for (const grade of input.grades ?? []) {
-      insertGrade(db, input.evalRunId, input.caseId, input.repeatIndex, grade);
+      insertGrade(db, owner, input.evalRunId, input.caseId, input.repeatIndex, grade);
     }
   })();
 }
 
-export function updateEvalRunProgress(db: Database.Database, evalRunId: string, progress: EvalRunProgress): void {
+export function updateEvalRunProgress(
+  db: Database.Database,
+  owner: OwnerScope,
+  evalRunId: string,
+  progress: EvalRunProgress,
+): void {
   const sets: string[] = [];
-  const params: Record<string, unknown> = { eval_run_id: evalRunId };
+  const params: Record<string, unknown> = { eval_run_id: evalRunId, owner_scope: owner.id };
   if (progress.resultsDone !== undefined) {
     sets.push("results_done = @results_done");
     params.results_done = progress.resultsDone;
@@ -363,18 +392,25 @@ export function updateEvalRunProgress(db: Database.Database, evalRunId: string, 
     sets.push("started_at = @started_at");
     params.started_at = progress.startedAt;
   }
-  if (sets.length === 0) return;
-  const result = db.prepare(`UPDATE eval_runs SET ${sets.join(", ")} WHERE eval_run_id = @eval_run_id`).run(params);
+  if (sets.length === 0) {
+    requireRun(db, owner, evalRunId);
+    return;
+  }
+  const result = db
+    .prepare(`UPDATE eval_runs SET ${sets.join(", ")} WHERE eval_run_id = @eval_run_id AND owner_scope = @owner_scope`)
+    .run(params);
   if (result.changes === 0) throw notFound(evalRunId);
 }
 
-export function finishEvalRun(db: Database.Database, evalRunId: string, input: FinishEvalRunInput): void {
+export function finishEvalRun(db: Database.Database, owner: OwnerScope, evalRunId: string, input: FinishEvalRunInput): void {
   const result = db
     .prepare(
       `UPDATE eval_runs SET status = @status, status_reason = @status_reason, passed = @passed,
-         summary_json = @summary_json, finished_at = @finished_at WHERE eval_run_id = @eval_run_id`,
+         summary_json = @summary_json, finished_at = @finished_at
+       WHERE eval_run_id = @eval_run_id AND owner_scope = @owner_scope`,
     )
     .run({
+      owner_scope: owner.id,
       eval_run_id: evalRunId,
       status: input.status,
       status_reason: input.statusReason ?? null,
@@ -385,30 +421,39 @@ export function finishEvalRun(db: Database.Database, evalRunId: string, input: F
   if (result.changes === 0) throw notFound(evalRunId);
 }
 
-function notFound(evalRunId: string): EvalStoreError {
-  return new EvalStoreError("EVAL_RUN_NOT_FOUND", `Eval run not found: ${evalRunId}`);
+const notFound = evalRunNotFound;
+
+/** Throws `EVAL_RUN_NOT_FOUND` unless the owner has the run. */
+export function requireRun(db: Database.Database, owner: OwnerScope, evalRunId: string): void {
+  const row = db
+    .prepare(`SELECT 1 AS ok FROM eval_runs WHERE eval_run_id = ? AND owner_scope = ?`)
+    .get(evalRunId, owner.id);
+  if (row === undefined) throw notFound(evalRunId);
 }
 
-export function getEvalRun(db: Database.Database, evalRunId: string): EvalRunRow | null {
-  const row = db.prepare(`SELECT * FROM eval_runs WHERE eval_run_id = ?`).get(evalRunId) as EvalRunDbRow | undefined;
+export function getEvalRun(db: Database.Database, owner: OwnerScope, evalRunId: string): EvalRunRow | null {
+  const row = db
+    .prepare(`SELECT * FROM eval_runs WHERE eval_run_id = ? AND owner_scope = ?`)
+    .get(evalRunId, owner.id) as EvalRunDbRow | undefined;
   return row ? runFromDb(row) : null;
 }
 
 export function getEvalRunByNumber(
   db: Database.Database,
+  owner: OwnerScope,
   projectRoot: string,
   evalId: string,
   runNumber: number,
 ): EvalRunRow | null {
   const row = db
-    .prepare(`SELECT * FROM eval_runs WHERE project_root = ? AND eval_id = ? AND run_number = ?`)
-    .get(projectRoot, evalId, runNumber) as EvalRunDbRow | undefined;
+    .prepare(`SELECT * FROM eval_runs WHERE owner_scope = ? AND project_root = ? AND eval_id = ? AND run_number = ?`)
+    .get(owner.id, projectRoot, evalId, runNumber) as EvalRunDbRow | undefined;
   return row ? runFromDb(row) : null;
 }
 
-export function listEvalRuns(db: Database.Database, query: ListEvalRunsQuery): EvalRunPage {
-  const clauses: string[] = [];
-  const params: unknown[] = [];
+export function listEvalRuns(db: Database.Database, owner: OwnerScope, query: ListEvalRunsQuery): EvalRunPage {
+  const clauses: string[] = ["owner_scope = ?"];
+  const params: unknown[] = [owner.id];
   if (query.projectRoot !== undefined) {
     clauses.push("project_root = ?");
     params.push(query.projectRoot);
@@ -422,19 +467,19 @@ export function listEvalRuns(db: Database.Database, query: ListEvalRunsQuery): E
     params.push(query.status);
   }
   if (query.stageRunId !== undefined) {
-    clauses.push("eval_run_id IN (SELECT eval_run_id FROM eval_results WHERE stage_run_id = ?)");
-    params.push(query.stageRunId);
+    clauses.push("eval_run_id IN (SELECT eval_run_id FROM eval_results WHERE owner_scope = ? AND stage_run_id = ?)");
+    params.push(owner.id, query.stageRunId);
   }
   if (query.subjectRef !== undefined) {
-    clauses.push("eval_run_id IN (SELECT eval_run_id FROM eval_results WHERE subject_ref = ?)");
-    params.push(query.subjectRef);
+    clauses.push("eval_run_id IN (SELECT eval_run_id FROM eval_results WHERE owner_scope = ? AND subject_ref = ?)");
+    params.push(owner.id, query.subjectRef);
   }
   if (query.cursor !== undefined) {
-    const [createdAt, id] = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8")) as [string, string];
+    const [createdAt, id] = decodeEvalRunCursor(query.cursor);
     clauses.push("(created_at < ? OR (created_at = ? AND eval_run_id < ?))");
     params.push(createdAt, createdAt, id);
   }
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+  const where = `WHERE ${clauses.join(" AND ")}`;
   const rows = db
     .prepare(`SELECT * FROM eval_runs ${where} ORDER BY created_at DESC, eval_run_id DESC LIMIT ?`)
     .all(...params, query.limit + 1) as EvalRunDbRow[];
@@ -442,18 +487,24 @@ export function listEvalRuns(db: Database.Database, query: ListEvalRunsQuery): E
   const last = page[page.length - 1];
   const nextCursor =
     rows.length > query.limit && last
-      ? Buffer.from(JSON.stringify([last.createdAt, last.evalRunId]), "utf8").toString("base64url")
+      ? encodeEvalRunCursor(last.createdAt, last.evalRunId)
       : null;
   return { items: page, nextCursor };
 }
 
-function attachGrades(db: Database.Database, results: EvalResultRow[], evalRunId: string, caseId?: string): EvalResultWithGrades[] {
+function attachGrades(
+  db: Database.Database,
+  owner: OwnerScope,
+  results: EvalResultRow[],
+  evalRunId: string,
+  caseId?: string,
+): EvalResultWithGrades[] {
   const grades = db
     .prepare(
-      `SELECT * FROM eval_grades WHERE eval_run_id = ? ${caseId !== undefined ? "AND case_id = ?" : ""}
+      `SELECT * FROM eval_grades WHERE owner_scope = ? AND eval_run_id = ? ${caseId !== undefined ? "AND case_id = ?" : ""}
        ORDER BY case_id, repeat_index, rowid`,
     )
-    .all(...(caseId !== undefined ? [evalRunId, caseId] : [evalRunId])) as EvalGradeDbRow[];
+    .all(...(caseId !== undefined ? [owner.id, evalRunId, caseId] : [owner.id, evalRunId])) as EvalGradeDbRow[];
   const byResult = new Map<string, EvalGradeRow[]>();
   for (const grade of grades.map(gradeFromDb)) {
     const key = `${grade.caseId}\u0000${grade.repeatIndex}`;
@@ -467,19 +518,20 @@ function attachGrades(db: Database.Database, results: EvalResultRow[], evalRunId
   }));
 }
 
-export function listEvalResults(db: Database.Database, evalRunId: string): EvalResultWithGrades[] {
+export function listEvalResults(db: Database.Database, owner: OwnerScope, evalRunId: string): EvalResultWithGrades[] {
   const rows = db
     .prepare(
       `SELECT r.* FROM eval_results r JOIN eval_cases c ON c.eval_run_id = r.eval_run_id AND c.case_id = r.case_id
-       WHERE r.eval_run_id = ? ORDER BY c.position, r.repeat_index`,
+       WHERE r.owner_scope = ? AND r.eval_run_id = ? ORDER BY c.position, r.repeat_index`,
     )
-    .all(evalRunId) as EvalResultDbRow[];
-  return attachGrades(db, rows.map(resultFromDb), evalRunId);
+    .all(owner.id, evalRunId) as EvalResultDbRow[];
+  return attachGrades(db, owner, rows.map(resultFromDb), evalRunId);
 }
 
 /** Keys of the results one grader graded in a run, without their outputs. */
 export function listGradedResultKeys(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   graderId: string,
 ): Array<{ caseId: string; repeatIndex: number }> {
@@ -487,27 +539,30 @@ export function listGradedResultKeys(
     db
       .prepare(
         `SELECT DISTINCT case_id, repeat_index FROM eval_grades
-          WHERE eval_run_id = ? AND grader_id = ? AND status = 'graded' ORDER BY case_id, repeat_index`,
+          WHERE owner_scope = ? AND eval_run_id = ? AND grader_id = ? AND status = 'graded' ORDER BY case_id, repeat_index`,
       )
-      .all(evalRunId, graderId) as Array<{ case_id: string; repeat_index: number }>
+      .all(owner.id, evalRunId, graderId) as Array<{ case_id: string; repeat_index: number }>
   ).map((r) => ({ caseId: r.case_id, repeatIndex: r.repeat_index }));
 }
 
 export function getEvalResultsForCase(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   caseId: string,
 ): EvalResultWithGrades[] {
   const rows = db
-    .prepare(`SELECT * FROM eval_results WHERE eval_run_id = ? AND case_id = ? ORDER BY repeat_index`)
-    .all(evalRunId, caseId) as EvalResultDbRow[];
-  return attachGrades(db, rows.map(resultFromDb), evalRunId, caseId);
+    .prepare(`SELECT * FROM eval_results WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? ORDER BY repeat_index`)
+    .all(owner.id, evalRunId, caseId) as EvalResultDbRow[];
+  return attachGrades(db, owner, rows.map(resultFromDb), evalRunId, caseId);
 }
 
-export function getEvalCases(db: Database.Database, evalRunId: string): EvalCaseRow[] {
+export function getEvalCases(db: Database.Database, owner: OwnerScope, evalRunId: string): EvalCaseRow[] {
   const rows = db
-    .prepare(`SELECT eval_run_id, case_id, position, case_json FROM eval_cases WHERE eval_run_id = ? ORDER BY position`)
-    .all(evalRunId) as Array<{ eval_run_id: string; case_id: string; position: number; case_json: string }>;
+    .prepare(
+      `SELECT eval_run_id, case_id, position, case_json FROM eval_cases WHERE owner_scope = ? AND eval_run_id = ? ORDER BY position`,
+    )
+    .all(owner.id, evalRunId) as Array<{ eval_run_id: string; case_id: string; position: number; case_json: string }>;
   return rows.map((row) => ({
     evalRunId: row.eval_run_id,
     caseId: row.case_id,
@@ -516,40 +571,23 @@ export function getEvalCases(db: Database.Database, evalRunId: string): EvalCase
   }));
 }
 
-function normalizeTags(tags: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of tags) {
-    const name = raw.trim();
-    if (name.length < 1 || name.length > EVAL_LIMITS.failureTypeNameMaxChars) {
-      throw new Error(`Failure type must be 1-${EVAL_LIMITS.failureTypeNameMaxChars} characters`);
-    }
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(name);
-  }
-  return out;
-}
-
 export function putEvalReview(
   db: Database.Database,
+  owner: OwnerScope,
   evalRunId: string,
   caseId: string,
   repeatIndex: number,
   patch: EvalReviewPatch,
 ): EvalReviewRow {
-  if (typeof patch.note === "string" && patch.note.length > EVAL_LIMITS.reviewNoteMaxChars) {
-    throw new Error(`Review note must be at most ${EVAL_LIMITS.reviewNoteMaxChars} characters`);
-  }
-  const tags = patch.tags === undefined ? undefined : normalizeTags(patch.tags);
+  assertNoteLength("Review", patch.note);
+  const tags = patch.tags === undefined ? undefined : normalizeEvalTags(patch.tags);
   db.transaction(() => {
     const result = db
       .prepare(
         `SELECT r.passed, e.project_root, e.eval_id FROM eval_results r JOIN eval_runs e ON e.eval_run_id = r.eval_run_id
-         WHERE r.eval_run_id = ? AND r.case_id = ? AND r.repeat_index = ?`,
+         WHERE r.owner_scope = ? AND e.owner_scope = r.owner_scope AND r.eval_run_id = ? AND r.case_id = ? AND r.repeat_index = ?`,
       )
-      .get(evalRunId, caseId, repeatIndex) as { passed: number; project_root: string; eval_id: string } | undefined;
+      .get(owner.id, evalRunId, caseId, repeatIndex) as { passed: number; project_root: string; eval_id: string } | undefined;
     if (!result) {
       throw new EvalStoreError(
         "EVAL_RUN_NOT_FOUND",
@@ -561,17 +599,20 @@ export function putEvalReview(
     }
     const at = now();
     const existing = db
-      .prepare(`SELECT 1 AS ok FROM eval_result_reviews WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ?`)
-      .get(evalRunId, caseId, repeatIndex);
+      .prepare(
+        `SELECT 1 AS ok FROM eval_result_reviews WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ?`,
+      )
+      .get(owner.id, evalRunId, caseId, repeatIndex);
     if (patch.label !== undefined) {
       db.prepare(
-        `INSERT INTO eval_result_reviews (eval_run_id, case_id, repeat_index, label, note, created_at, updated_at)
-         VALUES (@eval_run_id, @case_id, @repeat_index, @label, @note, @at, @at)
+        `INSERT INTO eval_result_reviews (owner_scope, eval_run_id, case_id, repeat_index, label, note, created_at, updated_at)
+         VALUES (@owner_scope, @eval_run_id, @case_id, @repeat_index, @label, @note, @at, @at)
          ON CONFLICT (eval_run_id, case_id, repeat_index) DO UPDATE SET
            label = excluded.label,
            note = ${patch.note === undefined ? "eval_result_reviews.note" : "excluded.note"},
            updated_at = excluded.updated_at`,
       ).run({
+        owner_scope: owner.id,
         eval_run_id: evalRunId,
         case_id: caseId,
         repeat_index: repeatIndex,
@@ -582,8 +623,9 @@ export function putEvalReview(
     } else if (patch.note !== undefined) {
       if (existing) {
         db.prepare(
-          `UPDATE eval_result_reviews SET note = ?, updated_at = ? WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ?`,
-        ).run(patch.note, at, evalRunId, caseId, repeatIndex);
+          `UPDATE eval_result_reviews SET note = ?, updated_at = ?
+            WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ?`,
+        ).run(patch.note, at, owner.id, evalRunId, caseId, repeatIndex);
       } else if (patch.note !== null) {
         throw new Error("A review note needs a pass or fail label");
       }
@@ -591,35 +633,41 @@ export function putEvalReview(
     if (tags !== undefined) {
       const keep = new Set(tags.map((t) => t.toLowerCase()));
       const current = db
-        .prepare(`SELECT tag FROM eval_result_tags WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ?`)
-        .all(evalRunId, caseId, repeatIndex) as Array<{ tag: string }>;
+        .prepare(`SELECT tag FROM eval_result_tags WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ?`)
+        .all(owner.id, evalRunId, caseId, repeatIndex) as Array<{ tag: string }>;
       const have = new Set(current.map((row) => row.tag.toLowerCase()));
       for (const row of current) {
         if (!keep.has(row.tag.toLowerCase())) {
           db.prepare(
-            `DELETE FROM eval_result_tags WHERE eval_run_id = ? AND case_id = ? AND repeat_index = ? AND tag = ?`,
-          ).run(evalRunId, caseId, repeatIndex, row.tag);
+            `DELETE FROM eval_result_tags WHERE owner_scope = ? AND eval_run_id = ? AND case_id = ? AND repeat_index = ? AND tag = ?`,
+          ).run(owner.id, evalRunId, caseId, repeatIndex, row.tag);
         }
       }
       for (const tag of tags) {
         db.prepare(
-          `INSERT INTO eval_failure_types (project_root, eval_id, name, created_at) VALUES (?, ?, ?, ?)
+          `INSERT INTO eval_failure_types (owner_scope, project_root, eval_id, name, created_at) VALUES (?, ?, ?, ?, ?)
            ON CONFLICT DO NOTHING`,
-        ).run(result.project_root, result.eval_id, tag, at);
+        ).run(owner.id, result.project_root, result.eval_id, tag, at);
         if (!have.has(tag.toLowerCase())) {
           db.prepare(
-            `INSERT INTO eval_result_tags (eval_run_id, case_id, repeat_index, tag, created_at) VALUES (?, ?, ?, ?, ?)`,
-          ).run(evalRunId, caseId, repeatIndex, tag, at);
+            `INSERT INTO eval_result_tags (owner_scope, eval_run_id, case_id, repeat_index, tag, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(owner.id, evalRunId, caseId, repeatIndex, tag, at);
         }
       }
     }
   })();
-  return readReview(db, evalRunId, caseId, repeatIndex);
+  return readReview(db, owner, evalRunId, caseId, repeatIndex);
 }
 
-function readReview(db: Database.Database, evalRunId: string, caseId: string, repeatIndex: number): EvalReviewRow {
+function readReview(
+  db: Database.Database,
+  owner: OwnerScope,
+  evalRunId: string,
+  caseId: string,
+  repeatIndex: number,
+): EvalReviewRow {
   return (
-    getEvalReviews(db, evalRunId).find((r) => r.caseId === caseId && r.repeatIndex === repeatIndex) ?? {
+    getEvalReviews(db, owner, evalRunId).find((r) => r.caseId === caseId && r.repeatIndex === repeatIndex) ?? {
       evalRunId,
       caseId,
       repeatIndex,
@@ -632,12 +680,13 @@ function readReview(db: Database.Database, evalRunId: string, caseId: string, re
   );
 }
 
-export function getEvalReviews(db: Database.Database, evalRunId: string): EvalReviewRow[] {
+export function getEvalReviews(db: Database.Database, owner: OwnerScope, evalRunId: string): EvalReviewRow[] {
   const reviews = db
     .prepare(
-      `SELECT case_id, repeat_index, label, note, created_at, updated_at FROM eval_result_reviews WHERE eval_run_id = ?`,
+      `SELECT case_id, repeat_index, label, note, created_at, updated_at FROM eval_result_reviews
+        WHERE owner_scope = ? AND eval_run_id = ?`,
     )
-    .all(evalRunId) as Array<{
+    .all(owner.id, evalRunId) as Array<{
     case_id: string;
     repeat_index: number;
     label: EvalReviewRow["label"];
@@ -647,9 +696,9 @@ export function getEvalReviews(db: Database.Database, evalRunId: string): EvalRe
   }>;
   const tagRows = db
     .prepare(
-      `SELECT case_id, repeat_index, tag FROM eval_result_tags WHERE eval_run_id = ? ORDER BY created_at, rowid`,
+      `SELECT case_id, repeat_index, tag FROM eval_result_tags WHERE owner_scope = ? AND eval_run_id = ? ORDER BY created_at, rowid`,
     )
-    .all(evalRunId) as Array<{ case_id: string; repeat_index: number; tag: string }>;
+    .all(owner.id, evalRunId) as Array<{ case_id: string; repeat_index: number; tag: string }>;
   const merged = new Map<string, EvalReviewRow>();
   const keyOf = (caseId: string, repeat: number): string => `${caseId}\u0000${repeat}`;
   for (const r of reviews) {
@@ -685,22 +734,24 @@ export function getEvalReviews(db: Database.Database, evalRunId: string): EvalRe
   return [...merged.values()].sort((a, b) => a.caseId.localeCompare(b.caseId) || a.repeatIndex - b.repeatIndex);
 }
 
-export function listFailureTypes(db: Database.Database, projectRoot: string, evalId: string): string[] {
+export function listFailureTypes(db: Database.Database, owner: OwnerScope, projectRoot: string, evalId: string): string[] {
   const rows = db
     .prepare(
       `SELECT ft.name AS name FROM eval_failure_types ft
-       WHERE ft.project_root = ? AND ft.eval_id = ?
+       WHERE ft.owner_scope = ? AND ft.project_root = ? AND ft.eval_id = ?
        ORDER BY COALESCE(
          (SELECT MAX(t.created_at) FROM eval_result_tags t JOIN eval_runs r ON r.eval_run_id = t.eval_run_id
-          WHERE r.project_root = ft.project_root AND r.eval_id = ft.eval_id AND t.tag = ft.name COLLATE NOCASE),
+          WHERE t.owner_scope = ft.owner_scope AND r.owner_scope = ft.owner_scope
+            AND r.project_root = ft.project_root AND r.eval_id = ft.eval_id AND t.tag = ft.name COLLATE NOCASE),
          ft.created_at) DESC, ft.rowid DESC`,
     )
-    .all(projectRoot, evalId) as Array<{ name: string }>;
+    .all(owner.id, projectRoot, evalId) as Array<{ name: string }>;
   return rows.map((row) => row.name);
 }
 
 export function recordGraderVersions(
   db: Database.Database,
+  owner: OwnerScope,
   projectRoot: string,
   evalId: string,
   graders: EvalGraderVersionInput[],
@@ -710,51 +761,220 @@ export function recordGraderVersions(
     for (const { graderId, graderHash } of graders) {
       const existing = db
         .prepare(
-          `SELECT ordinal FROM eval_grader_versions WHERE project_root = ? AND eval_id = ? AND grader_id = ? AND grader_hash = ?`,
+          `SELECT ordinal FROM eval_grader_versions
+            WHERE owner_scope = ? AND project_root = ? AND eval_id = ? AND grader_id = ? AND grader_hash = ?`,
         )
-        .get(projectRoot, evalId, graderId, graderHash) as { ordinal: number } | undefined;
+        .get(owner.id, projectRoot, evalId, graderId, graderHash) as { ordinal: number } | undefined;
       if (existing) {
         out[graderId] = existing.ordinal;
         continue;
       }
       const max = db
-        .prepare(`SELECT MAX(ordinal) AS m FROM eval_grader_versions WHERE project_root = ? AND eval_id = ? AND grader_id = ?`)
-        .get(projectRoot, evalId, graderId) as { m: number | null };
+        .prepare(
+          `SELECT MAX(ordinal) AS m FROM eval_grader_versions WHERE owner_scope = ? AND project_root = ? AND eval_id = ? AND grader_id = ?`,
+        )
+        .get(owner.id, projectRoot, evalId, graderId) as { m: number | null };
       const ordinal = (max.m ?? 0) + 1;
       db.prepare(
-        `INSERT INTO eval_grader_versions (project_root, eval_id, grader_id, grader_hash, ordinal, first_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(projectRoot, evalId, graderId, graderHash, ordinal, now());
+        `INSERT INTO eval_grader_versions (owner_scope, project_root, eval_id, grader_id, grader_hash, ordinal, first_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(owner.id, projectRoot, evalId, graderId, graderHash, ordinal, now());
       out[graderId] = ordinal;
     }
   })();
   return out;
 }
 
-export function listEvalSubjectRefs(db: Database.Database, evalRunId: string, targetKind: EvalTargetKind): string[] {
-  const run = getEvalRun(db, evalRunId);
+export function listEvalSubjectRefs(
+  db: Database.Database,
+  owner: OwnerScope,
+  evalRunId: string,
+  targetKind: EvalTargetKind,
+): string[] {
+  const run = getEvalRun(db, owner, evalRunId);
   if (!run || run.targetKind !== targetKind) return [];
   return (
     db
       .prepare(
-        `SELECT DISTINCT subject_ref FROM eval_results WHERE eval_run_id = ? AND subject_ref IS NOT NULL ORDER BY subject_ref`,
+        `SELECT DISTINCT subject_ref FROM eval_results
+          WHERE owner_scope = ? AND eval_run_id = ? AND subject_ref IS NOT NULL ORDER BY subject_ref`,
       )
-      .all(evalRunId) as Array<{ subject_ref: string }>
+      .all(owner.id, evalRunId) as Array<{ subject_ref: string }>
   ).map((row) => row.subject_ref);
 }
 
-export function deleteEvalRun(db: Database.Database, evalRunId: string): string[] {
+export function deleteEvalRun(db: Database.Database, owner: OwnerScope, evalRunId: string): string[] {
   let stageRunIds: string[] = [];
   db.transaction(() => {
-    if (!getEvalRun(db, evalRunId)) throw notFound(evalRunId);
+    requireRun(db, owner, evalRunId);
     stageRunIds = (
       db
         .prepare(
-          `SELECT DISTINCT stage_run_id FROM eval_results WHERE eval_run_id = ? AND stage_run_id IS NOT NULL ORDER BY stage_run_id`,
+          `SELECT DISTINCT stage_run_id FROM eval_results
+            WHERE owner_scope = ? AND eval_run_id = ? AND stage_run_id IS NOT NULL ORDER BY stage_run_id`,
         )
-        .all(evalRunId) as Array<{ stage_run_id: string }>
+        .all(owner.id, evalRunId) as Array<{ stage_run_id: string }>
     ).map((row) => row.stage_run_id);
-    db.prepare(`DELETE FROM eval_runs WHERE eval_run_id = ?`).run(evalRunId);
+    db.prepare(`DELETE FROM eval_runs WHERE eval_run_id = ? AND owner_scope = ?`).run(evalRunId, owner.id);
   })();
   return stageRunIds;
+}
+
+/** `EvalStorePort` over `state.db`. `ready` resolves once the store may be read (the one-shot disk import). */
+export class SqliteEvalStore implements EvalStorePort {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly ready: () => Promise<void> = () => Promise.resolve(),
+  ) {}
+
+  private async run<T>(fn: () => T): Promise<T> {
+    await this.ready();
+    return fn();
+  }
+
+  createEvalRun(owner: OwnerScope, input: CreateEvalRunInput): Promise<EvalRunRow> {
+    return this.run(() => createEvalRun(this.db, owner, input));
+  }
+
+  insertEvalCases(owner: OwnerScope, evalRunId: string, cases: EvalCaseInput[]): Promise<void> {
+    return this.run(() => insertEvalCases(this.db, owner, evalRunId, cases));
+  }
+
+  upsertEvalResult(owner: OwnerScope, result: EvalResultInput): Promise<void> {
+    return this.run(() => upsertEvalResult(this.db, owner, result));
+  }
+
+  updateEvalRunProgress(owner: OwnerScope, evalRunId: string, progress: EvalRunProgress): Promise<void> {
+    return this.run(() => updateEvalRunProgress(this.db, owner, evalRunId, progress));
+  }
+
+  finishEvalRun(owner: OwnerScope, evalRunId: string, input: FinishEvalRunInput): Promise<void> {
+    return this.run(() => finishEvalRun(this.db, owner, evalRunId, input));
+  }
+
+  getEvalRun(owner: OwnerScope, evalRunId: string): Promise<EvalRunRow | null> {
+    return this.run(() => getEvalRun(this.db, owner, evalRunId));
+  }
+
+  getEvalRunByNumber(owner: OwnerScope, projectRoot: string, evalId: string, runNumber: number): Promise<EvalRunRow | null> {
+    return this.run(() => getEvalRunByNumber(this.db, owner, projectRoot, evalId, runNumber));
+  }
+
+  listEvalRuns(owner: OwnerScope, query: ListEvalRunsQuery): Promise<EvalRunPage> {
+    return this.run(() => listEvalRuns(this.db, owner, query));
+  }
+
+  listEvalResults(owner: OwnerScope, evalRunId: string): Promise<EvalResultWithGrades[]> {
+    return this.run(() => listEvalResults(this.db, owner, evalRunId));
+  }
+
+  getEvalResultsForCase(owner: OwnerScope, evalRunId: string, caseId: string): Promise<EvalResultWithGrades[]> {
+    return this.run(() => getEvalResultsForCase(this.db, owner, evalRunId, caseId));
+  }
+
+  getEvalCases(owner: OwnerScope, evalRunId: string): Promise<EvalCaseRow[]> {
+    return this.run(() => getEvalCases(this.db, owner, evalRunId));
+  }
+
+  putEvalReview(
+    owner: OwnerScope,
+    evalRunId: string,
+    caseId: string,
+    repeatIndex: number,
+    patch: EvalReviewPatch,
+  ): Promise<EvalReviewRow> {
+    return this.run(() => putEvalReview(this.db, owner, evalRunId, caseId, repeatIndex, patch));
+  }
+
+  getEvalReviews(owner: OwnerScope, evalRunId: string): Promise<EvalReviewRow[]> {
+    return this.run(() => getEvalReviews(this.db, owner, evalRunId));
+  }
+
+  putEvalGraderLabel(
+    owner: OwnerScope,
+    evalRunId: string,
+    caseId: string,
+    repeatIndex: number,
+    graderId: string,
+    patch: EvalGraderLabelPatch,
+  ): Promise<EvalGraderLabelRow | null> {
+    return this.run(() =>
+      calibrationStore.putEvalGraderLabel(this.db, owner, evalRunId, caseId, repeatIndex, graderId, patch),
+    );
+  }
+
+  listEvalGraderLabels(owner: OwnerScope, evalRunId: string): Promise<EvalGraderLabelRow[]> {
+    return this.run(() => calibrationStore.listEvalGraderLabels(this.db, owner, evalRunId));
+  }
+
+  listGradedResultKeys(
+    owner: OwnerScope,
+    evalRunId: string,
+    graderId: string,
+  ): Promise<Array<{ caseId: string; repeatIndex: number }>> {
+    return this.run(() => listGradedResultKeys(this.db, owner, evalRunId, graderId));
+  }
+
+  listEvalGraderLabelsForEval(
+    owner: OwnerScope,
+    projectRoot: string,
+    evalId: string,
+    graderId: string,
+  ): Promise<EvalGraderLabelRow[]> {
+    return this.run(() => calibrationStore.listEvalGraderLabelsForEval(this.db, owner, projectRoot, evalId, graderId));
+  }
+
+  insertEvalCalibration(owner: OwnerScope, input: EvalCalibrationInput): Promise<EvalCalibrationRow> {
+    return this.run(() => calibrationStore.insertEvalCalibration(this.db, owner, input));
+  }
+
+  listEvalCalibrations(
+    owner: OwnerScope,
+    projectRoot: string,
+    evalId: string,
+    graderId?: string,
+    includeCandidates?: boolean,
+    limit?: number,
+  ): Promise<EvalCalibrationRow[]> {
+    return this.run(() =>
+      calibrationStore.listEvalCalibrations(this.db, owner, projectRoot, evalId, graderId, includeCandidates, limit),
+    );
+  }
+
+  listFailureTypes(owner: OwnerScope, projectRoot: string, evalId: string): Promise<string[]> {
+    return this.run(() => listFailureTypes(this.db, owner, projectRoot, evalId));
+  }
+
+  recordGraderVersions(
+    owner: OwnerScope,
+    projectRoot: string,
+    evalId: string,
+    graders: EvalGraderVersionInput[],
+  ): Promise<Record<string, number>> {
+    return this.run(() => recordGraderVersions(this.db, owner, projectRoot, evalId, graders));
+  }
+
+  deleteEvalRun(owner: OwnerScope, evalRunId: string): Promise<string[]> {
+    return this.run(() => deleteEvalRun(this.db, owner, evalRunId));
+  }
+
+  listEvalSubjectRefs(owner: OwnerScope, evalRunId: string, targetKind: EvalTargetKind): Promise<string[]> {
+    return this.run(() => listEvalSubjectRefs(this.db, owner, evalRunId, targetKind));
+  }
+
+  upsertEvalSuggestions(owner: OwnerScope, evalRunId: string, inputs: SuggestionInput[]): Promise<SuggestionRow[]> {
+    return this.run(() => suggestionStore.upsertEvalSuggestions(this.db, owner, evalRunId, inputs));
+  }
+
+  listEvalSuggestions(owner: OwnerScope, evalRunId: string, status?: SuggestionStatus): Promise<SuggestionRow[]> {
+    return this.run(() => suggestionStore.listEvalSuggestions(this.db, owner, evalRunId, status));
+  }
+
+  dismissEvalSuggestions(owner: OwnerScope, evalRunId: string, ids: string[]): Promise<number> {
+    return this.run(() => suggestionStore.dismissEvalSuggestions(this.db, owner, evalRunId, ids));
+  }
+
+  acceptEvalSuggestions(owner: OwnerScope, evalRunId: string, ids: string[]): Promise<{ accepted: number; tagged: number }> {
+    return this.run(() => suggestionStore.acceptEvalSuggestions(this.db, owner, evalRunId, ids));
+  }
 }

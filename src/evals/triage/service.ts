@@ -3,8 +3,9 @@ import { Effect } from "effect";
 import { newAgentDefinition } from "../../config/loadAgent.js";
 import type { ConversationBackend } from "../../agents/runtime/types.js";
 import { runEffect } from "../../effect/runEffect.js";
-import type { RunStore } from "../../runstore/port.js";
-import { RunStoreService, runStoreFromInstance } from "../../runstore/runStoreEffect.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
+import { EvalStoreService, evalStoreFromInstance } from "../storeEffect.js";
+import type { EvalStorePort } from "../storePort.js";
 import { EvalApiError } from "../read/api.js";
 import {
   buildSuggestionSummary,
@@ -34,7 +35,8 @@ import { buildTriageState } from "./stateBuilder.js";
 import { ClassifierError, type FailureClassifier, type SuggestionInput } from "./types.js";
 
 export type TriageDeps = {
-  store: RunStore;
+  /** The run store; triage uses only its eval rows. */
+  store: { readonly evals: EvalStorePort };
   /** Defaults to the stored `typesafe` credential, then the env names in `TYPESAFE_KEY_ENV_NAMES`. */
   resolveKey?: TypesafeKeyResolver;
   fetch?: typeof fetch;
@@ -102,8 +104,8 @@ async function pool<T>(items: readonly T[], size: number, work: (item: T) => Pro
 export class TriageService {
   constructor(private readonly deps: TriageDeps) {}
 
-  private runStoreLayer() {
-    return runStoreFromInstance(this.deps.store);
+  private evalStoreLayer() {
+    return evalStoreFromInstance(this.deps.store.evals);
   }
 
   private keyLookup(projectRoot: string) {
@@ -185,22 +187,22 @@ export class TriageService {
     );
   }
 
-  async sort(run: EvalRunRow, options: SortOptions = {}): Promise<SortResult> {
+  async sort(owner: OwnerScope, run: EvalRunRow, options: SortOptions = {}): Promise<SortResult> {
     if (run.status === "queued" || run.status === "running") {
       throw new EvalApiError(409, "EVAL_RUN_ACTIVE", "Eval run is still running; wait for it to finish");
     }
     const classifier = await this.classifierFor(run, options.classifier ?? "auto");
     const onlyUnsorted = options.onlyUnsorted ?? true;
     const limit = Math.min(Math.max(1, options.limit ?? TRIAGE_DEFAULT_LIMIT), TRIAGE_MAX_LIMIT);
-    const { store } = this.deps;
-    const storeLayer = this.runStoreLayer();
+    const { evals } = this.deps.store;
+    const storeLayer = this.evalStoreLayer();
     const [results, cases, existing] = await Promise.all([
-      store.listEvalResults(run.evalRunId),
-      store.getEvalCases(run.evalRunId),
+      evals.listEvalResults(owner, run.evalRunId),
+      evals.getEvalCases(owner, run.evalRunId),
       runEffect(
         Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          return yield* runStore.listEvalSuggestions(run.evalRunId);
+          const evals = yield* EvalStoreService;
+          return yield* evals.listEvalSuggestions(owner, run.evalRunId);
         }).pipe(Effect.provide(storeLayer)),
       ),
     ]);
@@ -264,8 +266,8 @@ export class TriageService {
     inputs.sort((a, b) => a.caseId.localeCompare(b.caseId) || a.repeatIndex - b.repeatIndex);
     const written = await runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* runStore.upsertEvalSuggestions(run.evalRunId, inputs);
+        const evals = yield* EvalStoreService;
+        return yield* evals.upsertEvalSuggestions(owner, run.evalRunId, inputs);
       }).pipe(Effect.provide(storeLayer)),
     );
     return {
@@ -280,12 +282,12 @@ export class TriageService {
     };
   }
 
-  async list(run: EvalRunRow, status?: SuggestionStatus): Promise<{ items: WireSuggestion[]; summary: SuggestionSummary }> {
+  async list(owner: OwnerScope, run: EvalRunRow, status?: SuggestionStatus): Promise<{ items: WireSuggestion[]; summary: SuggestionSummary }> {
     const all = await runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* runStore.listEvalSuggestions(run.evalRunId);
-      }).pipe(Effect.provide(this.runStoreLayer())),
+        const evals = yield* EvalStoreService;
+        return yield* evals.listEvalSuggestions(owner, run.evalRunId);
+      }).pipe(Effect.provide(this.evalStoreLayer())),
     );
     return {
       items: all.filter((s) => status === undefined || s.status === status).map(suggestionToWire),
@@ -293,15 +295,15 @@ export class TriageService {
     };
   }
 
-  async accept(run: EvalRunRow, request: AcceptRequest): Promise<{ accepted: number; tagged: number }> {
+  async accept(owner: OwnerScope, run: EvalRunRow, request: AcceptRequest): Promise<{ accepted: number; tagged: number }> {
     let ids = request.ids;
     if (ids === undefined) {
       const min = request.minConfidence ?? LOW_CONFIDENCE_THRESHOLD;
       const pending = await runEffect(
         Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          return yield* runStore.listEvalSuggestions(run.evalRunId, "pending");
-        }).pipe(Effect.provide(this.runStoreLayer())),
+          const evals = yield* EvalStoreService;
+          return yield* evals.listEvalSuggestions(owner, run.evalRunId, "pending");
+        }).pipe(Effect.provide(this.evalStoreLayer())),
       );
       ids = pending
         .filter(
@@ -314,18 +316,18 @@ export class TriageService {
     }
     return runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* runStore.acceptEvalSuggestions(run.evalRunId, ids);
-      }).pipe(Effect.provide(this.runStoreLayer())),
+        const evals = yield* EvalStoreService;
+        return yield* evals.acceptEvalSuggestions(owner, run.evalRunId, ids);
+      }).pipe(Effect.provide(this.evalStoreLayer())),
     );
   }
 
-  async dismiss(run: EvalRunRow, ids: string[]): Promise<{ dismissed: number }> {
+  async dismiss(owner: OwnerScope, run: EvalRunRow, ids: string[]): Promise<{ dismissed: number }> {
     const dismissed = await runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* runStore.dismissEvalSuggestions(run.evalRunId, ids);
-      }).pipe(Effect.provide(this.runStoreLayer())),
+        const evals = yield* EvalStoreService;
+        return yield* evals.dismissEvalSuggestions(owner, run.evalRunId, ids);
+      }).pipe(Effect.provide(this.evalStoreLayer())),
     );
     return { dismissed };
   }

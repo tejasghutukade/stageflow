@@ -18,9 +18,9 @@ export type RunStoreFixture = {
 };
 
 /**
- * Behaviour every `RunStore` keeps. Eval methods are not covered: #238 moves
- * them to their own store. The artifact index methods are covered by the
- * `ArtifactStorePort` suite, and `snapshotInto` is SQLite-only.
+ * Behaviour every `RunStore` keeps. Its eval rows (`evals`) are covered by the
+ * `EvalStorePort` suite, the artifact index methods by the `ArtifactStorePort`
+ * suite, and `snapshotInto` is SQLite-only.
  *
  * Where `SqliteRunStore` behaviour is implicit, the suite pins it:
  * - a run starts `running` unless the input names a status; `engine` defaults to `current`;

@@ -80,11 +80,11 @@ function runInput(overrides: Partial<CreateEvalRunInput> = {}): CreateEvalRunInp
 }
 
 async function seedResults(store: RunStore, evalRunId: string): Promise<void> {
-  await store.insertEvalCases(evalRunId, [
+  await store.evals.insertEvalCases(LOCAL_OWNER, evalRunId, [
     { caseId: "c1", position: 0, case: { id: "c1", input: { a: 1 } } },
     { caseId: "c2", position: 1, case: { id: "c2", input: { a: 2 } } },
   ]);
-  await store.upsertEvalResult({
+  await store.evals.upsertEvalResult(LOCAL_OWNER, {
     evalRunId,
     caseId: "c1",
     repeatIndex: 0,
@@ -95,7 +95,7 @@ async function seedResults(store: RunStore, evalRunId: string): Promise<void> {
     passed: true,
     grades: [{ graderId: "g1", graderType: "schema", status: "graded", passed: true, score: 1, rawValue: 1 }],
   });
-  await store.upsertEvalResult({
+  await store.evals.upsertEvalResult(LOCAL_OWNER, {
     evalRunId,
     caseId: "c2",
     repeatIndex: 0,
@@ -149,7 +149,7 @@ describe("migration 015", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-evals-fresh-"));
     createRunStore({ rootDir: root, kind: "sqlite" });
     const db = new Database(path.join(storeRootFor(root), "state.db"));
-    expect(CURRENT_SCHEMA_VERSION).toBe(42);
+    expect(CURRENT_SCHEMA_VERSION).toBe(43);
     expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const objects = db.prepare(`SELECT type, name, sql FROM sqlite_master`).all() as Array<{
       type: string;
@@ -205,46 +205,46 @@ describe("migration 015", () => {
 describe("eval runs", () => {
   it("numbers runs per eval and project from 1 and never reuses a deleted number", async () => {
     const store = await openStore();
-    const a1 = await store.createEvalRun(runInput());
-    const a2 = await store.createEvalRun(runInput());
-    const otherEval = await store.createEvalRun(runInput({ evalId: "other" }));
-    const otherProject = await store.createEvalRun(runInput({ projectRoot: "/p/two" }));
+    const a1 = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
+    const a2 = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
+    const otherEval = await store.evals.createEvalRun(LOCAL_OWNER, runInput({ evalId: "other" }));
+    const otherProject = await store.evals.createEvalRun(LOCAL_OWNER, runInput({ projectRoot: "/p/two" }));
     expect([a1.runNumber, a2.runNumber, otherEval.runNumber, otherProject.runNumber]).toEqual([1, 2, 1, 1]);
     expect(a1.evalRunId).toMatch(/^er_[0-9a-f]{12}$/);
     expect(a1.status).toBe("queued");
 
-    await store.deleteEvalRun(a2.evalRunId);
-    const a3 = await store.createEvalRun(runInput());
+    await store.evals.deleteEvalRun(LOCAL_OWNER, a2.evalRunId);
+    const a3 = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     expect(a3.runNumber).toBe(3);
-    expect((await store.getEvalRunByNumber("/p/one", "triage", 2))).toBeNull();
-    expect((await store.getEvalRunByNumber("/p/one", "triage", 3))?.evalRunId).toBe(a3.evalRunId);
+    expect((await store.evals.getEvalRunByNumber(LOCAL_OWNER, "/p/one", "triage", 2))).toBeNull();
+    expect((await store.evals.getEvalRunByNumber(LOCAL_OWNER, "/p/one", "triage", 3))?.evalRunId).toBe(a3.evalRunId);
   });
 
   it("round-trips JSON columns and updates progress and the final state", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput({ label: "first", callerId: "cli:1" }));
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput({ label: "first", callerId: "cli:1" }));
     expect(run.targetRef).toEqual({ pipeline_path: "pipelines/a.pipeline.yaml", stage_id: "classify" });
     expect(run.config).toEqual({ snapshot_version: 1 });
     expect(run.passed).toBeNull();
     expect(run.summary).toBeNull();
 
-    await store.updateEvalRunProgress(run.evalRunId, {
+    await store.evals.updateEvalRunProgress(LOCAL_OWNER, run.evalRunId, {
       status: "running",
       startedAt: "2026-02-01T00:00:00.000Z",
       resultsDone: 2,
       costUsd: 0.5,
     });
-    const running = await store.getEvalRun(run.evalRunId);
+    const running = await store.evals.getEvalRun(LOCAL_OWNER, run.evalRunId);
     expect(running).toMatchObject({ status: "running", resultsDone: 2, costUsd: 0.5, startedAt: "2026-02-01T00:00:00.000Z" });
 
-    await store.finishEvalRun(run.evalRunId, {
+    await store.evals.finishEvalRun(LOCAL_OWNER, run.evalRunId, {
       status: "budget_stopped",
       statusReason: "limit",
       passed: false,
       summary: { pass_rate: 0.5 },
       finishedAt: "2026-02-01T00:01:00.000Z",
     });
-    const done = await store.getEvalRun(run.evalRunId);
+    const done = await store.evals.getEvalRun(LOCAL_OWNER, run.evalRunId);
     expect(done).toMatchObject({
       status: "budget_stopped",
       statusReason: "limit",
@@ -252,7 +252,7 @@ describe("eval runs", () => {
       summary: { pass_rate: 0.5 },
       finishedAt: "2026-02-01T00:01:00.000Z",
     });
-    await expect(store.finishEvalRun("er_missing", { status: "failed", passed: false, summary: {}, finishedAt: "x" })).rejects.toMatchObject({
+    await expect(store.evals.finishEvalRun(LOCAL_OWNER, "er_missing", { status: "failed", passed: false, summary: {}, finishedAt: "x" })).rejects.toMatchObject({
       code: "EVAL_RUN_NOT_FOUND",
     });
     expect(EVAL_RUN_STATUSES).toContain(done!.status);
@@ -265,20 +265,20 @@ describe("eval runs", () => {
       const ids: string[] = [];
       for (let i = 0; i < 5; i += 1) {
         vi.setSystemTime(new Date(2026, 0, 1, 0, 0, i));
-        ids.push((await store.createEvalRun(runInput({ evalId: i % 2 === 0 ? "even" : "odd" }))).evalRunId);
+        ids.push((await store.evals.createEvalRun(LOCAL_OWNER, runInput({ evalId: i % 2 === 0 ? "even" : "odd" }))).evalRunId);
       }
-      const first = await store.listEvalRuns({ limit: 2 });
+      const first = await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 2 });
       expect(first.items.map((r) => r.evalRunId)).toEqual([ids[4], ids[3]]);
       expect(first.nextCursor).not.toBeNull();
-      const second = await store.listEvalRuns({ limit: 2, cursor: first.nextCursor! });
+      const second = await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 2, cursor: first.nextCursor! });
       expect(second.items.map((r) => r.evalRunId)).toEqual([ids[2], ids[1]]);
-      const third = await store.listEvalRuns({ limit: 2, cursor: second.nextCursor! });
+      const third = await store.evals.listEvalRuns(LOCAL_OWNER, { limit: 2, cursor: second.nextCursor! });
       expect(third.items.map((r) => r.evalRunId)).toEqual([ids[0]]);
       expect(third.nextCursor).toBeNull();
 
-      const even = await store.listEvalRuns({ evalId: "even", projectRoot: "/p/one", limit: 10 });
+      const even = await store.evals.listEvalRuns(LOCAL_OWNER, { evalId: "even", projectRoot: "/p/one", limit: 10 });
       expect(even.items).toHaveLength(3);
-      expect((await store.listEvalRuns({ status: "running", limit: 10 })).items).toEqual([]);
+      expect((await store.evals.listEvalRuns(LOCAL_OWNER, { status: "running", limit: 10 })).items).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -288,11 +288,11 @@ describe("eval runs", () => {
 describe("eval cases, results and grades", () => {
   it("stores cases and results with grades and reads them back typed", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     await seedResults(store, run.evalRunId);
 
-    expect((await store.getEvalCases(run.evalRunId)).map((c) => c.caseId)).toEqual(["c1", "c2"]);
-    const results = await store.listEvalResults(run.evalRunId);
+    expect((await store.evals.getEvalCases(LOCAL_OWNER, run.evalRunId)).map((c) => c.caseId)).toEqual(["c1", "c2"]);
+    const results = await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId);
     expect(results.map((r) => [r.caseId, r.repeatIndex, r.passed])).toEqual([
       ["c1", 0, true],
       ["c2", 0, false],
@@ -303,16 +303,16 @@ describe("eval cases, results and grades", () => {
     expect(results[1]!.grades[0]!.details).toEqual({ items: [{ text: "x", found: false }] });
     expect(results[1]!.grades[1]).toMatchObject({ status: "error", passed: null, errorCode: "EVAL_JUDGE_ERROR" });
 
-    const forCase = await store.getEvalResultsForCase(run.evalRunId, "c2");
+    const forCase = await store.evals.getEvalResultsForCase(LOCAL_OWNER, run.evalRunId, "c2");
     expect(forCase).toHaveLength(1);
     expect(forCase[0]!.grades).toHaveLength(2);
   });
 
   it("replaces grades when a result is upserted again", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     await seedResults(store, run.evalRunId);
-    await store.upsertEvalResult({
+    await store.evals.upsertEvalResult(LOCAL_OWNER, {
       evalRunId: run.evalRunId,
       caseId: "c2",
       repeatIndex: 0,
@@ -321,17 +321,17 @@ describe("eval cases, results and grades", () => {
       passed: true,
       grades: [{ graderId: "g1", graderType: "reference", status: "graded", passed: true, score: 1 }],
     });
-    const [again] = await store.getEvalResultsForCase(run.evalRunId, "c2");
+    const [again] = await store.evals.getEvalResultsForCase(LOCAL_OWNER, run.evalRunId, "c2");
     expect(again!.passed).toBe(true);
     expect(again!.grades).toHaveLength(1);
   });
 
   it("rolls back the result when a grade insert fails", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
-    await store.insertEvalCases(run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1" } }]);
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
+    await store.evals.insertEvalCases(LOCAL_OWNER, run.evalRunId, [{ caseId: "c1", position: 0, case: { id: "c1" } }]);
     await expect(
-      store.upsertEvalResult({
+      store.evals.upsertEvalResult(LOCAL_OWNER, {
         evalRunId: run.evalRunId,
         caseId: "c1",
         repeatIndex: 0,
@@ -343,10 +343,10 @@ describe("eval cases, results and grades", () => {
         ],
       }),
     ).rejects.toThrow();
-    expect(await store.listEvalResults(run.evalRunId)).toEqual([]);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId)).toEqual([]);
 
     await expect(
-      store.upsertEvalResult({
+      store.evals.upsertEvalResult(LOCAL_OWNER, {
         evalRunId: run.evalRunId,
         caseId: "c1",
         repeatIndex: 1,
@@ -354,74 +354,74 @@ describe("eval cases, results and grades", () => {
         grades: [{ graderId: "g1", graderType: "schema", status: "bogus" as never }],
       }),
     ).rejects.toThrow(/CHECK/);
-    expect(await store.listEvalResults(run.evalRunId)).toEqual([]);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId)).toEqual([]);
   });
 
   it("rejects a result for a case that is not in the run", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     await expect(
-      store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "nope", repeatIndex: 0, status: "completed" }),
+      store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "nope", repeatIndex: 0, status: "completed" }),
     ).rejects.toThrow(/FOREIGN KEY/);
   });
 
   it("deletes an eval run with everything under it and returns the stage run ids", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
-    const keep = await store.createEvalRun(runInput({ evalId: "keep" }));
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
+    const keep = await store.evals.createEvalRun(LOCAL_OWNER, runInput({ evalId: "keep" }));
     await seedResults(store, run.evalRunId);
     await seedResults(store, keep.evalRunId);
-    await store.putEvalReview(run.evalRunId, "c2", 0, { label: "fail", note: "n", tags: ["Missed"] });
+    await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { label: "fail", note: "n", tags: ["Missed"] });
 
-    const stageRunIds = await store.deleteEvalRun(run.evalRunId);
+    const stageRunIds = await store.evals.deleteEvalRun(LOCAL_OWNER, run.evalRunId);
     expect(stageRunIds).toEqual(["run-c1-0", "run-c2-0"]);
-    expect(await store.getEvalRun(run.evalRunId)).toBeNull();
-    expect(await store.getEvalCases(run.evalRunId)).toEqual([]);
-    expect(await store.listEvalResults(run.evalRunId)).toEqual([]);
-    expect(await store.getEvalReviews(run.evalRunId)).toEqual([]);
-    expect(await store.listEvalResults(keep.evalRunId)).toHaveLength(2);
-    await expect(store.deleteEvalRun(run.evalRunId)).rejects.toBeInstanceOf(EvalStoreError);
+    expect(await store.evals.getEvalRun(LOCAL_OWNER, run.evalRunId)).toBeNull();
+    expect(await store.evals.getEvalCases(LOCAL_OWNER, run.evalRunId)).toEqual([]);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, run.evalRunId)).toEqual([]);
+    expect(await store.evals.getEvalReviews(LOCAL_OWNER, run.evalRunId)).toEqual([]);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, keep.evalRunId)).toHaveLength(2);
+    await expect(store.evals.deleteEvalRun(LOCAL_OWNER, run.evalRunId)).rejects.toBeInstanceOf(EvalStoreError);
   });
 });
 
 describe("eval reviews and failure types", () => {
   it("accepts tags only on failed results", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     await seedResults(store, run.evalRunId);
 
-    await expect(store.putEvalReview(run.evalRunId, "c1", 0, { tags: ["Missed"] })).rejects.toMatchObject({
+    await expect(store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c1", 0, { tags: ["Missed"] })).rejects.toMatchObject({
       code: "EVAL_TAGS_ON_PASSED_RESULT",
     });
-    expect(await store.listFailureTypes("/p/one", "triage")).toEqual([]);
+    expect(await store.evals.listFailureTypes(LOCAL_OWNER, "/p/one", "triage")).toEqual([]);
 
-    const review = await store.putEvalReview(run.evalRunId, "c2", 0, {
+    const review = await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, {
       label: "fail",
       note: "wrong label",
       tags: ["Missed", "missed", "Hallucinated"],
     });
     expect(review).toMatchObject({ label: "fail", note: "wrong label", tags: ["Missed", "Hallucinated"] });
-    expect(await store.getEvalReviews(run.evalRunId)).toEqual([review]);
+    expect(await store.evals.getEvalReviews(LOCAL_OWNER, run.evalRunId)).toEqual([review]);
 
-    const label = await store.putEvalReview(run.evalRunId, "c1", 0, { label: "pass", tags: [] });
+    const label = await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c1", 0, { label: "pass", tags: [] });
     expect(label).toMatchObject({ label: "pass", tags: [] });
   });
 
   it("replaces the tag set, keeps the note when omitted and rejects a note without a label", async () => {
     const store = await openStore();
-    const run = await store.createEvalRun(runInput());
+    const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
     await seedResults(store, run.evalRunId);
 
-    await expect(store.putEvalReview(run.evalRunId, "c2", 0, { note: "n" })).rejects.toThrow(/label/);
-    await store.putEvalReview(run.evalRunId, "c2", 0, { label: "fail", note: "why", tags: ["A", "B"] });
-    const replaced = await store.putEvalReview(run.evalRunId, "c2", 0, { tags: ["b", "C"] });
+    await expect(store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { note: "n" })).rejects.toThrow(/label/);
+    await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { label: "fail", note: "why", tags: ["A", "B"] });
+    const replaced = await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { tags: ["b", "C"] });
     expect(replaced.tags.sort()).toEqual(["B", "C"]);
     expect(replaced).toMatchObject({ label: "fail", note: "why" });
-    const noteOnly = await store.putEvalReview(run.evalRunId, "c2", 0, { note: null });
+    const noteOnly = await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { note: null });
     expect(noteOnly.note).toBeNull();
-    await expect(store.putEvalReview(run.evalRunId, "c2", 0, { tags: [" "] })).rejects.toThrow();
-    await expect(store.putEvalReview(run.evalRunId, "c2", 0, { label: "fail", note: "x".repeat(501) })).rejects.toThrow();
-    await expect(store.putEvalReview(run.evalRunId, "nope", 0, { label: "fail" })).rejects.toMatchObject({
+    await expect(store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { tags: [" "] })).rejects.toThrow();
+    await expect(store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { label: "fail", note: "x".repeat(501) })).rejects.toThrow();
+    await expect(store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "nope", 0, { label: "fail" })).rejects.toMatchObject({
       code: "EVAL_RUN_NOT_FOUND",
     });
   });
@@ -431,21 +431,21 @@ describe("eval reviews and failure types", () => {
     try {
       const store = await openStore();
       vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
-      const run = await store.createEvalRun(runInput());
+      const run = await store.evals.createEvalRun(LOCAL_OWNER, runInput());
       await seedResults(store, run.evalRunId);
-      await store.upsertEvalResult({ evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 1, status: "error", passed: false });
+      await store.evals.upsertEvalResult(LOCAL_OWNER, { evalRunId: run.evalRunId, caseId: "c1", repeatIndex: 1, status: "error", passed: false });
 
       vi.setSystemTime(new Date("2026-03-01T00:00:01Z"));
-      await store.putEvalReview(run.evalRunId, "c2", 0, { label: "fail", tags: ["Alpha"] });
+      await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c2", 0, { label: "fail", tags: ["Alpha"] });
       vi.setSystemTime(new Date("2026-03-01T00:00:02Z"));
-      await store.putEvalReview(run.evalRunId, "c1", 1, { label: "fail", tags: ["Beta"] });
-      expect(await store.listFailureTypes("/p/one", "triage")).toEqual(["Beta", "Alpha"]);
+      await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c1", 1, { label: "fail", tags: ["Beta"] });
+      expect(await store.evals.listFailureTypes(LOCAL_OWNER, "/p/one", "triage")).toEqual(["Beta", "Alpha"]);
 
       vi.setSystemTime(new Date("2026-03-01T00:00:03Z"));
-      await store.putEvalReview(run.evalRunId, "c1", 1, { tags: ["Beta", "alpha"] });
-      expect(await store.listFailureTypes("/p/one", "triage")).toEqual(["Alpha", "Beta"]);
-      expect(await store.listFailureTypes("/p/one", "other")).toEqual([]);
-      expect(await store.listFailureTypes("/p/two", "triage")).toEqual([]);
+      await store.evals.putEvalReview(LOCAL_OWNER, run.evalRunId, "c1", 1, { tags: ["Beta", "alpha"] });
+      expect(await store.evals.listFailureTypes(LOCAL_OWNER, "/p/one", "triage")).toEqual(["Alpha", "Beta"]);
+      expect(await store.evals.listFailureTypes(LOCAL_OWNER, "/p/one", "other")).toEqual([]);
+      expect(await store.evals.listFailureTypes(LOCAL_OWNER, "/p/two", "triage")).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -455,16 +455,16 @@ describe("eval reviews and failure types", () => {
 describe("grader versions", () => {
   it("gives ordinals in order of first sight and the same ordinal for a repeated hash", async () => {
     const store = await openStore();
-    expect(await store.recordGraderVersions("/p/one", "triage", [{ graderId: "tone", graderHash: "a" }])).toEqual({ tone: 1 });
-    expect(await store.recordGraderVersions("/p/one", "triage", [{ graderId: "tone", graderHash: "b" }])).toEqual({ tone: 2 });
-    expect(await store.recordGraderVersions("/p/one", "triage", [{ graderId: "tone", graderHash: "c" }])).toEqual({ tone: 3 });
+    expect(await store.evals.recordGraderVersions(LOCAL_OWNER, "/p/one", "triage", [{ graderId: "tone", graderHash: "a" }])).toEqual({ tone: 1 });
+    expect(await store.evals.recordGraderVersions(LOCAL_OWNER, "/p/one", "triage", [{ graderId: "tone", graderHash: "b" }])).toEqual({ tone: 2 });
+    expect(await store.evals.recordGraderVersions(LOCAL_OWNER, "/p/one", "triage", [{ graderId: "tone", graderHash: "c" }])).toEqual({ tone: 3 });
     expect(
-      await store.recordGraderVersions("/p/one", "triage", [
+      await store.evals.recordGraderVersions(LOCAL_OWNER, "/p/one", "triage", [
         { graderId: "tone", graderHash: "a" },
         { graderId: "shape", graderHash: "z" },
       ]),
     ).toEqual({ tone: 1, shape: 1 });
-    expect(await store.recordGraderVersions("/p/one", "other", [{ graderId: "tone", graderHash: "q" }])).toEqual({ tone: 1 });
+    expect(await store.evals.recordGraderVersions(LOCAL_OWNER, "/p/one", "other", [{ graderId: "tone", graderHash: "q" }])).toEqual({ tone: 1 });
   });
 });
 

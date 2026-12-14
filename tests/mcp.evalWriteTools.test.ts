@@ -1,3 +1,5 @@
+import { evalScope } from "../src/evals/storePort.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -592,7 +594,7 @@ describe("MCP eval write tools", () => {
     const missingCase = await h.call("try_eval_case", { project_root: h.root, eval_id: "review" });
     expect(missingCase.isError).toBe(true);
     expect(missingCase.payload.error).toMatch(/case_id|case/);
-    expect((await h.store.listEvalRuns({ limit: 10 })).items).toEqual([]);
+    expect((await h.store.evals.listEvalRuns(LOCAL_OWNER, { limit: 10 })).items).toEqual([]);
   });
 
   it("try_eval_case reports the engine unavailable when the manager is missing", async () => {
@@ -608,14 +610,14 @@ describe("MCP eval write tools", () => {
     h.runner.state.verdict = (caseId) => (caseId === "c2" ? "bad" : "ok");
     const run = await h.call("run_eval", { eval_id: "review", project_root: h.root, wait: true, repeats: 1 });
     const id = run.payload.eval_run_id as string;
-    const row = await h.store.getEvalRun(id);
+    const row = await h.store.evals.getEvalRun(LOCAL_OWNER, id);
     const exported = await h.call("get_eval_run", { eval_run_id: id, view: "export" });
     expect(exported.isError).toBe(false);
-    expect(exported.payload).toEqual(await buildExport({ store: h.store, row: row!, what: "results" }));
+    expect(exported.payload).toEqual(await buildExport({ store: evalScope(h.store, LOCAL_OWNER), row: row!, what: "results" }));
     expect(exported.payload.filename).toBe("review-run-1-results.json");
     expect(exported.payload.body.results).toHaveLength(3);
     const config = await h.call("get_eval_run", { eval_run_id: id, view: "export", what: "config" });
-    expect(config.payload).toEqual(await buildExport({ store: h.store, row: row!, what: "config" }));
+    expect(config.payload).toEqual(await buildExport({ store: evalScope(h.store, LOCAL_OWNER), row: row!, what: "config" }));
     expect(JSON.stringify(exported.payload) + JSON.stringify(config.payload)).not.toMatch(/api_key|sk-|authorization/i);
 
     const tagged = await h.call("review_eval_results", {
@@ -646,7 +648,7 @@ describe("MCP eval write tools", () => {
     });
     expect(badLabel.payload.code).toBe("invalid_request");
 
-    const rows = await h.store.upsertEvalSuggestions(id, [
+    const rows = await h.store.evals.upsertEvalSuggestions(LOCAL_OWNER, id, [
       suggestion("c2"),
       suggestion("c3", { bucket: "unclear", failureType: null, confidence: 0.4 }),
     ]);
@@ -666,7 +668,7 @@ describe("MCP eval write tools", () => {
     const h = await setup();
     const finished = await h.call("run_eval", { eval_id: "review", project_root: h.root, wait: true, repeats: 1 });
     const id = finished.payload.eval_run_id as string;
-    const stageRunIds = [...new Set((await h.store.listEvalResults(id)).map((r) => r.stageRunId).filter((v): v is string => v != null))];
+    const stageRunIds = [...new Set((await h.store.evals.listEvalResults(LOCAL_OWNER, id)).map((r) => r.stageRunId).filter((v): v is string => v != null))];
     const del = await h.call("delete_eval_run", { eval_run_id: id });
     expect(del.payload).toEqual({ deleted: true });
     expect([...h.deletedRuns].sort()).toEqual([...stageRunIds].sort());

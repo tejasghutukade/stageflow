@@ -1,4 +1,5 @@
-import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { EvalStorePort } from "./storePort.js";
 import { replayOutput } from "./calibration.js";
 import { calibrationSplitOf } from "./stats.js";
 import type { EvalCalibrationRow } from "./storeTypes.js";
@@ -16,7 +17,7 @@ export type SuggestedExample = {
   example: RubricExample;
 };
 
-export type SuggestStore = Pick<RunStore, "listEvalResults" | "listEvalGraderLabelsForEval">;
+export type SuggestStore = Pick<EvalStorePort, "listEvalResults" | "listEvalGraderLabelsForEval">;
 
 function cut(text: string): string {
   return text.length <= EXAMPLE_OUTPUT_MAX_CHARS ? text : `${text.slice(0, EXAMPLE_OUTPUT_MAX_CHARS)}…`;
@@ -43,6 +44,7 @@ function exampleFor(scale: "pass_fail" | "1_to_5", label: "pass" | "fail", outpu
  */
 export async function suggestExamples(
   store: SuggestStore,
+  owner: OwnerScope,
   input: {
     projectRoot: string;
     evalId: string;
@@ -53,7 +55,7 @@ export async function suggestExamples(
   },
 ): Promise<SuggestedExample[]> {
   const limit = input.limit ?? EXAMPLE_SUGGESTION_LIMIT;
-  const labels = await store.listEvalGraderLabelsForEval(input.projectRoot, input.evalId, input.graderId);
+  const labels = await store.listEvalGraderLabelsForEval(owner, input.projectRoot, input.evalId, input.graderId);
   const notes = new Map(labels.map((l) => [`${l.evalRunId}#${l.caseId}#${l.repeatIndex}`, l.note]));
   const dev = input.calibration.disagreements.filter((d) => calibrationSplitOf(d.caseId) === "dev");
   const lenient = dev.filter((d) => d.judge === "pass");
@@ -71,7 +73,7 @@ export async function suggestExamples(
     if (d.evalRunId === undefined) continue;
     let results = runs.get(d.evalRunId);
     if (!results) {
-      results = await store.listEvalResults(d.evalRunId);
+      results = await store.listEvalResults(owner, d.evalRunId);
       runs.set(d.evalRunId, results);
     }
     const result = results.find((r) => r.caseId === d.caseId && r.repeatIndex === d.repeatIndex);

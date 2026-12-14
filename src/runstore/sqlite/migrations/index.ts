@@ -44,6 +44,7 @@ import { MIGRATION_039 } from "./039-run-engine.js";
 import { MIGRATION_040 } from "./040-artifact-owner.js";
 import { MIGRATION_041 } from "./041-artifact-owner-keys.js";
 import { MIGRATION_042 } from "./042-catalog-channels.js";
+import { MIGRATION_043 } from "./043-eval-owner.js";
 
 export type SqliteMigration = {
   version: number;
@@ -95,6 +96,7 @@ const DEFAULT_MIGRATIONS: SqliteMigration[] = [
   MIGRATION_040,
   MIGRATION_041,
   MIGRATION_042,
+  MIGRATION_043,
 ];
 
 export const STORE_MIGRATIONS: readonly SqliteMigration[] = DEFAULT_MIGRATIONS;

@@ -3,7 +3,7 @@ import { loadDatasetFile } from "../../config/loadDataset.js";
 import { loadEvalOutcome, resolveEvalPaths } from "../../config/loadEval.js";
 import { resolveAgentTarget, type AgentCatalogPort } from "../../config/resolveAgentTarget.js";
 import { resolveEvalTarget } from "../../config/resolveEvalTarget.js";
-import type { RunStore } from "../../runstore/port.js";
+import type { EvalScope } from "../storePort.js";
 import type { EvalLiveState } from "../manager.js";
 import { computeStats, lowestCases, type LowestCase, type Stats } from "../stats.js";
 import { toGradeRecords, toResultRecord } from "../statsAdapter.js";
@@ -15,17 +15,6 @@ import type {
   EvalReviewRow,
   EvalRunRow,
 } from "../storeTypes.js";
-
-export type ReadStore = Pick<
-  RunStore,
-  | "listEvalRuns"
-  | "getEvalRun"
-  | "getEvalRunByNumber"
-  | "listEvalResults"
-  | "getEvalResultsForCase"
-  | "getEvalCases"
-  | "getEvalReviews"
->;
 
 export type RunHeadline = {
   eval_run_id: string;
@@ -182,13 +171,13 @@ export type ActiveRun = {
 
 /** The newest queued or running run of an eval, or null. */
 export async function activeRunOf(
-  store: Pick<ReadStore, "listEvalRuns">,
+  store: EvalScope,
   projectRoot: string,
   evalId: string,
 ): Promise<ActiveRun | null> {
   const found: EvalRunRow[] = [];
   for (const status of ["running", "queued"] as const) {
-    const page = await store.listEvalRuns({ projectRoot, evalId, status, limit: 50 });
+    const page = await store.evals.listEvalRuns(store.owner, { projectRoot, evalId, status, limit: 50 });
     found.push(...page.items);
   }
   const row = found.sort((a, b) => b.runNumber - a.runNumber)[0];
@@ -239,17 +228,17 @@ export function statsOfRun(
 }
 
 export async function completedRunsNewestFirst(
-  store: Pick<ReadStore, "listEvalRuns">,
+  store: EvalScope,
   projectRoot: string,
   evalId: string,
   limit = 50,
 ): Promise<EvalRunRow[]> {
-  const page = await store.listEvalRuns({ projectRoot, evalId, status: "completed", limit });
+  const page = await store.evals.listEvalRuns(store.owner, { projectRoot, evalId, status: "completed", limit });
   return [...page.items].sort((a, b) => b.runNumber - a.runNumber);
 }
 
 export async function previousRunLite(
-  store: ReadStore,
+  store: EvalScope,
   row: EvalRunRow,
   graders: readonly GraderRef[],
 ): Promise<PreviousRunLite | null> {
@@ -261,7 +250,7 @@ export async function previousRunLite(
   const rateOf = async (run: EvalRunRow, graderId: string): Promise<number | null> => {
     let byGrader = rates.get(run.evalRunId);
     if (!byGrader) {
-      const stats = statsOfRun(run, await store.listEvalResults(run.evalRunId));
+      const stats = statsOfRun(run, await store.evals.listEvalResults(store.owner, run.evalRunId));
       byGrader = new Map(stats.by_grader.map((g) => [g.grader_id, g.pass_rate]));
       rates.set(run.evalRunId, byGrader);
     }
@@ -386,16 +375,16 @@ function plannedCase(row: EvalCaseRow): { id: string; title: string | null; posi
 }
 
 export async function buildRunDetail(input: {
-  store: ReadStore;
+  store: EvalScope;
   row: EvalRunRow;
   live?: EvalLiveState | null;
   agents?: AgentCatalogPort;
 }): Promise<EvalRunDetail> {
   const { store, row } = input;
   const [results, reviews, storedCases] = await Promise.all([
-    store.listEvalResults(row.evalRunId),
-    store.getEvalReviews(row.evalRunId),
-    store.getEvalCases(row.evalRunId),
+    store.evals.listEvalResults(store.owner, row.evalRunId),
+    store.evals.getEvalReviews(store.owner, row.evalRunId),
+    store.evals.getEvalCases(store.owner, row.evalRunId),
   ]);
   const graders = graderRefsOf(row);
   const grades = results.flatMap(toGradeRecords);
@@ -450,7 +439,7 @@ export async function buildRunDetail(input: {
 }
 
 export async function buildExport(input: {
-  store: ReadStore;
+  store: EvalScope;
   row: EvalRunRow;
   what: "results" | "config";
 }): Promise<{ filename: string; body: unknown }> {
@@ -459,8 +448,8 @@ export async function buildExport(input: {
   if (what === "config") return { filename, body: row.config };
   const [detail, results, reviews] = await Promise.all([
     buildRunDetail({ store, row }),
-    store.listEvalResults(row.evalRunId),
-    store.getEvalReviews(row.evalRunId),
+    store.evals.listEvalResults(store.owner, row.evalRunId),
+    store.evals.getEvalReviews(store.owner, row.evalRunId),
   ]);
   const reviewByKey = new Map(reviews.map((r) => [resultKey(r.caseId, r.repeatIndex), r]));
   return {

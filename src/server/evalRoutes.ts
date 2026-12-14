@@ -1,4 +1,6 @@
 import { formatId, nextIdNumber } from "../config/datasetImport.js";
+import { currentOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { readFile, stat } from "node:fs/promises";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -119,7 +121,7 @@ import type { EvalFile, EvalPlan, JudgeSettings, RubricExample } from "../evals/
 import { writeAudit } from "../logging/audit.js";
 import type { Logger } from "../logging/logger.js";
 import type { RunStore } from "../runstore/port.js";
-import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
+import { EvalStoreService, evalStoreFromInstance } from "../evals/storeEffect.js";
 import type { RunManager } from "../runtime/runManager.js";
 import {
   audit,
@@ -131,6 +133,7 @@ import {
   type Ctx,
   type EvalRoutesDeps,
   type RouteAgents,
+  scopeOf,
 } from "./evalRouteContext.js";
 import { matchEvalTriageRoute } from "./evalTriageRoutes.js";
 import { callerIdFromRequestAuth } from "./requestAuthContext.js";
@@ -164,18 +167,20 @@ function evalCall<A>(run: () => Promise<A>): Promise<A> {
   );
 }
 
-type EvalRunStore = RunStoreService["Service"];
+type EvalStore = EvalStoreService["Service"];
 
+/** One store call as the request's owner; the owner is read before the Effect runs. */
 function evalStoreCall<A>(
   store: RunStore,
-  use: (runStore: EvalRunStore) => Effect.Effect<A, Error>,
+  use: (evals: EvalStore, owner: OwnerScope) => Effect.Effect<A, Error>,
 ): () => Promise<A> {
+  const owner = currentOwner();
   return () =>
     runEffect(
       Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* use(runStore);
-      }).pipe(Effect.provide(runStoreFromInstance(store))),
+        const evals = yield* EvalStoreService;
+        return yield* use(evals, owner);
+      }).pipe(Effect.provide(evalStoreFromInstance(store.evals))),
     );
 }
 
@@ -312,7 +317,7 @@ function catalogOptions(c: Ctx) {
 
 async function evalDetail(c: Ctx, projectRoot: string, absPath: string) {
   return buildEvalDetail({
-    store: c.store,
+    store: scopeOf(c),
     projectRoot,
     absPath,
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
@@ -362,6 +367,7 @@ async function writeRoots(c: Ctx) {
 async function handleEvalList(c: Ctx): Promise<void> {
   const aggregated = await evalCall(() => loadAggregatedEvalList({
     options: rootOptions(c),
+    owner: currentOwner(),
     wire: wireFromQuery(c),
     now: c.now?.() ?? new Date(),
     ...(c.isKnownModel ? { isKnownModel: c.isKnownModel } : {}),
@@ -738,10 +744,10 @@ function queryOverrides(url: URL): EvalOverrides {
 }
 
 async function failedCaseIdsOf(c: Ctx, projectRoot: string, evalPath: string, evalRunId: string) {
-  const run = await evalCall(evalStoreCall(c.store, (s) => s.getEvalRun(evalRunId)));
+  const run = await evalCall(evalStoreCall(c.store, (s, owner) => s.getEvalRun(owner, evalRunId)));
   if (run === null || run.projectRoot !== projectRoot) return undefined;
   if (run.evalPath !== rel(projectRoot, path.resolve(projectRoot, evalPath))) return undefined;
-  const results = await evalCall(evalStoreCall(c.store, (s) => s.listEvalResults(evalRunId)));
+  const results = await evalCall(evalStoreCall(c.store, (s, owner) => s.listEvalResults(owner, evalRunId)));
   const failed = results.filter(
     (r) => ["completed", "stage_failed", "needs_input", "error"].includes(r.status) && !r.passed,
   );
@@ -811,10 +817,10 @@ async function handleRunEstimate(c: Ctx, id: string): Promise<void> {
   }));
   if (!built.ok) throw new EvalApiError(422, "EVAL_INVALID", "Eval is invalid", { findings: built.findings });
   const { plan } = built;
-  const last = (await evalCall(() => completedRunsNewestFirst(c.store, projectRoot, plan.evalId, 1)))[0];
+  const last = (await evalCall(() => completedRunsNewestFirst(scopeOf(c), projectRoot, plan.evalId, 1)))[0];
   let previous: EstimatePreviousRun | null = null;
   if (last) {
-    const results = await evalCall(evalStoreCall(c.store, (s) => s.listEvalResults(last.evalRunId)));
+    const results = await evalCall(evalStoreCall(c.store, (s, owner) => s.listEvalResults(owner, last.evalRunId)));
     const stats = statsOfRun(last, results);
     previous = {
       runNumber: last.runNumber,
@@ -937,7 +943,7 @@ async function handleDraftEstimate(c: Ctx): Promise<void> {
 
 async function runDetailResponse(c: Ctx, row: EvalRunRow) {
   return buildRunDetail({
-    store: c.store,
+    store: scopeOf(c),
     row,
     live: c.evalRunManager.getLive(row.evalRunId),
     ...agentsInput(c),
@@ -949,7 +955,7 @@ async function handleRunByNumber(c: Ctx, id: string, runNumber: number): Promise
   const wire = wireFromQuery(c);
   const found: Array<{ root: CatalogRoot; row: EvalRunRow }> = [];
   for (const root of await evalCall(() => evalScopeRoots(rootOptions(c), wire))) {
-    const row = await evalCall(() => c.store.getEvalRunByNumber(root.path, id, runNumber));
+    const row = await evalCall(() => c.store.evals.getEvalRunByNumber(currentOwner(), root.path, id, runNumber));
     if (row !== null) found.push({ root, row });
   }
   if (found.length > 1) {
@@ -974,7 +980,7 @@ async function handleRunList(c: Ctx): Promise<void> {
   c.json(
     c.res,
     200,
-    await evalCall(() => listEvalRunsPage(c.store, {
+    await evalCall(() => listEvalRunsPage(scopeOf(c), {
       ...(projectRoot !== undefined ? { projectRoot } : {}),
       wireRootOf: wireRootOfPath,
       ...(evalId !== undefined ? { evalId } : {}),
@@ -999,7 +1005,7 @@ async function handleResultsList(c: Ctx, id: string): Promise<void> {
   c.json(
     c.res,
     200,
-    await evalCall(() => buildResultsPage(c.store, id, {
+    await evalCall(() => buildResultsPage(scopeOf(c), id, {
       ...(status !== undefined ? { status } : {}),
       ...(grader !== undefined ? { grader } : {}),
       ...(q !== undefined ? { q } : {}),
@@ -1011,12 +1017,12 @@ async function handleResultsList(c: Ctx, id: string): Promise<void> {
 }
 
 async function handleResultDetail(c: Ctx, id: string, caseId: string): Promise<void> {
-  c.json(c.res, 200, await evalCall(() => buildResultDetail(c.store, id, caseId)));
+  c.json(c.res, 200, await evalCall(() => buildResultDetail(scopeOf(c), id, caseId)));
 }
 
 async function handleLabelQueue(c: Ctx, id: string, graderId: string): Promise<void> {
   const summary = c.url.searchParams.get("summary") === "true";
-  c.json(c.res, 200, summary ? await evalCall(() => buildLabelSummary(c.store, id, graderId)) : await evalCall(() => buildLabelQueue(c.store, id, graderId)));
+  c.json(c.res, 200, summary ? await evalCall(() => buildLabelSummary(scopeOf(c), id, graderId)) : await evalCall(() => buildLabelQueue(scopeOf(c), id, graderId)));
 }
 
 async function handleReviewPut(c: Ctx, id: string, caseId: string, repeat: number): Promise<void> {
@@ -1043,7 +1049,7 @@ async function handleReviewPut(c: Ctx, id: string, caseId: string, repeat: numbe
     patch.tags = tags;
   }
   try {
-    const review = await evalCall(evalStoreCall(c.store, (s) => s.putEvalReview(id, caseId, repeat, patch)));
+    const review = await evalCall(evalStoreCall(c.store, (s, owner) => s.putEvalReview(owner, id, caseId, repeat, patch)));
     audit(c, "eval_review", "ok", id);
     c.json(c.res, 200, { label: review.label, note: review.note, tags: review.tags });
   } catch (err) {
@@ -1119,14 +1125,14 @@ async function handleGraderLabelPut(c: Ctx, id: string, caseId: string, repeat: 
       throw bad(`"note" must be a string of at most ${EVAL_LIMITS.reviewNoteMaxChars} characters or null`);
     }
   }
-  const results = await evalCall(() => c.store.getEvalResultsForCase(id, caseId));
+  const results = await evalCall(() => c.store.evals.getEvalResultsForCase(currentOwner(), id, caseId));
   const result = results.find((r) => r.repeatIndex === repeat);
   if (!result) throw new EvalStoreError("EVAL_RUN_NOT_FOUND", `No result for ${caseId}#${repeat} in ${id}`);
   const grade = result.grades.find((g) => g.graderId === graderId);
   if (!grade || !isJudgedType(grade.graderType)) {
     throw bad(`Grader ${graderId} is not a judged grader on this result`);
   }
-  const row = await evalCall(() => c.store.putEvalGraderLabel(id, caseId, repeat, graderId, {
+  const row = await evalCall(() => c.store.evals.putEvalGraderLabel(currentOwner(), id, caseId, repeat, graderId, {
     label,
     ...(body.note !== undefined ? { note: body.note as string | null } : {}),
   }));
@@ -1160,7 +1166,7 @@ function calibrationToWire(r: EvalCalibrationRow): Record<string, unknown> {
 async function handleCalibrationList(c: Ctx, id: string, graderId: string): Promise<void> {
   const root = await evalCall(() => locateEvalRoot(rootOptions(c), wireFromQuery(c), id));
   const candidates = c.url.searchParams.get("include_candidates") === "true";
-  const items = await evalCall(() => c.store.listEvalCalibrations(root.path, id, graderId, candidates));
+  const items = await evalCall(() => c.store.evals.listEvalCalibrations(currentOwner(), root.path, id, graderId, candidates));
   c.json(c.res, 200, { items: items.map(calibrationToWire), next_cursor: null });
 }
 
@@ -1176,7 +1182,7 @@ async function handleSuggestExamples(c: Ctx, id: string, graderId: string): Prom
   if (!grader || grader.type !== "rubric") {
     throw new EvalApiError(422, "EVAL_INVALID", `Grader ${graderId} is not a rubric grader of this eval`);
   }
-  const calibrations = await evalCall(() => c.store.listEvalCalibrations(projectRoot, id, graderId, true, 50));
+  const calibrations = await evalCall(() => c.store.evals.listEvalCalibrations(currentOwner(), projectRoot, id, graderId, true, 50));
   const calibration =
     body.calibration_id !== undefined
       ? calibrations.find((x) => x.id === body.calibration_id)
@@ -1184,7 +1190,7 @@ async function handleSuggestExamples(c: Ctx, id: string, graderId: string): Prom
   if (!calibration) {
     throw new EvalApiError(404, "EVAL_RUN_NOT_FOUND", "No calibration to suggest examples from; check the judge against your labels first");
   }
-  const items = await evalCall(() => suggestExamples(c.store, {
+  const items = await evalCall(() => suggestExamples(c.store.evals, currentOwner(), {
     projectRoot,
     evalId: id,
     graderId,
@@ -1233,7 +1239,7 @@ async function handleCalibrate(c: Ctx, id: string, graderId: string): Promise<vo
 
 async function handleFailureTypes(c: Ctx, id: string): Promise<void> {
   const root = await evalCall(() => locateEvalRoot(rootOptions(c), wireFromQuery(c), id));
-  c.json(c.res, 200, { items: await evalCall(() => c.store.listFailureTypes(root.path, id)), next_cursor: null });
+  c.json(c.res, 200, { items: await evalCall(() => c.store.evals.listFailureTypes(currentOwner(), root.path, id)), next_cursor: null });
 }
 
 async function handleCancel(c: Ctx, id: string): Promise<void> {
@@ -1249,8 +1255,8 @@ async function handleDelete(c: Ctx, id: string): Promise<void> {
   if (row.status === "queued" || row.status === "running") {
     throw new EvalApiError(409, "EVAL_RUN_ACTIVE", "Eval run is still running; cancel it first");
   }
-  const sessionIds = row.targetKind === "agent" ? await evalCall(() => c.store.listEvalSubjectRefs(id, "agent")) : [];
-  const stageRunIds = await evalCall(() => c.store.deleteEvalRun(id));
+  const sessionIds = row.targetKind === "agent" ? await evalCall(() => c.store.evals.listEvalSubjectRefs(currentOwner(), id, "agent")) : [];
+  const stageRunIds = await evalCall(() => c.store.evals.deleteEvalRun(currentOwner(), id));
   for (const runId of stageRunIds) {
     await evalCall(() => c.manager.deleteRun(runId, { channel: "rest" })).catch(() => undefined);
   }
@@ -1270,14 +1276,14 @@ async function handleCompare(c: Ctx): Promise<void> {
   const b = c.url.searchParams.get("b");
   if (!a || !b) throw bad(`"a" and "b" eval run ids are required`);
   const [left, right] = [await evalCall(() => runByIdOr404(c, a)), await evalCall(() => runByIdOr404(c, b))];
-  c.json(c.res, 200, await evalCall(() => buildCompare(c.store, left, right)));
+  c.json(c.res, 200, await evalCall(() => buildCompare(scopeOf(c), left, right)));
 }
 
 async function handleExport(c: Ctx, id: string): Promise<void> {
   const row = await evalCall(() => runByIdOr404(c, id));
   const what = c.url.searchParams.get("what") ?? "results";
   if (what !== "results" && what !== "config") throw bad(`"what" must be results or config`);
-  const { filename, body } = await evalCall(() => buildExport({ store: c.store, row, what }));
+  const { filename, body } = await evalCall(() => buildExport({ store: scopeOf(c), row, what }));
   c.res.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Disposition": `attachment; filename=${filename}`,

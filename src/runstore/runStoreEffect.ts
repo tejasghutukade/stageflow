@@ -18,22 +18,6 @@ import type {
   UpsertTriggerInput,
 } from "./port.js";
 import type { RunSubmissionRecord } from "./submission.js";
-import type {
-  CreateEvalRunInput,
-  EvalCaseInput,
-  EvalCaseRow,
-  EvalResultInput,
-  EvalResultWithGrades,
-  EvalReviewPatch,
-  EvalReviewRow,
-  EvalRunPage,
-  EvalRunProgress,
-  EvalRunRow,
-  FinishEvalRunInput,
-  ListEvalRunsQuery,
-} from "../evals/storeTypes.js";
-import type { SuggestionStatus } from "../evals/triage/constants.js";
-import type { SuggestionInput, SuggestionRow } from "../evals/triage/types.js";
 import { toUntypedFailure, type UntypedFailure } from "../effect/errorTag.js";
 import { StoreOpenError } from "./sqlite/storeOpenError.js";
 import { StoreSchemaError } from "./sqlite/storeSchemaError.js";
@@ -45,7 +29,8 @@ function asStoreReadError(cause: unknown): RunStoreFailure {
   return toUntypedFailure(cause);
 }
 
-function attempt<A>(run: () => Promise<A>): Effect.Effect<A, RunStoreFailure> {
+/** A store call as an Effect, failing with `RunStoreFailure`. */
+export function runStoreAttempt<A>(run: () => Promise<A>): Effect.Effect<A, RunStoreFailure> {
   return Effect.tryPromise({
     try: run,
     catch: asStoreReadError,
@@ -129,61 +114,6 @@ export class RunStoreService extends Context.Service<
     ) => Effect.Effect<void, RunStoreFailure>;
     readonly deleteRun: (runId: string) => Effect.Effect<void, RunStoreFailure>;
     readonly close: () => Effect.Effect<void, RunStoreFailure>;
-    readonly createEvalRun: (
-      input: CreateEvalRunInput,
-    ) => Effect.Effect<EvalRunRow, RunStoreFailure>;
-    readonly insertEvalCases: (
-      evalRunId: string,
-      cases: EvalCaseInput[],
-    ) => Effect.Effect<void, RunStoreFailure>;
-    readonly upsertEvalResult: (
-      result: EvalResultInput,
-    ) => Effect.Effect<void, RunStoreFailure>;
-    readonly updateEvalRunProgress: (
-      evalRunId: string,
-      progress: EvalRunProgress,
-    ) => Effect.Effect<void, RunStoreFailure>;
-    readonly finishEvalRun: (
-      evalRunId: string,
-      input: FinishEvalRunInput,
-    ) => Effect.Effect<void, RunStoreFailure>;
-    readonly getEvalRun: (
-      evalRunId: string,
-    ) => Effect.Effect<EvalRunRow | null, RunStoreFailure>;
-    readonly listEvalRuns: (
-      query: ListEvalRunsQuery,
-    ) => Effect.Effect<EvalRunPage, RunStoreFailure>;
-    readonly listEvalResults: (
-      evalRunId: string,
-    ) => Effect.Effect<EvalResultWithGrades[], RunStoreFailure>;
-    readonly getEvalCases: (
-      evalRunId: string,
-    ) => Effect.Effect<EvalCaseRow[], RunStoreFailure>;
-    readonly putEvalReview: (
-      evalRunId: string,
-      caseId: string,
-      repeatIndex: number,
-      patch: EvalReviewPatch,
-    ) => Effect.Effect<EvalReviewRow, RunStoreFailure>;
-    readonly getEvalReviews: (
-      evalRunId: string,
-    ) => Effect.Effect<EvalReviewRow[], RunStoreFailure>;
-    readonly upsertEvalSuggestions: (
-      evalRunId: string,
-      inputs: SuggestionInput[],
-    ) => Effect.Effect<SuggestionRow[], RunStoreFailure>;
-    readonly listEvalSuggestions: (
-      evalRunId: string,
-      status?: SuggestionStatus,
-    ) => Effect.Effect<SuggestionRow[], RunStoreFailure>;
-    readonly dismissEvalSuggestions: (
-      evalRunId: string,
-      ids: string[],
-    ) => Effect.Effect<number, RunStoreFailure>;
-    readonly acceptEvalSuggestions: (
-      evalRunId: string,
-      ids: string[],
-    ) => Effect.Effect<{ accepted: number; tagged: number }, RunStoreFailure>;
     readonly upsertTrigger: (
       input: UpsertTriggerInput,
     ) => Effect.Effect<TriggerRecord, RunStoreFailure>;
@@ -217,84 +147,59 @@ export class RunStoreService extends Context.Service<
 
 export function runStoreFromInstance(store: RunStore) {
   return Layer.succeed(RunStoreService, {
-    createRun: (input) => attempt(() => store.createRun(input)),
-    readRunMeta: (runId) => attempt(() => store.readRunMeta(runId)),
-    readRun: (runId) => attempt(() => store.readRun(runId)),
-    readRunOrigin: (runId) => attempt(() => store.readRunOrigin(runId)),
-    readTaskYaml: (runId) => attempt(() => store.readTaskYaml(runId)),
-    readPipelineBody: (runId) => attempt(() => store.readPipelineBody(runId)),
-    getWorkspaceDir: (runId) => attempt(() => Promise.resolve(store.getWorkspaceDir(runId))),
+    createRun: (input) => runStoreAttempt(() => store.createRun(input)),
+    readRunMeta: (runId) => runStoreAttempt(() => store.readRunMeta(runId)),
+    readRun: (runId) => runStoreAttempt(() => store.readRun(runId)),
+    readRunOrigin: (runId) => runStoreAttempt(() => store.readRunOrigin(runId)),
+    readTaskYaml: (runId) => runStoreAttempt(() => store.readTaskYaml(runId)),
+    readPipelineBody: (runId) => runStoreAttempt(() => store.readPipelineBody(runId)),
+    getWorkspaceDir: (runId) => runStoreAttempt(() => Promise.resolve(store.getWorkspaceDir(runId))),
     tryUpdateRunStatus: (runId, status, expectedStatus) =>
-      attempt(() => store.tryUpdateRunStatus(runId, status, expectedStatus)),
+      runStoreAttempt(() => store.tryUpdateRunStatus(runId, status, expectedStatus)),
     updateRunStatus: (runId, status) =>
-      attempt(() => store.updateRunStatus(runId, status)),
+      runStoreAttempt(() => store.updateRunStatus(runId, status)),
     appendStageEvent: (runId, stageId, event, options) =>
-      attempt(() => store.appendStageEvent(runId, stageId, event, options)),
-    listRuns: (filter) => attempt(() => store.listRuns(filter)),
-    listRunStatRows: (filter) => attempt(() => store.listRunStatRows(filter)),
+      runStoreAttempt(() => store.appendStageEvent(runId, stageId, event, options)),
+    listRuns: (filter) => runStoreAttempt(() => store.listRuns(filter)),
+    listRunStatRows: (filter) => runStoreAttempt(() => store.listRunStatRows(filter)),
     listRunOverviewRows: (since) =>
-      attempt(() => store.listRunOverviewRows(since)),
-    getRunBySubmission: (key) => attempt(() => store.getRunBySubmission(key)),
+      runStoreAttempt(() => store.listRunOverviewRows(since)),
+    getRunBySubmission: (key) => runStoreAttempt(() => store.getRunBySubmission(key)),
     findRunByDispatchKey: (dispatchKey) =>
-      attempt(() =>
+      runStoreAttempt(() =>
         store.findRunByDispatchKey
           ? store.findRunByDispatchKey(dispatchKey)
           : Promise.resolve(undefined),
       ),
     createStageExecution: (runId, stageId) =>
-      attempt(() => store.createStageExecution(runId, stageId)),
+      runStoreAttempt(() => store.createStageExecution(runId, stageId)),
     getStageExecution: (runId, stageId, attemptNum) =>
-      attempt(() => store.getStageExecution(runId, stageId, attemptNum)),
+      runStoreAttempt(() => store.getStageExecution(runId, stageId, attemptNum)),
     updateStageExecution: (runId, stageId, attemptNum, patch) =>
-      attempt(() => store.updateStageExecution(runId, stageId, attemptNum, patch)),
+      runStoreAttempt(() => store.updateStageExecution(runId, stageId, attemptNum, patch)),
     listStageExecutions: (runId, stageId) =>
-      attempt(() => store.listStageExecutions(runId, stageId)),
+      runStoreAttempt(() => store.listStageExecutions(runId, stageId)),
     countStageAttempts: (runId, stageId) =>
-      attempt(() => store.countStageAttempts(runId, stageId)),
+      runStoreAttempt(() => store.countStageAttempts(runId, stageId)),
     listInterruptedStageExecutions: () =>
-      attempt(() => store.listInterruptedStageExecutions()),
+      runStoreAttempt(() => store.listInterruptedStageExecutions()),
     setCancelReason: (runId, reason) =>
-      attempt(() => store.setCancelReason(runId, reason)),
-    deleteRun: (runId) => attempt(() => store.deleteRun(runId)),
-    close: () => attempt(() => store.close()),
-    createEvalRun: (input) => attempt(() => store.createEvalRun(input)),
-    insertEvalCases: (evalRunId, cases) =>
-      attempt(() => store.insertEvalCases(evalRunId, cases)),
-    upsertEvalResult: (result) => attempt(() => store.upsertEvalResult(result)),
-    updateEvalRunProgress: (evalRunId, progress) =>
-      attempt(() => store.updateEvalRunProgress(evalRunId, progress)),
-    finishEvalRun: (evalRunId, input) =>
-      attempt(() => store.finishEvalRun(evalRunId, input)),
-    getEvalRun: (evalRunId) => attempt(() => store.getEvalRun(evalRunId)),
-    listEvalRuns: (query) => attempt(() => store.listEvalRuns(query)),
-    listEvalResults: (evalRunId) =>
-      attempt(() => store.listEvalResults(evalRunId)),
-    getEvalCases: (evalRunId) => attempt(() => store.getEvalCases(evalRunId)),
-    putEvalReview: (evalRunId, caseId, repeatIndex, patch) =>
-      attempt(() => store.putEvalReview(evalRunId, caseId, repeatIndex, patch)),
-    getEvalReviews: (evalRunId) =>
-      attempt(() => store.getEvalReviews(evalRunId)),
-    upsertEvalSuggestions: (evalRunId, inputs) =>
-      attempt(() => store.upsertEvalSuggestions(evalRunId, inputs)),
-    listEvalSuggestions: (evalRunId, status) =>
-      attempt(() => store.listEvalSuggestions(evalRunId, status)),
-    dismissEvalSuggestions: (evalRunId, ids) =>
-      attempt(() => store.dismissEvalSuggestions(evalRunId, ids)),
-    acceptEvalSuggestions: (evalRunId, ids) =>
-      attempt(() => store.acceptEvalSuggestions(evalRunId, ids)),
-    upsertTrigger: (input) => attempt(() => store.upsertTrigger(input)),
-    getTrigger: (id) => attempt(() => store.getTrigger(id)),
-    listTriggers: () => attempt(() => store.listTriggers()),
+      runStoreAttempt(() => store.setCancelReason(runId, reason)),
+    deleteRun: (runId) => runStoreAttempt(() => store.deleteRun(runId)),
+    close: () => runStoreAttempt(() => store.close()),
+    upsertTrigger: (input) => runStoreAttempt(() => store.upsertTrigger(input)),
+    getTrigger: (id) => runStoreAttempt(() => store.getTrigger(id)),
+    listTriggers: () => runStoreAttempt(() => store.listTriggers()),
     recordTriggerFired: (id, runId) =>
-      attempt(() => store.recordTriggerFired(id, runId)),
+      runStoreAttempt(() => store.recordTriggerFired(id, runId)),
     setTriggerNextRun: (id, nextRunAt) =>
-      attempt(() => store.setTriggerNextRun(id, nextRunAt)),
+      runStoreAttempt(() => store.setTriggerNextRun(id, nextRunAt)),
     getTriggerAdapterState: (triggerId, key) =>
-      attempt(() => store.getTriggerAdapterState(triggerId, key)),
+      runStoreAttempt(() => store.getTriggerAdapterState(triggerId, key)),
     setTriggerAdapterState: (triggerId, key, value) =>
-      attempt(() => store.setTriggerAdapterState(triggerId, key, value)),
-    ensureProject: (absPath) => attempt(() => store.ensureProject(absPath)),
+      runStoreAttempt(() => store.setTriggerAdapterState(triggerId, key, value)),
+    ensureProject: (absPath) => runStoreAttempt(() => store.ensureProject(absPath)),
     listRegisteredProjects: () =>
-      attempt(() => store.listRegisteredProjects()),
+      runStoreAttempt(() => store.listRegisteredProjects()),
   });
 }

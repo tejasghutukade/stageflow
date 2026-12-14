@@ -2,26 +2,6 @@ import Database from "better-sqlite3";
 import { existsSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import type {
-  CreateEvalRunInput,
-  EvalCaseInput,
-  EvalCaseRow,
-  EvalGraderVersionInput,
-  EvalResultInput,
-  EvalResultWithGrades,
-  EvalReviewPatch,
-  EvalCalibrationInput,
-  EvalCalibrationRow,
-  EvalGraderLabelPatch,
-  EvalGraderLabelRow,
-  EvalReviewRow,
-  EvalRunPage,
-  EvalRunProgress,
-  EvalRunRow,
-  FinishEvalRunInput,
-  ListEvalRunsQuery,
-} from "../../evals/storeTypes.js";
-import type { EvalTargetKind } from "../../evals/constants.js";
 import type { StageEnvelope } from "../../types/envelope.js";
 import type { StageUsage } from "../../types/usage.js";
 import type { FeedbackLoopConfig, InlinePipelineDefinition } from "../../types/pipeline.js";
@@ -79,11 +59,8 @@ import {
   stageDir,
 } from "../workspaceLayout.js";
 import { importDiskRunsIfEmpty } from "./migrateFromDisk.js";
-import * as evalStore from "./evalStore.js";
-import * as calibrationStore from "./calibrationStore.js";
-import * as suggestionStore from "./suggestionStore.js";
-import type { SuggestionStatus } from "../../evals/triage/constants.js";
-import type { SuggestionInput, SuggestionRow } from "../../evals/triage/types.js";
+import { SqliteEvalStore } from "./evalStore.js";
+import type { EvalStorePort } from "../../evals/storePort.js";
 import {
   applyPendingMigrations,
   assertSchemaVersion,
@@ -422,6 +399,7 @@ export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
   readonly revisions: RevisionStore;
   readonly runEvents: RunEventStore;
+  readonly evals: EvalStorePort;
   private migratePromise: Promise<void>;
   private indexedRepairAfterKey = "";
   private onRunTerminal?: RunTerminalHook;
@@ -448,6 +426,7 @@ export class SqliteRunStore implements RunStore {
       assertSchemaVersion(this.db);
       this.revisions = new SqliteRevisionStore(this.db);
       this.runEvents = new SqliteRunEventStore(this.db);
+      this.evals = new SqliteEvalStore(this.db, () => this.ready());
       this.migratePromise = Promise.resolve();
       return;
     }
@@ -456,6 +435,7 @@ export class SqliteRunStore implements RunStore {
     applyPendingMigrations(this.db);
     this.revisions = new SqliteRevisionStore(this.db);
     this.runEvents = new SqliteRunEventStore(this.db);
+    this.evals = new SqliteEvalStore(this.db, () => this.ready());
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
   }
 
@@ -1527,161 +1507,6 @@ export class SqliteRunStore implements RunStore {
     }));
   }
 
-  async createEvalRun(input: CreateEvalRunInput): Promise<EvalRunRow> {
-    await this.ready();
-    return evalStore.createEvalRun(this.db, input);
-  }
-
-  async insertEvalCases(evalRunId: string, cases: EvalCaseInput[]): Promise<void> {
-    await this.ready();
-    evalStore.insertEvalCases(this.db, evalRunId, cases);
-  }
-
-  async upsertEvalResult(result: EvalResultInput): Promise<void> {
-    await this.ready();
-    evalStore.upsertEvalResult(this.db, result);
-  }
-
-  async updateEvalRunProgress(evalRunId: string, progress: EvalRunProgress): Promise<void> {
-    await this.ready();
-    evalStore.updateEvalRunProgress(this.db, evalRunId, progress);
-  }
-
-  async finishEvalRun(evalRunId: string, input: FinishEvalRunInput): Promise<void> {
-    await this.ready();
-    evalStore.finishEvalRun(this.db, evalRunId, input);
-  }
-
-  async getEvalRun(evalRunId: string): Promise<EvalRunRow | null> {
-    await this.ready();
-    return evalStore.getEvalRun(this.db, evalRunId);
-  }
-
-  async getEvalRunByNumber(projectRoot: string, evalId: string, runNumber: number): Promise<EvalRunRow | null> {
-    await this.ready();
-    return evalStore.getEvalRunByNumber(this.db, projectRoot, evalId, runNumber);
-  }
-
-  async listEvalRuns(query: ListEvalRunsQuery): Promise<EvalRunPage> {
-    await this.ready();
-    return evalStore.listEvalRuns(this.db, query);
-  }
-
-  async listEvalResults(evalRunId: string): Promise<EvalResultWithGrades[]> {
-    await this.ready();
-    return evalStore.listEvalResults(this.db, evalRunId);
-  }
-
-  async getEvalResultsForCase(evalRunId: string, caseId: string): Promise<EvalResultWithGrades[]> {
-    await this.ready();
-    return evalStore.getEvalResultsForCase(this.db, evalRunId, caseId);
-  }
-
-  async getEvalCases(evalRunId: string): Promise<EvalCaseRow[]> {
-    await this.ready();
-    return evalStore.getEvalCases(this.db, evalRunId);
-  }
-
-  async putEvalReview(
-    evalRunId: string,
-    caseId: string,
-    repeatIndex: number,
-    patch: EvalReviewPatch,
-  ): Promise<EvalReviewRow> {
-    await this.ready();
-    return evalStore.putEvalReview(this.db, evalRunId, caseId, repeatIndex, patch);
-  }
-
-  async getEvalReviews(evalRunId: string): Promise<EvalReviewRow[]> {
-    await this.ready();
-    return evalStore.getEvalReviews(this.db, evalRunId);
-  }
-
-  async putEvalGraderLabel(
-    evalRunId: string,
-    caseId: string,
-    repeatIndex: number,
-    graderId: string,
-    patch: EvalGraderLabelPatch,
-  ): Promise<EvalGraderLabelRow | null> {
-    await this.ready();
-    return calibrationStore.putEvalGraderLabel(this.db, evalRunId, caseId, repeatIndex, graderId, patch);
-  }
-
-  async listGradedResultKeys(evalRunId: string, graderId: string): Promise<Array<{ caseId: string; repeatIndex: number }>> {
-    await this.ready();
-    return evalStore.listGradedResultKeys(this.db, evalRunId, graderId);
-  }
-
-  async listEvalGraderLabels(evalRunId: string): Promise<EvalGraderLabelRow[]> {
-    await this.ready();
-    return calibrationStore.listEvalGraderLabels(this.db, evalRunId);
-  }
-
-  async listEvalGraderLabelsForEval(projectRoot: string, evalId: string, graderId: string): Promise<EvalGraderLabelRow[]> {
-    await this.ready();
-    return calibrationStore.listEvalGraderLabelsForEval(this.db, projectRoot, evalId, graderId);
-  }
-
-  async insertEvalCalibration(input: EvalCalibrationInput): Promise<EvalCalibrationRow> {
-    await this.ready();
-    return calibrationStore.insertEvalCalibration(this.db, input);
-  }
-
-  async listEvalCalibrations(
-    projectRoot: string,
-    evalId: string,
-    graderId?: string,
-    includeCandidates?: boolean,
-    limit?: number,
-  ): Promise<EvalCalibrationRow[]> {
-    await this.ready();
-    return calibrationStore.listEvalCalibrations(this.db, projectRoot, evalId, graderId, includeCandidates, limit);
-  }
-
-  async listFailureTypes(projectRoot: string, evalId: string): Promise<string[]> {
-    await this.ready();
-    return evalStore.listFailureTypes(this.db, projectRoot, evalId);
-  }
-
-  async recordGraderVersions(
-    projectRoot: string,
-    evalId: string,
-    graders: EvalGraderVersionInput[],
-  ): Promise<Record<string, number>> {
-    await this.ready();
-    return evalStore.recordGraderVersions(this.db, projectRoot, evalId, graders);
-  }
-
-  async listEvalSubjectRefs(evalRunId: string, targetKind: EvalTargetKind): Promise<string[]> {
-    await this.ready();
-    return evalStore.listEvalSubjectRefs(this.db, evalRunId, targetKind);
-  }
-
-  async upsertEvalSuggestions(evalRunId: string, inputs: SuggestionInput[]): Promise<SuggestionRow[]> {
-    await this.ready();
-    return suggestionStore.upsertEvalSuggestions(this.db, evalRunId, inputs);
-  }
-
-  async listEvalSuggestions(evalRunId: string, status?: SuggestionStatus): Promise<SuggestionRow[]> {
-    await this.ready();
-    return suggestionStore.listEvalSuggestions(this.db, evalRunId, status);
-  }
-
-  async dismissEvalSuggestions(evalRunId: string, ids: string[]): Promise<number> {
-    await this.ready();
-    return suggestionStore.dismissEvalSuggestions(this.db, evalRunId, ids);
-  }
-
-  async acceptEvalSuggestions(evalRunId: string, ids: string[]): Promise<{ accepted: number; tagged: number }> {
-    await this.ready();
-    return suggestionStore.acceptEvalSuggestions(this.db, evalRunId, ids);
-  }
-
-  async deleteEvalRun(evalRunId: string): Promise<string[]> {
-    await this.ready();
-    return evalStore.deleteEvalRun(this.db, evalRunId);
-  }
 
   async ensureProject(absPath: string): Promise<string> {
     await this.ready();

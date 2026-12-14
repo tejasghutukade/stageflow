@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import type { EvalStorePort } from "./storePort.js";
 import { calibrationSplitOf } from "./stats.js";
 import type { EvalCalibrationSplit, EvalGraderLabelRow, EvalResultWithGrades } from "./storeTypes.js";
 import { renderTranscript } from "./graders/transcript.js";
@@ -15,7 +16,7 @@ export type CalibrationSampleSource = {
   originalRepeatIndex: number;
 };
 
-export type CalibrationStore = Pick<RunStore, "listEvalGraderLabelsForEval" | "listEvalResults">;
+export type CalibrationStore = Pick<EvalStorePort, "listEvalGraderLabelsForEval" | "listEvalResults">;
 
 function outputKey(caseId: string, output: unknown): string {
   return createHash("sha256")
@@ -50,12 +51,13 @@ export function replayOutput(stored: unknown): CaseOutput | null {
  */
 export async function collectCalibrationSamples(
   store: CalibrationStore,
+  owner: OwnerScope,
   projectRoot: string,
   evalId: string,
   graderId: string,
   split: EvalCalibrationSplit,
 ): Promise<CalibrationSampleSource[]> {
-  const labels = await store.listEvalGraderLabelsForEval(projectRoot, evalId, graderId);
+  const labels = await store.listEvalGraderLabelsForEval(owner, projectRoot, evalId, graderId);
   const resultsByRun = new Map<string, Map<string, EvalResultWithGrades>>();
   const seen = new Set<string>();
   const perCase = new Map<string, number>();
@@ -64,7 +66,7 @@ export async function collectCalibrationSamples(
     if (split !== "all" && calibrationSplitOf(label.caseId) !== split) continue;
     let results = resultsByRun.get(label.evalRunId);
     if (!results) {
-      results = new Map((await store.listEvalResults(label.evalRunId)).map((r) => [`${r.caseId}#${r.repeatIndex}`, r]));
+      results = new Map((await store.listEvalResults(owner, label.evalRunId)).map((r) => [`${r.caseId}#${r.repeatIndex}`, r]));
       resultsByRun.set(label.evalRunId, results);
     }
     const result = results.get(`${label.caseId}#${label.repeatIndex}`);
