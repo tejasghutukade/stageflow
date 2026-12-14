@@ -1,6 +1,7 @@
 import { ConsumerAuthorization } from "../../identity/authorization.js";
+import { MemoryIdentityStore } from "../../identity/memoryStore.js";
 import { createScopeAuthorizationEngine } from "../../identity/scope.js";
-import { ConsumerIdentityStore } from "../../identity/store.js";
+import { memoryIdentityAccess } from "../../identity/store.js";
 import type { ConsumerAuthorization as ConsumerAuthorizationType } from "../../identity/authorization.js";
 import { evalFixturePrincipal, EVAL_CONSUMER_WORKSPACE, type EvalFixturePrincipal } from "./fixtureCatalog.js";
 import { createEvalFixtureAdapter, type EvalFixtureAdapterOptions } from "./fixtureAdapter.js";
@@ -20,23 +21,24 @@ export function createEvalConsumerSession(input: {
 }): EvalConsumerHandle {
   const principal = evalFixturePrincipal(input.principalId);
   if (!principal) throw new Error(`eval principal ${input.principalId} is not in the fixture catalog`);
-  const store = new ConsumerIdentityStore(":memory:", EVAL_CONSUMER_WORKSPACE);
+  const store = new MemoryIdentityStore();
+  const access = memoryIdentityAccess(store, EVAL_CONSUMER_WORKSPACE);
   const auth = new ConsumerAuthorization(
-    store,
+    access,
     createScopeAuthorizationEngine(),
     createEvalFixtureAdapter(input.adapterOptions),
     "eval_fixture_v1",
   );
-  store.registerService(`eval-${input.principalId}`, principal.accountId, {
+  access.port.registerService(access.owner, access.workspaceId, `eval-${input.principalId}`, principal.accountId, {
     ...principal.permission,
     agents: [input.agentId],
   });
-  const live = store.openServiceAuthority(input.agentId);
+  const live = access.sync((logic, owner) => logic.openServiceAuthority(owner, access.workspaceId, input.agentId));
   auth.bind(input.conversationSessionId, live.sessionId, input.agentId, live.principal.revision);
   return {
     auth,
     consumerSessionId: live.sessionId,
     principal,
-    close: () => store.close(),
+    close: () => { void store.close(); },
   };
 }

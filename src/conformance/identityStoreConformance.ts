@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { IdentityStorePort } from "../identity/storePort.js";
+import type { HandoffConnection } from "../identity/storeModel.js";
+import { ConsumerAccessError, type ConsumerPermission } from "../identity/types.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+
+const OTHER = ownerScope("other");
+const WS = "ws";
+const START = 1_700_000_000_000;
+
+const permission = (agent = "support"): ConsumerPermission => ({
+  scope: "own",
+  agents: [agent],
+  actions: ["conversation:use", "order:read"],
+});
+
+function handoff(id = "app", agentId = "support"): HandoffConnection {
+  return {
+    id,
+    issuer: "https://idp.example",
+    agentId,
+    audience: `stageflow:${WS}:${agentId}`,
+    algorithms: ["ES256"],
+    publicJwks: { keys: [{ kty: "EC", crv: "P-256", x: "aa", y: "bb" }] },
+  };
+}
+
+async function admit(store: IdentityStorePort, owner: OwnerScope, subject = "alice", assertion = `assert-${subject}`): Promise<{ token: string; sessionId: string }> {
+  await store.registerHandoff(owner, WS, handoff());
+  await store.assign(owner, WS, "app", subject, subject, "directory", permission());
+  const token = await store.establishSession(owner, WS, "app", "support", subject, assertion, START + 60_000);
+  const authority = await store.authenticate(owner, WS, token, "support");
+  return { token, sessionId: authority.sessionId };
+}
+
+export function defineIdentityStoreConformance(
+  name: string,
+  create: (now: () => number) => IdentityStorePort | Promise<IdentityStorePort>,
+): void {
+  describe(`identity store (${name})`, () => {
+    let now = START;
+    let store: IdentityStorePort;
+
+    beforeEach(async () => {
+      now = START;
+      store = await create(() => now);
+    });
+
+    it("registers a principal and a connection for one owner", async () => {
+      await store.registerHandoff(LOCAL_OWNER, WS, handoff());
+      const id = await store.assign(LOCAL_OWNER, WS, "app", "alice", "acct", "directory", permission());
+      expect((await store.listConnections(LOCAL_OWNER, WS)).map((row) => row.id)).toEqual(["app"]);
+      expect(await store.principalState(LOCAL_OWNER, WS, "app", "alice")).toMatchObject({ id, accountId: "acct", active: true, revision: 1 });
+      expect(await store.listAssignments(LOCAL_OWNER, WS)).toMatchObject([{ id, subject: "alice", active: true }]);
+      expect(() => store.assign(LOCAL_OWNER, WS, "app", "alice", "acct", "directory", permission(), 0)).toThrow(ConsumerAccessError);
+      expect((await store.listAudit(LOCAL_OWNER, WS, 10)).some((row) => row.reason === "permission_assigned")).toBe(true);
+    });
+
+    it("binds a session, rejects a replay, and drops it after expiry or revocation", async () => {
+      const { token, sessionId } = await admit(store, LOCAL_OWNER);
+      await store.bind(LOCAL_OWNER, WS, "chat", sessionId, "support", 1);
+      const live = await store.conversation(LOCAL_OWNER, WS, "chat", sessionId, "support", 1);
+      expect(live.principal.subject).toBe("alice");
+      expect(await store.bindingFor(LOCAL_OWNER, WS, "chat")).toEqual({ sessionId, agentId: "support" });
+      await store.recordDisclosure(LOCAL_OWNER, WS, sessionId, "order-1", "v1");
+      expect(await store.disclosures(LOCAL_OWNER, WS, sessionId)).toEqual([{ resource: "order-1", version: "v1" }]);
+      expect(() => store.establishSession(LOCAL_OWNER, WS, "app", "support", "alice", "assert-alice", START + 60_000)).toThrow();
+      await store.revoke(LOCAL_OWNER, WS, "principal", live.principal.id);
+      expect(() => store.authenticate(LOCAL_OWNER, WS, token, "support")).toThrow(ConsumerAccessError);
+      await store.assign(LOCAL_OWNER, WS, "app", "bob", "bob", "directory", permission());
+      const next = await store.establishSession(LOCAL_OWNER, WS, "app", "support", "bob", "assert-bob", START + 60_000);
+      now = START + 120_000;
+      expect(() => store.authenticate(LOCAL_OWNER, WS, next, "support")).toThrow(ConsumerAccessError);
+    });
+
+    it("uses an OIDC transaction once and records a step-up once", async () => {
+      await store.registerOidc(LOCAL_OWNER, WS, {
+        id: "directory",
+        issuer: "https://idp.example",
+        clientId: "orders-app",
+        agentId: "support",
+        redirectUri: "https://host.example/api/public/chat/abcdefghijklmnop/oidc/callback",
+        algorithms: ["ES256"],
+      }, "client-secret-value");
+      const secret = await store.oidcClientSecret(LOCAL_OWNER, WS, "directory");
+      expect(secret).toBe("client-secret-value");
+      await store.markOidcValidated(LOCAL_OWNER, WS, "directory");
+      await store.markOidcTested(LOCAL_OWNER, WS, "directory");
+      expect(await store.oidcTested(LOCAL_OWNER, WS, "directory")).toBe(true);
+      await store.activateOidc(LOCAL_OWNER, WS, "directory");
+      const state = "state-value-123456";
+      await store.beginOidc(LOCAL_OWNER, WS, state, "directory", "support", "verifier-value-1234", "nonce-value-1234567", "https://host.example/cb", START + 60_000);
+      expect((await store.consumeOidc(LOCAL_OWNER, WS, state)).connectionId).toBe("directory");
+      expect(() => store.consumeOidc(LOCAL_OWNER, WS, state)).toThrow(ConsumerAccessError);
+
+      await store.registerChannel(LOCAL_OWNER, WS, {
+        id: "sms",
+        channelConnectionId: "chan-1",
+        agentId: "help",
+        provider: "telegram",
+        unmappedReply: "Sign in first.",
+        permission: permission("help"),
+      });
+      const principalId = await store.upsertLookupPrincipal(LOCAL_OWNER, WS, "sms", "12345", "acct-1");
+      const opened = await store.openChannelSession(LOCAL_OWNER, WS, "sms", "help", "12345", START + 60_000, "provider_verified");
+      expect(await store.sessionAssurance(LOCAL_OWNER, WS, opened.sessionId)).toBe("provider_verified");
+      await store.insertStepUp(LOCAL_OWNER, WS, { token: "step-up-token-value", channelSessionId: opened.sessionId, agentId: "help", accountId: "acct-1", principalId, expiresAt: START + 60_000 });
+      expect((await store.peekStepUp(LOCAL_OWNER, WS, "step-up-token-value"))?.accountId).toBe("acct-1");
+      expect(await store.consumeStepUp(LOCAL_OWNER, WS, "step-up-token-value")).toMatchObject({ principalId });
+      expect(await store.consumeStepUp(LOCAL_OWNER, WS, "step-up-token-value")).toBeUndefined();
+      expect((await store.listAudit(LOCAL_OWNER, WS, 20)).some((row) => row.reason === "step_up_denied_used")).toBe(true);
+    });
+
+    it("keeps every method inside the owner it was called with", async () => {
+      await store.registerHandoff(LOCAL_OWNER, WS, handoff());
+      await store.assign(LOCAL_OWNER, WS, "app", "alice", "acct", "directory", permission());
+      const token = await store.establishSession(LOCAL_OWNER, WS, "app", "support", "alice", "assert-alice", START + 60_000);
+      const authority = await store.authenticate(LOCAL_OWNER, WS, token, "support");
+      await store.bind(LOCAL_OWNER, WS, "chat", authority.sessionId, "support", 1);
+      await store.recordDisclosure(LOCAL_OWNER, WS, authority.sessionId, "order-1", "v1");
+      await store.audit(LOCAL_OWNER, WS, authority.principal.id, "chat", "allow", "noted");
+      await store.registerOidc(LOCAL_OWNER, WS, {
+        id: "directory", issuer: "https://idp.example", clientId: "orders-app", agentId: "support",
+        redirectUri: "https://host.example/api/public/chat/abcdefghijklmnop/oidc/callback", algorithms: ["ES256"],
+      }, "client-secret-value");
+      await store.markOidcValidated(LOCAL_OWNER, WS, "directory");
+      await store.activateOidc(LOCAL_OWNER, WS, "directory");
+      await store.beginOidc(LOCAL_OWNER, WS, "state-value-123456", "directory", "support", "verifier-value-1234", "nonce-value-1234567", "https://host.example/cb", START + 60_000);
+      await store.registerService(LOCAL_OWNER, WS, "svc", "acct", permission());
+
+      expect(await store.listConnections(OTHER, WS)).toEqual([]);
+      expect(await store.listAssignments(OTHER, WS)).toEqual([]);
+      expect(await store.listAudit(OTHER, WS, 20)).toEqual([]);
+      expect(await store.disclosures(OTHER, WS, authority.sessionId)).toEqual([]);
+      expect(await store.bindingFor(OTHER, WS, "chat")).toBeUndefined();
+      expect(await store.principalState(OTHER, WS, "app", "alice")).toBeUndefined();
+      expect(() => store.connection(OTHER, WS, "app")).toThrow(ConsumerAccessError);
+      expect(() => store.authenticate(OTHER, WS, token, "support")).toThrow(ConsumerAccessError);
+      expect(() => store.resolve(OTHER, WS, authority.sessionId, "support")).toThrow(ConsumerAccessError);
+      expect(() => store.oidcClientSecret(OTHER, WS, "directory")).toThrow(ConsumerAccessError);
+      expect(() => store.consumeOidc(OTHER, WS, "state-value-123456")).toThrow(ConsumerAccessError);
+      expect(() => store.openServiceAuthority(OTHER, WS, "support")).toThrow(ConsumerAccessError);
+
+      await store.registerHandoff(OTHER, WS, handoff());
+      expect((await store.listConnections(LOCAL_OWNER, WS)).some((row) => row.id === "app" && row.kind === "handoff")).toBe(true);
+      expect(await store.listConnections(OTHER, WS)).toHaveLength(1);
+      expect(() => store.registerHandoff(LOCAL_OWNER, "somewhere-else", handoff("other-app"))).toThrow(/another Workspace/);
+    });
+  });
+}

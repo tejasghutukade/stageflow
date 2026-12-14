@@ -1,12 +1,12 @@
 import { createLocalJWKSet, jwtVerify } from "jose";
-import { ConsumerIdentityStore } from "./store.js";
+import type { IdentityAccess } from "./store.js";
 import { ConsumerAccessError } from "./types.js";
 
-export async function admitEmbeddedConsumer(store: ConsumerIdentityStore, connectionId: string, agentId: string, assertion: string,
+export async function admitEmbeddedConsumer(store: IdentityAccess, connectionId: string, agentId: string, assertion: string,
   now: () => number = Date.now): Promise<string> {
   try {
     if (assertion.length > 16_384) throw new Error("invalid");
-    const connection = store.connection(connectionId);
+    const connection = store.sync((logic, owner) => logic.connection(owner, store.workspaceId, connectionId));
     if (connection.agentId !== agentId) throw new Error("invalid");
     const { payload } = await jwtVerify(assertion, createLocalJWKSet(connection.publicJwks), {
       issuer: connection.issuer,
@@ -22,7 +22,10 @@ export async function admitEmbeddedConsumer(store: ConsumerIdentityStore, connec
       || !Number.isInteger(payload.iat) || !Number.isInteger(payload.exp)
       || payload.iat! > Math.floor(now() / 1000) || payload.exp! <= payload.iat! || payload.exp! - payload.iat! > 300
       || payload.workspace !== store.workspaceId || payload.agent !== agentId) throw new Error("invalid");
-    return store.admit(connection, payload.sub, payload.jti, Math.min(payload.exp! * 1000, now() + 300_000));
+    const subject = payload.sub;
+    const assertionId = payload.jti;
+    if (!subject || !assertionId) throw new Error("invalid");
+    return store.sync((logic, owner) => logic.admit(owner, store.workspaceId, connection, subject, assertionId, Math.min(payload.exp! * 1000, now() + 300_000)));
   } catch {
     throw new ConsumerAccessError("identity.verification_required");
   }

@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.31] - 2026-12-13
+
+### Changed
+- Internal: consumer identity store behind an interface; no behaviour change. `ConsumerIdentityStore` remains exported as a deprecated alias of the SQLite implementation. Identity tables record `owner_scope` in `identity/consumer-identity.db` (identity schema version 2).
+
 ## [0.73.30] - 2026-12-14
 
 ### Added

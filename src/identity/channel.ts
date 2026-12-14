@@ -1,5 +1,5 @@
 import type { CustomerDataAdapter, SenderLookup } from "./customerApi.js";
-import type { ConsumerIdentityStore } from "./store.js";
+import type { IdentityAccess } from "./store.js";
 import { CHANNEL_GRANT_MS, CHANNEL_SENDER_CACHE_MS, type ChannelAssurance, type ChannelProvider } from "./types.js";
 
 export type ChannelAdmission =
@@ -33,7 +33,7 @@ export function channelSubject(provider: ChannelProvider, raw: string | undefine
 }
 
 export async function admitChannelSender(
-  store: ConsumerIdentityStore,
+  store: IdentityAccess,
   cache: ChannelSenderCache,
   orders: CustomerDataAdapter,
   input: { agentId: string; channelConnectionId: string; provider: string; sender: string | undefined; conversationId?: string; dmarcPass?: boolean; signal: AbortSignal },
@@ -41,33 +41,34 @@ export async function admitChannelSender(
   if (input.provider !== "imessage" && input.provider !== "telegram" && input.provider !== "agentmail" && input.provider !== "email") {
     return { outcome: "not_required" };
   }
-  const channel = store.findChannelConnection(input.agentId, input.channelConnectionId, input.provider);
+  const channel = store.sync((logic, owner) => logic.findChannelConnection(owner, store.workspaceId, input.agentId, input.channelConnectionId, input.provider));
   if (!channel) return { outcome: "not_required" };
   const deny = (reason: string, principalId: string | null = null): ChannelAdmission => {
-    store.audit(principalId, input.conversationId ?? null, "deny", reason);
+    store.sync((logic, owner) => logic.audit(owner, store.workspaceId, principalId, input.conversationId ?? null, "deny", reason));
     return { outcome: "unmapped", reply: channel.unmappedReply, reason };
   };
   if (!channel.active) return deny("connection_inactive");
   const subject = channelSubject(input.provider, input.sender);
   if (!subject) return deny("sender_malformed");
   if ((input.provider === "agentmail" || input.provider === "email") && input.dmarcPass !== true) return deny("dmarc_failed");
-  const row = store.principalState(channel.id, subject);
+  const row = store.sync((logic, owner) => logic.principalState(owner, store.workspaceId, channel.id, subject));
   if (row && !row.active) return deny("sender_revoked", row.id);
 
   const accountId = await resolveAccount(store, cache, orders, channel.id, input.provider, subject, row, input.signal);
   if (accountId.status !== "account") return deny(accountId.reason, row?.id ?? null);
-  const principalId = store.upsertLookupPrincipal(channel.id, subject, accountId.accountId);
-  const principal = store.principalState(channel.id, subject);
+  const principalId = store.sync((logic, owner) => logic.upsertLookupPrincipal(owner, store.workspaceId, channel.id, subject, accountId.accountId));
+  const principal = store.sync((logic, owner) => logic.principalState(owner, store.workspaceId, channel.id, subject));
   if (!principal?.active || principal.accountId !== accountId.accountId) return deny("sender_unmapped", principal?.id ?? principalId);
 
-  const latest = store.latestChannelSession(principal.id, input.agentId);
-  if (latest && !latest.grantActive && latest.expires > store.currentTime()) return deny("grant_revoked", principal.id);
+  const latest = store.sync((logic, owner) => logic.latestChannelSession(owner, store.workspaceId, principal.id, input.agentId));
+  if (latest && !latest.grantActive && latest.expires > store.sync((logic) => logic.currentTime())) return deny("grant_revoked", principal.id);
 
-  if (input.conversationId) {
-    const binding = store.bindingFor(input.conversationId);
+  const conversationId = input.conversationId;
+  if (conversationId) {
+    const binding = store.sync((logic, owner) => logic.bindingFor(owner, store.workspaceId, conversationId));
     if (binding?.agentId === input.agentId) {
       try {
-        const live = store.resolve(binding.sessionId, input.agentId);
+        const live = store.sync((logic, owner) => logic.resolve(owner, store.workspaceId, binding.sessionId, input.agentId));
         if (live.principal.id === principal.id && live.principal.accountId === accountId.accountId && live.principal.subject === subject) {
           return { outcome: "admitted", sessionId: live.sessionId, accountId: accountId.accountId, assurance: channel.assurance };
         }
@@ -77,12 +78,13 @@ export async function admitChannelSender(
     }
   }
 
-  const opened = store.openChannelSession(channel.id, input.agentId, subject, store.currentTime() + CHANNEL_GRANT_MS, channel.assurance);
+  const expiresAt = store.sync((logic) => logic.currentTime()) + CHANNEL_GRANT_MS;
+  const opened = store.sync((logic, owner) => logic.openChannelSession(owner, store.workspaceId, channel.id, input.agentId, subject, expiresAt, channel.assurance));
   return { outcome: "admitted", sessionId: opened.sessionId, accountId: accountId.accountId, assurance: channel.assurance };
 }
 
 async function resolveAccount(
-  store: ConsumerIdentityStore,
+  store: IdentityAccess,
   cache: ChannelSenderCache,
   orders: CustomerDataAdapter,
   connectionId: string,
@@ -93,7 +95,7 @@ async function resolveAccount(
 ): Promise<{ status: "account"; accountId: string } | { status: "deny"; reason: string }> {
   if (!orders.resolveSender) return manualAccount(row);
   const key = `${store.workspaceId}\0${connectionId}\0${subject}`;
-  const now = store.currentTime();
+  const now = store.sync((logic) => logic.currentTime());
   let lookup = cache.read(key, now) as SenderLookup | undefined;
   if (!lookup) {
     try {

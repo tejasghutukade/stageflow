@@ -11,6 +11,7 @@ export {
   type ArtifactStoreHarness,
 } from "./artifactStoreConformance.js";
 export { defineBlobStoreConformance } from "./blobStoreConformance.js";
+export { defineIdentityStoreConformance } from "./identityStoreConformance.js";
 export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";
 export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
 export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";

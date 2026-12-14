@@ -13,11 +13,11 @@ import {
   type ResourceTypeDefinition,
 } from "./resourceContract.js";
 import {
-  ConsumerIdentityStore,
   type ConsumerAssignmentView,
   type ConsumerAuditView,
   type ConsumerConnectionView,
   type HandoffConnection,
+  type IdentityAccess,
   type OidcConnection,
 } from "./store.js";
 import { sessionContinuityFailure } from "./sessionContinuity.js";
@@ -37,7 +37,7 @@ export class ConsumerAuthorization {
   private readonly senderCache = new ChannelSenderCache();
   private readonly customer: CustomerDataAdapter;
 
-  constructor(private readonly store: ConsumerIdentityStore, private readonly engine: AuthorizationEngine,
+  constructor(private readonly access: IdentityAccess, private readonly engine: AuthorizationEngine,
     customer: CustomerDataAdapter | OrderDataAdapter, readonly policyRevision: string, private readonly oidcAllowLoopback = false,
     private readonly resourceTypes: readonly ResourceTypeDefinition[] = DEFAULT_RESOURCE_TYPES) {
     this.customer = customerAdapterFromInput(customer);
@@ -45,118 +45,118 @@ export class ConsumerAuthorization {
   }
 
   get workspaceId(): string {
-    return this.store.workspaceId;
+    return this.access.workspaceId;
   }
 
   listConnections(): ConsumerConnectionView[] {
-    return this.store.listConnections();
+    return this.access.sync((logic, owner) => logic.listConnections(owner, this.access.workspaceId));
   }
 
   listAssignments(): ConsumerAssignmentView[] {
-    return this.store.listAssignments();
+    return this.access.sync((logic, owner) => logic.listAssignments(owner, this.access.workspaceId));
   }
 
   listAudit(limit: number): ConsumerAuditView[] {
-    return this.store.listAudit(limit);
+    return this.access.sync((logic, owner) => logic.listAudit(owner, this.access.workspaceId, limit));
   }
 
   registerHandoff(connection: HandoffConnection): void {
-    this.store.registerHandoff(connection);
+    this.access.sync((logic, owner) => logic.registerHandoff(owner, this.access.workspaceId, connection));
   }
 
   registerOidc(input: Omit<OidcConnection, "status" | "subjectClaim"> & { freshnessMs?: number }, clientSecret: string, allowLoopback = false): void {
-    this.store.registerOidc(input, clientSecret, allowLoopback);
+    this.access.sync((logic, owner) => logic.registerOidc(owner, this.access.workspaceId, input, clientSecret, allowLoopback));
   }
 
   registerService(id: string, accountId: string, permission: ConsumerPermission): void {
-    this.store.registerService(id, accountId, permission);
+    this.access.sync((logic, owner) => logic.registerService(owner, this.access.workspaceId, id, accountId, permission));
   }
 
   registerChannel(input: { id: string; channelConnectionId: string; agentId: string; provider: "imessage" | "telegram" | "agentmail" | "email"; unmappedReply: string; permission: ConsumerPermission }): void {
-    this.store.registerChannel(input);
+    this.access.sync((logic, owner) => logic.registerChannel(owner, this.access.workspaceId, input));
   }
 
   hasChannelConnection(agentId: string, channelConnectionId: string): boolean {
     return (["imessage", "telegram", "agentmail", "email"] as const).some(
-      (provider) => this.store.findChannelConnection(agentId, channelConnectionId, provider) !== undefined,
+      (provider) => this.access.sync((logic, owner) => logic.findChannelConnection(owner, this.access.workspaceId, agentId, channelConnectionId, provider)) !== undefined,
     );
   }
 
   bindingFor(conversation: string): { sessionId: string; agentId: string } | undefined {
-    return this.store.bindingFor(conversation);
+    return this.access.sync((logic, owner) => logic.bindingFor(owner, this.access.workspaceId, conversation));
   }
 
   admitChannelSender(input: {
     agentId: string; channelConnectionId: string; provider: string; sender: string | undefined;
     conversationId?: string; dmarcPass?: boolean; signal: AbortSignal;
   }): Promise<ChannelAdmission> {
-    return admitChannelSender(this.store, this.senderCache, this.customer, input);
+    return admitChannelSender(this.access, this.senderCache, this.customer, input);
   }
 
   completeStepUp(token: string, signedInAccountId: string): StepUpOutcome {
-    return tryCompleteStepUp(this.store, token, signedInAccountId);
+    return tryCompleteStepUp(this.access, token, signedInAccountId);
   }
 
   completeStepUpFromWebSession(token: string, webSessionId: string, agentId: string): StepUpOutcome {
-    const authority = this.store.resolve(webSessionId, agentId);
-    return tryCompleteStepUp(this.store, token, authority.principal.accountId);
+    const authority = this.access.sync((logic, owner) => logic.resolve(owner, this.access.workspaceId, webSessionId, agentId));
+    return tryCompleteStepUp(this.access, token, authority.principal.accountId);
   }
 
   peekStepUpAccount(token: string): string | undefined {
-    return peekStepUpAccount(this.store, token);
+    return peekStepUpAccount(this.access, token);
   }
 
   /** The agent a pending step-up link belongs to, or undefined when it is unknown, used or expired. */
   stepUpAgent(token: string): string | undefined {
-    return this.store.peekStepUp(token)?.agentId;
+    return this.access.sync((logic, owner) => logic.peekStepUp(owner, this.access.workspaceId, token))?.agentId;
   }
 
   stepUpSignIn(agentId: string): { connectionId: string; slug: string } | undefined {
-    return stepUpSignIn(this.store, agentId);
+    return stepUpSignIn(this.access, agentId);
   }
 
   disableConnection(id: string): void {
-    this.store.disableConnection(id);
+    this.access.sync((logic, owner) => logic.disableConnection(owner, this.access.workspaceId, id));
   }
 
   prepareOidc(connectionId: string): Promise<void> {
-    return prepareOidcConnection(this.store, connectionId, this.oidcAllowLoopback);
+    return prepareOidcConnection(this.access, connectionId, this.oidcAllowLoopback);
   }
 
   markOidcTested(id: string): void {
-    this.store.markOidcTested(id);
+    this.access.sync((logic, owner) => logic.markOidcTested(owner, this.access.workspaceId, id));
   }
 
   oidcTested(id: string): boolean {
-    return this.store.oidcTested(id);
+    return this.access.sync((logic, owner) => logic.oidcTested(owner, this.access.workspaceId, id));
   }
 
   activateOidc(id: string): void {
-    this.store.activateOidc(id);
+    this.access.sync((logic, owner) => logic.activateOidc(owner, this.access.workspaceId, id));
   }
 
   rotateOidcSecret(id: string, clientSecret: string): void {
-    this.store.rotateOidcSecret(id, clientSecret);
+    this.access.sync((logic, owner) => logic.rotateOidcSecret(owner, this.access.workspaceId, id, clientSecret));
   }
 
   setRevocationSource(connectionId: string, url: string | null): void {
-    this.store.setRevocationSource(connectionId, url);
+    this.access.sync((logic, owner) => logic.setRevocationSource(owner, this.access.workspaceId, connectionId, url));
   }
 
   assign(connectionId: string, subject: string, accountId: string, mappingSource: string, permission: ConsumerPermission, expectedRevision?: number): string {
-    return this.store.assign(connectionId, subject, accountId, mappingSource, permission, expectedRevision);
+    return this.access.sync((logic, owner) => logic.assign(owner, this.access.workspaceId, connectionId, subject, accountId, mappingSource, permission, expectedRevision));
   }
 
   revokePrincipal(id: string): void {
-    this.store.revoke("principal", id);
+    this.access.sync((logic, owner) => logic.revoke(owner, this.access.workspaceId, "principal", id));
   }
 
   connectionView(id: string): ConsumerConnectionView | undefined {
-    return this.store.listConnections().find((row) => row.id === id);
+    return this.access.sync((logic, owner) => logic.listConnections(owner, this.access.workspaceId)).find((row) => row.id === id);
   }
 
   oidcSummary(id: string): Record<string, unknown> {
-    const setup = this.store.oidcSetup(id);
+    const setup = this.access.sync((logic, owner) => logic.oidcSetup(owner, this.access.workspaceId, id));
     const listed = this.connectionView(id);
     const summary: Record<string, unknown> = {
       ...setup,
@@ -168,42 +168,42 @@ export class ConsumerAuthorization {
   }
 
   bind(conversation: string, sessionId: string, agentId: string, revision: number): void {
-    this.store.bind(conversation, sessionId, agentId, revision);
+    this.access.sync((logic, owner) => logic.bind(owner, this.access.workspaceId, conversation, sessionId, agentId, revision));
   }
 
   conversation(conversation: string, sessionId: string, agentId: string, revision?: number): ConsumerAuthority {
-    return this.store.conversation(conversation, sessionId, agentId, revision);
+    return this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId, revision));
   }
 
   authenticate(token: string, agentId: string): ConsumerAuthority {
-    return this.store.authenticate(token, agentId);
+    return this.access.sync((logic, owner) => logic.authenticate(owner, this.access.workspaceId, token, agentId));
   }
 
   openServiceAuthority(agentId: string): ConsumerAuthority {
-    return this.store.openServiceAuthority(agentId);
+    return this.access.sync((logic, owner) => logic.openServiceAuthority(owner, this.access.workspaceId, agentId));
   }
 
   narrowAuthority(parent: ConsumerAuthority, childAgentId: string, narrowing: { actions?: string[]; resources?: string[] | null; expiresAt?: number }): ConsumerAuthority {
-    return this.store.narrowAuthority(parent, childAgentId, narrowing);
+    return this.access.sync((logic, owner) => logic.narrowAuthority(owner, this.access.workspaceId, parent, childAgentId, narrowing));
   }
 
   onChange(listener: () => void): () => void {
-    return this.store.onChange(listener);
+    return this.access.subscribe(listener);
   }
 
   async admit(connectionId: string, agentId: string, assertion: string): Promise<ConsumerAdmission> {
-    const token = await admitEmbeddedConsumer(this.store, connectionId, agentId, assertion);
-    const authority = this.store.authenticate(token, agentId);
+    const token = await admitEmbeddedConsumer(this.access, connectionId, agentId, assertion);
+    const authority = this.access.sync((logic, owner) => logic.authenticate(owner, this.access.workspaceId, token, agentId));
     return { token, expiresAt: authority.expiresAt, sessionId: authority.sessionId };
   }
 
   startOidc(connectionId: string, agentId: string): Promise<{ authorizationUrl: string; state: string }> {
-    return startOidcSignIn(this.store, connectionId, agentId, this.oidcAllowLoopback);
+    return startOidcSignIn(this.access, connectionId, agentId, this.oidcAllowLoopback);
   }
 
   async completeOidc(agentId: string, currentUrl: URL): Promise<ConsumerAdmission> {
-    const token = await completeOidcSignIn(this.store, agentId, currentUrl, this.oidcAllowLoopback);
-    const authority = this.store.authenticate(token, agentId);
+    const token = await completeOidcSignIn(this.access, agentId, currentUrl, this.oidcAllowLoopback);
+    const authority = this.access.sync((logic, owner) => logic.authenticate(owner, this.access.workspaceId, token, agentId));
     return { token, expiresAt: authority.expiresAt, sessionId: authority.sessionId };
   }
 
@@ -233,7 +233,7 @@ export class ConsumerAuthorization {
   async preview(accountId: string, scope: ConsumerScope, resources: string[] | null, order: OwnedResource, signal: AbortSignal): Promise<boolean> {
     try {
       return await allowWithinScope(this.engine, {
-        authority: previewAuthority(this.store.workspaceId, accountId, scope, resources, this.store.currentTime()),
+        authority: previewAuthority(this.access.workspaceId, accountId, scope, resources, this.access.sync((logic, owner) => logic.currentTime())),
         action: "order:read", resource: order, policyRevision: this.policyRevision,
       }, signal);
     } catch {
@@ -242,12 +242,12 @@ export class ConsumerAuthorization {
   }
 
   async validateConversation(conversation: string, sessionId: string, agentId: string, revision?: number): Promise<void> {
-    this.store.conversation(conversation, sessionId, agentId, revision);
-    for (const disclosure of this.store.disclosures(sessionId)) {
+    this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId, revision));
+    for (const disclosure of this.access.sync((logic, owner) => logic.disclosures(owner, this.access.workspaceId, sessionId))) {
       const current = await this.authorize(conversation, sessionId, agentId, ORDER_TOOL_ID, { orderId: disclosure.resource }, AbortSignal.timeout(3_000));
       if (current.resource!.version !== disclosure.version) throw new ConsumerAccessError("identity.not_available");
     }
-    this.store.conversation(conversation, sessionId, agentId, revision);
+    this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId, revision));
   }
 
   tools(conversation: string, sessionId: string, agentId: string): ConsumerRuntimeTool[] {
@@ -269,7 +269,7 @@ export class ConsumerAuthorization {
               || before.authority.principal.revision !== after.authority.principal.revision) throw new Error("changed");
             if (result.orderId !== before.resource!.id || typeof result.status !== "string" || result.status.length > 200
               || typeof result.updatedAt !== "string" || !Number.isFinite(Date.parse(result.updatedAt))) throw new Error("invalid");
-            this.store.recordDisclosure(sessionId, before.resource!.id, before.resource!.version);
+            this.access.sync((logic, owner) => logic.recordDisclosure(owner, this.access.workspaceId, sessionId, before.resource!.id, before.resource!.version));
             return JSON.stringify({ orderId: result.orderId, status: result.status, updatedAt: result.updatedAt });
           } catch (error) {
             if (error instanceof ConsumerAccessError && error.code === "identity.step_up_required") throw error;
@@ -288,14 +288,14 @@ export class ConsumerAuthorization {
             const listed = await this.customer.list("orders", ctx.authority, ordersType.listPath!, signal);
             const visible: Array<{ id: string; version: string }> = [];
             for (const row of listed) {
-              const resource = await this.customer.ownership(this.store.workspaceId, "orders", row.id, "orderId", signal);
+              const resource = await this.customer.ownership(this.access.workspaceId, "orders", row.id, "orderId", signal);
               const allowed = await allowWithinScope(this.engine, {
                 authority: ctx.authority, action: "order:read", resource, policyRevision: this.policyRevision,
               }, signal);
               if (!allowed) throw new Error("denied");
               visible.push({ id: row.id, version: row.version });
             }
-            this.store.audit(ctx.authority.principal.id, conversation, "allow", "order_list");
+            this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, ctx.authority.principal.id, conversation, "allow", "order_list"));
             return JSON.stringify({ resources: visible });
           } catch (error) {
             if (error instanceof ConsumerAccessError && error.code === "identity.step_up_required") throw error;
@@ -318,7 +318,7 @@ export class ConsumerAuthorization {
             if (before.authority.principal.revision !== after.authority.principal.revision
               || before.resource!.version !== after.resource!.version) throw new Error("changed");
             if (profile.accountId !== before.resource!.id || typeof profile.displayName !== "string") throw new Error("invalid");
-            this.store.audit(before.authority.principal.id, conversation, "allow", "account_read");
+            this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, before.authority.principal.id, conversation, "allow", "account_read"));
             return JSON.stringify(profile);
           } catch (error) {
             if (error instanceof ConsumerAccessError && error.code === "identity.step_up_required") throw error;
@@ -334,19 +334,19 @@ export class ConsumerAuthorization {
     return this.runResourceGate(conversation, sessionId, agentId, tool, signal, "read", async ({ authority, binding }) => {
       if (authority.resources && args && !authority.resources.includes(args.orderId)) throw new Error("denied");
       const orderId = args!.orderId;
-      const resource = orderOwnership.parse(await this.customer.ownership(this.store.workspaceId, "orders", orderId, "orderId", signal));
-      if (resource.id !== orderId || resource.workspaceId !== this.store.workspaceId) throw new Error("denied");
+      const resource = orderOwnership.parse(await this.customer.ownership(this.access.workspaceId, "orders", orderId, "orderId", signal));
+      if (resource.id !== orderId || resource.workspaceId !== this.access.workspaceId) throw new Error("denied");
       const allowed = await allowWithinScope(this.engine, { authority, action: binding.binding.permissionAction, resource, policyRevision: this.policyRevision }, signal);
-      const current = this.store.conversation(conversation, sessionId, agentId);
+      const current = this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId));
       if (!allowed || signal.aborted || current.principal.revision !== authority.principal.revision) throw new Error("denied");
-      this.store.audit(authority.principal.id, conversation, "allow", "order_read");
+      this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, authority.principal.id, conversation, "allow", "order_read"));
       return { authority, resource };
     }, () => { args = orderInput.parse(input); });
   }
 
   private async authorizeList(conversation: string, sessionId: string, agentId: string, tool: string, signal: AbortSignal): Promise<{ authority: ConsumerAuthority }> {
     return this.runResourceGate(conversation, sessionId, agentId, tool, signal, "list", async ({ authority }) => {
-      const current = this.store.conversation(conversation, sessionId, agentId);
+      const current = this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId));
       if (signal.aborted || current.principal.revision !== authority.principal.revision) throw new Error("denied");
       return { authority };
     });
@@ -355,10 +355,10 @@ export class ConsumerAuthorization {
   private async authorizeAccount(conversation: string, sessionId: string, agentId: string, tool: string, signal: AbortSignal): Promise<{ authority: ConsumerAuthority; resource: OwnedResource }> {
     return this.runResourceGate(conversation, sessionId, agentId, tool, signal, "account_read", async ({ authority, binding }) => {
       const accountId = authority.principal.accountId;
-      const resource = orderOwnership.parse(await this.customer.ownership(this.store.workspaceId, "account", accountId, "accountId", signal));
-      if (resource.id !== accountId || resource.workspaceId !== this.store.workspaceId || resource.ownerAccountId !== accountId) throw new Error("denied");
+      const resource = orderOwnership.parse(await this.customer.ownership(this.access.workspaceId, "account", accountId, "accountId", signal));
+      if (resource.id !== accountId || resource.workspaceId !== this.access.workspaceId || resource.ownerAccountId !== accountId) throw new Error("denied");
       const allowed = await allowWithinScope(this.engine, { authority, action: binding.binding.permissionAction, resource, policyRevision: this.policyRevision }, signal);
-      const current = this.store.conversation(conversation, sessionId, agentId);
+      const current = this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId));
       if (!allowed || signal.aborted || current.principal.revision !== authority.principal.revision) throw new Error("denied");
       return { authority, resource };
     });
@@ -378,17 +378,18 @@ export class ConsumerAuthorization {
     let denyReason = "order_not_available";
     try {
       prepare?.();
-      authority = this.store.conversation(conversation, sessionId, agentId);
+      authority = this.access.sync((logic, owner) => logic.conversation(owner, this.access.workspaceId, conversation, sessionId, agentId));
       const protection = await this.protectionFailure(authority, signal);
       if (protection) {
         denyReason = protection;
         throw new Error("denied");
       }
       const required = requiredAssurance(tool);
-      const currentAssurance = this.store.sessionAssurance(authority.sessionId);
+      const live = authority;
+      const currentAssurance = this.access.sync((logic, owner) => logic.sessionAssurance(owner, this.access.workspaceId, live.sessionId));
       if (!assuranceMeets(currentAssurance, required)) {
         denyReason = "assurance_insufficient";
-        if (this.store.sessionProtection(authority.sessionId).kind === "channel") this.raiseStepUp(authority, conversation);
+        if (this.access.sync((logic, owner) => logic.sessionProtection(owner, this.access.workspaceId, live.sessionId)).kind === "channel") this.raiseStepUp(live, conversation);
         throw new Error("denied");
       }
       const binding = resolveResourceTool(this.resourceTypes, tool);
@@ -399,7 +400,7 @@ export class ConsumerAuthorization {
       return await finish({ authority, binding });
     } catch (error) {
       if (error instanceof ConsumerAccessError && error.code === "identity.step_up_required") throw error;
-      this.store.audit(authority?.principal.id ?? null, conversation, "deny", denyReason);
+      this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, authority?.principal.id ?? null, conversation, "deny", denyReason));
       throw new ConsumerAccessError("identity.not_available");
     }
   }
@@ -407,35 +408,35 @@ export class ConsumerAuthorization {
   private raiseStepUp(authority: ConsumerAuthority, conversation: string): never {
     const origin = resolveStepUpOrigin();
     if (!origin) {
-      this.store.audit(authority.principal.id, conversation, "deny", "step_up_origin_missing");
+      this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, authority.principal.id, conversation, "deny", "step_up_origin_missing"));
       throw new ConsumerAccessError("identity.step_up_required");
     }
     const signIn = this.stepUpSignIn(authority.agentId);
     if (!signIn) {
-      this.store.audit(authority.principal.id, conversation, "deny", "step_up_sign_in_missing");
+      this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, authority.principal.id, conversation, "deny", "step_up_sign_in_missing"));
       throw new ConsumerAccessError("identity.step_up_required");
     }
     const slug = signIn.slug;
-    const issued = issueStepUp(this.store, {
+    const issued = issueStepUp(this.access, {
       channelSessionId: authority.sessionId,
       agentId: authority.agentId,
       accountId: authority.principal.accountId,
       principalId: authority.principal.id,
       slug,
     }, origin);
-    this.store.audit(authority.principal.id, conversation, "deny", "assurance_insufficient");
+    this.access.sync((logic, owner) => logic.audit(owner, this.access.workspaceId, authority.principal.id, conversation, "deny", "assurance_insufficient"));
     throw new ConsumerStepUpRequired(issued.reply);
   }
 
   private async protectionFailure(authority: ConsumerAuthority, signal: AbortSignal): Promise<string | null> {
-    const protection = this.store.sessionProtection(authority.sessionId);
+    const protection = this.access.sync((logic, owner) => logic.sessionProtection(owner, this.access.workspaceId, authority.sessionId));
     return sessionContinuityFailure(
       protection,
       authority,
-      this.store.currentTime(),
+      this.access.sync((logic, owner) => logic.currentTime()),
       signal,
-      () => (protection.hasRefresh ? refreshOidcEvidence(this.store, authority.sessionId, this.oidcAllowLoopback) : Promise.resolve(false)),
-      (id) => { this.store.revoke("principal", id); },
+      () => (protection.hasRefresh ? refreshOidcEvidence(this.access, authority.sessionId, this.oidcAllowLoopback) : Promise.resolve(false)),
+      (id) => { this.access.sync((logic, owner) => logic.revoke(owner, this.access.workspaceId, "principal", id)); },
     );
   }
 }
