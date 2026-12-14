@@ -777,7 +777,12 @@ export async function bootstrapStageflowHost(
   startup.add(() => stopArtifactSearchRepair());
   await hostBootCall(() => manager.attachWaitingStages());
   await hostBootCall(() => manager.reconcileOrphanedStages());
-  await hostBootCall(() => manager.sweepBrowserSessions().catch(() => undefined));
+  // Profile locks and browser sessions are machine-wide; their runs are judged live against this Host's run store.
+  // Only a Host that opened the local store owns them. A Host on an injected store cannot see the local Host's
+  // runs, so it would take a live session or lock for an orphan.
+  if (options.store === undefined) {
+    await hostBootCall(() => manager.sweepBrowserSessions().catch(() => undefined));
+  }
   await hostBootCall(() => manager.autoResumeInterruptedStages());
   await hostBootCall(() => manager.resumeNextEngineRuns());
   await hostBootCall(() => manager.resumeStalledSchedules());

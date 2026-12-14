@@ -90,6 +90,7 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 
 - Run workspaces, where stages read and write files: the run store's `getWorkspaceDir`.
 - Host configuration, credentials, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
+- Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 
 Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents, functions, A2A and the artifact search index.

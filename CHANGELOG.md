@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - The next engine (`SF_ENGINE=next`) no longer requires the SQLite run store: it uses the `RunEventStore` the Host was given, else the run store's own log, and projects into the injected `RunStore`.
 - With an injected run store that is not SQLite, email trigger rules are kept in memory instead of `<project>/.stageflow/email-triggers.db`.
+- A Host with an injected run store no longer reclaims browser profile locks or closes leftover browser sessions at start. Those are shared by every Host on the machine, and judging them against the injected store closed a local Host's live sessions. A Host on the local run store still does both.
 
 ## [0.73.33] - 2026-12-14
 
