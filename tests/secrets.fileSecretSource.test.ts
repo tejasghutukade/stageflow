@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createFileSecretSource } from "../src/secrets/fileSecretSource.js";
-import { describeSecretSourceConformance } from "./helpers/secretSourceConformance.js";
+import { defineSecretSourceConformance } from "../src/conformance/secretSourceConformance.js";
 
-describeSecretSourceConformance("file", async () => {
+defineSecretSourceConformance("file", async () => {
   const credentialRoot = await mkdtemp(path.join(tmpdir(), "sf-secret-source-"));
   return {
     source: createFileSecretSource({ credentialRoot, home: credentialRoot }),

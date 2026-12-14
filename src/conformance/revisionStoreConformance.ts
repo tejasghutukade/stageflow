@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { compilePipelineRevision, type PipelineRevision, type RevisionSources } from "../../src/catalog/revision.js";
-import type { RevisionStore } from "../../src/catalog/revisionStore.js";
-import { catalogPath } from "../../src/config/catalogSource.js";
-import { createMemoryCatalogSource } from "../../src/config/memoryCatalogSource.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../../src/owner/ownerScope.js";
+import { compilePipelineRevision, type PipelineRevision, type RevisionSources } from "../catalog/revision.js";
+import type { RevisionStore } from "../catalog/revisionStore.js";
+import { catalogPath } from "../config/catalogSource.js";
+import { createMemoryCatalogSource } from "../config/memoryCatalogSource.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 export type RevisionStoreFixture = {
   store: RevisionStore;
@@ -19,7 +19,7 @@ async function compile(prompt: string): Promise<{ revision: PipelineRevision; so
   return outcome.value;
 }
 
-export function describeRevisionStoreConformance(
+export function defineRevisionStoreConformance(
   name: string,
   make: () => RevisionStoreFixture | Promise<RevisionStoreFixture>,
 ): void {

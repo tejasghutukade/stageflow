@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AgentApproval, AgentDelivery, AgentSession, AgentSpan, AgentTurn } from "../../src/agents/store.js";
-import type { AgentStorePort, AppendRevisionInput } from "../../src/agents/storePort.js";
-import { agentDefinitionSchema } from "../../src/config/loadAgent.js";
-import { LOCAL_OWNER, ownerScope } from "../../src/owner/ownerScope.js";
+import type { AgentApproval, AgentDelivery, AgentSession, AgentSpan, AgentTurn } from "../agents/store.js";
+import type { AgentStorePort, AppendRevisionInput } from "../agents/storePort.js";
+import { agentDefinitionSchema } from "../config/loadAgent.js";
+import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
 
 const OTHER = ownerScope("other");
 const NOW = "2026-10-15T12:00:00.000Z";
@@ -110,7 +110,7 @@ function delivery(turnId: string, sessionId: string, extra: Partial<AgentDeliver
 }
 
 /** Shared behaviour every `AgentStorePort` implementation must have. */
-export function agentStoreConformance(name: string, create: () => Promise<AgentStorePort> | AgentStorePort): void {
+export function defineAgentStoreConformance(name: string, create: () => Promise<AgentStorePort> | AgentStorePort): void {
   describe(`AgentStore conformance: ${name}`, () => {
     it("allows at most one pending approval per session", async () => {
       const store = await create();

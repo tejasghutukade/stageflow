@@ -5,7 +5,7 @@ import { afterEach, describe } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
-import { agentStoreConformance } from "./helpers/agentStoreConformance.js";
+import { defineAgentStoreConformance } from "../src/conformance/agentStoreConformance.js";
 
 const closers: Array<{ close(): void }> = [];
 
@@ -14,9 +14,9 @@ afterEach(() => {
 });
 
 describe("agent store", () => {
-  agentStoreConformance("memory", () => new MemoryAgentStore());
+  defineAgentStoreConformance("memory", () => new MemoryAgentStore());
 
-  agentStoreConformance("sqlite", () => {
+  defineAgentStoreConformance("sqlite", () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-agent-store-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(connection);

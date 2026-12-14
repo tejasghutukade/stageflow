@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `STAGEFLOW_ENGINE_SHADOW=1` follows each new run with the next engine without acting. It logs whether the engines agree and writes `engine-shadow.json` in the run workspace. Off by default. A Host restart drops the shadow for that run (`incomplete`) and the real run continues.
 
+## [0.73.29] - 2026-12-13
+
+### Added
+- `stageflow/kernel`: a package entry with the kernel interfaces (`OwnerScope`, `BlobStore`, `RunEventStore`, `RevisionStore`, `TimerStore`, `InboundEventStore`, `RunQueue`, `SecretSource`, `ModelAccess`, `ToolExecutor`, `WorkspaceSnapshots`, `AgentStorePort`, `ArtifactStorePort`, `RunStore`), their in-memory implementations and the helpers an implementation needs. No Host wiring.
+- `stageflow/conformance`: a package entry with the suites Core runs against its own implementations, one `define*Conformance` function per interface, so another implementation can be tested with the same checks. `vitest` is an optional peer dependency used only by this entry. Both entries follow semver; an interface change is a breaking change for other implementations and its changelog line says so. See `docs/kernel-interfaces.md`.
+
 ## [0.73.28] - 2026-12-13
 
 ### Changed

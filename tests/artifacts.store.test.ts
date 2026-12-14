@@ -8,7 +8,7 @@ import { ownerSearchText } from "../src/artifacts/owners.js";
 import { artifactSearchTagsText } from "../src/artifacts/search.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { SqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { artifactRow, artifactStoreConformance, type ArtifactSeed, type ArtifactStoreHarness } from "./helpers/artifactStoreConformance.js";
+import { artifactRow, defineArtifactStoreConformance, type ArtifactSeed, type ArtifactStoreHarness } from "../src/conformance/artifactStoreConformance.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 
 const closers: Array<{ close(): void }> = [];
@@ -76,7 +76,7 @@ function seedSqlite(db: Database.Database, { owner, artifact, versions = [], sna
 }
 
 describe("artifact store", () => {
-  artifactStoreConformance("memory", (): ArtifactStoreHarness => {
+  defineArtifactStoreConformance("memory", (): ArtifactStoreHarness => {
     const evalSessions = new Set<string>();
     const store = new MemoryArtifactStore({ isEvalSession: (id) => evalSessions.has(id) });
     return {
@@ -87,7 +87,7 @@ describe("artifact store", () => {
     };
   });
 
-  artifactStoreConformance("sqlite", (): ArtifactStoreHarness => {
+  defineArtifactStoreConformance("sqlite", (): ArtifactStoreHarness => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-artifact-store-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(connection);

@@ -72,7 +72,7 @@ Rules every implementation keeps:
 - The run must exist and belong to the owner, for reads and appends: otherwise `EVENT_RUN_NOT_FOUND`.
 - Errors carry the code and the run id, never payload content.
 
-The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`tests/helpers/runEventStoreConformance.ts`).
+The SQLite implementation stores events in the `run_events` table (migration 035) and appends in one `BEGIN IMMEDIATE` transaction; the primary key `(run_id, seq)` backs the check. Deleting a run deletes its events. `MemoryRunEventStore` keeps its data on the instance, for tests. Both run the same conformance suite (`src/conformance/runEventStoreConformance.ts`, published as `stageflow/conformance`; see [Kernel interfaces](kernel-interfaces.md)).
 
 `src/engine/` imports only types from `src/runtime/` (plus `dagTraversal.ts`, `cloneSchedule.ts` and `functionRouteSelection.ts`); join and readiness rules live in `src/config/joinReadiness.ts`, shared with the scheduler, and no `fs`, `child_process` or SQLite.
 

@@ -7,15 +7,15 @@ import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { MemoryWorkspaceSnapshots } from "../src/toolExecutor/memoryWorkspaceSnapshots.js";
 import { LocalWorkspaceSnapshots, bindWorkspaceSnapshots } from "../src/toolExecutor/workspaceSnapshots.js";
-import { workspaceSnapshotsConformance } from "./helpers/workspaceSnapshotsConformance.js";
+import { defineWorkspaceSnapshotsConformance } from "../src/conformance/workspaceSnapshotsConformance.js";
 
-workspaceSnapshotsConformance("local", () => new LocalWorkspaceSnapshots(), {
+defineWorkspaceSnapshotsConformance("local", () => new LocalWorkspaceSnapshots(), {
   copiesContent: false,
   discardInvalidatesRestore: false,
   keepsModes: true,
 });
 
-workspaceSnapshotsConformance(
+defineWorkspaceSnapshotsConformance(
   "memory",
   (scratch) => new MemoryWorkspaceSnapshots(new MemoryBlobStore(), { restoreParent: scratch }),
   { copiesContent: true, discardInvalidatesRestore: true, keepsModes: true },

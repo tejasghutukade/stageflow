@@ -1,7 +1,7 @@
 import { chmod } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerScope, type OwnerScope } from "../../src/owner/ownerScope.js";
-import { SecretSourceError, type SecretSource, type SecretSourceErrorCode } from "../../src/secrets/secretSource.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { SecretSourceError, type SecretSource, type SecretSourceErrorCode } from "../secrets/secretSource.js";
 
 export type SecretSourceFixture = {
   source: SecretSource;
@@ -30,7 +30,7 @@ async function expectCode(run: Promise<unknown>, code: SecretSourceErrorCode): P
   expect(error.message).toBe(code);
 }
 
-export function describeSecretSourceConformance(name: string, makeSource: () => SecretSourceFixture | Promise<SecretSourceFixture>): void {
+export function defineSecretSourceConformance(name: string, makeSource: () => SecretSourceFixture | Promise<SecretSourceFixture>): void {
   describe(`SecretSource conformance: ${name}`, () => {
     let fixture: SecretSourceFixture;
     let source: SecretSource;

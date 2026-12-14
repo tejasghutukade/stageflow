@@ -15,7 +15,7 @@ import {
 import { LocalBlobStore } from "../src/blobs/localBlobStore.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
-import { blobStoreConformance } from "./helpers/blobStoreConformance.js";
+import { defineBlobStoreConformance } from "../src/conformance/blobStoreConformance.js";
 
 const roots: string[] = [];
 
@@ -29,8 +29,8 @@ afterAll(async () => {
   await Promise.all(roots.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-blobStoreConformance("memory", () => new MemoryBlobStore());
-blobStoreConformance("local", () => {
+defineBlobStoreConformance("memory", () => new MemoryBlobStore());
+defineBlobStoreConformance("local", () => {
   const root = path.join(tmpdirSync(), "artifacts");
   return new LocalBlobStore({ namespaces: { artifacts: () => root } });
 });

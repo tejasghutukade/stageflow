@@ -162,6 +162,8 @@
     "src/config/workshopCatalogRepair.ts",
     "src/config/writeDataset.ts",
     "src/config/writeEval.ts",
+    "src/conformance/secretSourceConformance.ts",
+    "src/conformance/workspaceSnapshotsConformance.ts",
     "src/diagnostics/checks.ts",
     "src/email/accounts.ts",
     "src/email/attachments.ts",

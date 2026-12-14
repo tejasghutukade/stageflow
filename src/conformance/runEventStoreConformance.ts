@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { RunEventStoreError, type RunEventStore } from "../../src/engine/eventStore.js";
-import type { NewRunEvent, RunEvent } from "../../src/engine/events.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../../src/owner/ownerScope.js";
+import { RunEventStoreError, type RunEventStore } from "../engine/eventStore.js";
+import type { NewRunEvent, RunEvent } from "../engine/events.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 export type RunEventStoreFixture = {
   store: RunEventStore;
@@ -34,7 +34,7 @@ async function code(promise: Promise<unknown>): Promise<string | undefined> {
   }
 }
 
-export function describeRunEventStoreConformance(
+export function defineRunEventStoreConformance(
   name: string,
   make: () => RunEventStoreFixture | Promise<RunEventStoreFixture>,
 ): void {
