@@ -1,5 +1,6 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

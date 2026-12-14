@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createServer, type Server } from "node:http";
 import { createMcpHttpHandler, type McpHttpHandler } from "../src/mcp/server.js";
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";

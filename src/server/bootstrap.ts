@@ -425,7 +425,7 @@ export async function bootstrapStageflowHost(
   const modelAccess = options.modelAccess ?? createHostModelAccess();
   const providerAuthContext: ProviderAuthContext | undefined =
     options.providerAuthContext ??
-    { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess) };
+    { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess, hostOwner) };
   const providerBoot = options.skipHostConfig
     ? undefined
     : await hostBootCall(() =>
