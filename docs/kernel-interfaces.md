@@ -56,7 +56,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineAgentStoreConformance` | `AgentStorePort` |
 | `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed` and `markEvalSession`, because artifact writes are not on the port yet |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
-| `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade and owner isolation |
+| `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |

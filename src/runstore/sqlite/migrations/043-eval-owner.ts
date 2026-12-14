@@ -16,7 +16,8 @@ const TABLES = [
 /**
  * Every eval row records the owner scope it belongs to. Existing rows are the local owner.
  * Run numbers, grader versions and failure types are per owner, so the tables keyed by
- * project and eval are rebuilt with the owner in their key, and so is the run number index.
+ * project and eval are rebuilt with the owner in their key, and so is the run number index. The
+ * per-eval list index gains the owner too and replaces `eval_runs_eval`.
  */
 export const MIGRATION_043 = {
   version: 43,
@@ -69,6 +70,7 @@ ALTER TABLE eval_failure_types_owner RENAME TO eval_failure_types;
 
 DROP INDEX eval_runs_number;
 CREATE UNIQUE INDEX eval_runs_number ON eval_runs (owner_scope, project_root, eval_id, run_number);
+DROP INDEX eval_runs_eval;
 CREATE INDEX idx_eval_runs_owner ON eval_runs (owner_scope, project_root, eval_id, created_at DESC);
 CREATE INDEX idx_eval_calibrations_owner ON eval_calibrations (owner_scope, project_root, eval_id, grader_id, created_at);
 `);

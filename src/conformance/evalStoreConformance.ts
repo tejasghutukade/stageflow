@@ -577,6 +577,29 @@ export function defineEvalStoreConformance(
         expect(await store.listEvalCalibrations(OTHER, ROOT, "triage")).toEqual([]);
         expect(await store.listEvalCalibrations(LOCAL_OWNER, ROOT, "triage")).toHaveLength(1);
       });
+
+      it("keeps each owner's failure-type vocabulary, even for the same name", async () => {
+        const ours = await seededRun();
+        const theirs = await seededRun({}, OTHER);
+        await store.upsertEvalResult(LOCAL_OWNER, result(ours.evalRunId, "a"));
+        await store.upsertEvalResult(OTHER, result(theirs.evalRunId, "a"));
+        await store.putEvalReview(LOCAL_OWNER, ours.evalRunId, "a", 0, { tags: ["Tone"] });
+        await store.putEvalReview(OTHER, theirs.evalRunId, "a", 0, { tags: ["tone", "Length"] });
+        expect(await store.listFailureTypes(LOCAL_OWNER, ROOT, "triage")).toEqual(["Tone"]);
+        expect((await store.listFailureTypes(OTHER, ROOT, "triage")).sort()).toEqual(["Length", "tone"]);
+        expect((await store.getEvalReviews(LOCAL_OWNER, ours.evalRunId))[0]?.tags).toEqual(["Tone"]);
+      });
+
+      it("lists every owner that holds an eval run", async () => {
+        expect(await store.listEvalOwners()).toEqual([]);
+        await store.createEvalRun(OTHER, runInput());
+        await store.createEvalRun(LOCAL_OWNER, runInput());
+        await store.createEvalRun(LOCAL_OWNER, runInput({ evalId: "other" }));
+        expect((await store.listEvalOwners()).map((o) => o.id)).toEqual(["local", "other"]);
+        const [only] = (await store.listEvalRuns(OTHER, { limit: 10 })).items;
+        await store.deleteEvalRun(OTHER, only!.evalRunId);
+        expect((await store.listEvalOwners()).map((o) => o.id)).toEqual(["local"]);
+      });
     });
   });
 }

@@ -112,6 +112,11 @@ export interface EvalStorePort {
   dismissEvalSuggestions(owner: OwnerScope, evalRunId: string, ids: string[]): Promise<number>;
   /** Pending only; adds the failure type and `bucket:` tags through the review write path, in one write. */
   acceptEvalSuggestions(owner: OwnerScope, evalRunId: string, ids: string[]): Promise<{ accepted: number; tagged: number }>;
+  /**
+   * Every owner that holds at least one eval run, sorted by id. Host maintenance only (boot recovery,
+   * session sweeps), which runs outside any request; no request path calls it.
+   */
+  listEvalOwners(): Promise<OwnerScope[]>;
 }
 
 /** The eval rows and the owner a read is for: what the read model helpers take as `store`. */

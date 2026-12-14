@@ -1,4 +1,7 @@
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { runWithOwner } from "../src/owner/context.js";
+import { scopeOf } from "../src/server/evalRouteContext.js";
+import { runByIdOr404 } from "../src/evals/read/api.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -590,6 +593,66 @@ describe("EvalRunManager.recoverOnBoot", () => {
       expect(run!.finishedAt).not.toBeNull();
     }
     expect(await manager.recoverOnBoot()).toEqual([]);
+  });
+});
+
+describe("EvalRunManager: request owner", () => {
+  const OTHER = ownerScope("other");
+
+  it("runs under the owner that started it, and other owners neither see nor control the run", async () => {
+    const runner = fakeRunner({ delayMs: 200 });
+    const manager = makeManager(fake(), runner);
+    const { evalRunId, runNumber } = await runWithOwner(OTHER, () => start(manager));
+    expect(runNumber).toBe(1);
+    await waitFor(() => runner.calls.length > 0);
+
+    expect(await store.evals.getEvalRun(LOCAL_OWNER, evalRunId)).toBeNull();
+    expect(manager.getLive(evalRunId)).toBeNull();
+    await expect(manager.cancel(evalRunId)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+    await expect(manager.awaitFinished(evalRunId, 10)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+    await expect(runByIdOr404(scopeOf({ store }), evalRunId)).rejects.toMatchObject({ code: "EVAL_RUN_NOT_FOUND" });
+
+    const { finished, run } = await runWithOwner(OTHER, () => manager.awaitFinished(evalRunId, 10_000));
+    expect(finished).toBe(true);
+    expect(run).toMatchObject({ status: "completed", resultsDone: 8 });
+    expect(await store.evals.listEvalResults(OTHER, evalRunId)).toHaveLength(8);
+    expect(await store.evals.listEvalResults(LOCAL_OWNER, evalRunId)).toEqual([]);
+    expect((await runWithOwner(OTHER, () => runByIdOr404(scopeOf({ store }), evalRunId))).evalRunId).toBe(evalRunId);
+    expect((await start(makeManager(fake(), fakeRunner()))).runNumber).toBe(1);
+  });
+
+  it("recovers interrupted runs of every owner at boot", async () => {
+    const mk = (owner: typeof OTHER, evalId: string) =>
+      store.evals.createEvalRun(owner, {
+        projectRoot: root,
+        evalId,
+        evalPath: `evals/${evalId}.eval.yaml`,
+        evalHash: "h",
+        targetKind: "stage",
+        targetRef: { file: "stages/review.yaml" },
+        targetVersionHash: "t",
+        datasetPath: "datasets/d.jsonl",
+        datasetHash: "d",
+        config: {},
+        configFingerprint: "abcd1234",
+        configComponents: {},
+        status: "running",
+        repeats: 1,
+        passThreshold: 0.8,
+        maxCostUsd: 1,
+        casesTotal: 2,
+        resultsTotal: 2,
+        engineName: "fake",
+        engineVersion: "1",
+        stageflowVersion: "9.9.9",
+        startedVia: "cli",
+      });
+    const ours = await mk(LOCAL_OWNER, "e1");
+    const theirs = await mk(OTHER, "e2");
+    const recovered = await makeManager(fake(), fakeRunner()).recoverOnBoot();
+    expect(recovered.sort()).toEqual([ours.evalRunId, theirs.evalRunId].sort());
+    expect(await store.evals.getEvalRun(OTHER, theirs.evalRunId)).toMatchObject({ status: "failed" });
+    expect(await store.evals.getEvalRun(LOCAL_OWNER, ours.evalRunId)).toMatchObject({ status: "failed" });
   });
 });
 

@@ -10,7 +10,7 @@ import {
   newEvalRunId,
   normalizeEvalTags,
 } from "../../evals/storeRules.js";
-import type { OwnerScope } from "../../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../../owner/ownerScope.js";
 import * as calibrationStore from "./calibrationStore.js";
 import * as suggestionStore from "./suggestionStore.js";
 import type {
@@ -976,5 +976,15 @@ export class SqliteEvalStore implements EvalStorePort {
 
   acceptEvalSuggestions(owner: OwnerScope, evalRunId: string, ids: string[]): Promise<{ accepted: number; tagged: number }> {
     return this.run(() => suggestionStore.acceptEvalSuggestions(this.db, owner, evalRunId, ids));
+  }
+
+  listEvalOwners(): Promise<OwnerScope[]> {
+    return this.run(() =>
+      (
+        this.db.prepare(`SELECT DISTINCT owner_scope FROM eval_runs ORDER BY owner_scope`).all() as Array<{
+          owner_scope: string;
+        }>
+      ).map((row) => ownerScope(row.owner_scope)),
+    );
   }
 }

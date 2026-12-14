@@ -41,6 +41,7 @@ const METHODS = [
   "listEvalSuggestions",
   "dismissEvalSuggestions",
   "acceptEvalSuggestions",
+  "listEvalOwners",
 ] as const satisfies ReadonlyArray<keyof EvalStorePort>;
 
 type MissingMethods = Exclude<keyof EvalStorePort, (typeof METHODS)[number]>;

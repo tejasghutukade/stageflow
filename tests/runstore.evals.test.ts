@@ -174,7 +174,7 @@ describe("migration 015", () => {
       expect.arrayContaining([
         "runs_origin",
         "eval_runs_number",
-        "eval_runs_eval",
+        "idx_eval_runs_owner",
         "eval_runs_status",
         "eval_results_stage_run",
       ]),

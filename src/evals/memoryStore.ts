@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import type { EvalTargetKind } from "./constants.js";
 import { EvalStoreError } from "./storeError.js";
 import type { EvalStorePort } from "./storePort.js";
@@ -617,6 +617,10 @@ export class MemoryEvalStore implements EvalStorePort {
       accepted += 1;
     }
     return { accepted, tagged };
+  }
+
+  async listEvalOwners(): Promise<OwnerScope[]> {
+    return [...new Set([...this.runs.values()].map((run) => run.owner))].sort(byteCompare).map(ownerScope);
   }
 }
 
