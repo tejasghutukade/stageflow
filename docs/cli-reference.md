@@ -579,7 +579,7 @@ sf publish <pipeline-file|agent-id> --channel <name> [--revision <hash|n>] [--js
 
 - **`<pipeline-file>`**: a `*.pipeline.yaml` path inside the project, relative to the current directory. An argument that ends in `.pipeline.yaml` or `.pipeline.yml`, or contains a `/`, is a pipeline file. Anything else is an agent id.
 - **`--channel`**: lowercase letters, digits, `.`, `_` or `-`, at most 64 characters. `latest` is reserved and refused.
-- **`--revision`**: a pipeline revision hash (`sha256:…`), or an agent revision number. Without it, a pipeline's current files are compiled and stored, and an agent's current revision (the one a new session takes) is used.
+- **`--revision`**: a pipeline revision hash (`sha256:…`), or an agent revision number. Without it, a pipeline's current files are compiled and stored, and an agent's file is read first, the way the Host reads it, and its current revision (the one a new session takes) is used. An agent file with an invalid edit is refused with `agent.invalid`, because its current revision would not be what the file says; name a stored revision with `--revision` to publish anyway.
 
 It writes the run store under `$STAGEFLOW_HOME` directly, with or without a running Host.
 
@@ -601,9 +601,9 @@ It writes the run store under `$STAGEFLOW_HOME` directly, with or without a runn
 | Exit | When |
 |------|------|
 | `0` | Published |
-| `1` | Refused: missing arguments, `channel.reserved`, `channel.invalid_name`, `revision.not_found`, `agent.not_found` (an agent with no stored revision), `pipeline.invalid` (the files don't compile), `pipeline.outside_project` |
+| `1` | Refused: missing arguments, `channel.reserved`, `channel.invalid_name`, `revision.not_found`, `agent.not_found` (no agent file or stored revision), `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed` (the agent file could not be read), `pipeline.invalid` (the files don't compile), `pipeline.outside_project` |
 
-HTTP: `POST /api/channels` with `{ "target": "pipeline:<path>" | "agent:<id>", "channel", "revision"?, "project_root"? }` returns the same fields without `ok` (`404` for `revision.not_found` and `agent.not_found`, `400` otherwise). `GET /api/channels?target=…` returns `{ target, channels: [{ channel, revision, updated_at }] }`. MCP: [`publish_channel`](mcp.md).
+HTTP: `POST /api/channels` with `{ "target": "pipeline:<path>" | "agent:<id>", "channel", "revision"?, "project_root"? }` returns the same fields without `ok` (`404` for `revision.not_found` and `agent.not_found`, `422` for `agent.invalid`, `500` for `agent.sync_failed`, `400` otherwise). `GET /api/channels?target=…` returns `{ target, channels: [{ channel, revision, updated_at }] }`. MCP: [`publish_channel`](mcp.md).
 
 ## `sf envelope get`
 

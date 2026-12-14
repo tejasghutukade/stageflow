@@ -119,13 +119,16 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       if ((kind !== "pipeline" && kind !== "agent") || value.length === 0) {
         return schemaError('target must be "pipeline:<path>" or "agent:<id>"');
       }
-      if (kind === "agent" && revision === undefined) {
-        await deps.agentService?.get(projectRoot, value).catch(() => undefined);
-      }
       const connection = sqliteConnectionFromStore(store);
       const result = await triggerDep(() =>
         publishChannel(
-          { store, ...(connection ? { agents: new SqliteAgentStore(connection) } : {}) },
+          {
+            store,
+            ...(connection ? { agents: new SqliteAgentStore(connection) } : {}),
+            ...(deps.agentService
+              ? { syncAgent: async (root: string, agentId: string) => { await deps.agentService!.get(root, agentId); } }
+              : {}),
+          },
           {
             owner: getRequestOwner(),
             target:

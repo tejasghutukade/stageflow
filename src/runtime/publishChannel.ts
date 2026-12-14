@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { agentProjectKey } from "../agents/store.js";
+import { isAgentError } from "../agents/errors.js";
 import {
   CatalogChannelError,
   type ChannelRecord,
@@ -22,7 +23,9 @@ export type ChannelFailureCode =
   | "revision.not_found"
   | "pipeline.outside_project"
   | "pipeline.invalid"
-  | "agent.not_found";
+  | "agent.not_found"
+  | "agent.invalid"
+  | "agent.sync_failed";
 
 export type ChannelFailure = { ok: false; code: ChannelFailureCode; message: string; status: number };
 
@@ -42,10 +45,22 @@ export type ChannelServiceDeps = {
   store: RunStore;
   /** Needed for agent targets; without it an agent target fails with agent.not_found. */
   agents?: AgentStorePort;
+  /**
+   * Brings an agent's stored revisions up to date with its file. Called before publishing an agent's current
+   * revision, so a file edited since the Host last read it is what gets published.
+   */
+  syncAgent?: (projectRoot: string, agentId: string) => Promise<void>;
 };
 
 function failure(code: ChannelFailureCode, message: string): ChannelFailure {
-  const status = code === "revision.not_found" || code === "agent.not_found" ? 404 : 400;
+  const status =
+    code === "revision.not_found" || code === "agent.not_found"
+      ? 404
+      : code === "agent.invalid"
+        ? 422
+        : code === "agent.sync_failed"
+          ? 500
+          : 400;
   return { ok: false, code, message, status };
 }
 
@@ -75,9 +90,26 @@ export async function publishChannel(
   let compiled = false;
   if (target.kind === "agent") {
     if (revision === undefined) {
+      if (deps.syncAgent) {
+        try {
+          await deps.syncAgent(input.target.projectRoot, target.agentId);
+        } catch (error) {
+          if (!(isAgentError(error) && error.code === "agent.not_found")) {
+            const detail = error instanceof Error ? error.message : String(error);
+            return failure("agent.sync_failed", `Could not read agent ${target.agentId}'s file: ${detail}`);
+          }
+        }
+      }
       const row = await deps.agents?.getDefinition(input.owner, target.projectKey, target.agentId);
-      if (!row || row.currentRevision <= 0) {
+      if (!row || row.currentRevision <= 0 || row.archived) {
         return failure("agent.not_found", `Agent ${target.agentId} has no stored revision in this project`);
+      }
+      // An invalid edit leaves the last valid revision current; publishing it would not be what the file says.
+      if (row.issues.length > 0) {
+        return failure(
+          "agent.invalid",
+          `Agent ${target.agentId}'s file has problems; fix it, or pass --revision to publish a stored revision`,
+        );
       }
       revision = row.currentRevision;
     } else if (typeof revision === "string") {

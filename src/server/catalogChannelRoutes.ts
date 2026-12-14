@@ -53,7 +53,11 @@ export async function handleCatalogChannelRoutes(
 ): Promise<boolean> {
   if (pathname !== "/api/channels") return false;
   const { json } = ctx;
-  const deps = { store: ctx.store, ...(ctx.agents ? { agents: ctx.agents } : {}) };
+  const deps = {
+    store: ctx.store,
+    ...(ctx.agents ? { agents: ctx.agents } : {}),
+    ...(ctx.syncAgent ? { syncAgent: ctx.syncAgent } : {}),
+  };
 
   if (method === "GET") {
     const projectRoot = await ctx.resolveProjectRoot(url.searchParams.get("project_root") ?? undefined, false);
@@ -95,9 +99,6 @@ export async function handleCatalogChannelRoutes(
     if (!target) {
       json(res, 400, { error: TARGET_HELP, code: "channel.invalid_target" });
       return true;
-    }
-    if (target.kind === "agent" && revision === undefined) {
-      await ctx.syncAgent?.(projectRoot, target.agentId).catch(() => undefined);
     }
     const published = await publishChannel(deps, {
       owner: getRequestOwner(),

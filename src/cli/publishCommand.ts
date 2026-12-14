@@ -1,5 +1,6 @@
 import path from "node:path";
 import { Effect } from "effect";
+import { AgentService } from "../agents/service.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import { runEffect } from "../effect/runEffect.js";
 import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
@@ -94,11 +95,20 @@ export async function runPublishCommand(
 
   const store = options.store ?? createRunStore({ rootDir: globalStageflowHome() });
   const connection = sqliteConnectionFromStore(store);
+  const agentStore = connection ? new SqliteAgentStore(connection) : undefined;
+  // Reads the agent's file into the store first, as the Host would, so its current revision is the file on disk.
+  const agentService = agentStore ? new AgentService({ store: agentStore }) : undefined;
   const result = await runEffect(
     Effect.tryPromise({
       try: () =>
         publishChannel(
-          { store, ...(connection ? { agents: new SqliteAgentStore(connection) } : {}) },
+          {
+            store,
+            ...(agentStore ? { agents: agentStore } : {}),
+            ...(agentService
+              ? { syncAgent: async (root: string, agentId: string) => { await agentService.get(root, agentId); } }
+              : {}),
+          },
           {
             owner: options.owner ?? LOCAL_OWNER,
             target,

@@ -3,10 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
-import { agentProjectKey } from "../src/agents/store.js";
 import { runPublishCommand } from "../src/cli/publishCommand.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
-import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
+import { createRunStore } from "../src/runstore/createStore.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { startTestService } from "./helpers/testInProcessService.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
@@ -50,19 +49,9 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-function seedAgentRevision(agentId: string, revision: number): void {
-  const db = sqliteConnectionFromStore(store)!;
-  const now = new Date().toISOString();
-  const projectKey = agentProjectKey(root);
-  db.prepare(
-    `INSERT INTO agent_revisions (owner_scope, project_key, agent_id, revision, definition_json, yaml_text, source, created_at)
-     VALUES (?, ?, ?, ?, '{}', '', 'file', ?)`,
-  ).run(LOCAL_OWNER.id, projectKey, agentId, revision, now);
-  db.prepare(
-    `INSERT INTO agent_definitions (owner_scope, project_key, agent_id, current_revision, archived, file_hash, issues_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 0, NULL, '[]', ?, ?)
-     ON CONFLICT DO UPDATE SET current_revision = excluded.current_revision`,
-  ).run(LOCAL_OWNER.id, projectKey, agentId, revision, now, now);
+async function writeAgent(instructions: string): Promise<void> {
+  await mkdir(path.join(root, "agents"), { recursive: true });
+  await writeFile(path.join(root, "agents", "helper.agent.yaml"), `id: helper\nname: Helper\ninstructions: ${instructions}\n`);
 }
 
 async function publish(args: string[]) {
@@ -115,19 +104,33 @@ describe("sf publish", () => {
     expect(missing.errors.join("\n")).toMatch(/--channel/);
   });
 
-  it("publishes an agent's current revision, or a named one", async () => {
+  it("publishes an agent's file as it is now, or a named revision", async () => {
     const none = await publish(["helper", "--channel", "stable", "--json"]);
     expect(none).toMatchObject({ code: 1, json: { code: "agent.not_found" } });
 
-    seedAgentRevision("helper", 1);
-    seedAgentRevision("helper", 2);
-    const current = await publish(["helper", "--channel", "stable", "--json"]);
-    expect(current).toMatchObject({ code: 0, json: { target: { kind: "agent", agentId: "helper" }, revision: 2 } });
+    await writeAgent("Be helpful.");
+    const first = await publish(["helper", "--channel", "stable", "--json"]);
+    expect(first).toMatchObject({ code: 0, json: { target: { kind: "agent", agentId: "helper" }, revision: 1 } });
+
+    // Edited since anything last read it: publish reads the file first, so the edit is what gets published.
+    await writeAgent("Be brief.");
+    const edited = await publish(["helper", "--channel", "stable", "--json"]);
+    expect(edited).toMatchObject({ code: 0, json: { revision: 2 } });
 
     const named = await publish(["helper", "--channel", "stable", "--revision", "1", "--json"]);
     expect(named).toMatchObject({ code: 0, json: { revision: 1 } });
     const unknown = await publish(["helper", "--channel", "stable", "--revision", "9", "--json"]);
     expect(unknown).toMatchObject({ code: 1, json: { code: "revision.not_found" } });
+  });
+
+  it("refuses to publish an agent whose file has an invalid edit", async () => {
+    await writeAgent("Be helpful.");
+    expect((await publish(["helper", "--channel", "stable", "--json"])).code).toBe(0);
+    await writeFile(path.join(root, "agents", "helper.agent.yaml"), "id: helper\nname: Helper\nnot_a_field: true\n");
+    const refused = await publish(["helper", "--channel", "stable", "--json"]);
+    expect(refused).toMatchObject({ code: 1, json: { code: "agent.invalid" } });
+    // A stored revision can still be named explicitly.
+    expect((await publish(["helper", "--channel", "stable", "--revision", "1", "--json"])).code).toBe(0);
   });
 });
 
@@ -162,6 +165,15 @@ describe("channels API and MCP tool", () => {
 
       const badTarget = await fetch(`${service.baseUrl}/api/channels?target=nope`);
       expect(badTarget.status).toBe(400);
+
+      await writeAgent("Be helpful.");
+      const agentPosted = await fetch(`${service.baseUrl}/api/channels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "agent:helper", channel: "stable" }),
+      });
+      expect(agentPosted.status).toBe(200);
+      expect(await agentPosted.json()).toMatchObject({ target: { kind: "agent", agentId: "helper" }, revision: 1 });
 
       const tool = await mcpCall(service.baseUrl, "publish_channel", { target, channel: "beta", revision: body.revision });
       expect(tool).toMatchObject({ isError: false, payload: { channel: "beta", revision: body.revision, compiled: false } });
