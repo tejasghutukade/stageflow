@@ -132,6 +132,11 @@ type TriggerFire = {
   seq: number;
 };
 
+/** A map key that keeps one owner's ids apart from another's. */
+function ownerKey(owner: OwnerScope, id: string): string {
+  return `${owner.id}\0${id}`;
+}
+
 function notFound(what: string, id: string): Error {
   return new Error(`${what} not found: ${id}`);
 }
@@ -168,7 +173,6 @@ export class MemoryRunStore implements RunStore {
   private readonly forks = new Map<string, Array<ForkGenerationRecord & { seq: number }>>();
   private readonly projects = new Set<string>();
   private readonly triggers = new Map<string, TriggerRecord>();
-  private readonly triggerOwners = new Map<string, string>();
   private readonly fires: TriggerFire[] = [];
   private readonly adapterState = new Map<string, { value: string; updated_at: string }>();
 
@@ -211,7 +215,7 @@ export class MemoryRunStore implements RunStore {
       if (existing) return existing;
     }
     if (input.submission) {
-      const existing = this.submissions.get(input.submission.key);
+      const existing = this.submissions.get(ownerKey(input.owner, input.submission.key));
       if (existing) throw new RunSubmissionExistsError({ ...existing });
     }
     const runId = input.runId ?? newRunId();
@@ -261,7 +265,7 @@ export class MemoryRunStore implements RunStore {
       seq: this.seq++,
     });
     if (input.submission) {
-      this.submissions.set(input.submission.key, {
+      this.submissions.set(ownerKey(input.owner, input.submission.key), {
         key: input.submission.key,
         requestHash: input.submission.requestHash,
         runId,
@@ -284,8 +288,8 @@ export class MemoryRunStore implements RunStore {
   }
 
   async getRunBySubmission(owner: OwnerScope, key: string): Promise<RunSubmissionRecord | null> {
-    const row = this.submissions.get(key);
-    return row && this.ownsRun(owner, row.runId) ? { ...row } : null;
+    const row = this.submissions.get(ownerKey(owner, key));
+    return row ? { ...row } : null;
   }
 
   private run(runId: string): RunRecord {
@@ -1103,45 +1107,41 @@ export class MemoryRunStore implements RunStore {
 
   async upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord> {
     const now = new Date().toISOString();
-    const existing = this.triggers.get(input.id);
+    const key = ownerKey(owner, input.id);
+    const existing = this.triggers.get(key);
     if (existing) {
-      if (this.triggerOwners.get(input.id) !== owner.id) throw new Error(`Trigger not found after upsert: ${input.id}`);
       existing.definition_ref = input.definitionRef;
       existing.enabled = input.enabled;
       existing.updated_at = now;
     } else {
-      this.triggers.set(input.id, {
+      this.triggers.set(key, {
         id: input.id,
         definition_ref: input.definitionRef,
         enabled: input.enabled,
         created_at: now,
         updated_at: now,
       });
-      this.triggerOwners.set(input.id, owner.id);
     }
-    return clone(this.triggers.get(input.id)!);
+    return clone(this.triggers.get(key)!);
   }
 
   async getTrigger(owner: OwnerScope, id: string): Promise<TriggerRecord | null> {
-    return this.ownsTrigger(owner, id) ? clone(this.triggers.get(id) ?? null) : null;
+    return clone(this.triggers.get(ownerKey(owner, id)) ?? null);
   }
 
   async listTriggers(owner: OwnerScope): Promise<TriggerRecord[]> {
+    const prefix = ownerKey(owner, "");
     return clone(
-      [...this.triggers.values()]
-        .filter((row) => this.ownsTrigger(owner, row.id))
+      [...this.triggers.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, row]) => row)
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     );
   }
 
-  private ownsTrigger(owner: OwnerScope, id: string): boolean {
-    return this.triggers.has(id) && this.triggerOwners.get(id) === owner.id;
-  }
-
-  /** Another owner's trigger is `Trigger not found`, like a missing one. */
   private trigger(owner: OwnerScope, id: string): TriggerRecord {
-    const row = this.triggers.get(id);
-    if (!row || !this.ownsTrigger(owner, id)) throw notFound("Trigger", id);
+    const row = this.triggers.get(ownerKey(owner, id));
+    if (!row) throw notFound("Trigger", id);
     return row;
   }
 

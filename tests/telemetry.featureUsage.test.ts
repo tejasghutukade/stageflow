@@ -373,7 +373,7 @@ connections:
     try {
       const registered = await store.ensureProject(LOCAL_OWNER, project);
       const db = sqliteConnectionFromStore(store)!;
-      const roots = await catalogRootsForArtifacts(store);
+      const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
       const body = {
         ownerScope: LOCAL_OWNER, owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
         projectRoot: registered,

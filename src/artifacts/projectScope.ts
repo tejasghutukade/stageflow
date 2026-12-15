@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
 import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type CanonicalProject = {
   id: string;
@@ -15,8 +16,9 @@ export function setArtifactCatalogRootsForTests(roots: CatalogRoot[] | undefined
   extraRootsForTests = roots ?? [];
 }
 
-export async function catalogRootsForArtifacts(store: RunStore): Promise<CatalogRoot[]> {
-  const resolved = await resolveCatalogRoots({ store });
+/** Catalog roots for artifact project ids: `owner`'s registered projects, else the request owner's. */
+export async function catalogRootsForArtifacts(store: RunStore, owner?: OwnerScope): Promise<CatalogRoot[]> {
+  const resolved = await resolveCatalogRoots({ store, ...(owner !== undefined ? { owner } : {}) });
   if (extraRootsForTests.length === 0) return resolved;
   return [...resolved, ...extraRootsForTests];
 }

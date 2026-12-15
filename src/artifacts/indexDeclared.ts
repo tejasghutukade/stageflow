@@ -18,7 +18,6 @@ import type { StageEnvelope } from "../types/envelope.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import { contentTypeForKind, inferStaticKind } from "./kinds.js";
 import { artifactSearchBodyKind, extractSearchBody, readBoundedSearchFile } from "./search.js";
-import { ownerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, IndexedWriteRow } from "./storePort.js";
 import {
   ArtifactKeyError,
@@ -105,19 +104,16 @@ export async function indexDeclaredDeliverables(input: {
   envelope: StageEnvelope;
 }): Promise<void> {
   const { owner } = input;
-  const meta = await input.store.readRunMeta(owner, input.runId);
-  if (meta === undefined) return;
-  const storeOwner = ownerScope(meta.ownerScope);
+  const identity = await input.store.readRunIdentity(owner, input.runId);
+  if (identity === undefined) return;
   if (input.envelope.status !== "success" || input.envelope.artifacts.length === 0) {
-    await input.artifacts.clearIndexedAttempt(storeOwner, {
+    await input.artifacts.clearIndexedAttempt(owner, {
       runId: input.runId,
       stageId: input.stageId,
       attempt: input.attempt,
     });
     return;
   }
-  const identity = await input.store.readRunIdentity(owner, input.runId);
-  if (identity === undefined) return;
   const run = {
     pipeline_id: identity.pipelineId,
     project_root: identity.projectRoot,
@@ -132,7 +128,7 @@ export async function indexDeclaredDeliverables(input: {
     console.error(`Artifact index skipped ${input.runId}/${input.stageId}: ${message}`);
     return;
   }
-  const roots = await catalogRootsForArtifacts(input.store);
+  const roots = await catalogRootsForArtifacts(input.store, owner);
   const project = canonicalProjectWireId(storedProjectValue(run.project_root, roots), roots);
   if (project.id.includes("::")) {
     console.error(
@@ -168,7 +164,7 @@ export async function indexDeclaredDeliverables(input: {
     row.title = titles[index] ?? row.title;
   });
 
-  await input.artifacts.writeIndexedAttempt(storeOwner, {
+  await input.artifacts.writeIndexedAttempt(owner, {
     runId: input.runId,
     stageId: input.stageId,
     attempt: input.attempt,

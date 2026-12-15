@@ -278,7 +278,7 @@ describe("publish and version artifacts", () => {
   it("rolls back version, source, and attempt rows when the insert fails", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     setPublishVersionInsertFailureForTests(true);
     await expect(
       publishArtifact(sqlitePublishStores(db), {

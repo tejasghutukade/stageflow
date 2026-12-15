@@ -127,7 +127,7 @@ describe("live program budgets", () => {
     const bindings = ids.map((id) => ({ id: `b_${id}`, function: id, args: {} }));
     validateProgram(program);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const live = manifest(program, bindings);
     const calls: string[] = [];
     const started = performance.now();

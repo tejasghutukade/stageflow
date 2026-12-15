@@ -1215,10 +1215,16 @@ export function defineRunStoreConformance(
         await store.upsertTrigger(owner, { id: "t1", definitionRef: "a.trigger.yaml", enabled: true });
         expect(await store.getTrigger(other, "t1")).toBeNull();
         expect(await store.listTriggers(other)).toEqual([]);
-        await expect(store.upsertTrigger(other, { id: "t1", definitionRef: "b.trigger.yaml", enabled: false })).rejects.toThrow();
-        expect((await store.getTrigger(owner, "t1"))?.definition_ref).toBe("a.trigger.yaml");
         await expect(store.recordTriggerFired(other, "t1", "r")).rejects.toThrow("Trigger not found: t1");
         await expect(store.setTriggerNextRun(other, "t1", "2030-01-01T00:00:00.000Z")).rejects.toThrow("Trigger not found: t1");
+
+        // The same id under another owner is that owner's own trigger.
+        const theirs = await store.upsertTrigger(other, { id: "t1", definitionRef: "b.trigger.yaml", enabled: false });
+        expect(theirs).toMatchObject({ id: "t1", definition_ref: "b.trigger.yaml", enabled: false });
+        expect((await store.getTrigger(owner, "t1"))?.definition_ref).toBe("a.trigger.yaml");
+        expect((await store.listTriggers(other)).map((t) => t.definition_ref)).toEqual(["b.trigger.yaml"]);
+        await store.setTriggerNextRun(other, "t1", "2030-01-01T00:00:00.000Z");
+        expect((await store.getTrigger(owner, "t1"))?.next_run_at).toBeUndefined();
 
         await store.recordTriggerFired(owner, "t1", "run-a");
         await store.recordTriggerFireFailed(other, "t1", { code: "x", message: "y" });
@@ -1229,6 +1235,20 @@ export function defineRunStoreConformance(
         await store.setTriggerAdapterState(other, "t1", "cursor", "theirs");
         expect(await store.getTriggerAdapterState(owner, "t1", "cursor")).toBe("mine");
         expect((await store.getTriggerAdapterStateMeta(other, "t1", "cursor"))?.value).toBe("theirs");
+      });
+
+      it("keeps dispatch keys and submission keys per owner", async () => {
+        const mine = await create({ runId: "mine", dispatchKey: "dk", submission: { key: "sub", requestHash: "h1" } });
+        expect(mine).toMatchObject({ runId: "mine", created: true });
+        const theirs = await create({ runId: "theirs", owner: other, dispatchKey: "dk", submission: { key: "sub", requestHash: "h2" } });
+        expect(theirs).toMatchObject({ runId: "theirs", created: true });
+        expect((await store.readRunMeta(other, "theirs")).ownerScope).toBe("tenant-b");
+        expect(await store.findRunByDispatchKey?.(owner, "dk")).toMatchObject({ runId: "mine" });
+        expect(await store.findRunByDispatchKey?.(other, "dk")).toMatchObject({ runId: "theirs" });
+        expect(await store.getRunBySubmission(owner, "sub")).toEqual({ key: "sub", requestHash: "h1", runId: "mine" });
+        expect(await store.getRunBySubmission(other, "sub")).toEqual({ key: "sub", requestHash: "h2", runId: "theirs" });
+        expect(await create({ runId: "again", owner: other, dispatchKey: "dk" })).toMatchObject({ runId: "theirs", created: false });
+        await expect(create({ runId: "dup", submission: { key: "sub", requestHash: "h1" } })).rejects.toBeInstanceOf(RunSubmissionExistsError);
       });
 
       it("keeps registered projects per owner", async () => {

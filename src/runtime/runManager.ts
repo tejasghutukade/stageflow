@@ -1823,7 +1823,8 @@ export class RunManager {
     if (!submission.key.trim() || submission.key.length > 256 || !/^[a-f0-9]{64}$/.test(submission.requestHash)) {
       return { ok: false, status: 400, reason: "Submission requires a key and SHA-256 request hash" };
     }
-    const pending = this.submissionsInFlight.get(submission.key);
+    const inFlightKey = `${input.owner.id}\0${submission.key}`;
+    const pending = this.submissionsInFlight.get(inFlightKey);
     if (pending) {
       if (pending.requestHash !== submission.requestHash) {
         return { ok: false, status: 409, reason: "Submission key was already used for different input" };
@@ -1832,11 +1833,11 @@ export class RunManager {
       return result.ok ? { ...result, reused: true } : result;
     }
     const result = this.startSubmittedRun(input, submission);
-    this.submissionsInFlight.set(submission.key, { requestHash: submission.requestHash, result });
+    this.submissionsInFlight.set(inFlightKey, { requestHash: submission.requestHash, result });
     try {
       return await result;
     } finally {
-      this.submissionsInFlight.delete(submission.key);
+      this.submissionsInFlight.delete(inFlightKey);
     }
   }
 
@@ -3904,13 +3905,13 @@ export class RunManager {
     }
 
     if (!(await this.isProjectRootAvailable(next.entry.projectRoot))) {
-      await this.cancelRun(runId, PROJECT_ROOT_UNAVAILABLE_REASON);
+      await this.cancelRunAs(owner, runId, PROJECT_ROOT_UNAVAILABLE_REASON);
       return "cancelled";
     }
 
     const diskGate = await this.checkDiskFloorAdmission();
     if (diskGate !== undefined) {
-      await this.cancelRun(runId, INSUFFICIENT_DISK_CANCEL_REASON);
+      await this.cancelRunAs(owner, runId, INSUFFICIENT_DISK_CANCEL_REASON);
       return "cancelled";
     }
 
@@ -3960,7 +3961,8 @@ export class RunManager {
         callerId = pending.callerId ?? meta.caller_id ?? null;
         const loadedTask = loadTaskFromYamlOutcome(taskYaml, pending.taskLabel);
         if (!loadedTask.ok) {
-          await this.cancelRun(
+          await this.cancelRunAs(
+            owner,
             runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
@@ -3974,7 +3976,8 @@ export class RunManager {
           `run ${runId} task`,
         );
         if (!loadedTask.ok) {
-          await this.cancelRun(
+          await this.cancelRunAs(
+            owner,
             runId,
             loadedTask.issues[0]?.message ?? "Invalid task",
           );
@@ -3983,7 +3986,8 @@ export class RunManager {
         task = loadedTask.value;
         const bindingOutcome = resolveWorkspaceBinding(task, {});
         if (!bindingOutcome.ok) {
-          await this.cancelRun(
+          await this.cancelRunAs(
+            owner,
             runId,
             bindingOutcome.issues[0]?.message ?? "Invalid workspace binding",
           );
@@ -4002,19 +4006,19 @@ export class RunManager {
         if (meta.pipeline_source === "inline") {
           const body = await this.options.store.readPipelineBody(owner, runId);
           if (body === null || body === "") {
-            await this.cancelRun(runId, "pipeline_body unavailable after restart");
+            await this.cancelRunAs(owner, runId, "pipeline_body unavailable after restart");
             return "cancelled";
           }
           try {
             pipeline = JSON.parse(body) as InlinePipelineDefinition;
           } catch {
-            await this.cancelRun(runId, "pipeline_body invalid after restart");
+            await this.cancelRunAs(owner, runId, "pipeline_body invalid after restart");
             return "cancelled";
           }
         } else if (meta.pipeline_path) {
           pipeline = normalizeCatalogPath(meta.pipeline_path);
         } else {
-          await this.cancelRun(runId, "pipeline_path unavailable after restart");
+          await this.cancelRunAs(owner, runId, "pipeline_path unavailable after restart");
           return "cancelled";
         }
         taskPath = meta.task_path;
@@ -4026,7 +4030,8 @@ export class RunManager {
         };
       }
     } catch (err) {
-      await this.cancelRun(
+      await this.cancelRunAs(
+        owner,
         runId,
         err instanceof Error ? err.message : String(err),
       );
@@ -4140,9 +4145,14 @@ export class RunManager {
           : err instanceof Error
             ? err.message
             : String(err);
-      await this.cancelRun(runId, reason);
+      await this.cancelRunAs(owner, runId, reason);
       return "cancelled";
     }
+  }
+
+  /** Cancels a run as its owner, for Host work (the admission drain) that holds the owner but runs outside its context. */
+  private cancelRunAs(owner: OwnerScope, runId: string, reason: string): Promise<CancelRunResult> {
+    return runWithOwner(owner, () => this.cancelRun(runId, reason));
   }
 
   private clearReservation(provisionalId: string): void {

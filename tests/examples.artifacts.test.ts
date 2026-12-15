@@ -62,7 +62,7 @@ describe("examples/artifacts publish integration", () => {
     const db = sqliteConnectionFromStore(store);
     expect(db).toBeDefined();
     if (!db) return;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
 
     const reportMd = "# Weekly\n";
     const tableCsv = "metric,value\ndemo,1\n";

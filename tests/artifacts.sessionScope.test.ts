@@ -56,7 +56,7 @@ async function openStore() {
     `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
      VALUES (?, 'helper', 1, 0, '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,
   ).run(agentProjectKey(project));
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   return { db, roots, project };
 }
 

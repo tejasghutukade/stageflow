@@ -521,7 +521,7 @@ export class SqliteRunStore implements RunStore {
 
     this.db.transaction(() => {
       if (input.submission) {
-        const existing = this.readSubmission(input.submission.key);
+        const existing = this.readSubmission(input.owner, input.submission.key);
         if (existing) throw new RunSubmissionExistsError(existing);
       }
       const inserted = this.db
@@ -530,7 +530,7 @@ export class SqliteRunStore implements RunStore {
           (run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, dispatch_key, owner_scope, catalog_revision, engine)
          VALUES
           (@run_id, @pipeline_id, @task_id, @task_yaml, @status, @created_at, @updated_at, @checkout_root, @pipeline_dag_json, @git_sha, @ci_pr_url, @ci_job_url, @pipeline_path, @task_path, @project_root, @repository, @ref, @resolved_sha, @run_branch, @git_author_name, @git_author_email, @pipeline_source, @pipeline_body, @caller_id, @origin, @run_manifest, @skip_gates, @dispatch_key, @owner_scope, @catalog_revision, @engine)
-          ON CONFLICT(dispatch_key) DO NOTHING`,
+          ON CONFLICT(owner_scope, dispatch_key) DO NOTHING`,
       )
       .run({
         run_id: runId,
@@ -573,14 +573,15 @@ export class SqliteRunStore implements RunStore {
       });
       if (!inserted.changes) return;
       if (input.submission) {
-        this.db.prepare("INSERT INTO run_submissions (submission_key, request_hash, run_id) VALUES (?, ?, ?)")
-          .run(input.submission.key, input.submission.requestHash, runId);
+        this.db.prepare("INSERT INTO run_submissions (owner_scope, submission_key, request_hash, run_id) VALUES (?, ?, ?, ?)")
+          .run(input.owner.id, input.submission.key, input.submission.requestHash, runId);
       }
     })();
 
     if (input.dispatchKey) {
       const selected = await this.findRunByDispatchKey(input.owner, input.dispatchKey);
       if (selected && selected.runId !== runId) return selected;
+      if (selected === undefined) throw new Error(`Run was not created for dispatch key: ${input.dispatchKey}`);
       await mkdir(path.join(workspaceDir, "stages"), { recursive: true });
     }
     return { runId, workspaceDir, ...(input.dispatchKey ? { created: true } : {}) };
@@ -592,16 +593,15 @@ export class SqliteRunStore implements RunStore {
     return row ? { runId: row.run_id, workspaceDir: this.getWorkspaceDir(row.run_id), created: false } : undefined;
   }
 
-  private readSubmission(key: string): RunSubmissionRecord | null {
-    const row = this.db.prepare("SELECT submission_key AS key, request_hash AS requestHash, run_id AS runId FROM run_submissions WHERE submission_key = ?")
-      .get(key) as RunSubmissionRecord | undefined;
+  private readSubmission(owner: OwnerScope, key: string): RunSubmissionRecord | null {
+    const row = this.db.prepare("SELECT submission_key AS key, request_hash AS requestHash, run_id AS runId FROM run_submissions WHERE owner_scope = ? AND submission_key = ?")
+      .get(owner.id, key) as RunSubmissionRecord | undefined;
     return row ?? null;
   }
 
   async getRunBySubmission(owner: OwnerScope, key: string): Promise<RunSubmissionRecord | null> {
     await this.ready();
-    const record = this.readSubmission(key);
-    return record !== null && this.ownsRun(owner, record.runId) ? record : null;
+    return this.readSubmission(owner, key);
   }
 
   private artifacts(): ReturnType<typeof sqliteArtifactStore> {
@@ -1637,11 +1637,10 @@ export class SqliteRunStore implements RunStore {
       .prepare(
         `INSERT INTO triggers (id, definition_ref, enabled, created_at, updated_at, owner_scope)
          VALUES (@id, @definition_ref, @enabled, @created_at, @updated_at, @owner_scope)
-         ON CONFLICT(id) DO UPDATE SET
+         ON CONFLICT(owner_scope, id) DO UPDATE SET
            definition_ref = @definition_ref,
            enabled = @enabled,
-           updated_at = @updated_at
-         WHERE triggers.owner_scope = @owner_scope`,
+           updated_at = @updated_at`,
       )
       .run({
         owner_scope: owner.id,

@@ -36,7 +36,7 @@ import {
 } from "../browser/loginCheck.js";
 import type { StageRoots } from "./stageRoots.js";
 import type { FunctionCheckScope } from "../envelope/functionVerification.js";
-import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import { createLocalToolExecutor } from "../toolExecutor/local.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
@@ -173,16 +173,9 @@ export function createVerifiedStageExecution(options: {
   /** A feedback-loop replay launch: judge it from where it starts, not from the earlier pass. */
   replayLaunch?: boolean;
 }): VerifiedStageExecution {
-  const { owner } = options;
-  const { store, runId, stageId, attempt, stage, dag, roots, commandEnv } =
-    options;
+  const { owner, store, runId, stageId, attempt, stage, dag, roots, commandEnv } = options;
   const contract = dag?.nodes.find((node) => node.id === stageId)?.completion;
   const executorId = `${runId}:${stageId}:${attempt}`;
-  let cachedOwner: OwnerScope | undefined;
-  const runOwner = async (): Promise<OwnerScope> => {
-    cachedOwner ??= ownerScope((await store.readRunMeta(owner, runId)).ownerScope);
-    return cachedOwner;
-  };
   let checkout: CheckoutCapability | undefined;
   let checkoutBefore: CheckoutSnapshot | undefined;
   let checkoutError: string | undefined;
@@ -198,7 +191,7 @@ export function createVerifiedStageExecution(options: {
         return;
       }
       checkout = createGitCheckoutCapability(
-        checkoutExecutor(roots.checkoutRoot, executorId, await runOwner()),
+        checkoutExecutor(roots.checkoutRoot, executorId, owner),
       );
       try {
         const baseline = await resolveStageCheckoutBaseline({
@@ -242,7 +235,7 @@ export function createVerifiedStageExecution(options: {
           commandExecutor: verifyCommandExecutor({
             roots,
             id: executorId,
-            owner: await runOwner(),
+            owner: owner,
             ...(commandEnv !== undefined ? { commandEnv } : {}),
           }),
           gates: gateDecisionsForAttempt({ owner, store, runId, stageId, attempt }),

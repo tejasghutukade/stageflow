@@ -135,7 +135,7 @@ async function publish(
   refresh?: Record<string, unknown>,
 ) {
   const db = sqliteConnectionFromStore(store)!;
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   await publishArtifact(sqlitePublishStores(db), {
     ownerScope: LOCAL_OWNER,
     owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
@@ -439,7 +439,7 @@ describe("refresh at scale", () => {
   it("lets delete run ahead of a refresh for bindings that are not in flight", async () => {
     const { store, project } = await setup(["revenue_by_week", "totals"]);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const key = await publish(store, project, [
       { id: "rows", function: "revenue_by_week" },
       { id: "totals", function: "totals" },

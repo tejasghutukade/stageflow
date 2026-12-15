@@ -1,5 +1,5 @@
 import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { existsSync } from "node:fs";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -386,6 +386,21 @@ describe("indexed artifacts follow run retention", () => {
     await expect(store.readRun(LOCAL_OWNER, doomed)).rejects.toThrow(/Run not found/);
     expect(stateFor(db, artifactIdFromRelative("c.txt")).status).toBe("available");
     await store.close();
+  });
+
+  it("leaves a run's indexed artifacts alone when another owner asks to expire or slim them", async () => {
+    const project = await temp("sf-art-owner-proj-");
+    const { store, db } = await openStore();
+    const runId = await indexFiles(store, { "a.txt": "a", "b.txt": "b" }, project);
+    const other = ownerScope("tenant-b");
+    await store.markIndexedArtifactsExpired(other, runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    await expect(store.markSlimmedIndexedArtifacts(other, runId, 0, "2026-04-01T00:00:00.000Z")).rejects.toThrow(`Run not found: ${runId}`);
+    expect(states(db).map((row) => [row.status, row.expired_at])).toEqual([
+      ["available", null],
+      ["available", null],
+    ]);
+    await store.markIndexedArtifactsExpired(LOCAL_OWNER, runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    expect(states(db).map((row) => row.status)).toEqual(["expired", "expired"]);
   });
 
   it("repairs a bounded batch of missing files on terminal runs only", async () => {

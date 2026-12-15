@@ -1070,7 +1070,7 @@ export class StageProcessLauncher {
                 const wire = request.input as ArtifactWorkerPublishInput;
                 const artifacts = this.artifactHostServices();
                 const result = await publishSessionArtifact(
-                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store), catalog: artifacts.catalog, programs: artifacts.programs },
+                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store, input.owner), catalog: artifacts.catalog, programs: artifacts.programs },
                   context,
                   {
                     id: wire.id,

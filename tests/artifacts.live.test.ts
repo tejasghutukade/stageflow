@@ -190,7 +190,7 @@ async function publishLive(
   body: Record<string, unknown> = {},
 ) {
   const db = sqliteConnectionFromStore(store)!;
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   return publishArtifact(sqlitePublishStores(db), {
     ownerScope: LOCAL_OWNER,
     owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
@@ -250,7 +250,7 @@ describe("live artifact publish and refresh", () => {
     });
     expect(published.unchanged).toBe(false);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const record = (await readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots));
     expect(record.kind).toBe("live.declarative");
     expect(record.live).toMatchObject({
@@ -284,7 +284,7 @@ describe("live artifact publish and refresh", () => {
   it("rejects each binding rule at publish", async () => {
     const { store, project } = await setup();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const attempt = (manifestBody: unknown) =>
       publishArtifact(sqlitePublishStores(db), {
         ownerScope: LOCAL_OWNER,
@@ -344,7 +344,7 @@ source: |
        VALUES (?, 'helper', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
     await writeAgent(project, []);
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await expect(
       publishArtifact(sqlitePublishStores(db), {
         ownerScope: LOCAL_OWNER,
@@ -630,7 +630,7 @@ source: |
          session_id, project_key, agent_id, revision, backend, status, source, created_at, updated_at
        ) VALUES ('sess-eval', ?, 'helper', 1, 'pi', 'closed', 'eval', ?, ?)`,
     ).run(agentProjectKey(project), now, now);
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const stage = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
@@ -792,7 +792,7 @@ describe("live artifact routes and tools", () => {
        VALUES (?, 'helper', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
     await writeAgent(project, ["revenue_by_week"]);
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const stageBody = await publishBodyFromToolParams(
       {
         id: "weekly",
@@ -947,7 +947,7 @@ describe("live artifact fix pass", () => {
     const { store, project } = await setup();
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const key = storageKey(project);
     await expect(
       services.refresh.refreshArtifact(
@@ -1122,7 +1122,7 @@ stages:
   it("names why an owner does not hold a function", async () => {
     const { store, project } = await setup();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const attempt = () =>
       publishArtifact(sqlitePublishStores(db), {
         ownerScope: LOCAL_OWNER,
@@ -1262,7 +1262,7 @@ stages:
     await writeFunction(project, "revenue_by_week", toolSource("{ network: [] }"));
     await writeStage(project, ["revenue_by_week"]);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const pipelineFile = path.join(project, "sales.pipeline.yaml");
     let failures = 1;
     const catalog = createBindingCatalog({
@@ -1398,7 +1398,7 @@ stages:
     const { store, project } = await setup();
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const key = storageKey(project);
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {

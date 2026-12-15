@@ -36,7 +36,7 @@ describe("published_artifacts JSON field", () => {
     const db = sqliteConnectionFromStore(store);
     expect(db).toBeDefined();
     if (!db) return;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
@@ -80,7 +80,7 @@ describe("published_artifacts JSON field", () => {
       await rm(projectDir, { recursive: true, force: true });
     });
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const stages = [{ stage_id: "publish-note", status: "succeeded" as const }];
     const publish = (runId: string, bytes: string) =>
       publishSessionArtifact(

@@ -7,7 +7,8 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createAgentPublishArtifactTool } from "../src/agents/artifactTools.js";
 import { agentProjectKey } from "../src/agents/store.js";
 import { buildHtmlCsp, libraryCspSources, validateHtmlManifest } from "../src/artifacts/htmlManifest.js";
@@ -541,7 +542,7 @@ describe("live.html publish", () => {
   it("rejects a CSP violation before writing and returns warnings, versions, and a hidden eval publish", async () => {
     const { store, home, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const owner = { kind: "stage" as const, pipeline: "sales", stage: "summarize" };
     await expect(
       publishArtifact(sqlitePublishStores(db), {
@@ -698,7 +699,7 @@ describe("live.html publish", () => {
   it("publishes through the stage tool, the agent tool, and the CLI", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     db.prepare(
       `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
        VALUES (?, 'helper', 1, 0, '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,

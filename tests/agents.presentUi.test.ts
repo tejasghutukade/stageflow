@@ -342,7 +342,7 @@ describe("presentArtifact", () => {
       await rm(dirB, { recursive: true, force: true });
     });
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     return { db, roots, projectA, projectB };
   }
 

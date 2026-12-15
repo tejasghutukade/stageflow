@@ -830,7 +830,7 @@ export async function openStageAttempt(
       publishedArtifactIds = workerPublishedIds;
     } else {
       const db = sqliteConnectionFromStore(input.store);
-      const roots = db ? await catalogRootsForArtifacts(input.store) : [];
+      const roots = db ? await catalogRootsForArtifacts(input.store, input.owner) : [];
       const artifacts = input.artifacts ?? createArtifactHostServices();
       publishArtifact = (body) => {
         if (!db) {

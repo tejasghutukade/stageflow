@@ -93,7 +93,7 @@ async function publish(
     await store.ensureProject(LOCAL_OWNER, project);
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("expected a sqlite store");
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     return await publishArtifact(sqlitePublishStores(db), { roots, projectRoot: project, publishSource: "api", ...input, ownerScope: LOCAL_OWNER });
   } finally {
     await store.close();

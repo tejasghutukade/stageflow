@@ -473,7 +473,7 @@ describe("generative UI conformance: save_card", () => {
       await rm(home, { recursive: true, force: true });
       await rm(dir, { recursive: true, force: true });
     });
-    await catalogRootsForArtifacts(store);
+    await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const thread = createGuideThread();
     const now = new Date().toISOString();
     const cardPart = (id: string, title: string, program: string) => ({

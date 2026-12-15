@@ -230,7 +230,7 @@ describe("artifact list filters and sort", () => {
       stage: "report",
     });
 
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50 }, roots)).artifacts).toHaveLength(4);
     const prefix = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "static" }, roots));
     expect(prefix.artifacts.map((r) => r.id).sort()).toEqual(["expired-one", "img-one", "md-one"]);

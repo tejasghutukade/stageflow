@@ -229,7 +229,7 @@ describe("artifact MCP tools", () => {
       origin: "eval",
     });
     await publishSessionArtifact(
-      { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store) },
+      { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store, LOCAL_OWNER) },
       {
         ownerScope: LOCAL_OWNER,
         owner: OWNER,

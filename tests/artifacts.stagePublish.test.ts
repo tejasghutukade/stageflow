@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { ARTIFACT_ID_PATTERN } from "../src/artifacts/keys.js";
 import { STATIC_CONTENT_MAX_BYTES } from "../src/artifacts/limits.js";
 import { listArtifacts, readArtifact } from "../src/artifacts/query.js";
@@ -457,7 +458,7 @@ describe("session publish adapter", () => {
     const db = sqliteConnectionFromStore(store);
     expect(db).toBeDefined();
     if (!db) return;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const result = await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
@@ -633,7 +634,7 @@ describe("expect attempts and eval publishes", () => {
   it("counts an unchanged republish and rejects a later attempt that never published", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const body = { id: "weekly-note", kind: "static.markdown", title: "Weekly", bytes: Buffer.from("# Weekly\n") };
     const publish = (runId: string, attempt: number) =>
       publishSessionArtifact(
@@ -678,7 +679,7 @@ describe("expect attempts and eval publishes", () => {
   it("hides an eval-origin publish from list, search, and the CLI", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const evalRun = await store.createRun({
       owner: LOCAL_OWNER,
       pipelineId: "publish-note",
@@ -739,7 +740,7 @@ describe("expect attempts and eval publishes", () => {
   it("keeps a production artifact when an eval run publishes the same id", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const production = await store.createRun({
       owner: LOCAL_OWNER,
       pipelineId: "publish-note",
@@ -809,7 +810,7 @@ describe("expect attempts and eval publishes", () => {
     const rootA = await store.ensureProject(LOCAL_OWNER, projectA);
     const rootB = await store.ensureProject(LOCAL_OWNER, projectB);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const runA = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-p", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });
     const runB = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-q", taskYaml: "id: t\ngoal: g\n", projectRoot: rootB });
     const body = { id: "note", kind: "static.markdown", title: "Note", bytes: Buffer.from("# note\n") };

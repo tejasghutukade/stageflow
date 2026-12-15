@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { listPipelinesMultiProject } from "../src/config/multiProjectCatalog.js";
 import { resolveCatalogRoots } from "../src/config/resolveCatalogRoots.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -50,6 +51,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const store = createRunStore({ rootDir: home });
     const roots = await resolveCatalogRoots({
       store,
+      owner: LOCAL_OWNER,
       bootCwd: boot,
       seededRoots: [],
     });
@@ -90,6 +92,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const roots = await resolveCatalogRoots({
       store,
+      owner: LOCAL_OWNER,
       bootCwd: boot,
       seededRoots: [],
     });
@@ -113,6 +116,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     expect(listed.filter((p) => p === first)).toHaveLength(1);
     const roots = await resolveCatalogRoots({
       store,
+      owner: LOCAL_OWNER,
       bootCwd: boot,
       seededRoots: [],
     });
