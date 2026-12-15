@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   existsSync,
   readdirSync,
@@ -11,10 +10,7 @@ import Database from "better-sqlite3";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { guardStageId } from "./workspaceLayout.js";
 
-export function newRunId(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  return `${stamp}-${randomBytes(3).toString("hex")}`;
-}
+export { newRunId } from "./runId.js";
 
 /** Root for factory state under a project: `<rootDir>/.stageflow`. */
 export function storeRootFor(rootDir: string): string {

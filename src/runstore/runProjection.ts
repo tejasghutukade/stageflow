@@ -4,6 +4,9 @@ import type {
   CompactStage,
   FeedbackLoopHistory,
   FeedbackLoopRecord,
+  FeedbackReplayRecord,
+  FeedbackReplayStagePassRecord,
+  ForkGenerationRecord,
   RunBindingCompact,
   RunBindingDetail,
   RunDetail,
@@ -23,6 +26,50 @@ export type FeedbackProjectionInput = {
   feedback_loops?: FeedbackLoopHistory[];
   active_feedback_loop?: FeedbackLoopRecord;
 };
+
+/** A run's feedback-loop rows, as a store holds them. */
+export type FeedbackHistoryRows = {
+  /** The run's loops, oldest first (as `RunStore.listFeedbackLoops` returns them). */
+  loops: FeedbackLoopRecord[];
+  /** The run's replays, any loop, any order. */
+  replays: FeedbackReplayRecord[];
+  /** The run's replay stage passes, any replay, any order. */
+  stagePasses: FeedbackReplayStagePassRecord[];
+  /** The run's fork generations, oldest first (as `RunStore.listForkGenerations` returns them). */
+  forkGenerations: ForkGenerationRecord[];
+};
+
+function binary(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Group a run's feedback-loop rows into `RunDetail.feedback_loops`, and pick
+ * the active loop: the most recently updated one that is `active` or
+ * `waiting_for_human`.
+ */
+export function projectFeedbackHistory(rows: FeedbackHistoryRows): Required<Pick<FeedbackProjectionInput, "feedback_loops">> &
+  Pick<FeedbackProjectionInput, "active_feedback_loop"> {
+  const firstPass = rows.forkGenerations.filter((g) => g.replay_id == null);
+  const feedback_loops: FeedbackLoopHistory[] = rows.loops.map((loop) => ({
+    loop,
+    replays: rows.replays
+      .filter((r) => r.loop_id === loop.loop_id)
+      .sort((a, b) => a.replay_number - b.replay_number)
+      .map((replay) => ({
+        replay,
+        stage_passes: rows.stagePasses
+          .filter((p) => p.replay_id === replay.replay_id)
+          .sort((a, b) => binary(a.stage_id, b.stage_id)),
+        fork_generations: rows.forkGenerations.filter((g) => g.replay_id === replay.replay_id),
+      })),
+    fork_generations: firstPass,
+  }));
+  const active = rows.loops
+    .filter((l) => l.state === "active" || l.state === "waiting_for_human")
+    .sort((a, b) => binary(b.updated_at, a.updated_at) || binary(b.created_at, a.created_at))[0];
+  return { feedback_loops, ...(active !== undefined ? { active_feedback_loop: active } : {}) };
+}
 
 export function projectRunBindingCompact(meta: RunMeta): RunBindingCompact {
   if (meta.repository != null && meta.repository !== "") {

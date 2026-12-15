@@ -154,8 +154,40 @@ export {
   type MemoryArtifactStoreOptions,
 } from "../artifacts/memoryStore.js";
 
-export type { RunStore } from "../runstore/port.js";
+export type * from "../runstore/port.js";
 export { MemoryRunStore } from "../runstore/memoryRunStore.js";
+// Run projection: what `readRun` and `listRuns` return, built from a store's rows.
+// MemoryRunStore and SqliteRunStore use these same functions.
+export {
+  projectRunDetail,
+  projectRunSummary,
+  orderStageSnapshots,
+  overlayPlannedStages,
+  projectRunBindingCompact,
+  projectRunBindingDetail,
+  projectFeedbackHistory,
+  type FeedbackHistoryRows,
+  type FeedbackProjectionInput,
+} from "../runstore/runProjection.js";
+export {
+  projectStageSnapshot,
+  buildStageSnapshotFromStore,
+  latestStageExecution,
+  mergeStageExecutionUsage,
+  type StageSnapshotRows,
+  type BuildStageSnapshotOptions,
+} from "../runstore/stageSnapshot.js";
+export {
+  nextFinishedAt,
+  isRunClockTerminal,
+  RUN_CLOCK_TERMINAL_STATUSES,
+  type FinishedAtDecision,
+  type RunClockStatus,
+  type RunClockTerminalStatus,
+} from "../runstore/runStatusClock.js";
+export { parsePipelineDagSnapshot, linearCompatDagSnapshot } from "../runstore/pipelineDagSnapshot.js";
+export { normalizeCatalogPath, normalizeProjectRoot } from "../runstore/normalizeCatalogPath.js";
+export { newRunId } from "../runstore/runId.js";
 
 export type { EvalStorePort, EvalScope } from "../evals/storePort.js";
 export type * from "../evals/storeTypes.js";

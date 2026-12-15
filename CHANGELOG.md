@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.37] - 2026-12-15
+
+### Added
+- `stageflow/kernel` exports the run projection, so another `RunStore` builds `RunDetail` and `RunSummary` from its own rows instead of copying Core's logic: `projectRunDetail`, `projectRunSummary`, `orderStageSnapshots`, `projectStageSnapshot` (a stage snapshot from its execution rows, latest-attempt events, envelope and artifact names), `latestStageExecution`, `buildStageSnapshotFromStore` (now takes an optional `listArtifacts` for artifacts not on local disk), `projectFeedbackHistory` (a run's loops, replays, stage passes and fork generations into `feedback_loops` and the active loop), plus `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath` and `normalizeProjectRoot`. It also exports the `RunStore` row and projection types (`RunMeta`, `StageSnapshot`, `StageExecution`, `RunDetail`, `RunSummary`, …). See [Kernel interfaces](docs/kernel-interfaces.md#build-run-detail-and-run-summary).
+- `defineRunStoreConformance` checks that `readRun` and `listRuns` equal the kernel projection of the store's own rows. A store that builds them another way can fail it.
+
+### Changed
+- Internal: `MemoryRunStore` and the SQLite run store build stage snapshots and feedback-loop history with the same exported functions; no behaviour change.
+
 ## [0.73.36] - 2026-12-14
 
 ### Changed

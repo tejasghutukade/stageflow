@@ -6,8 +6,16 @@ import { compilePipelineRevision } from "../catalog/revision.js";
 import { catalogPath } from "../config/catalogSource.js";
 import { createMemoryCatalogSource } from "../config/memoryCatalogSource.js";
 import { LOCAL_OWNER, ownerScope } from "../owner/ownerScope.js";
+import {
+  latestStageExecution,
+  orderStageSnapshots,
+  projectFeedbackHistory,
+  projectRunDetail,
+  projectRunSummary,
+  projectStageSnapshot,
+} from "../kernel/index.js";
 import { linearCompatDagSnapshot } from "../runstore/pipelineDagSnapshot.js";
-import type { CreateRunInput, RunStore } from "../runstore/port.js";
+import type { CreateRunInput, RunDetail, RunStore, RunSummary, StageSnapshot } from "../runstore/port.js";
 import { RunSubmissionExistsError } from "../runstore/submission.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { FeedbackLoopConfig } from "../types/pipeline.js";
@@ -32,7 +40,8 @@ export type RunStoreFixture = {
  * - `readEnvelope` without an attempt reads the latest attempt's envelope, else the stage's last written one;
  * - stage event `at` is stamped by the store, and any `at` on the input is dropped;
  * - a run with no DAG snapshot lists the stages it has rows for, in stage id order;
- * - verification checks keep the order they were first written, and an upsert keeps earlier timestamps and evidence it does not replace.
+ * - verification checks keep the order they were first written, and an upsert keeps earlier timestamps and evidence it does not replace;
+ * - `readRun` and `listRuns` equal the `stageflow/kernel` run projection of the store's own rows (artifact names aside, which a store lists from its workspace).
  */
 export function defineRunStoreConformance(
   name: string,
@@ -588,6 +597,105 @@ export function defineRunStoreConformance(
         expect(answered.stages[0]?.pending_prompt).toBeUndefined();
         const [after] = await store.listRuns();
         expect(after?.waiting_stage_id).toBeUndefined();
+      });
+    });
+
+    describe("run projection", () => {
+      const policy: FeedbackLoopConfig = {
+        target: "a",
+        max_replays: 2,
+        on_max_replays: "wait_for_human",
+        replay_session: "resume",
+      };
+
+      /** Build the run's detail and summary from its rows with the kernel projection only. */
+      async function projectFromRows(runId: string, actual: RunDetail): Promise<{ detail: RunDetail; summary: RunSummary }> {
+        const meta = await store.readRunMeta(runId);
+        const dagIds = meta.pipeline_dag?.stage_ids;
+        const ids = dagIds?.length ? dagIds : actual.stages.map((s) => s.stage_id);
+        const artifactsOf = new Map(actual.stages.map((s) => [s.stage_id, s.artifacts]));
+        const snapshots: StageSnapshot[] = [];
+        for (const stageId of ids) {
+          const executions = await store.listStageExecutions(runId, stageId);
+          const latest = latestStageExecution(executions);
+          const events = await store.listStageEvents(runId, stageId, latest?.attempt);
+          const envelope = latest?.envelope ?? (await store.readEnvelope(runId, stageId).catch(() => null));
+          snapshots.push(
+            projectStageSnapshot({ stageId, executions, events, envelope, artifacts: artifactsOf.get(stageId) ?? [] }),
+          );
+        }
+        const stages = dagIds?.length ? orderStageSnapshots(dagIds, snapshots) : snapshots;
+        const loops = await store.listFeedbackLoops(runId);
+        const replays = (await Promise.all(loops.map((l) => store.listFeedbackReplays(runId, l.loop_id)))).flat();
+        const stagePasses = (
+          await Promise.all(replays.map((r) => store.listFeedbackReplayStagePasses(runId, r.replay_id)))
+        ).flat();
+        const feedback = projectFeedbackHistory({
+          loops,
+          replays,
+          stagePasses,
+          forkGenerations: await store.listForkGenerations(runId),
+        });
+        return {
+          detail: projectRunDetail(meta, stages, await store.readTaskYaml(runId), meta.pipeline_dag ?? null, feedback),
+          summary: projectRunSummary(meta, stages, { active_feedback_loop: feedback.active_feedback_loop }),
+        };
+      }
+
+      it("reads and lists runs as the kernel projection of their rows", async () => {
+        await create({ runId: "r1", pipelineDag: linearCompatDagSnapshot(["a", "b", "c"]), checkoutRoot: "/co" });
+        await store.createStageExecution("r1", "a");
+        await store.appendStageEvent("r1", "a", { event: "started" });
+        await store.appendStageEvent("r1", "a", { event: "failed", reason: "x" });
+        await store.updateStageExecution("r1", "a", 1, { cost_usd: 1 });
+        await store.createStageExecution("r1", "a");
+        await store.appendStageEvent("r1", "a", { event: "started" }, { attempt: 2 });
+        await store.appendStageEvent("r1", "a", { event: "succeeded" }, { attempt: 2 });
+        await store.updateStageExecution("r1", "a", 2, { cost_usd: 2 });
+        await store.writeEnvelope("r1", "a", envelope("done"), { attempt: 2 });
+        await store.createStageExecution("r1", "b");
+        await store.appendStageEvent("r1", "b", { event: "started" });
+        await store.appendStageEvent("r1", "b", {
+          event: "operator_prompt",
+          prompt: { kind: "free_text", message: "Which env?", id: "q1" },
+        });
+        await store.appendStageEvent("r1", "b", { event: "waiting_for_input" });
+        await store.createFeedbackLoop("r1", { loop_id: "L1", source_stage_id: "b", source_attempt: 1, policy });
+        await store.createFeedbackReplay("r1", {
+          replay_id: "R1",
+          loop_id: "L1",
+          source_stage_id: "b",
+          source_attempt: 1,
+          target_stage_id: "a",
+          replay_number: 1,
+          max_replays: 2,
+          replay_session: "resume",
+          route_stage_ids: ["a", "b"],
+          feedback_envelope: envelope("fix it"),
+        });
+        await store.createFeedbackReplayStagePass("r1", { replay_id: "R1", stage_id: "b", stage_attempt: 2, session_mode: "resume" });
+        await store.createFeedbackReplayStagePass("r1", { replay_id: "R1", stage_id: "a", stage_attempt: 2, session_mode: "resume" });
+        await store.createForkGeneration("r1", { generation_id: "G1", fork_parent_stage_id: "a", generation_number: 1, clone_stage_ids: ["a#1"] });
+        await tick();
+        await store.createForkGeneration("r1", { generation_id: "G2", replay_id: "R1", fork_parent_stage_id: "a", generation_number: 2, clone_stage_ids: ["a#2"] });
+        await store.updateFeedbackLoop("r1", "L1", { state: "waiting_for_human" });
+        await tick();
+        await create({ runId: "r2" });
+        await store.appendStageEvent("r2", "y", { event: "started" });
+        await store.appendStageEvent("r2", "x", { event: "started" });
+        await store.appendStageEvent("r2", "x", { event: "succeeded" });
+        await store.updateRunStatus("r2", "succeeded");
+
+        const listed = await store.listRuns();
+        for (const runId of ["r1", "r2"]) {
+          const actual = await store.readRun(runId);
+          const projected = await projectFromRows(runId, actual);
+          expect(actual).toEqual(projected.detail);
+          expect(listed.find((s) => s.run_id === runId)).toEqual(projected.summary);
+        }
+        const r1 = await store.readRun("r1");
+        expect(r1.feedback_loops[0]?.replays[0]?.stage_passes.map((p) => p.stage_id)).toEqual(["a", "b"]);
+        expect(r1.active_feedback_loop?.loop_id).toBe("L1");
       });
     });
 

@@ -14,9 +14,15 @@ import type { StageEnvelope } from "../types/envelope.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
 import { normalizeCatalogPath, normalizeProjectRoot } from "./normalizeCatalogPath.js";
-import { newRunId } from "./paths.js";
+import { newRunId } from "./runId.js";
 import { parsePipelineDagSnapshot } from "./pipelineDagSnapshot.js";
-import { orderStageSnapshots, projectRunDetail, projectRunSummary } from "./runProjection.js";
+import {
+  orderStageSnapshots,
+  projectFeedbackHistory,
+  projectRunDetail,
+  projectRunSummary,
+  type FeedbackProjectionInput,
+} from "./runProjection.js";
 import { nextFinishedAt } from "./runStatusClock.js";
 import { buildStageSnapshotFromStore } from "./stageSnapshot.js";
 import { RunSubmissionExistsError, type RunSubmissionRecord } from "./submission.js";
@@ -28,7 +34,6 @@ import type {
   CreateForkGenerationInput,
   CreateRunInput,
   CreatedRun,
-  FeedbackLoopHistory,
   FeedbackLoopPatch,
   FeedbackLoopRecord,
   FeedbackLoopState,
@@ -714,8 +719,8 @@ export class MemoryRunStore implements RunStore {
       .sort(newestFirst);
     const out: RunSummary[] = [];
     for (const run of rows) {
-      const { active } = this.feedbackHistory(run.run_id);
-      out.push(projectRunSummary(this.meta(run), await this.stageSnapshots(run), { active_feedback_loop: active }));
+      const { active_feedback_loop } = this.feedbackHistory(run.run_id);
+      out.push(projectRunSummary(this.meta(run), await this.stageSnapshots(run), { active_feedback_loop }));
     }
     return out;
   }
@@ -755,11 +760,13 @@ export class MemoryRunStore implements RunStore {
   async readRun(runId: string): Promise<RunDetail> {
     const run = this.run(runId);
     const meta = this.meta(run);
-    const { history, active } = this.feedbackHistory(runId);
-    return projectRunDetail(meta, await this.stageSnapshots(run), run.task_yaml, meta.pipeline_dag ?? null, {
-      feedback_loops: history,
-      active_feedback_loop: active,
-    });
+    return projectRunDetail(
+      meta,
+      await this.stageSnapshots(run),
+      run.task_yaml,
+      meta.pipeline_dag ?? null,
+      this.feedbackHistory(runId),
+    );
   }
 
   // ---- feedback loops, replays, stage passes, fork generations ----
@@ -969,30 +976,14 @@ export class MemoryRunStore implements RunStore {
     if (patch.status !== undefined) row.status = patch.status;
   }
 
-  private feedbackHistory(runId: string): { history: FeedbackLoopHistory[]; active?: FeedbackLoopRecord } {
-    const loops = [...(this.loops.get(runId) ?? [])].sort(oldestFirst).map(MemoryRunStore.strip);
-    const forks = [...(this.forks.get(runId) ?? [])].sort(oldestFirst).map(MemoryRunStore.strip);
-    const firstPass = forks.filter((g) => g.replay_id == null);
-    const history: FeedbackLoopHistory[] = loops.map((loop) => ({
-      loop,
-      replays: (this.replays.get(runId) ?? [])
-        .filter((r) => r.loop_id === loop.loop_id)
-        .sort((a, b) => a.replay_number - b.replay_number)
-        .map((replay) => ({
-          replay: MemoryRunStore.strip(replay),
-          stage_passes: clone(
-            [...(this.passes.get(this.stageKey(runId, replay.replay_id)) ?? [])].sort((a, b) =>
-              binary(a.stage_id, b.stage_id),
-            ),
-          ),
-          fork_generations: forks.filter((g) => g.replay_id === replay.replay_id),
-        })),
-      fork_generations: firstPass,
-    }));
-    const active = loops
-      .filter((l) => l.state === "active" || l.state === "waiting_for_human")
-      .sort((a, b) => binary(b.updated_at, a.updated_at) || binary(b.created_at, a.created_at))[0];
-    return { history, ...(active !== undefined ? { active } : {}) };
+  private feedbackHistory(runId: string): FeedbackProjectionInput {
+    const replays = (this.replays.get(runId) ?? []).map(MemoryRunStore.strip);
+    return projectFeedbackHistory({
+      loops: [...(this.loops.get(runId) ?? [])].sort(oldestFirst).map(MemoryRunStore.strip),
+      replays,
+      stagePasses: clone(replays.flatMap((r) => this.passes.get(this.stageKey(runId, r.replay_id)) ?? [])),
+      forkGenerations: [...(this.forks.get(runId) ?? [])].sort(oldestFirst).map(MemoryRunStore.strip),
+    });
   }
 
   // ---- projects and triggers ----
