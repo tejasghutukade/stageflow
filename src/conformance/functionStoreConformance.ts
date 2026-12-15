@@ -185,6 +185,15 @@ export function defineFunctionStoreConformance(
         expect((await store.listRevisions(LOCAL_OWNER, PROJECT, "score")).map((row) => row.revision)).toEqual([1, 2]);
       });
 
+      it("saves after a historic revision with the next number after the highest", async () => {
+        await store.saveRevision(LOCAL_OWNER, PROJECT, { ...revision("score", "v1"), fileHash: "f1" });
+        expect(await store.appendHistoricRevision(LOCAL_OWNER, PROJECT, revision("score", "pinned"))).toBe(2);
+        expect(await store.saveRevision(LOCAL_OWNER, PROJECT, { ...revision("score", "v3"), fileHash: "f3" })).toBe(3);
+        expect(await store.getDefinition(LOCAL_OWNER, PROJECT, "score")).toMatchObject({ currentRevision: 3, fileHash: "f3" });
+        expect((await store.getRevision(LOCAL_OWNER, PROJECT, "score", 2))?.yaml).toBe("pinned");
+        expect((await store.getRevision(LOCAL_OWNER, PROJECT, "score", 3))?.yaml).toBe("v3");
+      });
+
       it("finds the newest revision with the same text", async () => {
         await store.saveRevision(LOCAL_OWNER, PROJECT, { ...revision("score", "same"), fileHash: "f" });
         await store.saveRevision(LOCAL_OWNER, PROJECT, { ...revision("score", "other"), fileHash: "f" });

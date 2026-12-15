@@ -85,7 +85,7 @@ export class MemoryFunctionStore implements FunctionStorePort {
     const functionId = input.definition.id;
     const k = key(owner.id, projectKey, functionId);
     const existing = this.definitions.get(k);
-    const revision = (existing?.currentRevision ?? 0) + 1;
+    const revision = this.latestRevision(owner, projectKey, functionId) + 1;
     this.insertRevision(owner, projectKey, revision, input);
     if (existing) {
       Object.assign(existing, { currentRevision: revision, deleted: false, fileHash: input.fileHash, issues: [], updatedAt: input.now });
@@ -106,10 +106,13 @@ export class MemoryFunctionStore implements FunctionStorePort {
   async appendHistoricRevision(owner: OwnerScope, projectKey: string, input: FunctionRevisionInput): Promise<number> {
     const same = this.revisionByYaml(owner, projectKey, input.definition.id, input.yaml);
     if (same) return same.revision;
-    const latest = Math.max(0, ...this.revisionsOf(owner, projectKey, input.definition.id).map((row) => row.revision));
-    const revision = latest + 1;
+    const revision = this.latestRevision(owner, projectKey, input.definition.id) + 1;
     this.insertRevision(owner, projectKey, revision, { ...input, author: null });
     return revision;
+  }
+
+  private latestRevision(owner: OwnerScope, projectKey: string, functionId: string): number {
+    return this.revisionsOf(owner, projectKey, functionId).at(-1)?.revision ?? 0;
   }
 
   private insertRevision(owner: OwnerScope, projectKey: string, revision: number, input: FunctionRevisionInput): void {

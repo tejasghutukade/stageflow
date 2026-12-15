@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Internal: function definitions, revisions, pins and invocation history behind an async, owner-scoped `FunctionStorePort`; no behaviour change. `RunStore` gains a required `functions` property (a breaking change for other `RunStore` implementations). `stageflow/kernel` adds `FunctionStorePort` and `MemoryFunctionStore`; `stageflow/conformance` adds `defineFunctionStoreConformance`. The Host builds one function service and invoker from `RunStore.functions` and hands them to routes, MCP, agents, stage tools and artifact refresh, so function routes and stage function checks also work on an injected run store that is not SQLite. `state.db` migration 044 records `owner_scope` on `function_definitions`, `function_revisions`, `function_pins` and `function_invocations` (existing rows are the local owner) and keys definitions, revisions and pins per owner; earlier releases cannot open a migrated store, so copy `$STAGEFLOW_HOME/state.db` (with its `-wal` and `-shm` files) before upgrading if you may roll back. Pinning a run's or session's functions now writes every pin or none.
 
+### Fixed
+- Editing a function after a run pinned an older catalog version of it no longer fails. The pin had stored that version as a new revision, and the next save tried to reuse its number (`UNIQUE constraint failed: function_revisions…`). A save now takes the next number after the highest revision.
+
 ## [0.73.34] - 2026-12-14
 
 ### Added

@@ -160,7 +160,7 @@ export class SqliteFunctionStore implements FunctionStorePort {
     const functionId = input.definition.id;
     const write = this.db.transaction((): number => {
       const existing = this.definition(owner, projectKey, functionId);
-      const revision = (existing?.currentRevision ?? 0) + 1;
+      const revision = this.latestRevision(owner, projectKey, functionId) + 1;
       this.insertRevision(owner, projectKey, revision, input);
       if (existing) {
         this.db
@@ -189,16 +189,20 @@ export class SqliteFunctionStore implements FunctionStorePort {
     const write = this.db.transaction((): number => {
       const same = this.revisionByYaml(owner, projectKey, input.definition.id, input.yaml);
       if (same) return same.revision;
-      const latest = this.db
-        .prepare(
-          `SELECT MAX(revision) AS latest FROM function_revisions WHERE owner_scope = ? AND project_key = ? AND function_id = ?`,
-        )
-        .get(owner.id, projectKey, input.definition.id) as { latest: number | null };
-      const revision = (latest.latest ?? 0) + 1;
+      const revision = this.latestRevision(owner, projectKey, input.definition.id) + 1;
       this.insertRevision(owner, projectKey, revision, { ...input, author: null });
       return revision;
     });
     return write.immediate();
+  }
+
+  private latestRevision(owner: OwnerScope, projectKey: string, functionId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT MAX(revision) AS latest FROM function_revisions WHERE owner_scope = ? AND project_key = ? AND function_id = ?`,
+      )
+      .get(owner.id, projectKey, functionId) as { latest: number | null };
+    return row.latest ?? 0;
   }
 
   private insertRevision(owner: OwnerScope, projectKey: string, revision: number, input: FunctionRevisionInput): void {

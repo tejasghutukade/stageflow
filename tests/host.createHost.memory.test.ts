@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import type { StagePort } from "../src/agent/port.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
 import { createHost, CreateHostError, type HostStores, type StageflowHost } from "../src/host/index.js";
@@ -235,3 +236,41 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
     });
   });
 });
+
+describe("createHost functions on an in-memory run store", () => {
+  it("creates, tests and lists the history of a function with no SQLite file", async () => {
+    const rootDir = await scratch("sf-host-fn-");
+    const stores = memoryStores(await scratch("sf-host-fn-ws-"));
+    const host = await startHost(stores, scriptedFakeAgent([]), rootDir);
+    const call = async (method: string, pathname: string, body?: unknown) => {
+      const response = await fetch(`${host.url}${pathname}`, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+
+    const created = await call("POST", "/api/functions", {
+      definition: {
+        id: "score",
+        name: "Score",
+        kind: "verification",
+        source: "export default function execute() { return { passed: true, message: 'ok' }; }\n",
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ id: "score", revision: 1 });
+    expect((await stores.run!.functions.getDefinition(LOCAL_OWNER, agentProjectKey(rootDir), "score"))?.currentRevision).toBe(1);
+
+    const tested = await call("POST", "/api/functions/score/test", {});
+    expect(tested.status).toBe(200);
+    expect(tested.body).toMatchObject({ ok: true, kind: "test" });
+
+    const history = await call("GET", "/api/functions/score/invocations");
+    expect(history.status).toBe(200);
+    expect((history.body.invocations as Array<{ kind: string }>).map((row) => row.kind)).toEqual(["test"]);
+    expect(await sqliteFiles(rootDir)).toEqual([]);
+  });
+});
+

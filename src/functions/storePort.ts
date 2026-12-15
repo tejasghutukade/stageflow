@@ -100,7 +100,8 @@ export interface FunctionStorePort {
   ): Promise<void>;
   /**
    * Saves a new revision and makes it the definition's current one, in one write: the next number
-   * after the current revision, the definition created or undeleted, its issues cleared.
+   * after the highest revision (historic ones included), the definition created or undeleted, its
+   * issues cleared.
    */
   saveRevision(owner: OwnerScope, projectKey: string, input: FunctionRevisionInput & { fileHash: string }): Promise<number>;
   /**
