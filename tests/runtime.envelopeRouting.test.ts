@@ -253,6 +253,7 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
       stageId: "design-doc",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -334,6 +335,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -374,6 +376,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -435,6 +438,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: completed ? new Map([["research", completed]]) : new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 

@@ -228,6 +228,9 @@ async function resolveGenericJoinPriors(
 export async function resolvePriorEnvelope(
   options: ResolvePriorEnvelopeOptions,
 ): Promise<ResolvePriorEnvelopeResult> {
+  if (options.store !== undefined && options.runId !== undefined && options.owner === undefined) {
+    throw new Error("resolvePriorEnvelope reads the run from its store only with the run's owner");
+  }
   const node = dagNode(options.dag, options.stageId);
   if (!node) {
     return {

@@ -1,5 +1,6 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { parseAgentDefinition, parseAgentYaml, serializeAgentDefinition, grantedToolIds } from "../src/config/loadAgent.js";
 import type { AgentDefinition } from "../src/config/loadAgent.js";
 import { buildToolkit, describeToolkit, grantedStageflowTools, grantsBeyond, plainDescription, TOOL_GROUPS, TOOL_META, TOOLSETS } from "../src/toolkit/index.js";

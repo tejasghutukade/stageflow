@@ -1,5 +1,6 @@
 import { AGENT_AUTHOR_PROFILE_ID } from "../src/operatorAgent/profiles/agentAuthor.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import {
   createWorkshopDraftContext,
   createWorkshopOperatorHost,

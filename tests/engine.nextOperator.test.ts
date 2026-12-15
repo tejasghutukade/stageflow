@@ -25,6 +25,7 @@ import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 import { okEnvelope } from "./helpers/envelopes.js";
 import { FIXTURES_ROOT, pipelinePath, SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { runWithOwner } from "../src/owner/context.js";
 
 const roots: string[] = [];
 
@@ -606,7 +607,7 @@ async function readGetRun(manager: RunManager, store: ReturnType<typeof createRu
   if (tool === undefined) throw new Error("get_run was not registered");
   const parsed = tool.inputSchema?.safeParse({ runId });
   if (parsed === undefined || !parsed.success) throw new Error("get_run args were rejected");
-  const result = await tool.handler(parsed.data);
+  const result = await runWithOwner(LOCAL_OWNER, () => tool.handler(parsed.data));
   return JSON.parse(result.content?.[0]?.text ?? "{}") as { stages: Array<{ stage_id: string; status: string }> };
 }
 
@@ -619,12 +620,12 @@ function listen(manager: RunManager, store: ReturnType<typeof createRunStore>, c
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    void (async () => {
+    void runWithOwner(LOCAL_OWNER, async () => {
       if (await handleRunControlRoutes(req, req.method ?? "GET", url.pathname, url, { store, manager, cwd, auditLog }, res, json)) return;
       if (await handleRunReadRoutes(req.method ?? "GET", url.pathname, url, { store }, res, json)) return;
       res.writeHead(404);
       res.end();
-    })().catch((error: unknown) => {
+    }).catch((error: unknown) => {
       res.writeHead(500);
       res.end(error instanceof Error ? error.message : String(error));
     });

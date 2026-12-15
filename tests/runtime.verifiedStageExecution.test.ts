@@ -22,6 +22,7 @@ describe("verified stage execution", () => {
 
     const execution = createVerifiedStageExecution({
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "implement",
       attempt: 1,
@@ -83,6 +84,7 @@ describe("verified stage execution", () => {
 
     const execution = createVerifiedStageExecution({
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "implement",
       attempt: 1,

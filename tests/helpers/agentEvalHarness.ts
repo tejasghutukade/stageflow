@@ -28,6 +28,7 @@ import { handleEvalRoutes, type EvalRoutesDeps } from "../../src/server/evalRout
 import { FIXTURES_ROOT } from "./fixturePaths.js";
 import { mcpCall } from "./mcpCall.js";
 import { bindStageflowHomeForTests } from "./workspaceTestHarness.js";
+import { runWithOwner } from "../../src/owner/context.js";
 
 const AGENT_PROJECT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/evals/agent/project");
 
@@ -215,9 +216,11 @@ export async function agentEvalHarness(
     agentService: service,
   };
   const server: Server = createServer((req, res) => {
-    const handle = req.url?.startsWith("/mcp")
-      ? handleMcpHttpRequest(req, res, mcpDeps).then(() => true)
-      : handleEvalRoutes(req, res, apiDeps);
+    const handle = runWithOwner(LOCAL_OWNER, () =>
+      req.url?.startsWith("/mcp")
+        ? handleMcpHttpRequest(req, res, mcpDeps).then(() => true)
+        : handleEvalRoutes(req, res, apiDeps),
+    );
     handle.then(
       (handled) => {
         if (!handled) json(res, 404, { error: "Not found" });

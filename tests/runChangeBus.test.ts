@@ -310,8 +310,8 @@ describe("RunChangeBus", () => {
     await wrapped.listRuns(LOCAL_OWNER, { status: "running" });
     expect(wrapped.getWorkspaceDir("r1")).toBe("/workspace");
 
-    expect(readRun).toHaveBeenCalledWith("r1");
-    expect(listRuns).toHaveBeenCalledWith({ status: "running" });
+    expect(readRun).toHaveBeenCalledWith(LOCAL_OWNER, "r1");
+    expect(listRuns).toHaveBeenCalledWith(LOCAL_OWNER, { status: "running" });
     expect(getWorkspaceDir).toHaveBeenCalledWith("r1");
   });
 });

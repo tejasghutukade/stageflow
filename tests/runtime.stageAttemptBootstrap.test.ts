@@ -25,7 +25,7 @@ import type { ResolvedPipelineDag } from "../src/types/pipeline.js";
 import type { StageConfig } from "../src/types/stage.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import type { TaskFile } from "../src/types/task.js";
-import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -143,6 +143,7 @@ async function bootHarness(
     ...runArgs,
   } as Parameters<typeof store.createRun>[0]);
   const { agent, opened } = recordingAgent();
+  const owner = (runArgs.owner as OwnerScope | undefined) ?? LOCAL_OWNER;
   return {
     store,
     run,
@@ -151,7 +152,7 @@ async function bootHarness(
       openStageAttempt({
         agent,
         store,
-        owner: LOCAL_OWNER,
+        owner,
         runId: run.runId,
         task: taskOverride,
         workspaceDir: run.workspaceDir,

@@ -683,8 +683,9 @@ export interface RunStore {
   deleteRun(owner: OwnerScope, runId: string): Promise<void>;
   readRunMeta(owner: OwnerScope, runId: string): Promise<RunMeta>;
   /**
-   * The owner that started the run, or undefined when there is no such run. Only for Host sweeps that
-   * hold a run id and nothing else (browser sessions and profile locks).
+   * The owner that started the run, or undefined when there is no such run. Only for Host code that holds
+   * a run id and nothing else: sweeps of browser sessions and profile locks, and the request guard that
+   * answers another owner's run as "not found" before a route's own checks.
    */
   readRunOwnerAllOwners(runId: string): Promise<OwnerScope | undefined>;
   /** Stored `runs.origin`, including `ui` / `cli` / `mcp` omitted from run meta. */
