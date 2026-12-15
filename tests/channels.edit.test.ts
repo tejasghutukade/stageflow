@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ describe("secret store", () => {
   it("stores owner-only, round-trips, deletes and deletes by prefix", async () => {
     const credentialRoot = path.join(dir, "nested");
     const file = path.join(credentialRoot, "channel-secrets.json");
-    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: dir }));
+    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: dir }), LOCAL_OWNER);
     store.set("connection.a.token", "one");
     store.set("connection.a.extra", "two");
     store.set("connection.b.token", "three");
@@ -49,7 +50,7 @@ describe("secret store", () => {
   });
 
   it.each([["bad name"], ["../x"], [""]])("rejects the name %j and bad values", (name) => {
-    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }));
+    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER);
     expect(() => store.set(name, "v")).toThrow("CHANNEL_INVALID_INPUT");
     expect(() => store.set("ok.name", "line\nbreak")).toThrow("CHANNEL_INVALID_INPUT");
     expect(() => store.set("ok.name", "")).toThrow("CHANNEL_INVALID_INPUT");
@@ -57,11 +58,11 @@ describe("secret store", () => {
 
   it("fails closed on a corrupt file", async () => {
     await writeFile(path.join(dir, "channel-secrets.json"), "{not json");
-    expect(() => new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir })).get("x")).toThrow("CHANNEL_STORAGE_FAILED");
+    expect(() => new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER).get("x")).toThrow("CHANNEL_STORAGE_FAILED");
   });
 
   it("resolves store: references and reports a missing one without leaking", () => {
-    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }));
+    const store = new ChannelSecretStore(createFileSecretSource({ credentialRoot: dir, home: dir }), LOCAL_OWNER);
     store.set("connection.a.token", SECRET);
     expect(resolveSecretRef("store:connection.a.token", {}, { connectionId: "a", field: "token" }, store)).toBe(SECRET);
     const error = (() => { try { resolveSecretRef("store:nope", {}, { connectionId: "a", field: "token" }, store); } catch (e) { return e as ChannelError; } })();
@@ -133,14 +134,14 @@ describe("channel service edits", () => {
     file = connectionsFilePath(cwd);
     provider = fakeChannelProvider();
     registerChannelProvider(provider);
-    service = startChannelService(cwd, { intervalMs: 3600000 });
+    service = startChannelService(cwd, { owner: LOCAL_OWNER, intervalMs: 3600000 });
   });
   afterEach(async () => {
     await service.stop();
     unregisterChannelProvider("fake");
     await rm(file, { force: true });
     await rm(cwd, { recursive: true, force: true });
-    new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: credentialRoot })).deleteWithPrefix("");
+    new ChannelSecretStore(createFileSecretSource({ credentialRoot, home: credentialRoot }), LOCAL_OWNER).deleteWithPrefix("");
   });
   const input = (extra: object = {}) => ({ provider: "fake", config: { inbox: "a@b.test" }, secrets: { token: SECRET }, ...extra });
 
@@ -225,7 +226,7 @@ describe("channel service edits", () => {
   it("converts an env reference to a stored secret on replace and keeps the user's comments", async () => {
     await writeFile(file, "# mine\nversion: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n");
     await service.stop();
-    service = startChannelService(cwd, { intervalMs: 3600000 });
+    service = startChannelService(cwd, { owner: LOCAL_OWNER, intervalMs: 3600000 });
     expect(service.list().connections[0]).toMatchObject({ secrets: { token: "env" } });
     await service.update("box", { secrets: { token: SECRET } });
     const yaml = await readFile(file, "utf8");
@@ -257,7 +258,7 @@ describe("channel service edits", () => {
   it("writes a first connection to the host-level file and every cached project host sees it", async () => {
     const other = await mkdtemp(path.join(tmpdir(), "sf-other-"));
     try {
-      const otherHost = createChannelHost(other);
+      const otherHost = createChannelHost(other, { owner: LOCAL_OWNER });
       expect(otherHost.registry.list()).toEqual([]);
       await service.create(input({ id: "shared" }));
       expect(file).toBe(path.join(process.env.STAGEFLOW_HOME!, "connections.yaml"));

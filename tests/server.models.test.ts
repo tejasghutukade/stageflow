@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -43,6 +44,7 @@ async function startHost() {
   bindStageflowHomeForTests(home);
   const forced: boolean[] = [];
   const modelCatalog = new ModelCatalog({
+    owner: LOCAL_OWNER,
     cwd: project,
     createRuntime: async () => runtime(forced),
     cursor: () => ({ connected: false, modelIds: [] }),

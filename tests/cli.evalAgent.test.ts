@@ -1,7 +1,8 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { EVAL_USAGE, runEvalCommand } from "../src/cli/evalCommand.js";
 import { agentEvalHarness, realEvalYaml, type AgentEvalHarness } from "./helpers/agentEvalHarness.js";
 import { alreadyUp } from "./helpers/testInProcessService.js";

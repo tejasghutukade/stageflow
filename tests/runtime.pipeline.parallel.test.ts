@@ -125,6 +125,7 @@ async function prepareProcessPipeline(
   const agent = { openStage: vi.fn(), runStage: vi.fn() };
   return {
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -572,7 +573,8 @@ describe("parallel pipeline scheduler (U3–U6)", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("parallel-hitl-fork"),

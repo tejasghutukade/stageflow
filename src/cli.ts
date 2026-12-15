@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import "./telemetry/installEnvSnapshot.js";
+import { runWithOwner } from "./owner/context.js";
+import { LOCAL_OWNER } from "./owner/ownerScope.js";
 import "./artifacts/library/telemetryEnv.js";
 import { spawn } from "node:child_process";
 import { A2A_USAGE, runA2aCommand } from "./cli/a2aCommand.js";
@@ -576,7 +578,11 @@ function pinStageWorkerHomeFromArgv(argv: string[]): void {
   delete process.env.STAGEFLOW_HOME;
 }
 
-export async function main(argv: string[]): Promise<number> {
+export function main(argv: string[]): Promise<number> {
+  return runWithOwner(LOCAL_OWNER, () => runMain(argv));
+}
+
+async function runMain(argv: string[]): Promise<number> {
   try {
     pinStageWorkerHomeFromArgv(argv);
     installProxyDispatcher(process.env, {

@@ -603,7 +603,8 @@ describe("stage and pipeline runners", () => {
       checkoutRoot: checkout,
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const result = await manager.rerun(source.runId, { owner: LOCAL_OWNER });
     expect(result.ok).toBe(true);
     if (!result.ok) return;

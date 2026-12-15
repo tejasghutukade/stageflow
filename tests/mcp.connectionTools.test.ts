@@ -13,6 +13,7 @@ import { registerConnectionTools } from "../src/mcp/connectionTools.js";
 import { withToolDefaults } from "../src/mcp/defineTool.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 
 const SECRET = "stageflow-mcp-secret-4f91c0";
@@ -218,7 +219,7 @@ describe("connection MCP tools against a local channel service", () => {
     bindStageflowHomeForTests(home);
     provider = fakeChannelProvider();
     registerChannelProvider(provider);
-    service = startChannelService(home, { intervalMs: 3_600_000 });
+    service = startChannelService(home, { owner: LOCAL_OWNER, intervalMs: 3_600_000 });
     deps = depsFor(service, home);
     tools = recordConnectionTools(deps);
   }
@@ -321,7 +322,7 @@ describe("connection MCP tools against a local channel service", () => {
       "version: 1\nconnections:\n  - id: box\n    provider: fake\n    config: { inbox: a@b.test }\n    secrets: { token: env:BOX_TOKEN }\n",
     );
     await service.stop();
-    service = startChannelService(home, { intervalMs: 3_600_000 });
+    service = startChannelService(home, { owner: LOCAL_OWNER, intervalMs: 3_600_000 });
     deps.channels = service;
     const listed = await invoke(tools, "get_connection");
     expect(listed.isError).toBeUndefined();

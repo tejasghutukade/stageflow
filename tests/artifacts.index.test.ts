@@ -3,7 +3,8 @@ import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.
 import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { setArtifactHashMaxBytesForTests, titlesForDeliverables } from "../src/artifacts/indexDeclared.js";

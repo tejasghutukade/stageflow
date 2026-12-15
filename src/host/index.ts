@@ -14,6 +14,7 @@ import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
+import type { OwnerResolver } from "../owner/resolve.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { runEventStoreFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
@@ -24,6 +25,8 @@ import type { ControlTokens } from "../server/controlToken.js";
 import { DEFAULT_PORT } from "../server/createHttpHost.js";
 import { startUiServer, type UiServerHandle } from "../server/http.js";
 import type { TimerStore } from "../timers/timerStore.js";
+
+export type { OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
 
 /** The kernel stores a Host runs on. Each one left out is the local implementation. */
 export type HostStores = {
@@ -59,6 +62,12 @@ export type CreateHostOptions = {
   controlTokens?: ControlTokens;
   /** Built console assets. Default: the package's `dist/ui`. */
   uiDistDir?: string;
+  /**
+   * Who owns each request: called for every API and `/mcp` request, every trigger fire, and once at start for
+   * Host-level work (`surface: "system"`). Return undefined to refuse a request (`401 owner_required`).
+   * Default: every request belongs to the local owner.
+   */
+  resolveOwner?: OwnerResolver;
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -125,6 +134,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.timers !== undefined ? { timerStore: stores.timers } : {}),
       ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
+      ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

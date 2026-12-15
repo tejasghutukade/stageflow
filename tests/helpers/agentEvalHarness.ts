@@ -1,5 +1,5 @@
 import { sqliteArtifactStore } from "../../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../../src/owner/ownerScope.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -148,9 +148,10 @@ export async function agentEvalHarness(
   await store.ensureProject(root);
   const agentStore = new SqliteAgentStore(connection);
   const service = new AgentService({
+    owner: LOCAL_OWNER,
     store: agentStore,
     inboundEvents: new SqliteInboundEventStore(connection),
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(connection), LOCAL_OWNER, ids),
   });
   const backend = new FakeAgentBackend(opts.script ?? defaultAgentScript);
   const evalGates = new EvalGateRegistry();

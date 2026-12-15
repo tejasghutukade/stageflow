@@ -360,7 +360,7 @@ export class MemoryRunStore implements RunStore {
 
   async restorePresentSlimmedIndexedArtifacts(): Promise<void> {}
 
-  async repairMissingIndexedArtifacts(): Promise<void> {}
+  async repairMissingIndexedArtifacts(_owner: OwnerScope, _now: string, _limit?: number): Promise<void> {}
 
   async deleteRun(runId: string): Promise<void> {
     this.run(runId);
@@ -698,6 +698,7 @@ export class MemoryRunStore implements RunStore {
       .filter((run) => filter?.since === undefined || run.created_at >= filter.since)
       .filter((run) => this.matchesPipeline(run, filter?.pipeline))
       .filter((run) => filter?.caller_id === undefined || run.caller_id === filter.caller_id)
+      .filter((run) => filter?.owner === undefined || run.owner_scope === filter.owner.id)
       .filter((run) =>
         filter?.origin === "eval" ? run.origin === "eval" : filter?.origin === "any" || run.origin !== "eval",
       )
@@ -715,13 +716,15 @@ export class MemoryRunStore implements RunStore {
       .filter((run) => run.created_at >= filter.since && run.created_at <= filter.until && run.origin !== "eval")
       .filter((run) => filter.status === undefined || run.status === filter.status)
       .filter((run) => this.matchesPipeline(run, filter.pipeline))
+      .filter((run) => filter.owner === undefined || run.owner_scope === filter.owner.id)
       .sort(oldestFirst)
       .map((run) => ({ pipeline_id: run.pipeline_id, status: run.status, created_at: run.created_at }));
   }
 
-  async listRunOverviewRows(since: string): Promise<OverviewRunRow[]> {
+  async listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]> {
     return [...this.runs.values()]
       .filter((run) => run.created_at >= since && run.origin !== "eval")
+      .filter((run) => owner === undefined || run.owner_scope === owner.id)
       .sort(newestFirst)
       .map((run) => {
         let cost: number | undefined;

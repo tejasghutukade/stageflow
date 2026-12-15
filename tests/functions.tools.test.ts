@@ -1,7 +1,9 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { ClaudeAgentAdapter } from "../src/agent/claudeAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { isConsumerSafeAgent } from "../src/agents/consumerSafety.js";
@@ -309,6 +311,7 @@ describe("function tool exposure", () => {
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
     const opened: OpenSessionInput[] = [];
     const runtime = createPiAgentRuntime({
+      owner: LOCAL_OWNER,
       cwd: project,
       agentDir: project,
       openSession: async (input) => {
@@ -357,6 +360,7 @@ describe("function tool exposure", () => {
     };
     const roots = buildStageRoots(project, "bill");
     const base: StageRunInput = {
+      owner: LOCAL_OWNER,
       roots: { ...roots, cwd: project },
       stage: { ...stage, model: "anthropic/claude-sonnet-4-5" },
       task: { id: "t", goal: "g" },
@@ -377,7 +381,8 @@ describe("function tool exposure", () => {
 
   it("keeps Claude and Cursor project agents on backend_unavailable", async () => {
     const { project } = await openProject();
-    const runtime = createPiAgentRuntime({ cwd: project, agentDir: project });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: project, agentDir: project });
     const base = {
       sessionId: "s",
       projectRoot: project,

@@ -202,7 +202,7 @@ it("lists and reads through the actual private child IPC and rejects undeclared 
   try {
     for (const denied of [false, true]) {
       const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)), env: { EMAIL_ACCOUNT: account.accountId, EMAIL_EXPECT_DENIED: String(denied) } });
-      expect(await launcher.launch({ rootDir: root, stageId: "read", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
+      expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "read", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
     }
   } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }
 });
@@ -213,7 +213,7 @@ it("rejects unknown and disabled declared accounts before starting a child", asy
     const stage = { id: "read", model: "test", system_prompt: "read", email: [{ accountId: id, operations: ["search" as const] }] };
     // Fresh launcher so instance-cached EmailAccounts re-reads disabled state from disk.
     const launcher = new StageProcessLauncher({ cliEntry: fileURLToPath(new URL("./fixtures/emailReadWorker.mjs", import.meta.url)) });
-    expect(await launcher.launch({ rootDir: root, stageId: "read", runId: "run", stage })).toEqual({ type: "failed", reason: id === "unknown" ? "EMAIL_ACCOUNT_NOT_FOUND" : "EMAIL_ACCOUNT_DISABLED" });
+    expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "read", runId: "run", stage })).toEqual({ type: "failed", reason: id === "unknown" ? "EMAIL_ACCOUNT_NOT_FOUND" : "EMAIL_ACCOUNT_DISABLED" });
     expect(launcher.activeCount()).toBe(0);
   }
 });

@@ -105,8 +105,7 @@ describe("artifact content through a blob store", () => {
   it("writes under artifacts/<hash>/v<n>/<file>, reads it back and removes it", async () => {
     const blobs = new MemoryBlobStore();
     const storageKey = "project\u0000stage:sales:summarize\u0000weekly";
-    await putStoredVersion(
-      { storageKey, version: 1, fileName: "content.md", bytes: Buffer.from("one"), manifest: { version: 1 } },
+    await putStoredVersion(LOCAL_OWNER, { storageKey, version: 1, fileName: "content.md", bytes: Buffer.from("one"), manifest: { version: 1 } },
       blobs,
     );
     const prefix = parseBlobKey(`artifacts/${artifactKeyHash(storageKey)}`);
@@ -114,15 +113,14 @@ describe("artifact content through a blob store", () => {
       `${prefix}/v1/content.md`,
       `${prefix}/v1/manifest.json`,
     ]);
-    expect((await readStoredArtifactFile(storageKey, 1, "content.md", blobs)).toString("utf8")).toBe("one");
-    await expect(readStoredArtifactFile(storageKey, 2, "content.md", blobs)).rejects.toThrow(/Artifact not found/);
-    await putStoredVersion(
-      { storageKey, version: 2, fileName: "content.md", bytes: Buffer.from("two"), manifest: { version: 2 } },
+    expect((await readStoredArtifactFile(LOCAL_OWNER, storageKey, 1, "content.md", blobs)).toString("utf8")).toBe("one");
+    await expect(readStoredArtifactFile(LOCAL_OWNER, storageKey, 2, "content.md", blobs)).rejects.toThrow(/Artifact not found/);
+    await putStoredVersion(LOCAL_OWNER, { storageKey, version: 2, fileName: "content.md", bytes: Buffer.from("two"), manifest: { version: 2 } },
       blobs,
     );
-    await removeStoredVersion(storageKey, 1, blobs);
+    await removeStoredVersion(LOCAL_OWNER, storageKey, 1, blobs);
     expect((await blobs.list(LOCAL_OWNER, prefix)).keys).toHaveLength(2);
-    await removeStoredArtifact(storageKey, blobs);
+    await removeStoredArtifact(LOCAL_OWNER, storageKey, blobs);
     expect((await blobs.list(LOCAL_OWNER, prefix)).keys).toEqual([]);
   });
 
@@ -130,11 +128,10 @@ describe("artifact content through a blob store", () => {
     const blobs = new MemoryBlobStore();
     const storageKey = "orphaned";
     await blobs.put(LOCAL_OWNER, artifactBlobKey(storageKey, 1, "stale.bin"), Buffer.from("stale"));
-    await putStoredVersion(
-      { storageKey, version: 1, fileName: "content.md", bytes: Buffer.from("fresh"), manifest: {} },
+    await putStoredVersion(LOCAL_OWNER, { storageKey, version: 1, fileName: "content.md", bytes: Buffer.from("fresh"), manifest: {} },
       blobs,
     );
     expect(await blobs.head(LOCAL_OWNER, artifactBlobKey(storageKey, 1, "stale.bin"))).toBeUndefined();
-    expect((await readStoredArtifactFile(storageKey, 1, "content.md", blobs)).toString("utf8")).toBe("fresh");
+    expect((await readStoredArtifactFile(LOCAL_OWNER, storageKey, 1, "content.md", blobs)).toString("utf8")).toBe("fresh");
   });
 });

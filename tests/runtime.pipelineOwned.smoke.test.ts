@@ -257,6 +257,7 @@ describe("U6 task input pairing", () => {
     const { cwd, pipelinePath } = await writeEntryInputCatalog();
     const store = createRunStore({ rootDir: cwd });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([successEmit("intake"), successEmit("follow")]),
       cwd,
       store,
@@ -281,6 +282,7 @@ describe("U6 task input pairing", () => {
   it("non-entry stage user prompt still contains task goal and input", () => {
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: buildStageRoots("/tmp/run-ws", "follow"),
         stage: {
           id: "follow",

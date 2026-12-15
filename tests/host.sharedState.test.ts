@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,24 +27,26 @@ describe("shared Host objects", () => {
   it("a launcher reloads and stops the private channel hosts it created", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "sf-launcher-"));
     const launcher = new StageProcessLauncher({});
-    const host = (launcher as unknown as { channelHostForCwd(cwd: string): ReturnType<typeof createChannelHost> }).channelHostForCwd(dir);
+    const host = (launcher as unknown as { channelHostForCwd(cwd: string, owner: OwnerScope): ReturnType<typeof createChannelHost> }).channelHostForCwd(dir, LOCAL_OWNER);
     const before = host.registry;
     launcher.reloadChannelHosts();
     expect(host.registry).not.toBe(before);
     await launcher.stopChannelHosts();
-    const again = (launcher as unknown as { channelHostForCwd(cwd: string): unknown }).channelHostForCwd(dir);
+    const again = (launcher as unknown as { channelHostForCwd(cwd: string, owner: OwnerScope): unknown }).channelHostForCwd(dir, LOCAL_OWNER);
     expect(again).not.toBe(host);
   });
 
   it("a run manager hands the Host email host to every stage attempt", () => {
     const email = { cwd: "/x" } as never;
-    const manager = new RunManager({ cwd: "/x", store: createRunStore({ rootDir: mkdtempSync(path.join(tmpdir(), "sf-rm-")) }), emailHost: email } as never);
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, cwd: "/x", store: createRunStore({ rootDir: mkdtempSync(path.join(tmpdir(), "sf-rm-")) }), emailHost: email } as never);
     const fields = (manager as unknown as { hostStageFields(): { email?: unknown } }).hostStageFields();
     expect(fields.email).toBe(email);
   });
 
   it("a run manager always passes one browser support to the scheduler", () => {
-    const manager = new RunManager({ cwd: "/x", store: createRunStore({ rootDir: mkdtempSync(path.join(tmpdir(), "sf-rm-")) }) } as never);
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, cwd: "/x", store: createRunStore({ rootDir: mkdtempSync(path.join(tmpdir(), "sf-rm-")) }) } as never);
     const option = (manager as unknown as { browserOption(): { browser: unknown } });
     expect(option.browserOption().browser).toBeDefined();
     expect(option.browserOption().browser).toBe(option.browserOption().browser);

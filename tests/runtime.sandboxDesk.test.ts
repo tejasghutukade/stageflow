@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -154,17 +155,17 @@ describe("populate and sync sandbox desk", () => {
       await expect(readFile(path.join(workspace, "other.txt"), "utf8")).rejects.toThrow();
       await expect(readFile(path.join(workspace, "pi-session.jsonl"), "utf8")).rejects.toThrow();
       await writeSandboxFile(
-        { containerName, dockerBin: fakeDockerBin },
+        { owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin },
         "grants/review-pr/note.txt",
         "edited\n",
       );
       await writeSandboxFile(
-        { containerName, dockerBin: fakeDockerBin },
+        { owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin },
         "work/scratch.txt",
         "scratch\n",
       );
       await writeFile(path.join(attemptDir, "artifacts", "kept.txt"), "published\n");
-      await syncSandboxDesk({ containerName, dockerBin: fakeDockerBin, desk });
+      await syncSandboxDesk({ owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin, desk });
       expect(await readFile(note, "utf8")).toBe("original\n");
       expect(await readFile(sibling, "utf8")).toBe("sibling\n");
       expect(await readFile(path.join(attemptDir, "work", "scratch.txt"), "utf8")).toBe("scratch\n");
@@ -206,7 +207,7 @@ describe("populate and sync sandbox desk", () => {
         stageId: "work",
         attempt: 1,
       });
-      await populateSandboxDesk({ containerName, dockerBin: fakeDockerBin, desk });
+      await populateSandboxDesk({ owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin, desk });
       const copied = path.join(stateDir, containerName, "grants", "review-pr", "notes", "a.md");
       expect(await readFile(copied, "utf8")).toBe("a\n");
       expect((await stat(path.dirname(copied))).isDirectory()).toBe(true);
@@ -237,12 +238,12 @@ describe("populate and sync sandbox desk", () => {
         stageId: "work",
         attempt: 1,
       });
-      await populateSandboxDesk({ containerName, dockerBin: fakeDockerBin, desk });
+      await populateSandboxDesk({ owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin, desk });
       const workspace = path.join(stateDir, containerName);
       await rm(path.join(workspace, "checkout", "gone.txt"));
       await writeFile(path.join(workspace, "checkout", "new.txt"), "new\n");
       await writeFile(path.join(workspace, "work", "fresh.txt"), "fresh\n");
-      await syncSandboxDesk({ containerName, dockerBin: fakeDockerBin, desk });
+      await syncSandboxDesk({ owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin, desk });
       expect(await readFile(path.join(checkout, "keep.txt"), "utf8")).toBe("keep\n");
       expect(await readFile(path.join(checkout, "new.txt"), "utf8")).toBe("new\n");
       await expect(readFile(path.join(checkout, "gone.txt"), "utf8")).rejects.toThrow();
@@ -252,7 +253,7 @@ describe("populate and sync sandbox desk", () => {
       await rm(path.join(workspace, "checkout"), { recursive: true, force: true });
       await writeFile(path.join(checkout, "still.txt"), "still\n");
       await expect(
-        syncSandboxDesk({ containerName, dockerBin: fakeDockerBin, desk }),
+        syncSandboxDesk({ owner: LOCAL_OWNER, containerName, dockerBin: fakeDockerBin, desk }),
       ).rejects.toThrow(/not replacing/);
       expect(await readFile(path.join(checkout, "still.txt"), "utf8")).toBe("still\n");
       expect(await readFile(path.join(checkout, "keep.txt"), "utf8")).toBe("keep\n");

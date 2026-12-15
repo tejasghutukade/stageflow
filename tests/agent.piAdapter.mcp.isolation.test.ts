@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Type } from "typebox";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import * as piIsolatedMcp from "../src/agent/piIsolatedMcp.js";
 import {
   createSealedResourceLoader,
@@ -14,6 +15,7 @@ import {
   STAGEFLOW_PATH_DENY_EXTENSION_NAME,
 } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import {
   buildStageRoots,
   PI_CODING_AGENT_DIR_ENV,
@@ -374,6 +376,7 @@ function wiringInput(
   overrides: Partial<StageRunInput> = {},
 ): StageRunInput {
   const base: StageRunInput = {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(runWs, "clarify"),
     stage: {
       id: "clarify",

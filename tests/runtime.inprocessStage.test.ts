@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -51,8 +53,7 @@ describe("buildInprocessStageEnv", () => {
   });
 
   it("is what a command verify check sees", async () => {
-    const executor = verifyCommandExecutor({
-      roots: { cwd: process.cwd() },
+    const executor = verifyCommandExecutor({ owner: LOCAL_OWNER, roots: { cwd: process.cwd() },
       id: "env",
       commandEnv: env,
     });
@@ -121,20 +122,24 @@ describe("stage MCP servers resolve against the curated environment", () => {
   });
 
   it("cannot read a Host variable that is not on the allowlist", async () => {
-    saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${SF_TEST_HOST_ONLY}" } }, home);
-    await expect(
-      resolveStageMcpServers({ projectRoot: root, allowlist: ["api"], env, scope: { kind: "stage", secrets: [] } }),
-    ).rejects.toMatchObject({ code: "unresolved_var" });
+    await runWithOwner(LOCAL_OWNER, async () => {
+      saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${SF_TEST_HOST_ONLY}" } }, home);
+      await expect(
+        resolveStageMcpServers({ projectRoot: root, allowlist: ["api"], env, scope: { kind: "stage", secrets: [] } }),
+      ).rejects.toMatchObject({ code: "unresolved_var" });
+    });
   });
 
   it("reads a declared secret", async () => {
-    saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${DECLARED_TOKEN}" } }, home);
-    const servers = await resolveStageMcpServers({
-      projectRoot: root,
-      allowlist: ["api"],
-      env,
-      scope: { kind: "stage", secrets: [] },
+    await runWithOwner(LOCAL_OWNER, async () => {
+      saveHostMcpServer("api", { url: "https://api.test/mcp", headers: { "X-Key": "${DECLARED_TOKEN}" } }, home);
+      const servers = await resolveStageMcpServers({
+        projectRoot: root,
+        allowlist: ["api"],
+        env,
+        scope: { kind: "stage", secrets: [] },
+      });
+      expect((servers.api?.headers as Record<string, string>)["X-Key"]).toBe("granted");
     });
-    expect((servers.api?.headers as Record<string, string>)["X-Key"]).toBe("granted");
   });
 });

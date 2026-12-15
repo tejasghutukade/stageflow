@@ -26,7 +26,7 @@ import {
   type InboundEventStore,
 } from "../inbound/inboundEventStore.js";
 import { getRequestOwner } from "../owner/context.js";
-import { LOCAL_OWNER, OwnerScopeError, type OwnerScope } from "../owner/ownerScope.js";
+import { OwnerScopeError, type OwnerScope } from "../owner/ownerScope.js";
 import { LATEST_CHANNEL, type RevisionStore } from "../catalog/revisionStore.js";
 import { generateAgentId } from "./agentId.js";
 import { newWebChatSlug } from "./webChat/slug.js";
@@ -195,6 +195,7 @@ export class AgentService {
   /** Next-run bookkeeping, for the scheduler. */
   readonly schedules: ScheduleLedger;
   private readonly inboundEvents: InboundEventStore;
+  private readonly boundOwner: OwnerScope;
 
   constructor(options: {
     store: AgentStorePort;
@@ -210,6 +211,8 @@ export class AgentService {
     purgeSessionArtifacts?: (sessionIds: readonly string[]) => Promise<unknown>;
     /** Published channels, for entry points that name `channel:`. Without it such an entry point fails to open sessions. */
     channels?: Pick<RevisionStore, "getChannel">;
+    /** Owner of work that is not inside a request (startup recovery, schedule fires). */
+    owner: OwnerScope;
   }) {
     this.channels = options.channels;
     this.store = options.store;
@@ -219,6 +222,7 @@ export class AgentService {
     this.treeTrustMs = options.treeTrustMs ?? 2_000;
     this.environment = options.environment ?? NO_ENVIRONMENT;
     this.getConsumerPublication = options.getConsumerPublication;
+    this.boundOwner = options.owner;
     this.now = options.now ?? (() => new Date());
     this.lifecycle = new TurnLifecycle(this.store, this.approvalBroker, () => this.iso(), () => this.owner());
     this.deliveries = deliveryLedger(this.store, () => this.iso(), () => this.owner());
@@ -1652,7 +1656,7 @@ export class AgentService {
     try {
       return getRequestOwner();
     } catch (err) {
-      if (err instanceof OwnerScopeError && err.code === "OWNER_SCOPE_MISSING") return LOCAL_OWNER;
+      if (err instanceof OwnerScopeError && err.code === "OWNER_SCOPE_MISSING") return this.boundOwner;
       throw err;
     }
   }

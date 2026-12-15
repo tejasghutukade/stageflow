@@ -90,6 +90,7 @@ async function presentProgram(surface: Surface, input: { title?: string; program
   if (!store) return { ok: false, code: "ui.unavailable", message: "present_ui is not available" };
   return presentInline({
     ...store,
+    ownerScope: surface.ownerScope,
     projectRoot: surface.projectRoot,
     ...input,
     sessionId: surface.id,
@@ -106,7 +107,13 @@ async function presentProgram(surface: Surface, input: { title?: string; program
 async function presentSaved(surface: Surface, input: { key: string; version?: number; title?: string }): Promise<PresentArtifactResult> {
   const store = await runGenUiPort(() => surface.artifacts?.() ?? Promise.resolve(undefined));
   if (!store) return { ok: false, code: "ui.unavailable", message: "present_ui is not available" };
-  return presentArtifact({ ...store, projectRoot: surface.projectRoot, ...input, allowedKinds: surface.policy.kinds });
+  return presentArtifact({
+    ...store,
+    ownerScope: surface.ownerScope,
+    projectRoot: surface.projectRoot,
+    ...input,
+    allowedKinds: surface.policy.kinds,
+  });
 }
 
 async function handlePresent(args: unknown, surface: Surface): Promise<GenUiToolResult> {

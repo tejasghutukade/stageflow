@@ -59,6 +59,7 @@ describe("cli run waiting outcome", () => {
       return { type: "waiting" as const };
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,

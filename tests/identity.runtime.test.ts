@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdirSync } from "node:fs";
@@ -21,7 +22,8 @@ async function home() {
 }
 
 function runtimeFor(dir: string, extra: Partial<ConstructorParameters<typeof ConsumerIdentityRuntime>[0]> = {}) {
-  const runtime = new ConsumerIdentityRuntime({ homeDir: dir, secretsFile: path.join(dir, "secrets", "identity-secrets.json"), workspaceId: "w", ...extra });
+  const runtime = new ConsumerIdentityRuntime({
+  owner: LOCAL_OWNER, homeDir: dir, secretsFile: path.join(dir, "secrets", "identity-secrets.json"), workspaceId: "w", ...extra });
   cleanups.push(() => runtime.close());
   return runtime;
 }

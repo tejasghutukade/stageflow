@@ -97,7 +97,7 @@ export async function runPublishCommand(
   const connection = sqliteConnectionFromStore(store);
   const agentStore = connection ? new SqliteAgentStore(connection) : undefined;
   // Reads the agent's file into the store first, as the Host would, so its current revision is the file on disk.
-  const agentService = agentStore ? new AgentService({ store: agentStore }) : undefined;
+  const agentService = agentStore ? new AgentService({ store: agentStore, owner: LOCAL_OWNER }) : undefined;
   const result = await runEffect(
     Effect.tryPromise({
       try: () =>

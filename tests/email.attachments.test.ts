@@ -281,7 +281,7 @@ describe("attachment worker IPC", () => {
     cleanups.push(() => email.stop());
     try {
       const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailAttachmentWorker.mjs", import.meta.url)), env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_TEST_REF: JSON.stringify(ref) } });
-      expect(await launcher.launch({ rootDir: root, workspaceDir: context.workspaceDir, attempt: 2, stageId: stage.id, runId: "trusted-run", stage })).toEqual({ type: "succeeded" });
+      expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, workspaceDir: context.workspaceDir, attempt: 2, stageId: stage.id, runId: "trusted-run", stage })).toEqual({ type: "succeeded" });
       expect(smtp.messages).toHaveLength(1);
       const artifacts = await readdir(path.join(context.workspaceDir, "stages", "notify", "attempts", "2", "artifacts"));
       const downloaded = artifacts.find(name => name.startsWith("email-"))!;

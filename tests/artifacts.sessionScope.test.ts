@@ -1,5 +1,5 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -75,13 +75,14 @@ describe("session artifacts", () => {
     const { db, roots, project } = await openStore();
     const nowMs = Date.parse("2026-11-25T00:00:00.000Z");
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',
       manifest: manifest('root = TextContent("card")'),
       sessionId: "sess-1",
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       nowMs,
       allowedKinds: ["live.declarative"],
@@ -92,16 +93,16 @@ describe("session artifacts", () => {
     expect(shown.ok).toBe(true);
     if (!shown.ok) return;
     expect(shown.envelope.ui.key.startsWith("agent:helper/")).toBe(true);
-    const hidden = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots));
+    const hidden = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20 }, roots));
     expect(hidden.artifacts.map((row) => row.key)).not.toContain(shown.envelope.ui.key);
-    const sessionList = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots));
+    const sessionList = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20, scope: "session" }, roots));
     expect(sessionList.artifacts.map((row) => row.key)).toEqual([shown.envelope.ui.key]);
     expect(sessionList.artifacts[0]?.scope).toBe("session");
     expect(Date.parse(sessionList.artifacts[0]!.expires_at!)).toBe(nowMs + SESSION_ARTIFACT_TTL_MS);
 
     const record = sessionList.artifacts[0]!;
-    (await promoteSessionArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, artifactStorageKey(record.project.id, `agent:${record.owner.kind === "agent" ? record.owner.agent : ""}`, record.id)));
-    const after = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots));
+    (await promoteSessionArtifact(sqliteArtifactStore(db), LOCAL_OWNER, artifactStorageKey(record.project.id, `agent:${record.owner.kind === "agent" ? record.owner.agent : ""}`, record.id)));
+    const after = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20 }, roots));
     expect(after.artifacts.map((row) => row.key)).toContain(shown.envelope.ui.key);
     expect(after.artifacts[0]?.scope).toBe("project");
     expect(after.artifacts[0]?.expires_at).toBeNull();
@@ -111,13 +112,14 @@ describe("session artifacts", () => {
     const { db, roots, project } = await openStore();
     const program = "# Visitor checklist\n\n- one\n- two";
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program,
       manifest: { kind: "static.markdown" },
       sessionId: "sess-1",
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["static.markdown"],
       sessionArtifacts: sessions,
@@ -131,13 +133,14 @@ describe("session artifacts", () => {
   it("tells the agent which kinds it may use when manifest.kind is missing", async () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program: "# Plan",
       manifest: {},
       sessionId: "sess-1",
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["static.markdown", "live.html"],
       sessionArtifacts: sessions,
@@ -151,13 +154,14 @@ describe("session artifacts", () => {
   it("returns the validation error and does not store an invalid program", async () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program: 'root = NotAThing("x")',
       manifest: manifest('root = NotAThing("x")'),
       sessionId: "sess-1",
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       allowedKinds: ["live.declarative"],
       sessionArtifacts: sessions,
@@ -167,7 +171,7 @@ describe("session artifacts", () => {
     if (shown.ok) return;
     expect(shown.code).toBe("artifact.program_invalid");
     expect(shown.message.length).toBeGreaterThan(0);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
   });
 
   it("omits eval-session artifacts from every list and purges them with the session", async () => {
@@ -178,25 +182,26 @@ describe("session artifacts", () => {
        ) VALUES ('eval-1', 'p', 'helper', 1, 'pi', 'closed', 'eval', '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,
     ).run();
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',
       manifest: manifest('root = TextContent("card")'),
       sessionId: "eval-1",
-      owner: { kind: "agent", agent: "helper" },
-      hidden: await agentSessionIsEval(sqlitePublishStores(db).agents, "eval-1"),
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
+      hidden: await agentSessionIsEval(sqlitePublishStores(db).agents, LOCAL_OWNER, "eval-1"),
       presentedInMessage: 1,
       allowedKinds: ["live.declarative"],
       sessionArtifacts: sessions,
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
-    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, "eval-1")).toBe(true);
-    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, "sess-1")).toBe(false);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20 }, roots)).artifacts).toEqual([]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
-    const removed = await purgeSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, ["eval-1"]);
+    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, LOCAL_OWNER, "eval-1")).toBe(true);
+    expect(await agentSessionIsEval(sqlitePublishStores(db).agents, LOCAL_OWNER, "sess-1")).toBe(false);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20 }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20, scope: "session" }, roots)).artifacts).toEqual([]);
+    const removed = await purgeSessionArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, ["eval-1"]);
     expect(removed).toBe(1);
     const left = db.prepare(`SELECT COUNT(*) AS n FROM artifacts WHERE source_session_id = 'eval-1'`).get() as { n: number };
     expect(left.n).toBe(0);
@@ -205,13 +210,14 @@ describe("session artifacts", () => {
   it("expires a session artifact when its expiry has passed", async () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
+      ownerScope: LOCAL_OWNER,
       db,
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',
       manifest: manifest('root = TextContent("card")'),
       sessionId: "sess-2",
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       presentedInMessage: 1,
       nowMs: Date.parse("2026-01-01T00:00:00.000Z"),
       allowedKinds: ["live.declarative"],
@@ -219,8 +225,8 @@ describe("session artifacts", () => {
       consoleUrl: (hashPath: string) => consoleUrl({ cwd: project } as McpToolDeps, hashPath),
     });
     expect(shown.ok).toBe(true);
-    expect((await expireDueSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "2026-11-25T00:00:00.000Z"))).toBe(1);
-    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, scope: "session" }, roots));
+    expect((await expireDueSessionArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, "2026-11-25T00:00:00.000Z"))).toBe(1);
+    const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20, scope: "session" }, roots));
     expect(page.artifacts[0]?.status).toBe("expired");
     expect(page.artifacts[0]?.expired_reason).toBe("session_expired");
   });

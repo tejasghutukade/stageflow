@@ -179,6 +179,7 @@ async function startRetryCoordinator(opts: {
     runId: opts.runId,
     roots: opts.roots,
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: opts.runId, workspaceDir },
@@ -520,7 +521,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: okEnvelope("plan-ok") },
     ]);
 
-    const startManager = new RunManager({ agent, store, cwd: fixtures });
+    const startManager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await startManager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -548,7 +550,8 @@ describe("runtime stage retry", () => {
     // Constructed pointed at an unrelated directory, sharing only the store —
     // proves retryStage uses the run's own stored project_root, not this
     // manager's own cwd/projectRoot.
-    const elsewhereManager = new RunManager({ agent, store, cwd: elsewhere });
+    const elsewhereManager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: elsewhere });
     const retry = await elsewhereManager.retryStage(started.runId, "design-doc");
     expect(retry).toMatchObject({ ok: true });
 
@@ -582,7 +585,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: okEnvelope("plan-ok") },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -637,7 +641,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: failEnvelope("design-fail") },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -683,7 +688,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: okEnvelope("plan-ok") },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -726,7 +732,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: okEnvelope("plan-ok-retry") },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -789,7 +796,8 @@ describe("runtime stage retry", () => {
       { type: "emit", envelope: failEnvelope("design-fail-2") },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -848,7 +856,8 @@ describe("runtime stage retry", () => {
         "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
       });
 
-      const manager = new RunManager({ agent, store, cwd: fixtures });
+      const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
         task: SAMPLE_TASK,
@@ -915,7 +924,8 @@ describe("runtime stage retry", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -983,7 +993,8 @@ describe("runtime stage retry", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1052,7 +1063,8 @@ describe("runtime stage retry", () => {
       return baseOpenStage(input);
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1124,7 +1136,8 @@ describe("runtime stage retry", () => {
       { type: "never_emit" },
     ]);
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1182,7 +1195,8 @@ describe("runtime stage retry", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1256,7 +1270,8 @@ describe("runtime stage retry", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1315,7 +1330,8 @@ describe("runtime stage retry", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1403,7 +1419,8 @@ describe("runtime stage retry", () => {
       return baseOpenStage(input);
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1484,7 +1501,8 @@ describe("runtime stage retry", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1578,6 +1596,7 @@ describe("runtime stage retry", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -1642,7 +1661,8 @@ describe("runtime stage retry", () => {
       ],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1787,7 +1807,8 @@ describe("runtime stage retry", () => {
       "join-doc": [{ type: "emit", envelope: okEnvelope("join") }],
     });
 
-    const bootManager = new RunManager({ agent, store, cwd: fixtures });
+    const bootManager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     await bootManager.attachWaitingStages();
     await bootManager.reconcileOrphanedStages();
 
@@ -1837,7 +1858,8 @@ describe("runtime stage retry", () => {
       ],
     });
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -1945,7 +1967,8 @@ describe("runtime stage retry", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -2036,6 +2059,7 @@ describe("runtime stage retry", () => {
     const hitl = new StageHitlController({ store });
 
     const outcome = await reconstructAndContinue({
+      entryOwner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "clarify",
       opaqueAnswer: "direct-resume",

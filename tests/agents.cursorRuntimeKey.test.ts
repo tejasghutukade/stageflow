@@ -126,7 +126,8 @@ describe("cursor runtime API key (no process.env write)", () => {
     expect(process.env.CURSOR_API_KEY).toBeUndefined();
 
     try {
-      const runtime = createPiAgentRuntime({ cwd: project, agentDir });
+      const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: project, agentDir });
       const turnPromise = runtime.complete({
         sessionId: "cursor-session",
         projectRoot: project,
@@ -184,7 +185,8 @@ describe("cursor runtime API key (no process.env write)", () => {
     process.env.STAGEFLOW_CURSOR_EXTENSION = extensionPath;
     try {
       const openModelRuntime = vi.fn(async () => ({ setRuntimeApiKey: mocks.setRuntimeApiKey }) as never);
-      const runtime = createPiAgentRuntime({ cwd: project, agentDir: path.join(data, "agent"), modelAccess: { openModelRuntime } });
+      const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: project, agentDir: path.join(data, "agent"), modelAccess: { openModelRuntime } });
       const def = definition({ model: { id: "cursor/auto" } });
       await runtime.complete({
         sessionId: "access-session",

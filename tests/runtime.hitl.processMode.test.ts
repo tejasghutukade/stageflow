@@ -79,6 +79,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
       });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -124,6 +125,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const resumeRunSpy = vi.spyOn(pipelineScheduler, "resumeRun");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -158,6 +160,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const mockLauncher = { launch } as unknown as StageProcessLauncher;
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -200,6 +203,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
       runId: run.runId,
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -231,6 +235,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -260,6 +265,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -296,6 +302,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
       agentDir: "/tmp/operator-agent-catalog",
     };
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -403,6 +410,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
           });
           const mockLauncher = { launch } as unknown as StageProcessLauncher;
           const manager = new RunManager({
+            entryOwner: LOCAL_OWNER,
             agent: { openStage: vi.fn(), runStage: vi.fn() },
             store,
             cwd: root,

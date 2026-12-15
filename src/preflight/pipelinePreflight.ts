@@ -1,4 +1,6 @@
 import { Effect, Result } from "effect";
+import { globalStageflowHome } from "../project/globalHome.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { runEffect } from "../effect/runEffect.js";
 import type { LoadedPipeline } from "../types/pipeline.js";
 import {
@@ -89,8 +91,9 @@ function toolchainItems(checks: ToolchainCheck[]): PreflightItem[] {
 export function checkStageSecretsPresence(
   loaded: LoadedPipeline,
   hostEnv: NodeJS.ProcessEnv = process.env,
+  owner?: OwnerScope,
 ): PreflightItem[] {
-  const registry = loadSecretRegistry(hostEnv);
+  const registry = loadSecretRegistry(hostEnv, globalStageflowHome(), owner);
   const items: PreflightItem[] = [];
   for (const stage of loaded.stages) {
     for (const decl of stage.secrets ?? []) {
@@ -152,12 +155,13 @@ function checkStageMcpResolutionEffect(
   options: {
     projectRoot: string;
     hostEnv?: NodeJS.ProcessEnv;
+    owner?: OwnerScope;
   },
 ): Effect.Effect<PreflightItem[], Error> {
   return Effect.gen(function* () {
     const hostEnv = options.hostEnv ?? process.env;
     const stageEnv: NodeJS.ProcessEnv = { ...curatedStageEnv(hostEnv) };
-    const registry = loadSecretRegistry(hostEnv);
+    const registry = loadSecretRegistry(hostEnv, globalStageflowHome(), options.owner);
 
     for (const stage of loaded.stages) {
       for (const decl of stage.secrets ?? []) {
@@ -271,6 +275,7 @@ function runPipelinePreflightEffect(
     toolchain?: CheckToolchainOptions;
     strict?: boolean;
     forStart?: boolean;
+    owner?: OwnerScope;
     channels?: Pick<ChannelCheckOptions, "providers" | "retryDelaysMs" | "attemptTimeoutMs">;
   },
 ): Effect.Effect<PipelinePreflightResult, Error> {
@@ -293,15 +298,17 @@ function runPipelinePreflightEffect(
       failOnUnknownVersion: forStart ? false : strict,
     });
 
-    const secretChecks = checkStageSecretsPresence(loaded, hostEnv);
+    const secretChecks = checkStageSecretsPresence(loaded, hostEnv, options.owner);
     const mcpChecks = yield* checkStageMcpResolutionEffect(loaded, {
       projectRoot: options.projectRoot,
       hostEnv,
+      owner: options.owner,
     });
 
     const channelChecks = yield* checkStageChannelsEffect(loaded, {
       projectRoot: options.projectRoot,
       hostEnv,
+      ...(options.owner !== undefined ? { owner: options.owner } : {}),
       ...options.channels,
     });
 
@@ -332,6 +339,7 @@ export async function runPipelinePreflight(
     strict?: boolean;
     /** start_run: unknown_version passes; missing/mismatch fail. */
     forStart?: boolean;
+    owner?: OwnerScope;
     channels?: Pick<ChannelCheckOptions, "providers" | "retryDelaysMs" | "attemptTimeoutMs">;
   },
 ): Promise<PipelinePreflightResult> {

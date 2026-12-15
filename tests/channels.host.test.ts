@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -49,7 +50,7 @@ async function setup(yaml = connections) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-chhost-"));
   roots.push(root);
   await writeFile(path.join(root, "connections.yaml"), yaml);
-  return { root, host: createChannelHost(root) };
+  return { root, host: createChannelHost(root, { owner: LOCAL_OWNER }) };
 }
 const stage = (channels: StageConfig["channels"]): StageConfig => ({ id: "notify", system_prompt: "x", channels });
 const ch = (connection: string, to = "#general", extra: Record<string, unknown> = {}) => ({ connection, to, operations: ["send" as const], ...extra });
@@ -171,7 +172,7 @@ describe("idempotency", () => {
     expect(await code(s.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     provider.failWith = undefined;
     expect(await code(s.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
-    const again = stageChannels(createChannelHost(root), stage([ch("ops")]), "r");
+    const again = stageChannels(createChannelHost(root, { owner: LOCAL_OWNER }), stage([ch("ops")]), "r");
     expect(await code(again.send({ text: "hi", operationKey: "k" }))).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
     expect(provider.sent).toHaveLength(0);
   });
@@ -204,9 +205,9 @@ describe("channelsWorkerEnvironment", () => {
 
   it("covers credentials and leaves the environment unchanged when the file is unreadable", async () => {
     const { root } = await setup("version: 1\ncredentials:\n  - id: p\n    provider: photon\n    secrets: { projectSecret: env:PHOTON_SECRET }\n");
-    expect(channelsWorkerEnvironment({ PHOTON_SECRET: "s", KEEP: "1" }, createChannelHost(root))).toEqual({ KEEP: "1" });
+    expect(channelsWorkerEnvironment({ PHOTON_SECRET: "s", KEEP: "1" }, createChannelHost(root, { owner: LOCAL_OWNER }))).toEqual({ KEEP: "1" });
     await writeFile(path.join(root, "connections.yaml"), "version: [");
-    expect(() => createChannelHost(root)).toThrow();
+    expect(() => createChannelHost(root, { owner: LOCAL_OWNER })).toThrow();
   });
 
   it("strips the names of the file the host loaded, not of a file it re-reads", async () => {
@@ -218,7 +219,7 @@ describe("channelsWorkerEnvironment", () => {
   it("is a no-op without a connections file", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-chhost-"));
     roots.push(root);
-    expect(channelsWorkerEnvironment({ A: "1" }, createChannelHost(root))).toEqual({ A: "1" });
+    expect(channelsWorkerEnvironment({ A: "1" }, createChannelHost(root, { owner: LOCAL_OWNER }))).toEqual({ A: "1" });
   });
 });
 

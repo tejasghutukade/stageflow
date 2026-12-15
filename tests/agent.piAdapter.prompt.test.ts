@@ -7,11 +7,13 @@ import {
   composeStagePiSystemPrompt,
   composeStageUserPrompt,
 } from "../src/agent/piAdapter.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import type { FeedbackLoopConfig } from "../src/types/pipeline.js";
 
 function baseInput() {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots("/tmp/run-ws", "oss-plan-investigation"),
     stage: {
       id: "oss-plan-investigation",

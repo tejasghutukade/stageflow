@@ -3,6 +3,7 @@ import type { SessionPublishBody, SessionPublishSuccess } from "../artifacts/ses
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { AgentDefinition } from "../config/loadAgent.js";
 import type { ArtifactOwner } from "../artifacts/owners.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { BindingCatalog } from "../artifacts/bindings.js";
 import type { ProgramValidationGate } from "../artifacts/program.js";
 import type { SessionArtifactScope } from "../artifacts/sessionScope.js";
@@ -53,6 +54,8 @@ export type Surface = {
    * name. Absent for a stage: its publish port applies the stage owner.
    */
   owner?: ArtifactOwner;
+  /** Store owner for artifact rows and content. */
+  ownerScope: OwnerScope;
   /** True when artifacts this surface writes are hidden (an eval session). Set by the caller; absent means visible. */
   hiddenArtifacts?: (db: Database.Database) => Promise<boolean>;
   projectRoot: string;

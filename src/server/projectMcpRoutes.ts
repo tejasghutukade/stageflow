@@ -34,7 +34,7 @@ import {
   StageMcpError,
 } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { resolveHostAgentDir } from "../project/hostAgentDir.js";
 import { createFileSecretSource, mcpSecretsFilePath } from "../secrets/fileSecretSource.js";
@@ -58,7 +58,7 @@ async function listedMcpSecretNames(
     const names = await runEffect(
       Effect.gen(function* () {
         const secrets = yield* SecretSourceService;
-        return yield* secrets.list(LOCAL_OWNER, "mcp");
+        return yield* secrets.list(getRequestOwner(), "mcp");
       }).pipe(Effect.provide(secretSourceFromInstance(resolved))),
     );
     return names.sort();

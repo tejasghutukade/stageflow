@@ -455,6 +455,7 @@ describe("resume after premature succeeded+skipped", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run,
@@ -523,6 +524,7 @@ describe("resume after premature succeeded+skipped", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run,
@@ -584,7 +586,8 @@ describe("resume after premature succeeded+skipped", () => {
         { type: "emit", envelope: okEnvelope("implementation-plan") },
       ],
     }, { fallback: unexpectedOpen });
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const resumed = await manager.resumeStalledSchedules();
     expect(resumed.map((entry) => entry.runId)).toContain(run.runId);
 

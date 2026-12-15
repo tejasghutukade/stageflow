@@ -111,6 +111,7 @@ describe("sf run start-failure mapping (U2)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -150,6 +151,7 @@ describe("sf run start-failure mapping (U2)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -346,6 +348,7 @@ describe("sf run --json completion (U3)", () => {
     );
     const store = createRunStore({ rootDir: cwd });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(Promise.resolve()),
       store,
       cwd,
@@ -428,6 +431,7 @@ describe("sf run --json completion (U3)", () => {
     );
     const store = createRunStore({ rootDir: cwd });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(Promise.resolve()),
       store,
       cwd,
@@ -481,6 +485,7 @@ describe("sf run --json completion (U3)", () => {
     );
     const store = createRunStore({ rootDir: cwd });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(Promise.resolve()),
       store,
       cwd,
@@ -536,6 +541,7 @@ describe("sf run --json completion (U3)", () => {
       return { type: "waiting" as const };
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: { openStage: vi.fn(), runStage: vi.fn() },
       store,
       cwd: fixtures,
@@ -673,6 +679,7 @@ describe("sf run --json --include stages (U3)", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-run-include-ok-"));
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(Promise.resolve()),
       store,
       cwd: fixtures,
@@ -735,6 +742,7 @@ describe("sf run --json --include stages (U3)", () => {
       },
     };
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: failAgent,
       store,
       cwd: fixtures,
@@ -825,6 +833,7 @@ describe("sf run repository binding overrides (U7)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cli-u7-ref-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage() {
           throw new Error("should not run");
@@ -866,6 +875,7 @@ describe("sf run repository binding overrides (U7)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cli-u7-conflict-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage() {
           throw new Error("should not run");

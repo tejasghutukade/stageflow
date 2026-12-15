@@ -1,8 +1,11 @@
+import { getRequestOwner } from "../src/owner/context.js";
+import { ownerScope } from "../src/owner/ownerScope.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { RunTokenRegistry } from "../src/evals/engine/promptfoo/runTokens.js";
 import type { RunCaseResult } from "../src/evals/types.js";
 import { resolveAllowedHosts } from "../src/server/allowedHosts.js";
@@ -128,6 +131,25 @@ describe("POST /api/evals/internal/run-case", () => {
     expect(res.body).toEqual(JSON.parse(JSON.stringify(okRun("c1", 1))));
     expect(calls).toEqual([{ via: "runner", caseId: "c1", repeatIndex: 1 }]);
     expect(res.text).not.toContain(token);
+  });
+
+  it("runs the case as the owner the token was issued for", async () => {
+    const { tokens, services } = fixture();
+    const seen: string[] = [];
+    const token = tokens.issue(
+      "run-1",
+      {
+        plan: samplePlan(),
+        runCase: async (req) => {
+          seen.push(getRequestOwner().id);
+          return okRun(req.caseId, req.repeatIndex);
+        },
+      },
+      ownerScope("tenant-b"),
+    );
+    const post = await start(services);
+    expect((await post(token, request)).status).toBe(200);
+    expect(seen).toEqual(["tenant-b"]);
   });
 
   it("prefers the handler the engine registered", async () => {

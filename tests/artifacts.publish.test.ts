@@ -29,6 +29,7 @@ import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { STATIC_HTML_CONTENT_SECURITY_POLICY } from "../src/artifacts/content.js";
 import Database from "better-sqlite3";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
+import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -127,14 +128,16 @@ async function call(
 ): Promise<{ status: number; body: any; raw: string | Buffer; headers: Record<string, string | number> }> {
   const url = new URL(route, "http://127.0.0.1");
   const captured = captureResponse();
-  const handled = await handleArtifactRoutes(request(body), method, url.pathname, url, store, captured.res, json, createArtifactHostServices());
+  const handled = await runWithOwner(LOCAL_OWNER, () =>
+    handleArtifactRoutes(request(body), method, url.pathname, url, store, captured.res, json, createArtifactHostServices()),
+  );
   expect(handled).toBe(true);
   return captured.read();
 }
 
 function stageBody(project: string, patch: Record<string, unknown> = {}): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
+    ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
     project_root: project,
     id: "weekly",
     kind: "static.markdown",
@@ -254,7 +257,7 @@ describe("publish and version artifacts", () => {
   it("rejects an eval: owner on the REST body", async () => {
     const { store, project } = await openStore();
     const response = await publish(store, project, {
-      owner: { kind: "stage", pipeline: "eval:sales", stage: "summarize" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "eval:sales", stage: "summarize" },
       content: "nope",
     });
     expect(response.status).toBe(400);
@@ -279,6 +282,7 @@ describe("publish and version artifacts", () => {
     setPublishVersionInsertFailureForTests(true);
     await expect(
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",
@@ -463,7 +467,7 @@ describe("publish and version artifacts", () => {
 
     await store.markIndexedArtifactsExpired(created.runId, "run_deleted", "2026-11-02T00:00:00.000Z");
     await store.deleteRun(created.runId);
-    await store.repairMissingIndexedArtifacts("2026-11-02T00:00:00.000Z");
+    await store.repairMissingIndexedArtifacts(LOCAL_OWNER, "2026-11-02T00:00:00.000Z");
 
     const keptRow = db.prepare(`SELECT origin, status FROM artifacts WHERE id = 'kept'`).get() as {
       origin: string;
@@ -534,7 +538,7 @@ describe("publish and version artifacts", () => {
   it("accepts an agent that exists and rejects one that does not", async () => {
     const { store, project } = await openStore();
     const missing = await call(store, "POST", "/api/artifacts", {
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       project_root: project,
       id: "weekly",
       kind: "static.text",
@@ -549,7 +553,7 @@ describe("publish and version artifacts", () => {
        VALUES (?, 'helper', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
     const found = await call(store, "POST", "/api/artifacts", {
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       project_root: project,
       id: "weekly",
       kind: "static.text",
@@ -563,7 +567,7 @@ describe("publish and version artifacts", () => {
     const hidden = sqliteConnectionFromStore(unverifiedHome.store)!;
     hidden.exec(`ALTER TABLE agent_definitions RENAME TO agent_definitions_hidden`);
     const unverified = await call(unverifiedHome.store, "POST", "/api/artifacts", {
-      owner: { kind: "agent", agent: "helper" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" },
       project_root: unverifiedHome.project,
       id: "weekly",
       kind: "static.text",

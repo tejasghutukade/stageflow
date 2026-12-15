@@ -81,7 +81,7 @@ export async function pruneArtifactVersions(
     await store.deleteVersionRow(owner, storageKey, row.version);
     if (row.storage === "store") {
       try {
-        await removeStoredVersion(storageKey, row.version);
+        await removeStoredVersion(owner, storageKey, row.version);
       } catch (error) {
         console.error(
           `artifact publish: failed to remove pruned version ${storageKey} v${row.version}: ${

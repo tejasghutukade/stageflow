@@ -304,6 +304,7 @@ describe.each(lockImplementations)("browser profile lock in pipelines: %s", (_n,
     expect(spans.filter((s) => s.runId === second.runId)).toHaveLength(0);
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -322,6 +323,7 @@ describe.each(lockImplementations)("browser profile lock in pipelines: %s", (_n,
     const first = await startRun([withProfile("a", "acct")]);
     await waitFor(() => spans.length === 1);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -354,6 +356,7 @@ describe("stale locks at Host start", () => {
     await locks.acquire({ scope: "local", name: "gone" }, { runId: "no-such-run", stageId: "s" });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

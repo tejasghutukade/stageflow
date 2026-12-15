@@ -48,7 +48,8 @@ describe("run manager inline task", () => {
       successEnvelope("2"),
       successEnvelope("3"),
     ]);
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
 
     const result = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -81,7 +82,8 @@ describe("run manager inline task", () => {
       successEnvelope("2"),
       successEnvelope("3"),
     ]);
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
 
     const result = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -100,6 +102,7 @@ describe("run manager inline task", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-bad-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       cwd: fixtures,
       store,
@@ -155,6 +158,7 @@ describe("run manager inline task", () => {
       },
     };
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       cwd: fixtures,
       store,

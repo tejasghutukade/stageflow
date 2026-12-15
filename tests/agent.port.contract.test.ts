@@ -9,6 +9,7 @@ import type { StageHandle, StagePort, StageRunInput } from "../src/agent/port.js
 import { StagePortService, stagePortFromInstance } from "../src/agent/stagePortEffect.js";
 import { runEffect } from "../src/effect/runEffect.js";
 import { attemptContext } from "../src/runtime/stageAttemptContext.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { createEmitStageEnvelopeTool } from "../src/tools/emitStageEnvelope.js";
 
@@ -65,6 +66,7 @@ afterEach(async () => {
 });
 
 const baseInput: StageRunInput = {
+  owner: LOCAL_OWNER,
   roots: buildStageRoots("/tmp", "clarify"),
   stage: {
     id: "clarify",
@@ -262,6 +264,7 @@ describe("StagePort contract", () => {
       envelope: { status: "success", summary: "ok", artifacts: [] },
     });
     const handle = agent.openStage({
+      owner: LOCAL_OWNER,
       roots,
       stage: {
         id: "work",

@@ -92,7 +92,8 @@ describe("run manager inline pipeline rerun (U3)", () => {
       successEnvelope("1"),
       successEnvelope("2"),
     ]);
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
     const pipeline = demoInline("inline-rerun-ok");
 
     const started = await manager.startRun({
@@ -147,7 +148,8 @@ describe("run manager inline pipeline rerun (U3)", () => {
       successEnvelope("1"),
       successEnvelope("2"),
     ]);
-    const manager = new RunManager({ agent, cwd: fixtures, store });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: fixtures, store });
 
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
@@ -186,6 +188,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([successEnvelope("x")]),
       cwd: fixtures,
       store,
@@ -201,6 +204,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-rerun-big-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([successEnvelope("x")]),
       cwd: fixtures,
       store,
@@ -251,6 +255,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([successEnvelope("restart")]),
       store,
       cwd: fixtures,

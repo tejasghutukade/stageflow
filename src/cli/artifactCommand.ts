@@ -31,7 +31,7 @@ import { readRunArtifact } from "../runread/readArtifact.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { createRunStoreAfterHostEnsure, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
 import {
@@ -561,7 +561,7 @@ async function fetchArtifactList(
   }
   const artifactStore = sqliteArtifactStore(db);
   const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-  return await listArtifacts(artifactStore, HOST_ARTIFACT_OWNER, { ...serverListQuery(parsed), limit: parsed.limit }, roots);
+  return await listArtifacts(artifactStore, LOCAL_OWNER, { ...serverListQuery(parsed), limit: parsed.limit }, roots);
 }
 
 async function runListSubcommand(
@@ -618,10 +618,10 @@ async function runPromoteSubcommand(
   const artifactStore = sqliteArtifactStore(db);
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-    const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const record = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const ownerKey = artifactOwnerKey(record.owner);
-    await promoteSessionArtifact(artifactStore, HOST_ARTIFACT_OWNER, artifactStorageKey(record.project.id, ownerKey, record.id));
-    const kept = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    await promoteSessionArtifact(artifactStore, LOCAL_OWNER, artifactStorageKey(record.project.id, ownerKey, record.id));
+    const kept = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     if (parsed.json) out.log(JSON.stringify(kept));
     else out.log(formatArtifactShow(kept));
     return 0;
@@ -662,7 +662,7 @@ async function runShowSubcommand(
 
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-    const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const record = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     if (parsed.json) {
       out.log(JSON.stringify(record));
     } else {
@@ -788,6 +788,7 @@ async function runPublishSubcommand(
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const result = await artifactCall(() =>
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner: parsePublishOwner(parsed.owner ?? ""),
         projectRoot: parsed.projectRoot,
         id: parsed.id ?? "",
@@ -837,7 +838,7 @@ async function runRefreshSubcommand(
   const artifactStore = sqliteArtifactStore(db);
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-    const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const record = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     if (!isLiveKind(record.kind)) {
       return reportQueryError(new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live"), parsed.json, out);
     }
@@ -845,7 +846,7 @@ async function runRefreshSubcommand(
     const artifacts = createArtifactHostServices();
     const result = await artifactCall(() => artifacts.refresh.refreshArtifact(
       db,
-      { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
+      { owner: LOCAL_OWNER, projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
       {
         ...(parsed.bindings.length > 0 ? { bindingIds: parsed.bindings } : {}),
@@ -899,13 +900,13 @@ async function runQuerySubcommand(
   const artifactStore = sqliteArtifactStore(db);
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-    const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const record = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const root = roots.find((item) => item.project_root === record.project.id);
     const args = parseQueryArgsJson(parsed.args);
     const artifacts = createArtifactHostServices();
     const result = await artifactCall(() => artifacts.queries.queryBinding(
       db,
-      { projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
+      { owner: LOCAL_OWNER, projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
       {
         bindingId: parsed.binding ?? "",
@@ -962,7 +963,9 @@ async function runDeleteSubcommand(
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const artifacts = createArtifactHostServices();
-    const deleted = await artifactCall(() => deletePublishedArtifact(sqliteArtifactStore(db), parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh));
+    const deleted = await artifactCall(() =>
+      deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots, artifacts.refresh),
+    );
     if (parsed.json) out.log(JSON.stringify(deleted));
     else out.log(`Deleted ${deleted.key}`);
     return 0;
@@ -1018,7 +1021,7 @@ async function runOriginsSubcommand(
   const artifactStore = sqliteArtifactStore(db);
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
-    const record = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
+    const record = await readArtifact(artifactStore, LOCAL_OWNER, parts.ownerKey, parts.id, parsed.projectRoot, roots);
     const origins = record.live?.origins;
     if (!origins || record.kind !== "live.html") {
       return reportCommandError("no origins to approve", "artifact.invalid_shape", parsed.json, out);
@@ -1064,12 +1067,12 @@ async function runOriginsSubcommand(
           return reportCommandError("Approval cancelled.", "artifact.confirmation_required", parsed.json, out);
         }
       }
-      const approved = await approveOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
+      const approved = await approveOrigins(artifactStore, LOCAL_OWNER, storageKey, { originsHash: parsed.hash ?? origins.hash, by: "cli" });
       if (parsed.json) out.log(JSON.stringify(approved));
       else out.log(`Approved ${approved.origins.hash}`);
       return 0;
     }
-    const revoked = await revokeOrigins(artifactStore, HOST_ARTIFACT_OWNER, storageKey, parsed.hash);
+    const revoked = await revokeOrigins(artifactStore, LOCAL_OWNER, storageKey, parsed.hash);
     if (parsed.json) out.log(JSON.stringify(revoked));
     else out.log(`Revoked ${revoked.revoked} origin approval${revoked.revoked === 1 ? "" : "s"}`);
     return 0;

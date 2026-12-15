@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createServer, type Server } from "node:http";
 import { createMcpHttpHandler, type McpHttpHandler } from "../src/mcp/server.js";
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";
@@ -45,6 +48,7 @@ describe("wait_run over the MCP transport", () => {
 
   async function start(): Promise<{ base: string; sessionId: string }> {
     const store = {
+      readRunMeta: async () => ({ ownerScope: LOCAL_OWNER.id }),
       readRun: async () => {
         reads += 1;
         return detail(status);
@@ -57,7 +61,7 @@ describe("wait_run over the MCP transport", () => {
       runChangeBus: createRunChangeBus(),
     });
     httpServer = createServer((req, res) => {
-      void handler!.handle(req, res).catch((err: unknown) => {
+      void runWithOwner(LOCAL_OWNER, () => handler!.handle(req, res)).catch((err: unknown) => {
         if (!res.headersSent) {
           res.writeHead(500);
           res.end(String(err));

@@ -7,7 +7,7 @@ import type { ArtifactOwner } from "./record.js";
 import { ArtifactPublishError, type ArtifactIssue } from "./limits.js";
 import { STATIC_CONTENT_MAX_BYTES } from "./limits.js";
 import { publishArtifact, type PublishStores } from "./publish.js";
-import { HOST_ARTIFACT_OWNER } from "./store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort } from "./storePort.js";
 
 /**
@@ -27,6 +27,7 @@ export type SessionPublishSource = {
 };
 
 export type SessionPublishContext = {
+  ownerScope: OwnerScope;
   owner: ArtifactOwner;
   projectRoot?: string;
   source: SessionPublishSource;
@@ -88,13 +89,17 @@ async function sessionPublishHidden(stores: SessionPublishStores, context: Sessi
     }
   }
   const sessionId = context.source.sessionId;
-  return sessionId ? agentSessionIsEval(stores.agents, sessionId) : false;
+  return sessionId ? agentSessionIsEval(stores.agents, context.ownerScope, sessionId) : false;
 }
 
 /** True for an agent session an eval opened (its artifacts are hidden). Fails closed when the lookup fails. */
-export async function agentSessionIsEval(agents: Pick<AgentStorePort, "getSession">, sessionId: string): Promise<boolean> {
+export async function agentSessionIsEval(
+  agents: Pick<AgentStorePort, "getSession">,
+  ownerScope: OwnerScope,
+  sessionId: string,
+): Promise<boolean> {
   try {
-    const session = await agents.getSession(HOST_ARTIFACT_OWNER, sessionId);
+    const session = await agents.getSession(ownerScope, sessionId);
     return session?.source === "eval";
   } catch {
     return true;
@@ -121,6 +126,7 @@ export async function publishSessionArtifact(
 ): Promise<SessionPublishSuccess> {
   const hidden = await sessionPublishHidden(deps.stores, context);
   return publishArtifact(deps.stores, {
+    ownerScope: context.ownerScope,
     owner: context.owner,
     ...(context.projectRoot !== undefined ? { projectRoot: context.projectRoot } : {}),
     id: body.id,
@@ -155,6 +161,7 @@ export async function publishSessionArtifact(
 
 async function attemptIdForRun(
   stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
+  ownerScope: OwnerScope,
   source: { runId: string; stageId: string; attempt: number },
   stored: string,
 ): Promise<string | undefined> {
@@ -169,17 +176,18 @@ async function attemptIdForRun(
   if (!run?.projectRoot || !run.pipelineId) return undefined;
   const visible = `${run.projectRoot}::stage:${run.pipelineId}:${source.stageId}/${stored}`;
   const evalKey = `${run.projectRoot}::eval:stage:${run.pipelineId}:${source.stageId}/${stored}`;
-  return (await stores.artifacts.hasArtifactKey(HOST_ARTIFACT_OWNER, [visible, evalKey])) ? stored : undefined;
+  return (await stores.artifacts.hasArtifactKey(ownerScope, [visible, evalKey])) ? stored : undefined;
 }
 
 export async function listPublishedIdsForAttempt(
   stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
+  ownerScope: OwnerScope,
   source: { runId: string; stageId: string; attempt: number },
 ): Promise<string[]> {
-  const keys = await stores.artifacts.listAttemptPublishKeys(HOST_ARTIFACT_OWNER, source);
+  const keys = await stores.artifacts.listAttemptPublishKeys(ownerScope, source);
   const ids: string[] = [];
   for (const key of keys) {
-    const id = await attemptIdForRun(stores, source, key);
+    const id = await attemptIdForRun(stores, ownerScope, source, key);
     if (id !== undefined) ids.push(id);
   }
   return ids;
@@ -205,10 +213,11 @@ function publishedKind(manifestJson: string | null, fallback: string): string {
 
 export async function publishedArtifactsForRun(
   stores: { artifacts: ArtifactStorePort; runs: ArtifactRunLookup },
+  ownerScope: OwnerScope,
   runId: string,
 ): Promise<Map<string, PublishedArtifactSummary[]>> {
   const run = await stores.runs.readRunIdentity(runId);
-  const rows = await stores.artifacts.listPublishedForRun(HOST_ARTIFACT_OWNER, {
+  const rows = await stores.artifacts.listPublishedForRun(ownerScope, {
     runId,
     run: run === undefined ? undefined : { projectRoot: run.projectRoot, pipelineId: run.pipelineId },
   });

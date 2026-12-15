@@ -6,7 +6,8 @@ import { parseStoredHtmlManifest } from "../../artifacts/htmlManifest.js";
 import { parseStoredLiveManifest } from "../../artifacts/manifest.js";
 import { readArtifactSnapshots } from "../../artifacts/refresh.js";
 import { parseArtifactShowKey } from "../../artifacts/showKey.js";
-import { HOST_ARTIFACT_OWNER, readStoredArtifactFile } from "../../artifacts/store.js";
+import { readStoredArtifactFile } from "../../artifacts/store.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import type { ArtifactStorePort, SessionArtifactRow } from "../../artifacts/storePort.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPartArtifactRef.js";
 import { artifactVersionKind, readArtifactVersionRow } from "../../artifacts/versions.js";
@@ -42,6 +43,7 @@ function publicKeyOf(row: OwnedRow): string {
 /** An artifact created in this conversation that is still available. Project artifacts with no session id do not match. */
 async function findSessionArtifact(
   artifacts: ArtifactStorePort,
+  owner: OwnerScope,
   sessionId: string,
   ref: string,
   nowIso: string,
@@ -51,22 +53,23 @@ async function findSessionArtifact(
   const parsed = parseArtifactShowKey(trimmed);
   const id = parsed?.id ?? trimmed;
   if (!ARTIFACT_ID_PATTERN.test(id)) return undefined;
-  const rows = (await artifacts.listSessionArtifacts(HOST_ARTIFACT_OWNER, sessionId, id)).filter((row) => row.status === "available" && !pastExpiry(row.expires_at, nowIso));
+  const rows = (await artifacts.listSessionArtifacts(owner, sessionId, id)).filter((row) => row.status === "available" && !pastExpiry(row.expires_at, nowIso));
   if (parsed) return rows.find((row) => publicKeyOf(row) === `${parsed.ownerKey}/${parsed.id}`);
   return rows.length === 1 ? rows[0] : undefined;
 }
 
 export async function sessionArtifactVisible(
   artifacts: ArtifactStorePort,
+  owner: OwnerScope,
   sessionId: string,
   part: UiPartArtifactRef,
   nowIso = new Date().toISOString(),
 ): Promise<boolean> {
-  const row = await findSessionArtifact(artifacts, sessionId, part.key, nowIso);
+  const row = await findSessionArtifact(artifacts, owner, sessionId, part.key, nowIso);
   if (!row) return false;
   if (part.version === undefined) return true;
   if (!Number.isInteger(part.version) || part.version < 1 || part.version > row.current_version) return false;
-  return (await readArtifactVersionRow(artifacts, HOST_ARTIFACT_OWNER, row.key, part.version)) !== undefined;
+  return (await readArtifactVersionRow(artifacts, owner, row.key, part.version)) !== undefined;
 }
 
 function safeContentType(value: string | null): string | undefined {
@@ -82,16 +85,17 @@ function safeContentType(value: string | null): string | undefined {
  */
 export async function readVisitorArtifact(
   artifacts: ArtifactStorePort,
+  owner: OwnerScope,
   sessionId: string,
   ref: string,
   version: number | undefined,
   nowIso = new Date().toISOString(),
 ): Promise<VisitorArtifactView | null> {
-  const row = await findSessionArtifact(artifacts, sessionId, ref, nowIso);
+  const row = await findSessionArtifact(artifacts, owner, sessionId, ref, nowIso);
   if (!row) return null;
   const wanted = version ?? row.current_version;
   if (!Number.isInteger(wanted) || wanted < 1 || wanted > row.current_version) return null;
-  const stored = await readArtifactVersionRow(artifacts, HOST_ARTIFACT_OWNER, row.key, wanted);
+  const stored = await readArtifactVersionRow(artifacts, owner, row.key, wanted);
   if (!stored || stored.storage !== "store" || !stored.relative_path) return null;
   const kind = artifactVersionKind(stored.manifest_json) ?? row.kind;
   let text: string | null = null;
@@ -99,7 +103,7 @@ export async function readVisitorArtifact(
     if (stored.size_bytes !== null && contentTooLarge(stored.size_bytes, false)) return null;
     let bytes: Buffer;
     try {
-      bytes = await readStoredArtifactFile(row.key, stored.version, stored.relative_path);
+      bytes = await readStoredArtifactFile(owner, row.key, stored.version, stored.relative_path);
     } catch {
       return null;
     }
@@ -127,7 +131,7 @@ export async function readVisitorArtifact(
     const bindings = (manifest?.bindings ?? []).map((binding) => ({ id: binding.id, function: binding.function, args: binding.args }));
     if (bindings.length > 0) view.bindings = bindings;
     try {
-      const snap = await readArtifactSnapshots(artifacts, row.key);
+      const snap = await readArtifactSnapshots(artifacts, owner, row.key);
       const snapshots = snap.snapshots.map((item) => ({
         binding_id: item.binding_id,
         value: item.value,

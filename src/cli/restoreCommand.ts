@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import path from "node:path";
 import {
   applyRestoreArchive,
@@ -107,6 +108,7 @@ export async function runRestoreCommand(
   try {
     const result = await restoreCall(() => applyRestoreArchive({
       archivePath: path.resolve(archiveFile),
+      artifactOwner: LOCAL_OWNER,
       homeDir: globalStageflowHome(),
       force: parsed.force,
       probe: options.probe,

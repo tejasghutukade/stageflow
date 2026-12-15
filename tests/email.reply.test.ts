@@ -217,7 +217,7 @@ it("replies through the actual private child IPC with reply-only permissions and
     for (const denied of [false, true]) {
       const launcher = new StageProcessLauncher({ emailHost: email, cliEntry: fileURLToPath(new URL("./fixtures/emailReplyWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify(input), EMAIL_EXPECT_DENIED: String(denied) } });
-      expect(await launcher.launch({ rootDir: root, stageId: "reply", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
+      expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "reply", runId: "run", stage: denied ? { ...stage, email: [] } : stage })).toEqual({ type: "succeeded" });
     }
     expect(smtp.messages).toHaveLength(1); expect((await simpleParser(smtp.messages[0].data)).inReplyTo).toBe("<original@example.com>");
   } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }

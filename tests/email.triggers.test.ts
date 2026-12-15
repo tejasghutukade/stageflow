@@ -1,3 +1,4 @@
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -46,7 +47,8 @@ async function setup(maxConcurrent = 8, queue?: ConstructorParameters<typeof Ema
     },
     async runStage() { throw new Error("Use openStage"); },
   };
-  const manager = new RunManager({ cwd, store, agent, maxConcurrent, maxQueued, executionMode: "inprocess" });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, cwd, store, agent, maxConcurrent, maxQueued, executionMode: "inprocess" });
   const start = manager.startRun.bind(manager);
   vi.spyOn(manager, "startRun").mockImplementation(async input => {
     const result = await start(input); if (result.ok) runs.push(result.done); return result;
@@ -54,7 +56,8 @@ async function setup(maxConcurrent = 8, queue?: ConstructorParameters<typeof Ema
   let clock = new Date("2026-01-01T00:00:00Z");
   const options = { cwd, accounts, mailbox, store, manager, now: () => clock, queue };
   function create(checkpoint?: ConstructorParameters<typeof EmailTriggers>[0]["checkpoint"]): EmailTriggers {
-    const triggers = new EmailTriggers({ ...options, checkpoint }); cleanup.push(() => triggers.stop()); return triggers;
+    const triggers = new EmailTriggers({
+  ownerResolver: localOwnerResolver, ...options, checkpoint }); cleanup.push(() => triggers.stop()); return triggers;
   }
   const triggers = create();
   const rule = { accountId: account.accountId, pipeline: "pipelines/focused.pipeline.yaml", from: "sender@example.com", subjectContains: "work", task: { id: "mail-task", goal: "Review the customer request", constraints: "Do not send email" } };

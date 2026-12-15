@@ -68,8 +68,8 @@ export type FeedbackLoopContext = {
 
 export type StageRunInput = {
   roots: StageRoots;
-  /** The run's stored owner. Callers without a run omit it and model access uses the local owner. */
-  owner?: OwnerScope;
+  /** The run's stored owner. */
+  owner: OwnerScope;
   /**
    * Catalog project that owns `functions/`. Unbound stages use the run
    * workspace as `roots.cwd`, which does not contain that directory.

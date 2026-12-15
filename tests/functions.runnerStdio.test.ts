@@ -3,7 +3,8 @@ import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { FunctionExecutor } from "../src/functions/executor.js";
 import type { FunctionCapabilityRequest } from "../src/functions/protocol.js";
 import { createFunctionRunnerLauncher, FunctionRuntimeUnavailableError } from "../src/functions/runnerLauncher.js";
@@ -97,7 +98,7 @@ describe.skipIf(process.platform === "win32")("function runner in a container", 
     const containerDir = await mkdtemp(path.join(tmpdir(), "sf-runner-tmp-"));
     const seen: FunctionCapabilityRequest[] = [];
     const executor = new FunctionExecutor({
-      launchRunner: createFunctionRunnerLauncher({ bundlePath, containerDir }),
+      launchRunner: createFunctionRunnerLauncher({ owner: LOCAL_OWNER, bundlePath, containerDir }),
       onCapability: answerReads(seen),
     });
     const first = await executor.invoke({ invocationId: "c1", source: READ_REPORT, context: {} }, box);
@@ -125,7 +126,7 @@ describe.skipIf(process.platform === "win32")("function runner in a container", 
   it("fails with runtime_unavailable when there is no bundle to copy in", async () => {
     const box = containerLike(await mkdtemp(path.join(tmpdir(), "sf-runner-box-")));
     const executor = new FunctionExecutor({
-      launchRunner: createFunctionRunnerLauncher({ bundlePath: path.join(tmpdir(), "no-such-runner.mjs") }),
+      launchRunner: createFunctionRunnerLauncher({ owner: LOCAL_OWNER, bundlePath: path.join(tmpdir(), "no-such-runner.mjs") }),
     });
     const result = await executor.invoke({ invocationId: "no-bundle", source: READ_REPORT, context: {} }, box);
     expect(result).toMatchObject({ ok: false, code: "runtime_unavailable" });
@@ -171,7 +172,7 @@ describe("function runner launch", () => {
     const executor = new FunctionExecutor({
       launchRunner: () => {
         launches += 1;
-        return launches === 1 ? pending.promise : createFunctionRunnerLauncher()(undefined);
+        return launches === 1 ? pending.promise : createFunctionRunnerLauncher({ owner: LOCAL_OWNER })(undefined);
       },
     });
     await expect(

@@ -27,6 +27,8 @@ export type HostedRunContext = {
 };
 
 export type HostedPipelineInput = {
+  /** Owner stored on the run this hosted execution starts. */
+  owner: import("../owner/ownerScope.js").OwnerScope;
   packageRoot: string;
   pipeline: string;
   taskYaml: string;

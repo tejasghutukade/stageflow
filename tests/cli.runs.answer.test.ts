@@ -98,7 +98,8 @@ describe("runRunsCommand answer", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -160,7 +161,8 @@ describe("runRunsCommand answer", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -222,7 +224,8 @@ describe("runRunsCommand answer", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -277,7 +280,8 @@ describe("runRunsCommand answer", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,
@@ -349,7 +353,8 @@ describe("runRunsCommand answer", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       task: SAMPLE_TASK,

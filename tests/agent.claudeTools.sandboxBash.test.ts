@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 
 type MockToolDef = {
@@ -45,7 +46,7 @@ describe("buildStageflowMcpServer — sandbox_bash conditional registration", ()
     const { buildStageflowMcpServer } = await import("../src/agent/claudeTools.js");
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "stageflow-run-1-implement-1-abc" },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "stageflow-run-1-implement-1-abc" },
     });
     const names = toolsOf(server).map((t) => t.name);
     expect(names).toEqual(
@@ -65,7 +66,7 @@ describe("sandbox file tools", () => {
     const execute = vi.fn();
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_read");
     if (!tool) throw new Error("sandbox_read not registered");
@@ -88,7 +89,7 @@ describe("sandbox_bash tool execute", () => {
     });
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_bash");
     if (!tool) throw new Error("sandbox_bash not registered");
@@ -113,7 +114,7 @@ describe("sandbox_bash tool execute", () => {
     });
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_bash");
     if (!tool) throw new Error("sandbox_bash not registered");
@@ -133,7 +134,7 @@ describe("sandbox_bash tool execute", () => {
     });
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_bash");
     if (!tool) throw new Error("sandbox_bash not registered");
@@ -147,7 +148,7 @@ describe("sandbox_bash tool execute", () => {
     const execute = vi.fn().mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 });
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", dockerBin: "/fake/docker", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", dockerBin: "/fake/docker", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_bash");
     if (!tool) throw new Error("sandbox_bash not registered");
@@ -163,7 +164,7 @@ describe("sandbox_bash tool execute", () => {
     const execute = vi.fn().mockRejectedValue(new Error("failed to exec in sandbox container: spawn docker ENOENT"));
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
-      sandboxBash: { containerName: "my-container", execute },
+      sandboxBash: { owner: LOCAL_OWNER, containerName: "my-container", execute },
     });
     const tool = toolsOf(server).find((t) => t.name === "sandbox_bash");
     if (!tool) throw new Error("sandbox_bash not registered");

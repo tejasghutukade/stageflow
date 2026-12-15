@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";
@@ -94,7 +96,7 @@ async function postInitialize(
 ): Promise<{ status: number; error?: unknown; body?: unknown }> {
   const server = createServer((req, res) => {
     req.url = `/${query}`;
-    void handler.handle(req, res).catch((err: unknown) => {
+    void runWithOwner(LOCAL_OWNER, () => handler.handle(req, res)).catch((err: unknown) => {
       if (!res.headersSent) {
         res.writeHead(500);
         res.end(String(err));

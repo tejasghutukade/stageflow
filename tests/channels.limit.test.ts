@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -99,7 +100,7 @@ describe("one channel per stage", () => {
 
   it("static validation refuses a stage object that skipped parsing", async () => {
     const root = await project();
-    const host = createChannelHost(root);
+    const host = createChannelHost(root, { owner: LOCAL_OWNER });
     const sneaky: StageConfig = { id: "a", system_prompt: "x", channels: [send("ops"), send("mail")] };
     const issues = validateStageChannels(host.registry, sneaky);
     expect(issues[0]).toMatchObject({ code: "CHANNEL_INVALID_INPUT" });
@@ -124,7 +125,7 @@ describe("one channel per stage", () => {
 
   it("the send path refuses to run for a stage that declares two, even if everything upstream was bypassed", async () => {
     const root = await project();
-    const host = createChannelHost(root);
+    const host = createChannelHost(root, { owner: LOCAL_OWNER });
     const channels = stageChannels(host, { id: "a", system_prompt: "x", channels: [send("ops"), send("mail")] }, "run-1");
     for (const channel of ["ops", "mail", undefined]) {
       await expect(channels.send({ channel, text: "hi", operationKey: "k" })).rejects.toBeInstanceOf(ChannelError);

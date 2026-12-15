@@ -1,3 +1,5 @@
+import { runWithOwner } from "../owner/context.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { resolveStagePort } from "../agent/resolveStagePort.js";
@@ -65,6 +67,17 @@ export async function runStageWorker(
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
   );
+  // Everything the worker does is the run's work: deep readers that ask for the request owner get the run's.
+  return runWithOwner(ownerScope(meta.ownerScope), () => runStageWorkerForRun(input, store, meta, task, loaded));
+}
+
+async function runStageWorkerForRun(
+  input: StageWorkerInput,
+  store: ReturnType<typeof createRunStore>,
+  meta: Awaited<ReturnType<typeof loadRunContext>>["meta"],
+  task: Awaited<ReturnType<typeof loadRunContext>>["task"],
+  loaded: Awaited<ReturnType<typeof loadRunContext>>["loaded"],
+): Promise<RunStageOutcome> {
   const definitionId = definitionIdForInstance(meta.pipeline_dag, input.stageId);
   const stage = loaded.stages.find((s) => s.id === definitionId);
   if (!stage) {

@@ -1,3 +1,4 @@
+import { runWithOwner } from "../src/owner/context.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,8 +53,9 @@ function setup() {
 }
 
 describe("owner scope plumbing", () => {
-  it("defaults to the local owner and honours a Host resolver", async () => {
-    expect(await runOwnerScope({}, { runId: "r1" })).toBe(LOCAL_OWNER.id);
+  it("falls back to the owner of the work in progress and honours a Host resolver", async () => {
+    expect(await runWithOwner(LOCAL_OWNER, () => runOwnerScope({}, { runId: "r1" }))).toBe(LOCAL_OWNER.id);
+    await expect(runOwnerScope({}, { runId: "r1" })).rejects.toMatchObject({ code: "OWNER_SCOPE_MISSING" });
     const { support } = setup();
     expect(await runOwnerScope(support, { runId: "b-1" })).toBe("tenant-b");
     expect(await runOwnerScope(support, { runId: "a-1" })).toBe("tenant-a");

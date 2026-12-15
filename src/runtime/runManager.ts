@@ -1,4 +1,4 @@
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { runWithOwner } from "../owner/context.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
@@ -115,7 +115,7 @@ import {
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { runOwnerScope } from "../browser/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { isHumanLoginStage } from "../browser/humanLogin.js";
 import {
   defaultStageBrowserSupport,
@@ -535,7 +535,7 @@ export class RunManager {
       stageProcessLauncher?: StageProcessLauncher;
       browser?: StageBrowserSupport;
       /** Owner of the entry point that created this manager; used when no run is involved. */
-      entryOwner?: OwnerScope;
+      entryOwner: OwnerScope;
       artifacts?: ArtifactHostServices;
       channelHost?: () => ChannelHost | undefined;
       emailHost?: EmailHost;
@@ -748,7 +748,7 @@ export class RunManager {
       if (connection !== undefined) {
         const { readPublishedArtifactStoreReport, enrichDiskBreakdownWithPublishedArtifactCounts } =
           await import("../artifacts/storeInventory.js");
-        const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(connection), HOST_ARTIFACT_OWNER, home);
+        const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(connection), this.options.entryOwner, home);
         disk = enrichDiskBreakdownWithPublishedArtifactCounts(disk, report);
       }
       const computedAt = new Date().toISOString();
@@ -1257,13 +1257,13 @@ export class RunManager {
       if (this.queuedIds.has(row.run_id)) continue;
       const root = normalizeCatalogPath(row.project_root ?? this.projectRoot);
       let callerId: string | null = null;
-      let owner = LOCAL_OWNER;
+      let owner = this.options.entryOwner;
       try {
         const meta = await this.options.store.readRunMeta(row.run_id);
         callerId = meta.caller_id ?? null;
         owner = ownerScope(meta.ownerScope);
       } catch {
-        /* leave null; drain stamps from meta on quota miss */
+        /* the entry owner stands in when the row cannot be read */
       }
       await this.enqueueQueued(owner, {
         runId: row.run_id,
@@ -1742,6 +1742,7 @@ export class RunManager {
     let report: RetentionSweepReport;
     try {
       report = await runRetentionSweep(this.options.store, this.a2aStore, {
+        artifactOwner: this.options.entryOwner,
         execute,
         now: options.now,
         windows: options.windows,
@@ -1861,6 +1862,14 @@ export class RunManager {
        */
       revision?: RevisionRef;
     },
+    submission?: RunSubmission,
+  ): Promise<StartRunResult> {
+    // Starting a run is the run owner's work wherever it comes from (request, trigger, A2A, email).
+    return runWithOwner(input.owner, () => this.startRunAsOwner(input, submission));
+  }
+
+  private async startRunAsOwner(
+    input: Parameters<RunManager["startRun"]>[0],
     submission?: RunSubmission,
   ): Promise<StartRunResult> {
     const blocked = this.refuseNewWork();
@@ -2135,6 +2144,7 @@ export class RunManager {
               ? { operatorCatalog: this.options.operatorCatalog }
               : {}),
             browser: this.browserSupport(),
+            entryOwner: this.options.entryOwner,
             ...this.hostStageFields(),
           });
         },
@@ -2867,6 +2877,7 @@ export class RunManager {
         .launch({
           runId,
           stageId,
+          owner: ownerScope(meta.ownerScope),
           rootDir: runProjectRoot,
           factoryCwd: runProjectRoot,
           pipelineId: meta.pipeline_id,
@@ -3076,7 +3087,8 @@ export class RunManager {
     opaqueAnswer: OpaqueAnswer,
   ): Promise<{ ok: boolean; reason?: string }> {
     try {
-      return await resumeReconstructAndContinue({
+      const owner = ownerScope((await this.options.store.readRunMeta(runId)).ownerScope);
+      return await runWithOwner(owner, () => resumeReconstructAndContinue({
         runId,
         stageId,
         opaqueAnswer,
@@ -3090,7 +3102,8 @@ export class RunManager {
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         operatorCatalog: this.options.operatorCatalog,
         ...(this.executionMode === "inprocess" ? { browser: this.browserSupport() } : {}),
-      });
+        entryOwner: this.options.entryOwner,
+      }));
     } finally {
       this.attachedWaiting.delete(`${runId}\0${stageId}`);
     }
@@ -3210,6 +3223,7 @@ export class RunManager {
             cwd,
             projectRoot: resolvedProjectRoot,
             validateStages: true,
+            owner,
           });
       if (!loadResult.ok) {
         throw new PipelineValidationError(
@@ -3254,6 +3268,7 @@ export class RunManager {
       const preflightExit = await runStartPreflight(
         loadResult.loaded,
         resolvedProjectRoot,
+        owner,
       );
       if (Exit.isSuccess(preflightExit)) {
         toolchainChecks = preflightExit.value.toolchain.checks;

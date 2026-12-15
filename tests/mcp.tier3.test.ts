@@ -1,3 +1,5 @@
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { createServer } from "node:http";
 import { cp, mkdtemp, writeFile } from "node:fs/promises";
@@ -522,7 +524,7 @@ describe("MCP Tier 3 session dispose", () => {
     });
 
     const server = createServer((req, res) => {
-      void boot.mcpHandler.handle(req, res);
+      void runWithOwner(LOCAL_OWNER, () => boot.mcpHandler.handle(req, res));
     });
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", () => resolve());

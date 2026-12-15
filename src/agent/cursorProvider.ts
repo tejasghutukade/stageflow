@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSecretFromEnvOrFile } from "../config/secretFromEnvOrFile.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import {
   globalCredentialRoot,
   globalStageflowHome,
@@ -185,6 +186,7 @@ export function cursorCredentialMissingReason(): string {
 export function readCursorApiKey(
   env: NodeJS.ProcessEnv = process.env,
   source?: SecretSource,
+  owner: OwnerScope = getRequestOwner(),
 ): string | undefined {
   let fromEnv: string | undefined;
   try {
@@ -200,7 +202,7 @@ export function readCursorApiKey(
       credentialRoot: globalCredentialRoot(),
       home: globalStageflowHome(),
     });
-    return bindSyncSecrets(secrets, LOCAL_OWNER, "cursor").get("api-key");
+    return bindSyncSecrets(secrets, owner, "cursor").get("api-key");
   } catch {
     return undefined;
   }
@@ -208,11 +210,12 @@ export function readCursorApiKey(
 
 export function getCursorHostStatus(
   env: NodeJS.ProcessEnv = process.env,
+  owner?: OwnerScope,
 ): {
   cursorSdkReady: boolean;
   cursorApiKeyConfigured: boolean;
 } {
-  const key = readCursorApiKey(env);
+  const key = readCursorApiKey(env, undefined, owner ?? getRequestOwner());
   return {
     cursorSdkReady: resolveCursorExtensionPath() !== undefined,
     cursorApiKeyConfigured: key !== undefined,

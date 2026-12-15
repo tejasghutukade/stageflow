@@ -32,8 +32,8 @@ import { artifactSearchOwnerText, extractSearchBody } from "./search.js";
 import { ArtifactQueryError, readArtifact } from "./query.js";
 import { createArtifactRefresh, type ArtifactRefresh } from "./refresh.js";
 import { createProgramValidation, type ProgramValidationGate } from "./program.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import {
-  HOST_ARTIFACT_OWNER,
   RETAIN_BLOBS,
   putStoredVersion,
   removeStoredArtifact,
@@ -97,6 +97,7 @@ export type PublishProvenance = {
 };
 
 export type PublishRequest = {
+  ownerScope: OwnerScope;
   owner: ArtifactOwner;
   projectRoot?: string;
   id: string;
@@ -234,12 +235,13 @@ export type PublishStores = {
 
 async function agentState(
   agents: PublishStores["agents"],
+  ownerScope: OwnerScope,
   projectPath: string,
   agentId: string,
 ): Promise<"found" | "missing" | "unverified"> {
   if (agents === undefined) return "unverified";
   try {
-    const row = await agents.getDefinition(HOST_ARTIFACT_OWNER, agentProjectKey(projectPath), agentId);
+    const row = await agents.getDefinition(ownerScope, agentProjectKey(projectPath), agentId);
     return row ? "found" : "missing";
   } catch {
     return "unverified";
@@ -518,7 +520,7 @@ export async function publishArtifact(
   const project = resolveProject(input.projectRoot, input.roots);
   let agentUnverified = false;
   if (input.owner.kind === "agent") {
-    const state = await agentState(stores.agents, project.path, input.owner.agent);
+    const state = await agentState(stores.agents, input.ownerScope, project.path, input.owner.agent);
     if (state === "missing") {
       fail(400, "artifact.invalid_shape", "owner", "Agent was not found in this project");
     }
@@ -571,7 +573,7 @@ export async function publishArtifact(
           }`,
         );
       }
-      const current = await stores.artifacts.getPublishedHead(HOST_ARTIFACT_OWNER, storageKey);
+      const current = await stores.artifacts.getPublishedHead(input.ownerScope, storageKey);
 
     const unchanged =
       current !== undefined &&
@@ -582,7 +584,7 @@ export async function publishArtifact(
 
     if (unchanged && current) {
       const searchBody = extractSearchBody(fields.kind, input.bytes);
-      await stores.artifacts.republishUnchanged(HOST_ARTIFACT_OWNER, {
+      await stores.artifacts.republishUnchanged(input.ownerScope, {
         storageKey,
         version: current.current_version,
         row: {
@@ -611,7 +613,7 @@ export async function publishArtifact(
 
     const version = await claimNextVersion();
     try {
-      await pruneArtifactVersions(stores.artifacts, HOST_ARTIFACT_OWNER, storageKey, version, keep);
+      await pruneArtifactVersions(stores.artifacts, input.ownerScope, storageKey, version, keep);
     } catch (error) {
       console.error(
         `artifact publish: prune failed for ${publicKey}: ${error instanceof Error ? error.message : String(error)}`,
@@ -635,10 +637,10 @@ export async function publishArtifact(
   async function claimNextVersion(): Promise<number> {
     let lastError: unknown;
     for (let attempt = 0; attempt < PUBLISH_VERSION_ATTEMPTS; attempt++) {
-      let next = (await stores.artifacts.maxVersion(HOST_ARTIFACT_OWNER, storageKey)) + 1;
-      while (await stores.artifacts.hasVersion(HOST_ARTIFACT_OWNER, storageKey, next)) next += 1;
+      let next = (await stores.artifacts.maxVersion(input.ownerScope, storageKey)) + 1;
+      while (await stores.artifacts.hasVersion(input.ownerScope, storageKey, next)) next += 1;
       try {
-        await putStoredVersion({
+        await putStoredVersion(input.ownerScope, {
           storageKey,
           version: next,
           fileName: fields.fileName,
@@ -657,7 +659,7 @@ export async function publishArtifact(
         });
         const failAfterInsert = failAfterVersionInsert;
         failAfterVersionInsert = false;
-        await stores.artifacts.commitVersion(HOST_ARTIFACT_OWNER, {
+        await stores.artifacts.commitVersion(input.ownerScope, {
           storageKey,
           version: next,
           id: fields.id,
@@ -698,8 +700,8 @@ export async function publishArtifact(
       } catch (error) {
         const crashed = (error as { [RETAIN_BLOBS]?: true } | null)?.[RETAIN_BLOBS] === true;
         // A row at this number belongs to someone else; only blobs with no row are ours to remove.
-        if (!crashed && !(await stores.artifacts.hasVersion(HOST_ARTIFACT_OWNER, storageKey, next))) {
-          await removeStoredVersion(storageKey, next);
+        if (!crashed && !(await stores.artifacts.hasVersion(input.ownerScope, storageKey, next))) {
+          await removeStoredVersion(input.ownerScope, storageKey, next);
         }
         lastError = error;
         if (isRetryableVersionConflict(error) && attempt + 1 < PUBLISH_VERSION_ATTEMPTS) continue;
@@ -723,6 +725,7 @@ function storageKeyForDelete(projectId: string, ownerKey: string, id: string): s
 
 async function locateDeleteTarget(
   artifacts: ArtifactStorePort,
+  ownerScope: OwnerScope,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
@@ -741,7 +744,7 @@ async function locateDeleteTarget(
     }
     return { projectId: canonical.id, storageKey: storageKeyForDelete(canonical.id, ownerKey, id) };
   }
-  const record = await readArtifact(artifacts, HOST_ARTIFACT_OWNER, ownerKey, id, undefined, roots);
+  const record = await readArtifact(artifacts, ownerScope, ownerKey, id, undefined, roots);
   const owner = artifactOwnerKey(record.owner);
   return {
     projectId: record.project.id,
@@ -751,19 +754,20 @@ async function locateDeleteTarget(
 
 export async function deletePublishedArtifact(
   artifacts: ArtifactStorePort,
+  ownerScope: OwnerScope,
   ownerKey: string,
   id: string,
   projectRoot: string | undefined,
   roots: readonly CatalogRoot[],
   refresh: ArtifactRefresh = createArtifactRefresh(),
 ): Promise<{ key: string; project_root: string }> {
-  const located = await locateDeleteTarget(artifacts, ownerKey, id, projectRoot, roots);
+  const located = await locateDeleteTarget(artifacts, ownerScope, ownerKey, id, projectRoot, roots);
   return withPublishLock(located.storageKey, () =>
     refresh.withRefreshLock(
       located.storageKey,
       async () => {
     try {
-      const record = await readArtifact(artifacts, HOST_ARTIFACT_OWNER, ownerKey, id, located.projectId, roots);
+      const record = await readArtifact(artifacts, ownerScope, ownerKey, id, located.projectId, roots);
       if (record.origin !== "published") {
         throw new ArtifactPublishError(
           409,
@@ -774,9 +778,9 @@ export async function deletePublishedArtifact(
       }
       const owner = artifactOwnerKey(record.owner);
       const storageKey = artifactStorageKey(record.project.id, owner, record.id);
-      await artifacts.deleteArtifactRows(HOST_ARTIFACT_OWNER, storageKey, { keepAttemptPublishes: true });
+      await artifacts.deleteArtifactRows(ownerScope, storageKey, { keepAttemptPublishes: true });
       try {
-        await removeStoredArtifact(storageKey);
+        await removeStoredArtifact(ownerScope, storageKey);
       } catch (error) {
         console.error(
           `artifact delete: failed to remove store directory for ${record.key}: ${

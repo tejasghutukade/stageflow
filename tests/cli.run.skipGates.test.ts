@@ -85,6 +85,7 @@ function workerLikeLauncher(
   return {
     async launch(input: StageLaunchInput) {
       const outcome = await runStage({
+        owner: LOCAL_OWNER,
         agent,
         store,
         runId: input.runId,
@@ -190,7 +191,7 @@ describe("sf run --skip-gates parse (U1)", { timeout: 15_000 }, () => {
     await withFlag.launch({
       runId: "r1",
       stageId: "clarify",
-      rootDir: storeRoot,
+      rootDir: storeRoot, owner: LOCAL_OWNER,
       skipGates: true,
     });
     const { readFile } = await import("node:fs/promises");
@@ -208,7 +209,7 @@ describe("sf run --skip-gates parse (U1)", { timeout: 15_000 }, () => {
     await withoutFlag.launch({
       runId: "r1",
       stageId: "clarify",
-      rootDir: storeRoot,
+      rootDir: storeRoot, owner: LOCAL_OWNER,
     });
     const recordedOff = JSON.parse(await readFile(offPath, "utf8")) as string[];
     expect(recordedOff).not.toContain("--skip-gates");
@@ -222,6 +223,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
     const store = createRunStore({ rootDir: storeRoot });
     const agent = scriptedFakeAgent([waitThenEmit]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -265,6 +267,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
     const store = createRunStore({ rootDir: storeRoot });
     const agent = scriptedFakeAgent([waitThenEmit]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,

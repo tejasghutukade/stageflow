@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STAGE_TIMEOUT_REASON_PREFIX } from "../src/agent/stageTimeout.js";
 import type { StageRunInput } from "../src/agent/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 
 type MockToolDef = {
@@ -31,6 +32,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 
 function stageInput(timeoutMs?: number): StageRunInput {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots("/tmp/claude-stage-timeout-ws", "work"),
     stage: {
       id: "work",

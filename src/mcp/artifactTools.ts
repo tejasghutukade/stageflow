@@ -31,7 +31,7 @@ import { capUtf8 } from "../artifacts/search.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { getRequestOwner } from "../owner/context.js";
 import { decodeBase64 } from "../server/artifactRoutes.js";
 import { parseArtifactShowKey } from "../cli/artifactListFormat.js";
 import type { McpToolDeps } from "./deps.js";
@@ -285,7 +285,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
                 ...(needle.length > 0 ? { q: needle } : {}),
                 ...(value.scope !== undefined ? { scope: parseArtifactScope(value.scope) } : {}),
               };
-              return await listArtifacts(artifactStore, HOST_ARTIFACT_OWNER, query, roots);
+              return await listArtifacts(artifactStore, getRequestOwner(), query, roots);
             }
             const parts = parseArtifactShowKey(value.key!);
             if (parts === undefined) {
@@ -293,22 +293,22 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             }
             const view = value.view ?? "record";
             if (view === "data") {
-              const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
+              const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
               if (!isLiveKind(artifact.kind)) {
                 throw new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live");
               }
-              const data = await readArtifactSnapshots(artifactStore, storageKeyFor(artifact));
+              const data = await readArtifactSnapshots(artifactStore, getRequestOwner(), storageKeyFor(artifact));
               const capped = capArtifactSnapshotsForMcp(data.snapshots);
               return { ...data, snapshots: capped.snapshots, truncated: capped.truncated };
             }
             if (view === "versions") {
-              const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
+              const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
               return {
-                versions: await listArtifactVersions(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact), artifact.version),
+                versions: await listArtifactVersions(artifactStore, getRequestOwner(), storageKeyFor(artifact), artifact.version),
               };
             }
             if (view === "content") {
-              const body = await readArtifactContent(artifactStore, HOST_ARTIFACT_OWNER, deps.store,
+              const body = await readArtifactContent(artifactStore, getRequestOwner(), deps.store,
                 parts.ownerKey,
                 parts.id,
                 value.project_root,
@@ -317,9 +317,9 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
               );
               return contentPayload(body);
             }
-            const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
+            const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
             if (value.version === undefined) return artifact;
-            const row = await readArtifactVersionRow(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact), value.version);
+            const row = await readArtifactVersionRow(artifactStore, getRequestOwner(), storageKeyFor(artifact), value.version);
             if (!row) throw new ArtifactQueryError(404, "artifact.not_found", "Artifact version not found");
             const versionKind = artifactVersionKind(row.manifest_json);
             return {
@@ -361,6 +361,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             const db = open();
             const roots = await catalogRootsForArtifacts(deps.store);
             const published = await publishArtifact(sqlitePublishStores(db), {
+              ownerScope: getRequestOwner(),
               owner: ownerFrom(value.owner),
               projectRoot: value.project_root,
               id: value.id,
@@ -421,14 +422,14 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             const db = open();
             const artifactStore = sqliteArtifactStore(db);
             const roots = await catalogRootsForArtifacts(deps.store);
-            const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
+            const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
             if (!isLiveKind(artifact.kind)) {
               throw new ArtifactQueryError(404, "artifact.not_live", "Artifact is not live");
             }
             const root = roots.find((item) => item.project_root === artifact.project.id);
             const result = await artifacts.refresh.refreshArtifact(
               db,
-              { projectRoot: root?.path ?? artifact.project.id, projectId: artifact.project.id },
+              { owner: getRequestOwner(), projectRoot: root?.path ?? artifact.project.id, projectId: artifact.project.id },
               storageKeyFor(artifact),
               {
                 ...(value.binding_ids !== undefined ? { bindingIds: value.binding_ids } : {}),
@@ -471,7 +472,15 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             }
             const db = open();
             const roots = await catalogRootsForArtifacts(deps.store);
-            return deletePublishedArtifact(sqliteArtifactStore(db), parts.ownerKey, parts.id, value.project_root, roots, artifacts.refresh);
+            return deletePublishedArtifact(
+              sqliteArtifactStore(db),
+              getRequestOwner(),
+              parts.ownerKey,
+              parts.id,
+              value.project_root,
+              roots,
+              artifacts.refresh,
+            );
           }),
         );
       } catch (error) {
@@ -507,9 +516,9 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             const db = open();
             const artifactStore = sqliteArtifactStore(db);
             const roots = await catalogRootsForArtifacts(deps.store);
-            const artifact = await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
-            await promoteSessionArtifact(artifactStore, HOST_ARTIFACT_OWNER, storageKeyFor(artifact));
-            return await readArtifact(artifactStore, HOST_ARTIFACT_OWNER, parts.ownerKey, parts.id, value.project_root, roots);
+            const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
+            await promoteSessionArtifact(artifactStore, getRequestOwner(), storageKeyFor(artifact));
+            return await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
           }),
         );
       } catch (error) {

@@ -1,4 +1,5 @@
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +16,7 @@ const BUNDLED = resolveBuiltinSkillFile("browser");
 
 function input(overrides: Record<string, unknown> = {}) {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots("/tmp/run-ws", "work"),
     stage: {
       id: "work",

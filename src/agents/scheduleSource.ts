@@ -2,7 +2,7 @@ import { Cron } from "croner";
 import { Clock, Effect } from "effect";
 import type { AgentSchedule } from "../config/loadAgent.js";
 import { runEffect } from "../effect/runEffect.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStoreService } from "../runstore/runStoreEffect.js";
 import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
 import { TimerStoreService } from "../timers/timerStoreEffect.js";
@@ -50,7 +50,7 @@ export type AgentScheduleSourceOptions = {
   intervalMs?: number;
   /** Where the source keeps its timers. */
   timers: TimerStore;
-  owner?: OwnerScope;
+  owner: OwnerScope;
   /** Wake the timer driver after `start` writes the first reconcile timer. */
   poke?: () => void;
   now?: () => Date;
@@ -80,7 +80,7 @@ export class AgentScheduleSource {
 
   constructor(options: AgentScheduleSourceOptions) {
     this.timers = options.timers;
-    this.owner = options.owner ?? LOCAL_OWNER;
+    this.owner = options.owner;
     this.poke = options.poke ?? (() => {});
     this.service = options.service;
     this.projectRoot = options.projectRoot;

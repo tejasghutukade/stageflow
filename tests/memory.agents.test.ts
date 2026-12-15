@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -210,7 +211,7 @@ void main();
       const result = await launcher.launch({
         runId: "card-run",
         stageId: "source",
-        rootDir: dir,
+        rootDir: dir, owner: LOCAL_OWNER,
         stage: { id: "source", system_prompt: "Remember people.", memories: ["notebook"] },
       });
       expect(result).toEqual({ type: "succeeded" });

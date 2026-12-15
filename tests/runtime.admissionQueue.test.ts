@@ -52,6 +52,7 @@ describe("runtime admission queue (U8)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,
@@ -106,6 +107,7 @@ describe("runtime admission queue (U8)", () => {
     });
     const leaveQueuedOrder: string[] = [];
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           return gatedAgent(gate).openStage(input);
@@ -174,6 +176,7 @@ describe("runtime admission queue (U8)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,
@@ -224,6 +227,7 @@ describe("runtime admission queue (U8)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,
@@ -281,6 +285,7 @@ describe("runtime admission queue (U8)", () => {
 
     const leaveQueuedOrder: string[] = [];
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       store,
       cwd: fixtures,
@@ -314,6 +319,7 @@ describe("runtime admission queue (U8)", () => {
     });
     const hold = gatedAgent(gate);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           openStage(input);
@@ -378,6 +384,7 @@ describe("runtime admission queue (U8)", () => {
 
     try {
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: gatedAgent(holdGate),
         store,
         cwd: fixtures,
@@ -449,6 +456,7 @@ describe("runtime admission queue (U8)", () => {
 
     try {
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: {
           openStage(input: StageRunInput) {
             if (input.task.goal === "hold") {
@@ -556,6 +564,7 @@ describe("runtime admission queue (U8)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,

@@ -9,11 +9,13 @@ import {
   readClaudeSessionMarker,
   writeClaudeSessionMarker,
 } from "../src/agent/claudeSession.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import type { StageRunInput } from "../src/agent/port.js";
 
 function baseInput(overrides: Partial<StageRunInput> = {}): StageRunInput {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots("/tmp/claude-session-test-ws", "review"),
     stage: { id: "review", system_prompt: "review", model: "anthropic/claude-sonnet-4-5" },
     task: { id: "t1", goal: "review" },

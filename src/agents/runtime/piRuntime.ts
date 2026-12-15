@@ -11,7 +11,8 @@ import {
 import { Type } from "typebox";
 import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
-import { LOCAL_OWNER } from "../../owner/ownerScope.js";
+import { getRequestOwner } from "../../owner/context.js";
+import { OwnerScopeError, type OwnerScope } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
 import { openSessionStep } from "../../agent/sessionStep.js";
@@ -62,6 +63,8 @@ import { resolveFunctionTools, type FunctionToolInvoker, type ResolvedFunctionTo
 export type PiRuntimeOptions = {
   cwd: string;
   agentDir: string;
+  /** Owner of sessions opened outside a request. Inside a request, that request's owner is used. */
+  owner: OwnerScope;
   /** Host-owned catalog; when absent, a fresh catalog is created for this runtime. */
   modelCatalog?: ModelCatalog;
   /** Host-owned model access. When absent, the local implementation is created for this runtime. */
@@ -178,11 +181,21 @@ function replayPrompt(prior: Array<{ role: string; text: string; parts?: Paramet
   ].join("\n");
 }
 
+function sessionOwner(fallback: OwnerScope): OwnerScope {
+  try {
+    return getRequestOwner();
+  } catch (err) {
+    if (err instanceof OwnerScopeError && err.code === "OWNER_SCOPE_MISSING") return fallback;
+    throw err;
+  }
+}
+
 async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput): Promise<OpenedSession> {
+  const owner = sessionOwner(options.owner);
   const { definition, projectRoot } = input;
   const modelId =
     definition.model.id ??
-    (await (options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd })).defaultModel());
+    (await (options.modelCatalog ?? new ModelCatalog({ cwd: options.cwd, owner })).defaultModel());
   // Cursor's SDK agent runs its own file and shell tools beside Pi's, so grants and ask-first cannot hold.
   if (
     isCursorModelRef(modelId) &&
@@ -228,7 +241,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     const sessionDir = path.join(globalStageflowHome(), "agents", "pi-sessions");
     await mkdir(sessionDir, { recursive: true });
     const tools = createAgentToolExecutor({
-      owner: LOCAL_OWNER,
+      owner,
       sessionId: input.sessionId ?? `${input.purpose}:${randomUUID()}`,
       projectRoot,
       stageflowHome: globalStageflowHome(),
@@ -236,7 +249,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     });
     agentTools = tools;
     const opened = await openSessionStep({
-      owner: LOCAL_OWNER,
+      owner,
       purpose: input.purpose,
       modelAccess: options.modelAccess ?? createHostModelAccess(),
       modelRef: modelId,
@@ -253,7 +266,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       mcp: { servers: resolvedMcp, lifecycle: "lazy" },
       onModelRuntime: async (modelRuntime) => {
         if (!isCursorModelRef(modelId)) return;
-        const key = readCursorApiKey();
+        const key = readCursorApiKey(process.env, undefined, owner);
         if (!key) throw new AgentError("agent.backend_unavailable", cursorCredentialMissingReason());
         await modelRuntime.setRuntimeApiKey("cursor", key);
       },
@@ -532,11 +545,13 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         return tool;
       });
     const budget = new TurnBudget();
+    const surfaceOwner = sessionOwner(options.owner);
     const surface: Surface = {
       key: surfaceKey("agent", input.sessionId),
       id: input.sessionId,
       owner: { kind: "agent", agent: definition.id },
-      hiddenArtifacts: (db) => agentSessionIsEval(sqlitePublishStores(db).agents, input.sessionId),
+      ownerScope: surfaceOwner,
+      hiddenArtifacts: (db) => agentSessionIsEval(sqlitePublishStores(db).agents, surfaceOwner, input.sessionId),
       projectRoot,
       policy: {
         ...uiPolicy(definition.ui, htmlSignal(options.htmlCardsAvailable)),

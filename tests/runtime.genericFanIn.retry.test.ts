@@ -167,6 +167,7 @@ describe("generic fan-in retry invalidation", () => {
         },
       });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent,
         store,
         cwd: fixtures,
@@ -236,6 +237,7 @@ describe("generic fan-in retry invalidation", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -294,6 +296,7 @@ describe("generic fan-in retry invalidation", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -351,6 +354,7 @@ describe("generic fan-in retry invalidation", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,
@@ -404,6 +408,7 @@ describe("generic fan-in retry invalidation", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,

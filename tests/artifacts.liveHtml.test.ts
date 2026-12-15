@@ -1,5 +1,6 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { runWithOwner } from "../src/owner/context.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -525,11 +526,13 @@ function captureResponse() {
 async function call(store: RunStore, method: string, pathname: string, body?: unknown) {
   const { res, sent } = captureResponse();
   const url = new URL(pathname, "http://127.0.0.1");
-  await handleArtifactRoutes(request(body), method, url.pathname, url, store, res, (response, status, payload) => {
-    json(response, status, payload);
-    sent.status = status;
-    sent.body = payload as Record<string, unknown>;
-  }, createArtifactHostServices());
+  await runWithOwner(LOCAL_OWNER, async () => {
+    await handleArtifactRoutes(request(body), method, url.pathname, url, store, res, (response, status, payload) => {
+      json(response, status, payload);
+      sent.status = status;
+      sent.body = payload as Record<string, unknown>;
+    }, createArtifactHostServices());
+  });
   return sent;
 }
 
@@ -541,6 +544,7 @@ describe("live.html publish", () => {
     const owner = { kind: "stage" as const, pipeline: "sales", stage: "summarize" };
     await expect(
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner,
         projectRoot: project,
         id: "page",
@@ -558,6 +562,7 @@ describe("live.html publish", () => {
     expect(existsSync(path.join(artifactStoreRoot(), artifactKeyHash(storageKey)))).toBe(false);
 
     const warned = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner,
       projectRoot: project,
       id: "page",
@@ -575,6 +580,7 @@ describe("live.html publish", () => {
     expect(warned.unchanged).toBe(false);
     expect(warned.warnings?.map((warning) => warning.message)).toEqual(["links are disabled in the preview"]);
     const again = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner,
       projectRoot: project,
       id: "page",
@@ -587,6 +593,7 @@ describe("live.html publish", () => {
     });
     expect(again).toMatchObject({ version: 1, unchanged: true });
     const changed = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner,
       projectRoot: project,
       id: "page",
@@ -598,24 +605,25 @@ describe("live.html publish", () => {
       roots,
     });
     expect(changed.version).toBe(2);
-    const record = (await readArtifact(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, "stage:sales:summarize", "page", project, roots));
+    const record = (await readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "page", project, roots));
     expect(record.kind).toBe("live.html");
     expect(record.live?.format).toBe("html");
     expect(record.live?.csp).toEqual({ connectDomains: ["https://api.example.com"] });
     const row = db.prepare(`SELECT relative_path FROM artifact_versions WHERE version = 2`).get() as { relative_path: string };
     expect(row.relative_path).toBe("document.html");
     expect(extractSearchBody("live.html", Buffer.from("uniquetokenhtmlbody"))).toBe("");
-    const found = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "uniquetokenhtmlbody" }, roots));
+    const found = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "uniquetokenhtmlbody" }, roots));
     expect(found.artifacts).toEqual([]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "Html title token" }, roots)).artifacts.map((item) => item.kind)).toEqual(["live.html"]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, kind: "live" }, roots)).artifacts).toHaveLength(1);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "Html title token" }, roots)).artifacts.map((item) => item.kind)).toEqual(["live.html"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, kind: "live" }, roots)).artifacts).toHaveLength(1);
 
-    const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, home);
+    const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(db), LOCAL_OWNER, home);
     expect(report.hash_mismatches).toEqual([]);
     expect(report.missing_content).toEqual([]);
     expect(report.orphan_directories).toEqual([]);
 
     const hidden = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner,
       projectRoot: project,
       id: "secret",
@@ -629,7 +637,7 @@ describe("live.html publish", () => {
       ownerNamespace: "eval",
     });
     expect(hidden.key.startsWith("eval:")).toBe(true);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "Secret" }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "Secret" }, roots)).artifacts).toEqual([]);
   });
 
   it("refreshes and queries a bound live.html artifact through the routes", async () => {
@@ -650,7 +658,7 @@ describe("live.html publish", () => {
       return view;
     });
     const published = await call(store, "POST", "/api/artifacts", {
-      owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       project_root: project,
       id: "page",
       kind: "live.html",
@@ -674,7 +682,7 @@ describe("live.html publish", () => {
     const queried = await call(store, "POST", `${key}/query?${root}`, { binding_id: "rows", args: {} });
     expect(queried.status).toBe(200);
     const violated = await call(store, "POST", "/api/artifacts", {
-      owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
+      ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       project_root: project,
       id: "bad",
       kind: "live.html",
@@ -694,14 +702,10 @@ describe("live.html publish", () => {
       `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
        VALUES (?, 'helper', 1, 0, '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
-    const stageTool = createPublishArtifactTool({
-      runWorkspaceDir: project,
-      stageId: "summarize",
-      attempt: 1,
-      publish: (body) =>
+    const stageTool = createPublishArtifactTool({ owner: LOCAL_OWNER, runWorkspaceDir: project, stageId: "summarize", attempt: 1, publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(db), roots },
-          { owner: { kind: "stage", pipeline: "sales", stage: "summarize" }, projectRoot: project, source: {} },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" }, projectRoot: project, source: {} },
           body,
         ),
     });
@@ -724,13 +728,14 @@ describe("live.html publish", () => {
     expect(stageBad.isError).toBe(true);
     expect(JSON.parse(stageBad.content[0]!.text).code).toBe("artifact.html_csp_violation");
     const agentTool = createAgentPublishArtifactTool({
+      ownerScope: LOCAL_OWNER,
       agentId: "helper",
       projectRoot: project,
       stageflowHome: path.join(project, "home"),
       publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(db), roots },
-          { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
           body,
         ),
     });

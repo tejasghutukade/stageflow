@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { existsSync } from "node:fs";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -20,7 +21,7 @@ import {
 } from "../runtime/credentialBinding.js";
 import { createHostModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
 import { getCursorHostStatus } from "./cursorProvider.js";
 import {
   readPersistedCredentialSourceFromContext,
@@ -155,10 +156,11 @@ function isAccessBacked(create: CreateProviderAuthRuntime): create is AccessBack
 }
 
 /** Provider login, logout and status open Pi's runtime through the Host's model access. */
-export function createProviderAuthRuntime(access: ModelAccess): AccessBackedProviderAuthRuntime {
+/** `owner`: whose credentials the runtime opens. Omitted, the request's owner (the CLI runs as the local owner). */
+export function createProviderAuthRuntime(access: ModelAccess, owner?: OwnerScope): AccessBackedProviderAuthRuntime {
   const create: CreateProviderAuthRuntime = async (authPath) => {
     const runtime = await access.openModelRuntime({
-      owner: LOCAL_OWNER,
+      owner: owner ?? getRequestOwner(),
       purpose: "provider-auth",
       binding: { authPath },
       refreshOnCreate: false,

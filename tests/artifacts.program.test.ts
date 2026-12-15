@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
@@ -403,6 +404,7 @@ describe("live program publish", () => {
     const bad = 'root = NotAThing("x")';
     await expect(
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "weekly",
@@ -428,6 +430,7 @@ describe("live program publish", () => {
     expect(entries).toEqual([]);
     const good = 'root = TextContent("card")';
     const published = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "weekly",
@@ -443,6 +446,7 @@ describe("live program publish", () => {
     expect(published.version).toBe(1);
     await expect(
       publishArtifact(sqlitePublishStores(db), {
+        ownerScope: LOCAL_OWNER,
         owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
         projectRoot: project,
         id: "other",
@@ -464,15 +468,11 @@ describe("live program publish", () => {
       `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
        VALUES (?, 'helper', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,
     ).run(agentProjectKey(project));
-    const stageTool = createPublishArtifactTool({
-      runWorkspaceDir: project,
-      stageId: "summarize",
-      attempt: 1,
-      publish: (body) =>
+    const stageTool = createPublishArtifactTool({ owner: LOCAL_OWNER, runWorkspaceDir: project, stageId: "summarize", attempt: 1, publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(db), roots },
           {
-            owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
+            ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
             projectRoot: project,
             source: { runId: "run-1", stageId: "summarize", attempt: 1 },
           },
@@ -503,13 +503,14 @@ describe("live program publish", () => {
     });
     expect(fixed.isError).toBeUndefined();
     const agentTool = createAgentPublishArtifactTool({
+      ownerScope: LOCAL_OWNER,
       agentId: "helper",
       projectRoot: project,
       stageflowHome: process.env.STAGEFLOW_HOME ?? "",
       publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(db), roots },
-          { owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "sess-1" } },
           body,
         ),
     });

@@ -162,6 +162,7 @@ async function prepareInprocessPipeline(
   });
   return {
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },
@@ -428,6 +429,7 @@ describe("generic fan-in scheduler", () => {
       },
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: fixtures,

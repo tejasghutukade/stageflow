@@ -8,6 +8,9 @@ import {
   McpServer,
 } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
+import { getRequestOwner } from "../owner/context.js";
+import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import type { RunStore } from "../runstore/port.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import type { McpHttpDeps, McpToolDeps } from "./deps.js";
 import { registerRunResources, runResourceUri } from "./resources.js";
@@ -28,6 +31,8 @@ export type McpHttpOptions = {
 };
 
 type SessionEntry = {
+  /** The owner that opened the session; requests from another owner do not find it. */
+  owner: OwnerScope;
   transport: NodeStreamableHTTPServerTransport;
   server: McpServer;
   scope: Scope.Closeable;
@@ -100,16 +105,28 @@ function toolDepsFrom(deps: McpHttpDeps): McpToolDeps {
   };
 }
 
+/** Tells a session about changes to its owner's runs only; another owner's run ids never reach it. */
 function attachBusNotifications(
   server: McpServer,
   bus: RunChangeBus,
+  owner: OwnerScope,
+  store: Pick<RunStore, "readRunMeta">,
 ): () => void {
   return bus.on((event) => {
-    const uri = runResourceUri(event.runId);
-    void server.server.sendResourceUpdated({ uri }).catch(() => undefined);
-    if (event.kind === "created") {
-      void server.server.sendResourceListChanged().catch(() => undefined);
-    }
+    void (async () => {
+      let runOwner: string;
+      try {
+        runOwner = (await store.readRunMeta(event.runId)).ownerScope;
+      } catch {
+        return;
+      }
+      if (runOwner !== owner.id) return;
+      const uri = runResourceUri(event.runId);
+      await server.server.sendResourceUpdated({ uri }).catch(() => undefined);
+      if (event.kind === "created") {
+        await server.server.sendResourceListChanged().catch(() => undefined);
+      }
+    })();
   });
 }
 
@@ -244,8 +261,9 @@ export function createMcpHttpHandler(
     server: McpServer,
   ): void {
     const scope = Effect.runSync(Scope.fork(sessionsScope, "sequential"));
-    const entry: SessionEntry = { transport, server, scope, releaseTransport: true };
-    const unsubscribeBus = attachBusNotifications(server, deps.runChangeBus);
+    const owner = getRequestOwner();
+    const entry: SessionEntry = { owner, transport, server, scope, releaseTransport: true };
+    const unsubscribeBus = attachBusNotifications(server, deps.runChangeBus, owner, deps.store);
     Effect.runSync(
       Scope.addFinalizer(
         scope,
@@ -280,9 +298,9 @@ export function createMcpHttpHandler(
     const sessionId = sessionIdFromRequest(req);
     const method = req.method ?? "GET";
 
-    if (sessionId && sessions.has(sessionId)) {
-      const entry = sessions.get(sessionId)!;
-      await entry.transport.handleRequest(req, res);
+    const existing = sessionId ? sessions.get(sessionId) : undefined;
+    if (existing && sameOwner(existing.owner, getRequestOwner())) {
+      await existing.transport.handleRequest(req, res);
       return;
     }
 

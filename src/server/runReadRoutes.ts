@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -22,7 +23,7 @@ async function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id
   const db = sqliteConnectionFromStore(store);
   if (!db || !Array.isArray(detail.stages)) return detail;
   try {
-    const grouped = await publishedArtifactsForRun({ artifacts: sqliteArtifactStore(db), runs: store }, runId);
+    const grouped = await publishedArtifactsForRun({ artifacts: sqliteArtifactStore(db), runs: store }, getRequestOwner(), runId);
     if (grouped.size === 0) return detail;
     return {
       ...detail,
@@ -54,7 +55,7 @@ export async function handleRunReadRoutes(
 ): Promise<boolean> {
   const { store } = deps;
   if (method === "GET" && pathname === "/api/runs") {
-    const filter: ListRunsFilter = {};
+    const filter: ListRunsFilter = { owner: getRequestOwner() };
     const status = url.searchParams.get("status");
     const since = url.searchParams.get("since");
     const pipeline = url.searchParams.get("pipeline");
@@ -67,9 +68,7 @@ export async function handleRunReadRoutes(
     if (origin === "eval" || origin === "any") filter.origin = origin;
     json(res, 200, {
       runs: await runsGetCall(() =>
-        store.listRuns(
-          Object.keys(filter).length > 0 ? filter : undefined,
-        ),
+        store.listRuns(filter),
       ),
     });
     return true;

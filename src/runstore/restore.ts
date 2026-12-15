@@ -1,4 +1,4 @@
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore } from "./sqlite/artifactStore.js";
 import {
   chmodSync,
@@ -563,6 +563,7 @@ function copyTreeSync(src: string, dest: string): void {
 export async function applyRestoreArchive(options: {
   archivePath: string;
   homeDir?: string;
+  artifactOwner: OwnerScope;
   force?: boolean;
   restoreCredentials?: boolean;
   probe?: () => Promise<ServiceProbeResult>;
@@ -711,7 +712,11 @@ export async function applyRestoreArchive(options: {
     try {
       assertStoreQuickCheck(check);
       ensureArtifactSearchIndex(check);
-      published_artifact_integrity = await verifyPublishedArtifactIntegrityAfterRestore(sqliteArtifactStore(check), HOST_ARTIFACT_OWNER, homeDir);
+      published_artifact_integrity = await verifyPublishedArtifactIntegrityAfterRestore(
+        sqliteArtifactStore(check),
+        options.artifactOwner,
+        homeDir,
+      );
     } finally {
       check.close();
     }
@@ -807,6 +812,7 @@ export type BootRestoreOutcome =
  */
 export async function applyPendingRestoreAtBoot(
   homeDir: string = globalStageflowHome(),
+  artifactOwner: OwnerScope,
 ): Promise<BootRestoreOutcome> {
   if (existsSync(restoreFailedPath(homeDir))) {
     const raw = readFileSync(restoreFailedPath(homeDir), "utf8");
@@ -843,6 +849,7 @@ export async function applyPendingRestoreAtBoot(
     const result = await applyRestoreArchive({
       archivePath,
       homeDir,
+      artifactOwner,
       force: true,
       probe: async () => "unreachable",
     });

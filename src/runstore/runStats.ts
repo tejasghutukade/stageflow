@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ListRunStatsFilter, RunStatRow, RunStatus, RunStore } from "./port.js";
 
 export const RUN_STATS_DAY_CAP = 366;
@@ -267,12 +268,17 @@ export function parseRunStatsQuery(
   return { ok: true, since, until, group_by, timezone, filter };
 }
 
-export async function collectRunStats(store: RunStore, query: RunStatsQuery, now: Date = new Date()): Promise<
+export async function collectRunStats(
+  store: RunStore,
+  query: RunStatsQuery,
+  now: Date = new Date(),
+  owner?: OwnerScope,
+): Promise<
   { ok: true; value: RunStatsResult } | { ok: false; message: string }
 > {
   const parsed = parseRunStatsQuery(query, now);
   if (!parsed.ok) return parsed;
-  const rows = await store.listRunStatRows(parsed.filter);
+  const rows = await store.listRunStatRows(owner !== undefined ? { ...parsed.filter, owner } : parsed.filter);
   return {
     ok: true,
     value: buildRunStats(rows, {

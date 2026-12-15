@@ -213,7 +213,7 @@ describe("agentmail through the host", () => {
 
   it("sends once for a repeated operation key and never exposes the key", async () => {
     const root = await workspace();
-    const host = new ChannelHost(root, { providers: [make()] });
+    const host = new ChannelHost(root, { owner: LOCAL_OWNER, providers: [make()] });
     server.fallback = { status: 200, body: JSON.stringify({ message_id: "msg_9", thread_id: "t" }) };
     const channels = stageChannels(host, stage(), "run-1");
     const first = await channels.send({ text: "deployed", subject: "Deploy", operationKey: "k" });
@@ -226,7 +226,7 @@ describe("agentmail through the host", () => {
 
   it("does not resend after an ambiguous failure", async () => {
     const root = await workspace();
-    const host = new ChannelHost(root, { providers: [make()] });
+    const host = new ChannelHost(root, { owner: LOCAL_OWNER, providers: [make()] });
     server.queue.push({ status: 502 });
     const channels = stageChannels(host, stage(), "run-1");
     expect((await code(channels.send({ text: "x", operationKey: "k" })))?.code).toBe("CHANNEL_SEND_OUTCOME_UNKNOWN");
@@ -252,7 +252,7 @@ describe("agentmail run-start check", () => {
 
   it("passes against a healthy inbox and does not send anything", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-am-")); roots.push(root);
-    const items = await checkStageChannels(await loaded(root), { projectRoot: root, providers: [make()], ...fast });
+    const items = await checkStageChannels(await loaded(root), { owner: LOCAL_OWNER, projectRoot: root, providers: [make()], ...fast });
     expect(items).toEqual([{ kind: "channel", status: "ok", connection: "mail" }]);
     expect(server.requests.map(r => `${r.method} ${r.url}`)).toEqual(["GET /v0/inboxes/support%40agentmail.to"]);
   });
@@ -260,7 +260,7 @@ describe("agentmail run-start check", () => {
   it("blocks on a bad key without retrying", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-am-")); roots.push(root);
     server.fallback = { status: 401 };
-    const items = await checkStageChannels(await loaded(root), { projectRoot: root, providers: [make()], ...fast });
+    const items = await checkStageChannels(await loaded(root), { owner: LOCAL_OWNER, projectRoot: root, providers: [make()], ...fast });
     expect(items[0]).toMatchObject({ status: "channel_check_failed", channelCode: "CHANNEL_AUTH_FAILED", retryable: false });
     expect(server.requests).toHaveLength(1);
   });
@@ -269,11 +269,11 @@ describe("agentmail run-start check", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-am-")); roots.push(root);
     const pipeline = await loaded(root);
     server.queue.push({ status: 503 }, { status: 200, body: "{}" });
-    expect((await checkStageChannels(pipeline, { projectRoot: root, providers: [make()], ...fast }))[0]?.status).toBe("ok");
+    expect((await checkStageChannels(pipeline, { owner: LOCAL_OWNER, projectRoot: root, providers: [make()], ...fast }))[0]?.status).toBe("ok");
     expect(server.requests).toHaveLength(2);
     server.requests.length = 0;
     server.fallback = { status: 503 };
-    expect((await checkStageChannels(pipeline, { projectRoot: root, providers: [make()], ...fast }))[0]).toMatchObject({ status: "channel_check_failed", retryable: true });
+    expect((await checkStageChannels(pipeline, { owner: LOCAL_OWNER, projectRoot: root, providers: [make()], ...fast }))[0]).toMatchObject({ status: "channel_check_failed", retryable: true });
     expect(server.requests).toHaveLength(3);
   });
 });

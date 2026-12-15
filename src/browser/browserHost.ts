@@ -121,7 +121,7 @@ export type StageBrowserSupport = {
   socketRoot?: string;
   /** Defaults to the local audit log in the Stageflow home. */
   audit?: AuditSink;
-  /** Owner scope of a run; defaults to the fixed local owner. Chosen by the Host, never by YAML. */
+  /** Owner scope of a run. Chosen by the Host, never by YAML. Required before `runOwnerScope`. */
   ownerScope?: OwnerScopeResolver;
   /** Host-blocked sites; defaults to `browser.blocked_sites` from Host config. */
   blockedSites?: readonly string[];

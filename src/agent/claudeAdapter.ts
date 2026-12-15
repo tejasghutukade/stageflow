@@ -393,6 +393,7 @@ async function runTurn(
       ...(input.stage.artifacts?.publish === true && input.publishArtifact !== undefined
         ? {
             publishArtifact: {
+              owner: input.owner,
               runWorkspaceDir: input.roots.runWorkspaceDir,
               stageId: runtimeStageId(input),
               attempt: input.roots.attempt ?? 1,
@@ -403,6 +404,7 @@ async function runTurn(
       ...(containerName !== undefined
         ? {
             sandboxBash: {
+              owner: input.owner,
               containerName,
               dockerBin: input.roots.containerDockerBin,
               ...(sandboxBrowserEnv({ ...process.env, ...input.browserEnv }) !== undefined ? { shellEnv: sandboxBrowserEnv({ ...process.env, ...input.browserEnv })! } : {}),

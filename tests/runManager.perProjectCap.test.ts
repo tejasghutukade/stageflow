@@ -100,6 +100,7 @@ describe("per-project concurrency cap", () => {
     const store = createRunStore({ rootDir: root });
     const agent = scriptedFakeAgent([]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent,
       store,
       cwd: root,
@@ -172,6 +173,7 @@ describe("per-project concurrency cap", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           const goal = input.task.goal;

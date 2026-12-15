@@ -89,6 +89,7 @@ describe("ShutdownController", () => {
       taskId: "t",
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -129,6 +130,7 @@ describe("ShutdownController", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-gate-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -159,6 +161,7 @@ describe("ShutdownController", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-resume-gate-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -218,6 +221,7 @@ describe("ShutdownController", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-join-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -246,6 +250,7 @@ describe("ShutdownController", () => {
       .spyOn(store, "close")
       .mockRejectedValueOnce(new Error("checkpoint failed"));
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -275,6 +280,7 @@ describe("ShutdownController", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-shutdown-esc-"));
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -340,6 +346,7 @@ describe.skipIf(process.platform === "win32")(
         },
       });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         cwd: root,
@@ -359,7 +366,7 @@ describe.skipIf(process.platform === "win32")(
       const launchPromise = launcher.launch({
         runId: run.runId,
         stageId: "wedged",
-        rootDir: root,
+        rootDir: root, owner: LOCAL_OWNER,
       });
       await vi.waitFor(() => expect(launcher.activeCount()).toBe(1), {
         timeout: 2000,
@@ -413,6 +420,7 @@ describe.skipIf(process.platform === "win32")(
         },
       });
       const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         store,
         cwd: root,
@@ -424,7 +432,7 @@ describe.skipIf(process.platform === "win32")(
       const launchPromise = launcher.launch({
         runId: run.runId,
         stageId: "coop",
-        rootDir: root,
+        rootDir: root, owner: LOCAL_OWNER,
       });
       await vi.waitFor(() => expect(launcher.activeCount()).toBe(1), {
         timeout: 2000,

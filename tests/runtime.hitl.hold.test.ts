@@ -74,7 +74,8 @@ function restartManager(root: string, waitRequests: unknown[] = ["need-input"]) 
       envelope: successEnvelope,
     },
   ]);
-  const manager2 = new RunManager({ agent: agent2, store: store2, cwd: fixtures });
+  const manager2 = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: agent2, store: store2, cwd: fixtures });
   return { store2, manager2 };
 }
 
@@ -120,7 +121,8 @@ describe("runtime HITL hold/resume (U4)", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
@@ -204,7 +206,8 @@ describe("runtime HITL hold/resume (U4)", () => {
       },
     };
 
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: LINEAR_EXPLICIT_PIPELINE,
@@ -254,7 +257,8 @@ describe("runtime HITL hold/resume (U4)", () => {
         envelope: successEnvelope,
       },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
@@ -339,7 +343,8 @@ describe("runtime HITL hold/resume (U4)", () => {
     const agent = scriptedFakeAgent([
       { type: "emit", envelope: successEnvelope },
     ]);
-    const manager = new RunManager({ agent, store, cwd: fixtures });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
     const started = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline: pipelinePath("single"),
@@ -484,6 +489,7 @@ describe("runtime HITL hold/resume (U4)", () => {
       },
     ]);
     const manager2 = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,

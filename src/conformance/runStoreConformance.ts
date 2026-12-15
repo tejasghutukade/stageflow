@@ -610,6 +610,17 @@ export function defineRunStoreConformance(
         expect((await store.listRuns({ since, origin: "any" })).map((r) => r.run_id)).toEqual(["r3", "r2"]);
       });
 
+      it("lists only the given owner's runs", async () => {
+        const other = ownerScope("tenant-b");
+        await create({ runId: "mine" });
+        await tick();
+        await create({ runId: "theirs", owner: other });
+        expect((await store.listRuns()).map((r) => r.run_id)).toEqual(["theirs", "mine"]);
+        expect((await store.listRuns({ owner: LOCAL_OWNER })).map((r) => r.run_id)).toEqual(["mine"]);
+        expect((await store.listRuns({ owner: other })).map((r) => r.run_id)).toEqual(["theirs"]);
+        expect(await store.listRuns({ owner: ownerScope("nobody") })).toEqual([]);
+      });
+
       it("summarises a run with compact stages and binding", async () => {
         await create({ runId: "r1", pipelineDag: linearCompatDagSnapshot(["a", "b"]), checkoutRoot: "/co" });
         await store.createStageExecution("r1", "a");

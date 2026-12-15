@@ -587,8 +587,7 @@ describe("runStage workerMode", () => {
     expect(parked).toEqual({ waiting: true });
 
     const resumeAgent = new FakeAgent(twoWaits);
-    const handle = resumeAgent.openStage({
-      roots: buildStageRoots(store.getWorkspaceDir(run.runId), "work~2"),
+    const handle = resumeAgent.openStage({ owner: LOCAL_OWNER, roots: buildStageRoots(store.getWorkspaceDir(run.runId), "work~2"),
       stage,
       stageId: "work~2",
       task,
@@ -723,6 +722,7 @@ describe("operator catalog roots", () => {
       const hitl = new StageHitlController({ store });
 
       const outcome = await reconstructAndContinue({
+        entryOwner: LOCAL_OWNER,
         runId: run.runId,
         stageId: "named-stage",
         opaqueAnswer: "direct-resume",
@@ -967,6 +967,7 @@ describe("clone instance definition lookup", () => {
     });
     const hitl = new StageHitlController({ store });
     await reconstructAndContinue({
+      entryOwner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "author-diagrams~2",
       opaqueAnswer: "ok",

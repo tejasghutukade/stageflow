@@ -271,6 +271,7 @@ describe("browser env reaches the stage worker environment", () => {
     await waitForStatus(store, started.runId, "failed");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -373,6 +374,7 @@ describe("shared browser (anchor) per run and profile", () => {
 
     current = "ws://127.0.0.1:42000/devtools/browser/anchor-2";
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

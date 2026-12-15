@@ -1,8 +1,9 @@
 import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runWithOwner } from "../src/owner/context.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import Database from "better-sqlite3";
@@ -27,7 +28,6 @@ import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import { json } from "../src/server/createHttpHost.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
 import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -149,18 +149,20 @@ async function getArtifacts(
       payload = body ?? "";
     },
   } as unknown as ServerResponse;
-  const handled = await handleArtifactRoutes(
-    {} as IncomingMessage,
-    "GET",
-    url.pathname,
-    url,
-    store,
-    res,
-    json,
-    createArtifactHostServices(),
-  );
-  expect(handled).toBe(true);
-  return { status, body: payload ? JSON.parse(payload) : undefined };
+  return runWithOwner(LOCAL_OWNER, async () => {
+    const handled = await handleArtifactRoutes(
+      {} as IncomingMessage,
+      "GET",
+      url.pathname,
+      url,
+      store,
+      res,
+      json,
+      createArtifactHostServices(),
+    );
+    expect(handled).toBe(true);
+    return { status, body: payload ? JSON.parse(payload) : undefined };
+  });
 }
 
 describe("artifact list filters and sort", () => {
@@ -228,34 +230,34 @@ describe("artifact list filters and sort", () => {
     });
 
     const roots = await catalogRootsForArtifacts(store);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50 }, roots)).artifacts).toHaveLength(4);
-    const prefix = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, kind: "static" }, roots));
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50 }, roots)).artifacts).toHaveLength(4);
+    const prefix = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "static" }, roots));
     expect(prefix.artifacts.map((r) => r.id).sort()).toEqual(["expired-one", "img-one", "md-one"]);
 
-    const exact = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, kind: "static.markdown" }, roots));
+    const exact = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "static.markdown" }, roots));
     expect(exact.artifacts.map((r) => r.id)).toEqual(["md-one"]);
 
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, kind: "sta_ic" }, roots)).artifacts).toHaveLength(0);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, kind: "sta%ic" }, roots)).artifacts).toHaveLength(0);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "sta_ic" }, roots)).artifacts).toHaveLength(0);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "sta%ic" }, roots)).artifacts).toHaveLength(0);
     const httpUnderscore = await getArtifacts(store, "/api/artifacts?kind=sta_ic");
     expect(httpUnderscore.status).toBe(200);
     expect(httpUnderscore.body.artifacts).toHaveLength(0);
-    const livePrefix = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, kind: "live" }, roots));
+    const livePrefix = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "live" }, roots));
     expect(livePrefix.artifacts.map((r) => r.id)).toEqual(["live-one"]);
 
-    const live = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, live: true }, roots));
+    const live = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, live: true }, roots));
     expect(live.artifacts.map((r) => r.id)).toEqual(["live-one"]);
 
-    const tag = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, tag: "weekly" }, roots));
+    const tag = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, tag: "weekly" }, roots));
     expect(tag.artifacts).toHaveLength(1);
 
-    const ownerStage = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, owner: "stage:ops:report" }, roots));
+    const ownerStage = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, owner: "stage:ops:report" }, roots));
     expect(ownerStage.artifacts.map((r) => r.id)).toEqual(["expired-one"]);
 
-    const ownerSub = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, owner: "ops" }, roots));
+    const ownerSub = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, owner: "ops" }, roots));
     expect(ownerSub.artifacts.map((r) => r.id)).toEqual(["expired-one"]);
 
-    const status = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, status: "expired" }, roots));
+    const status = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, status: "expired" }, roots));
     expect(status.artifacts.map((r) => r.id)).toEqual(["expired-one"]);
 
     const httpKind = await getArtifacts(store, "/api/artifacts?kind=static.markdown");
@@ -295,23 +297,23 @@ describe("artifact list filters and sort", () => {
       sizeBytes: 200,
     });
 
-    const byTitle = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, sort: "title", order: "asc", projectRoot: root }, []));
+    const byTitle = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, sort: "title", order: "asc", projectRoot: root }, []));
     expect(byTitle.artifacts.map((r) => r.id)).toEqual(["aaa", "bbb", "ccc"]);
 
-    const bySizeDesc = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, sort: "size", order: "desc", projectRoot: root }, []));
+    const bySizeDesc = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, sort: "size", order: "desc", projectRoot: root }, []));
     expect(bySizeDesc.artifacts.map((r) => r.id)).toEqual(["ccc", "bbb", "aaa"]);
 
-    const page1 = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 2, sort: "title", order: "asc", projectRoot: root }, []));
+    const page1 = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 2, sort: "title", order: "asc", projectRoot: root }, []));
     expect(page1.artifacts.map((r) => r.id)).toEqual(["aaa", "bbb"]);
     expect(page1.next_cursor).toBeTruthy();
-    const page2 = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER,
+    const page2 = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER,
       { limit: 2, sort: "title", order: "asc", projectRoot: root, cursor: page1.next_cursor! },
       [],
     ));
     expect(page2.artifacts.map((r) => r.id)).toEqual(["ccc"]);
     expect(page2.next_cursor).toBeNull();
 
-    const tied = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, sort: "updated", order: "desc", projectRoot: root }, []));
+    const tied = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, sort: "updated", order: "desc", projectRoot: root }, []));
     expect(tied.artifacts.filter((r) => r.updated_at === sameTime).map((r) => r.id)).toEqual(["aaa", "bbb"]);
   });
 
@@ -338,7 +340,7 @@ describe("artifact list filters and sort", () => {
       sizeBytes: 1,
     });
     await expect(
-      listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, {
+      listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, {
         limit: 10,
         sort: "title",
         order: "asc",
@@ -365,7 +367,7 @@ describe("artifact list filters and sort", () => {
       });
     }
     const start = performance.now();
-    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, projectRoot: root }, []));
+    const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, projectRoot: root }, []));
     const elapsed = performance.now() - start;
     expect(page.artifacts).toHaveLength(50);
     expect(elapsed).toBeLessThan(500);
@@ -400,7 +402,7 @@ describe("artifact list filters and sort", () => {
     const ids: string[] = [];
     let cursor: string | undefined;
     for (let guard = 0; guard < 20; guard += 1) {
-      const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { ...query, cursor }, []));
+      const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { ...query, cursor }, []));
       ids.push(...page.artifacts.map((row) => row.id));
       if (page.next_cursor === null) return ids;
       const decoded = decodeArtifactCursor(page.next_cursor);
@@ -514,7 +516,7 @@ describe("artifact list filters and sort", () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     for (let guard = 0; guard < 20; guard += 1) {
-      const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 1, sort: "title", order: "asc", projectRoot: root, cursor }, []));
+      const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 1, sort: "title", order: "asc", projectRoot: root, cursor }, []));
       expect(page.artifacts).toHaveLength(seen.length === expected.length ? 0 : 1);
       if (page.artifacts.length === 0) {
         expect(page.next_cursor).toBeNull();
@@ -526,11 +528,11 @@ describe("artifact list filters and sort", () => {
       cursor = page.next_cursor;
     }
     expect(seen).toEqual(expected.map((row) => row.title));
-    const newlinePage = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 1, sort: "title", order: "asc", projectRoot: root }, []));
+    const newlinePage = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 1, sort: "title", order: "asc", projectRoot: root }, []));
     let newlineCursor = newlinePage.next_cursor;
     let guard = 0;
     while (newlineCursor && decodeArtifactCursor(newlineCursor)?.primary !== "line1\nline2" && guard < 20) {
-      const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER,
+      const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER,
         { limit: 1, sort: "title", order: "asc", projectRoot: root, cursor: newlineCursor },
         [],
       ));
@@ -568,7 +570,7 @@ describe("artifact list filters and sort", () => {
       } as unknown as ServerResponse;
       const body = Buffer.from(
         JSON.stringify({
-          owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
+          ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
           project_root: root,
           id: "year",
           kind: "static.markdown",
@@ -582,7 +584,9 @@ describe("artifact list filters and sort", () => {
           yield body;
         },
       } as unknown as IncomingMessage;
-      const handled = await handleArtifactRoutes(req, "POST", url.pathname, url, store, res, json, createArtifactHostServices());
+      const handled = await runWithOwner(LOCAL_OWNER, () =>
+        handleArtifactRoutes(req, "POST", url.pathname, url, store, res, json, createArtifactHostServices()),
+      );
       expect(handled).toBe(true);
       expect(status, payload).toBe(200);
       expect(ARTIFACT_TAG_PATTERN.test("2024")).toBe(true);

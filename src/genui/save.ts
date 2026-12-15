@@ -1,4 +1,3 @@
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -96,7 +95,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   let id: string | undefined;
   for (let generation = 0; generation < CARD_ID_GENERATIONS && id === undefined; generation += 1) {
     const candidate = cardArtifactId(surface.id, cardId, generation);
-    const existing = await sqliteArtifactStore(db).findSavedArtifact(HOST_ARTIFACT_OWNER, { artifactOwner: owner, id: candidate });
+    const existing = await sqliteArtifactStore(db).findSavedArtifact(surface.ownerScope, { artifactOwner: owner, id: candidate });
     if (!existing) id = candidate;
     else if (existing.deleted_at === null && (existing.status ?? "available") === "available") {
       return artifactRef(`${ownerKey}/${existing.id}`, existing.current_version, existing.title, store.consoleUrl(hashPath(ownerKey, existing.id, existing.project_root_id)));
@@ -107,6 +106,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   try {
     const hidden = (await surface.hiddenArtifacts?.(db)) ?? false;
     const published = await runGenUiPort(() => publishArtifact(sqlitePublishStores(db), {
+      ownerScope: surface.ownerScope,
       owner,
       projectRoot: surface.projectRoot,
       id,

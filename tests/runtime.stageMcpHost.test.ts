@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -6,7 +7,8 @@ import path from "node:path";
 import type { ChildProcess } from "node:child_process";
 import * as childProcess from "node:child_process";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { PiAgentAdapter, createStageSessionManager } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import {
@@ -162,7 +164,7 @@ function launchRequest(
       return child;
     }) as typeof childProcess.fork,
   });
-  const pending = launcher.launch({
+  const pending = launcher.launch({ owner: LOCAL_OWNER,  owner: LOCAL_OWNER,
     runId,
     stageId,
     rootDir: root,
@@ -559,6 +561,7 @@ function stageInput(
   stage: Partial<StageRunInput["stage"]>,
 ): StageRunInput {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(runWs, "inventory"),
     runId,
     stage: {

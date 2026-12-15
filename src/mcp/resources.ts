@@ -5,6 +5,8 @@ import {
   ResourceTemplate,
 } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
+import { getRequestOwner } from "../owner/context.js";
+import { runHiddenFrom } from "../owner/runOwner.js";
 import { projectRun } from "../projection/projectRun.js";
 import type { McpToolDeps } from "./deps.js";
 
@@ -33,7 +35,7 @@ export function registerRunResources(
     "run",
     new ResourceTemplate(RUN_RESOURCE_URI_TEMPLATE, {
       list: async () => {
-        const runs = await storeDep(() => store.listRuns());
+        const runs = await storeDep(() => store.listRuns({ owner: getRequestOwner() }));
         return {
           resources: runs.map((run) => ({
             uri: runResourceUri(run.run_id),
@@ -53,6 +55,7 @@ export function registerRunResources(
       if (typeof runId !== "string" || runId.length === 0) {
         throw new ResourceNotFoundError(uri.href);
       }
+      if (await runHiddenFrom(store, runId, getRequestOwner())) throw new ResourceNotFoundError(uri.href);
       try {
         const detail = await storeDep(() => store.readRun(runId));
         const projected = projectRun(detail);

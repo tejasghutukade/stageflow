@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { validateCatalog } from "../src/config/validateCatalog.js";
 import type { ModelCatalogSnapshot } from "../src/models/catalog.js";

@@ -72,6 +72,10 @@ async function startHarness(
 
   const storeEvents: unknown[] = [];
   const store = {
+    readRunMeta: async (runId: string) => {
+      if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
+      return { ownerScope: "local" };
+    },
     readRun: async (runId: string) => {
       if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
       return { stages };

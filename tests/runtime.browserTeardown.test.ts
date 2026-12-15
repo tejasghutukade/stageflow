@@ -283,6 +283,7 @@ describe("browser teardown", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -426,6 +427,7 @@ describe("live view relay closes before browser teardown", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -499,6 +501,7 @@ describe("orphan sweep at Host start", () => {
     const goneEnv = await plantSession("no-such-run", "gone");
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -524,7 +527,8 @@ describe("orphan sweep at Host start", () => {
     const liveAnchor = await plantSession(live.runId, "live-anchor", { anchor: true, profile: "acct" });
     const doneAnchor = await plantSession(done.runId, "done-anchor", { anchor: true, profile: "acct" });
     const doneStage = await plantSession("no-such-run", "done-stage");
-    const manager = new RunManager({ agent: scriptedFakeAgent([]), store, cwd: root, browser: support(calls) });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: scriptedFakeAgent([]), store, cwd: root, browser: support(calls) });
     await manager.sweepBrowserSessions();
 
     const closed = closes(calls).map((c) => c.env.AGENT_BROWSER_SESSION);
@@ -538,7 +542,8 @@ describe("orphan sweep at Host start", () => {
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const anchor = await plantSession("no-such-run", "aaa-anchor", { anchor: true, profile: "acct" });
     const stageEnv = await plantSession("no-such-run", "zzz-stage");
-    const manager = new RunManager({ agent: scriptedFakeAgent([]), store, cwd: root, browser: support(calls) });
+    const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent: scriptedFakeAgent([]), store, cwd: root, browser: support(calls) });
     await manager.sweepBrowserSessions();
     expect(closes(calls).map((c) => c.env.AGENT_BROWSER_SESSION)).toEqual([
       stageEnv.AGENT_BROWSER_SESSION,
@@ -551,6 +556,7 @@ describe("orphan sweep at Host start", () => {
     const store = createRunStore({ rootDir: path.join(root, "store") });
     await plantSession("no-such-run", "gone");
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

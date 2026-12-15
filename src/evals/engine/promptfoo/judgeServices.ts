@@ -1,6 +1,7 @@
 import { createHostModelAccess } from "../../../models/localModelAccess.js";
 import type { ModelAccess } from "../../../models/modelAccess.js";
-import { LOCAL_OWNER } from "../../../owner/ownerScope.js";
+import { getRequestOwner } from "../../../owner/context.js";
+import type { OwnerScope } from "../../../owner/ownerScope.js";
 import { resolveCredentialBinding } from "../../../runtime/credentialBinding.js";
 import type { JudgeMapping } from "../../judgeProviders.js";
 import { readAuthKey } from "../../providerKeys.js";
@@ -23,13 +24,13 @@ export const defaultResolveJudgeKey: JudgeKeyResolver = (mapping, projectRoot) =
   return fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : undefined;
 };
 
-export function createJudgePriceLoader(access: ModelAccess): JudgePriceLoader {
+export function createJudgePriceLoader(access: ModelAccess, owner: OwnerScope): JudgePriceLoader {
   return async (modelIds) => {
     const prices = new Map<string, JudgePrice>();
     if (modelIds.length === 0) return prices;
     try {
       const runtime = await access.openModelRuntime({
-        owner: LOCAL_OWNER,
+        owner,
         purpose: "eval-prices",
         refreshOnCreate: false,
         ifExists: true,
@@ -52,6 +53,5 @@ export function createJudgePriceLoader(access: ModelAccess): JudgePriceLoader {
   };
 }
 
-export const defaultLoadJudgePrices: JudgePriceLoader = createJudgePriceLoader(
-  createHostModelAccess(),
-);
+export const defaultLoadJudgePrices: JudgePriceLoader = (modelIds, projectRoot) =>
+  createJudgePriceLoader(createHostModelAccess(), getRequestOwner())(modelIds, projectRoot);
