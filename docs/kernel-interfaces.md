@@ -29,7 +29,8 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
 | `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
 | `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
-| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
+| `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` |
 
 ## Run a suite
 

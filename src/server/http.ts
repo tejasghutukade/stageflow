@@ -52,6 +52,7 @@ import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { PublicWebChat } from "../agents/webChat/publicChat.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
 import { AgentScheduleSource, agentScheduleTickIntervalMsFromEnv } from "../agents/scheduleSource.js";
 import { createLocalTimerDriver } from "../timers/localTimerDriver.js";
 import { noopTimerHandler, type HostTimers } from "../timers/hostTimers.js";
@@ -341,6 +342,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           cwd,
           agentDir,
           connection: agentConnection,
+          functions: deps.functionInvoker ?? createFunctionInvoker({ store: store.functions }),
           modelCatalog: deps.modelCatalog,
           ...(agentConversationBackend ? { backend: agentConversationBackend } : {}),
         })

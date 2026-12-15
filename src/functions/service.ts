@@ -28,15 +28,18 @@ import {
 } from "../config/loadFunction.js";
 import { writeFileAtomic } from "../config/atomicWrite.js";
 import { functionAwait } from "./functionEffect.js";
-import {
-  agentProjectKey,
-  FunctionStore,
-  type FunctionPin,
-  type FunctionRevision,
-  type FunctionRevisionMeta,
-  type FunctionRevisionSource,
-} from "./store.js";
+import { agentProjectKey } from "../agents/store.js";
+import type {
+  FunctionDefinitionRow,
+  FunctionPin,
+  FunctionRevision,
+  FunctionRevisionMeta,
+  FunctionRevisionSource,
+  FunctionStorePort,
+} from "./storePort.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type FunctionActor = { source: FunctionRevisionSource; author?: string | null };
 
@@ -120,13 +123,20 @@ export type FunctionDetail = {
 };
 
 export class FunctionService {
-  private readonly store: FunctionStore;
+  readonly store: FunctionStorePort;
+  private readonly fixedOwner: OwnerScope | undefined;
   private readonly now: () => Date;
   private readonly tails = new Map<string, Promise<unknown>>();
 
-  constructor(options: { store: FunctionStore; now?: () => Date }) {
+  constructor(options: { store: FunctionStorePort; owner?: OwnerScope; now?: () => Date }) {
     this.store = options.store;
+    this.fixedOwner = options.owner;
     this.now = options.now ?? (() => new Date());
+  }
+
+  /** The owner given at construction, else the owner of the request or run this call serves. */
+  get owner(): OwnerScope {
+    return this.fixedOwner ?? getRequestOwner();
   }
 
   private iso(): string {
@@ -171,46 +181,46 @@ export class FunctionService {
             )
           ).join("\0"),
         );
-        const row = this.store.getDefinition(projectKey, functionId);
+        const row = await this.store.getDefinition(this.owner, projectKey, functionId);
         const issues = functionCatalogConflictIssues(functionId, files);
         if (row && row.fileHash === conflictHash && !row.deleted && row.issues.length > 0) continue;
-        this.recordConflict(projectKey, functionId, conflictHash, issues, row);
+        await this.recordConflict(projectKey, functionId, conflictHash, issues, row);
         continue;
       }
       const file = files[0]!;
       const text = await readFile(path.join(directory, file.name), "utf8");
       const fileHash = hashText(text);
-      const row = this.store.getDefinition(projectKey, functionId);
+      const row = await this.store.getDefinition(this.owner, projectKey, functionId);
       if (row && row.fileHash === fileHash && !row.deleted && row.issues.length === 0) continue;
-      this.applyFile(projectKey, functionId, text, fileHash, row, file.name);
+      await this.applyFile(projectKey, functionId, text, fileHash, row, file.name);
     }
-    for (const row of this.store.listDefinitions(projectKey)) {
+    for (const row of await this.store.listDefinitions(this.owner, projectKey)) {
       if (!seen.has(row.functionId) && !row.deleted) {
-        this.store.updateDefinitionState(projectKey, row.functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());
+        await this.store.updateDefinitionState(this.owner, projectKey, row.functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());
       }
     }
   }
 
-  private recordConflict(
+  private async recordConflict(
     projectKey: string,
     functionId: string,
     fileHash: string,
     issues: FunctionIssue[],
-    row: ReturnType<FunctionStore["getDefinition"]>,
-  ): void {
+    row: FunctionDefinitionRow | undefined,
+  ): Promise<void> {
     const now = this.iso();
-    if (!row) this.store.recordInvalid(projectKey, functionId, fileHash, issues, now);
-    else this.store.updateDefinitionState(projectKey, functionId, { fileHash, issues, deleted: false }, now);
+    if (!row) await this.store.recordInvalid(this.owner, projectKey, functionId, fileHash, issues, now);
+    else await this.store.updateDefinitionState(this.owner, projectKey, functionId, { fileHash, issues, deleted: false }, now);
   }
 
-  private applyFile(
+  private async applyFile(
     projectKey: string,
     functionId: string,
     text: string,
     fileHash: string,
-    row: ReturnType<FunctionStore["getDefinition"]>,
+    row: FunctionDefinitionRow | undefined,
     fileName: string,
-  ): void {
+  ): Promise<void> {
     const now = this.iso();
     const parsed = parseFunctionFile(text, fileName);
     const issues = !parsed.ok
@@ -219,13 +229,13 @@ export class FunctionService {
         ? [{ path: "id", code: "function.id_mismatch", message: `id must match the file name (${functionId})` }]
         : [];
     if (!parsed.ok || issues.length > 0) {
-      if (!row) this.store.recordInvalid(projectKey, functionId, fileHash, issues, now);
-      else this.store.updateDefinitionState(projectKey, functionId, { fileHash, issues, deleted: false }, now);
+      if (!row) await this.store.recordInvalid(this.owner, projectKey, functionId, fileHash, issues, now);
+      else await this.store.updateDefinitionState(this.owner, projectKey, functionId, { fileHash, issues, deleted: false }, now);
       return;
     }
-    const current = row && row.currentRevision > 0 ? this.store.getRevision(projectKey, functionId, row.currentRevision) : undefined;
+    const current = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner, projectKey, functionId, row.currentRevision) : undefined;
     if (current && current.definition.kind !== parsed.value.kind) {
-      this.store.updateDefinitionState(
+      await this.store.updateDefinitionState(this.owner, 
         projectKey,
         functionId,
         {
@@ -238,10 +248,10 @@ export class FunctionService {
       return;
     }
     if (current && sameFunctionDefinition(current.definition, parsed.value)) {
-      this.store.updateDefinitionState(projectKey, functionId, { fileHash, issues: [], deleted: false }, now);
+      await this.store.updateDefinitionState(this.owner, projectKey, functionId, { fileHash, issues: [], deleted: false }, now);
       return;
     }
-    this.store.appendRevision(projectKey, {
+    await this.store.saveRevision(this.owner, projectKey, {
       definition: parsed.value,
       yaml: text,
       sourceHash: functionSourceHash(parsed.value.source),
@@ -253,11 +263,11 @@ export class FunctionService {
     });
   }
 
-  private detail(projectRoot: string, functionId: string): FunctionDetail {
+  private async detail(projectRoot: string, functionId: string): Promise<FunctionDetail> {
     const projectKey = agentProjectKey(projectRoot);
-    const row = this.store.getDefinition(projectKey, functionId);
+    const row = await this.store.getDefinition(this.owner, projectKey, functionId);
     if (!row || row.deleted) throw new FunctionError("function.not_found");
-    const revision = row.currentRevision > 0 ? this.store.getRevision(projectKey, functionId, row.currentRevision) : undefined;
+    const revision = row.currentRevision > 0 ? await this.store.getRevision(this.owner, projectKey, functionId, row.currentRevision) : undefined;
     const runnable = row.issues.length === 0 && revision !== undefined;
     const definition = runnable ? revision.definition : null;
     const disk = this.onDiskLocation(projectRoot, functionId, revision?.yaml);
@@ -309,8 +319,8 @@ export class FunctionService {
       const format = functionOnDiskFormatFromFileName(paths[0]!);
       if (format) return format;
     }
-    const row = this.store.getDefinition(agentProjectKey(projectRoot), functionId);
-    const revision = row && row.currentRevision > 0 ? this.store.getRevision(agentProjectKey(projectRoot), functionId, row.currentRevision) : undefined;
+    const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), functionId);
+    const revision = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner, agentProjectKey(projectRoot), functionId, row.currentRevision) : undefined;
     if (revision?.yaml) return detectOnDiskFormatFromRevisionText(revision.yaml);
     return "js";
   }
@@ -326,7 +336,7 @@ export class FunctionService {
     const fileText = serializeFunctionDefinitionForFormat(definition, onDiskFormat);
     const target = functionFilePath(projectRoot, definition.id, onDiskFormat);
     await writeFileAtomic(target, fileText);
-    this.store.appendRevision(agentProjectKey(projectRoot), {
+    await this.store.saveRevision(this.owner, agentProjectKey(projectRoot), {
       definition,
       yaml: fileText,
       sourceHash: functionSourceHash(definition.source),
@@ -365,7 +375,7 @@ export class FunctionService {
     const createFormat = options.format === "yaml" || options.format === "yml" ? options.format : "js";
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const row = this.store.getDefinition(agentProjectKey(projectRoot), definition.id);
+      const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), definition.id);
       if (row && !row.deleted && row.issues.length > 0) {
         throw new FunctionError("function.invalid", `Function "${definition.id}" cannot be created`, { issues: row.issues });
       }
@@ -393,7 +403,7 @@ export class FunctionService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      const row = this.store.getDefinition(projectKey, functionId);
+      const row = await this.store.getDefinition(this.owner, projectKey, functionId);
       if (!row || row.deleted || row.currentRevision === 0) throw new FunctionError("function.not_found");
       if (row.issues.length > 0) {
         throw new FunctionError("function.invalid", `Function "${functionId}" cannot be saved`, { issues: row.issues });
@@ -401,7 +411,7 @@ export class FunctionService {
       if (row.currentRevision !== input.baseRevision) {
         throw new FunctionError("function.conflict", "The function changed since it was loaded", { currentRevision: row.currentRevision });
       }
-      const current = this.store.getRevision(projectKey, functionId, row.currentRevision);
+      const current = await this.store.getRevision(this.owner, projectKey, functionId, row.currentRevision);
       if (!current) throw new FunctionError("function.revision_not_found");
       if (current.definition.kind !== definition.kind) {
         throw new FunctionError("function.kind_immutable", "Kind cannot change in place", {
@@ -422,12 +432,12 @@ export class FunctionService {
   ): Promise<FunctionDetail> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const current = this.detail(projectRoot, functionId);
+      const current = await this.detail(projectRoot, functionId);
       if (!current.definition) {
         throw new FunctionError("function.invalid", "Fix the function file before duplicating it", { issues: current.issues });
       }
       const definition = this.parseOrThrow({ ...current.definition, id: input.id });
-      const row = this.store.getDefinition(agentProjectKey(projectRoot), definition.id);
+      const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), definition.id);
       if ((await this.functionExistsOnDisk(projectRoot, definition.id)) || (row && !row.deleted)) {
         throw new FunctionError("function.exists", `A function with id "${definition.id}" already exists`);
       }
@@ -441,7 +451,7 @@ export class FunctionService {
   async delete(projectRoot: string, functionId: string): Promise<{ deleted: true }> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      const row = this.store.getDefinition(agentProjectKey(projectRoot), functionId);
+      const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), functionId);
       if (!row || row.deleted) throw new FunctionError("function.not_found");
       const usages = await findFunctionUsages(projectRoot, functionId);
       if (!usages.ok) throw new FunctionError("function.catalog_unreadable", usages.message);
@@ -449,7 +459,7 @@ export class FunctionService {
         throw new FunctionError("function.in_use", "The function is still referenced", { usages: usages.usages });
       }
       await this.removeFunctionFiles(projectRoot, functionId);
-      this.store.updateDefinitionState(agentProjectKey(projectRoot), functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());
+      await this.store.updateDefinitionState(this.owner, agentProjectKey(projectRoot), functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());
     });
     return { deleted: true };
   }
@@ -464,35 +474,36 @@ export class FunctionService {
   async list(projectRoot: string): Promise<FunctionSummary[]> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      return this.store
-        .listDefinitions(agentProjectKey(projectRoot))
-        .filter((row) => !row.deleted)
-        .map((row) => {
-          const revision = row.currentRevision > 0 ? this.store.getRevision(agentProjectKey(projectRoot), row.functionId, row.currentRevision) : undefined;
-          const runnable = row.issues.length === 0 && revision !== undefined;
-          return {
-            id: row.functionId,
-            name: runnable ? revision.definition.name : (revision?.definition.name ?? null),
-            description: runnable ? (revision.definition.description ?? null) : null,
-            kind: runnable ? revision.definition.kind : (revision?.definition.kind ?? null),
-            revision: row.currentRevision,
-            issues: row.issues,
-            updatedAt: row.updatedAt,
-          };
+      const projectKey = agentProjectKey(projectRoot);
+      const rows = (await this.store.listDefinitions(this.owner, projectKey)).filter((row) => !row.deleted);
+      const summaries: FunctionSummary[] = [];
+      for (const row of rows) {
+        const revision = row.currentRevision > 0 ? await this.store.getRevision(this.owner, projectKey, row.functionId, row.currentRevision) : undefined;
+        const runnable = row.issues.length === 0 && revision !== undefined;
+        summaries.push({
+          id: row.functionId,
+          name: runnable ? revision.definition.name : (revision?.definition.name ?? null),
+          description: runnable ? (revision.definition.description ?? null) : null,
+          kind: runnable ? revision.definition.kind : (revision?.definition.kind ?? null),
+          revision: row.currentRevision,
+          issues: row.issues,
+          updatedAt: row.updatedAt,
         });
+      }
+      return summaries;
     });
   }
 
   async listRevisions(projectRoot: string, functionId: string): Promise<FunctionRevisionMeta[]> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
-      if (!this.store.getDefinition(agentProjectKey(projectRoot), functionId)) throw new FunctionError("function.not_found");
-      return this.store.listRevisions(agentProjectKey(projectRoot), functionId);
+      if (!(await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), functionId))) throw new FunctionError("function.not_found");
+      return this.store.listRevisions(this.owner, agentProjectKey(projectRoot), functionId);
     });
   }
 
   async getRevision(projectRoot: string, functionId: string, revision: number): Promise<FunctionRevision> {
-    const found = this.store.getRevision(agentProjectKey(projectRoot), functionId, revision);
+    const found = await this.store.getRevision(this.owner, agentProjectKey(projectRoot), functionId, revision);
     if (!found) throw new FunctionError("function.revision_not_found");
     return found;
   }
@@ -523,12 +534,12 @@ export class FunctionService {
       const projectKey = agentProjectKey(projectRoot);
       const pins: FunctionPin[] = [];
       for (const functionId of functionIds) {
-        const row = this.store.getDefinition(projectKey, functionId);
+        const row = await this.store.getDefinition(this.owner, projectKey, functionId);
         if (!row || row.deleted || row.currentRevision === 0) throw new FunctionError("function.not_found", `Function "${functionId}" was not found`);
         if (row.issues.length > 0) {
           throw new FunctionError("function.invalid", `Function "${functionId}" cannot be pinned`, { issues: row.issues });
         }
-        const revision = this.store.getRevision(projectKey, functionId, row.currentRevision);
+        const revision = await this.store.getRevision(this.owner, projectKey, functionId, row.currentRevision);
         if (!revision) throw new FunctionError("function.revision_not_found");
         const pin: FunctionPin = {
           scope,
@@ -539,9 +550,9 @@ export class FunctionService {
           contractVersion: revision.contractVersion,
           pinnedAt: this.iso(),
         };
-        this.store.upsertPin(projectKey, pin, pin.pinnedAt);
         pins.push(pin);
       }
+      await this.store.savePins(this.owner, projectKey, pins);
       return pins;
     });
   }
@@ -586,9 +597,9 @@ export class FunctionService {
               : parsed.issues,
           });
         }
-        let revision = this.store.findRevisionByYaml(projectKey, functionId, text);
+        let revision = await this.store.findRevisionByYaml(this.owner, projectKey, functionId, text);
         if (!revision) {
-          const row = this.store.getDefinition(projectKey, functionId);
+          const row = await this.store.getDefinition(this.owner, projectKey, functionId);
           const input = {
             definition: parsed.value,
             yaml: text,
@@ -600,9 +611,9 @@ export class FunctionService {
           };
           const number =
             row && row.currentRevision > 0
-              ? this.store.appendHistoricRevision(projectKey, input)
-              : this.store.appendRevision(projectKey, { ...input, fileHash: hashText(text) });
-          revision = this.store.getRevision(projectKey, functionId, number);
+              ? await this.store.appendHistoricRevision(this.owner, projectKey, input)
+              : await this.store.saveRevision(this.owner, projectKey, { ...input, fileHash: hashText(text) });
+          revision = await this.store.getRevision(this.owner, projectKey, functionId, number);
         }
         if (!revision) throw new FunctionError("function.revision_not_found");
         const pin: FunctionPin = {
@@ -614,9 +625,9 @@ export class FunctionService {
           contractVersion: revision.contractVersion,
           pinnedAt: this.iso(),
         };
-        this.store.upsertPin(projectKey, pin, pin.pinnedAt);
         pins.push(pin);
       }
+      await this.store.savePins(this.owner, projectKey, pins);
       return pins;
     });
   }
@@ -627,6 +638,6 @@ export class FunctionService {
     scopeId: string,
     functionId: string,
   ): Promise<FunctionPin | undefined> {
-    return this.store.getPin(agentProjectKey(projectRoot), scope, scopeId, functionId);
+    return this.store.getPin(this.owner, agentProjectKey(projectRoot), scope, scopeId, functionId);
   }
 }

@@ -1,11 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sqliteConnectionFromStore, createRunStore } from "../src/runstore/createStore.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import {
   applyForkSkipsFromEnvelopes,
@@ -764,7 +765,7 @@ function routeInvoker(
 async function installPick(root: string, store: ReturnType<typeof createRunStore>) {
   const db = sqliteConnectionFromStore(store);
   if (!db) throw new Error("run store has no connection");
-  await new FunctionService({ store: new FunctionStore(db) }).create(
+  await new FunctionService({ store: new SqliteFunctionStore(db) }).create(
     root,
     {
       id: "pick",

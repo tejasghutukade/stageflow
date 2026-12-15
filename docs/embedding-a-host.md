@@ -109,7 +109,7 @@ The Host calls it:
 - for every schedule and GitHub poll trigger fire, with `surface: "trigger"` and the `triggerId`;
 - once at start, with `surface: "system"`, for Host-level work no request starts (startup recovery, retention sweeps, the Host's own timers). The Host does not start if this returns `undefined`.
 
-A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores.
+A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores, and so are function revisions, pins and invocation history. Function files themselves are part of the shared catalog.
 
 Every owner shares the catalog the Host serves, settings, triggers and retention (`gc`).
 
@@ -126,7 +126,7 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 
-Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents, functions, A2A and the artifact search index.
+Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents, A2A and the artifact search index. Functions work on any run store: their definitions, revisions, pins and invocation history live in `stores.run.functions`.
 
 ## Limits
 

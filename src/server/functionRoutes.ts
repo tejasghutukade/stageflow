@@ -178,7 +178,7 @@ const routes: Array<{ method: string; pattern: RegExp; handle: (ctx: Ctx) => Pro
         ctx.json(ctx.res, 503, { code: "function.store_unavailable" });
         return;
       }
-      ctx.json(ctx.res, 200, { invocations: invoker.list(ctx.projectRoot, ctx.params[0]!, invocationLimit(ctx.req)) });
+      ctx.json(ctx.res, 200, { invocations: await invoker.list(ctx.projectRoot, ctx.params[0]!, invocationLimit(ctx.req)) });
     },
   },
 ];

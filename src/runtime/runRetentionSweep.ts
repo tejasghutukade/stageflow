@@ -468,9 +468,9 @@ export async function runRetentionSweep(
 
   if (execute) {
     try {
+      await pruneFunctionInvocations(store.functions, now, env);
       const db = sqliteConnectionFromStore(store);
       if (db) {
-        pruneFunctionInvocations(db, now, env);
         for (const owner of artifactOwners) {
           await expireDueSessionArtifacts(sqliteArtifactStore(db), owner, now.toISOString());
         }

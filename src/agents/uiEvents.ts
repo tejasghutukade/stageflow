@@ -18,7 +18,7 @@ import { AgentError, type AgentErrorCode } from "./errors.js";
 import { isEvalSession } from "./evalSession.js";
 import { isToolGranted } from "./policy.js";
 import type { AgentService } from "./service.js";
-import type Database from "better-sqlite3";
+import type { FunctionService } from "../functions/service.js";
 
 const EVENT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const PLACEHOLDER = /\{\{([A-Za-z_][A-Za-z0-9_]{0,63})\}\}/g;
@@ -347,12 +347,12 @@ export async function loadChatArtifact(
 }
 
 export async function validateChatBindingArgs(
-  db: Database.Database,
+  functions: FunctionService,
   projectRoot: string,
   functionId: string,
   args: Record<string, unknown>,
 ): Promise<void> {
-  const pinned = await loadPinnedFunction(db, projectRoot, functionId);
+  const pinned = await loadPinnedFunction(functions, projectRoot, functionId);
   if (!pinned) return;
   const failure = argsFailure(pinned.definition, args, "args");
   if (!failure) return;

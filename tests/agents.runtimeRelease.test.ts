@@ -5,6 +5,8 @@ import { createPiAgentRuntime, type OpenSessionInput } from "../src/agents/runti
 import type { TurnHooks } from "../src/agents/runtime/types.js";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { createAgentHostContext } from "../src/agents/hostContext.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 afterEach(() => {
@@ -167,6 +169,7 @@ describe("Host context", () => {
         cwd: fixture.project,
         agentDir: fixture.home,
         connection: fixture.connection,
+        functions: createFunctionInvoker({ store: new SqliteFunctionStore(fixture.connection) }),
         backend,
         otlpSink: undefined,
       });

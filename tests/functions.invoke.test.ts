@@ -11,9 +11,10 @@ import { fakeChild, launcher } from "./helpers/fakeFunctionRunner.js";
 import { functionSourceHash } from "../src/config/loadFunction.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { recordFunctionInvocation } from "../src/functions/history.js";
-import { agentProjectKey } from "../src/functions/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { handleFunctionRoutes } from "../src/server/functionRoutes.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { httpFixture } from "./fixtures/httpFixture.js";
@@ -109,9 +110,9 @@ describe("function invoke", () => {
     dirs.push(home, project);
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
-    const service = new FunctionService({ store: new FunctionStore(connection) });
+    const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
     const invoker = createFunctionInvoker({
-      db: connection,
+      store: new SqliteFunctionStore(connection),
       env: options.env ?? {},
       stageflowHome: home,
       ...(options.lookup ? { lookup: options.lookup } : {}),
@@ -289,7 +290,7 @@ describe("function invoke", () => {
       { kind: "tool" as const, revision: 7, code: "uncertain_outcome" },
     ];
     for (const entry of kinds) {
-      const recorded = recordFunctionInvocation(connection, {
+      const recorded = await recordFunctionInvocation(new SqliteFunctionStore(connection), LOCAL_OWNER, {
         projectKey,
         functionId: "audit",
         revision: entry.revision,

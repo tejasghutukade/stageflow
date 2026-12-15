@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.35] - 2026-12-14
+
 ### Added
 - `stageflow/host`: `createHost({ resolveOwner })` lets one Host serve several owners. The resolver gets each API and `/mcp` request (`{ surface, callerId, request }`), each trigger fire (`{ surface: "trigger", triggerId }`) and, once at start, Host-level work (`{ surface: "system" }`), and returns the owner. A request it refuses (returns `undefined`) gets `401 owner_required`. Runs keep the owner that started them: run lists, waiting gates, run stats and the overview show only the caller's own runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run. The default resolver returns the local owner, so `sf ui` and `sf serve` are unchanged. See [Embedding a Host](docs/embedding-a-host.md#several-owners).
 - `ListRunsFilter.owner`, `ListRunStatsFilter.owner` and `RunStore.listRunOverviewRows(since, owner?)` keep a list to one owner's runs. `defineRunStoreConformance` checks the `listRuns` filter, so another `RunStore` implementation must support it (a breaking change for other implementations). `RunStore.repairMissingIndexedArtifacts(owner, now, limit?)` now takes the owner first; the run retention sweep calls it for the Host's owner and every owner that has a run (also a breaking change for other implementations).
@@ -15,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Artifact code no longer has a Host-wide owner (`HOST_ARTIFACT_OWNER` is removed): it takes the owner from the request or the run it serves.
 - An MCP session belongs to the owner that opened it: a request from another owner with that session id gets `Session not found`, and a session hears about changes to its owner's runs only.
 - The eval engine's callbacks run each case as the eval run's owner, carried by the eval run token, and do not go through `resolveOwner`.
+- Internal: function definitions, revisions, pins and invocation history behind an async, owner-scoped `FunctionStorePort`; no behaviour change. `RunStore` gains a required `functions` property (a breaking change for other `RunStore` implementations). `stageflow/kernel` adds `FunctionStorePort` and `MemoryFunctionStore`; `stageflow/conformance` adds `defineFunctionStoreConformance`. Function rows belong to the owner of the request or run that writes them, as artifacts and evals do. The Host builds one function service and invoker from `RunStore.functions` and hands them to routes, MCP, agents, stage tools and artifact refresh, so function routes and stage function checks also work on an injected run store that is not SQLite. `state.db` migration 044 records `owner_scope` on `function_definitions`, `function_revisions`, `function_pins` and `function_invocations` (existing rows are the local owner) and keys definitions, revisions and pins per owner; earlier releases cannot open a migrated store, so copy `$STAGEFLOW_HOME/state.db` (with its `-wal` and `-shm` files) before upgrading if you may roll back. Pinning a run's or session's functions now writes every pin or none.
+
+### Fixed
+- Editing a function after a run pinned an older catalog version of it no longer fails. The pin had stored that version as a new revision, and the next save tried to reuse its number (`UNIQUE constraint failed: function_revisions…`). A save now takes the next number after the highest revision.
 
 ## [0.73.34] - 2026-12-14
 

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { pipelinePath, catalogLocators, LINEAR_EXPLICIT_PIPELINE } from "./helpers/fixturePaths.js";
 import { access, mkdtemp, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ import {
 } from "../src/runstore/pipelineDagSnapshot.js";
 import { sqliteConnectionFromStore, createRunStore } from "../src/runstore/createStore.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { loadTaskFromYaml } from "../src/config/loadTask.js";
 import { runPipelineDag } from "../src/runtime/pipelineScheduler.js";
 import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
@@ -461,7 +462,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     const store = createRunStore({ rootDir: root });
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("run store has no connection");
-    await new FunctionService({ store: new FunctionStore(db) }).create(
+    await new FunctionService({ store: new SqliteFunctionStore(db) }).create(
       root,
       {
         id: "pick",

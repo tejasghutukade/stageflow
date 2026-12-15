@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { runValidateCommand } from "../src/cli/validateCommand.js";
 import { createDraftPackage } from "../src/config/draftPackage.js";
 import { loadPipelineOutcome } from "../src/config/loadPipeline.js";
@@ -20,7 +21,7 @@ import { readFunctionDefinitionSync } from "../src/functions/toolPolicy.js";
 import { AgentService } from "../src/agents/service.js";
 import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { FunctionError, FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 
 const SOURCE = "export default function execute(context) {\n  return { passed: true };\n}\n";
@@ -114,7 +115,7 @@ describe("function catalog", () => {
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
     const service = new FunctionService({
-      store: new FunctionStore(connection),
+      store: new SqliteFunctionStore(connection),
       now: () => clock.now,
     });
     const agents = new AgentService({

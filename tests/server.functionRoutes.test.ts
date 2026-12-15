@@ -8,7 +8,7 @@ import { it } from "./helpers/localOwnerIt.js";
 import { handleFunctionRoutes } from "../src/server/functionRoutes.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 
 const SOURCE = "export default function execute(context) {\n  return { passed: true };\n}\n";
@@ -70,8 +70,8 @@ describe("function routes", () => {
     dirs.push(home, project);
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
-    const service = new FunctionService({ store: new FunctionStore(connection) });
-    const invoker = createFunctionInvoker({ db: connection, env: {}, stageflowHome: home });
+    const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
+    const invoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     const call = async (method: string, pathname: string, body?: unknown) => {
       const { res, json, sent } = capture();
       const handled = await handleFunctionRoutes(request(method, pathname, body), method, pathname, service, project, res, json, invoker);

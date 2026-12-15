@@ -77,7 +77,7 @@
     "factories": "static-registry"
   },
   "src/functions/hostExecutor.ts": {
-    "runtimesByConnection": "path-lock"
+    "runtimesByStore": "path-lock"
   },
   "src/git/cache.ts": {
     "remoteUrlOverride": "test-only"
@@ -148,9 +148,6 @@
   "src/runtime/stageConcurrency.ts": {
     "processModeWarned": "host-constant",
     "unknownExecutionModeWarned": "host-constant"
-  },
-  "src/runtime/stageFunctionChecks.ts": {
-    "invokers": "path-lock"
   },
   "src/runtime/stageMcpHost.ts": {
     "upstream": "test-only"

@@ -50,7 +50,8 @@ import type { ChannelHost } from "../channels/host.js";
 import { runWithFunctionChecks, type FunctionCheckScope } from "../envelope/functionVerification.js";
 import { commitFunctionRoute, type FunctionRouteInvoker } from "./functionRoute.js";
 import { stageFunctionCallPlace } from "../functions/stageCall.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { createFunctionInvoker } from "../functions/invoke.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import { createVerifiedStageExecution } from "./verifiedStageExecution.js";
 import {
   createFunctionCheckScope,
@@ -383,8 +384,7 @@ export async function runStage(
   let functionScope: FunctionCheckScope | undefined;
   const functionIds = functionIdsForStage(stage, dag, stageId);
   if (functionIds.length > 0) {
-    const db = sqliteConnectionFromStore(store);
-    if (factoryCwd === undefined || db === undefined) {
+    if (factoryCwd === undefined) {
       const reason = "function checks require a project store";
       await appendLifecycleEventAndPatchExecution({
         store,
@@ -396,25 +396,27 @@ export async function runStage(
       return { ok: false, reason };
     }
     try {
-      const pinnedRevision = await runEffect(
+      const { pinnedRevision, runOwner } = await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
           const meta = yield* runStore.readRunMeta(runId);
-          return yield* Effect.tryPromise({
+          const revision = yield* Effect.tryPromise({
             try: () => readPinnedRevision(store, meta),
             catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
           });
+          return { pinnedRevision: revision, runOwner: ownerScope(meta.ownerScope) };
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
+      const invoker = createFunctionInvoker({ store: store.functions }).forOwner(runOwner);
       await pinMissingRunFunctions(
-        db,
+        invoker.service,
         factoryCwd,
         runId,
         functionIds,
         pinnedRevision?.sources,
       );
       functionScope = createFunctionCheckScope({
-        db,
+        invoker,
         projectRoot: factoryCwd,
         runId,
         stageId,

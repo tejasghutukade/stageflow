@@ -16,7 +16,7 @@ import type { TurnHooks } from "../src/agents/runtime/types.js";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { MEMORY_STORE_BASH_DENIED } from "../src/memory/bashDeny.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
@@ -215,7 +215,7 @@ describe("project agent turns run built-in tools through the executor", () => {
 
     const { connection } = createRunStoreWithConnection({ rootDir: data, openerMode: "migrate" });
     try {
-      const functions = new FunctionService({ store: new FunctionStore(connection) });
+      const functions = new FunctionService({ store: new SqliteFunctionStore(connection) });
       await functions.create(
         project,
         {
@@ -286,7 +286,7 @@ describe("project agent turns run built-in tools through the executor", () => {
         modelFinished: () => undefined,
         delegate: async () => "",
       };
-      const invoker = createFunctionInvoker({ db: connection, stageflowHome: data });
+      const invoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), stageflowHome: data });
       const runtime = createPiAgentRuntime({
         owner: LOCAL_OWNER,
         cwd: project,

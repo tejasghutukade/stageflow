@@ -1,4 +1,3 @@
-import type Database from "better-sqlite3";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import {
   functionSourceHash,
@@ -9,7 +8,7 @@ import {
 import { effectiveFunctionPolicy } from "./toolPolicy.js";
 import { canonicalJson } from "../evals/canonical.js";
 import { globalStageflowHome } from "../project/globalHome.js";
-import { createRunStoreWithConnection } from "../runstore/createStore.js";
+import { createRunStore } from "../runstore/createStore.js";
 import {
   createFunctionInvoker,
   type FunctionCallInput,
@@ -17,8 +16,6 @@ import {
   type FunctionRunView,
 } from "./invoke.js";
 import { stageFunctionCallsUseHost, callFunctionOnHost } from "./workerIpc.js";
-import { FunctionService } from "./service.js";
-import { FunctionStore } from "./store.js";
 import type { StageFunctionCallPlace } from "./stageCall.js";
 
 export type FunctionToolInvoker = {
@@ -92,14 +89,14 @@ export async function functionSnapshotPins(
 export async function resolveFunctionTools(input: {
   projectRoot: string;
   attachments: ReadonlyArray<{ id: string; grants: FunctionGrant[] }>;
-  db?: Database.Database;
+  /** The Host's function invoker. Defaults to the Host over IPC in a stage worker, else one over the global store. */
   invoker?: FunctionToolInvoker;
   execution?: (callId: string) => FunctionToolExecution;
   place?: StageFunctionCallPlace;
 }): Promise<{ ok: true; tools: ResolvedFunctionTool[] } | { ok: false; reason: string }> {
   const tools: ResolvedFunctionTool[] = [];
   const names = new Set<string>();
-  const invoker = input.invoker ?? invokerFor(input.db);
+  const invoker = input.invoker ?? defaultInvoker();
   for (const attachment of input.attachments) {
     const file = await readFunctionFile(input.projectRoot, attachment.id);
     if (file.missing || !file.parsed.ok || file.parsed.value.id !== attachment.id) {
@@ -126,7 +123,6 @@ export async function resolveFunctionTools(input: {
           functionId: definition.id,
           grants,
           args,
-          db: input.db,
           invoker,
           definition,
           execution: { ...(input.execution?.(callId) ?? {}), toolCall: callId },
@@ -143,7 +139,6 @@ export async function runAttachedFunctionTool(input: {
   grants: readonly FunctionGrant[];
   args: unknown;
   revision?: number;
-  db?: Database.Database;
   invoker?: FunctionToolInvoker;
   definition?: FunctionDefinition;
   execution?: FunctionToolExecution;
@@ -153,8 +148,8 @@ export async function runAttachedFunctionTool(input: {
   if (!definition) return { ok: false, code: "invalid_input", text: `Function "${input.functionId}" is not available` };
   const invalid = argumentError(definition, input.args);
   if (invalid) return invalid;
-  const invoker = input.invoker ?? invokerFor(input.db);
-  const revision = input.revision ?? (await pinnedToolRevision(input));
+  const invoker = input.invoker ?? defaultInvoker();
+  const revision = input.revision;
   const view = await invoker.call(input.projectRoot, {
     functionId: input.functionId,
     kind: "tool",
@@ -214,31 +209,10 @@ async function loadDefinition(projectRoot: string, functionId: string): Promise<
   return file.parsed.value;
 }
 
-function invokerFor(db: Database.Database | undefined): FunctionToolInvoker {
+function defaultInvoker(): FunctionToolInvoker {
   if (stageFunctionCallsUseHost()) {
     return { call(_projectRoot, input) { return callFunctionOnHost(input); } };
   }
   const home = globalStageflowHome();
-  if (db) return createFunctionInvoker({ db, stageflowHome: home });
-  const { connection } = createRunStoreWithConnection({ rootDir: home });
-  return createFunctionInvoker({ db: connection, stageflowHome: home });
-}
-
-async function pinnedToolRevision(input: {
-  projectRoot: string;
-  functionId: string;
-  db?: Database.Database;
-  execution?: FunctionToolExecution;
-}): Promise<number | undefined> {
-  if (!input.db) return undefined;
-  const service = new FunctionService({ store: new FunctionStore(input.db) });
-  if (input.execution?.run) {
-    const pin = await service.getPin(input.projectRoot, "run", input.execution.run, input.functionId);
-    return pin?.revision;
-  }
-  if (input.execution?.session) {
-    const pin = await service.getPin(input.projectRoot, "session", input.execution.session, input.functionId);
-    return pin?.revision;
-  }
-  return undefined;
+  return createFunctionInvoker({ store: createRunStore({ rootDir: home }).functions, stageflowHome: home });
 }

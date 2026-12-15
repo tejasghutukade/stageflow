@@ -15,7 +15,7 @@ import { AgentError } from "../src/agents/errors.js";
 import { functionSourceHash } from "../src/config/loadFunction.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { stageFunctionCallPlace } from "../src/functions/stageCall.js";
 import {
   functionSnapshotPins,
@@ -70,8 +70,9 @@ async function openProject() {
   dirs.push(home, project);
   const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
   closers.push(() => connection.close());
-  const functions = new FunctionService({ store: new FunctionStore(connection) });
-  const invoker = createFunctionInvoker({ db: connection, stageflowHome: home });
+  const store = new SqliteFunctionStore(connection);
+  const functions = new FunctionService({ store });
+  const invoker = createFunctionInvoker({ store, service: functions, stageflowHome: home });
   return { home, project, connection, functions, invoker };
 }
 
@@ -94,7 +95,7 @@ const actor = { source: "api" as const, author: "test" };
 
 describe("function tools", () => {
   it("lets a stage and a standalone agent pass an invoice without an envelope", async () => {
-    const { project, connection, functions } = await openProject();
+    const { project, functions, invoker } = await openProject();
     await functions.create(project, toolBody("invoice_tool", INVOICE_SOURCE), actor);
     const args = { invoice: { id: "inv-9", amount: 42 } };
     const stage = await runAttachedFunctionTool({
@@ -102,7 +103,7 @@ describe("function tools", () => {
       functionId: "invoice_tool",
       grants: [],
       args,
-      db: connection,
+      invoker,
       execution: { stage: "bill", attempt: 1 },
     });
     const agent = await runAttachedFunctionTool({
@@ -110,7 +111,7 @@ describe("function tools", () => {
       functionId: "invoice_tool",
       grants: [],
       args,
-      db: connection,
+      invoker,
       execution: { agent: "clerk" },
     });
     expect(stage).toEqual({ ok: true, text: JSON.stringify({ id: "inv-9", amount: 42, envelope: null }) });
@@ -118,7 +119,7 @@ describe("function tools", () => {
   });
 
   it("rejects a missing required argument before guest code and a bad output as a tool error", async () => {
-    const { project, connection, functions, invoker } = await openProject();
+    const { project, functions, invoker } = await openProject();
     await functions.create(
       project,
       toolBody("invoice_tool", "export default function execute() { return { ran: true }; }\n", {
@@ -136,12 +137,12 @@ describe("function tools", () => {
       functionId: "invoice_tool",
       grants: [],
       args: {},
-      db: connection,
+      invoker,
     });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.code).toBe("invalid_input");
     expect(missing.text).not.toContain("ran");
-    expect(invoker.list(project, "invoice_tool")).toEqual([]);
+    expect(await invoker.list(project, "invoice_tool")).toEqual([]);
 
     await functions.save(
       project,
@@ -164,7 +165,7 @@ describe("function tools", () => {
       functionId: "invoice_tool",
       grants: [],
       args: { invoice: { id: "inv-1", amount: 1 } },
-      db: connection,
+      invoker,
     });
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.code).toBe("invalid_output");
@@ -250,7 +251,7 @@ describe("function tools", () => {
   });
 
   it("cannot reach process or an ungranted host", async () => {
-    const { project, connection, functions } = await openProject();
+    const { project, functions, invoker } = await openProject();
     const source = `export default async function execute(context) {
   let host = "absent";
   try {
@@ -274,7 +275,7 @@ describe("function tools", () => {
       functionId: "invoice_tool",
       grants: [],
       args: {},
-      db: connection,
+      invoker,
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -425,7 +426,7 @@ describe("function tool exposure", () => {
 describe("function tool names on save", () => {
   it("fails a tool_name rename while ask_first or read_only_tools still cites the old name", async () => {
     const fixture = await agentsFixture();
-    const functions = new FunctionService({ store: new FunctionStore(fixture.connection) });
+    const functions = new FunctionService({ store: new SqliteFunctionStore(fixture.connection) });
     await functions.create(fixture.project, toolBody("invoice_tool", INVOICE_SOURCE), actor);
     const saved = await fixture.service.create(
       fixture.project,
@@ -558,7 +559,7 @@ describe("eval policy for function tools", () => {
   it("denies a missing gate, stubs an external tool, runs a consented real tool, and writes no approval", async () => {
     const fixture = await agentsFixture();
     fixtures.push(fixture);
-    const functions = new FunctionService({ store: new FunctionStore(fixture.connection) });
+    const functions = new FunctionService({ store: new SqliteFunctionStore(fixture.connection) });
     const api = {
       id: "lookup",
       type: "api" as const,

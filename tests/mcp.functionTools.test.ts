@@ -12,7 +12,7 @@ import type { McpToolDeps } from "../src/mcp/deps.js";
 import { createMcpHttpHandler } from "../src/mcp/server.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { FunctionService } from "../src/functions/service.js";
-import { FunctionStore } from "../src/functions/store.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { defaultAgentProjectRoot } from "../src/agents/projectRoot.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { createRunStore, createRunStoreWithConnection } from "../src/runstore/createStore.js";
@@ -78,8 +78,8 @@ describe("function MCP tools", () => {
     dirs.push(home, project);
     const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
-    const service = new FunctionService({ store: new FunctionStore(connection) });
-    const functionInvoker = createFunctionInvoker({ db: connection, env: {}, stageflowHome: home });
+    const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
+    const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     const tools = record({ cwd: project, store, functionService: service, functionInvoker } as McpToolDeps);
     return { project, tools };
   }
@@ -148,8 +148,8 @@ describe("function MCP tools", () => {
     dirs.push(home, project);
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
-    const service = new FunctionService({ store: new FunctionStore(connection) });
-    const functionInvoker = createFunctionInvoker({ db: connection, env: {}, stageflowHome: home });
+    const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
+    const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     await service.create(
       project,
       {
@@ -312,8 +312,8 @@ describe("function MCP tools", () => {
     clearFindProjectRootCacheForTests();
     await store.ensureProject(repoA);
     await store.ensureProject(repoB);
-    const service = new FunctionService({ store: new FunctionStore(connection) });
-    const functionInvoker = createFunctionInvoker({ db: connection, env: {}, stageflowHome: home });
+    const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
+    const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     await service.create(repoB, definition("remote_only"), { source: "api", author: "test" });
     const tools = record({ cwd: nested, store, functionService: service, functionInvoker } as McpToolDeps);
 

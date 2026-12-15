@@ -15,7 +15,7 @@ import { REFRESH_JOINERS_PER_FLIGHT } from "../src/artifacts/refreshShare.js";
 import { LIVE_REFRESH_MIN_SECONDS } from "../src/artifacts/limits.js";
 import { DEFAULT_LIVE_TTL_SECONDS, REFRESH_RETRY_AFTER_SECONDS, refreshHttpStatus } from "../src/artifacts/refreshPolicy.js";
 import { functionFilePath } from "../src/config/loadFunction.js";
-import type { FunctionCallInput, FunctionRunView } from "../src/functions/invoke.js";
+import { createFunctionInvoker, type FunctionCallInput, type FunctionRunView } from "../src/functions/invoke.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
@@ -116,6 +116,7 @@ async function setup(ids = ["revenue_by_week"]) {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
+  services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
   const registered = await store.ensureProject(project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);

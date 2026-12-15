@@ -6,22 +6,23 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { createChannelHost } from "../src/channels/host.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../src/functions/hostExecutor.js";
+import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 
 describe("shared Host objects", () => {
-  it("function invokers on one connection share the Host executor, others do not", () => {
-    const db = new Database(":memory:");
-    const other = new Database(":memory:");
+  it("function invokers on one function store share the Host executor, others do not", () => {
+    const store = new SqliteFunctionStore(new Database(":memory:"));
+    const other = new SqliteFunctionStore(new Database(":memory:"));
     const runtime = createHostFunctionRuntime();
-    bindHostFunctionRuntime(db, runtime);
+    bindHostFunctionRuntime(store, runtime);
     const runtimeOf = (invoker: unknown) =>
       (invoker as { broker: { hostRuntime?: unknown } }).broker.hostRuntime;
-    expect(runtimeOf(createFunctionInvoker({ db }))).toBe(runtime);
-    expect(runtimeOf(createFunctionInvoker({ db }))).toBe(runtime);
-    expect(runtimeOf(createFunctionInvoker({ db: other }))).not.toBe(runtime);
+    expect(runtimeOf(createFunctionInvoker({ store }))).toBe(runtime);
+    expect(runtimeOf(createFunctionInvoker({ store }))).toBe(runtime);
+    expect(runtimeOf(createFunctionInvoker({ store: other }))).not.toBe(runtime);
   });
 
   it("a launcher reloads and stops the private channel hosts it created", async () => {
