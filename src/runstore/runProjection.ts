@@ -39,7 +39,8 @@ export type FeedbackHistoryRows = {
   forkGenerations: ForkGenerationRecord[];
 };
 
-function binary(a: string, b: string): number {
+/** Byte-order string comparison, as SQLite's BINARY collation sorts. */
+export function binary(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 

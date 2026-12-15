@@ -156,6 +156,11 @@ export {
 
 export type * from "../runstore/port.js";
 export { MemoryRunStore } from "../runstore/memoryRunStore.js";
+export {
+  RunSubmissionExistsError,
+  type RunSubmission,
+  type RunSubmissionRecord,
+} from "../runstore/submission.js";
 // Run projection: what `readRun` and `listRuns` return, built from a store's rows.
 // MemoryRunStore and SqliteRunStore use these same functions.
 export {

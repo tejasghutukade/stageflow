@@ -17,6 +17,7 @@ import { normalizeCatalogPath, normalizeProjectRoot } from "./normalizeCatalogPa
 import { newRunId } from "./runId.js";
 import { parsePipelineDagSnapshot } from "./pipelineDagSnapshot.js";
 import {
+  binary,
   orderStageSnapshots,
   projectFeedbackHistory,
   projectRunDetail,
@@ -138,10 +139,6 @@ function clone<T>(value: T): T {
 }
 
 /** Byte-order string compare, as SQLite's default BINARY collation sorts `ORDER BY`. */
-function binary(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 function newestFirst<T extends { created_at: string; seq: number }>(a: T, b: T): number {
   return binary(b.created_at, a.created_at) || b.seq - a.seq;
 }

@@ -30,7 +30,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
 | `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
-| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot` |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
 
 ## Build run detail and run summary
 
@@ -50,7 +50,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `parsePipelineDagSnapshot` | A stored DAG snapshot (parsed JSON) | `RunPipelineDagSnapshot`, or `null` when it is not one |
 | `normalizeCatalogPath`, `normalizeProjectRoot` | A path | The absolute path a store keeps: `normalizeCatalogPath` for the pipeline, task and project paths `createRun` stores and the `listRuns` pipeline filter; `normalizeProjectRoot` (symlinks resolved) for `ensureProject` |
 
-A run with a DAG snapshot lists the stages in `pipeline_dag.stage_ids`; one without lists the stages it has rows for, in stage id order. A database store, for example:
+A run with a DAG snapshot lists the stages in `pipeline_dag.stage_ids`; one without (or with an empty `stage_ids`) lists the stages it has rows for, in stage id order. The kernel also exports the smaller pieces these functions use: `overlayPlannedStages`, `projectRunBindingCompact`, `projectRunBindingDetail`, `mergeStageExecutionUsage`, `linearCompatDagSnapshot`, `isRunClockTerminal` and `RUN_CLOCK_TERMINAL_STATUSES`. A database store, for example:
 
 ```ts
 import {
@@ -64,7 +64,9 @@ import {
 
 async function readRun(runId: string): Promise<RunDetail> {
   const meta = await readRunMetaRow(runId); // your rows, as RunMeta
-  const stageIds = meta.pipeline_dag?.stage_ids ?? (await stageIdsWithRows(runId));
+  const dagIds = meta.pipeline_dag?.stage_ids ?? [];
+  // An empty stage_ids counts as no DAG: list the stages that have rows, by stage id.
+  const stageIds = dagIds.length > 0 ? dagIds : await stageIdsWithRows(runId);
   const snapshots = await Promise.all(
     stageIds.map(async (stageId) => {
       const executions = await executionRows(runId, stageId);
@@ -78,7 +80,7 @@ async function readRun(runId: string): Promise<RunDetail> {
       });
     }),
   );
-  const stages = meta.pipeline_dag ? orderStageSnapshots(stageIds, snapshots) : snapshots;
+  const stages = dagIds.length > 0 ? orderStageSnapshots(dagIds, snapshots) : snapshots;
   const feedback = projectFeedbackHistory(await feedbackRows(runId));
   return projectRunDetail(meta, stages, await taskYaml(runId), meta.pipeline_dag ?? null, feedback);
 }
