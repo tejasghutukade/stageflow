@@ -1,6 +1,4 @@
-import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { createHash, randomBytes } from "node:crypto";
-import type Database from "better-sqlite3";
 import { scrubSecrets } from "../compaction/scrub.js";
 import { LIBRARY_NAME, LIBRARY_VERSION, OPENUI_LANG_FORMAT } from "../artifacts/library/index.js";
 import { ARTIFACT_TITLE_MAX_CHARS, ArtifactPublishError } from "../artifacts/limits.js";
@@ -86,7 +84,6 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   }
   const store = await runGenUiPort(() => surface.artifacts?.() ?? Promise.resolve(undefined));
   if (!store) return failure("artifact.store_unavailable", "Artifact index is unavailable");
-  const { db } = store;
   const { id: cardId, card } = found;
   const titleSource = typeof args.title === "string" && args.title.trim().length > 0 ? args.title.trim() : card.title;
   const title = scrubSecrets(titleSource).slice(0, ARTIFACT_TITLE_MAX_CHARS) || "Card";
@@ -95,7 +92,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   let id: string | undefined;
   for (let generation = 0; generation < CARD_ID_GENERATIONS && id === undefined; generation += 1) {
     const candidate = cardArtifactId(surface.id, cardId, generation);
-    const existing = await sqliteArtifactStore(db).findSavedArtifact(surface.ownerScope, { artifactOwner: owner, id: candidate });
+    const existing = await store.stores.artifacts.findSavedArtifact(surface.ownerScope, { artifactOwner: owner, id: candidate });
     if (!existing) id = candidate;
     else if (existing.deleted_at === null && (existing.status ?? "available") === "available") {
       return artifactRef(`${ownerKey}/${existing.id}`, existing.current_version, existing.title, store.consoleUrl(hashPath(ownerKey, existing.id, existing.project_root_id)));
@@ -104,8 +101,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
   id ??= `card_${randomBytes(8).toString("hex")}`;
   const manifest = cardArtifactManifest(card);
   try {
-    const hidden = (await surface.hiddenArtifacts?.(db)) ?? false;
-    const published = await runGenUiPort(() => publishArtifact(sqlitePublishStores(db), {
+    const published = await runGenUiPort(() => publishArtifact(store.stores, {
       ownerScope: surface.ownerScope,
       owner,
       projectRoot: surface.projectRoot,
@@ -117,7 +113,7 @@ export async function saveCard(surface: Surface, args: { ref?: string; title?: u
       publishSource: "api",
       source: { kind: owner.kind, sessionId: surface.id },
       ...(surface.policy.visitorSession ? { scope: "session" as const, expiresAt: sessionArtifactExpiresAt(Date.now()) } : {}),
-      ...(hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
+      ...(surface.hidden ? { hidden: true, ownerNamespace: "eval" as const } : {}),
       roots: store.roots,
     }));
     return artifactRef(published.key, published.version, title, store.consoleUrl(published.url));

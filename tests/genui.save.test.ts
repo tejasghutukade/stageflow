@@ -1,4 +1,5 @@
-import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
+import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
@@ -68,7 +69,8 @@ function host(options: { evalGates?: EvalGateRegistry } = {}) {
     cwd: fx.project,
     agentDir: fx.home,
     idleReleaseMs: 0,
-    artifactStore: async () => ({ db: fx.connection, roots: roots(), consoleUrl: (hashPath: string) => `http://console/#${hashPath}` }),
+    artifactStore: async () => ({ stores: sqlitePublishStores(fx.connection), roots: roots(), consoleUrl: (hashPath: string) => `http://console/#${hashPath}` }),
+    agentSessions: new SqliteAgentStore(fx.connection),
     sessionCards: ({ sessionId, projectRoot }) => agentSessionCards(async () => (await fx.service.getSession(projectRoot, sessionId)).messages),
     openSession: async (input) => {
       opened.push(input);

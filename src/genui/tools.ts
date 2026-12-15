@@ -95,7 +95,7 @@ async function presentProgram(surface: Surface, input: { title?: string; program
     ...input,
     sessionId: surface.id,
     ...(surface.owner ? { owner: surface.owner } : {}),
-    hidden: (await surface.hiddenArtifacts?.(store.db)) ?? false,
+    hidden: surface.hidden ?? false,
     presentedInMessage: slot,
     allowedKinds,
     ...(surface.sessionArtifacts ? { sessionArtifacts: surface.sessionArtifacts } : {}),

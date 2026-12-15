@@ -1,4 +1,3 @@
-import { sqlitePublishStores } from "../../runstore/sqlite/artifactStore.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -51,6 +50,7 @@ import { PRESENT_UI_TOOL_NAME, presentUiSpec, publishArtifactSpec, saveCardSpec 
 import type { BindingCatalog } from "../../artifacts/bindings.js";
 import { createBindingCatalog } from "../../artifacts/bindings.js";
 import { createProgramValidation, type ProgramValidationGate } from "../../artifacts/program.js";
+import type { AgentStorePort } from "../storePort.js";
 import { agentSessionIsEval, SessionPublishError, type SessionPublishBody, type SessionPublishSuccess } from "../../artifacts/sessionPublish.js";
 import { createSessionArtifactScope, type SessionArtifactScope } from "../../artifacts/sessionScope.js";
 import { createCardRateLimiter, type CardRateLimiter } from "../../genui/budget.js";
@@ -83,6 +83,8 @@ export type PiRuntimeOptions = {
   }) => Promise<SessionPublishSuccess>;
   /** The artifact store present_ui uses to show saved artifacts and save one-off programs. Absent when the Host has none. */
   artifactStore?: () => Promise<ArtifactStoreAccess | undefined>;
+  /** Agent sessions, read once per session to keep an eval session's artifacts hidden. Absent: artifacts are visible. */
+  agentSessions?: Pick<AgentStorePort, "getSession">;
   /** The cards a session has shown, read from its stored messages, for save_card. Absent: save_card is not offered. */
   sessionCards?: (input: { sessionId: string; projectRoot: string }) => CardSource;
   /** Host-owned session artifact rate limit. Created for this runtime when omitted. */
@@ -551,7 +553,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       id: input.sessionId,
       owner: { kind: "agent", agent: definition.id },
       ownerScope: surfaceOwner,
-      hiddenArtifacts: (db) => agentSessionIsEval(sqlitePublishStores(db).agents, surfaceOwner, input.sessionId),
+      hidden: options.agentSessions ? await agentSessionIsEval(options.agentSessions, surfaceOwner, input.sessionId) : false,
       projectRoot,
       policy: {
         ...uiPolicy(definition.ui, htmlSignal(options.htmlCardsAvailable)),
