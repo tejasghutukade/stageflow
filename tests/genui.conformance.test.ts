@@ -25,6 +25,7 @@ import { consoleUrl } from "../src/mcp/writeTarget.js";
 import { advanceGuideTurn, guideContextOf } from "../src/operatorAgent/profiles/guideConfirm.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { createRunStore } from "../src/runstore/createStore.js";
+import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { createPublishArtifactTool } from "../src/tools/publishArtifact.js";
 import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
 
@@ -100,7 +101,7 @@ const assistantEnd = {
 
 /** The Host's artifact store port, as `src/agents/hostContext.ts` wires it, against the fixture store. */
 const hostArtifactStore: NonNullable<PiRuntimeOptions["artifactStore"]> = async () => ({
-  db: fx.connection,
+  stores: sqlitePublishStores(fx.connection),
   roots: roots(),
   consoleUrl: (hashPath: string) => consoleUrl(consoleDeps(), hashPath),
 });
@@ -131,6 +132,7 @@ async function agentSurface(agentId: "conv" | "arts", htmlCards: boolean): Promi
     idleReleaseMs: 0,
     htmlCardsAvailable: htmlCards,
     artifactStore: hostArtifactStore,
+    agentSessions: new SqliteAgentStore(fx.connection),
     sessionCards: () => agentSessionCards(async () => []),
     openSession: async (input) => {
       opened = input;
@@ -542,6 +544,7 @@ describe("generative UI conformance: save_card", () => {
       agentDir: fx.home,
       idleReleaseMs: 0,
       artifactStore: hostArtifactStore,
+      agentSessions: new SqliteAgentStore(fx.connection),
       sessionCards: () => agentSessionCards(async () => messages),
       openSession: async (input) => {
         opened = input;

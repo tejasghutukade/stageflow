@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.36] - 2026-12-14
+
+### Changed
+- Internal: generated UI uses the artifact and function interfaces; no behaviour change. `present_ui` and `save_card` read and publish through `ArtifactStorePort` instead of a database handle, and whether a session's artifacts are hidden (an eval session) is worked out once from `AgentStorePort` when the session opens.
+
 ## [0.73.35] - 2026-12-14
 
 ### Added

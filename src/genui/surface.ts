@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { PublishStores } from "../artifacts/publish.js";
 import type { SessionPublishBody, SessionPublishSuccess } from "../artifacts/sessionPublish.js";
 import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { AgentDefinition } from "../config/loadAgent.js";
@@ -32,7 +32,8 @@ export type SurfacePolicy = {
 };
 
 export type ArtifactStoreAccess = {
-  db: Database.Database;
+  /** Artifact reads and publishes go through these ports; generated UI holds no database handle. */
+  stores: PublishStores;
   roots: readonly CatalogRoot[];
   /** Console link for a hash path (`/artifacts/...`), as the Host serves it. */
   consoleUrl: (hashPath: string) => string;
@@ -56,8 +57,8 @@ export type Surface = {
   owner?: ArtifactOwner;
   /** Store owner for artifact rows and content. */
   ownerScope: OwnerScope;
-  /** True when artifacts this surface writes are hidden (an eval session). Set by the caller; absent means visible. */
-  hiddenArtifacts?: (db: Database.Database) => Promise<boolean>;
+  /** True when artifacts this surface writes are hidden (an eval session). The caller works it out once; absent means visible. */
+  hidden?: boolean;
   projectRoot: string;
   policy: SurfacePolicy;
   /** The per-reply card count. */

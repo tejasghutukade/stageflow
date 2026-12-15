@@ -76,7 +76,7 @@ describe("session artifacts", () => {
     const nowMs = Date.parse("2026-11-25T00:00:00.000Z");
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',
@@ -113,7 +113,7 @@ describe("session artifacts", () => {
     const program = "# Visitor checklist\n\n- one\n- two";
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program,
@@ -134,7 +134,7 @@ describe("session artifacts", () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program: "# Plan",
@@ -155,7 +155,7 @@ describe("session artifacts", () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program: 'root = NotAThing("x")',
@@ -183,7 +183,7 @@ describe("session artifacts", () => {
     ).run();
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',
@@ -211,7 +211,7 @@ describe("session artifacts", () => {
     const { db, roots, project } = await openStore();
     const shown = await presentInline({
       ownerScope: LOCAL_OWNER,
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       projectRoot: project,
       program: 'root = TextContent("card")',

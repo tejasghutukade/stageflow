@@ -362,7 +362,7 @@ describe("presentArtifact", () => {
     });
     const deps = { cwd: projectA } as McpToolDeps;
     const shown = await presentArtifact({
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       ownerScope: LOCAL_OWNER,
       projectRoot: projectA,
@@ -378,7 +378,7 @@ describe("presentArtifact", () => {
     expect(shown.envelope.ui.fallback.url).toContain("/#/artifacts/");
     expect(shown.envelope.ui.version).toBeUndefined();
     const other = await presentArtifact({
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       ownerScope: LOCAL_OWNER,
       projectRoot: projectB,
@@ -388,7 +388,7 @@ describe("presentArtifact", () => {
     });
     expect(other).toMatchObject({ ok: false, code: "ui.cross_project" });
     const kind = await presentArtifact({
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       ownerScope: LOCAL_OWNER,
       projectRoot: projectA,
@@ -398,7 +398,7 @@ describe("presentArtifact", () => {
     });
     expect(kind).toMatchObject({ ok: false, code: "ui.kind_not_granted" });
     const missing = await presentArtifact({
-      db,
+      stores: sqlitePublishStores(db),
       roots,
       ownerScope: LOCAL_OWNER,
       projectRoot: projectA,

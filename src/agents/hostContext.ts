@@ -157,9 +157,10 @@ export async function createAgentHostContext(options: {
 }): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const functions = options.functions.forOwner(options.hostOwner);
+  const agentStore = new SqliteAgentStore(options.connection);
   const service = new AgentService({
     owner: options.hostOwner,
-    store: new SqliteAgentStore(options.connection),
+    store: agentStore,
     inboundEvents: options.inboundEvents ?? new SqliteInboundEventStore(options.connection),
     channels: options.revisions ?? new SqliteRevisionStore(options.connection),
     functions: {
@@ -219,13 +220,14 @@ export async function createAgentHostContext(options: {
                 body,
               );
             },
+            agentSessions: agentStore,
             sessionCards: ({ sessionId, projectRoot }) =>
               agentSessionCards(async () => (await service.getSession(projectRoot, sessionId)).messages),
             artifactStore: async () => {
               const db = sqliteConnectionFromStore(options.toolkitDeps!.store);
               if (!db) return undefined;
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
-              return { db, roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
+              return { stores: sqlitePublishStores(db), roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
             },
           }
         : {}),
