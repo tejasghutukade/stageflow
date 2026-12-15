@@ -41,6 +41,7 @@ import {
   type HostedPipelineResult,
   type HostedRunContext,
 } from "./types.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 const HOSTED_EXECUTION_MODE = "inprocess" as const;
 
@@ -158,7 +159,7 @@ export function createHostedRuntime(dependencies: {
           void runEffect(
             Effect.gen(function* () {
               const runStore = yield* RunStoreService;
-              yield* runStore.updateRunStatus(runId, "cancelled");
+              yield* runStore.updateRunStatus(input.owner, runId, "cancelled");
             }).pipe(Effect.provide(runStoreFromInstance(dependencies.localStore))),
           ).catch(() => undefined);
         }
@@ -245,7 +246,7 @@ export function createHostedRuntime(dependencies: {
           await runEffect(
             Effect.gen(function* () {
               const runStore = yield* RunStoreService;
-              yield* runStore.updateRunStatus(runId, "cancelled");
+              yield* runStore.updateRunStatus(input.owner, runId, "cancelled");
             }).pipe(Effect.provide(runStoreFromInstance(dependencies.localStore))),
           ).catch(() => undefined);
         }
@@ -591,12 +592,13 @@ function observeStore(
     get(target, prop, receiver) {
       if (prop === "appendStageEvent") {
         return async (
+          owner: OwnerScope,
           runId: string,
           stageId: string,
           event: StageLogLine,
           options?: { attempt?: number },
         ) => {
-          await target.appendStageEvent(runId, stageId, event, options);
+          await target.appendStageEvent(owner, runId, stageId, event, options);
           await onStageEvent(stageId, event, options?.attempt ?? 1);
         };
       }

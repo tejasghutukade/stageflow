@@ -13,7 +13,7 @@ export async function runHiddenFrom(
 ): Promise<boolean> {
   let stored: string;
   try {
-    stored = (await store.readRunMeta(runId)).ownerScope;
+    stored = (await store.readRunMeta(owner, runId)).ownerScope;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Run not found")) return false;
     throw error;

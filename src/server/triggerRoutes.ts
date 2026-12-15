@@ -58,12 +58,13 @@ import { getCatalogScanPaths } from "../config/browseCatalog.js";
 import { coerceTaskFile } from "../config/loadTask.js";
 import type { TaskFile } from "../types/task.js";
 import { decodePathSegment, HttpBodyError } from "./routeSupport.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 export type { TriggerListItem } from "../config/triggerCatalog.js";
 export type { TriggerAdapterStatus } from "../config/triggerAdapterStatus.js";
 
-async function runIdForDispatchKey(store: RunStore, dispatchKey: string | undefined): Promise<string | undefined> {
+async function runIdForDispatchKey(store: RunStore, owner: OwnerScope, dispatchKey: string | undefined): Promise<string | undefined> {
   if (dispatchKey === undefined) return undefined;
-  const existing = await triggerCall(async () => store.findRunByDispatchKey?.(dispatchKey));
+  const existing = await triggerCall(async () => store.findRunByDispatchKey?.(owner, dispatchKey));
   return existing?.runId;
 }
 
@@ -103,7 +104,7 @@ async function enrichTriggerListItem(
   store: RunStore,
   secrets: SecretReader,
 ): Promise<TriggerListItem & { adapter_status: TriggerAdapterStatus; secret_set: boolean }> {
-  const adapter_status = await triggerCall(() => readTriggerAdapterStatus(item, store));
+  const adapter_status = await triggerCall(() => readTriggerAdapterStatus(item, store, getRequestOwner()));
   return { ...item, adapter_status, secret_set: triggerSecretIsSet(item, secrets) };
 }
 
@@ -406,7 +407,7 @@ export async function handleTriggerRoutes(
         claim = await triggerCall(claimDelivery);
       }
       if (claim.status === "duplicate") {
-        const runId = claim.result?.runId ?? (await runIdForDispatchKey(store, dispatchKey));
+        const runId = claim.result?.runId ?? (await runIdForDispatchKey(store, owner, dispatchKey));
         json(res, 200, { fired: false, duplicate: true, ...(runId !== undefined ? { runId } : {}) });
         return true;
       }
@@ -415,7 +416,7 @@ export async function handleTriggerRoutes(
         return true;
       }
       try {
-        const prior = await runIdForDispatchKey(store, dispatchKey);
+        const prior = await runIdForDispatchKey(store, owner, dispatchKey);
         if (prior !== undefined) {
           await triggerCall(() => inbound.complete(owner, claim.eventId, { runId: prior }));
           json(res, 200, { fired: false, duplicate: true, runId: prior });
@@ -466,7 +467,7 @@ export async function handleTriggerRoutes(
       }
     }
 
-    const duplicateRunId = await runIdForDispatchKey(store, dispatchKey);
+    const duplicateRunId = await runIdForDispatchKey(store, owner, dispatchKey);
     if (duplicateRunId !== undefined) {
       json(res, 200, { fired: false, duplicate: true, runId: duplicateRunId });
       return true;
@@ -513,7 +514,7 @@ export async function handleTriggerRoutes(
       json(res, found.status, { error: found.error, ...(found.project_roots ? { project_roots: found.project_roots } : {}) });
       return true;
     }
-    const adapter_status = await triggerCall(() => readTriggerAdapterStatus(found, store));
+    const adapter_status = await triggerCall(() => readTriggerAdapterStatus(found, store, getRequestOwner()));
     json(res, 200, adapter_status);
     return true;
   }
@@ -530,7 +531,7 @@ export async function handleTriggerRoutes(
       return true;
     }
     const fires = await triggerCall(() =>
-      store.listTriggerFires(triggerStoreId(found.project_root, found.id), 20),
+      store.listTriggerFires(getRequestOwner(), triggerStoreId(found.project_root, found.id), 20),
     );
     json(res, 200, { fires });
     return true;
@@ -570,7 +571,7 @@ export async function handleTriggerRoutes(
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
       applyTriggerSecret(secrets, id, secretReq, () =>
-        updateTriggerDefinition(cwd, store, id, putInput, { projectRootFilter }),
+        updateTriggerDefinition(cwd, store, getRequestOwner(), id, putInput, { projectRootFilter }),
       ),
     );
     if (!result.ok) {
@@ -613,7 +614,7 @@ export async function handleTriggerRoutes(
     const projectRootFilter = projectRootFilterFromBody(body);
     const callerId = callerIdFromRequestAuth();
     const result = await triggerCall(() =>
-      updateTriggerEnabled(cwd, store, id, parsed.enabled, { projectRootFilter }),
+      updateTriggerEnabled(cwd, store, getRequestOwner(), id, parsed.enabled, { projectRootFilter }),
     );
     if (!result.ok) {
       writeAudit(auditLog, {

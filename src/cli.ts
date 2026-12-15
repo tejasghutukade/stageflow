@@ -2,7 +2,7 @@
 
 import "./telemetry/installEnvSnapshot.js";
 import { runWithOwner } from "./owner/context.js";
-import { LOCAL_OWNER } from "./owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "./owner/ownerScope.js";
 import "./artifacts/library/telemetryEnv.js";
 import { spawn } from "node:child_process";
 import { A2A_USAGE, runA2aCommand } from "./cli/a2aCommand.js";
@@ -376,6 +376,8 @@ function parseArgs(argv: string[]): {
 export function parseRunStageArgs(argv: string[]): {
   runId: string;
   stageId: string;
+  /** The run's owner. Absent means the local owner (a worker started by hand). */
+  owner: OwnerScope;
   mode?: "run" | "resume" | "feedback_resume" | "new_session" | "timeout_resume";
   resumeAnswer?: unknown;
   resumeAnswerFromStdin?: boolean;
@@ -386,6 +388,7 @@ export function parseRunStageArgs(argv: string[]): {
 } {
   let runId: string | undefined;
   let stageId: string | undefined;
+  let owner: OwnerScope = LOCAL_OWNER;
   let mode: "run" | "resume" | "feedback_resume" | "new_session" | "timeout_resume" | undefined;
   let resumeAnswer: unknown;
   let resumeAnswerFromStdin = false;
@@ -403,6 +406,8 @@ export function parseRunStageArgs(argv: string[]): {
       runId = argv[++i];
     } else if (argv[i] === "--stage-id") {
       stageId = argv[++i];
+    } else if (argv[i] === "--owner") {
+      owner = ownerScope(argv[++i] ?? "");
     } else if (argv[i] === "--mode") {
       const raw = argv[++i];
       if (
@@ -469,6 +474,7 @@ export function parseRunStageArgs(argv: string[]): {
   return {
     runId,
     stageId,
+    owner,
     mode,
     resumeAnswer,
     ...(resumeAnswerFromStdin ? { resumeAnswerFromStdin } : {}),
@@ -513,6 +519,7 @@ async function handleInternalRunStage(argv: string[]): Promise<number> {
     }
   }
   const outcome = await runStageWorker({
+    owner: parsed.owner,
     runId: parsed.runId,
     stageId: parsed.stageId,
     rootDir: process.cwd(),
@@ -816,7 +823,7 @@ async function runMain(argv: string[]): Promise<number> {
       retireGeneratedControlToken(ensuredToken);
       if (host.store) {
         try {
-          await host.store.ensureProject(ctx.projectRoot);
+          await host.store.ensureProject(LOCAL_OWNER, ctx.projectRoot);
         } catch {
           // The console still serves seeded catalogs when this project cannot be registered.
         }

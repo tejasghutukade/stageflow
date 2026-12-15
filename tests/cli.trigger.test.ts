@@ -14,6 +14,7 @@ import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { triggerStoreId } from "../src/config/triggerCatalog.js";
 import { realpath } from "node:fs/promises";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const triggerFixture = path.join(fixtures, "triggers", "manual-hello-world.trigger.yaml");
 const dynamicTriggerFixture = path.join(fixtures, "triggers", "dynamic-hello.trigger.yaml");
@@ -83,7 +84,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-home-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -124,8 +125,8 @@ describe("runTriggerCommand", () => {
 
         const wireRoot = await realpath(root);
         const trigger =
-          (await store.getTrigger(triggerStoreId(wireRoot, "manual-hello-world"))) ??
-          (await store.getTrigger("manual-hello-world"));
+          (await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "manual-hello-world"))) ??
+          (await store.getTrigger(LOCAL_OWNER, "manual-hello-world"));
         expect(trigger?.last_run_id).toBe(fired.runId);
 
         const runsShowCap = captureIo();
@@ -163,7 +164,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-dynamic-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified"), successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -184,7 +185,7 @@ describe("runTriggerCommand", () => {
           runId: string;
         };
         expect(dynamicFired.ok).toBe(true);
-        const dynamicRun = await store.readRun(dynamicFired.runId);
+        const dynamicRun = await store.readRun(LOCAL_OWNER, dynamicFired.runId);
         expect(dynamicRun.task_id).toBe("inline-task");
 
         const dynamicNoTaskCap = captureIo();
@@ -226,7 +227,7 @@ describe("runTriggerCommand", () => {
           runId: string;
         };
         expect(catalogFired.ok).toBe(true);
-        const catalogRun = await store.readRun(catalogFired.runId);
+        const catalogRun = await store.readRun(LOCAL_OWNER, catalogFired.runId);
         expect(catalogRun.task_id).toBe("my-task");
       } finally {
         await service.stop();
@@ -246,7 +247,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-badjson-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const cap = captureIo();
@@ -274,7 +275,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-missing-home-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const cap = captureIo();
@@ -307,7 +308,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-disabled-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const cap = captureIo();
@@ -336,7 +337,7 @@ describe("runTriggerCommand", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-cli-show-missing-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const cap = captureIo();

@@ -53,7 +53,7 @@ async function indexFiles(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot: options.projectRoot,
   });
-  await store.createStageExecution(created.runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
   await mkdir(dir, { recursive: true });
   for (const [rel, body] of Object.entries(options.files)) {
@@ -63,6 +63,7 @@ async function indexFiles(
   if (!db) throw new Error("expected sqlite");
   db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(options.projectRoot, created.runId);
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     stageId,
     {
@@ -113,7 +114,7 @@ describe("static html response headers", () => {
   it("sends the sandbox policy for static.html and leaves other kinds as text", async () => {
     const root = await temp("sf-art-html-root-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     await indexFiles(store, {
       projectRoot: root,
       files: {
@@ -152,7 +153,7 @@ describe("static html response headers", () => {
   it("adds the sandbox policy on the run artifact route for html and htm only", async () => {
     const root = await temp("sf-art-html-run-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: {

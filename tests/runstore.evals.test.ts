@@ -135,7 +135,7 @@ describe("migration 015", () => {
     db.close();
 
     const store = createRunStore({ rootDir: root, kind: "sqlite", openerMode: "migrate" });
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     expect(listed.map((r) => r.run_id)).toEqual(["keep-me"]);
     await store.close();
 
@@ -149,7 +149,7 @@ describe("migration 015", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-evals-fresh-"));
     createRunStore({ rootDir: root, kind: "sqlite" });
     const db = new Database(path.join(storeRootFor(root), "state.db"));
-    expect(CURRENT_SCHEMA_VERSION).toBe(44);
+    expect(CURRENT_SCHEMA_VERSION).toBe(45);
     expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     const objects = db.prepare(`SELECT type, name, sql FROM sqlite_master`).all() as Array<{
       type: string;
@@ -478,28 +478,28 @@ describe("runs.origin filter", () => {
   it("hides eval stage runs by default and shows them for any or eval", async () => {
     const store = await openStore();
     const ids = await seedRuns(store);
-    expect((await store.listRuns()).map((r) => r.run_id)).toEqual([ids.normal]);
-    expect((await store.listRuns({})).map((r) => r.run_id)).toEqual([ids.normal]);
-    expect((await store.listRuns({ status: "running" })).map((r) => r.run_id)).toEqual([ids.normal]);
-    expect((await store.listRuns({ origin: "any" })).map((r) => r.run_id).sort()).toEqual([ids.eval, ids.normal].sort());
-    expect((await store.listRuns({ origin: "eval" })).map((r) => r.run_id)).toEqual([ids.eval]);
-    expect((await store.listRuns()).length).toBe(1);
+    expect((await store.listRuns(LOCAL_OWNER)).map((r) => r.run_id)).toEqual([ids.normal]);
+    expect((await store.listRuns(LOCAL_OWNER, {})).map((r) => r.run_id)).toEqual([ids.normal]);
+    expect((await store.listRuns(LOCAL_OWNER, { status: "running" })).map((r) => r.run_id)).toEqual([ids.normal]);
+    expect((await store.listRuns(LOCAL_OWNER, { origin: "any" })).map((r) => r.run_id).sort()).toEqual([ids.eval, ids.normal].sort());
+    expect((await store.listRuns(LOCAL_OWNER, { origin: "eval" })).map((r) => r.run_id)).toEqual([ids.eval]);
+    expect((await store.listRuns(LOCAL_OWNER)).length).toBe(1);
   });
 
   it("keeps an eval stage run readable by id and marks its meta", async () => {
     const store = await openStore();
     const ids = await seedRuns(store);
-    expect((await store.readRun(ids.eval)).run_id).toBe(ids.eval);
-    expect((await store.readRunMeta(ids.eval)).origin).toBe("eval");
-    expect((await store.readRunMeta(ids.normal)).origin).toBeUndefined();
-    await store.deleteRun(ids.eval);
-    expect((await store.listRuns({ origin: "any" })).map((r) => r.run_id)).toEqual([ids.normal]);
+    expect((await store.readRun(LOCAL_OWNER, ids.eval)).run_id).toBe(ids.eval);
+    expect((await store.readRunMeta(LOCAL_OWNER, ids.eval)).origin).toBe("eval");
+    expect((await store.readRunMeta(LOCAL_OWNER, ids.normal)).origin).toBeUndefined();
+    await store.deleteRun(LOCAL_OWNER, ids.eval);
+    expect((await store.listRuns(LOCAL_OWNER, { origin: "any" })).map((r) => r.run_id)).toEqual([ids.normal]);
   });
 
   it("excludes eval stage runs from the overview rows", async () => {
     const store = await openStore();
     const ids = await seedRuns(store);
-    const rows = await store.listRunOverviewRows("2000-01-01T00:00:00.000Z");
+    const rows = await store.listRunOverviewRows(LOCAL_OWNER, "2000-01-01T00:00:00.000Z");
     expect(rows.map((r) => r.run_id)).toEqual([ids.normal]);
   });
 });

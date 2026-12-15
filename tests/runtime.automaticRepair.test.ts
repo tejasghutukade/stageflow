@@ -98,18 +98,18 @@ describe("automatic completion repair", () => {
       prior_attempt: 1,
       failed_checks: [{ id: "self-review", type: "checklist" }],
     });
-    await expect(store.countStageAttempts(result.runId, "implement")).resolves.toBe(2);
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "implement")).resolves.toBe(2);
     await expect(
-      store.listVerificationCheckResults(result.runId, "implement", 1),
+      store.listVerificationCheckResults(LOCAL_OWNER, result.runId, "implement", 1),
     ).resolves.toMatchObject([{ check_id: "self-review", status: "failed" }]);
     await expect(
-      store.listVerificationCheckResults(result.runId, "implement", 2),
+      store.listVerificationCheckResults(LOCAL_OWNER, result.runId, "implement", 2),
     ).resolves.toMatchObject([{ check_id: "self-review", status: "passed" }]);
     await expect(
-      store.getStageExecution(result.runId, "implement", 1),
+      store.getStageExecution(LOCAL_OWNER, result.runId, "implement", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
     await expect(
-      store.getStageExecution(result.runId, "implement", 2),
+      store.getStageExecution(LOCAL_OWNER, result.runId, "implement", 2),
     ).resolves.toMatchObject({ verification_outcome: "passed" });
   });
 
@@ -137,7 +137,7 @@ describe("automatic completion repair", () => {
       outcome: "failed",
       reason: "Completion verification failed: self-review",
     });
-    await expect(store.countStageAttempts(result.runId, "implement")).resolves.toBe(2);
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "implement")).resolves.toBe(2);
   });
 
   it("does not automatically retry a manual-recovery stage", async () => {
@@ -179,7 +179,7 @@ describe("automatic completion repair", () => {
 
     expect(result).toMatchObject({ ok: false, outcome: "failed" });
     expect(inputs).toHaveLength(1);
-    await expect(store.countStageAttempts(result.runId, "implement")).resolves.toBe(1);
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "implement")).resolves.toBe(1);
   });
 
   it("does not treat an agent failure as a completion-repair trigger", async () => {
@@ -198,9 +198,9 @@ describe("automatic completion repair", () => {
     });
 
     expect(result).toMatchObject({ ok: false, outcome: "failed" });
-    await expect(store.countStageAttempts(result.runId, "implement")).resolves.toBe(1);
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "implement")).resolves.toBe(1);
     await expect(
-      store.getLatestStageExecution(result.runId, "implement"),
+      store.getLatestStageExecution(LOCAL_OWNER, result.runId, "implement"),
     ).resolves.toMatchObject({ verification_outcome: "not_run" });
   });
 
@@ -283,8 +283,8 @@ describe("automatic completion repair", () => {
       prior_attempt: 1,
       failed_checks: [{ id: "self-review", type: "checklist" }],
     });
-    await expect(store.countStageAttempts(result.runId, "implement")).resolves.toBe(2);
-    const snapshot = (await store.readRunMeta(result.runId)).pipeline_dag;
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "implement")).resolves.toBe(2);
+    const snapshot = (await store.readRunMeta(LOCAL_OWNER, result.runId)).pipeline_dag;
     expect(snapshot?.nodes[0]?.recovery).toMatchObject({
       mode: "repair",
       max_attempts: 2,

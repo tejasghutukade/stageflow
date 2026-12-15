@@ -61,6 +61,7 @@ import {
 import { BROWSER_STAGE_PATTERNS, redact } from "../logging/redact.js";
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { isStageTimeoutReason } from "../agent/stageTimeout.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type RunStageOutcome = StageRunResult | { waiting: true };
 
@@ -75,6 +76,8 @@ export function isRunStageWaiting(
 export type RunStageOptions = {
   agent: StagePort;
   store: RunStore;
+  /** The run's owner: every store call for the run passes it. */
+  owner: OwnerScope;
   runId: string;
   stage: LoadedStageConfig;
   task: TaskFile;
@@ -136,6 +139,7 @@ const LIFECYCLE_EVENTS = new Set([
 
 async function ensureStageExecutionForAttempt(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   attempt: number,
@@ -144,7 +148,7 @@ async function ensureStageExecutionForAttempt(
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.getStageExecution(runId, stageId, attempt);
+        yield* runStore.getStageExecution(owner, runId, stageId, attempt);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
   } catch {
@@ -156,7 +160,7 @@ async function ensureStageExecutionForAttempt(
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.createStageExecution(runId, stageId);
+        yield* runStore.createStageExecution(owner, runId, stageId);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
   }
@@ -164,18 +168,20 @@ async function ensureStageExecutionForAttempt(
 
 async function appendLifecycleEventAndPatchExecution(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   event: StageLogEvent;
   attemptCtx?: StageAttemptContext;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, stageId, event, attemptCtx } = options;
   const attemptNum = attemptCtx?.attempt ?? 1;
   const attemptOpt = attemptCtx?.eventOptions();
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      yield* runStore.appendStageEvent(runId, stageId, event, attemptOpt);
+      yield* runStore.appendStageEvent(owner, runId, stageId, event, attemptOpt);
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
   if (!LIFECYCLE_EVENTS.has(event.event)) return;
@@ -183,7 +189,7 @@ async function appendLifecycleEventAndPatchExecution(options: {
     const execution = await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        return yield* runStore.getStageExecution(runId, stageId, attemptNum);
+        return yield* runStore.getStageExecution(owner, runId, stageId, attemptNum);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
     const patch = deriveExecutionPatchFromEvent(event, execution);
@@ -191,7 +197,7 @@ async function appendLifecycleEventAndPatchExecution(options: {
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.updateStageExecution(runId, stageId, attemptNum, patch);
+        yield* runStore.updateStageExecution(owner, runId, stageId, attemptNum, patch);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
   } catch {
@@ -213,6 +219,7 @@ async function runBeforeVerify(
 
 async function finalizeStageResult(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   result: StageRunResult;
@@ -220,6 +227,7 @@ async function finalizeStageResult(options: {
   attemptCtx?: StageAttemptContext;
   browser?: boolean;
 }): Promise<StageRunResult> {
+  const { owner } = options;
   const { store, runId, stageId, result, activityChain, attemptCtx, browser } =
     options;
   const attemptOpt = attemptCtx?.eventOptions();
@@ -227,6 +235,7 @@ async function finalizeStageResult(options: {
 
   if (result.envelope) {
     await store.writeEnvelope(
+      owner,
       runId,
       stageId,
       browser
@@ -241,6 +250,7 @@ async function finalizeStageResult(options: {
 
   if (!result.ok) {
     await appendLifecycleEventAndPatchExecution({
+      owner,
       store,
       runId,
       stageId,
@@ -252,6 +262,7 @@ async function finalizeStageResult(options: {
   }
 
   await appendLifecycleEventAndPatchExecution({
+    owner,
     store,
     runId,
     stageId,
@@ -267,6 +278,7 @@ async function finalizeStageResult(options: {
  */
 export async function runStageYieldLoop(options: {
   handle: StageHandle;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   hitl?: StageHitlController;
@@ -276,7 +288,7 @@ export async function runStageYieldLoop(options: {
   skipGates?: boolean;
   gateContext?: HostGateContext;
 }): Promise<RunStageYieldLoopResult> {
-  const { handle, runId, stageId, hitl, workerMode, store, attemptCtx, skipGates, gateContext } = options;
+  const { handle, owner, runId, stageId, hitl, workerMode, store, attemptCtx, skipGates, gateContext } = options;
   const stagePortLayer = stageHandleLayer(handle);
 
   while (true) {
@@ -302,6 +314,7 @@ export async function runStageYieldLoop(options: {
           };
         }
         await recordWaitEnter({
+          owner,
           store,
           runId,
           stageId,
@@ -317,7 +330,7 @@ export async function runStageYieldLoop(options: {
           reason: NO_HITL_CONTROLLER_REASON,
         };
       }
-      await hitl.enterWait(runId, stageId, handle, request, attemptCtx);
+      await hitl.enterWait(owner, runId, stageId, handle, request, attemptCtx);
       continue;
     }
     return event.result;
@@ -330,6 +343,7 @@ export async function runStage(
   const {
     agent,
     store,
+    owner,
     runId,
     stage,
     task,
@@ -370,10 +384,11 @@ export async function runStage(
       ? withResolvedAuthPath(baseRoots, factoryCwd)
       : baseRoots;
   const attempt = attemptCtx?.attempt ?? 1;
-  await ensureStageExecutionForAttempt(store, runId, stageId, attempt);
-  await store.ensureAttemptWorkspace(runId, stageId, attempt);
+  await ensureStageExecutionForAttempt(store, owner, runId, stageId, attempt);
+  await store.ensureAttemptWorkspace(owner, runId, stageId, attempt);
   if (!skipStarted) {
     await appendLifecycleEventAndPatchExecution({
+      owner,
       store,
       runId,
       stageId,
@@ -387,6 +402,7 @@ export async function runStage(
     if (factoryCwd === undefined) {
       const reason = "function checks require a project store";
       await appendLifecycleEventAndPatchExecution({
+        owner,
         store,
         runId,
         stageId,
@@ -399,7 +415,7 @@ export async function runStage(
       const { pinnedRevision, runOwner } = await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          const meta = yield* runStore.readRunMeta(runId);
+          const meta = yield* runStore.readRunMeta(owner, runId);
           const revision = yield* Effect.tryPromise({
             try: () => readPinnedRevision(store, meta),
             catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
@@ -426,6 +442,7 @@ export async function runStage(
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       await appendLifecycleEventAndPatchExecution({
+        owner,
         store,
         runId,
         stageId,
@@ -436,6 +453,7 @@ export async function runStage(
     }
   }
   const verifiedExecution = createVerifiedStageExecution({
+    owner,
     store,
     runId,
     stageId,
@@ -466,7 +484,7 @@ export async function runStage(
   let activityChain = Promise.resolve();
   const enqueueActivity = (event: StageLogLine) => {
     activityChain = activityChain.then(() =>
-      store.appendStageEvent(runId, stageId, event, attemptOpt),
+      store.appendStageEvent(owner, runId, stageId, event, attemptOpt),
     );
   };
 
@@ -475,6 +493,7 @@ export async function runStage(
     handle = existingHandle;
   } else {
     const opened = await openStageAttempt({
+      owner,
       agent,
       store,
       runId,
@@ -508,6 +527,7 @@ export async function runStage(
     });
     if (!opened.ok) {
       await appendLifecycleEventAndPatchExecution({
+        owner,
         store,
         runId,
         stageId,
@@ -540,6 +560,7 @@ export async function runStage(
   try {
     const yieldLoop = async () =>
       runStageYieldLoop({
+        owner,
         handle,
         runId,
         stageId,
@@ -565,6 +586,7 @@ export async function runStage(
     await activityChain;
     hitl?.clearLiveWait(runId, stageId);
     await appendLifecycleEventAndPatchExecution({
+      owner,
       store,
       runId,
       stageId,
@@ -583,6 +605,7 @@ export async function runStage(
       await activityChain;
       hitl?.clearLiveWait(runId, stageId);
       await appendLifecycleEventAndPatchExecution({
+        owner,
         store,
         runId,
         stageId,
@@ -630,6 +653,7 @@ export async function runStage(
       }
     }
     const finalized = await finalizeStageResult({
+      owner,
       store,
       runId,
       stageId,
@@ -644,6 +668,7 @@ export async function runStage(
       finalized.envelope.feedback_loop?.action !== "send_back"
     ) {
       await commitFunctionRoute({
+        owner,
         store,
         dag,
         runId,

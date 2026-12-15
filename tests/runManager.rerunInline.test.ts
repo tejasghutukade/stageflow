@@ -109,15 +109,15 @@ describe("run manager inline pipeline rerun (U3)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.pipeline_source).toBe("inline");
     expect(meta.pipeline_path).toBeUndefined();
     expect(meta.skip_gates).toBe(true);
-    const body = await store.readPipelineBody(started.runId);
+    const body = await store.readPipelineBody(LOCAL_OWNER, started.runId);
     expect(body).toBe(JSON.stringify(pipeline));
 
     const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
@@ -126,17 +126,17 @@ describe("run manager inline pipeline rerun (U3)", () => {
     expect(rerun.runId).not.toBe(started.runId);
 
     await waitFor(async () => {
-      const detail = await store.readRun(rerun.runId);
+      const detail = await store.readRun(LOCAL_OWNER, rerun.runId);
       return detail.status === "succeeded";
     });
 
-    const rerunMeta = await store.readRunMeta(rerun.runId);
+    const rerunMeta = await store.readRunMeta(LOCAL_OWNER, rerun.runId);
     expect(rerunMeta.pipeline_source).toBe("inline");
     expect(rerunMeta.skip_gates).toBe(true);
     expect(rerunMeta.git_sha).toBe("abc123");
     expect(rerunMeta.ci_pr_url).toBe("https://example.com/pr/1");
     expect(rerunMeta.ci_job_url).toBe("https://example.com/job/1");
-    expect(await store.readPipelineBody(rerun.runId)).toBe(
+    expect(await store.readPipelineBody(LOCAL_OWNER, rerun.runId)).toBe(
       JSON.stringify(pipeline),
     );
   });
@@ -160,21 +160,21 @@ describe("run manager inline pipeline rerun (U3)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.pipeline_source).toBe("path");
     expect(meta.pipeline_path).toBeTruthy();
-    expect(await store.readPipelineBody(started.runId)).toBeNull();
+    expect(await store.readPipelineBody(LOCAL_OWNER, started.runId)).toBeNull();
 
     const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
     expect(rerun.ok).toBe(true);
     if (!rerun.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(rerun.runId);
+      const detail = await store.readRun(LOCAL_OWNER, rerun.runId);
       return detail.status === "succeeded";
     });
   });
@@ -221,7 +221,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
         },
       ],
     };
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await manager.startRun({
       owner: LOCAL_OWNER,
       pipeline,
@@ -231,7 +231,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     if (result.ok) return;
     expect(result.code).toBe(INLINE_PIPELINE_TOO_LARGE);
     expect(result.status).toBe(400);
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after.length).toBe(before.length);
   });
 
@@ -265,11 +265,11 @@ describe("run manager inline pipeline rerun (U3)", () => {
     await manager.reenqueuePersistedQueuedRuns();
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(created.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, created.runId);
       return meta.status === "succeeded" || meta.status === "cancelled";
     }, 15000);
 
-    const meta = await store.readRunMeta(created.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, created.runId);
     expect(meta.status).toBe("succeeded");
     expect(meta.cancel_reason).toBeUndefined();
   }, 20000);
@@ -286,7 +286,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
       pipelineSource: "inline",
       pipelineBody: body,
     });
-    const detail = await store.readRun(created.runId);
+    const detail = await store.readRun(LOCAL_OWNER, created.runId);
     const projected = projectRunForExport(detail, body);
     expect(projected.pipeline_source).toEqual({
       kind: "inline",
@@ -294,7 +294,7 @@ describe("run manager inline pipeline rerun (U3)", () => {
     });
 
     const lines: string[] = [];
-    for await (const line of iterateExportNdjson({ store })) {
+    for await (const line of iterateExportNdjson({ owner: LOCAL_OWNER, store })) {
       lines.push(line.trimEnd());
     }
     const runLine = JSON.parse(lines[1]!);

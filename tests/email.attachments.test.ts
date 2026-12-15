@@ -260,7 +260,7 @@ describe("attachment worker IPC", () => {
           return { ok: true, envelope: { status: "success", summary: "Shared report", artifacts: [] } };
         } });
       } };
-      const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
+      const opened = await openStageAttempt({ owner: LOCAL_OWNER, agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
         task: { id: "report", goal: "Share report" }, workspaceDir: run.workspaceDir, factoryCwd: root, email });
       expect(opened.ok).toBe(true);
       if (opened.ok) {

@@ -27,7 +27,7 @@ async function setup(hasKey = true) {
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
   const fixture = await startSystemOneFixture();
-  const projectRoot = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-mcp-triage-proj-")));
+  const projectRoot = await store.ensureProject(LOCAL_OWNER, await mkdtemp(path.join(tmpdir(), "sf-mcp-triage-proj-")));
   const run = await store.evals.createEvalRun(LOCAL_OWNER, {
     projectRoot,
     evalId: "review",

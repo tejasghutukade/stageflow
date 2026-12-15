@@ -116,7 +116,7 @@ describe("runRunsCommand mutate", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -167,18 +167,19 @@ describe("runRunsCommand mutate", () => {
       taskId: "a",
       pipelineDag: linearCompatDagSnapshot(["clarify"]),
     });
-    await store.ensureStageWorkspace(created.runId, "clarify");
-    await store.createStageExecution(created.runId, "clarify");
-    await store.appendStageEvent(created.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", { event: "started" });
     await store.appendStageEvent(
+      LOCAL_OWNER,
       created.runId,
       "clarify",
       operatorPromptEvent(prompt),
     );
-    await store.appendStageEvent(created.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(created.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
     const { server, baseUrl } = await startService(store, scriptedFakeAgent([]));
     try {
@@ -245,7 +246,7 @@ describe("runRunsCommand mutate", () => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
@@ -294,10 +295,10 @@ describe("runRunsCommand mutate", () => {
         taskId: "a",
         pipelineDag: linearCompatDagSnapshot(["stage-a"]),
       });
-      await store.ensureStageWorkspace(created.runId, "stage-a");
-      await store.createStageExecution(created.runId, "stage-a");
-      await store.appendStageEvent(created.runId, "stage-a", { event: "started" });
-      await store.updateRunStatus(created.runId, "running");
+      await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, "stage-a");
+      await store.createStageExecution(LOCAL_OWNER, created.runId, "stage-a");
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, "stage-a", { event: "started" });
+      await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
       const cap = captureIo();
       const code = await runRunsCommand(
@@ -315,7 +316,7 @@ describe("runRunsCommand mutate", () => {
         runId: created.runId,
         stageId: "stage-a",
       });
-      const after = await store.readRun(created.runId);
+      const after = await store.readRun(LOCAL_OWNER, created.runId);
       expect(after.stages.find((s) => s.stage_id === "stage-a")?.status).toBe(
         "failed",
       );

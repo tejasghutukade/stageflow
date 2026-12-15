@@ -14,6 +14,7 @@ import type { TaskFile } from "../types/task.js";
 import type { TriggerFile } from "../types/trigger.js";
 import { matchesEventFilter } from "./triggerEventMatch.js";
 import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const DEFAULT_EMAIL_RECONNECT_BASE_DELAY_MS = 1_000;
 export const DEFAULT_EMAIL_RECONNECT_MAX_DELAY_MS = 30_000;
@@ -161,6 +162,8 @@ type MailboxConnection = {
 
 export type EmailSourceOptions = {
   store: RunStore;
+  /** The owner whose triggers this source watches and records. */
+  owner: OwnerScope;
   cwd?: string;
   logError?: (message: string) => void;
   env?: NodeJS.ProcessEnv;
@@ -182,6 +185,7 @@ export type EmailSourceOptions = {
  */
 export class EmailSource implements TriggerSourcePort {
   private readonly store: RunStore;
+  private readonly owner: OwnerScope;
   private readonly cwd: string;
   private readonly logError: (message: string) => void;
   private readonly env: NodeJS.ProcessEnv;
@@ -194,6 +198,7 @@ export class EmailSource implements TriggerSourcePort {
 
   constructor(options: EmailSourceOptions) {
     this.store = options.store;
+    this.owner = options.owner;
     this.cwd = options.cwd ?? process.cwd();
     this.logError =
       options.logError ??
@@ -208,9 +213,11 @@ export class EmailSource implements TriggerSourcePort {
   }
 
   async start(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
+    const storeOwner = this.owner;
     this.stopped = false;
     const catalogTriggers = await listCatalogTriggerMatches({
       store: this.store,
+      owner: this.owner,
       bootCwd: this.cwd,
       sourceRootsOnly: true,
     });
@@ -222,7 +229,7 @@ export class EmailSource implements TriggerSourcePort {
           this.store,
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.upsertTrigger({
+            yield* runStore.upsertTrigger(storeOwner, {
               id: triggerStoreId(match.project_root, match.definition.id),
               definitionRef: match.definition_ref,
               enabled: true,
@@ -283,6 +290,7 @@ export class EmailSource implements TriggerSourcePort {
     group: MailboxGroup,
     onFire: (event: TriggerFireEvent) => Promise<void>,
   ): Promise<void> {
+    const storeOwner = this.owner;
     let conn = this.connections.get(mailboxKey);
     if (!conn) {
       conn = { group, onFire, reconnectAttempt: 0, stopping: false };
@@ -334,7 +342,7 @@ export class EmailSource implements TriggerSourcePort {
         this.store,
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          return yield* runStore.getTriggerAdapterState(mailboxKey, "uid");
+          return yield* runStore.getTriggerAdapterState(storeOwner, mailboxKey, "uid");
         }),
       );
       if (existing === null) {
@@ -342,7 +350,7 @@ export class EmailSource implements TriggerSourcePort {
           this.store,
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.setTriggerAdapterState(mailboxKey, "uid", String(Math.max(uidNext - 1, 0)));
+            yield* runStore.setTriggerAdapterState(storeOwner, mailboxKey, "uid", String(Math.max(uidNext - 1, 0)));
           }),
         );
       }
@@ -367,13 +375,14 @@ export class EmailSource implements TriggerSourcePort {
   }
 
   private async processNewMail(mailboxKey: string): Promise<void> {
+    const storeOwner = this.owner;
     const conn = this.connections.get(mailboxKey);
     if (!conn?.client) return;
     const watermarkRaw = await runWithStore(
       this.store,
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        return yield* runStore.getTriggerAdapterState(mailboxKey, "uid");
+        return yield* runStore.getTriggerAdapterState(storeOwner, mailboxKey, "uid");
       }),
     );
     const sinceUid = watermarkRaw !== null ? Number(watermarkRaw) : 0;
@@ -402,7 +411,7 @@ export class EmailSource implements TriggerSourcePort {
         this.store,
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.setTriggerAdapterState(mailboxKey, "uid", String(maxUid));
+          yield* runStore.setTriggerAdapterState(storeOwner, mailboxKey, "uid", String(maxUid));
         }),
       );
     }

@@ -28,6 +28,7 @@ import { isRunStageWaiting, runStage } from "./stageRunner.js";
 import { readCompletionCandidateEnvelope } from "./verifiedStageExecution.js";
 import type { StageHitlController } from "../hitl/controller.js";
 import { buildStageConfigById } from "./envelopeRouting.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type EngineStageExecutorDeps = {
   agent: StagePort;
@@ -43,6 +44,8 @@ export type EngineStageExecutorDeps = {
   hitl?: StageHitlController;
   operatorCatalog?: OperatorCatalog;
   browser?: StageBrowserSupport;
+  /** The run's owner: every store call for the run passes it. */
+  owner: import("../owner/ownerScope.js").OwnerScope;
   entryOwner: import("../owner/ownerScope.js").OwnerScope;
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
@@ -73,9 +76,10 @@ async function runCaptured(
   carry: AttemptCarry | undefined,
   signal: AbortSignal,
 ): Promise<AttemptOutcome> {
-  await ensureAttemptRow(deps.store, deps.runId, stageId, attempt);
+  await ensureAttemptRow(deps.store, deps.owner, deps.runId, stageId, attempt);
   if (carry?.guidance !== undefined && carry.guidance.trim() !== "") {
     await deps.store.appendStageEvent(
+      deps.owner,
       deps.runId,
       stageId,
       { event: "manual_recovery_requested", guidance: carry.guidance },
@@ -95,7 +99,7 @@ async function runCaptured(
     resolveLaunchAttempt: async () => attempt,
     browserOf: () => deps.browser ?? defaultStageBrowserSupport(storedBrowserOwners(deps.store, deps.entryOwner)),
     store: deps.store,
-    run: { runId: deps.runId, workspaceDir: deps.workspaceDir },
+    run: { owner: deps.owner, runId: deps.runId, workspaceDir: deps.workspaceDir },
     executionMode: deps.executionMode,
     factoryCwd: deps.factoryCwd,
     loaded: deps.loaded,
@@ -159,6 +163,7 @@ async function resumeCaptured(
     if (input.mode === "answers") {
       for (const gate of input.answers) {
         await deps.store.appendStageEvent(
+          deps.owner,
           deps.runId,
           input.stageInstanceId,
           { event: "operator_answer", promptId: gate.gateId, answer: gate.answer as never },
@@ -172,6 +177,7 @@ async function resumeCaptured(
     const stage = buildStageConfigById(deps.loaded).get(definitionIdForInstance(dag, input.stageInstanceId));
     if (stage === undefined) return { status: "failed", reason: `stage config missing for "${input.stageInstanceId}"` };
     const result = await runStage({
+      owner: deps.owner,
       agent: deps.agent,
       store: deps.store,
       runId: deps.runId,
@@ -219,6 +225,7 @@ async function resumeCaptured(
     return resumeProcess(deps, stage, dag, input);
   }
   const opened = await openStageAttempt({
+    owner: deps.owner,
     agent: deps.agent,
     store: deps.store,
     runId: deps.runId,
@@ -240,7 +247,7 @@ async function resumeCaptured(
         }
       : {}),
     onActivity: (event) => {
-      void deps.store.appendStageEvent(deps.runId, input.stageInstanceId, event, { attempt: input.attempt });
+      void deps.store.appendStageEvent(deps.owner, deps.runId, input.stageInstanceId, event, { attempt: input.attempt });
     },
   });
   if (!opened.ok) return { status: "failed", reason: opened.reason };
@@ -249,6 +256,7 @@ async function resumeCaptured(
     if (answer !== undefined) opened.handle.deliverAnswer(answer as never);
   }
   const result = await runStage({
+    owner: deps.owner,
     agent: deps.agent,
     store: deps.store,
     runId: deps.runId,
@@ -325,7 +333,7 @@ async function resumeProcess(
   }
   if (launchResult.type === "succeeded") {
     try {
-      return { status: "succeeded", envelope: await deps.store.readEnvelope(deps.runId, input.stageInstanceId) };
+      return { status: "succeeded", envelope: await deps.store.readEnvelope(deps.owner, deps.runId, input.stageInstanceId) };
     } catch (error) {
       return { status: "failed", reason: error instanceof Error ? error.message : String(error) };
     }
@@ -353,7 +361,7 @@ async function toOutcome(
         (verify ? await readCompletionCandidateEnvelope(deps.workspaceDir, stageId, attempt) : undefined)
       : undefined;
   if (verify && envelope !== undefined) {
-    const checks = await deps.store.listVerificationCheckResults(deps.runId, stageId, attempt).catch(() => []);
+    const checks = await deps.store.listVerificationCheckResults(deps.owner, deps.runId, stageId, attempt).catch(() => []);
     const failedChecks = checks.filter((check) => check.status === "failed");
     return {
       status: "verify_failed",
@@ -374,7 +382,7 @@ async function openGates(
   stageId: string,
   attempt: number,
 ): Promise<OpenedGate[]> {
-  const events = await deps.store.listStageEvents(deps.runId, stageId, attempt).catch(() => []);
+  const events = await deps.store.listStageEvents(deps.owner, deps.runId, stageId, attempt).catch(() => []);
   const answered = new Set(
     events.flatMap((event) => (event.event === "operator_answer" ? [event.promptId] : [])),
   );
@@ -388,14 +396,15 @@ async function openGates(
 
 async function ensureAttemptRow(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   attempt: number,
 ): Promise<void> {
-  const latest = await store.getLatestStageExecution(runId, stageId).catch(() => null);
+  const latest = await store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
   let current = latest?.attempt ?? 0;
   while (current < attempt) {
-    const created = await store.createStageExecution(runId, stageId);
+    const created = await store.createStageExecution(owner, runId, stageId);
     if (created.attempt <= current) break;
     current = created.attempt;
   }

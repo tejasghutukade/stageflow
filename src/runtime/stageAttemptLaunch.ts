@@ -41,6 +41,7 @@ import { isRunStageWaiting, runStage } from "./stageRunner.js";
 import { buildInprocessStageEnv, stageCapabilityFailure, workerFallbackReason } from "./inprocessStage.js";
 import { logger } from "../logging/logger.js";
 import type { SchedulingHalt } from "./workGate.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
 
@@ -55,7 +56,7 @@ export type StageAttemptLaunchInput = {
   resolveLaunchAttempt: (stageId: string) => Promise<number>;
   browserOf: () => StageBrowserSupport;
   store: RunStore;
-  run: { runId: string; workspaceDir: string };
+  run: { runId: string; workspaceDir: string; owner: OwnerScope };
   executionMode: StageExecutionMode;
   factoryCwd: string;
   loaded: LoadedPipeline;
@@ -98,8 +99,7 @@ export type StageAttemptLaunchInput = {
  */
 export async function launchStageAttempt(input: StageAttemptLaunchInput): Promise<void> {
   // A stage attempt is its run's work, whether a request, a trigger or a Host restart started it.
-  const owner = ownerScope((await input.store.readRunMeta(input.run.runId)).ownerScope);
-  return runWithOwner(owner, () => launchStageAttemptAsOwner(input));
+  return runWithOwner(input.run.owner, () => launchStageAttemptAsOwner(input));
 }
 
 async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promise<void> {
@@ -116,6 +116,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     ...input,
     optionsHalt: input.schedulingHalt,
   };
+  const { owner } = run;
   const stage = stageById.get(definitionIdForInstance(dag, stageId));
   if (!stage) {
     await input.onStageFailure(stageId, `stage config missing for "${stageId}"`);
@@ -143,6 +144,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
             activeCount.n -= 1;
           }
           await store.appendStageEvent(
+            owner,
             run.runId,
             stageId,
             {
@@ -174,6 +176,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
 
   if (activeReplayId(input.feedbackSchedule) !== undefined && feedbackLoopContext !== undefined) {
     await onRouteStageRunning({
+      owner,
       store,
       runId: run.runId,
       schedule: input.feedbackSchedule,
@@ -255,7 +258,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     try {
       launchResult = await launcher.launch({
         runId: run.runId,
-        owner: ownerScope((await input.store.readRunMeta(run.runId)).ownerScope),
+        owner,
         stageId,
         rootDir: input.factoryCwd,
         stage,
@@ -300,7 +303,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     }
     if (launchResult.type === "succeeded") {
       try {
-        const envelope = await store.readEnvelope(run.runId, stageId);
+        const envelope = await store.readEnvelope(owner, run.runId, stageId);
         await input.onStageSuccess(stageId, envelope);
         await input.noteLoginCompleted(stage, stageId);
       } catch (err) {
@@ -320,9 +323,10 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     // An operator abandon kills the worker; record why, not the signal it died from.
     const abandonedReason = optionsHalt?.abandoned?.get(stageId);
     const failureReason = abandonedReason ?? launchResult.reason;
-    const recorded = await store.listStageEvents(run.runId, stageId, attempt);
+    const recorded = await store.listStageEvents(owner, run.runId, stageId, attempt);
     if (!recorded.some((event) => event.event === "failed")) {
       await store.appendStageEvent(
+        owner,
         run.runId,
         stageId,
         { event: "failed", reason: failureReason },
@@ -332,7 +336,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
     if (abandonedReason === undefined) {
       const blocked = await input.noteBlockedBrowserStage(
         stage,
-        await store.readEnvelope(run.runId, stageId).catch(() => undefined),
+        await store.readEnvelope(owner, run.runId, stageId).catch(() => undefined),
       );
       if (await input.retryBlockedStage(stageId, blocked)) return;
     }
@@ -363,6 +367,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
   if (stageAbort !== undefined) stageAborts?.set(stageId, stageAbort);
 
   const result = await runStage({
+    owner,
     agent: input.agent,
     store,
     runId: run.runId,

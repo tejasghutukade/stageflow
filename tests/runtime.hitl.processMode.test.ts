@@ -42,14 +42,14 @@ async function createWaitingRun(root: string) {
     taskYaml,
     taskId: "sample",
   });
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-  await appendOperatorPrompt(store, run.runId, "clarify", {
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+  await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", {
     kind: "free_text",
     id: "q1",
     message: "Need input?",
   });
-  await store.appendStageEvent(run.runId, "clarify", {
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
     event: "waiting_for_input",
   });
   return { store, run };
@@ -64,8 +64,8 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-"));
     const { store, run } = await createWaitingRun(root);
     const envelope = okEnvelope();
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", envelope);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", envelope);
 
     const launch = vi.fn().mockResolvedValue({ type: "succeeded" });
     const mockLauncher = { launch } as unknown as StageProcessLauncher;
@@ -116,7 +116,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const { store, run } = await createWaitingRun(root);
 
     const launch = vi.fn().mockImplementation(async ({ runId, stageId }) => {
-      await store.appendStageEvent(runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
         event: "waiting_for_input",
       });
       return { type: "waiting" };
@@ -143,7 +143,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     );
     expect(resumeRunSpy).not.toHaveBeenCalled();
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -173,7 +173,7 @@ describe("runtime HITL deliverAnswer process mode", () => {
     if (result.ok) return;
     expect(result.reason).toBe("stage worker failed");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.status,
@@ -183,8 +183,8 @@ describe("runtime HITL deliverAnswer process mode", () => {
   it("deliverAnswer returns ok before a slow resumed worker finishes", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-slow-"));
     const { store, run } = await createWaitingRun(root);
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", okEnvelope());
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", okEnvelope());
 
     let finished = false;
     const launch = vi.fn().mockImplementation(
@@ -222,8 +222,8 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-wait-"));
     const { store, run } = await createWaitingRun(root);
     const envelope = okEnvelope();
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", envelope);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", envelope);
 
     const launch = vi.fn().mockResolvedValue({ type: "succeeded" });
     const mockLauncher = { launch } as unknown as StageProcessLauncher;
@@ -251,8 +251,8 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-fail-"));
     const { store, run } = await createWaitingRun(root);
     const envelope = okEnvelope();
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", envelope);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", envelope);
 
     const launch = vi.fn().mockResolvedValue({ type: "succeeded" });
     const mockLauncher = { launch } as unknown as StageProcessLauncher;
@@ -283,8 +283,8 @@ describe("runtime HITL deliverAnswer process mode", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-hitl-process-cat-"));
     const { store, run } = await createWaitingRun(root);
     const envelope = okEnvelope();
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", envelope);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", envelope);
 
     const launch = vi.fn().mockResolvedValue({ type: "succeeded" });
     const mockLauncher = { launch } as unknown as StageProcessLauncher;
@@ -369,14 +369,14 @@ describe("runtime HITL deliverAnswer process mode", () => {
             taskYaml: "id: sample\ngoal: process-mode-hitl\n",
             taskId: "sample",
           });
-          await store.ensureStageWorkspace(run.runId, "clarify");
-          await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-          await appendOperatorPrompt(store, run.runId, "clarify", {
+          await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+          await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+          await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", {
             kind: "free_text",
             id: "q1",
             message: "Need input?",
           });
-          await store.appendStageEvent(run.runId, "clarify", {
+          await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
             event: "waiting_for_input",
           });
           const attemptHome = path.join(

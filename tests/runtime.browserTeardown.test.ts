@@ -118,25 +118,26 @@ function launcherFor(
     children.push(child);
     setImmediate(async () => {
       await plantDaemonFiles(options.env);
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       if (behavior === "hang") return;
       if (behavior === "wait") {
-        await store.appendStageEvent(runId, stageId, { event: "waiting_for_input" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "waiting_for_input" }, { attempt });
         child.emit("exit", STAGE_WORKER_EXIT.WAITING, null);
         return;
       }
       if (behavior === "fail") {
-        await store.appendStageEvent(runId, stageId, { event: "failed", reason: "stage timed out" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "failed", reason: "stage timed out" }, { attempt });
         child.emit("exit", 1, null);
         return;
       }
       await store.writeEnvelope(
+        LOCAL_OWNER,
         runId,
         stageId,
         { status: "success", summary: "ok", artifacts: [], payload: {} },
         { attempt },
       );
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       child.emit("exit", 0, null);
     });
     return child;
@@ -492,9 +493,9 @@ describe("orphan sweep at Host start", () => {
     const calls: Call[] = [];
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(live.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, live.runId, "running");
     const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(done.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, done.runId, "succeeded");
 
     const liveEnv = await plantSession(live.runId, "live");
     const doneEnv = await plantSession(done.runId, "done");
@@ -520,9 +521,9 @@ describe("orphan sweep at Host start", () => {
     const calls: Call[] = [];
     const store = createRunStore({ rootDir: path.join(root, "store") });
     const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(live.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, live.runId, "running");
     const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(done.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, done.runId, "failed");
 
     const liveAnchor = await plantSession(live.runId, "live-anchor", { anchor: true, profile: "acct" });
     const doneAnchor = await plantSession(done.runId, "done-anchor", { anchor: true, profile: "acct" });

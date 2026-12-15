@@ -17,6 +17,7 @@ import {
   classifyArtifactContent,
   resolveContainedRelativePath,
 } from "./readArtifact.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const CHECKOUT_CHANGES_CAP = 500;
 export const DEFAULT_DIFF_MAX_BYTES = 262_144;
@@ -63,12 +64,13 @@ async function detectGitCheckout(root: string): Promise<boolean> {
 
 export async function resolveBoundCheckout(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
 ): Promise<BoundCheckout | CheckoutVisibilityError> {
   assertSafeRunId(runId);
   let meta: RunMeta;
   try {
-    meta = await store.readRunMeta(runId);
+    meta = await store.readRunMeta(owner, runId);
   } catch (err) {
     const mapped = mapStoreLookupError(err, { policy: "run" });
     throw new Error(mapped.error);
@@ -219,12 +221,13 @@ async function listNonGitChanges(
 
 export async function listCheckoutChanges(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
 ): Promise<
   | { ok: true; changes: CheckoutChangeEntry[]; truncated: boolean }
   | CheckoutVisibilityError
 > {
-  const bound = await resolveBoundCheckout(store, runId);
+  const bound = await resolveBoundCheckout(store, owner, runId);
   if (!bound.ok) return bound;
   if (!bound.isGit) {
     const listed = await listNonGitChanges(bound.checkoutRoot);
@@ -252,10 +255,11 @@ export type GetRunDiffSuccess = {
 
 export async function getRunDiff(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   input: GetRunDiffInput = {},
 ): Promise<GetRunDiffSuccess | CheckoutVisibilityError> {
-  const bound = await resolveBoundCheckout(store, runId);
+  const bound = await resolveBoundCheckout(store, owner, runId);
   if (!bound.ok) return bound;
   if (!bound.isGit) {
     return {
@@ -322,13 +326,14 @@ export async function getRunDiff(
 
 export async function readCheckoutFileBytes(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   relativePath: string,
 ): Promise<
   | { ok: true; bytes: Buffer; path: string }
   | CheckoutVisibilityError
 > {
-  const bound = await resolveBoundCheckout(store, runId);
+  const bound = await resolveBoundCheckout(store, owner, runId);
   if (!bound.ok) return bound;
   const realPath = await resolveContainedRelativePath(
     bound.checkoutRoot,

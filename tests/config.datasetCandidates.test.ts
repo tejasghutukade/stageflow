@@ -40,7 +40,7 @@ async function addRun(
     ...(opts.stages !== undefined ? { pipelineDag: linearCompatDagSnapshot(opts.stages) } : {}),
     ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
   });
-  await store.updateRunStatus(created.runId, opts.status ?? "succeeded");
+  await store.updateRunStatus(LOCAL_OWNER, created.runId, opts.status ?? "succeeded");
   return created.runId;
 }
 

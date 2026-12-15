@@ -29,6 +29,7 @@ import {
   type LiveViewTicketService,
 } from "../browser/liveViewTickets.js";
 import { getRequestOwner } from "../owner/context.js";
+import { ownerScope } from "../owner/ownerScope.js";
 import { readStagePersistedBrowserEnv } from "../browser/stageBrowserEnv.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { RunStore } from "../runstore/port.js";
@@ -242,8 +243,8 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
       graceMs: options.graceMs,
       setTimer: options.setTimer,
       clearTimer: options.clearTimer,
-      request: async (runId, stageId) => {
-        const detail = await liveViewCall(() => store.readRun(runId));
+      request: async (owner, runId, stageId) => {
+        const detail = await liveViewCall(() => store.readRun(owner, runId));
         const stage = detail.stages.find((s) => s.stage_id === stageId);
         return readLiveViewSessionRequest({
           runDir: store.getWorkspaceDir(runId),
@@ -277,7 +278,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
 
     let detail;
     try {
-      detail = await liveViewCall(() => store.readRun(target.runId));
+      detail = await liveViewCall(() => store.readRun(ownerScope(resolveScope(req)), target.runId));
     } catch {
       send(res, 404, { error: `Run not found: ${target.runId}` });
       return;
@@ -354,7 +355,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
 
     let lease;
     try {
-      lease = await liveViewCall(() => sessions.acquire(target.runId, target.stageId));
+      lease = await liveViewCall(() => sessions.acquire(ownerScope(resolveScope(req)), target.runId, target.stageId));
     } catch {
       send(res, 409, { error: "Live view is unavailable", code: "live_view_unavailable" });
       return;
@@ -449,7 +450,7 @@ export function createLiveViewRoutes(options: LiveViewRoutesOptions): LiveViewRo
     const viewer = options.viewer;
     let address;
     try {
-      const detail = await liveViewCall(() => store.readRun(target.runId));
+      const detail = await liveViewCall(() => store.readRun(ownerScope(resolveScope(req)), target.runId));
       const stage = detail.stages.find((s) => s.stage_id === target.stageId);
       const sandboxId = await liveViewCall(() =>
         viewer.sandboxIdOf({

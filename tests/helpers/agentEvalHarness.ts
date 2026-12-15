@@ -145,7 +145,7 @@ export async function agentEvalHarness(
   }
 
   const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const agentStore = new SqliteAgentStore(connection);
   const service = new AgentService({
     owner: LOCAL_OWNER,

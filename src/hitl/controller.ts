@@ -17,6 +17,7 @@ import {
   parseAskOperatorParams,
   type AskOperatorPrompt,
 } from "../tools/askOperator.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type DeliverAnswerResult =
   | { ok: true; verification?: "failed_retrying" }
@@ -39,6 +40,7 @@ export type AssertAnswerMatchesPrompt = (
 ) => void | Promise<void>;
 
 export type HitlWaitEnterContext = {
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   request: OpaqueWaitRequest;
@@ -46,6 +48,7 @@ export type HitlWaitEnterContext = {
 };
 
 export type HitlAnswerDeliverContext = {
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   answer: OpaqueAnswer;
@@ -103,7 +106,7 @@ export function createDefaultHitlQaHooks(store: RunStore): HitlQaHooks {
       const prompt = tryParsePendingPrompt(ctx.request);
       if (!prompt) return;
       const options = attemptContext(ctx.attempt ?? 1).eventOptions();
-      await appendOperatorPrompt(store, ctx.runId, ctx.stageId, prompt, options);
+      await appendOperatorPrompt(store, ctx.owner, ctx.runId, ctx.stageId, prompt, options);
     },
     async onAnswerDeliver(ctx) {
       let answer;
@@ -113,25 +116,27 @@ export function createDefaultHitlQaHooks(store: RunStore): HitlQaHooks {
         return;
       }
       const options = attemptContext(ctx.attempt ?? 1).eventOptions();
-      await appendOperatorAnswer(store, ctx.runId, ctx.stageId, answer, options);
+      await appendOperatorAnswer(store, ctx.owner, ctx.runId, ctx.stageId, answer, options);
     },
   };
 }
 
 export async function recordWaitEnter(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   request: OpaqueWaitRequest;
   attemptCtx?: StageAttemptContext;
   qaHooks: HitlQaHooks;
 }): Promise<void> {
-  const { store, runId, stageId, request, qaHooks } = options;
+  const { store, owner, runId, stageId, request, qaHooks } = options;
   const resolvedAttempt =
     options.attemptCtx?.attempt ??
-    ((await store.getLatestStageExecution(runId, stageId))?.attempt ?? 1);
+    ((await store.getLatestStageExecution(owner, runId, stageId))?.attempt ?? 1);
   const resolvedCtx = options.attemptCtx ?? attemptContext(resolvedAttempt);
   await qaHooks.onWaitEnter?.({
+    owner,
     runId,
     stageId,
     request,
@@ -139,6 +144,7 @@ export async function recordWaitEnter(options: {
   });
   const event = { event: "waiting_for_input" as const };
   await store.appendStageEvent(
+    owner,
     runId,
     stageId,
     event,
@@ -146,13 +152,14 @@ export async function recordWaitEnter(options: {
   );
   try {
     const execution = await store.getStageExecution(
+      owner,
       runId,
       stageId,
       resolvedAttempt,
     );
     const patch = deriveExecutionPatchFromEvent(event, execution);
     if (Object.keys(patch).length === 0) return;
-    await store.updateStageExecution(runId, stageId, resolvedAttempt, patch);
+    await store.updateStageExecution(owner, runId, stageId, resolvedAttempt, patch);
   } catch {
     // no execution row yet
   }
@@ -195,10 +202,12 @@ export class StageHitlController {
   }
 
   private async latestAttemptForStage(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<number> {
     const latest = await this.options.store.getLatestStageExecution(
+      owner,
       runId,
       stageId,
     );
@@ -213,6 +222,7 @@ export class StageHitlController {
    * KTD6 wait-enter: T3 wait-enter hook → lifecycle waiting_for_input → park.
    */
   async enterWait(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     handle: StageHandle,
@@ -220,6 +230,7 @@ export class StageHitlController {
     attemptCtx?: StageAttemptContext,
   ): Promise<void> {
     await recordWaitEnter({
+      owner,
       store: this.options.store,
       runId,
       stageId,
@@ -264,6 +275,7 @@ export class StageHitlController {
    * Non-T2 string fixtures yield undefined (assert pass-through).
    */
   private async resolvePendingRequest(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<OpaqueWaitRequest | undefined> {
@@ -271,8 +283,9 @@ export class StageHitlController {
     if (live) {
       return live.pendingRequest;
     }
-    const attempt = await this.latestAttemptForStage(runId, stageId);
+    const attempt = await this.latestAttemptForStage(owner, runId, stageId);
     const events = await this.options.store.listStageEvents(
+      owner,
       runId,
       stageId,
       attempt,
@@ -286,6 +299,7 @@ export class StageHitlController {
    * resolve pending → assert → answer hook → resumed → live unpark or restart ok.
    */
   async deliverAnswerPrefix(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     opaqueAnswer: OpaqueAnswer,
@@ -294,9 +308,9 @@ export class StageHitlController {
     const key = waitKey(runId, stageId);
     const live = this.live.get(key);
     const attempt =
-      attemptCtx?.attempt ?? (await this.latestAttemptForStage(runId, stageId));
+      attemptCtx?.attempt ?? (await this.latestAttemptForStage(owner, runId, stageId));
     const resolvedCtx = attemptCtx ?? attemptContext(attempt);
-    const pendingRequest = await this.resolvePendingRequest(runId, stageId);
+    const pendingRequest = await this.resolvePendingRequest(owner, runId, stageId);
 
     try {
       await this.assertAnswerMatchesPrompt({
@@ -314,6 +328,7 @@ export class StageHitlController {
     }
 
     await this.qaHooks.onAnswerDeliver?.({
+      owner,
       runId,
       stageId,
       answer: opaqueAnswer,
@@ -322,6 +337,7 @@ export class StageHitlController {
     });
 
     await this.options.store.appendStageEvent(
+      owner,
       runId,
       stageId,
       {

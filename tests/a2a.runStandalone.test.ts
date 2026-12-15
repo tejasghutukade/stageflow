@@ -303,7 +303,7 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
 
     // Only one run was ever actually started for this content.
     expect(manager.getActiveCount()).toBe(0);
-    const allRuns = await store.listRuns({});
+    const allRuns = await store.listRuns(LOCAL_OWNER, {});
     expect(allRuns.filter((r) => r.run_id === first.runId).length).toBe(1);
 
     // Genuinely different content still gets its own task/run.
@@ -350,7 +350,7 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     // used it by mistake, this would fail with ENOENT the same way the
     // original bug did against the real global home directory.
     const { store, connection } = createRunStoreWithConnection({ rootDir: projectRoot });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: projectRoot });
     const registry = await loadPublicationRegistry(supplierConfig, env);

@@ -8,6 +8,7 @@ import { ensureGlobalService } from "../server/ensureGlobalService.js";
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 
 
 function debugRunCall<A>(run: () => Promise<A>): Promise<A> {
@@ -133,9 +134,9 @@ export async function runDebugRunCommand(
   const store = opened.store;
 
   try {
-    const detail = await debugRunCall(() => store.readRun(runId));
+    const detail = await debugRunCall(() => store.readRun(LOCAL_OWNER, runId));
     assertRunDebugable(detail.status, runId);
-    const bundle = await debugRunCall(() => buildDebugBundle(store, runId));
+    const bundle = await debugRunCall(() => buildDebugBundle(store, LOCAL_OWNER, runId));
     const json = JSON.stringify(bundle, null, 2);
 
     if (parsed.outPath !== undefined) {

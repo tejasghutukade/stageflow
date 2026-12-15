@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { createRunLiveness } from "../src/browser/runLiveness.js";
 
 const neverCalled = {
+  readRunOwnerAllOwners: async () => {
+    throw new Error("run store must not be read for cli owners");
+  },
   readRunMeta: async () => {
     throw new Error("run store must not be read for cli owners");
   },

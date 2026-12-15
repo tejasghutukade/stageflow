@@ -101,7 +101,7 @@ async function withMcpServer(
   opts: { maxConcurrent?: number; cwd?: string; mcpStateless?: boolean } = {},
 ) {
   const cwd = opts.cwd ?? catalogRoot;
-  await store.ensureProject(cwd);
+  await store.ensureProject(LOCAL_OWNER, cwd);
   const started = await startUiServer({
     agent,
     cwd,
@@ -226,8 +226,8 @@ describe("MCP tools and HTTP inline task", () => {
     // Host is launched pointed at repoA. Both roots are registered via ensure;
     // start_run then uses catalog-relative paths + project_root (absolute wire
     // paths are refused on network surfaces).
-    await store.ensureProject(repoA);
-    await store.ensureProject(repoB);
+    await store.ensureProject(LOCAL_OWNER, repoA);
+    await store.ensureProject(LOCAL_OWNER, repoB);
     const { server } = await startUiServer({
       agent: successAgent(2),
       cwd: repoA,
@@ -494,7 +494,7 @@ describe("MCP Tier 1 operator parity", () => {
       const runId = started.payload.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.stages.some((s) => s.status === "waiting_for_input");
       });
 
@@ -521,7 +521,7 @@ describe("MCP Tier 1 operator parity", () => {
       expect(answered.payload).toEqual({ ok: true });
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
@@ -588,7 +588,7 @@ describe("MCP Tier 1 operator parity", () => {
       const runId = started.payload.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.active_feedback_loop?.state === "waiting_for_human";
       });
 
@@ -626,7 +626,7 @@ describe("MCP Tier 1 operator parity", () => {
       });
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
@@ -735,7 +735,7 @@ describe("MCP Tier 1 operator parity", () => {
         });
         const runId = started.payload.runId as string;
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           return detail.stages.some((s) => s.status === "waiting_for_input");
         });
         const answered = await mcpCall(base, "answer_gate", {
@@ -745,7 +745,7 @@ describe("MCP Tier 1 operator parity", () => {
         });
         expect(answered.isError).toBe(false);
         expect(answered.payload).toEqual({ ok: true });
-        await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+        await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
       } finally {
         await closeServer(server);
       }
@@ -774,7 +774,7 @@ describe("MCP Tier 1 operator parity", () => {
       });
       const runId = started.payload.runId as string;
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.stages.some((s) => s.status === "waiting_for_input");
       });
 
@@ -808,7 +808,7 @@ describe("MCP Tier 1 operator parity", () => {
         answer: freeTextAnswer,
       });
       expect(ok.isError).toBe(false);
-      await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
 
       const notWaiting = await mcpCall(base, "answer_gate", {
         runId,
@@ -843,7 +843,7 @@ describe("MCP Tier 1 operator parity", () => {
         const runId = started.payload.runId as string;
         await waitUntilIdleHealth(base);
 
-        await store.upsertVerificationCheckResult(runId, "clarify", {
+        await store.upsertVerificationCheckResult(LOCAL_OWNER, runId, "clarify", {
           check_id: "handoff",
           check_type: "payload_schema",
           status: "passed",
@@ -899,9 +899,10 @@ describe("MCP Tier 1 operator parity", () => {
         const runId = started.payload.runId as string;
         await waitUntilIdleHealth(base);
 
-        const second = await store.createStageExecution(runId, "clarify");
+        const second = await store.createStageExecution(LOCAL_OWNER, runId, "clarify");
         expect(second.attempt).toBe(2);
         await store.writeEnvelope(
+          LOCAL_OWNER,
           runId,
           "clarify",
           {
@@ -962,7 +963,7 @@ describe("MCP Tier 1 operator parity", () => {
         });
         expect(started.isError).toBe(false);
         const runId = started.payload.runId as string;
-        await waitFor(async () => (await store.readRunMeta(runId)).status === "failed");
+        await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "failed");
 
         const missingRetry = await mcpCall(base, "stage_action", {
           action: "retry",
@@ -983,8 +984,8 @@ describe("MCP Tier 1 operator parity", () => {
           stageId: "design-doc",
           attemptIndex: 2,
         });
-        await waitFor(async () => (await store.readRunMeta(runId)).status === "succeeded");
-        const design = (await store.readRun(runId)).stages.find(
+        await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "succeeded");
+        const design = (await store.readRun(LOCAL_OWNER, runId)).stages.find(
           (s) => s.stage_id === "design-doc",
         );
         expect(design?.envelope?.summary).toBe("design-ok-retry");
@@ -999,16 +1000,16 @@ describe("MCP Tier 1 operator parity", () => {
         task: { id: "rerun-me", goal: "again" },
       });
       const runId = started.payload.runId as string;
-      await waitFor(async () => (await store.readRunMeta(runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "succeeded");
 
       const rerun = await mcpCall(base, "start_run", { from_run: runId });
       expect(rerun.isError).toBe(false);
       const rerunId = rerun.payload.runId as string;
       expect(rerunId).not.toBe(runId);
-      await waitFor(async () => (await store.readRunMeta(rerunId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, rerunId)).status === "succeeded");
 
-      const original = await store.readRun(runId);
-      const copy = await store.readRun(rerunId);
+      const original = await store.readRun(LOCAL_OWNER, runId);
+      const copy = await store.readRun(LOCAL_OWNER, rerunId);
       expect(copy.pipeline_id).toBe(original.pipeline_id);
       expect(copy.task_yaml).toBe(original.task_yaml);
     });
@@ -1021,8 +1022,8 @@ describe("MCP Tier 1 operator parity", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(planted.runId, "build", { event: "started" });
-      await store.updateRunStatus(planted.runId, "running");
+      await store.appendStageEvent(LOCAL_OWNER, planted.runId, "build", { event: "started" });
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "running");
 
       const abandoned = await mcpCall(base, "abandon_stage", {
         runId: planted.runId,
@@ -1040,8 +1041,8 @@ describe("MCP Tier 1 operator parity", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(waitingPlant.runId, "clarify", { event: "started" });
-      await store.appendStageEvent(waitingPlant.runId, "clarify", {
+      await store.appendStageEvent(LOCAL_OWNER, waitingPlant.runId, "clarify", { event: "started" });
+      await store.appendStageEvent(LOCAL_OWNER, waitingPlant.runId, "clarify", {
         event: "waiting_for_input",
       });
       const abandonWaiting = await mcpCall(base, "abandon_stage", {
@@ -1360,7 +1361,7 @@ describe("MCP Tier 1 operator parity", () => {
             taskYaml: "id: t\ngoal: g\n",
             pipelinePath: path.join(catalogRoot, "pipelines", "docs-only.pipeline.yaml"),
           });
-          await store.updateRunStatus(a.runId, "succeeded");
+          await store.updateRunStatus(LOCAL_OWNER, a.runId, "succeeded");
           await new Promise((r) => setTimeout(r, 5));
           const b = await store.createRun({
             owner: LOCAL_OWNER,
@@ -1368,8 +1369,8 @@ describe("MCP Tier 1 operator parity", () => {
             taskYaml: "id: t\ngoal: g\n",
             pipelinePath: path.join(catalogRoot, "pipelines", "single.pipeline.yaml"),
           });
-          await store.updateRunStatus(b.runId, "failed");
-          const cutoff = (await store.readRunMeta(b.runId)).created_at;
+          await store.updateRunStatus(LOCAL_OWNER, b.runId, "failed");
+          const cutoff = (await store.readRunMeta(LOCAL_OWNER, b.runId)).created_at;
           return { a: a.runId, b: b.runId, cutoff };
         },
       },
@@ -1436,7 +1437,7 @@ describe("MCP Tier 2 wait_run", () => {
           stageId: "clarify",
           answer: freeTextAnswer,
         });
-        await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+        await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
 
         const alreadyTerminal = await mcpCall(base, "wait_run", {
           runId,
@@ -1476,7 +1477,7 @@ describe("MCP Tier 2 wait_run", () => {
         });
         const runId = started.payload.runId as string;
         await waitFor(async () =>
-          (await store.readRun(runId)).stages.some((s) => s.status === "waiting_for_input"),
+          (await store.readRun(LOCAL_OWNER, runId)).stages.some((s) => s.status === "waiting_for_input"),
         );
 
         const controller = new AbortController();
@@ -1491,7 +1492,7 @@ describe("MCP Tier 2 wait_run", () => {
         controller.abort();
         await settled;
 
-        const stillWaiting = await store.readRun(runId);
+        const stillWaiting = await store.readRun(LOCAL_OWNER, runId);
         expect(stillWaiting.status).toBe("running");
         expect(stillWaiting.stages.some((s) => s.status === "waiting_for_input")).toBe(true);
 
@@ -1507,7 +1508,7 @@ describe("MCP Tier 2 wait_run", () => {
           stageId: "clarify",
           answer: freeTextAnswer,
         });
-        await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+        await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
       },
     );
   });
@@ -1537,10 +1538,10 @@ async function seedSucceededStage(
   stageId: string,
   opts: { cost_usd?: number } = {},
 ) {
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 1 });
-  await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt: 1 });
-  await store.updateStageExecution(runId, stageId, 1, {
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 1 });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt: 1 });
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
     status: "succeeded",
     envelope: { status: "success", summary: "ok", artifacts: [] },
     ...(opts.cost_usd !== undefined ? { cost_usd: opts.cost_usd } : {}),

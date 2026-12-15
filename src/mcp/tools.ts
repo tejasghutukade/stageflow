@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerCatalogTools } from "./catalogTools.js";
@@ -125,6 +126,7 @@ export function registerMcpTools(
       const shuttingDown = (): boolean => deps.waitSignal?.aborted === true;
       const result = await waitRun({
         store,
+        owner: getRequestOwner(),
         runId,
         timeoutMs: timeout_ms,
         until,

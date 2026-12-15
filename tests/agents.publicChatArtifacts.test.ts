@@ -90,7 +90,7 @@ async function publish(
 ) {
   const store = createRunStore({ rootDir: home });
   try {
-    await store.ensureProject(project);
+    await store.ensureProject(LOCAL_OWNER, project);
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("expected a sqlite store");
     const roots = await catalogRootsForArtifacts(store);

@@ -8,6 +8,7 @@ import type { PipelineRunResult } from "../runtime/pipelineRunner.js";
 import type { BusyCode, StartRunResult } from "../runtime/runManager.js";
 import { redactString } from "../logging/redact.js";
 import { hostBaseUrl } from "../server/ensureGlobalService.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type CliRunReportIo = {
   log: (line: string) => void;
@@ -37,11 +38,12 @@ function questionLine(summary: string | undefined): string | undefined {
 /** Best-effort total cost for a run; undefined (not thrown) on any read failure or when no stage reported usage. */
 async function tryReadTotalCostUsd(
   store: Pick<RunStore, "readRun"> | undefined,
+  owner: OwnerScope,
   runId: string,
 ): Promise<number | undefined> {
   if (!store) return undefined;
   try {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(owner, runId);
     return detail.total_cost_usd;
   } catch {
     return undefined;
@@ -176,9 +178,10 @@ function baseRunCompletionPayload(
 async function formatRunCompletionJsonWithCost(
   result: PipelineRunResult,
   store: Pick<RunStore, "readRun"> | undefined,
+  owner: OwnerScope,
 ): Promise<string> {
   const totalCostUsd =
-    (await tryReadTotalCostUsd(store, result.runId)) ?? result.totalCostUsd;
+    (await tryReadTotalCostUsd(store, owner, result.runId)) ?? result.totalCostUsd;
   return stringify({
     ...baseRunCompletionPayload(result),
     ...(totalCostUsd !== undefined ? { total_cost_usd: totalCostUsd } : {}),
@@ -208,8 +211,9 @@ export async function withPublishedArtifacts<T extends { stage_id: string }>(
 async function formatRunCompletionJsonWithStages(
   result: PipelineRunResult,
   store: Pick<RunStore, "readRun">,
+  owner: OwnerScope,
 ): Promise<string> {
-  const detail = await store.readRun(result.runId);
+  const detail = await store.readRun(owner, result.runId);
   const projection = projectRun(detail);
   return stringify({
     ...baseRunCompletionPayload(result),
@@ -330,7 +334,7 @@ export async function reportCliRun(
       }
       try {
         options.io.log(
-          await formatRunCompletionJsonWithStages(event.result, options.store),
+          await formatRunCompletionJsonWithStages(event.result, options.store, LOCAL_OWNER),
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -340,11 +344,11 @@ export async function reportCliRun(
         return 1;
       }
     } else {
-      options.io.log(await formatRunCompletionJsonWithCost(event.result, options.store));
+      options.io.log(await formatRunCompletionJsonWithCost(event.result, options.store, LOCAL_OWNER));
     }
   } else {
     const totalCostUsd =
-      (await tryReadTotalCostUsd(options.store, event.result.runId)) ??
+      (await tryReadTotalCostUsd(options.store, LOCAL_OWNER, event.result.runId)) ??
       event.result.totalCostUsd;
     writeCompletionHuman(event.result, options.io, totalCostUsd);
   }

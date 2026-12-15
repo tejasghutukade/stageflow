@@ -52,7 +52,7 @@ async function prepareWaitForHumanRun(policyOverrides?: Partial<FeedbackLoopConf
     store,
     task,
     loaded,
-    run: { runId: run.runId, workspaceDir: run.workspaceDir },
+    run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
   };
 }
 
@@ -134,7 +134,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(agent.openCounts.get("review")).toBe(2);
     expect(agent.openCounts.get("submit") ?? 0).toBe(0);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.active_feedback_loop?.state).toBe("waiting_for_human");
     expect(detail.active_feedback_loop?.deferred_send_back?.target).toBe(
       "implement",
@@ -199,7 +199,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(agent.openCounts.get("review")).toBe(3);
     expect(agent.openCounts.get("submit")).toBe(1);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     const history = detail.feedback_loops![0]!;
     expect(history.loop.state).toBe("continued");
     expect(history.loop.policy.max_replays).toBe(2);
@@ -208,6 +208,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(replay1Source?.status).not.toBe("waiting");
     expect(replay1Source?.status).not.toBe("running");
     const events = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
       prepared.run.runId,
       "review",
     );
@@ -256,7 +257,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(agent.openCounts.get("review")).toBe(2);
     expect(agent.openCounts.get("submit")).toBe(1);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     const history = detail.feedback_loops![0]!;
     expect(history.loop.state).toBe("continued");
     expect(history.loop.deferred_send_back?.target).toBe("implement");
@@ -277,6 +278,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(projectedPass?.status).toBe("succeeded");
     expect(projectedPass?.finished_at).toBeTruthy();
     const events = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
       prepared.run.runId,
       "review",
     );
@@ -327,7 +329,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(result.reason).toMatch(/abandoned/i);
     expect(agent.openCounts.get("submit") ?? 0).toBe(0);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.status).toBe("failed");
     expect(detail.feedback_loops![0]!.loop.state).toBe("abandoned");
     expect(detail.feedback_loops![0]!.replays[0]?.replay.status).toBe("failed");
@@ -337,6 +339,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(sourcePass?.status).toBe("failed");
     expect(sourcePass?.finished_at).toBeTruthy();
     const events = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
       prepared.run.runId,
       "review",
     );
@@ -375,7 +378,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     });
     expect(waiting.outcome).toBe("waiting");
 
-    const parked = await prepared.store.readRun(prepared.run.runId);
+    const parked = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     const loopId = parked.active_feedback_loop?.loop_id;
     expect(loopId).toBeTruthy();
 
@@ -384,12 +387,14 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const [first, second] = await Promise.all([
       resolveFeedbackLoopDecision({
+        owner: LOCAL_OWNER,
         store: storeA,
         runId: prepared.run.runId,
         loopId,
         decision: "continue",
       }),
       resolveFeedbackLoopDecision({
+        owner: LOCAL_OWNER,
         store: storeB,
         runId: prepared.run.runId,
         loopId,
@@ -407,9 +412,9 @@ describe("runtime feedback-loop wait_for_human", () => {
       );
     }
 
-    const detail = await storeB.readRun(prepared.run.runId);
+    const detail = await storeB.readRun(LOCAL_OWNER, prepared.run.runId);
     const loopState = detail.feedback_loops![0]!.loop.state;
-    const events = await storeB.listStageEvents(prepared.run.runId, "review");
+    const events = await storeB.listStageEvents(LOCAL_OWNER, prepared.run.runId, "review");
     const decidedEvents = events.filter(
       (e) => e.event === "feedback_loop_decided",
     );
@@ -462,6 +467,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(waiting.outcome).toBe("waiting");
 
     const decided = await resolveFeedbackLoopDecision({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       decision: "continue",
@@ -470,7 +476,7 @@ describe("runtime feedback-loop wait_for_human", () => {
     expect(decided.ok).toBe(true);
     if (decided.ok) expect(decided.effect).toBe("continued");
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.active_feedback_loop).toBeUndefined();
     expect(detail.feedback_loops![0]!.loop.state).toBe("continued");
     expect(detail.stages.find((s) => s.stage_id === "review")?.status).toBe(
@@ -484,6 +490,7 @@ describe("runtime feedback-loop wait_for_human", () => {
       history.loop.deferred_send_back?.feedback_envelope,
     );
     const events = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
       prepared.run.runId,
       "review",
     );

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
 import { runHiddenFrom } from "../src/owner/runOwner.js";
 import type { RunMeta } from "../src/runstore/port.js";
 
 const storeWith = (read: (runId: string) => Promise<Pick<RunMeta, "ownerScope">>) => ({
-  readRunMeta: read as (runId: string) => Promise<RunMeta>,
+  readRunMeta: ((_owner: unknown, runId: string) => read(runId)) as unknown as (owner: OwnerScope, runId: string) => Promise<RunMeta>,
 });
 
 describe("runHiddenFrom", () => {

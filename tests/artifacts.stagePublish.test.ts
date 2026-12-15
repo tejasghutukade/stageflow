@@ -442,7 +442,7 @@ async function openStore(): Promise<{ store: RunStore; project: string }> {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -692,14 +692,14 @@ describe("expect attempts and eval publishes", () => {
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
     });
-    expect(await store.readRunIdentity(evalRun.runId)).toMatchObject({
+    expect(await store.readRunIdentity(LOCAL_OWNER, evalRun.runId)).toMatchObject({
       pipelineId: "publish-note",
       projectRoot: project,
       origin: "eval",
       finishedAt: null,
     });
-    expect((await store.readRunIdentity(normal.runId))?.origin).not.toBe("eval");
-    expect(await store.readRunIdentity("no-such-run")).toBeUndefined();
+    expect((await store.readRunIdentity(LOCAL_OWNER, normal.runId))?.origin).not.toBe("eval");
+    expect(await store.readRunIdentity(LOCAL_OWNER, "no-such-run")).toBeUndefined();
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
@@ -806,8 +806,8 @@ describe("expect attempts and eval publishes", () => {
       await rm(projectA, { recursive: true, force: true });
       await rm(projectB, { recursive: true, force: true });
     });
-    const rootA = await store.ensureProject(projectA);
-    const rootB = await store.ensureProject(projectB);
+    const rootA = await store.ensureProject(LOCAL_OWNER, projectA);
+    const rootB = await store.ensureProject(LOCAL_OWNER, projectB);
     const db = sqliteConnectionFromStore(store)!;
     const roots = await catalogRootsForArtifacts(store);
     const runA = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "pipe-p", taskYaml: "id: t\ngoal: g\n", projectRoot: rootA });

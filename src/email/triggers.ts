@@ -14,6 +14,7 @@ import type { TaskFile } from "../types/task.js";
 import type { EmailAccounts } from "./accounts.js";
 import { emailAwait } from "./emailEffect.js";
 import { EmailError, type EmailMailbox, type EmailReceivedEvent, type EmailMessageRef } from "./port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 const replayInput = z.object({
   accountId: z.string().min(1), folder: z.string().min(1).max(200),
@@ -479,7 +480,13 @@ export class EmailTriggers {
 
   private dispatch(dispatch: StoredDispatch): Promise<void> {
     return emailAwait(async () => {
-    const existing = await this.options.store.findRunByDispatchKey?.(dispatch.dispatchKey);
+    let owner: OwnerScope;
+    try {
+      owner = await resolveOwnerOrThrow(this.options.ownerResolver, { surface: "trigger", callerId: null, triggerId: dispatch.triggerId });
+    } catch {
+      this.saveOutcome(dispatch, "pending", "EMAIL_STORAGE_FAILED"); return;
+    }
+    const existing = await this.options.store.findRunByDispatchKey?.(owner, dispatch.dispatchKey);
     if (existing) { this.saveStarted(dispatch, existing.runId, "EMAIL_TRIGGER_EXISTING_RUN"); return; }
     if (this.stopped || !this.isPending(dispatch)) return;
     const current = this.list().find(rule => rule.triggerId === dispatch.triggerId);
@@ -521,7 +528,6 @@ export class EmailTriggers {
     let result;
     try {
       const { revision, channel } = dispatch.rule;
-      const owner = await resolveOwnerOrThrow(this.options.ownerResolver, { surface: "trigger", callerId: null, triggerId: dispatch.triggerId });
       result = await this.options.manager.startRun({ pipeline: dispatch.rule.pipeline, taskYaml: taskFileToYaml(task), projectRoot: this.options.cwd, dispatchKey: dispatch.dispatchKey, owner,
         ...(revision !== undefined ? { revision: { hash: revision } } : channel !== undefined ? { revision: { channel } } : {}) });
     } catch (error) {
@@ -529,7 +535,7 @@ export class EmailTriggers {
         error instanceof PipelineValidationError ? "EMAIL_TRIGGER_TARGET_INVALID" : "EMAIL_STORAGE_FAILED"); return;
     }
     if (!result.ok) {
-      const claimed = await this.options.store.findRunByDispatchKey?.(dispatch.dispatchKey);
+      const claimed = await this.options.store.findRunByDispatchKey?.(owner, dispatch.dispatchKey);
       if (claimed) {
         this.saveStarted(dispatch, claimed.runId, "EMAIL_TRIGGER_EXISTING_RUN"); return;
       }

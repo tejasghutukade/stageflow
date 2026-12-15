@@ -514,8 +514,8 @@ describe("run projection", () => {
       },
       "succeeded",
     );
-    const summary = (await store.listRuns()).find((r) => r.run_id === runId);
-    const detail = await store.readRun(runId);
+    const summary = (await store.listRuns(LOCAL_OWNER)).find((r) => r.run_id === runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(summary?.status).toBe("succeeded");
     expect(detail.status).toBe("succeeded");
     expect(detail.stages.find((s) => s.stage_id === "research")?.status).toBe(
@@ -533,8 +533,8 @@ describe("run projection", () => {
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "operator_prompt",
       prompt: {
         kind: "free_text",
@@ -542,12 +542,12 @@ describe("run projection", () => {
         message: "What should the module name be?",
       },
     });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
-    const summary = (await store.listRuns()).find((r) => r.run_id === run.runId);
-    const detail = await store.readRun(run.runId);
+    const summary = (await store.listRuns(LOCAL_OWNER)).find((r) => r.run_id === run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
 
     expect(summary).toBeDefined();
     expect(triage(detail)).toEqual(triage(summary!));
@@ -567,9 +567,9 @@ describe("syncRunStatusFromStages", () => {
       taskYaml: "id: t\ngoal: test\n",
       taskId: "t",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
-    await syncRunStatusFromStages(store, run.runId);
-    const runMeta = await store.readRunMeta(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
+    await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
+    const runMeta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(runMeta.status).toBe("succeeded");
   });
 });

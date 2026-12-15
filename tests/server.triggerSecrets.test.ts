@@ -42,7 +42,7 @@ async function withService(fn: (ctx: { root: string; url: string }) => Promise<v
     const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-secrets-"));
     bindStageflowHomeForTests(homeRoot);
     const store = createRunStore({ rootDir: homeRoot });
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const service = await startTestService(store, scriptedFakeAgent([]), root);
     try {
       await fn({ root, url: service.baseUrl });

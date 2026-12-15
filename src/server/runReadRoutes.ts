@@ -55,7 +55,7 @@ export async function handleRunReadRoutes(
 ): Promise<boolean> {
   const { store } = deps;
   if (method === "GET" && pathname === "/api/runs") {
-    const filter: ListRunsFilter = { owner: getRequestOwner() };
+    const filter: ListRunsFilter = {};
     const status = url.searchParams.get("status");
     const since = url.searchParams.get("since");
     const pipeline = url.searchParams.get("pipeline");
@@ -68,7 +68,7 @@ export async function handleRunReadRoutes(
     if (origin === "eval" || origin === "any") filter.origin = origin;
     json(res, 200, {
       runs: await runsGetCall(() =>
-        store.listRuns(filter),
+        store.listRuns(getRequestOwner(), filter),
       ),
     });
     return true;
@@ -85,14 +85,14 @@ export async function handleRunReadRoutes(
     try {
       const mediaType = artifactMediaType(artifactPath);
       if (mediaType !== undefined) {
-        const bytes = await runsGetCall(() => readRunArtifactBytes(store, runId, artifactPath));
+        const bytes = await runsGetCall(() => readRunArtifactBytes(store, getRequestOwner(), runId, artifactPath));
         res.writeHead(200, {
           "Content-Type": mediaType,
           "Content-Length": bytes.length,
         });
         res.end(bytes);
       } else {
-        const content = await runsGetCall(() => readRunArtifact(store, runId, artifactPath));
+        const content = await runsGetCall(() => readRunArtifact(store, getRequestOwner(), runId, artifactPath));
         if (isHtmlContentPath(artifactPath)) {
           res.writeHead(200, {
             "Content-Type": "text/plain; charset=utf-8",
@@ -117,7 +117,7 @@ export async function handleRunReadRoutes(
   if (method === "GET" && changesMatch) {
     const runId = decodePathSegment(changesMatch[1] ?? "");
     try {
-      const result = await runsGetCall(() => listCheckoutChanges(store, runId));
+      const result = await runsGetCall(() => listCheckoutChanges(store, getRequestOwner(), runId));
       if (!result.ok) {
         json(res, result.status, {
           error: result.error,
@@ -150,7 +150,7 @@ export async function handleRunReadRoutes(
         ? Number(maxBytesRaw)
         : undefined;
     try {
-      const result = await runsGetCall(() => getRunDiff(store, runId, {
+      const result = await runsGetCall(() => getRunDiff(store, getRequestOwner(), runId, {
         mode,
         path: filterPath ?? undefined,
         maxBytes:
@@ -190,7 +190,7 @@ export async function handleRunReadRoutes(
       return true;
     }
     try {
-      const result = await runsGetCall(() => readCheckoutFileBytes(store, runId, filePath));
+      const result = await runsGetCall(() => readCheckoutFileBytes(store, getRequestOwner(), runId, filePath));
       if (!result.ok) {
         json(res, result.status, {
           error: result.error,
@@ -230,7 +230,7 @@ export async function handleRunReadRoutes(
     const runId = decodePathSegment(verificationMatch[1] ?? "");
     const stageId = decodePathSegment(verificationMatch[2] ?? "");
     try {
-      json(res, 200, await runsGetCall(() => readStageVerificationHistory(store, runId, stageId)));
+      json(res, 200, await runsGetCall(() => readStageVerificationHistory(store, getRequestOwner(), runId, stageId)));
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
       json(res, mapped.status, { error: mapped.error });
@@ -242,7 +242,7 @@ export async function handleRunReadRoutes(
   if (method === "GET" && exportMatch) {
     const runId = decodePathSegment(exportMatch[1] ?? "");
     try {
-      const detail = await runsGetCall(() => store.readRun(runId));
+      const detail = await runsGetCall(() => store.readRun(getRequestOwner(), runId));
       json(res, 200, buildRunExportPayload(detail));
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
@@ -257,7 +257,7 @@ export async function handleRunReadRoutes(
   if (method === "GET" && debugBundleMatch) {
     const runId = decodePathSegment(debugBundleMatch[1] ?? "");
     try {
-      json(res, 200, await runsGetCall(() => buildDebugBundle(store, runId)));
+      json(res, 200, await runsGetCall(() => buildDebugBundle(store, getRequestOwner(), runId)));
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
       json(res, mapped.status, { error: mapped.error });
@@ -269,7 +269,7 @@ export async function handleRunReadRoutes(
     const rest = pathname.slice("/api/runs/".length);
     if (rest && !rest.includes("/")) {
       try {
-        const detail = await runsGetCall(() => store.readRun(decodePathSegment(rest)));
+        const detail = await runsGetCall(() => store.readRun(getRequestOwner(), decodePathSegment(rest)));
         json(res, 200, await withPublishedStageArtifacts(store, decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });

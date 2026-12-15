@@ -46,6 +46,7 @@ async function fetch(input: string | URL | Request, init?: RequestInit): Promise
 }
 import type { TriggerListItem } from "../server/triggerRoutes.js";
 import type { TaskFile } from "../types/task.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 async function postJson(
   base: string,
@@ -140,7 +141,7 @@ export async function httpReadRun(base: string, runId: string): Promise<RunDetai
 
 /** Thin RunStore-shaped reader backed by the global service, for the CLI output helpers that only need `readRun`. */
 export function httpStoreReader(base: string): Pick<RunStore, "readRun"> {
-  return { readRun: (runId: string) => httpReadRun(base, runId) };
+  return { readRun: (_owner: OwnerScope, runId: string) => httpReadRun(base, runId) };
 }
 
 function isRunTerminal(detail: RunDetail): boolean {

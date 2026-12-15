@@ -22,6 +22,7 @@ import {
   releaseHold,
   type ReplayScheduleHandle,
 } from "./replayLifecycle.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type FeedbackLoopDecisionKind = "extend" | "continue" | "abandon";
 
@@ -71,16 +72,18 @@ const DECISION_CONFLICT =
 
 async function appendFeedbackLoopDecided(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   loop: FeedbackLoopRecord,
   decision: FeedbackLoopDecisionKind,
   reason?: string,
 ): Promise<void> {
-  const latest = await store.getLatestStageExecution(runId, loop.source_stage_id);
+  const latest = await store.getLatestStageExecution(owner, runId, loop.source_stage_id);
   const attempt = latest?.attempt;
   const eventOptions = attempt !== undefined ? { attempt } : undefined;
   const trimmed = reason?.trim();
   await store.appendStageEvent(
+    owner,
     runId,
     loop.source_stage_id,
     {
@@ -95,16 +98,18 @@ async function appendFeedbackLoopDecided(
 
 async function clearSourceWaiting(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   sourceStageId: string,
   nextStatus: Extract<StageSnapshot["status"], "succeeded" | "failed">,
   reason?: string,
 ): Promise<void> {
-  const latest = await store.getLatestStageExecution(runId, sourceStageId);
+  const latest = await store.getLatestStageExecution(owner, runId, sourceStageId);
   const attempt = latest?.attempt;
   const eventOptions = attempt !== undefined ? { attempt } : undefined;
   if (nextStatus === "failed") {
     await store.appendStageEvent(
+      owner,
       runId,
       sourceStageId,
       {
@@ -115,6 +120,7 @@ async function clearSourceWaiting(
     );
   } else {
     await store.appendStageEvent(
+      owner,
       runId,
       sourceStageId,
       { event: "succeeded" },
@@ -122,7 +128,7 @@ async function clearSourceWaiting(
     );
   }
   if (latest !== null && latest !== undefined) {
-    await store.updateStageExecution(runId, sourceStageId, latest.attempt, {
+    await store.updateStageExecution(owner, runId, sourceStageId, latest.attempt, {
       status: nextStatus,
       ...(nextStatus === "failed"
         ? { finished_at: new Date().toISOString() }
@@ -133,6 +139,7 @@ async function clearSourceWaiting(
 
 async function resolveSourceNode(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   sourceStageId: string,
   schedule?: FeedbackLoopDecisionScheduleContext,
@@ -147,7 +154,7 @@ async function resolveSourceNode(
       sourceNode: schedule.sourceNode,
     };
   }
-  const meta = await store.readRunMeta(runId);
+  const meta = await store.readRunMeta(owner, runId);
   const dag = meta.pipeline_dag;
   if (dag === undefined || dag === null) {
     return {
@@ -167,14 +174,16 @@ async function resolveSourceNode(
 
 export async function resolveFeedbackLoopDecision(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   decision: FeedbackLoopDecisionKind;
   loopId?: string;
   reason?: string;
   schedule?: FeedbackLoopDecisionScheduleContext;
 }): Promise<ResolveFeedbackLoopDecisionResult> {
+  const { owner } = options;
   const { store, runId, decision, schedule } = options;
-  const loops = await store.listFeedbackLoops(runId);
+  const loops = await store.listFeedbackLoops(owner, runId);
   const loop =
     options.loopId !== undefined
       ? loops.find((entry) => entry.loop_id === options.loopId)
@@ -208,6 +217,7 @@ export async function resolveFeedbackLoopDecision(options: {
     }
     const resolved = await resolveSourceNode(
       store,
+      owner,
       runId,
       loop.source_stage_id,
       schedule,
@@ -219,6 +229,7 @@ export async function resolveFeedbackLoopDecision(options: {
       max_replays: loop.policy.max_replays + 1,
     };
     const casOk = await store.updateFeedbackLoop(
+      owner,
       runId,
       loop.loop_id,
       {
@@ -235,15 +246,17 @@ export async function resolveFeedbackLoopDecision(options: {
     }
     await appendFeedbackLoopDecided(
       store,
+      owner,
       runId,
       loop,
       "extend",
       options.reason,
     );
-    await clearSourceWaiting(store, runId, loop.source_stage_id, "succeeded");
+    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded");
 
     if (schedule === undefined) {
       const applied = await applySendBack({
+        owner,
         store,
         runId,
         sourceNode: resolved.sourceNode,
@@ -265,7 +278,7 @@ export async function resolveFeedbackLoopDecision(options: {
           reason: "extend still exceeded max_replays after bump",
         };
       }
-      const updated = await store.getFeedbackLoop(runId, loop.loop_id);
+      const updated = await store.getFeedbackLoop(owner, runId, loop.loop_id);
       return {
         ok: true,
         effect: "extended",
@@ -276,6 +289,7 @@ export async function resolveFeedbackLoopDecision(options: {
 
     const handle: ReplayScheduleHandle = { feedback: schedule.feedback };
     const applied = await applySendBack({
+      owner,
       store,
       runId,
       sourceNode: resolved.sourceNode,
@@ -298,7 +312,7 @@ export async function resolveFeedbackLoopDecision(options: {
       };
     }
 
-    const updated = await store.getFeedbackLoop(runId, loop.loop_id);
+    const updated = await store.getFeedbackLoop(owner, runId, loop.loop_id);
     return {
       ok: true,
       effect: "extended",
@@ -310,6 +324,7 @@ export async function resolveFeedbackLoopDecision(options: {
   if (decision === "continue") {
     const deferred = loop.deferred_send_back;
     const casOk = await store.updateFeedbackLoop(
+      owner,
       runId,
       loop.loop_id,
       { state: "continued" },
@@ -323,14 +338,16 @@ export async function resolveFeedbackLoopDecision(options: {
     }
     await appendFeedbackLoopDecided(
       store,
+      owner,
       runId,
       loop,
       "continue",
       options.reason,
     );
-    await terminalizeCurrentFeedbackReplay(store, runId, loop, "completed");
-    await clearSourceWaiting(store, runId, loop.source_stage_id, "succeeded");
+    await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "completed");
+    await clearSourceWaiting(store, owner, runId, loop.source_stage_id, "succeeded");
     await updateFeedbackReplaySourcePass({
+      owner,
       store,
       runId,
       loop,
@@ -353,7 +370,7 @@ export async function resolveFeedbackLoopDecision(options: {
       }
       releaseHold({ feedback: schedule.feedback });
     }
-    const updated = await store.getFeedbackLoop(runId, loop.loop_id);
+    const updated = await store.getFeedbackLoop(owner, runId, loop.loop_id);
     return { ok: true, effect: "continued", loop: updated };
   }
 
@@ -361,6 +378,7 @@ export async function resolveFeedbackLoopDecision(options: {
     options.reason?.trim() ||
     `feedback loop abandoned after max_replays (${loop.policy.max_replays})`;
   const casOk = await store.updateFeedbackLoop(
+    owner,
     runId,
     loop.loop_id,
     { state: "abandoned" },
@@ -374,20 +392,23 @@ export async function resolveFeedbackLoopDecision(options: {
   }
   await appendFeedbackLoopDecided(
     store,
+    owner,
     runId,
     loop,
     "abandon",
     abandonReason,
   );
-  await terminalizeCurrentFeedbackReplay(store, runId, loop, "failed");
+  await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "failed");
   await clearSourceWaiting(
     store,
+    owner,
     runId,
     loop.source_stage_id,
     "failed",
     abandonReason,
   );
   await updateFeedbackReplaySourcePass({
+    owner,
     store,
     runId,
     loop,
@@ -401,10 +422,10 @@ export async function resolveFeedbackLoopDecision(options: {
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      yield* runStore.updateRunStatus(runId, "failed");
+      yield* runStore.updateRunStatus(owner, runId, "failed");
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
-  const updated = await store.getFeedbackLoop(runId, loop.loop_id);
+  const updated = await store.getFeedbackLoop(owner, runId, loop.loop_id);
   return {
     ok: true,
     effect: "abandoned",

@@ -79,14 +79,14 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.ensureStageWorkspace(run.runId, "other");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "other");
     for (const ev of events) {
-      await store.appendStageEvent(run.runId, "clarify", ev);
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", ev);
     }
-    await appendOperatorPrompt(store, run.runId, "other", free.prompt);
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "other", free.prompt);
 
-    const clarifyEvents = await store.listStageEvents(run.runId, "clarify");
+    const clarifyEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(listQaExchanges(clarifyEvents)).toHaveLength(3);
     expect(clarifyEvents.map((e) => e.event).filter((e) => e.startsWith("operator_"))).toEqual([
       "operator_prompt",
@@ -96,7 +96,7 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
       "operator_prompt",
     ]);
 
-    const otherEvents = await store.listStageEvents(run.runId, "other");
+    const otherEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "other");
     expect(otherEvents.map((e) => e.event)).toEqual(["operator_prompt"]);
     expect(listQaExchanges(otherEvents)).toEqual([
       { prompt: free.prompt, answer: null },
@@ -113,21 +113,21 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt);
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
-    const pendingDetail = await store.readRun(run.runId);
+    const pendingDetail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(pendingDetail.stages[0]?.pending_prompt).toEqual(prompt);
     expect(derivePendingPrompt(pendingDetail.stages[0]!.events)).toEqual(prompt);
 
-    await appendOperatorAnswer(store, run.runId, "clarify", answer);
-    await store.appendStageEvent(run.runId, "clarify", { event: "resumed" });
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", answer);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "resumed" });
 
-    const cleared = await store.readRun(run.runId);
+    const cleared = await store.readRun(LOCAL_OWNER, run.runId);
     expect(cleared.stages[0]?.pending_prompt).toBeUndefined();
     expect(derivePendingPrompt(cleared.stages[0]!.events)).toBeNull();
     expect(listQaExchanges(cleared.stages[0]!.events)).toEqual([
@@ -145,14 +145,14 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt);
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt);
 
-    const pending = await store.readRun(run.runId);
+    const pending = await store.readRun(LOCAL_OWNER, run.runId);
     expect(pending.stages[0]?.pending_prompt).toEqual(prompt);
 
-    await appendOperatorAnswer(store, run.runId, "clarify", answer);
-    const cleared = await store.readRun(run.runId);
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", answer);
+    const cleared = await store.readRun(LOCAL_OWNER, run.runId);
     expect(cleared.stages[0]?.pending_prompt).toBeUndefined();
   });
 
@@ -223,16 +223,16 @@ describe("qaTrail derivePendingPrompt / listQaExchanges", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt);
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await appendOperatorAnswer(store, run.runId, "clarify", answer);
-    await store.appendStageEvent(run.runId, "clarify", { event: "resumed" });
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", answer);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "resumed" });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const stage = detail.stages[0]!;
     expect(stage.events.map((e) => e.event)).toEqual([
       "started",

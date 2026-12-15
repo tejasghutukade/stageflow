@@ -12,6 +12,7 @@ import { writeAudit } from "../logging/audit.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
 import { runsGetCall, readJsonBody, type Json } from "./routeSupport.js";
 import type { Logger } from "../logging/logger.js";
+import { getRequestOwner } from "../owner/context.js";
 
 export async function handleHostDataRoutes(
   req: IncomingMessage,
@@ -178,6 +179,7 @@ export async function handleHostDataRoutes(
     try {
       for await (const line of iterateExportNdjson({
         store,
+        owner: getRequestOwner(),
         filter: Object.keys(filter).length > 0 ? filter : undefined,
       })) {
         if (req.aborted || res.writableEnded || res.destroyed) {

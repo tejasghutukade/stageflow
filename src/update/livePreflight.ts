@@ -5,7 +5,7 @@ import { runEffect } from "../effect/runEffect.js";
 import type { AgentAuthorChat } from "../agents/authorChat.js";
 import type { AgentHostContext } from "../agents/hostContext.js";
 import type { GuideChat } from "../guide/chat.js";
-import { projectWaitingGates } from "../runread/waitingGates.js";
+import { projectWaitingGatesAllOwners } from "../runread/waitingGates.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { EvalRunManager } from "../evals/manager.js";
@@ -15,6 +15,7 @@ import type { UpdatePreflightReaders, UpdatePreflightSignals } from "./preflight
 import { installPathsFor, readPosixProcessList } from "./processList.js";
 import type { InstallDescriptor } from "./types.js";
 import { UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS } from "./constants.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 const statfsAsync = promisify(statfs);
 
@@ -34,6 +35,8 @@ async function readFreeBytes(homeDir: string): Promise<number> {
 
 export type LivePreflightHost = {
   homeDir: string;
+  /** The Host's owner: the trigger sources record their triggers under it. */
+  owner: OwnerScope;
   cwd: string;
   store: RunStore;
   manager: RunManager;
@@ -68,12 +71,13 @@ export function createLivePreflightSignals(host: LivePreflightHost): UpdatePrefl
       (host.agentAuthorChat?.turnsInFlight() ?? 0) + (host.guideChat?.turnsInFlight() ?? 0),
     updateInProgress: () => host.updateInProgress?.() ?? false,
     hitlGatesWaitingCount: async () => {
-      const gates = await projectWaitingGates(host.store);
+      const gates = await projectWaitingGatesAllOwners(host.store);
       return gates.length;
     },
     triggersDueSoonCount: async () =>
       countScheduledTriggersDueWithin(
         host.store,
+        host.owner,
         host.cwd,
         now(),
         UPDATE_PREFLIGHT_TRIGGER_WINDOW_MS,

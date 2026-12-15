@@ -12,6 +12,7 @@ import { buildRunExportPayload } from "../runstore/exportRunPayload.js";
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 
 
 function exportRunCall<A>(run: () => Promise<A>): Promise<A> {
@@ -178,7 +179,7 @@ export async function runExportRunCommand(
   const store = opened.store;
 
   try {
-    const detail = await exportRunCall(() => store.readRun(runId));
+    const detail = await exportRunCall(() => store.readRun(LOCAL_OWNER, runId));
     assertRunExportable(detail.status, runId);
     const projection = buildRunExportPayload(detail);
     const json = JSON.stringify(projection, null, 2);

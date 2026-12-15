@@ -83,7 +83,7 @@ export class NextEngineHost {
    * (the SQLite store's). A Host on other stores passes the `RunEventStore` it was given.
    */
   constructor(
-    private readonly load: (runId: string) => Promise<NextEngineRunContext | undefined>,
+    private readonly load: (owner: OwnerScope, runId: string) => Promise<NextEngineRunContext | undefined>,
     private readonly events: (store: RunStore) => RunEventStore | undefined = runEventStoreFromStore,
   ) {}
 
@@ -92,16 +92,18 @@ export class NextEngineHost {
     return this.drive(ctx.runId);
   }
 
-  async resumeRunning(runIds: readonly string[]): Promise<Array<{ runId: string; done: Promise<PipelineRunResult> }>> {
-    const started: Array<{ runId: string; done: Promise<PipelineRunResult> }> = [];
-    for (const runId of runIds) {
+  async resumeRunning(
+    runs: ReadonlyArray<{ owner: OwnerScope; runId: string }>,
+  ): Promise<Array<{ owner: OwnerScope; runId: string; done: Promise<PipelineRunResult> }>> {
+    const started: Array<{ owner: OwnerScope; runId: string; done: Promise<PipelineRunResult> }> = [];
+    for (const { owner, runId } of runs) {
       try {
-        const ctx = await this.load(runId);
+        const ctx = await this.load(owner, runId);
         if (ctx === undefined) continue;
         this.remember(ctx);
         const done = this.drive(runId);
         void done.catch((error: unknown) => logDriveFailure(runId, error));
-        started.push({ runId, done });
+        started.push({ owner, runId, done });
       } catch (error) {
         log.child({ run_id: runId }).error(
           "engine.next_resume_skipped",
@@ -122,32 +124,32 @@ export class NextEngineHost {
     return this.live.has(runId);
   }
 
-  async retry(runId: string, stageId: string, wait = true): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+  async retry(owner: OwnerScope, runId: string, stageId: string, wait = true): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       retryStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
     );
     if (failed) return failed;
-    const latest = await live.ctx.store.getLatestStageExecution(runId, stageId).catch(() => null);
+    const latest = await live.ctx.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
     await this.follow(runId, wait);
     return { ok: true, runId, stageId, attemptIndex: (latest?.attempt ?? 0) + 1 };
   }
 
-  async resume(runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+  async resume(owner: OwnerScope, runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       resumeStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
     );
     if (failed) return failed;
-    const latest = await live.ctx.store.getLatestStageExecution(runId, stageId).catch(() => null);
+    const latest = await live.ctx.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
     await this.follow(runId, false);
     return { ok: true, runId, stageId, attemptIndex: latest?.attempt ?? 1 };
   }
 
-  async abandon(runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+  async abandon(owner: OwnerScope, runId: string, stageId: string): Promise<{ ok: true; runId: string; stageId: string } | EngineActionFailure> {
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       abandonStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
@@ -158,12 +160,13 @@ export class NextEngineHost {
   }
 
   async recover(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     action: "retry" | "stop",
     guidance?: string,
   ): Promise<{ ok: true; runId: string; stageId: string; attemptIndex: number } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       decideRecovery({
@@ -177,17 +180,18 @@ export class NextEngineHost {
       }),
     );
     if (failed) return failed;
-    const latest = await live.ctx.store.getLatestStageExecution(runId, stageId).catch(() => null);
+    const latest = await live.ctx.store.getLatestStageExecution(owner, runId, stageId).catch(() => null);
     await this.follow(runId, false);
     return { ok: true, runId, stageId, attemptIndex: action === "stop" ? (latest?.attempt ?? 1) : (latest?.attempt ?? 0) + 1 };
   }
 
   async answer(
+    owner: OwnerScope,
     runId: string,
     gateId: string,
     answer: unknown,
   ): Promise<{ ok: true } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       answerGate({ store: events, owner: live.ctx.owner, runId, gateId, answer, at: now() }),
@@ -198,12 +202,13 @@ export class NextEngineHost {
   }
 
   async decideLoop(
+    owner: OwnerScope,
     runId: string,
     sourceStageId: string,
     decision: "extend" | "continue" | "abandon",
     reason?: string,
   ): Promise<{ ok: true; loopId: string } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
     const failed = await this.append(live, (events) =>
       decideFeedbackLoop({
@@ -221,11 +226,11 @@ export class NextEngineHost {
     return { ok: true, loopId: `loop:${sourceStageId}` };
   }
 
-  async cancel(runId: string, reason: string): Promise<{ ok: true; runId: string } | EngineActionFailure> {
-    const live = await this.ensure(runId);
+  async cancel(owner: OwnerScope, runId: string, reason: string): Promise<{ ok: true; runId: string } | EngineActionFailure> {
+    const live = await this.ensure(owner, runId);
     if (live === undefined) return { ok: false, reason: `Run not found: ${runId}`, status: 404, code: "run_not_found" };
-    await live.ctx.store.updateRunStatus(runId, "cancelled");
-    await live.ctx.store.setCancelReason(runId, reason);
+    await live.ctx.store.updateRunStatus(owner, runId, "cancelled");
+    await live.ctx.store.setCancelReason(owner, runId, reason);
     live.controller.abort();
     await this.follow(runId, false);
     return { ok: true, runId };
@@ -247,10 +252,11 @@ export class NextEngineHost {
     return created;
   }
 
-  private async ensure(runId: string): Promise<Live | undefined> {
+  /** The run's live loop when `owner` started it; another owner's run is not found. */
+  private async ensure(owner: OwnerScope, runId: string): Promise<Live | undefined> {
     const existing = this.live.get(runId);
-    if (existing !== undefined) return existing;
-    const ctx = await this.load(runId);
+    if (existing !== undefined) return existing.ctx.owner.id === owner.id ? existing : undefined;
+    const ctx = await this.load(owner, runId);
     if (ctx === undefined) return undefined;
     return this.remember(ctx);
   }
@@ -310,13 +316,14 @@ export class NextEngineHost {
       workspaceDir: ctx.workspaceDir,
       loaded: ctx.loaded,
       task: ctx.task,
-      getDag: async () => (await ctx.store.readRunMeta(ctx.runId)).pipeline_dag ?? ctx.originalDag,
+      getDag: async () => (await ctx.store.readRunMeta(ctx.owner, ctx.runId)).pipeline_dag ?? ctx.originalDag,
       executionMode: ctx.executionMode,
       factoryCwd: ctx.factoryCwd,
       checkoutRoot: ctx.checkoutRoot,
       hitl: ctx.hitl,
       operatorCatalog: ctx.operatorCatalog,
       browser: ctx.browser,
+      owner: ctx.owner,
       entryOwner: ctx.owner,
       artifacts: ctx.artifacts,
       channelHost: ctx.channelHost,
@@ -345,6 +352,7 @@ export class NextEngineHost {
         store: live.events,
         executor: (live.executor ??= createEngineStageExecutor(deps)),
         routes: createEngineRouteFunctions({
+          owner: ctx.owner,
           store: ctx.store,
           getDag: deps.getDag,
           projectRoot: ctx.factoryCwd,
@@ -422,7 +430,7 @@ async function replayTerminalProjection(
 ): Promise<void> {
   const folded = foldRunState(prior);
   if (folded.finished === undefined && !folded.cancelled) return;
-  const meta = await live.ctx.store.readRunMeta(live.ctx.runId).catch(() => undefined);
+  const meta = await live.ctx.store.readRunMeta(live.ctx.owner, live.ctx.runId).catch(() => undefined);
   if (meta?.status === "succeeded" || meta?.status === "failed" || meta?.status === "cancelled") return;
   const batch = prior
     .filter((item) => {

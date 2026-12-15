@@ -12,7 +12,8 @@ import {
   slimArtifactMaxBytesFromEnv,
   type RetentionWindows,
 } from "../runstore/retention.js";
-import type { RunMeta, RunStore, RunSummary } from "../runstore/port.js";
+import type { OwnedRow, RunMeta, RunStore, RunSummary } from "../runstore/port.js";
+import { refreshRunDiskUsage } from "../runstore/diskUsage.js";
 import {
   reclaimWorkspaceBinding,
   worktreePathForRun,
@@ -36,20 +37,14 @@ export type RetentionSweepReport = {
 };
 
 /** The Host's owner and every owner that has a run, each once. */
-async function sweepArtifactOwners(
-  store: RunStore,
-  runs: readonly { run_id: string }[],
+function sweepArtifactOwners(
+  runs: readonly OwnedRow<unknown>[],
   hostOwner: OwnerScope | undefined,
-): Promise<OwnerScope[]> {
+): OwnerScope[] {
   const owners = new Map<string, OwnerScope>();
   if (hostOwner !== undefined) owners.set(hostOwner.id, hostOwner);
-  for (const run of runs) {
-    try {
-      const id = (await store.readRunMeta(run.run_id)).ownerScope;
-      if (!owners.has(id)) owners.set(id, ownerScope(id));
-    } catch {
-      // A run deleted mid-sweep owns nothing left to sweep.
-    }
+  for (const { owner } of runs) {
+    if (!owners.has(owner.id)) owners.set(owner.id, owner);
   }
   return [...owners.values()];
 }
@@ -194,6 +189,7 @@ export async function slimRunWorkspaceArtifacts(
 
 async function slimOneRun(
   store: RunStore,
+  owner: OwnerScope,
   meta: RunMeta,
   now: Date,
   artifactMaxBytes: number,
@@ -214,6 +210,7 @@ async function slimOneRun(
   let marked: string[] = [];
   try {
     marked = await store.markSlimmedIndexedArtifacts(
+      owner,
       meta.run_id,
       artifactMaxBytes,
       now.toISOString(),
@@ -237,14 +234,14 @@ async function slimOneRun(
   }
   if (!slimOk) {
     try {
-      await store.restorePresentSlimmedIndexedArtifacts(meta.run_id, marked);
+      await store.restorePresentSlimmedIndexedArtifacts(owner, meta.run_id, marked);
     } catch (err) {
       logArtifactIndexFailure(`runRetentionSweep slim restore ${meta.run_id}`, err);
     }
     return false;
   }
 
-  await store.setSlimmedAt(meta.run_id, now.toISOString());
+  await store.setSlimmedAt(owner, meta.run_id, now.toISOString());
   return true;
 }
 
@@ -384,15 +381,15 @@ export async function runRetentionSweep(
     options.artifactMaxBytes ?? slimArtifactMaxBytesFromEnv(env);
   const bareCacheTtlMs = options.bareCacheTtlMs ?? bareCacheTtlFromEnv(env);
 
-  const runs = await store.listRuns({ origin: "any" });
+  const runs = await store.listRunsAllOwners({ origin: "any" });
   const slimmed: string[] = [];
   const purged: string[] = [];
 
   const metas = new Map<string, RunMeta>();
-  async function metaFor(runId: string): Promise<RunMeta> {
+  async function metaFor(owner: OwnerScope, runId: string): Promise<RunMeta> {
     let meta = metas.get(runId);
     if (meta === undefined) {
-      meta = await store.readRunMeta(runId);
+      meta = await store.readRunMeta(owner, runId);
       metas.set(runId, meta);
     }
     return meta;
@@ -400,12 +397,12 @@ export async function runRetentionSweep(
 
   // Decide from durable meta (status/finished_at/slimmed_at), not listRuns'
   // derived status — stage rows can make a terminal run look "running".
-  const decisions: Array<{ runId: string; decision: "slim" | "purge" }> = [];
-  for (const summary of runs) {
-    const meta = await metaFor(summary.run_id);
+  const decisions: Array<{ owner: OwnerScope; runId: string; decision: "slim" | "purge" }> = [];
+  for (const { owner, row: summary } of runs) {
+    const meta = await metaFor(owner, summary.run_id);
     const decision = retentionDecision(meta, now, windows);
     if (decision === "slim" || decision === "purge") {
-      decisions.push({ runId: summary.run_id, decision });
+      decisions.push({ owner, runId: summary.run_id, decision });
     }
   }
 
@@ -416,13 +413,14 @@ export async function runRetentionSweep(
     );
   }
 
-  for (const { runId, decision } of decisions) {
+  for (const { owner, runId, decision } of decisions) {
     if (decision !== "slim") continue;
-    const meta = await metaFor(runId);
+    const meta = await metaFor(owner, runId);
     if (execute) {
-      const ok = await slimOneRun(store, meta, now, artifactMaxBytes, options.slimWorkspace);
+      const ok = await slimOneRun(store, owner, meta, now, artifactMaxBytes, options.slimWorkspace);
       if (!ok) continue;
       slimmed.push(runId);
+      await refreshRunDiskUsage(store, owner, runId).catch(() => undefined);
       metas.set(runId, {
         ...meta,
         slimmed_at: now.toISOString(),
@@ -432,12 +430,12 @@ export async function runRetentionSweep(
     }
   }
 
-  for (const { runId, decision } of decisions) {
+  for (const { owner, runId, decision } of decisions) {
     if (decision !== "purge") continue;
     purged.push(runId);
     if (execute) {
       try {
-        await deleteRunEverywhere(store, a2aStore!, runId, "run_purged");
+        await deleteRunEverywhere(store, owner, a2aStore!, runId, "run_purged");
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (!message.startsWith("Run not found:")) throw err;
@@ -446,7 +444,7 @@ export async function runRetentionSweep(
     }
   }
 
-  const artifactOwners = execute ? await sweepArtifactOwners(store, runs, options.artifactOwner) : [];
+  const artifactOwners = execute ? sweepArtifactOwners(runs, options.artifactOwner) : [];
   if (execute) {
     try {
       for (const owner of artifactOwners) {
@@ -458,9 +456,9 @@ export async function runRetentionSweep(
   }
 
   // Re-list for bare-cache decisions after PURGE removed rows when execute.
-  const runsForBare = execute ? await store.listRuns({ origin: "any" }) : runs;
+  const runsForBare = execute ? await store.listRunsAllOwners({ origin: "any" }) : runs;
   const bareCachesEvicted = await evictBareCaches({
-    runs: runsForBare,
+    runs: runsForBare.map(({ row }) => row),
     now,
     ttlMs: bareCacheTtlMs,
     execute,

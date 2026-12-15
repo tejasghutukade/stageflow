@@ -36,6 +36,7 @@ describe("stage and pipeline runners", () => {
     ]);
 
     const result = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -49,7 +50,7 @@ describe("stage and pipeline runners", () => {
     });
 
     expect(result.ok).toBe(true);
-    await expect(store.readEnvelope(run.runId, "clarify")).resolves.toMatchObject({
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "clarify")).resolves.toMatchObject({
       status: "success",
       summary: "clarified",
     });
@@ -111,7 +112,7 @@ describe("stage and pipeline runners", () => {
       dag,
     });
     expect(passed.ok).toBe(true);
-    await expect(store.listVerificationCheckResults(run.runId, "clarify")).resolves.toMatchObject([
+    await expect(store.listVerificationCheckResults(LOCAL_OWNER, run.runId, "clarify")).resolves.toMatchObject([
       { check_id: "payload", status: "passed" },
       { check_id: "self-review", status: "passed" },
     ]);
@@ -141,8 +142,8 @@ describe("stage and pipeline runners", () => {
       ok: false,
       reason: "Completion verification failed: self-review",
     });
-    await expect(store.readEnvelope(rejectedRun.runId, "clarify")).rejects.toThrow();
-    await expect(store.listVerificationCheckResults(rejectedRun.runId, "clarify")).resolves.toMatchObject([
+    await expect(store.readEnvelope(LOCAL_OWNER, rejectedRun.runId, "clarify")).rejects.toThrow();
+    await expect(store.listVerificationCheckResults(LOCAL_OWNER, rejectedRun.runId, "clarify")).resolves.toMatchObject([
       { check_id: "payload", status: "passed" },
       { check_id: "self-review", status: "failed" },
     ]);
@@ -158,6 +159,7 @@ describe("stage and pipeline runners", () => {
     });
     const agent = scriptedFakeAgent([{ type: "never_emit" }]);
     const result = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -182,6 +184,7 @@ describe("stage and pipeline runners", () => {
     });
     const agent = scriptedFakeAgent([{ type: "throw", message: "boom" }]);
     const result = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -229,7 +232,7 @@ describe("stage and pipeline runners", () => {
 
     expect(result.ok).toBe(false);
     expect(second).not.toHaveBeenCalled();
-    const events = await store.listStageEvents(result.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, result.runId, "clarify");
     expect(events.some((e) => e.event === "failed")).toBe(true);
   });
 
@@ -257,7 +260,7 @@ describe("stage and pipeline runners", () => {
       cwd: fixtures,
     });
     expect(result.ok).toBe(true);
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.checkout_root).toBe(checkout);
   });
 
@@ -287,7 +290,7 @@ describe("stage and pipeline runners", () => {
       checkoutOverride: fromCli,
     });
     expect(result.ok).toBe(true);
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.checkout_root).toBe(fromCli);
   });
 
@@ -306,7 +309,7 @@ describe("stage and pipeline runners", () => {
       taskPath,
       `id: bound\ngoal: g\ncheckout: ${missing}\n`,
     );
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     await expect(
       runPipeline({
         owner: LOCAL_OWNER,
@@ -317,7 +320,7 @@ describe("stage and pipeline runners", () => {
         cwd: fixtures,
       }),
     ).rejects.toThrow(/does not exist/);
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after).toHaveLength(before.length);
   });
 
@@ -337,7 +340,7 @@ describe("stage and pipeline runners", () => {
       taskPath,
       `id: bound\ngoal: g\ncheckout: ${notDir}\n`,
     );
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     await expect(
       runPipeline({
         owner: LOCAL_OWNER,
@@ -348,7 +351,7 @@ describe("stage and pipeline runners", () => {
         cwd: fixtures,
       }),
     ).rejects.toThrow(/not a directory/);
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after).toHaveLength(before.length);
   });
 
@@ -369,7 +372,7 @@ describe("stage and pipeline runners", () => {
     );
     await chmod(checkout, 0o000);
     try {
-      const before = await store.listRuns();
+      const before = await store.listRuns(LOCAL_OWNER);
       await expect(
         runPipeline({
           owner: LOCAL_OWNER,
@@ -380,7 +383,7 @@ describe("stage and pipeline runners", () => {
           cwd: fixtures,
         }),
       ).rejects.toThrow(/not readable\/writable\/searchable/);
-      const after = await store.listRuns();
+      const after = await store.listRuns(LOCAL_OWNER);
       expect(after).toHaveLength(before.length);
     } finally {
       await chmod(checkout, 0o700);
@@ -404,7 +407,7 @@ describe("stage and pipeline runners", () => {
     );
     await chmod(checkout, 0o600);
     try {
-      const before = await store.listRuns();
+      const before = await store.listRuns(LOCAL_OWNER);
       await expect(
         runPipeline({
           owner: LOCAL_OWNER,
@@ -415,7 +418,7 @@ describe("stage and pipeline runners", () => {
           cwd: fixtures,
         }),
       ).rejects.toThrow(/not readable\/writable\/searchable/);
-      const after = await store.listRuns();
+      const after = await store.listRuns(LOCAL_OWNER);
       expect(after).toHaveLength(before.length);
     } finally {
       await chmod(checkout, 0o700);
@@ -431,7 +434,7 @@ describe("stage and pipeline runners", () => {
         envelope: { status: "success", summary: "ok", artifacts: [] },
       },
     ]);
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     await expect(
       runPipeline({
         owner: LOCAL_OWNER,
@@ -443,7 +446,7 @@ describe("stage and pipeline runners", () => {
         checkoutOverride: "   ",
       }),
     ).rejects.toThrow(/whitespace-only/);
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after).toHaveLength(before.length);
   });
 
@@ -465,7 +468,7 @@ describe("stage and pipeline runners", () => {
       cwd: fixtures,
     });
     expect(result.ok).toBe(true);
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.checkout_root).toBeUndefined();
   });
 
@@ -614,7 +617,7 @@ describe("stage and pipeline runners", () => {
       await new Promise((r) => setTimeout(r, 20));
     }
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.checkout_root).toBe(checkout);
   });
 });

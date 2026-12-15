@@ -72,17 +72,17 @@ async function startHarness(
 
   const storeEvents: unknown[] = [];
   const store = {
-    readRunMeta: async (runId: string) => {
+    readRunMeta: async (_owner: unknown, runId: string) => {
       if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
       return { ownerScope: "local" };
     },
-    readRun: async (runId: string) => {
+    readRun: async (_owner: unknown, runId: string) => {
       if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
       return { stages };
     },
     getWorkspaceDir: (runId: string) => path.join(root, runId),
     appendStageEvent: async (...args: unknown[]) => {
-      storeEvents.push(args);
+      storeEvents.push(args.slice(1));
     },
   } as unknown as RunStore;
 

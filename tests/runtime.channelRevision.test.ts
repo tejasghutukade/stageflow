@@ -80,7 +80,7 @@ describe("triggers on a revision or channel", () => {
     ({ root, cleanup } = await initTempGitRepo());
     clearFindProjectRootCacheForTests();
     store = createRunStore({ rootDir: await mkdtemp(path.join(tmpdir(), "sf-channel-store-")) });
-    wireRoot = await store.ensureProject(root);
+    wireRoot = await store.ensureProject(LOCAL_OWNER, root);
   });
 
   afterEach(async () => {
@@ -112,9 +112,9 @@ describe("triggers on a revision or channel", () => {
     if (!result.ok) return;
 
     expect(prompts).toEqual(["FIRST prompt"]);
-    const run = await store.readRun(result.runId);
+    const run = await store.readRun(LOCAL_OWNER, result.runId);
     expect(run.catalog_revision).toBe(published.revision);
-    expect(run.pipeline_path).toBe(path.join(await store.ensureProject(root), PIPELINE));
+    expect(run.pipeline_path).toBe(path.join(await store.ensureProject(LOCAL_OWNER, root), PIPELINE));
     await waitFor(async () => manager.getActiveCount() === 0);
   });
 
@@ -164,11 +164,11 @@ describe("triggers on a revision or channel", () => {
     expect(result).toMatchObject({ ok: false, code: "trigger.revision_not_found", status: 404 });
     expect(prompts).toEqual([]);
 
-    const fires = await store.listTriggerFires(triggerStoreId(wireRoot, "hello"), 20);
+    const fires = await store.listTriggerFires(LOCAL_OWNER, triggerStoreId(wireRoot, "hello"), 20);
     expect(fires).toEqual([
       expect.objectContaining({ run_id: null, error_code: "trigger.revision_not_found" }),
     ]);
-    expect((await store.getTrigger(triggerStoreId(wireRoot, "hello")))?.last_run_id).toBeUndefined();
+    expect((await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "hello")))?.last_run_id).toBeUndefined();
   });
 
   it("records a failed fire for a channel that was never published", async () => {

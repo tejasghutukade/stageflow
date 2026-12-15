@@ -304,7 +304,7 @@ describe("listRuns never walks disk per row (KTD16)", () => {
       "hello",
     );
 
-    const measured = await refreshRunDiskUsage(store, run.runId, {
+    const measured = await refreshRunDiskUsage(store, LOCAL_OWNER, run.runId, {
       now: new Date("2026-09-22T12:00:00.000Z"),
     });
     expect(measured).toBeGreaterThan(0);
@@ -313,14 +313,14 @@ describe("listRuns never walks disk per row (KTD16)", () => {
     const before = getDiskUsageWalkCallCount();
     expect(before).toBe(0);
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     expect(getDiskUsageWalkCallCount()).toBe(0);
 
     const row = listed.find((r) => r.run_id === run.runId);
     expect(row?.disk_bytes).toBe(measured);
     expect(row?.disk_measured_at).toBe("2026-09-22T12:00:00.000Z");
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.disk_bytes).toBe(measured);
   });
 });

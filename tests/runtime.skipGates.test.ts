@@ -68,6 +68,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     });
 
     const outcome = await runStageYieldLoop({
+      owner: LOCAL_OWNER,
       handle,
       runId: run.runId,
       stageId: "clarify",
@@ -85,7 +86,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       expect(outcome.reason.length).toBeGreaterThan(0);
       expect(outcome.reason).not.toBe("undefined");
     }
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(false);
   });
 
@@ -98,6 +99,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const outcome = await runStage({
+      owner: LOCAL_OWNER,
       agent: waitingAgent(),
       store,
       runId: run.runId,
@@ -112,7 +114,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     });
 
     expect(outcome).toEqual({ waiting: true });
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(true);
   });
 
@@ -125,6 +127,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const outcome = await runStage({
+      owner: LOCAL_OWNER,
       agent: waitingAgent(),
       store,
       runId: run.runId,
@@ -144,7 +147,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     if ("reason" in outcome) {
       expect(outcome.reason.length).toBeGreaterThan(0);
     }
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(false);
     expect(events.some((e) => e.event === "failed")).toBe(true);
   });
@@ -155,6 +158,7 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     const agent = waitingAgent();
     const launch = vi.fn(async (input: StageLaunchInput) => {
       const outcome = await runStage({
+        owner: LOCAL_OWNER,
         agent,
         store,
         runId: input.runId,
@@ -198,14 +202,14 @@ describe("skip-gates yield-loop fail-before-park (U2)", () => {
     expect(result.outcome).toBe("failed");
     expect(result.ok).toBe(false);
     expect(result.reason).toBeTruthy();
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.status,
     ).not.toBe("waiting_for_input");
     expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "failed",
     );
-    const events = await store.listStageEvents(started.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(false);
   });
 

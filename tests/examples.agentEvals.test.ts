@@ -37,7 +37,7 @@ async function agentProject(manifest: string | null = MANIFEST) {
   bindStageflowHomeForTests(home);
   if (manifest !== null) await writeFile(path.join(root, "stageflow.yaml"), manifest);
   const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   cleanups.push(() => store.close());
   const service = new AgentService({
   owner: LOCAL_OWNER, store: new SqliteAgentStore(connection) });

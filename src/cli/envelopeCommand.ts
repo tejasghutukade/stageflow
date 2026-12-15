@@ -16,6 +16,7 @@ import type { RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { type OwnerScope, LOCAL_OWNER } from "../owner/ownerScope.js";
 
 
 function envelopeCall<A>(run: () => Promise<A>): Promise<A> {
@@ -254,16 +255,17 @@ export const SYNTHETIC_SKIPPED_ENVELOPE: SyntheticSkippedEnvelope = {
 
 async function readStageEnvelopeOrSynthetic(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
 ): Promise<EnvelopeOutput> {
   try {
-    return await envelopeCall(() => store.readEnvelope(runId, stageId));
+    return await envelopeCall(() => store.readEnvelope(owner, runId, stageId));
   } catch (err) {
     if (!isEnvelopeNotFoundError(err)) {
       throw err;
     }
-    const detail = await envelopeCall(() => store.readRun(runId));
+    const detail = await envelopeCall(() => store.readRun(owner, runId));
     const stage = detail.stages.find((s) => s.stage_id === stageId);
     if (!stage) {
       throw new Error(`Stage not found: ${stageId} in run ${runId}`);
@@ -351,6 +353,7 @@ export async function runEnvelopeCommand(
       if (parsed.detectStageId !== undefined) {
         const detectStageId = parsed.detectStageId;
         const detectEnvelope = await envelopeCall(() => store.readEnvelope(
+          LOCAL_OWNER,
           runContext.runId,
           detectStageId,
         ));
@@ -367,6 +370,7 @@ export async function runEnvelopeCommand(
 
       const authorEnvelope = await envelopeCall(() => readStageEnvelopeOrSynthetic(
         store,
+        LOCAL_OWNER,
         runContext.runId,
         envelopeStageId,
       ));
@@ -393,6 +397,7 @@ export async function runEnvelopeCommand(
 
     const envelope = await envelopeCall(() => readStageEnvelopeOrSynthetic(
       store,
+      LOCAL_OWNER,
       runContext.runId,
       envelopeStageId,
     ));

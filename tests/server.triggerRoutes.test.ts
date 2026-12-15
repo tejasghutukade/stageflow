@@ -77,8 +77,8 @@ async function triggerStoreRecord(
 ) {
   const wire = await realpath(catalogRoot);
   return (
-    (await store.getTrigger(triggerStoreId(wire, triggerId))) ??
-    (await store.getTrigger(triggerId))
+    (await store.getTrigger(LOCAL_OWNER, triggerStoreId(wire, triggerId))) ??
+    (await store.getTrigger(LOCAL_OWNER, triggerId))
   );
 }
 
@@ -102,7 +102,7 @@ async function withTriggerService(
     const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-http-"));
     bindStageflowHomeForTests(homeRoot);
     const store = createRunStore({ rootDir: homeRoot });
-    if (opts.ensureProject !== false) await store.ensureProject(root);
+    if (opts.ensureProject !== false) await store.ensureProject(LOCAL_OWNER, root);
     const service = await startTestService(store, opts.agent ?? scriptedFakeAgent([]), root);
     try {
       await fn({ root, store, service });
@@ -153,7 +153,7 @@ describe("trigger HTTP routes", () => {
         const fired = (await fireRes.json()) as { runId: string };
         expect(typeof fired.runId).toBe("string");
 
-        const run = await store.readRun(fired.runId);
+        const run = await store.readRun(LOCAL_OWNER, fired.runId);
         expect(run.pipeline_id).toBe("hello");
 
         const trigger = await triggerStoreRecord(store, root, "manual-hello-world");
@@ -196,7 +196,7 @@ describe("trigger HTTP routes", () => {
         );
         expect(dynamicFireRes.status).toBe(202);
         const dynamicFired = (await dynamicFireRes.json()) as { runId: string };
-        const dynamicRun = await store.readRun(dynamicFired.runId);
+        const dynamicRun = await store.readRun(LOCAL_OWNER, dynamicFired.runId);
         expect(dynamicRun.task_id).toBe("inline-task");
 
         const dynamicNoTaskRes = await fetch(
@@ -228,7 +228,7 @@ describe("trigger HTTP routes", () => {
         );
         expect(catalogNoTaskRes.status).toBe(202);
         const catalogFired = (await catalogNoTaskRes.json()) as { runId: string };
-        const catalogRun = await store.readRun(catalogFired.runId);
+        const catalogRun = await store.readRun(LOCAL_OWNER, catalogFired.runId);
         expect(catalogRun.task_id).toBe("my-task");
 
         const malformedTaskRes = await fetch(
@@ -412,7 +412,7 @@ describe("trigger HTTP routes", () => {
         expect(body.error).toMatch(/disabled/i);
 
         expect(await triggerStoreRecord(store, root, "manual-disabled")).toBeNull();
-        expect((await store.listRuns()).length).toBe(0);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(0);
       },
     );
   });
@@ -429,7 +429,7 @@ describe("trigger HTTP routes", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-http-create-webhook-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -464,7 +464,7 @@ describe("trigger HTTP routes", () => {
         expect(written).toContain("header: x-signature");
 
         const body = JSON.stringify({ action: "opened", number: 1 });
-        const runsBefore = (await store.listRuns()).length;
+        const runsBefore = (await store.listRuns(LOCAL_OWNER)).length;
         const fireRes = await fetch(`${service.baseUrl}/api/triggers/on-webhook/webhook`, {
           method: "POST",
           headers: {
@@ -476,10 +476,10 @@ describe("trigger HTTP routes", () => {
         expect(fireRes.status).toBe(201);
         const fired = (await fireRes.json()) as { fired: boolean; runId: string };
         expect(fired.fired).toBe(true);
-        const run = await store.readRun(fired.runId);
+        const run = await store.readRun(LOCAL_OWNER, fired.runId);
         expect(run.pipeline_id).toBe("hello");
         expect(run.task_id).toBe("my-task");
-        expect((await store.listRuns()).length).toBe(runsBefore + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(runsBefore + 1);
 
         const wrongSigRes = await fetch(`${service.baseUrl}/api/triggers/on-webhook/webhook`, {
           method: "POST",
@@ -591,7 +591,7 @@ describe("trigger HTTP routes", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-webhook-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([
         successEnvelope("clarified"),
         successEnvelope("clarified"),
@@ -621,7 +621,7 @@ describe("trigger HTTP routes", () => {
 
         // Valid signed request, catalog-mode trigger -> fires a real run.
         const catalogBody = JSON.stringify({ action: "opened", number: 7 });
-        const catalogRunsBefore = (await store.listRuns()).length;
+        const catalogRunsBefore = (await store.listRuns(LOCAL_OWNER)).length;
         const catalogRes = await fetch(
           `${service.baseUrl}/api/triggers/webhook-catalog/webhook`,
           {
@@ -637,13 +637,13 @@ describe("trigger HTTP routes", () => {
         const catalogFired = (await catalogRes.json()) as { fired: boolean; runId: string };
         expect(catalogFired.fired).toBe(true);
         expect(typeof catalogFired.runId).toBe("string");
-        const catalogRun = await store.readRun(catalogFired.runId);
+        const catalogRun = await store.readRun(LOCAL_OWNER, catalogFired.runId);
         expect(catalogRun.pipeline_id).toBe("hello");
         expect(catalogRun.task_id).toBe("my-task");
-        expect((await store.listRuns()).length).toBe(catalogRunsBefore + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(catalogRunsBefore + 1);
 
         const keyedBody = JSON.stringify({ action: "opened", number: 8 });
-        const keyedRuns = (await store.listRuns()).length;
+        const keyedRuns = (await store.listRuns(LOCAL_OWNER)).length;
         const deliver = (key: string) =>
           fetch(`${service.baseUrl}/api/triggers/webhook-catalog/webhook`, {
             method: "POST",
@@ -662,15 +662,15 @@ describe("trigger HTTP routes", () => {
         expect(replay.status).toBe(200);
         const replayBody = (await replay.json()) as { fired: boolean; runId: string; duplicate?: boolean };
         expect(replayBody).toMatchObject({ fired: false, runId: firstBody.runId, duplicate: true });
-        expect((await store.listRuns()).length).toBe(keyedRuns + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(keyedRuns + 1);
         const other = await deliver("delivery-2");
         const otherBody = (await other.json()) as { runId: string };
         expect(otherBody.runId).not.toBe(firstBody.runId);
-        expect((await store.listRuns()).length).toBe(keyedRuns + 2);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(keyedRuns + 2);
         expect((await deliver("x".repeat(256))).status).toBe(400);
 
         // Wrong signature -> 401, no run created.
-        const wrongSigRunsBefore = (await store.listRuns()).length;
+        const wrongSigRunsBefore = (await store.listRuns(LOCAL_OWNER)).length;
         const wrongSigRes = await fetch(
           `${service.baseUrl}/api/triggers/webhook-catalog/webhook`,
           {
@@ -683,7 +683,7 @@ describe("trigger HTTP routes", () => {
           },
         );
         expect(wrongSigRes.status).toBe(401);
-        expect((await store.listRuns()).length).toBe(wrongSigRunsBefore);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(wrongSigRunsBefore);
 
         // Malformed JSON, even signed against those exact bytes -> 400 (after signature check).
         const malformedBody = "{not valid json";
@@ -702,7 +702,7 @@ describe("trigger HTTP routes", () => {
 
         // Valid signature, event.match doesn't match the payload -> 200 { fired: false }, no run.
         const unmatchedBody = JSON.stringify({ action: "closed", number: 9 });
-        const unmatchedRunsBefore = (await store.listRuns()).length;
+        const unmatchedRunsBefore = (await store.listRuns(LOCAL_OWNER)).length;
         const unmatchedRes = await fetch(
           `${service.baseUrl}/api/triggers/webhook-dynamic/webhook`,
           {
@@ -717,7 +717,7 @@ describe("trigger HTTP routes", () => {
         expect(unmatchedRes.status).toBe(200);
         const unmatched = (await unmatchedRes.json()) as { fired: boolean };
         expect(unmatched.fired).toBe(false);
-        expect((await store.listRuns()).length).toBe(unmatchedRunsBefore);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(unmatchedRunsBefore);
 
         // Valid signature, matching payload, dynamic-mode trigger -> fires with payload as task input.
         const matchedBody = JSON.stringify({ action: "opened", number: 11 });
@@ -735,10 +735,10 @@ describe("trigger HTTP routes", () => {
         expect(matchedRes.status).toBe(201);
         const matchedFired = (await matchedRes.json()) as { fired: boolean; runId: string };
         expect(matchedFired.fired).toBe(true);
-        const matchedRun = await store.readRun(matchedFired.runId);
+        const matchedRun = await store.readRun(LOCAL_OWNER, matchedFired.runId);
         expect(matchedRun.pipeline_id).toBe("hello");
         expect(matchedRun.task_id).toMatch(/^webhook-dynamic-webhook-/);
-        const matchedTask = await store.readTaskYaml(matchedFired.runId);
+        const matchedTask = await store.readTaskYaml(LOCAL_OWNER, matchedFired.runId);
         expect(matchedTask).toContain("number: 11");
         expect(matchedTask).toContain("action: opened");
       } finally {
@@ -767,7 +767,7 @@ describe("trigger HTTP routes", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-webhook-dedupe-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(
         store,
         scriptedFakeAgent(Array.from({ length: 8 }, () => successEnvelope("clarified"))),
@@ -785,7 +785,7 @@ describe("trigger HTTP routes", () => {
         });
       try {
         const githubBody = JSON.stringify({ action: "opened", number: 9 });
-        const before = (await store.listRuns()).length;
+        const before = (await store.listRuns(LOCAL_OWNER)).length;
         const github = await post(githubBody, { "X-GitHub-Delivery": "gh-1" });
         expect(github.status).toBe(201);
         const githubJson = (await github.json()) as { runId: string };
@@ -796,7 +796,7 @@ describe("trigger HTTP routes", () => {
           duplicate: true,
           runId: githubJson.runId,
         });
-        expect((await store.listRuns()).length).toBe(before + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(before + 1);
 
         const hookBody = JSON.stringify({ action: "opened", number: 10 });
         const hook = await post(hookBody, { "Webhook-Id": "wh-1" });
@@ -820,7 +820,7 @@ describe("trigger HTTP routes", () => {
         );
 
         const raceBody = JSON.stringify({ action: "opened", number: 13 });
-        const beforeRace = (await store.listRuns()).length;
+        const beforeRace = (await store.listRuns(LOCAL_OWNER)).length;
         const [left, right] = await Promise.all([
           post(raceBody, { "X-GitHub-Delivery": "gh-race" }),
           post(raceBody, { "X-GitHub-Delivery": "gh-race" }),
@@ -828,7 +828,7 @@ describe("trigger HTTP routes", () => {
         const codes = [left.status, right.status];
         expect(codes.filter((code) => code === 201)).toHaveLength(1);
         expect(codes.filter((code) => code === 200 || code === 202)).toHaveLength(1);
-        expect((await store.listRuns()).length).toBe(beforeRace + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(beforeRace + 1);
 
         const pipeline = path.join(root, "pipelines", "hello.pipeline.yaml");
         const hidden = `${pipeline}.bak`;
@@ -836,29 +836,29 @@ describe("trigger HTTP routes", () => {
         const failBody = JSON.stringify({ action: "opened", number: 14 });
         const failed = await post(failBody, { "X-GitHub-Delivery": "gh-fail" });
         expect(failed.status).toBeGreaterThanOrEqual(400);
-        const afterFail = (await store.listRuns()).length;
+        const afterFail = (await store.listRuns(LOCAL_OWNER)).length;
         expect(afterFail).toBe(beforeRace + 1);
         await rename(hidden, pipeline);
         const retried = await post(failBody, { "X-GitHub-Delivery": "gh-fail" });
         expect(retried.status).toBe(201);
-        expect((await store.listRuns()).length).toBe(afterFail + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(afterFail + 1);
 
         const lookup = store.findRunByDispatchKey?.bind(store);
         let failedLookup = false;
-        store.findRunByDispatchKey = async (key) => {
+        store.findRunByDispatchKey = async (owner, key) => {
           if (!failedLookup && key.startsWith("webhook:")) {
             failedLookup = true;
             throw new Error("dispatch lookup failed");
           }
-          return lookup?.(key);
+          return lookup?.(owner, key);
         };
         const stuckBody = JSON.stringify({ action: "opened", number: 15 });
         const stuck = await post(stuckBody, { "X-GitHub-Delivery": "gh-lookup" });
         expect(stuck.status).toBeGreaterThanOrEqual(500);
-        const runsAfterLookup = (await store.listRuns()).length;
+        const runsAfterLookup = (await store.listRuns(LOCAL_OWNER)).length;
         const recovered = await post(stuckBody, { "X-GitHub-Delivery": "gh-lookup" });
         expect(recovered.status).toBe(201);
-        expect((await store.listRuns()).length).toBe(runsAfterLookup + 1);
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(runsAfterLookup + 1);
       } finally {
         await service.stop();
       }
@@ -1047,7 +1047,7 @@ describe("trigger HTTP routes", () => {
 
       const wireRoot = await realpath(root);
       const storeId = triggerStoreId(wireRoot, "manual-hello-world");
-      await store.upsertTrigger({
+      await store.upsertTrigger(LOCAL_OWNER, {
         id: storeId,
         definitionRef: "triggers/manual-hello-world.trigger.yaml",
         enabled: true,
@@ -1057,13 +1057,13 @@ describe("trigger HTTP routes", () => {
         pipelineId: "hello",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.recordTriggerFired(storeId, older);
+      await store.recordTriggerFired(LOCAL_OWNER, storeId, older);
       const { runId: newer } = await store.createRun({
         owner: LOCAL_OWNER,
         pipelineId: "hello",
         taskYaml: "id: t2\ngoal: g\n",
       });
-      await store.recordTriggerFired(storeId, newer);
+      await store.recordTriggerFired(LOCAL_OWNER, storeId, newer);
 
       const firesRes = await fetch(`${service.baseUrl}/api/triggers/manual-hello-world/fires`);
       expect(firesRes.status).toBe(200);

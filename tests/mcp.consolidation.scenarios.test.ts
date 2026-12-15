@@ -106,7 +106,7 @@ async function withRunHost(
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: storeRoot });
   const project = cwd ?? (await initTempGitRepo()).root;
-  await store.ensureProject(project);
+  await store.ensureProject(LOCAL_OWNER, project);
   const started = await startUiServer({
     agent,
     cwd: project,
@@ -241,7 +241,7 @@ async function withEvalHost(fn: (ctx: { base: string; root: string; store: RunSt
   await writeFile(path.join(root, "evals", "review.eval.yaml"), evalYaml());
 
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const evalRunManager = new EvalRunManager({
     store,
     stageRunner: fakeEvalRunner(),
@@ -407,7 +407,7 @@ describe("MCP consolidation agent-level scenarios", () => {
           stageId: "clarify",
           answer: { promptId: prompt.id, kind: "free_text", text: "payments" },
         });
-        await waitFor(async () => (await store.readRunMeta(runId)).status === "succeeded");
+        await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "succeeded");
 
         const terminal = await mcpCall(base, "wait_run", { runId, until: "terminal", timeout_ms: 5_000 });
         expect(terminal.payload.run.status).toBe("succeeded");
@@ -501,12 +501,12 @@ describe("MCP consolidation agent-level scenarios", () => {
         task_path: "tasks/sample.task.yaml",
       });
       const failedId = failed.payload.runId as string;
-      await waitFor(async () => (await store.readRunMeta(failedId)).status === "failed");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, failedId)).status === "failed");
 
       const rerun = await mcpCall(base, "start_run", { from_run: failedId });
       expect(rerun.isError).toBe(false);
       const rerunId = rerun.payload.runId as string;
-      await waitFor(async () => (await store.readRunMeta(rerunId)).status === "failed");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, rerunId)).status === "failed");
 
       const retried = await mcpCall(base, "stage_action", {
         action: "retry",
@@ -514,7 +514,7 @@ describe("MCP consolidation agent-level scenarios", () => {
         stageId: "design-doc",
       });
       expect(retried.isError).toBe(false);
-      await waitFor(async () => (await store.readRunMeta(failedId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, failedId)).status === "succeeded");
     });
 
     const ctx = fakeGuideCtx();
@@ -570,7 +570,7 @@ describe("MCP consolidation agent-level scenarios", () => {
         task: { id: "t", goal: "g" },
       });
       const runId = started.payload.runId as string;
-      await waitFor(async () => (await store.readRun(runId)).active_feedback_loop?.state === "waiting_for_human");
+      await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).active_feedback_loop?.state === "waiting_for_human");
       const listed = await mcpCall(base, "list_waiting", { runId });
       const loopId = (listed.payload.waiting as Array<{ feedback_loop_id?: string; stageId?: string }>).find(
         (w) => w.stageId === "review",
@@ -584,7 +584,7 @@ describe("MCP consolidation agent-level scenarios", () => {
         reason: "ship",
       });
       expect(decided.payload).toMatchObject({ ok: true, effect: "continued", loopId });
-      await waitFor(async () => (await store.readRunMeta(runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "succeeded");
     });
   });
 
@@ -660,7 +660,7 @@ describe("MCP consolidation agent-level scenarios", () => {
   it("dry-runs GC then executes it via delete_runs", async () => {
     await withRunHost(scriptedFakeAgent([]), async ({ base, store, root }) => {
       const planted = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "docs-only", taskYaml: "id: t\ngoal: g\n" });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
       const connection = (store as { connection: import("better-sqlite3").Database }).connection;
       connection
         .prepare(`UPDATE runs SET finished_at = ? WHERE run_id = ?`)
@@ -668,11 +668,11 @@ describe("MCP consolidation agent-level scenarios", () => {
 
       const dry = await mcpCall(base, "delete_runs", { gc: true });
       expect(dry.payload).toMatchObject({ slimmed: [planted.runId], purged: [], bareCachesEvicted: [] });
-      expect((await store.readRunMeta(planted.runId)).slimmed_at).toBeUndefined();
+      expect((await store.readRunMeta(LOCAL_OWNER, planted.runId)).slimmed_at).toBeUndefined();
 
       const executed = await mcpCall(base, "delete_runs", { gc: true, execute: true });
       expect(executed.payload.slimmed).toEqual([planted.runId]);
-      expect((await store.readRunMeta(planted.runId)).slimmed_at).toBeDefined();
+      expect((await store.readRunMeta(LOCAL_OWNER, planted.runId)).slimmed_at).toBeDefined();
       expect(root).toBeTruthy();
     });
   });
@@ -685,7 +685,7 @@ describe("MCP consolidation agent-level scenarios", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-consolidation-trig-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         expect(

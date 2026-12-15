@@ -74,20 +74,21 @@ describe("human login stage resume (process mode)", () => {
       child.stderr = null;
       child.pid = undefined;
       setImmediate(async () => {
-        await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
         if (stageId === "login" && mode !== "resume") {
-          await store.appendStageEvent(runId, stageId, { event: "waiting_for_input" }, { attempt });
+          await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "waiting_for_input" }, { attempt });
           child.emit("exit", STAGE_WORKER_EXIT.WAITING, null);
           return;
         }
         const payload = stageId === "check" ? { logged_in: false, url: "https://app.example.test/login" } : {};
         await store.writeEnvelope(
+          LOCAL_OWNER,
           runId,
           stageId,
           { status: "success", summary: "ok", artifacts: [], payload },
           { attempt },
         );
-        await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
         child.emit("exit", 0, null);
       });
       return child;
@@ -102,7 +103,7 @@ describe("human login stage resume (process mode)", () => {
       socketRoot: path.join(root, "sock"),
       loginCheck: { settleMs: 0 },
       display: () => ({ hasDisplay: true, docker: false }),
-      ownerScope: storedRunOwnerResolver(async (runId) => (await store.readRunMeta(runId)).ownerScope, LOCAL_OWNER),
+      ownerScope: storedRunOwnerResolver(async (runId) => (await store.readRunMeta(LOCAL_OWNER, runId)).ownerScope, LOCAL_OWNER),
     };
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -121,7 +122,7 @@ describe("human login stage resume (process mode)", () => {
     if (!started.ok) throw new Error(JSON.stringify(started));
     await waitFor(
       async () =>
-        (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "login")?.status ===
+        (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "login")?.status ===
         "waiting_for_input",
     );
     const headedOpens = () => calls.filter((c) => c.headed && c.args[0] === "open" && c.args[1] !== "about:blank").map((c) => c.args[1]);
@@ -140,7 +141,7 @@ describe("human login stage resume (process mode)", () => {
     expect(headedOpens()).toEqual(["https://app.example.test/login"]);
 
     await waitFor(
-      async () => (await store.readRun(started.runId)).stages.find((x) => x.stage_id === "work")?.status === "succeeded",
+      async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((x) => x.stage_id === "work")?.status === "succeeded",
     );
     await waitFor(() => anchorCalls("close").length > 0);
     // The resume worker joined the lease and left the shared browser up until run end.

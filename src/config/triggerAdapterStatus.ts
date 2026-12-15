@@ -1,5 +1,6 @@
 import type { TriggerFile } from "../types/trigger.js";
 import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type TriggerAdapterStatus = {
   adapter: string;
@@ -45,16 +46,18 @@ function mailboxKeyForTrigger(trigger: TriggerFile): string | undefined {
 
 async function adapterStateUpdatedAt(
   store: RunStore,
+  owner: OwnerScope,
   adapterId: string,
   key: string,
 ): Promise<string | undefined> {
-  const meta = await store.getTriggerAdapterStateMeta(adapterId, key);
+  const meta = await store.getTriggerAdapterStateMeta(owner, adapterId, key);
   return meta?.updated_at;
 }
 
 export async function readTriggerAdapterStatus(
   trigger: TriggerFile,
   store: RunStore,
+  owner: OwnerScope,
 ): Promise<TriggerAdapterStatus> {
   if (!trigger.enabled) {
     return { adapter: trigger.kind, state: "disabled" };
@@ -83,8 +86,8 @@ export async function readTriggerAdapterStatus(
       };
     }
     const adapterId = `github:${repo}`;
-    const cursor = parseGithubCursor(await store.getTriggerAdapterState(adapterId, "cursor"));
-    const lastPoll = await adapterStateUpdatedAt(store, adapterId, "etag");
+    const cursor = parseGithubCursor(await store.getTriggerAdapterState(owner, adapterId, "cursor"));
+    const lastPoll = await adapterStateUpdatedAt(store, owner, adapterId, "etag");
     const lastSeen = cursor?.updatedAt ?? lastPoll;
     return {
       adapter: "github",
@@ -103,8 +106,8 @@ export async function readTriggerAdapterStatus(
         detail: "Incomplete email event.config",
       };
     }
-    const uid = await store.getTriggerAdapterState(mailboxKey, "uid");
-    const lastSeen = await adapterStateUpdatedAt(store, mailboxKey, "uid");
+    const uid = await store.getTriggerAdapterState(owner, mailboxKey, "uid");
+    const lastSeen = await adapterStateUpdatedAt(store, owner, mailboxKey, "uid");
     return {
       adapter: "email",
       state: uid !== null ? "connected" : "watching",

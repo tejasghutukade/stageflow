@@ -43,6 +43,7 @@ import {
   type StageWorkerInput,
   type StageWorkerResult,
 } from "./stageWorkerProtocol.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type { StageWorkerInput, StageWorkerResult } from "./stageWorkerProtocol.js";
 
@@ -63,17 +64,18 @@ export async function runStageWorker(
   const store = createRunStore({ rootDir: globalStageflowHome() });
   const { meta, task, loaded } = await runEffect(
     Effect.tryPromise({
-      try: () => loadRunContext(store, input.runId, input.rootDir),
+      try: () => loadRunContext(store, input.owner, input.runId, input.rootDir),
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
   );
   // Everything the worker does is the run's work: deep readers that ask for the request owner get the run's.
-  return runWithOwner(ownerScope(meta.ownerScope), () => runStageWorkerForRun(input, store, meta, task, loaded));
+  return runWithOwner(input.owner, () => runStageWorkerForRun(input, store, input.owner, meta, task, loaded));
 }
 
 async function runStageWorkerForRun(
   input: StageWorkerInput,
   store: ReturnType<typeof createRunStore>,
+  owner: OwnerScope,
   meta: Awaited<ReturnType<typeof loadRunContext>>["meta"],
   task: Awaited<ReturnType<typeof loadRunContext>>["task"],
   loaded: Awaited<ReturnType<typeof loadRunContext>>["loaded"],
@@ -147,7 +149,7 @@ async function runStageWorkerForRun(
   const unbindAgentDir = bindPiAgentDirEnv(roots.agentDir);
 
   const completedEnvelopes = await stageWorkerAttempt(() =>
-    buildCompletedEnvelopesFromRun(store, input.runId, undefined, dag),
+    buildCompletedEnvelopesFromRun(store, owner, input.runId, undefined, dag),
   );
   const assigned = assignment(
     dag,
@@ -163,6 +165,7 @@ async function runStageWorkerForRun(
         stageId: input.stageId,
         completedEnvelopes,
         store,
+        owner,
         runId: input.runId,
       }),
     ));
@@ -199,6 +202,7 @@ async function runStageWorkerForRun(
     if (mode === "resume") {
       const opened = await stageWorkerAttempt(() =>
         openStageAttempt({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -217,6 +221,7 @@ async function runStageWorkerForRun(
         stageEnv,
         onActivity: (event) => {
           void store.appendStageEvent(
+            owner,
             input.runId,
             input.stageId,
             event,
@@ -231,6 +236,7 @@ async function runStageWorkerForRun(
       opened.handle.deliverAnswer(input.resumeAnswer);
       const outcome = await stageWorkerAttempt(() =>
         runStage({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -264,6 +270,7 @@ async function runStageWorkerForRun(
       }
       const opened = await stageWorkerAttempt(() =>
         openStageAttempt({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -282,6 +289,7 @@ async function runStageWorkerForRun(
         stageEnv,
         onActivity: (event) => {
           void store.appendStageEvent(
+            owner,
             input.runId,
             input.stageId,
             event,
@@ -295,6 +303,7 @@ async function runStageWorkerForRun(
       }
       return stageWorkerAttempt(() =>
         runStage({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -322,7 +331,7 @@ async function runStageWorkerForRun(
 
     if (mode === "feedback_resume" || mode === "new_session") {
       const feedbackLoopContext = await stageWorkerAttempt(() =>
-        loadActiveFeedbackLoopContext(store, input.runId, input.stageId),
+        loadActiveFeedbackLoopContext(store, owner, input.runId, input.stageId),
       );
       if (mode === "feedback_resume" && feedbackLoopContext === undefined) {
         return {
@@ -338,6 +347,7 @@ async function runStageWorkerForRun(
           : undefined);
       const opened = await stageWorkerAttempt(() =>
         openStageAttempt({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -357,6 +367,7 @@ async function runStageWorkerForRun(
         stageEnv,
         onActivity: (event) => {
           void store.appendStageEvent(
+            owner,
             input.runId,
             input.stageId,
             event,
@@ -370,6 +381,7 @@ async function runStageWorkerForRun(
       }
       return stageWorkerAttempt(() =>
         runStage({
+        owner,
         agent,
         store,
         runId: input.runId,
@@ -394,6 +406,7 @@ async function runStageWorkerForRun(
 
     return stageWorkerAttempt(() =>
       runStage({
+      owner,
       agent,
       store,
       runId: input.runId,

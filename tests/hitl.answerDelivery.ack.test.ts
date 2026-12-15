@@ -5,6 +5,7 @@ import {
   type AnswerDeliveryPorts,
   type AnswerResumeAdapterResult,
 } from "../src/hitl/answerDelivery.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function ports(
   resume: () => Promise<AnswerResumeAdapterResult>,
@@ -42,11 +43,11 @@ describe("deliverOperatorAnswer acknowledgement", () => {
     });
     const p = ports(() => turn);
     const started = Date.now();
-    const result = await deliverOperatorAnswer(p, "r", "s", answer);
+    const result = await deliverOperatorAnswer(p, LOCAL_OWNER, "r", "s", answer);
     expect(result).toEqual({ ok: true });
     expect(Date.now() - started).toBeLessThan(1000);
 
-    const second = await deliverOperatorAnswer(p, "r", "s", answer);
+    const second = await deliverOperatorAnswer(p, LOCAL_OWNER, "r", "s", answer);
     expect(second).toMatchObject({ ok: false, status: 409 });
 
     finish({ ok: true });
@@ -61,7 +62,7 @@ describe("deliverOperatorAnswer acknowledgement", () => {
       finish = resolve;
     });
     const p = ports(() => turn, { logger: logger as never });
-    expect(await deliverOperatorAnswer(p, "r", "s", answer)).toEqual({ ok: true });
+    expect(await deliverOperatorAnswer(p, LOCAL_OWNER, "r", "s", answer)).toEqual({ ok: true });
     finish({ ok: false, reason: "late boom" });
     await vi.waitFor(() =>
       expect(warn).toHaveBeenCalledWith(
@@ -76,7 +77,7 @@ describe("deliverOperatorAnswer acknowledgement", () => {
       fail = reject;
     });
     const q = ports(() => rejected, { logger: logger as never });
-    expect(await deliverOperatorAnswer(q, "r2", "s", answer)).toEqual({ ok: true });
+    expect(await deliverOperatorAnswer(q, LOCAL_OWNER, "r2", "s", answer)).toEqual({ ok: true });
     fail(new Error("worker crashed"));
     await vi.waitFor(() =>
       expect(warn).toHaveBeenCalledWith(
@@ -90,13 +91,13 @@ describe("deliverOperatorAnswer acknowledgement", () => {
 
   it("still reports a failure that arrives within the acknowledgement window", async () => {
     const p = ports(async () => ({ ok: false, reason: "boom" }));
-    const result = await deliverOperatorAnswer(p, "r", "s", answer);
+    const result = await deliverOperatorAnswer(p, LOCAL_OWNER, "r", "s", answer);
     expect(result).toMatchObject({ ok: false, status: 500, reason: "boom" });
   });
 
   it("still reports verification=failed_retrying that arrives within the window", async () => {
     const p = ports(async () => ({ ok: true, verification: "failed_retrying" }));
-    const result = await deliverOperatorAnswer(p, "r", "s", answer);
+    const result = await deliverOperatorAnswer(p, LOCAL_OWNER, "r", "s", answer);
     expect(result).toEqual({ ok: true, verification: "failed_retrying" });
   });
 });

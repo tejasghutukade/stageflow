@@ -12,6 +12,7 @@ import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { netPipeline } from "./helpers/fixturePaths.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures",
@@ -107,7 +108,7 @@ describe("mcp list_skills", () => {
     );
 
     const store = createRunStore({ rootDir });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const { server, manager } = await startUiServer({
       agent: completedAgent(),
       cwd: catalogRoot,
@@ -187,7 +188,7 @@ describe("mcp list_skills", () => {
   it("rejects bad skills before creating a Run", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "sf-skills-reject-"));
     const store = createRunStore({ rootDir });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const { server } = await startUiServer({
       agent: completedAgent(),
       cwd: catalogRoot,
@@ -202,7 +203,7 @@ describe("mcp list_skills", () => {
     const url = `http://127.0.0.1:${address.port}`;
 
     try {
-      const before = await store.listRuns();
+      const before = await store.listRuns(LOCAL_OWNER);
       const bad = await mcpCall(url, "start_run", {
         pipeline: netPipeline("docs-only"),
         task: { id: "t", goal: "g" },
@@ -215,7 +216,7 @@ describe("mcp list_skills", () => {
       });
       expect(bad.isError).toBe(true);
       expect(bad.payload.code).toBe("skills_invalid_name");
-      expect((await store.listRuns()).length).toBe(before.length);
+      expect((await store.listRuns(LOCAL_OWNER)).length).toBe(before.length);
 
       const missingMd = await mcpCall(url, "start_run", {
         pipeline: netPipeline("docs-only"),
@@ -226,7 +227,7 @@ describe("mcp list_skills", () => {
       });
       expect(missingMd.isError).toBe(true);
       expect(missingMd.payload.code).toBe("skills_missing_skill_md");
-      expect((await store.listRuns()).length).toBe(before.length);
+      expect((await store.listRuns(LOCAL_OWNER)).length).toBe(before.length);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

@@ -15,6 +15,7 @@ import { realpath } from "node:fs/promises";
 import { guideConfirmationOutcome } from "../src/toolkit/modePolicy.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const triggerFixture = path.join(fixtures, "triggers", "manual-hello-world.trigger.yaml");
 const dynamicTriggerFixture = path.join(fixtures, "triggers", "dynamic-hello.trigger.yaml");
@@ -71,7 +72,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-home-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const listed = await mcpCall(service.baseUrl, "get_trigger", {});
@@ -130,7 +131,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-fire-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -152,13 +153,13 @@ describe("MCP trigger tools", () => {
         expect(wrongRoot.isError).toBe(true);
         expect(wrongRoot.payload.status).toBe(400);
 
-        const run = await store.readRun(fired.payload.runId);
+        const run = await store.readRun(LOCAL_OWNER, fired.payload.runId);
         expect(run.pipeline_id).toBe("hello");
 
         const wireRoot = await realpath(root);
         const trigger =
-          (await store.getTrigger(triggerStoreId(wireRoot, "manual-hello-world"))) ??
-          (await store.getTrigger("manual-hello-world"));
+          (await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "manual-hello-world"))) ??
+          (await store.getTrigger(LOCAL_OWNER, "manual-hello-world"));
         expect(trigger?.last_run_id).toBe(fired.payload.runId);
 
         const missing = await mcpCall(service.baseUrl, "fire_trigger", {
@@ -188,7 +189,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-dynamic-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified"), successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -197,7 +198,7 @@ describe("MCP trigger tools", () => {
           task: { id: "inline-task", goal: "Say hello dynamically" },
         });
         expect(dynamicFired.isError).toBe(false);
-        const dynamicRun = await store.readRun(dynamicFired.payload.runId);
+        const dynamicRun = await store.readRun(LOCAL_OWNER, dynamicFired.payload.runId);
         expect(dynamicRun.task_id).toBe("inline-task");
 
         const dynamicNoTask = await mcpCall(service.baseUrl, "fire_trigger", {
@@ -219,7 +220,7 @@ describe("MCP trigger tools", () => {
           id: "manual-hello-world",
         });
         expect(catalogNoTask.isError).toBe(false);
-        const catalogRun = await store.readRun(catalogNoTask.payload.runId);
+        const catalogRun = await store.readRun(LOCAL_OWNER, catalogNoTask.payload.runId);
         expect(catalogRun.task_id).toBe("my-task");
       } finally {
         await service.stop();
@@ -239,7 +240,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-create-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const danglingRef = await mcpCall(service.baseUrl, "save_trigger", {
@@ -353,7 +354,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-create-webhook-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -393,7 +394,7 @@ describe("MCP trigger tools", () => {
         expect(fireRes.status).toBe(201);
         const fired = (await fireRes.json()) as { fired: boolean; runId: string };
         expect(fired.fired).toBe(true);
-        const run = await store.readRun(fired.runId);
+        const run = await store.readRun(LOCAL_OWNER, fired.runId);
         expect(run.pipeline_id).toBe("hello");
       } finally {
         await service.stop();
@@ -415,7 +416,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-create-email-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
@@ -487,7 +488,7 @@ describe("MCP trigger tools", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-disabled-"));
       bindStageflowHomeForTests(homeRoot);
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
         const fired = await mcpCall(service.baseUrl, "fire_trigger", {
@@ -497,8 +498,8 @@ describe("MCP trigger tools", () => {
         expect(fired.payload.status).toBe(409);
         expect(fired.payload.error).toMatch(/disabled/i);
 
-        expect(await store.getTrigger("manual-disabled")).toBeNull();
-        expect((await store.listRuns()).length).toBe(0);
+        expect(await store.getTrigger(LOCAL_OWNER, "manual-disabled")).toBeNull();
+        expect((await store.listRuns(LOCAL_OWNER)).length).toBe(0);
       } finally {
         await service.stop();
       }

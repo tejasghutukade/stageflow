@@ -3,6 +3,7 @@ import type { RunStore } from "../runstore/port.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { TaskFile } from "../types/task.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type EnvelopeRefInput = {
   runId: string;
@@ -28,20 +29,21 @@ defineErrorTag(EnvelopeRefError, "EnvelopeRefError");
 
 async function resolveOne(
   store: EnvelopeRefStore,
+  owner: OwnerScope,
   ref: EnvelopeRefInput,
 ): Promise<StageEnvelope> {
   try {
-    await store.readRunMeta(ref.runId);
+    await store.readRunMeta(owner, ref.runId);
   } catch (err) {
     const mapped = mapStoreLookupError(err, { policy: "run" });
     throw new EnvelopeRefError(mapped.error, mapped.status, mapped.kind);
   }
   try {
-    const detail = await store.readRun(ref.runId);
+    const detail = await store.readRun(owner, ref.runId);
     if (!detail.stages.some((s) => s.stage_id === ref.stageId)) {
       throw new EnvelopeRefError(`Stage not found: ${ref.stageId}`, 404, "not_found");
     }
-    return await store.readEnvelope(ref.runId, ref.stageId, ref.attempt);
+    return await store.readEnvelope(owner, ref.runId, ref.stageId, ref.attempt);
   } catch (err) {
     if (err instanceof EnvelopeRefError) throw err;
     const mapped = mapStoreLookupError(err, { policy: "envelope" });
@@ -64,13 +66,14 @@ async function resolveOne(
  */
 export async function resolveEnvelopeRefsToTask(
   store: EnvelopeRefStore,
+  owner: OwnerScope,
   refs: EnvelopeRefInput | EnvelopeRefInput[],
   checkout?: string,
 ): Promise<TaskFile> {
   const list = Array.isArray(refs) ? refs : [refs];
   const resolved: Array<{ ref: EnvelopeRefInput; envelope: StageEnvelope }> = [];
   for (const ref of list) {
-    resolved.push({ ref, envelope: await resolveOne(store, ref) });
+    resolved.push({ ref, envelope: await resolveOne(store, owner, ref) });
   }
 
   if (resolved.length === 1) {

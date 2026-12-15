@@ -9,6 +9,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { WORKSPACE_CATALOG_ID } from "../src/project/workspaceCatalog.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const temps: string[] = [];
 
 afterEach(() => {
@@ -86,7 +87,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
       "utf8",
     );
     const store = createRunStore({ rootDir: home });
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const roots = await resolveCatalogRoots({
       store,
       bootCwd: boot,
@@ -105,10 +106,10 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const boot = tempDir("sf-cat-boot-idemp-");
     const project = tempDir("sf-cat-proj-idemp-");
     const store = createRunStore({ rootDir: home });
-    const first = await store.ensureProject(project);
-    const second = await store.ensureProject(path.join(project, "."));
+    const first = await store.ensureProject(LOCAL_OWNER, project);
+    const second = await store.ensureProject(LOCAL_OWNER, path.join(project, "."));
     expect(second).toBe(first);
-    const listed = await store.listRegisteredProjects();
+    const listed = await store.listRegisteredProjects(LOCAL_OWNER);
     expect(listed.filter((p) => p === first)).toHaveLength(1);
     const roots = await resolveCatalogRoots({
       store,
@@ -124,7 +125,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const vanished = path.join(home, "gone");
     mkdirSync(vanished);
     const store = createRunStore({ rootDir: home });
-    await store.ensureProject(vanished);
+    await store.ensureProject(LOCAL_OWNER, vanished);
     rmSync(vanished, { recursive: true, force: true });
     const result = await listPipelinesMultiProject({
       store,
@@ -146,7 +147,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
       "utf8",
     );
     const store = createRunStore({ rootDir: home });
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const result = await listPipelinesMultiProject({
       store,
       bootCwd: boot,
@@ -166,7 +167,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const project = tempDir("sf-cat-proj-nongit-");
     writeMinimalCatalog(project, "hello");
     const store = createRunStore({ rootDir: home });
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const result = await listPipelinesMultiProject({
       store,
       bootCwd: boot,
@@ -190,7 +191,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     const boot = tempDir("sf-cat-boot-nongit-nomf-");
     const project = tempDir("sf-cat-proj-nongit-nomf-");
     const store = createRunStore({ rootDir: home });
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const result = await listPipelinesMultiProject({
       store,
       bootCwd: boot,
@@ -232,7 +233,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
     writeMinimalCatalog(project, "git-hello");
     execFileSync("git", ["init"], { cwd: project, stdio: "ignore" });
     const store = createRunStore({ rootDir: home });
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const result = await listPipelinesMultiProject({
       store,
       bootCwd: boot,
@@ -265,7 +266,7 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
 
     const project = tempDir("sf-cat-tip-proj-");
     writeMinimalCatalog(project, "hello");
-    const normalized = await store.ensureProject(project);
+    const normalized = await store.ensureProject(LOCAL_OWNER, project);
     const filled = await listPipelinesMultiProject({
       store,
       bootCwd: boot,

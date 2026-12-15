@@ -78,7 +78,7 @@ describe("engine shadow", () => {
       outcome: string;
     };
     expect(file.outcome).toBe("agree");
-    const bundle = await buildDebugBundle(createRunStore({ rootDir: run.root }), run.runId);
+    const bundle = await buildDebugBundle(createRunStore({ rootDir: run.root }), LOCAL_OWNER, run.runId);
     expect(bundle.engine_shadow?.outcome).toBe("agree");
     const logged = lines.join("\n");
     expect(logged).toContain("agree");
@@ -137,7 +137,7 @@ describe("engine shadow", () => {
     const deadline = Date.now() + 10_000;
     while (waiting === undefined) {
       if (Date.now() > deadline) throw new Error("stage did not park");
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       waiting = detail.stages.find((stage) => stage.status === "waiting_for_input");
       if (waiting === undefined) await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -183,7 +183,7 @@ describe("engine shadow", () => {
     const deadline = Date.now() + 10_000;
     while (waiting === undefined) {
       if (Date.now() > deadline) throw new Error("stage did not park");
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       waiting = detail.stages.find((stage) => stage.status === "waiting_for_input");
       if (waiting === undefined) await new Promise((resolve) => setTimeout(resolve, 20));
     }

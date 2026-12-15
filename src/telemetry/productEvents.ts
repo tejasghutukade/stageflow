@@ -8,6 +8,7 @@ import {
   type TelemetryRunStatus,
 } from "./registry.js";
 import { isTelemetryOrigin } from "./client.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export function emitProviderConnected(providerId: string): void {
   try {
@@ -20,17 +21,17 @@ export function emitProviderConnected(providerId: string): void {
 }
 
 export function noteRunTerminal(store: RunStore, event: RunTerminalEvent): void {
-  void emitRunTerminal(store, event);
+  void emitRunTerminal(store, event.owner, event);
 }
 
-async function emitRunTerminal(store: RunStore, event: RunTerminalEvent): Promise<void> {
+async function emitRunTerminal(store: RunStore, owner: OwnerScope, event: RunTerminalEvent): Promise<void> {
   try {
-    const origin = await store.readRunOrigin(event.runId);
+    const origin = await store.readRunOrigin(owner, event.runId);
     if (!isTelemetryOrigin(origin)) return;
-    const meta = await store.readRunMeta(event.runId);
+    const meta = await store.readRunMeta(owner, event.runId);
     const failureReasons =
       event.status === "failed"
-        ? await failureReasonsForRun(store, event.runId, meta.pipeline_dag?.stage_ids ?? [])
+        ? await failureReasonsForRun(store, owner, event.runId, meta.pipeline_dag?.stage_ids ?? [])
         : [];
     noteTerminalRunForTelemetry({
       status: event.status,
@@ -47,17 +48,18 @@ async function emitRunTerminal(store: RunStore, event: RunTerminalEvent): Promis
 
 async function failureReasonsForRun(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageIds: readonly string[],
 ): Promise<string[]> {
   let ids = stageIds;
   if (ids.length === 0) {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(owner, runId);
     ids = detail.stages.map((stage) => stage.stage_id);
   }
   const collected: Array<{ at: string; reason: string }> = [];
   for (const stageId of ids) {
-    const events = await store.listStageEvents(runId, stageId);
+    const events = await store.listStageEvents(owner, runId, stageId);
     for (const entry of events) {
       if (entry.event === "failed" && typeof entry.reason === "string") {
         collected.push({ at: entry.at ?? "", reason: entry.reason });

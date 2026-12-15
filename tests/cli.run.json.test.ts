@@ -535,7 +535,7 @@ describe("sf run --json completion (U3)", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-run-json-wait-"));
     const store = createRunStore({ rootDir: storeRoot });
     const launch = vi.fn(async ({ runId, stageId }) => {
-      await store.appendStageEvent(runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
         event: "waiting_for_input",
       });
       return { type: "waiting" as const };

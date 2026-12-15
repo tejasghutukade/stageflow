@@ -51,7 +51,7 @@ async function indexFiles(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot: options.projectRoot,
   });
-  await store.createStageExecution(created.runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
   await mkdir(dir, { recursive: true });
   for (const [rel, body] of Object.entries(options.files)) {
@@ -63,6 +63,7 @@ async function indexFiles(
   if (!db) throw new Error("expected sqlite");
   db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(options.projectRoot, created.runId);
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     stageId,
     {
@@ -149,7 +150,7 @@ describe("artifact content", () => {
   it("serves indexed files with nosniff and refuses a path outside the run workspace", async () => {
     const root = await temp("sf-art-body-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: {
@@ -219,7 +220,7 @@ describe("artifact content", () => {
   it("refuses a path that leaves the attempt artifacts directory", async () => {
     const root = await temp("sf-art-contain-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, { projectRoot: root, files: { "report.md": "# report" } });
     const db = sqliteConnectionFromStore(store)!;
     const id = artifactIdFromRelative("report.md");
@@ -256,7 +257,7 @@ describe("artifact content", () => {
   it("returns artifact.content_unavailable for an expired row even when the file exists", async () => {
     const root = await temp("sf-art-expired-body-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     await indexFiles(store, { projectRoot: root, files: { "notes.txt": "still-here" } });
     const db = sqliteConnectionFromStore(store)!;
     db.prepare(`UPDATE artifacts SET status = 'expired', expired_at = ?, expired_reason = 'run_purged' WHERE id = ?`).run(
@@ -275,7 +276,7 @@ describe("artifact content", () => {
   it("refuses text over 5 MiB and still serves a larger image", async () => {
     const root = await temp("sf-art-large-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: { "notes.txt": "small", "shot.png": "png" },
@@ -296,8 +297,8 @@ describe("artifact content", () => {
     const alpha = await temp("sf-art-ca-");
     const beta = await temp("sf-art-cb-");
     const store = await openStore();
-    await store.ensureProject(alpha);
-    await store.ensureProject(beta);
+    await store.ensureProject(LOCAL_OWNER, alpha);
+    await store.ensureProject(LOCAL_OWNER, beta);
     await indexFiles(store, { projectRoot: alpha, files: { "report.md": "a" } });
     await indexFiles(store, { projectRoot: beta, files: { "report.md": "b" } });
     const id = artifactIdFromRelative("report.md");
@@ -313,7 +314,7 @@ describe("artifact content", () => {
   it("keeps the run artifact route serving the same file", async () => {
     const root = await temp("sf-art-run-route-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, { projectRoot: root, files: { "report.md": "# same" } });
     const service = await startTestService(store, scriptedFakeAgent([]), root);
     cleanups.push(() => service.stop());

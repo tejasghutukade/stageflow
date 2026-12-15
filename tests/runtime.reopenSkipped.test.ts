@@ -39,16 +39,16 @@ async function seedSucceeded(
   stageId: string,
   overlay?: Partial<StageEnvelope>,
 ) {
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" });
-  await store.writeEnvelope(runId, stageId, {
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
+  await store.writeEnvelope(LOCAL_OWNER, runId, stageId, {
     status: "success",
     summary: stageId,
     artifacts: [],
     payload: {},
     ...overlay,
   });
-  await store.appendStageEvent(runId, stageId, { event: "succeeded" });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" });
 }
 
 async function seedSkipped(
@@ -56,7 +56,7 @@ async function seedSkipped(
   runId: string,
   stageId: string,
 ) {
-  await store.appendStageEvent(runId, stageId, { event: "skipped" });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "skipped" });
 }
 
 async function seedFailed(
@@ -64,9 +64,9 @@ async function seedFailed(
   runId: string,
   stageId: string,
 ) {
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" });
-  await store.appendStageEvent(runId, stageId, {
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
     event: "failed",
     reason: "boom",
   });
@@ -184,21 +184,23 @@ describe("hydrateScheduleFromStore cascade skip", () => {
     await seedSucceeded(store, run.runId, "clarify");
     await seedSkipped(store, run.runId, "design-doc");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydrated.states.get("design-doc")).toBe("pending");
-    const designEvents = await store.listStageEvents(run.runId, "design-doc");
+    const designEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "design-doc");
     expect(stageStatusFromEvents(designEvents)).toBe("pending");
     expect(designEvents.map((e) => e.event)).toContain("reopened");
 
     expect(hydrated.states.get("implementation-plan")).toBe("skipped");
     const implEvents = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -209,12 +211,14 @@ describe("hydrateScheduleFromStore cascade skip", () => {
     await seedSucceeded(store, run.runId, "design-doc");
     const hydratedAgain = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydratedAgain.states.get("implementation-plan")).toBe("pending");
     const implAfter = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -230,16 +234,18 @@ describe("hydrateScheduleFromStore cascade skip", () => {
     await seedSucceeded(store, run.runId, "clarify");
     await seedFailed(store, run.runId, "design-doc");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydrated.states.get("implementation-plan")).toBe("skipped");
     const events = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -257,16 +263,18 @@ describe("hydrateScheduleFromStore cascade skip", () => {
     await seedSucceeded(store, run.runId, "clarify");
     await seedSucceeded(store, run.runId, "design-doc");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
-    await hydrateScheduleFromStore(store, run.runId, loaded.dag);
+    await hydrateScheduleFromStore(store, LOCAL_OWNER, run.runId, loaded.dag);
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     const events = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -303,17 +311,19 @@ describe("hydrateScheduleFromStore cascade skip", () => {
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydrated.states.get("design-doc")).toBe("pending");
-    const designEvents = await store.listStageEvents(run.runId, "design-doc");
+    const designEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "design-doc");
     expect(stageStatusFromEvents(designEvents)).toBe("pending");
     expect(designEvents.map((e) => e.event)).toContain("reopened");
 
     expect(hydrated.states.get("implementation-plan")).toBe("skipped");
     const implEvents = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -334,17 +344,18 @@ describe("hydrateScheduleFromStore cascade skip", () => {
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydrated.states.get("notify")).toBe("pending");
-    const notifyEvents = await store.listStageEvents(run.runId, "notify");
+    const notifyEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "notify");
     expect(stageStatusFromEvents(notifyEvents)).toBe("pending");
     expect(notifyEvents.map((e) => e.event)).toContain("reopened");
 
     expect(hydrated.states.get("page")).toBe("skipped");
-    const pageEvents = await store.listStageEvents(run.runId, "page");
+    const pageEvents = await store.listStageEvents(LOCAL_OWNER, run.runId, "page");
     expect(stageStatusFromEvents(pageEvents)).toBe("skipped");
     expect(pageEvents.map((e) => e.event)).not.toContain("reopened");
   });
@@ -356,22 +367,24 @@ describe("hydrateScheduleFromStore cascade skip", () => {
 
     await seedSucceeded(store, run.runId, "clarify");
     await seedSucceeded(store, run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "skipped",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
 
     expect(hydrated.states.get("implementation-plan")).toBe("skipped");
     const events = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -387,16 +400,17 @@ describe("hydrateScheduleForRetry cascade skip", () => {
     const { loaded, run } = await createRunFor(store, "linear-explicit");
 
     await seedSucceeded(store, run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "failed",
       reason: "boom",
     });
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "design-doc",
@@ -404,6 +418,7 @@ describe("hydrateScheduleForRetry cascade skip", () => {
 
     expect(hydrated.states.get("implementation-plan")).toBe("pending");
     const events = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -435,15 +450,16 @@ describe("resume after premature succeeded+skipped", () => {
     await seedSucceeded(store, run.runId, "clarify");
     await seedSucceeded(store, run.runId, "design-doc");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
-    await syncRunStatusFromStages(store, run.runId);
-    expect((await store.readRunMeta(run.runId)).status).toBe("running");
+    await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).status).toBe("running");
 
     const agent = stageKeyedAgent({
       clarify: [{ type: "throw", message: "should not open clarify" }],
@@ -458,7 +474,7 @@ describe("resume after premature succeeded+skipped", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run,
+        run: { ...run, owner: LOCAL_OWNER },
         agent,
         store,
         cwd: fixtures,
@@ -470,7 +486,7 @@ describe("resume after premature succeeded+skipped", () => {
 
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
     expect(impl?.status).toBe("succeeded");
     const names = impl?.events.map((e) => e.event) ?? [];
@@ -499,16 +515,18 @@ describe("resume after premature succeeded+skipped", () => {
 
     await seedSucceeded(store, run.runId, "clarify");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
     expect(hydrated.states.get("design-doc")).toBe("pending");
     expect(hydrated.states.get("implementation-plan")).toBe("skipped");
     const implBefore = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
     );
@@ -527,7 +545,7 @@ describe("resume after premature succeeded+skipped", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run,
+        run: { ...run, owner: LOCAL_OWNER },
         agent,
         store,
         cwd: fixtures,
@@ -539,7 +557,7 @@ describe("resume after premature succeeded+skipped", () => {
 
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
     expect(impl?.status).toBe("succeeded");
     const names = impl?.events.map((e) => e.event) ?? [];
@@ -573,11 +591,11 @@ describe("resume after premature succeeded+skipped", () => {
     await seedSucceeded(store, run.runId, "clarify");
     await seedSucceeded(store, run.runId, "design-doc");
     await seedSkipped(store, run.runId, "implementation-plan");
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
-    await hydrateScheduleFromStore(store, run.runId, loaded.dag);
-    await syncRunStatusFromStages(store, run.runId);
-    expect((await store.readRunMeta(run.runId)).status).toBe("running");
+    await hydrateScheduleFromStore(store, LOCAL_OWNER, run.runId, loaded.dag);
+    await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).status).toBe("running");
 
     const agent = stageKeyedAgent({
       clarify: [{ type: "throw", message: "should not open clarify" }],
@@ -592,11 +610,11 @@ describe("resume after premature succeeded+skipped", () => {
     expect(resumed.map((entry) => entry.runId)).toContain(run.runId);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(run.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
     expect(impl?.status).toBe("succeeded");
   });
@@ -628,18 +646,19 @@ describe("hydrateScheduleForRetryRoots superseded clones", () => {
     await seedSucceeded(store, run.runId, "handle-item~2");
     await seedSkipped(store, run.runId, "handle-item~2");
 
-    await store.createForkGeneration(run.runId, {
+    await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-1",
       fork_parent_stage_id: "emit-items",
       generation_number: 1,
       clone_stage_ids: ["handle-item~1", "handle-item~2"],
     });
-    await store.updateForkGeneration(run.runId, "gen-1", {
+    await store.updateForkGeneration(LOCAL_OWNER, run.runId, "gen-1", {
       status: "superseded",
     });
 
     const hydrated = await hydrateScheduleForRetryRoots(
       store,
+      LOCAL_OWNER,
       run.runId,
       snapshot,
       ["emit-items"],

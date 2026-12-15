@@ -115,7 +115,7 @@ async function prepareFeedbackLoopRun() {
     store,
     task,
     loaded,
-    run: { runId: run.runId, workspaceDir: run.workspaceDir },
+    run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
   };
 }
 
@@ -130,11 +130,12 @@ describe("feedback-aware stage retry", () => {
     );
     const reviewNode = prepared.loaded.dag.nodes.find((n) => n.id === "review")!;
 
-    await prepared.store.createStageExecution(prepared.run.runId, "plan");
-    await prepared.store.createStageExecution(prepared.run.runId, "implement");
-    await prepared.store.createStageExecution(prepared.run.runId, "review");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "plan");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "implement");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "review");
 
     const accepted = await acceptFeedbackSendBack({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       dag: prepared.loaded.dag,
@@ -148,6 +149,7 @@ describe("feedback-aware stage retry", () => {
     const feedback = createFeedbackScheduleState();
     const hydrated = await hydrateActiveFeedbackScheduleFromStore(
       prepared.store,
+      LOCAL_OWNER,
       prepared.run.runId,
       prepared.loaded.dag,
       feedback,
@@ -171,6 +173,7 @@ describe("feedback-aware stage retry", () => {
     const feedback = createFeedbackScheduleState();
     const hydrated = await hydrateActiveFeedbackScheduleFromStore(
       prepared.store,
+      LOCAL_OWNER,
       prepared.run.runId,
       prepared.loaded.dag,
       feedback,
@@ -218,11 +221,11 @@ describe("feedback-aware stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
-    const beforeRetry = await store.readRun(started.runId);
+    const beforeRetry = await store.readRun(LOCAL_OWNER, started.runId);
     expect(beforeRetry.feedback_loops).toHaveLength(1);
     const historyBefore = beforeRetry.feedback_loops![0]!;
     expect(historyBefore.loop.state).toBe("active");
@@ -250,7 +253,7 @@ describe("feedback-aware stage retry", () => {
     if (!retry.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
@@ -262,7 +265,7 @@ describe("feedback-aware stage retry", () => {
     expect(retryOpen?.is_final_replay).toBe(replayOpen?.is_final_replay);
     expect(retryOpen?.prior_stage_attempt).toBe(1);
 
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     expect(after.feedback_loops).toHaveLength(1);
     const historyAfter = after.feedback_loops![0]!;
     expect(historyAfter.replays).toHaveLength(1);
@@ -318,11 +321,11 @@ describe("feedback-aware stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
-    const beforeRetry = await store.readRun(started.runId);
+    const beforeRetry = await store.readRun(LOCAL_OWNER, started.runId);
     const historyBefore = beforeRetry.feedback_loops![0]!;
     const implementPassBefore = historyBefore.replays[0]!.stage_passes.find(
       (p) => p.stage_id === "implement",
@@ -340,6 +343,7 @@ describe("feedback-aware stage retry", () => {
     const feedbackBefore = createFeedbackScheduleState();
     const hydratedBefore = await hydrateActiveFeedbackScheduleFromStore(
       store,
+      LOCAL_OWNER,
       started.runId,
       loaded.dag,
       feedbackBefore,
@@ -352,7 +356,7 @@ describe("feedback-aware stage retry", () => {
     if (!retry.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
@@ -360,7 +364,7 @@ describe("feedback-aware stage retry", () => {
     expect(retryOpen?.prior_stage_attempt).toBe(1);
     expect(agent.sessionModes.get("implement")?.[2]).toBe("feedback_resume");
 
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     const implementPassAfter = after.feedback_loops![0]!.replays[0]!.stage_passes.find(
       (p) => p.stage_id === "implement",
     );

@@ -9,6 +9,7 @@ import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoo
 import { startTestService } from "./helpers/testInProcessService.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const scheduleFixture = path.join(fixtures, "triggers", "schedule-every-minute.trigger.yaml");
 const stageFixture = path.join(fixtures, "stages", "clarify.yaml");
@@ -61,22 +62,22 @@ describe("Host boot schedule catch-up", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-schedule-catchup-home-"));
       const store = createRunStore({ rootDir: homeRoot });
 
-      await store.upsertTrigger({
+      await store.upsertTrigger(LOCAL_OWNER, {
         id: "schedule-every-minute",
         definitionRef: "triggers/schedule-every-minute.trigger.yaml",
         enabled: true,
       });
       const pastDueAt = "2020-01-01T00:00:00.000Z";
-      await store.setTriggerNextRun("schedule-every-minute", pastDueAt);
+      await store.setTriggerNextRun(LOCAL_OWNER, "schedule-every-minute", pastDueAt);
 
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const service = await startTestService(store, agent, root);
       try {
-        const runs = await store.listRuns();
+        const runs = await store.listRuns(LOCAL_OWNER);
         const triggerRuns = runs.filter((run) => run.pipeline_id === "hello");
         expect(triggerRuns).toHaveLength(1);
 
-        const trigger = await store.getTrigger("schedule-every-minute");
+        const trigger = await store.getTrigger(LOCAL_OWNER, "schedule-every-minute");
         expect(trigger?.last_run_id).toBe(triggerRuns[0]!.run_id);
         expect(trigger?.next_run_at).toBeDefined();
         expect(new Date(trigger!.next_run_at!).getTime()).toBeGreaterThan(Date.now());

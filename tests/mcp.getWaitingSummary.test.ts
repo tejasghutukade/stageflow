@@ -9,6 +9,7 @@ import { startUiServer } from "../src/server/http.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 async function waitFor(
@@ -122,8 +123,8 @@ describe("list_waiting", () => {
   it("returns count/runs across every project when unscoped, and only the documented fields", async () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-wsum-"));
     const store = createRunStore({ rootDir: storeRoot });
-    const rootA = await store.ensureProject(projectA.root);
-    const rootB = await store.ensureProject(projectB.root);
+    const rootA = await store.ensureProject(LOCAL_OWNER, projectA.root);
+    const rootB = await store.ensureProject(LOCAL_OWNER, projectB.root);
 
     const agentA = scriptedFakeAgent([
       {
@@ -177,7 +178,7 @@ describe("list_waiting", () => {
         rootA,
       );
       await waitFor(async () => {
-        const detail = await store.readRun(runIdA);
+        const detail = await store.readRun(LOCAL_OWNER, runIdA);
         return detail.stages.some((s) => s.status === "waiting_for_input");
       });
 
@@ -187,7 +188,7 @@ describe("list_waiting", () => {
         rootB,
       );
       await waitFor(async () => {
-        const detail = await store.readRun(runIdB);
+        const detail = await store.readRun(LOCAL_OWNER, runIdB);
         return detail.stages.some((s) => s.status === "waiting_for_input");
       });
 

@@ -280,7 +280,7 @@ describe("emit_stage_envelope pre_emit_checks: gate", () => {
       pipelineId: "plan-review-proving",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.ensureStageWorkspace(run.runId, "plan-review");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "plan-review");
     const capture = {};
     const tool = createEmitStageEnvelopeTool(
       capture,
@@ -291,6 +291,7 @@ describe("emit_stage_envelope pre_emit_checks: gate", () => {
         checks: [gateCheck("artifact_backed")],
         readQaTrail: createAttemptQaTrailReader(
           store,
+          LOCAL_OWNER,
           run.runId,
           "plan-review",
           1,
@@ -301,9 +302,10 @@ describe("emit_stage_envelope pre_emit_checks: gate", () => {
     expect(before.isError).toBe(true);
     expect(capture).not.toHaveProperty("envelope");
 
-    await appendOperatorPrompt(store, run.runId, "plan-review", artifactPrompt);
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "plan-review", artifactPrompt);
     await appendOperatorAnswer(
       store,
+      LOCAL_OWNER,
       run.runId,
       "plan-review",
       artifactAnswer("accept"),

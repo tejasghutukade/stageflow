@@ -18,26 +18,27 @@ describe("stage verification history", () => {
       pipelineDag: linearCompatDagSnapshot(["verify"]),
     });
 
-    await store.createStageExecution(run.runId, "verify");
-    await store.appendStageEvent(run.runId, "verify", { event: "started" });
-    await store.upsertVerificationCheckResult(run.runId, "verify", {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "verify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "verify", { event: "started" });
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "verify", {
       check_id: "tests",
       check_type: "command",
       status: "failed",
       evidence: { kind: "command", exit_code: 1, stderr: "one test failed" },
     });
-    await store.appendStageEvent(run.runId, "verify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "verify", {
       event: "failed",
       reason: "Completion verification failed: tests",
     });
-    await store.updateStageExecution(run.runId, "verify", 1, { status: "failed" });
-    await store.updateStageExecution(run.runId, "verify", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "verify", 1, { status: "failed" });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "verify", 1, {
       verification_outcome: "failed",
     });
 
-    await store.createStageExecution(run.runId, "verify");
-    await store.appendStageEvent(run.runId, "verify", { event: "started" }, { attempt: 2 });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "verify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "verify", { event: "started" }, { attempt: 2 });
     await store.upsertVerificationCheckResult(
+      LOCAL_OWNER,
       run.runId,
       "verify",
       {
@@ -48,14 +49,14 @@ describe("stage verification history", () => {
       },
       { attempt: 2 },
     );
-    await store.appendStageEvent(run.runId, "verify", { event: "succeeded" }, { attempt: 2 });
-    await store.updateStageExecution(run.runId, "verify", 2, { status: "succeeded" });
-    await store.updateStageExecution(run.runId, "verify", 2, {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "verify", { event: "succeeded" }, { attempt: 2 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "verify", 2, { status: "succeeded" });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "verify", 2, {
       verification_outcome: "passed",
     });
 
     await expect(
-      readStageVerificationHistory(store, run.runId, "verify"),
+      readStageVerificationHistory(store, LOCAL_OWNER, run.runId, "verify"),
     ).resolves.toEqual({
       run_id: run.runId,
       stage_id: "verify",

@@ -61,7 +61,7 @@ async function openStore(): Promise<{ store: RunStore; home: string; project: st
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -292,6 +292,7 @@ describe("origin approvals", () => {
        VALUES ('indexed-live', ?, '{}', ?, 'api')`,
     ).run("b".repeat(64), now);
     await indexDeclaredDeliverables({
+      owner: LOCAL_OWNER,
       artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",
@@ -377,7 +378,7 @@ describe("origin approval routes", () => {
     const { store, project } = await openStore();
     const other = await mkdtemp(path.join(tmpdir(), "sf-origin-other-"));
     cleanups.push(() => rm(other, { recursive: true, force: true }));
-    const otherId = await store.ensureProject(other);
+    const otherId = await store.ensureProject(LOCAL_OWNER, other);
     await publishHtml(store, project, "page", { format: "html", csp: csp(["https://api.example.com"]) });
     await publishHtml(store, otherId, "page", { format: "html", csp: csp(["https://api.example.com"]) });
     const hash = originsHash(csp(["https://api.example.com"]));

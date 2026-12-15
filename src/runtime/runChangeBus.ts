@@ -8,6 +8,7 @@ import type {
   RunStatus,
   RunStore,
 } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type RunChangeKind = "created" | "status" | "waiting";
 
@@ -82,24 +83,27 @@ export function wrapRunStoreWithChangeBus(
   };
 
   const updateRunStatus = async (
+    owner: OwnerScope,
     runId: string,
     status: RunStatus,
   ): Promise<void> => {
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.updateRunStatus(runId, status);
+        yield* runStore.updateRunStatus(owner, runId, status);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
     bus.emit({ runId, kind: "status" });
   };
 
   const tryUpdateRunStatus = async (
+    owner: OwnerScope,
     runId: string,
     status: RunStatus,
     expectedStatus: RunStatus,
   ): Promise<boolean> => {
     const updated = await store.tryUpdateRunStatus(
+      owner,
       runId,
       status,
       expectedStatus,
@@ -111,12 +115,13 @@ export function wrapRunStoreWithChangeBus(
   };
 
   const appendStageEvent = async (
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     event: StageLogLine,
     options?: { attempt?: number },
   ): Promise<void> => {
-    await store.appendStageEvent(runId, stageId, event, options);
+    await store.appendStageEvent(owner, runId, stageId, event, options);
     if (event.event === "waiting_for_input" || event.event === "resumed") {
       bus.emit({ runId, kind: "waiting" });
     }

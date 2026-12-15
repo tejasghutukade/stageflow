@@ -14,6 +14,7 @@ import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoo
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { withEnv } from "./helpers/withEnv.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 async function seedCatalog(root: string): Promise<void> {
   await mkdir(path.join(root, "tasks"), { recursive: true });
   await writeFile(
@@ -106,7 +107,7 @@ describe("updateTask", () => {
       const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-update-task-store-"));
       try {
         const store = createRunStore({ rootDir: storeRoot });
-        await store.ensureProject(root);
+        await store.ensureProject(LOCAL_OWNER, root);
         const rootWire = await realpath(root);
         const updated = await updateTask({
           store,

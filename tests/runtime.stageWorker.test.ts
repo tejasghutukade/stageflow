@@ -255,10 +255,10 @@ describe("stage worker feedback session modes", () => {
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
       });
-      await store.ensureStageWorkspace(run.runId, "work");
-      await store.createStageExecution(run.runId, "work");
+      await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "work");
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "work");
       if (withFeedbackLoop) {
-        await store.createFeedbackLoop(run.runId, {
+        await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
           loop_id: "loop-1",
           source_stage_id: "work",
           source_attempt: 1,
@@ -269,7 +269,7 @@ describe("stage worker feedback session modes", () => {
             replay_session: "resume",
           },
         });
-        await store.createFeedbackReplay(run.runId, {
+        await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
           replay_id: "replay-1",
           loop_id: "loop-1",
           source_stage_id: "work",
@@ -288,15 +288,15 @@ describe("stage worker feedback session modes", () => {
           status: "active",
         });
       }
-      await store.createStageExecution(run.runId, "work");
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "work");
       if (withFeedbackLoop) {
-        await store.createFeedbackReplayStagePass(run.runId, {
+        await store.createFeedbackReplayStagePass(LOCAL_OWNER, run.runId, {
           replay_id: "replay-1",
           stage_id: "work",
           stage_attempt: 2,
           session_mode: "resume",
         });
-        await store.updateFeedbackLoop(run.runId, "loop-1", {
+        await store.updateFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1", {
           current_replay_id: "replay-1",
           current_replay_number: 1,
         });
@@ -306,6 +306,7 @@ describe("stage worker feedback session modes", () => {
       mockPiOpenStage((input) => opened.push(input));
 
       const outcome = await runStageWorker({
+        owner: LOCAL_OWNER,
         runId: run.runId,
         stageId: "work",
         rootDir: root,
@@ -318,9 +319,9 @@ describe("stage worker feedback session modes", () => {
       expect(opened.map((i) => i.feedbackLoopContext?.loop_id)).toEqual([
         withFeedbackLoop ? "loop-1" : undefined,
       ]);
-      const events = await store.listStageEvents(run.runId, "work", 2);
+      const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "work", 2);
       expect(events.some((e) => e.event === "started")).toBe(true);
-      const execution = await store.getLatestStageExecution(run.runId, "work");
+      const execution = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "work");
       expect(execution?.attempt).toBe(2);
       expect(execution?.status).toBe("succeeded");
     },
@@ -380,12 +381,13 @@ describe("stage worker reload — inline pipeline run", () => {
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
     });
-    await store.ensureStageWorkspace(run.runId, "check");
-    await store.createStageExecution(run.runId, "check");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "check");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "check");
 
     mockPiOpenStage();
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "check",
       rootDir: root,
@@ -393,7 +395,7 @@ describe("stage worker reload — inline pipeline run", () => {
     });
 
     expect(outcome).toMatchObject({ ok: true });
-    const execution = await store.getLatestStageExecution(run.runId, "check");
+    const execution = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "check");
     expect(execution?.status).toBe("succeeded");
   });
 
@@ -423,8 +425,8 @@ describe("stage worker reload — inline pipeline run", () => {
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
       });
-      await store.ensureStageWorkspace(run.runId, "check");
-      await store.createStageExecution(run.runId, "check");
+      await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "check");
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "check");
       const attemptDir = attemptWorkspaceDir(run.workspaceDir, "check", 1);
       await mkdir(attemptDir, { recursive: true });
       await writeFile(
@@ -463,6 +465,7 @@ describe("stage worker reload — inline pipeline run", () => {
       );
 
       const outcome = await runStageWorker({
+        owner: LOCAL_OWNER,
         runId: run.runId,
         stageId: "check",
         rootDir: root,
@@ -470,7 +473,7 @@ describe("stage worker reload — inline pipeline run", () => {
       });
 
       expect(outcome).toMatchObject({ ok: true });
-      const events = await store.listStageEvents(run.runId, "check", 1);
+      const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "check", 1);
       const stored = JSON.stringify(events);
       expect(stored).not.toContain(secret);
       expect(stored).toContain("[redacted:ACTIVITY_TOKEN]");
@@ -499,11 +502,12 @@ describe("stage worker reload — inline pipeline run", () => {
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
     });
-    await store.ensureStageWorkspace(run.runId, "check");
-    await store.createStageExecution(run.runId, "check");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "check");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "check");
 
     await expect(
       runStageWorker({
+        owner: LOCAL_OWNER,
         runId: run.runId,
         stageId: "check",
         rootDir: root,
@@ -535,6 +539,7 @@ describe("runStage workerMode", () => {
     ]);
 
     const outcome = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -549,7 +554,7 @@ describe("runStage workerMode", () => {
     });
 
     expect(outcome).toEqual({ waiting: true });
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(true);
     expect(events.some((e) => e.event === "succeeded")).toBe(false);
   });
@@ -575,6 +580,7 @@ describe("runStage workerMode", () => {
     };
 
     const parked = await runStage({
+      owner: LOCAL_OWNER,
       agent: scriptedFakeAgent([twoWaits]),
       store,
       runId: run.runId,
@@ -595,6 +601,7 @@ describe("runStage workerMode", () => {
     });
     handle.deliverAnswer("ok");
     const resumed = await runStage({
+      owner: LOCAL_OWNER,
       agent: resumeAgent,
       store,
       runId: run.runId,
@@ -607,7 +614,7 @@ describe("runStage workerMode", () => {
       workerMode: true,
     });
     expect(resumed).toEqual({ waiting: true });
-    const events = await store.listStageEvents(run.runId, "work~2");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "work~2");
     expect(events.filter((e) => e.event === "waiting_for_input").length).toBeGreaterThanOrEqual(2);
     expect(events.some((e) => e.event === "failed")).toBe(false);
   });
@@ -653,6 +660,7 @@ describe("operator catalog roots", () => {
     });
 
     const outcome = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -695,8 +703,8 @@ describe("operator catalog roots", () => {
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
       });
-      await store.ensureStageWorkspace(run.runId, "named-stage");
-      await store.appendStageEvent(run.runId, "named-stage", { event: "started" });
+      await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "named-stage");
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "named-stage", { event: "started" });
       const resumePath = fakeHitlResumePath(
         buildStageRoots(run.workspaceDir, "named-stage"),
         "named-stage",
@@ -710,7 +718,7 @@ describe("operator catalog roots", () => {
         })}\n`,
         "utf8",
       );
-      await store.appendStageEvent(run.runId, "named-stage", {
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "named-stage", {
         event: "waiting_for_input",
       });
 
@@ -722,6 +730,7 @@ describe("operator catalog roots", () => {
       const hitl = new StageHitlController({ store });
 
       const outcome = await reconstructAndContinue({
+        owner: LOCAL_OWNER,
         entryOwner: LOCAL_OWNER,
         runId: run.runId,
         stageId: "named-stage",
@@ -760,9 +769,10 @@ describe("operator catalog roots", () => {
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
     });
-    await store.ensureStageWorkspace(run.runId, "named-stage");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "named-stage");
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "named-stage",
       rootDir: root,
@@ -816,6 +826,7 @@ describe("stage worker prior StageEnvelope", () => {
     });
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "child-stage",
       rootDir: root,
@@ -878,6 +889,7 @@ describe("clone instance definition lookup", () => {
     });
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "author-diagrams~2",
       rootDir: root,
@@ -904,6 +916,7 @@ describe("clone instance definition lookup", () => {
     });
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "author-diagrams~2",
       rootDir: root,
@@ -934,15 +947,15 @@ describe("clone instance definition lookup", () => {
       taskId: "t",
       pipelineDag: snapshot,
     });
-    await store.createStageExecution(run.runId, "detect");
-    await store.appendStageEvent(run.runId, "detect", { event: "started" });
-    await store.writeEnvelope(run.runId, "detect", {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "detect");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "detect", { event: "started" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "detect", {
       ...doneEnvelope,
       payload: {},
     });
-    await store.appendStageEvent(run.runId, "detect", { event: "succeeded" });
-    await store.ensureStageWorkspace(run.runId, "author-diagrams~2");
-    await store.appendStageEvent(run.runId, "author-diagrams~2", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "detect", { event: "succeeded" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "author-diagrams~2");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "author-diagrams~2", {
       event: "started",
     });
     await writeFile(
@@ -957,7 +970,7 @@ describe("clone instance definition lookup", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "author-diagrams~2", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "author-diagrams~2", {
       event: "waiting_for_input",
     });
     const { opened, agent } = recordingAgent({
@@ -967,6 +980,7 @@ describe("clone instance definition lookup", () => {
     });
     const hitl = new StageHitlController({ store });
     await reconstructAndContinue({
+      owner: LOCAL_OWNER,
       entryOwner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "author-diagrams~2",
@@ -1001,6 +1015,7 @@ describe("clone instance definition lookup", () => {
     ]);
 
     const outcome = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -1016,13 +1031,14 @@ describe("clone instance definition lookup", () => {
 
     expect(outcome).toEqual({ waiting: true });
     const instanceEvents = await store.listStageEvents(
+      LOCAL_OWNER,
       run.runId,
       "author-diagrams~1",
     );
     expect(instanceEvents.some((e) => e.event === "waiting_for_input")).toBe(
       true,
     );
-    expect(await store.listStageEvents(run.runId, "author-diagrams")).toEqual(
+    expect(await store.listStageEvents(LOCAL_OWNER, run.runId, "author-diagrams")).toEqual(
       [],
     );
   });

@@ -116,7 +116,7 @@ function attachBusNotifications(
     void (async () => {
       let runOwner: string;
       try {
-        runOwner = (await store.readRunMeta(event.runId)).ownerScope;
+        runOwner = (await store.readRunMeta(owner, event.runId)).ownerScope;
       } catch {
         return;
       }

@@ -270,15 +270,15 @@ export function parseRunStatsQuery(
 
 export async function collectRunStats(
   store: RunStore,
+  owner: OwnerScope,
   query: RunStatsQuery,
   now: Date = new Date(),
-  owner?: OwnerScope,
 ): Promise<
   { ok: true; value: RunStatsResult } | { ok: false; message: string }
 > {
   const parsed = parseRunStatsQuery(query, now);
   if (!parsed.ok) return parsed;
-  const rows = await store.listRunStatRows(owner !== undefined ? { ...parsed.filter, owner } : parsed.filter);
+  const rows = await store.listRunStatRows(owner, parsed.filter);
   return {
     ok: true,
     value: buildRunStats(rows, {

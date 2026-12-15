@@ -298,7 +298,7 @@ describe("ask_operator wiring (U3)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -316,7 +316,7 @@ describe("ask_operator wiring (U3)", () => {
       expect(rejected.reason).toMatch(/kind/i);
     }
 
-    const stillWaiting = await store.readRun(started.runId);
+    const stillWaiting = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -329,7 +329,7 @@ describe("ask_operator wiring (U3)", () => {
     expect(accepted.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
   });

@@ -34,19 +34,19 @@ async function seedStageStatus(
   envelope?: StageEnvelope,
 ) {
   if (status === "succeeded") {
-    await store.createStageExecution(runId, stageId);
-    await store.appendStageEvent(runId, stageId, { event: "started" });
-    await store.writeEnvelope(runId, stageId, envelope ?? {
+    await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
+    await store.writeEnvelope(LOCAL_OWNER, runId, stageId, envelope ?? {
       status: "success",
       summary: stageId,
       artifacts: [],
       payload: {},
     });
-    await store.appendStageEvent(runId, stageId, { event: "succeeded" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" });
     return;
   }
-  await store.appendStageEvent(runId, stageId, { event: "started" });
-  await store.appendStageEvent(runId, stageId, {
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
     event: "failed",
     reason: `${stageId} failed`,
   });
@@ -77,10 +77,11 @@ describe("hydrateScheduleForRetry", () => {
 
     await seedStageStatus(store, run.runId, "clarify", "succeeded");
     await seedStageStatus(store, run.runId, "design-doc", "failed");
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "design-doc",
@@ -100,16 +101,16 @@ describe("hydrateScheduleForRetry", () => {
       hydrate: (
         store: ReturnType<typeof createRunStore>,
         runId: string,
-        dag: Parameters<typeof hydrateScheduleForRetry>[2],
-      ) => hydrateScheduleForRetry(store, runId, dag, "design-doc"),
+        dag: Parameters<typeof hydrateScheduleForRetry>[3],
+      ) => hydrateScheduleForRetry(store, LOCAL_OWNER, runId, dag, "design-doc"),
     },
     {
       fn: "hydrateScheduleForRetryRoots (single root)",
       hydrate: (
         store: ReturnType<typeof createRunStore>,
         runId: string,
-        dag: Parameters<typeof hydrateScheduleForRetry>[2],
-      ) => hydrateScheduleForRetryRoots(store, runId, dag, ["design-doc"]),
+        dag: Parameters<typeof hydrateScheduleForRetry>[3],
+      ) => hydrateScheduleForRetryRoots(store, LOCAL_OWNER, runId, dag, ["design-doc"]),
     },
   ])(
     "A→(B,C)→D fan-out via $fn: retry B resets B and D only, C stays succeeded",
@@ -121,7 +122,7 @@ describe("hydrateScheduleForRetry", () => {
       await seedStageStatus(store, run.runId, "clarify", "succeeded");
       await seedStageStatus(store, run.runId, "design-doc", "failed");
       await seedStageStatus(store, run.runId, "implementation-plan", "succeeded");
-      await store.updateRunStatus(run.runId, "failed");
+      await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
       const hydrated = await hydrate(store, run.runId, loaded.dag);
 
@@ -142,10 +143,11 @@ describe("hydrateScheduleForRetry", () => {
     await seedStageStatus(store, run.runId, "clarify", "succeeded");
     await seedStageStatus(store, run.runId, "design-doc", "failed");
     await seedStageStatus(store, run.runId, "implementation-plan", "failed");
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "design-doc",
@@ -167,10 +169,11 @@ describe("hydrateScheduleForRetryRoots", () => {
     await seedStageStatus(store, run.runId, "design-doc", "failed");
     await seedStageStatus(store, run.runId, "implementation-plan", "failed");
     await seedStageStatus(store, run.runId, "join-doc", "skipped");
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const hydrated = await hydrateScheduleForRetryRoots(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       ["design-doc", "implementation-plan"],
@@ -222,6 +225,7 @@ describe("applyRetryRootDelta", () => {
 
     const hydrated = await hydrateScheduleForRetryRoots(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       ["design-doc"],
@@ -257,6 +261,7 @@ describe("applyRetryRootDelta", () => {
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "design-doc",
@@ -303,6 +308,7 @@ describe("applyRetryRootDelta", () => {
 
     const hydrated = await hydrateScheduleForRetryRoots(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       ["research"],
@@ -358,10 +364,11 @@ describe("hydrateScheduleForRetry diamond fan-in", () => {
     await seedStageStatus(store, run.runId, "research", "succeeded", researchEnv);
     await seedStageStatus(store, run.runId, "validation", "succeeded", validationEnv);
     await seedStageStatus(store, run.runId, "synthesize", "succeeded", synthesizeEnv);
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "research",
@@ -394,6 +401,7 @@ describe("hydrateScheduleForRetry diamond fan-in", () => {
 
     const hydrated = await hydrateScheduleForRetry(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       "validation",

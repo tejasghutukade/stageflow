@@ -130,16 +130,17 @@ async function seedAcceptedFailurePendingJoin(
     persistedStatus,
   );
   await store.writeEnvelope(
+    LOCAL_OWNER,
     runId,
     "clarify",
     okEnvelope("clarify-ok", { fork_choice: ["research", "validation"] }),
   );
-  await store.writeEnvelope(runId, "research", {
+  await store.writeEnvelope(LOCAL_OWNER, runId, "research", {
     status: "failure",
     summary: "research boom",
     artifacts: [],
   });
-  await store.writeEnvelope(runId, "validation", okEnvelope("validation-ok"));
+  await store.writeEnvelope(LOCAL_OWNER, runId, "validation", okEnvelope("validation-ok"));
   return { runId };
 }
 
@@ -181,12 +182,12 @@ describe("generic fan-in retry invalidation", () => {
       expect(started.ok).toBe(true);
       if (!started.ok) return;
 
-      await waitFor(async () => (await store.readRunMeta(started.runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "succeeded");
 
       const retry = await manager.retryStage(started.runId, retried);
       expect(retry.ok).toBe(true);
 
-      await waitFor(async () => (await store.readRunMeta(started.runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "succeeded");
 
       expect(agent.openCounts.get(retried)).toBe(2);
       expect(agent.openCounts.get(kept)).toBe(1);
@@ -201,7 +202,7 @@ describe("generic fan-in retry invalidation", () => {
       expect(retryPrior?.[kept]).toEqual(okEnvelope(`${kept}-kept`));
       expect(retryPrior?.[`${retried}~1`]).toBeUndefined();
 
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const attempts = (id: string) =>
         detail.stages.find((s) => s.stage_id === id)?.attempt_count;
       expect(attempts(kept)).toBe(1);
@@ -251,23 +252,23 @@ describe("generic fan-in retry invalidation", () => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
 
-    await waitFor(async () => (await store.readRunMeta(started.runId)).status === "succeeded");
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "succeeded");
 
-    const before = await store.readRun(started.runId);
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
     const clarifyBefore = before.stages.find((s) => s.stage_id === "clarify");
     expect(clarifyBefore?.envelope?.fork_choice).toEqual([...forkChoice]);
 
     const retry = await manager.retryStage(started.runId, "research");
     expect(retry.ok).toBe(true);
 
-    await waitFor(async () => (await store.readRunMeta(started.runId)).status === "succeeded");
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "succeeded");
 
     expect(agent.openCounts.get("clarify")).toBe(1);
     expect(agent.openCounts.get("validation")).toBe(1);
     expect(agent.openCounts.get("research")).toBe(2);
     expect(agent.openCounts.get("synthesize")).toBe(2);
 
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     const clarifyAfter = after.stages.find((s) => s.stage_id === "clarify");
     expect(clarifyAfter?.envelope?.fork_choice).toEqual([...forkChoice]);
     expect(clarifyAfter?.attempt_count).toBe(1);
@@ -311,7 +312,7 @@ describe("generic fan-in retry invalidation", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "research")?.status === "failed" &&
         detail.stages.find((s) => s.stage_id === "validation")?.status === "succeeded" &&
@@ -327,7 +328,7 @@ describe("generic fan-in retry invalidation", () => {
 
     expect(agent.openCounts.get("validation")).toBe(1);
     expect(agent.openCounts.get("synthesize") ?? 0).toBe(0);
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.stages.find((s) => s.stage_id === "research")?.status).toBe("failed");
     expect(detail.stages.find((s) => s.stage_id === "synthesize")?.status).toBe("pending");
   }, 15000);
@@ -370,7 +371,7 @@ describe("generic fan-in retry invalidation", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "research")?.status === "failed" &&
         detail.stages.find((s) => s.stage_id === "validation")?.status === "succeeded" &&
@@ -383,7 +384,7 @@ describe("generic fan-in retry invalidation", () => {
     expect(retry.ok).toBe(true);
     if (!retry.ok) return;
 
-    await waitFor(async () => (await store.readRunMeta(started.runId)).status === "succeeded");
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "succeeded");
     expect(agent.openCounts.get("research")).toBe(2);
     expect(agent.openCounts.get("synthesize")).toBe(1);
     const retryPrior = (agent.priorByStage.get("synthesize") ?? [])[0];
@@ -396,8 +397,8 @@ describe("generic fan-in retry invalidation", () => {
     const store = createRunStore({ rootDir: root });
     const { runId } = await seedAcceptedFailurePendingJoin(store, "failed");
 
-    const detail = await store.readRun(runId);
-    const meta = await store.readRunMeta(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(detail.status).toBe("running");
     expect(meta.status).toBe("failed");
 
@@ -418,7 +419,7 @@ describe("generic fan-in retry invalidation", () => {
     const result = await manager.retryStage(runId, "research");
     expect(result.ok).toBe(true);
 
-    await waitFor(async () => (await store.readRunMeta(runId)).status === "succeeded");
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "succeeded");
     expect(agent.openCounts.get("research")).toBe(1);
     expect(agent.openCounts.get("synthesize")).toBe(1);
     expect(agent.openCounts.get("validation")).toBeUndefined();
@@ -443,7 +444,7 @@ describe("generic fan-in retry invalidation", () => {
 
     expect(agent.openCounts.get("synthesize") ?? 0).toBe(0);
     expect(agent.openCounts.get("research")).toBeUndefined();
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "research")?.status).toBe(
       "failed",
     );

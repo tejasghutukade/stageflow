@@ -1,9 +1,11 @@
 import { listCatalogTriggerMatches, readTriggerStoreRecord } from "../config/triggerCatalog.js";
 import type { RunStore } from "../runstore/port.js";
 import { computeNextRunAt } from "../runtime/scheduleSource.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export async function countScheduledTriggersDueWithin(
   store: RunStore,
+  owner: OwnerScope,
   cwd: string,
   now: Date,
   windowMs: number,
@@ -11,6 +13,7 @@ export async function countScheduledTriggersDueWithin(
   const deadline = now.getTime() + windowMs;
   const catalogTriggers = await listCatalogTriggerMatches({
     store,
+    owner,
     bootCwd: cwd,
     sourceRootsOnly: true,
   });
@@ -26,7 +29,7 @@ export async function countScheduledTriggersDueWithin(
     } catch {
       continue;
     }
-  const record = await readTriggerStoreRecord(store, match.project_root, definition.id);
+  const record = await readTriggerStoreRecord(store, owner, match.project_root, definition.id);
   const candidates: Date[] = [];
   if (record?.next_run_at) candidates.push(new Date(record.next_run_at));
   if (nextFromNow) candidates.push(nextFromNow);

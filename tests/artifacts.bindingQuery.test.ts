@@ -132,7 +132,7 @@ async function setup(ids = ["revenue_by_week"], additional = false) {
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
   services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });

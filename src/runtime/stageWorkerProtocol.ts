@@ -2,6 +2,7 @@ import type { StageRunResult } from "../agent/port.js";
 import type { RunStageOutcome } from "./stageRunner.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import type { DerivedBindingKind } from "./stageRoots.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const SF_STAGE_WORKER = "SF_STAGE_WORKER";
 
@@ -22,6 +23,8 @@ export function scheduleExitWithDrain(code: number): void {
 }
 
 export type StageWorkerInput = {
+  /** The run's owner, from the launching Host. */
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   rootDir: string;

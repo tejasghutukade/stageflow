@@ -105,7 +105,7 @@ export async function runStartRun(deps: McpToolDeps, args: unknown, requestSigna
     let taskInput: string | z.infer<typeof taskFileSchema> | undefined = task_path ?? task;
     if (envelope_ref) {
       try {
-        taskInput = await startRunDep(() => resolveEnvelopeRefsToTask(store, envelope_ref, checkout));
+        taskInput = await startRunDep(() => resolveEnvelopeRefsToTask(store, getRequestOwner(), envelope_ref, checkout));
       } catch (err) {
         if (err instanceof EnvelopeRefError) {
           return textResult({ error: err.message, status: err.status }, true);
@@ -194,6 +194,7 @@ export async function runStartRun(deps: McpToolDeps, args: unknown, requestSigna
     const waited = await startRunDep(() =>
       waitRun({
         store,
+        owner: getRequestOwner(),
         runId,
         timeoutMs: timeout_ms,
         until: "any",

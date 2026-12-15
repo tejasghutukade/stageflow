@@ -136,10 +136,10 @@ describe("runRunsCommand feedback-decide", () => {
     await started.done;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.active_feedback_loop?.state === "waiting_for_human";
     });
-    const before = await store.readRun(started.runId);
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
     const loopId = before.active_feedback_loop!.loop_id;
 
     const service = await startTestService(store, continueAgent(), fixtures);
@@ -171,10 +171,10 @@ describe("runRunsCommand feedback-decide", () => {
         effect: "continued",
         loopId,
       });
-      const after = await store.readRun(started.runId);
+      const after = await store.readRun(LOCAL_OWNER, started.runId);
       expect(after.status).toBe("succeeded");
       expect(after.feedback_loops[0]?.loop.state).toBe("continued");
-      const events = await store.listStageEvents(started.runId, "review");
+      const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "review");
       const names = events.map((e) => e.event);
       const waitIdx = names.lastIndexOf("waiting_for_input");
       const decidedIdx = names.indexOf("feedback_loop_decided", waitIdx + 1);
@@ -211,7 +211,7 @@ describe("runRunsCommand feedback-decide", () => {
     await started.done;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.active_feedback_loop?.state === "waiting_for_human";
     });
 
@@ -245,9 +245,9 @@ describe("runRunsCommand feedback-decide", () => {
       };
       expect(payload.ok).toBe(true);
       expect(payload.effect).toBe("abandoned");
-      const after = await store.readRun(started.runId);
+      const after = await store.readRun(LOCAL_OWNER, started.runId);
       expect(after.status).toBe("failed");
-      const events = await store.listStageEvents(started.runId, "review");
+      const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "review");
       const names = events.map((e) => e.event);
       const waitIdx = names.lastIndexOf("waiting_for_input");
       const decidedIdx = names.indexOf("feedback_loop_decided", waitIdx + 1);
@@ -287,10 +287,10 @@ describe("runRunsCommand feedback-decide", () => {
     await started.done;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.active_feedback_loop?.state === "waiting_for_human";
     });
-    const before = await store.readRun(started.runId);
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
 
     const cap = captureIo();
     const code = await runRunsCommand(
@@ -315,7 +315,7 @@ describe("runRunsCommand feedback-decide", () => {
       },
     );
     expect(code).toBe(1);
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     expect(after.active_feedback_loop?.state).toBe("waiting_for_human");
     expect(after.status).toBe(before.status);
   });

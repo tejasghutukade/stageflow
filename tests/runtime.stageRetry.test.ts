@@ -138,14 +138,14 @@ async function seedLinearReconcilableRun(
     taskYaml,
     taskId: "sample",
   });
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.createStageExecution(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-  await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-  await store.writeEnvelope(run.runId, "clarify", okEnvelope("clarify-ok"));
-  await store.ensureStageWorkspace(run.runId, "design-doc");
-  await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-  await store.updateRunStatus(run.runId, "running");
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+  await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", okEnvelope("clarify-ok"));
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+  await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
   return run;
 }
 
@@ -154,11 +154,11 @@ async function createRetryExecution(
   runId: string,
   stageId: string,
 ) {
-  const existingAttempts = await store.countStageAttempts(runId, stageId);
+  const existingAttempts = await store.countStageAttempts(LOCAL_OWNER, runId, stageId);
   if (existingAttempts === 0) {
-    await store.createStageExecution(runId, stageId);
+    await store.createStageExecution(LOCAL_OWNER, runId, stageId);
   }
-  return store.createStageExecution(runId, stageId);
+  return store.createStageExecution(LOCAL_OWNER, runId, stageId);
 }
 
 async function startRetryCoordinator(opts: {
@@ -171,6 +171,7 @@ async function startRetryCoordinator(opts: {
 }): Promise<RunRetryCoordinator> {
   const { meta, task, loaded, workspaceDir } = await loadRunContext(
     opts.store,
+    LOCAL_OWNER,
     opts.runId,
     fixtures,
   );
@@ -182,7 +183,7 @@ async function startRetryCoordinator(opts: {
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: opts.runId, workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: opts.runId, workspaceDir },
       agent: opts.agent,
       store: opts.store,
       cwd: fixtures,
@@ -208,20 +209,20 @@ async function seedParallelReconcilableRun(
     taskYaml,
     taskId: "sample",
   });
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.createStageExecution(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-  await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-  await store.writeEnvelope(run.runId, "clarify", okEnvelope("clarify-ok"));
-  await store.ensureStageWorkspace(run.runId, "design-doc");
-  await store.createStageExecution(run.runId, "design-doc");
-  await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-  await store.appendStageEvent(run.runId, "design-doc", { event: "succeeded" });
-  await store.writeEnvelope(run.runId, "design-doc", okEnvelope("design-ok"));
-  await store.appendStageEvent(run.runId, "implementation-plan", {
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+  await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", okEnvelope("clarify-ok"));
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+  await store.createStageExecution(LOCAL_OWNER, run.runId, "design-doc");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "succeeded" });
+  await store.writeEnvelope(LOCAL_OWNER, run.runId, "design-doc", okEnvelope("design-ok"));
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
     event: "started",
   });
-  await store.updateRunStatus(run.runId, "running");
+  await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
   return run;
 }
 
@@ -472,18 +473,19 @@ describe("RunRetryCoordinator.retryStage", () => {
       taskYaml,
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "design-doc");
-    await store.createStageExecution(run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "failed",
       reason: "design-fail",
     });
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const tracking = recordingTracking();
     const coordinator = new RunRetryCoordinator();
     const result = await coordinator.retryStage({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "design-doc",
       store,
@@ -532,14 +534,14 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "failed"
       );
     });
 
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.project_root).toBeDefined();
 
     const credentialBindingSpy = vi.spyOn(
@@ -570,12 +572,12 @@ describe("runtime stage retry", () => {
     });
     let heldFirstFailed = false;
     const originalUpdate = store.updateRunStatus.bind(store);
-    store.updateRunStatus = async (runId, status) => {
+    store.updateRunStatus = async (owner, runId, status) => {
       if (status === "failed" && !heldFirstFailed) {
         heldFirstFailed = true;
         await holdFailedWrite;
       }
-      return originalUpdate(runId, status);
+      return originalUpdate(owner, runId, status);
     };
 
     const agent = scriptedFakeAgent([
@@ -596,7 +598,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "failed"
@@ -605,7 +607,7 @@ describe("runtime stage retry", () => {
 
     const retryPromise = manager.retryStage(started.runId, "design-doc");
     await waitFor(async () => manager.getActiveRunIds().includes(started.runId));
-    const mid = await store.readRun(started.runId);
+    const mid = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       mid.stages.find((s) => s.stage_id === "design-doc")?.attempt_count,
     ).toBe(1);
@@ -617,7 +619,7 @@ describe("runtime stage retry", () => {
     expect(retry.attemptIndex).toBe(2);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
   });
@@ -628,12 +630,12 @@ describe("runtime stage retry", () => {
     const holdFailedWrite = new Promise<void>(() => {});
     let heldFirstFailed = false;
     const originalUpdate = store.updateRunStatus.bind(store);
-    store.updateRunStatus = async (runId, status) => {
+    store.updateRunStatus = async (owner, runId, status) => {
       if (status === "failed" && !heldFirstFailed) {
         heldFirstFailed = true;
         await holdFailedWrite;
       }
-      return originalUpdate(runId, status);
+      return originalUpdate(owner, runId, status);
     };
 
     const agent = scriptedFakeAgent([
@@ -652,7 +654,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "failed"
@@ -700,7 +702,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -711,11 +713,11 @@ describe("runtime stage retry", () => {
     expect(retry.attemptIndex).toBe(2);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     expect(design?.status).toBe("succeeded");
     expect(design?.attempt_count).toBe(2);
@@ -744,11 +746,11 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const beforeDetail = await store.readRun(started.runId);
+    const beforeDetail = await store.readRun(LOCAL_OWNER, started.runId);
     const designBefore = beforeDetail.stages.find(
       (s) => s.stage_id === "design-doc",
     );
@@ -765,16 +767,16 @@ describe("runtime stage retry", () => {
 
     expect(
       updateRunStatusSpy.mock.calls.some(
-        ([, status]) => status === "running",
+        ([, , status]) => status === "running",
       ),
     ).toBe(true);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     expect(design?.status).toBe("succeeded");
     expect(design?.attempt_count).toBe(2);
@@ -808,7 +810,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -818,11 +820,11 @@ describe("runtime stage retry", () => {
     expect(retry.attemptIndex).toBe(2);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     expect(design?.status).toBe("failed");
     expect(design?.attempt_count).toBe(2);
@@ -867,7 +869,7 @@ describe("runtime stage retry", () => {
       if (!started.ok) return;
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "failed";
       });
       expect(agent.openCounts.get("implementation-plan")).toBe(1);
@@ -876,11 +878,11 @@ describe("runtime stage retry", () => {
       expect(retry.ok).toBe(true);
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === finalRun;
       });
 
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(
         detail.stages.find((s) => s.stage_id === "implementation-plan")?.status,
       ).toBe(implStatus);
@@ -935,7 +937,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const design = detail.stages.find((s) => s.stage_id === "design-doc");
       return design?.status === "running";
     });
@@ -949,7 +951,7 @@ describe("runtime stage retry", () => {
 
     release();
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
   });
@@ -1004,7 +1006,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1074,7 +1076,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const design = detail.stages.find((s) => s.stage_id === "design-doc");
       const impl = detail.stages.find(
         (s) => s.stage_id === "implementation-plan",
@@ -1084,7 +1086,7 @@ describe("runtime stage retry", () => {
 
     const retryDesign = manager.retryStage(started.runId, "design-doc");
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "running"
@@ -1107,11 +1109,11 @@ describe("runtime stage retry", () => {
     }
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     for (const stageId of ["design-doc", "implementation-plan"]) {
       expect(
         detail.stages.find((s) => s.stage_id === stageId)?.attempt_count,
@@ -1147,11 +1149,12 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
     const execution = await store.createStageExecution(
+      LOCAL_OWNER,
       started.runId,
       "design-doc",
     );
@@ -1206,7 +1209,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1281,7 +1284,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1341,7 +1344,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1430,7 +1433,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1479,7 +1482,7 @@ describe("runtime stage retry", () => {
     expect(agent.openCounts.get("implementation-plan")).toBe(2);
     expect(agent.openCounts.get("design-doc")).toBe(2);
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
     expect(impl?.status).toBe("succeeded");
     expect(impl?.attempt_count).toBe(2);
@@ -1512,7 +1515,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1529,7 +1532,7 @@ describe("runtime stage retry", () => {
 
     const updateStatusSpy = vi.spyOn(store, "updateRunStatus");
 
-    await store.updateRunStatus(started.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
 
     const coordinator = await startRetryCoordinator({
       store,
@@ -1548,9 +1551,9 @@ describe("runtime stage retry", () => {
     );
 
     expect(settlementCalls).toHaveLength(1);
-    expect(settlementCalls[0]).toEqual([started.runId, "failed"]);
+    expect(settlementCalls[0]).toEqual([LOCAL_OWNER, started.runId, "failed"]);
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("failed");
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
@@ -1574,8 +1577,9 @@ describe("runtime stage retry", () => {
       attempt?: number;
     }) => {
       if (stageId === "design-doc" && attempt === 1) {
-        await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 1 });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 1 });
         await store.appendStageEvent(
+          LOCAL_OWNER,
           runId,
           stageId,
           { event: "failed", reason: "fail" },
@@ -1583,13 +1587,13 @@ describe("runtime stage retry", () => {
         );
         return { type: "failed" as const, reason: "fail" };
       }
-      await store.appendStageEvent(runId, stageId, { event: "started" }, {
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, {
         attempt: attempt ?? 1,
       });
-      await store.writeEnvelope(runId, stageId, okEnvelope(stageId), {
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, okEnvelope(stageId), {
         attempt: attempt ?? 1,
       });
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, {
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, {
         attempt: attempt ?? 1,
       });
       return { type: "succeeded" as const };
@@ -1616,7 +1620,7 @@ describe("runtime stage retry", () => {
     });
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1625,7 +1629,7 @@ describe("runtime stage retry", () => {
     if (!retry.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
@@ -1672,7 +1676,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "waiting_for_input"
@@ -1691,11 +1695,12 @@ describe("runtime stage retry", () => {
     expect(firstAnswer.ok).toBe(true);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
     const attempt1Events = await store.listStageEvents(
+      LOCAL_OWNER,
       started.runId,
       "design-doc",
       1,
@@ -1709,6 +1714,7 @@ describe("runtime stage retry", () => {
 
     await waitFor(async () => {
       const attempt2Events = await store.listStageEvents(
+        LOCAL_OWNER,
         started.runId,
         "design-doc",
         2,
@@ -1719,12 +1725,13 @@ describe("runtime stage retry", () => {
       );
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     expect(design?.status).toBe("waiting_for_input");
     expect(design?.pending_prompt).toBeDefined();
 
     const attempt2Events = await store.listStageEvents(
+      LOCAL_OWNER,
       started.runId,
       "design-doc",
       2,
@@ -1765,13 +1772,13 @@ describe("runtime stage retry", () => {
       taskId: "sample",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", okEnvelope("clarify-ok"));
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", okEnvelope("clarify-ok"));
 
-    await store.ensureStageWorkspace(run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
     await writeFile(
       fakeHitlResumePath(
         buildStageRoots(run.workspaceDir, "design-doc"),
@@ -1784,14 +1791,14 @@ describe("runtime stage retry", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "waiting_for_input",
     });
 
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const agent = stageKeyedAgent({
       "design-doc": [
@@ -1820,14 +1827,14 @@ describe("runtime stage retry", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(run.runId);
+      const detail = await store.readRun(LOCAL_OWNER, run.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "succeeded"
       );
     });
 
-    const mid = await store.readRun(run.runId);
+    const mid = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       mid.stages.find((s) => s.stage_id === "implementation-plan")?.status,
     ).toBe("interrupted");
@@ -1869,7 +1876,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1881,7 +1888,7 @@ describe("runtime stage retry", () => {
     if (!retryClarify.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1890,7 +1897,7 @@ describe("runtime stage retry", () => {
     }
 
     const workspaceDir = store.getWorkspaceDir(started.runId);
-    await expect(store.readEnvelope(started.runId, "clarify")).resolves.toMatchObject(
+    await expect(store.readEnvelope(LOCAL_OWNER, started.runId, "clarify")).resolves.toMatchObject(
       { summary: "clarify-ok-attempt-2" },
     );
 
@@ -1902,11 +1909,11 @@ describe("runtime stage retry", () => {
     if (!retryDesign.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.attempt_count,
     ).toBe(2);
@@ -1978,7 +1985,7 @@ describe("runtime stage retry", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const design = detail.stages.find((s) => s.stage_id === "design-doc");
       const impl = detail.stages.find(
         (s) => s.stage_id === "implementation-plan",
@@ -1988,7 +1995,7 @@ describe("runtime stage retry", () => {
 
     const retryImpl = manager.retryStage(started.runId, "implementation-plan");
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "implementation-plan")
           ?.status === "running"
@@ -2004,11 +2011,11 @@ describe("runtime stage retry", () => {
     await retryImpl;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "design-doc")?.status,
     ).toBe("failed");
@@ -2030,8 +2037,8 @@ describe("runtime stage retry", () => {
       taskYaml,
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
     const resumePath = fakeHitlResumePath(
       buildStageRoots(run.workspaceDir, "clarify"),
       "clarify",
@@ -2045,7 +2052,7 @@ describe("runtime stage retry", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
@@ -2059,6 +2066,7 @@ describe("runtime stage retry", () => {
     const hitl = new StageHitlController({ store });
 
     const outcome = await reconstructAndContinue({
+      owner: LOCAL_OWNER,
       entryOwner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "clarify",
@@ -2073,7 +2081,7 @@ describe("runtime stage retry", () => {
     });
     expect(outcome.ok).toBe(true);
 
-    const done = await store.readRun(run.runId);
+    const done = await store.readRun(LOCAL_OWNER, run.runId);
     expect(done.status).toBe("succeeded");
     expect(done.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "succeeded",

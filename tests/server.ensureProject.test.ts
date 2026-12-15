@@ -17,6 +17,7 @@ import { startUiServer } from "../src/server/http.js";
 import { FIXTURES_ROOT, netPipeline } from "./helpers/fixturePaths.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const DRIVE = "d".repeat(32);
 
 async function closeServer(server: {
@@ -49,7 +50,7 @@ describe("POST /api/projects ensure", () => {
       const body = (await res.json()) as { project_root?: string };
       expect(res.status).toBe(200);
       expect(body.project_root).toBe(normalizeProjectRoot(project));
-      expect(await store.listRegisteredProjects()).toEqual([body.project_root]);
+      expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([body.project_root]);
 
       const listed = await fetch(
         `${url}/api/pipelines?project_root=${encodeURIComponent(body.project_root!)}`,
@@ -82,7 +83,7 @@ describe("POST /api/projects ensure", () => {
       expect(res.status).toBe(400);
       expect(body.code).toBe("invalid_project_root");
       expect(body.error).toMatch(/does not exist/);
-      expect(await store.listRegisteredProjects()).toEqual([]);
+      expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([]);
     } finally {
       await closeServer(server);
     }
@@ -154,7 +155,7 @@ describe("POST /api/projects ensure", () => {
       });
       expect(result.status).toBe(403);
       expect(result.json.code).toBe("ensure_project_not_allowed");
-      expect(await store.listRegisteredProjects()).toEqual([]);
+      expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([]);
     } finally {
       await closeServer(server);
     }

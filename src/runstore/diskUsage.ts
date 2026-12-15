@@ -1,6 +1,7 @@
 import { readdir, stat, statfs } from "node:fs/promises";
 import path from "node:path";
 import type { RunStore } from "./port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 const BLOCK_SIZE = 512;
 const STATE_DB_NAMES = ["state.db", "state.db-wal", "state.db-shm"] as const;
@@ -250,12 +251,13 @@ export async function warnDurableRootDiskIfNeeded(
 /** Measure one run workspace and persist `disk_bytes` / `disk_measured_at`. */
 export async function refreshRunDiskUsage(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   options?: { now?: Date },
 ): Promise<number> {
   const workspaceDir = store.getWorkspaceDir(runId);
   const bytes = await diskUsageOf(workspaceDir);
   const measuredAt = (options?.now ?? new Date()).toISOString();
-  await store.setRunDiskUsage(runId, bytes, measuredAt);
+  await store.setRunDiskUsage(owner, runId, bytes, measuredAt);
   return bytes;
 }

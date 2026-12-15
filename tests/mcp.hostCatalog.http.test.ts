@@ -10,6 +10,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const mcpSecretsPath = (home: string): string => path.join(home, "secrets", "mcp-secrets.json");
 
 let catalogRoot: string;
@@ -36,7 +37,7 @@ beforeEach(async () => {
   resetGlobalStageflowHomeForTests();
   const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-http-root-"));
   const store = createRunStore({ rootDir: root });
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   const started = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd: catalogRoot,

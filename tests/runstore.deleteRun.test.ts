@@ -153,26 +153,26 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     });
     const runId = run.runId;
 
-    await store.appendStageEvent(runId, "build", { event: "started" });
-    await store.createStageExecution(runId, "build");
-    await store.upsertVerificationCheckResult(runId, "build", {
+    await store.appendStageEvent(LOCAL_OWNER, runId, "build", { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, runId, "build");
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, runId, "build", {
       check_id: "c1",
       check_type: "command",
       status: "passed",
     });
-    await store.writeEnvelope(runId, "build", {
+    await store.writeEnvelope(LOCAL_OWNER, runId, "build", {
       status: "success",
       summary: "ok",
       artifacts: [],
     });
 
-    await store.createFeedbackLoop(runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, runId, {
       loop_id: "loop-1",
       source_stage_id: "build",
       source_attempt: 1,
       policy,
     });
-    await store.createFeedbackReplay(runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, runId, {
       replay_id: "replay-1",
       loop_id: "loop-1",
       source_stage_id: "build",
@@ -184,13 +184,13 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       route_stage_ids: ["plan"],
       feedback_envelope: feedbackEnvelope,
     });
-    await store.createFeedbackReplayStagePass(runId, {
+    await store.createFeedbackReplayStagePass(LOCAL_OWNER, runId, {
       replay_id: "replay-1",
       stage_id: "plan",
       stage_attempt: 1,
       session_mode: "resume",
     });
-    await store.createForkGeneration(runId, {
+    await store.createForkGeneration(LOCAL_OWNER, runId, {
       generation_id: "gen-1",
       replay_id: "replay-1",
       fork_parent_stage_id: "plan",
@@ -198,7 +198,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       clone_stage_ids: ["plan__clone_1"],
     });
 
-    await store.updateRunStatus(runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, runId, "succeeded");
 
     const workspaceDir = store.getWorkspaceDir(runId);
     expect(existsSync(workspaceDir)).toBe(true);
@@ -251,7 +251,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       expect(countRows(db, table, runId)).toBeGreaterThan(0);
     }
 
-    await deleteRunEverywhere(store, a2aStore, runId);
+    await deleteRunEverywhere(store, LOCAL_OWNER, a2aStore, runId);
 
     for (const table of RUN_SCOPED_TABLES) {
       expect(countRows(db, table, runId)).toBe(0);
@@ -278,7 +278,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       expect(git(cachePath, ["branch", "--list", runBranch])).toBe("");
     }
 
-    await expect(store.readRun(runId)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, runId)).rejects.toThrow(/Run not found/);
   });
 
   it("succeeds when workspace and worktree are already gone", async () => {
@@ -292,8 +292,8 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "failed");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
     const workspaceDir = store.getWorkspaceDir(run.runId);
     await rm(workspaceDir, { recursive: true, force: true });
@@ -319,16 +319,16 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       await rm(checkoutRoot, { recursive: true, force: true });
     }
 
-    await deleteRunEverywhere(store, a2aStore, run.runId);
+    await deleteRunEverywhere(store, LOCAL_OWNER, a2aStore, run.runId);
     expect(countRows(connection, "runs", run.runId)).toBe(0);
-    await expect(store.readRun(run.runId)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, run.runId)).rejects.toThrow(/Run not found/);
   });
 
   it("throws Run not found on missing runId", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u3-404-"));
     temps.push(root);
     const { store } = createRunStoreWithConnection({ rootDir: root });
-    await expect(store.deleteRun("does-not-exist")).rejects.toThrow(
+    await expect(store.deleteRun(LOCAL_OWNER, "does-not-exist")).rejects.toThrow(
       "Run not found: does-not-exist",
     );
   });
@@ -351,8 +351,8 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const denied = await manager.deleteRun(run.runId, {
       force: false,
@@ -371,6 +371,6 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     });
     expect(forced).toEqual({ ok: true, runId: run.runId });
     expect(countRows(connection, "runs", run.runId)).toBe(0);
-    await expect(store.readRun(run.runId)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, run.runId)).rejects.toThrow(/Run not found/);
   });
 });

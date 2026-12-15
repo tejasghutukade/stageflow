@@ -153,7 +153,7 @@ function rowsSnapshot(db: Database.Database): string {
 describe("backup and restore published artifacts", () => {
   it("round-trips three artifacts with three versions each", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     for (let a = 1; a <= 3; a += 1) {
       for (let v = 1; v <= 3; v += 1) {
         const body = `artifact-${a}-v${v}\n`;
@@ -205,7 +205,7 @@ describe("backup and restore published artifacts", () => {
 
   it("restores a published artifact and finds a body-only search term", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
@@ -245,7 +245,7 @@ describe("backup and restore published artifacts", () => {
 
   it("restores a database without artifact_fts onto the text-scan fallback", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
@@ -291,7 +291,7 @@ describe("backup and restore published artifacts", () => {
 
   it("reports missing content and hash mismatch without failing restore", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     const body = "ok\n";
     const { key } = insertPublishedArtifact(db, projectId, "one", 1, body);
     await writeStoredVersion(LOCAL_OWNER, {
@@ -340,7 +340,7 @@ describe("backup and restore published artifacts", () => {
 
   it("warns when a backup has no artifact bytes and leaves the current tree in place", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     insertPublishedArtifact(db, projectId, "missing", 1, "gone\n");
     const kept = path.join(home, "artifacts", "kept-dir");
     mkdirSync(kept, { recursive: true });
@@ -366,7 +366,7 @@ describe("backup and restore published artifacts", () => {
 
   it("puts the previous artifact tree and database back when the swap fails", async () => {
     const source = await withHome();
-    const projectId = await source.store.ensureProject(source.project);
+    const projectId = await source.store.ensureProject(LOCAL_OWNER, source.project);
     const roots: CatalogRoot[] = [
       { project_root: projectId, path: source.project, kind: "registered", read_only: false },
     ];
@@ -425,7 +425,7 @@ describe("backup and restore published artifacts", () => {
 
   it("reports every artifact store issue with counts, examples, and an adaptive size", async () => {
     const { home, project, store, db, close } = await withHome();
-    const projectId = await store.ensureProject(project);
+    const projectId = await store.ensureProject(LOCAL_OWNER, project);
     const paths: string[] = [];
     for (let index = 0; index < 6; index += 1) {
       const { key } = insertPublishedArtifact(db, projectId, `bad-${index}`, 1, `original-${index}\n`);
@@ -545,7 +545,7 @@ describe("backup and restore published artifacts", () => {
 
   it("removes the staged artifact tree when the store lock fails", async () => {
     const source = await withHome();
-    const projectId = await source.store.ensureProject(source.project);
+    const projectId = await source.store.ensureProject(LOCAL_OWNER, source.project);
     const { key } = insertPublishedArtifact(source.db, projectId, "note", 1, "body\n");
     await writeStoredVersion(LOCAL_OWNER, {
       storageKey: key,

@@ -127,7 +127,7 @@ describe("manual completion recovery", () => {
     const initial = await failFirstAttempt(store, root, pipeline);
     expect(initial).toMatchObject({ ok: false, outcome: "failed" });
     await expect(
-      store.getLatestStageExecution(initial.runId, "implement"),
+      store.getLatestStageExecution(LOCAL_OWNER, initial.runId, "implement"),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
 
     const inputs: StageRunInput[] = [];
@@ -165,7 +165,7 @@ describe("manual completion recovery", () => {
       reason: "Stage uses manual recovery; use the manual recovery action instead of retry",
     });
 
-    await store.updateStageExecution(initial.runId, "implement", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, initial.runId, "implement", 1, {
       verification_outcome: "not_run",
     });
     await expect(
@@ -175,7 +175,7 @@ describe("manual completion recovery", () => {
       status: 409,
       reason: "Manual recovery is only available after a completion verification failure",
     });
-    await store.updateStageExecution(initial.runId, "implement", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, initial.runId, "implement", 1, {
       verification_outcome: "failed",
     });
 
@@ -195,14 +195,14 @@ describe("manual completion recovery", () => {
       operator_guidance: "Run the focused tests and fix the reported failure.",
       failed_checks: [{ id: "self-review", type: "checklist" }],
     });
-    await expect(store.readRunMeta(initial.runId)).resolves.toMatchObject({
+    await expect(store.readRunMeta(LOCAL_OWNER, initial.runId)).resolves.toMatchObject({
       status: "succeeded",
     });
     await expect(
-      store.getLatestStageExecution(initial.runId, "implement"),
+      store.getLatestStageExecution(LOCAL_OWNER, initial.runId, "implement"),
     ).resolves.toMatchObject({ verification_outcome: "passed" });
     await expect(
-      store.listStageEvents(initial.runId, "implement", 2),
+      store.listStageEvents(LOCAL_OWNER, initial.runId, "implement", 2),
     ).resolves.toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -233,7 +233,7 @@ describe("manual completion recovery", () => {
       stageId: "implement",
     });
     await expect(
-      readStageVerificationHistory(store, initial.runId, "implement"),
+      readStageVerificationHistory(store, LOCAL_OWNER, initial.runId, "implement"),
     ).resolves.toMatchObject({
       manual_recovery: { status: "stopped", failed_attempt: 1 },
     });
@@ -301,7 +301,7 @@ describe("manual completion recovery", () => {
       operator_guidance: "Fix the reported failure.",
       failed_checks: [{ id: "self-review", type: "checklist" }],
     });
-    await expect(store.readRunMeta(initial.runId)).resolves.toMatchObject({
+    await expect(store.readRunMeta(LOCAL_OWNER, initial.runId)).resolves.toMatchObject({
       status: "succeeded",
     });
   });
@@ -349,7 +349,7 @@ describe("manual completion recovery", () => {
     const store = createRunStore({ rootDir: root });
     const initial = await failFirstAttempt(store, root, pipeline);
     expect(initial).toMatchObject({ ok: false, outcome: "failed" });
-    const frozen = (await store.readRunMeta(initial.runId)).pipeline_dag;
+    const frozen = (await store.readRunMeta(LOCAL_OWNER, initial.runId)).pipeline_dag;
     expect(frozen?.nodes[0]?.completion).toEqual({
       mode: "all",
       checks: [{ id: "snap-after", type: "checklist", items: ["Tests pass"] }],
@@ -439,12 +439,12 @@ describe("manual completion recovery", () => {
     expect(inputs[0]?.stage.pre_emit_checks).toEqual([
       { id: "snapshot-emit", type: "artifact_declared", basename: "snapshot-emit.txt" },
     ]);
-    const afterMeta = await store.readRunMeta(initial.runId);
+    const afterMeta = await store.readRunMeta(LOCAL_OWNER, initial.runId);
     expect(afterMeta.pipeline_dag?.nodes[0]?.completion).toEqual(frozen?.nodes[0]?.completion);
     expect(afterMeta.pipeline_dag?.nodes[0]?.recovery).toEqual(frozen?.nodes[0]?.recovery);
     expect(JSON.stringify(afterMeta.pipeline_dag)).not.toContain("disk-after");
     expect(JSON.stringify(afterMeta.pipeline_dag)).not.toContain("on_verify_fail");
-    await expect(store.readRunMeta(initial.runId)).resolves.toMatchObject({
+    await expect(store.readRunMeta(LOCAL_OWNER, initial.runId)).resolves.toMatchObject({
       status: "succeeded",
     });
   });
@@ -496,7 +496,7 @@ describe("manual completion recovery", () => {
         stageId: "implement",
         attemptIndex: 2,
       });
-      await waitFor(async () => (await store.readRunMeta(initial.runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, initial.runId)).status === "succeeded");
     } finally {
       await closeServer(started.server);
     }
@@ -544,7 +544,7 @@ describe("manual completion recovery", () => {
         attemptIndex: 2,
       });
       await waitFor(
-        async () => (await stopStore.readRunMeta(parked.runId)).status === "succeeded",
+        async () => (await stopStore.readRunMeta(LOCAL_OWNER, parked.runId)).status === "succeeded",
       );
     } finally {
       await closeServer(mcpStarted.server);

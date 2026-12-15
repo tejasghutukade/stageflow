@@ -166,10 +166,10 @@ describe("buildStageSnapshotFromStore", () => {
   it("lists artifacts through listArtifacts for the latest attempt", async () => {
     const store = new MemoryRunStore();
     await store.createRun({ runId: "r1", pipelineId: "p", taskYaml: "id: t\n", catalogRevision: null, owner: LOCAL_OWNER });
-    await store.createStageExecution("r1", "a");
-    await store.createStageExecution("r1", "a");
+    await store.createStageExecution(LOCAL_OWNER, "r1", "a");
+    await store.createStageExecution(LOCAL_OWNER, "r1", "a");
     const calls: Array<[string, number]> = [];
-    const snapshot = await buildStageSnapshotFromStore(store, "r1", "a", "/nonexistent", {
+    const snapshot = await buildStageSnapshotFromStore(store, LOCAL_OWNER, "r1", "a", "/nonexistent", {
       listArtifacts: async (stageId, attempt) => {
         calls.push([stageId, attempt]);
         return ["remote/out.md"];
@@ -184,7 +184,7 @@ describe("buildStageSnapshotFromStore", () => {
     const store = new MemoryRunStore();
     await store.createRun({ runId: "r1", pipelineId: "p", taskYaml: "id: t\n", catalogRevision: null, owner: LOCAL_OWNER });
     const calls: Array<[string, number]> = [];
-    await buildStageSnapshotFromStore(store, "r1", "a", "/nonexistent", {
+    await buildStageSnapshotFromStore(store, LOCAL_OWNER, "r1", "a", "/nonexistent", {
       listArtifacts: async (stageId, attempt) => {
         calls.push([stageId, attempt]);
         return [];

@@ -153,7 +153,7 @@ async function waitForDualWait(
   runId: string,
 ): Promise<void> {
   await waitFor(async () => {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     const a = detail.stages.find((s) => s.stage_id === "branch-a");
     const b = detail.stages.find((s) => s.stage_id === "branch-b");
     return a?.status === "waiting_for_input" && b?.status === "waiting_for_input";
@@ -176,7 +176,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
 
     await waitForDualWait(store, runId);
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     const branchA = detail.stages.find((s) => s.stage_id === "branch-a")!;
     const branchB = detail.stages.find((s) => s.stage_id === "branch-b")!;
     expect(branchA.status).toBe("waiting_for_input");
@@ -197,7 +197,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
 
     await waitForDualWait(store, runId);
 
-    const beforeB = await store.readRun(runId);
+    const beforeB = await store.readRun(LOCAL_OWNER, runId);
     const branchBPromptBefore = beforeB.stages.find(
       (s) => s.stage_id === "branch-b",
     )?.pending_prompt;
@@ -206,12 +206,12 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       const branchA = detail.stages.find((s) => s.stage_id === "branch-a");
       return branchA?.status === "succeeded";
     });
 
-    const after = await store.readRun(runId);
+    const after = await store.readRun(LOCAL_OWNER, runId);
     const branchB = after.stages.find((s) => s.stage_id === "branch-b")!;
     expect(branchB.status).toBe("waiting_for_input");
     expect(branchB.pending_prompt).toEqual(branchBPromptBefore);
@@ -225,7 +225,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     const { runId } = await startMultiWaitRun(store, agent);
 
     await waitFor(async () => {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       return (
         detail.stages.find((s) => s.stage_id === "branch-a")?.status ===
         "waiting_for_input"
@@ -233,7 +233,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     });
 
     expect(opened).toContain("branch-c");
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(
       detail.stages.find((s) => s.stage_id === "branch-c")?.status,
     ).toBe("succeeded");
@@ -258,7 +258,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
       expect(rejected.status).toBe(409);
     }
 
-    const after = await store.readRun(runId);
+    const after = await store.readRun(LOCAL_OWNER, runId);
     expect(
       after.stages.find((s) => s.stage_id === "branch-a")?.status,
     ).toBe("waiting_for_input");
@@ -278,14 +278,14 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
       taskId: "sample",
     });
     const roots = buildStageRoots(run.workspaceDir, "clarify");
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", okEnvelope("ancestor"));
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", okEnvelope("ancestor"));
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
     for (const stageId of ["branch-a", "branch-b"] as const) {
-      await store.ensureStageWorkspace(run.runId, stageId);
-      await store.appendStageEvent(run.runId, stageId, { event: "started" });
+      await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, stageId);
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, stageId, { event: "started" });
       const resumePath = fakeHitlResumePath(roots, stageId);
       await writeFile(
         resumePath,
@@ -296,7 +296,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
         })}\n`,
         "utf8",
       );
-      await store.appendStageEvent(run.runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, stageId, {
         event: "waiting_for_input",
       });
     }
@@ -321,14 +321,14 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     const first = await manager2.deliverAnswer(run.runId, "branch-a", answerA);
     expect(first.ok).toBe(true);
     await waitFor(async () => {
-      const detail = await store2.readRun(run.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, run.runId);
       return (
         detail.stages.find((s) => s.stage_id === "branch-a")?.status ===
         "succeeded"
       );
     });
 
-    const stillB = await store2.readRun(run.runId);
+    const stillB = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(
       stillB.stages.find((s) => s.stage_id === "branch-b")?.status,
     ).toBe("waiting_for_input");
@@ -336,7 +336,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     const second = await manager2.deliverAnswer(run.runId, "branch-b", answerB);
     expect(second.ok).toBe(true);
     await waitFor(async () => {
-      const detail = await store2.readRun(run.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, run.runId);
       return detail.status === "succeeded";
     });
   });
@@ -370,7 +370,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     await manager.deliverAnswer(runId, "branch-a", answerA);
 
     await waitFor(async () => {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       const branchA = detail.stages.find((s) => s.stage_id === "branch-a");
       const branchB = detail.stages.find((s) => s.stage_id === "branch-b");
       return (
@@ -384,14 +384,14 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       return (
         detail.stages.find((s) => s.stage_id === "branch-a")?.status ===
         "succeeded"
       );
     });
 
-    const after = await store.readRun(runId);
+    const after = await store.readRun(LOCAL_OWNER, runId);
     expect(
       after.stages.find((s) => s.stage_id === "branch-b")?.status,
     ).toBe("waiting_for_input");

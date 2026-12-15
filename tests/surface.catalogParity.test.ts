@@ -10,6 +10,7 @@ import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoo
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const manifestCatalog = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures/manifest-catalog",
@@ -29,7 +30,7 @@ describe("catalog surface parity", () => {
     clearFindProjectRootCacheForTests();
 
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const agent = scriptedFakeAgent([
       {
         type: "emit",
@@ -102,7 +103,7 @@ describe("catalog surface parity", () => {
     clearFindProjectRootCacheForTests();
 
     const store = createRunStore({ rootDir: storeRoot });
-    const normalized = await store.ensureProject(projectRoot);
+    const normalized = await store.ensureProject(LOCAL_OWNER, projectRoot);
     const agent = scriptedFakeAgent([
       {
         type: "emit",

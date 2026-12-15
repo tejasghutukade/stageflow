@@ -11,18 +11,21 @@ import {
   attemptContext,
   type StageAttemptContext,
 } from "./stageAttemptContext.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const OPERATOR_CANCEL_REASON =
   "process_interrupted: operator cancelled run";
 
 export async function markStageInterrupted(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   reason: string;
   status: "failed" | "interrupted";
   attemptCtx?: StageAttemptContext;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, stageId, reason, status, attemptCtx } = options;
 
   let attemptNum: number;
@@ -32,7 +35,7 @@ export async function markStageInterrupted(options: {
     attemptNum = attemptCtx.attempt;
     attemptOpt = attemptCtx.eventOptions();
   } else {
-    const latest = await store.getLatestStageExecution(runId, stageId);
+    const latest = await store.getLatestStageExecution(owner, runId, stageId);
     if (latest !== null) {
       attemptNum = latest.attempt;
       attemptOpt = attemptContext(latest.attempt).eventOptions();
@@ -46,13 +49,13 @@ export async function markStageInterrupted(options: {
     status === "interrupted"
       ? { event: "interrupted", reason }
       : { event: "failed", reason };
-  await store.appendStageEvent(runId, stageId, event, attemptOpt);
+  await store.appendStageEvent(owner, runId, stageId, event, attemptOpt);
 
   try {
-    const execution = await store.getStageExecution(runId, stageId, attemptNum);
+    const execution = await store.getStageExecution(owner, runId, stageId, attemptNum);
     const patch = deriveExecutionPatchFromEvent(event, execution);
     if (Object.keys(patch).length === 0) return;
-    await store.updateStageExecution(runId, stageId, attemptNum, patch);
+    await store.updateStageExecution(owner, runId, stageId, attemptNum, patch);
   } catch {
     // no execution row yet
   }
@@ -60,17 +63,18 @@ export async function markStageInterrupted(options: {
 
 export async function syncRunStatusFromStages(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
 ): Promise<void> {
-  const meta = await store.readRunMeta(runId);
-  const run = await store.readRun(runId);
+  const meta = await store.readRunMeta(owner, runId);
+  const run = await store.readRun(owner, runId);
   const derived = deriveStatusFromStages(run.stages, meta.pipeline_dag, meta.status);
   if (meta.status === "succeeded" && derived !== "running") return;
   if ((meta.status ?? "created") !== derived) {
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.updateRunStatus(runId, derived);
+        yield* runStore.updateRunStatus(owner, runId, derived);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
     if (
@@ -78,11 +82,11 @@ export async function syncRunStatusFromStages(
       derived === "failed" ||
       derived === "cancelled"
     ) {
-      await finaliseStoredRunManifest(store, runId).catch(() => undefined);
-      await refreshRunDiskUsage(store, runId).catch(() => undefined);
+      await finaliseStoredRunManifest(store, owner, runId).catch(() => undefined);
+      await refreshRunDiskUsage(store, owner, runId).catch(() => undefined);
     }
     if (derived === "succeeded") {
-      await reclaimWorkspaceOnRunSucceeded(store, runId);
+      await reclaimWorkspaceOnRunSucceeded(store, owner, runId);
     }
   }
 }

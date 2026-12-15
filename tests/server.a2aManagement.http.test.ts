@@ -17,6 +17,7 @@ import { closeServer } from "./helpers/closeServer.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { withEnv } from "./helpers/withEnv.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const DRIVE = "d".repeat(32);
 const READ = "r".repeat(32);
 const manifestCatalog = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/manifest-catalog");
@@ -38,7 +39,7 @@ async function startHost(options: { withoutManagement?: boolean } = {}) {
   clearFindProjectRootCacheForTests();
   bindStageflowHomeForTests(storeRoot);
   const store = createRunStore({ rootDir: storeRoot });
-  await store.ensureProject(repoRoot);
+  await store.ensureProject(LOCAL_OWNER, repoRoot);
   const controlTokens = loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_READ_TOKEN: READ });
   const allowedHosts = resolveAllowedHosts();
   const boot = await bootstrapStageflowHost({

@@ -32,7 +32,6 @@ import { readRunArtifact } from "../runread/readArtifact.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { createRunStoreAfterHostEnsure, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
 import {
@@ -45,6 +44,7 @@ import {
 import { resolveSafeOutPath } from "./resolveSafeOutPath.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 
 
 function artifactCall<A>(run: () => Promise<A>): Promise<A> {
@@ -687,6 +687,7 @@ async function runShowSubcommand(
 async function runReadSubcommand(
   parsed: ParsedReadArgs,
   store: RunStore,
+  owner: OwnerScope,
   cwd: string,
   out: ArtifactCommandIo,
 ): Promise<number> {
@@ -699,7 +700,7 @@ async function runReadSubcommand(
   const readArtifactPath = parsed.artifactPath;
 
   try {
-    const contents = await artifactCall(() => readRunArtifact(store, readRunId, readArtifactPath));
+    const contents = await artifactCall(() => readRunArtifact(store, owner, readRunId, readArtifactPath));
 
     if (parsed.outPath !== undefined) {
       const target = resolveSafeOutPath(parsed.outPath, cwd);
@@ -1168,7 +1169,7 @@ export async function runArtifactCommand(
     return runOriginsSubcommand(parsed, store, out, options);
   }
   if (parsed.subcommand === "read") {
-    return runReadSubcommand(parsed, store, cwd, out);
+    return runReadSubcommand(parsed, store, LOCAL_OWNER, cwd, out);
   }
   return 1;
 }

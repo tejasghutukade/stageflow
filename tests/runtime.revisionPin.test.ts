@@ -122,7 +122,7 @@ async function startGated(root: string, store: ReturnType<typeof createRunStore>
   const started = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
   if (!started.ok) throw new Error(`start failed: ${started.reason}`);
   await waitFor(async () => {
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     return detail.stages.find((s) => s.stage_id === "gate")?.status === "waiting_for_input";
   });
   return { ...files, seen, manager, runId: started.runId };
@@ -146,19 +146,19 @@ describe("runs pin a catalog revision", () => {
 
   it("continues with the original pipeline and task after files change at a gate", async () => {
     const run = await startGated(root, store);
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.catalog_revision).toMatch(/^sha256:[0-9a-f]{64}$/);
 
     await editEverything(run);
     const delivered = await run.manager.deliverAnswer(run.runId, "gate", answer);
     expect(delivered.ok).toBe(true);
-    await waitFor(async () => (await store.readRun(run.runId)).status === "succeeded");
+    await waitFor(async () => (await store.readRun(LOCAL_OWNER, run.runId)).status === "succeeded");
 
     const after = run.seen.filter((s) => s.stage === "after");
     expect(after).toHaveLength(1);
     expect(after[0]!.prompt).toBe("ORIGINAL after prompt");
     expect(after[0]!.goal).toBe("ORIGINAL goal");
-    expect((await store.readRun(run.runId)).catalog_revision).toBe(meta.catalog_revision);
+    expect((await store.readRun(LOCAL_OWNER, run.runId)).catalog_revision).toBe(meta.catalog_revision);
   });
 
   it("retries a failed stage with the original pipeline", async () => {
@@ -173,7 +173,7 @@ describe("runs pin a catalog revision", () => {
   entryOwner: LOCAL_OWNER, agent, store, cwd: root });
     const started = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!started.ok) throw new Error(started.reason);
-    await waitFor(async () => (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "work")?.status === "failed");
+    await waitFor(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "work")?.status === "failed");
 
     const text = await readFile(files.pipeline, "utf8");
     await writeFile(files.pipeline, text.replace("ORIGINAL work prompt", "EDITED work prompt"));
@@ -190,7 +190,7 @@ describe("runs pin a catalog revision", () => {
   it("loads the pinned pipeline without touching the disk", async () => {
     const run = await startGated(root, store);
     await rm(root, { recursive: true, force: true });
-    const context = await loadRunContext(store, run.runId, path.join(root, "gone"));
+    const context = await loadRunContext(store, LOCAL_OWNER, run.runId, path.join(root, "gone"));
     expect(context.loaded.stages.find((s) => s.id === "after")?.system_prompt).toBe("ORIGINAL after prompt");
     expect(context.loaded.stages.find((s) => s.id === "gate")?.system_prompt).toBe("ORIGINAL gate prompt");
     expect(context.task.goal).toBe("ORIGINAL goal");
@@ -200,10 +200,10 @@ describe("runs pin a catalog revision", () => {
     const run = await startGated(root, store);
     const db = sqliteConnectionFromStore(store)!;
     db.prepare("DELETE FROM catalog_revisions").run();
-    await expect(loadRunContext(store, run.runId, root)).rejects.toMatchObject({ code: RUN_REVISION_MISSING });
+    await expect(loadRunContext(store, LOCAL_OWNER, run.runId, root)).rejects.toMatchObject({ code: RUN_REVISION_MISSING });
 
     await rm(root, { recursive: true, force: true });
-    await expect(loadRunContext(store, run.runId, root)).rejects.toThrow(RUN_REVISION_MISSING);
+    await expect(loadRunContext(store, LOCAL_OWNER, run.runId, root)).rejects.toThrow(RUN_REVISION_MISSING);
   });
 
   it("stores one revision for two runs of the same files", async () => {
@@ -214,8 +214,8 @@ describe("runs pin a catalog revision", () => {
     const first = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     const second = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!first.ok || !second.ok) throw new Error("start failed");
-    const a = (await store.readRunMeta(first.runId)).catalog_revision;
-    const b = (await store.readRunMeta(second.runId)).catalog_revision;
+    const a = (await store.readRunMeta(LOCAL_OWNER, first.runId)).catalog_revision;
+    const b = (await store.readRunMeta(LOCAL_OWNER, second.runId)).catalog_revision;
     expect(a).toBeDefined();
     expect(a).toBe(b);
     const db = sqliteConnectionFromStore(store)!;
@@ -224,7 +224,7 @@ describe("runs pin a catalog revision", () => {
     await writeFile(files.pipeline, (await readFile(files.pipeline, "utf8")).replace("ORIGINAL", "CHANGED"));
     const third = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!third.ok) throw new Error("start failed");
-    expect((await store.readRunMeta(third.runId)).catalog_revision).not.toBe(a);
+    expect((await store.readRunMeta(LOCAL_OWNER, third.runId)).catalog_revision).not.toBe(a);
     expect(db.prepare("SELECT count(*) AS n FROM catalog_revisions").get()).toEqual({ n: 2 });
   });
 
@@ -242,10 +242,10 @@ describe("runs pin a catalog revision", () => {
       },
     } as Parameters<RunManager["startRun"]>[0]);
     if (!started.ok) throw new Error(started.reason);
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.catalog_revision).toBeUndefined();
-    expect((await store.readRun(started.runId)).catalog_revision).toBeNull();
-    const context = await loadRunContext(store, started.runId, root);
+    expect((await store.readRun(LOCAL_OWNER, started.runId)).catalog_revision).toBeNull();
+    const context = await loadRunContext(store, LOCAL_OWNER, started.runId, root);
     expect(context.loaded.stages[0]!.system_prompt).toBe("inline prompt");
   });
 
@@ -270,14 +270,14 @@ describe("runs pin a catalog revision", () => {
     const queued = await manager.startRun({ owner: LOCAL_OWNER, pipeline: files.pipeline, task: files.task });
     if (!first.ok || !queued.ok) throw new Error("start failed");
     expect(queued.queued).toBe(true);
-    const pinned = (await store.readRunMeta(queued.runId)).catalog_revision;
+    const pinned = (await store.readRunMeta(LOCAL_OWNER, queued.runId)).catalog_revision;
 
     await writeFile(files.pipeline, (await readFile(files.pipeline, "utf8")).replace("ORIGINAL work prompt", "EDITED work prompt"));
     release();
     await queued.done;
 
-    expect((await store.readRunMeta(queued.runId)).status).toBe("succeeded");
-    expect((await store.readRunMeta(queued.runId)).catalog_revision).toBe(pinned);
+    expect((await store.readRunMeta(LOCAL_OWNER, queued.runId)).status).toBe("succeeded");
+    expect((await store.readRunMeta(LOCAL_OWNER, queued.runId)).catalog_revision).toBe(pinned);
     expect(seen).toEqual(["ORIGINAL work prompt", "ORIGINAL work prompt"]);
   });
 
@@ -295,17 +295,17 @@ describe("runs pin a catalog revision", () => {
       pipelineDag: { ...loaded.dag, stage_ids: loaded.dag.nodes.map((n) => n.id) },
       catalogRevision: pin!.hash,
     });
-    await store.createStageExecution(run.runId, "gate");
-    await store.appendStageEvent(run.runId, "gate", { event: "started" });
-    await store.writeEnvelope(run.runId, "gate", okEnvelope("gate-ok"));
-    await store.appendStageEvent(run.runId, "gate", { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "gate");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "gate", { event: "started" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "gate", okEnvelope("gate-ok"));
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "gate", { event: "succeeded" });
     sqliteConnectionFromStore(store)!.prepare("DELETE FROM catalog_revisions").run();
 
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: recordingAgent({}).agent, store, cwd: root });
     await manager.resumeStalledSchedules();
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     const failed = detail.stages.flatMap((st) => st.events).find((e) => e.event === "failed");
     expect(failed).toMatchObject({ reason: expect.stringContaining(RUN_REVISION_MISSING) });
@@ -327,9 +327,9 @@ describe("runs pin a catalog revision", () => {
     seed.close();
 
     const legacy = createRunStore({ rootDir: legacyRoot });
-    expect((await legacy.readRunMeta("legacy-run")).catalog_revision).toBeUndefined();
+    expect((await legacy.readRunMeta(LOCAL_OWNER, "legacy-run")).catalog_revision).toBeUndefined();
     await writeFile(files.pipeline, (await readFile(files.pipeline, "utf8")).replace("ORIGINAL work prompt", "EDITED work prompt"));
-    const context = await loadRunContext(legacy, "legacy-run", root);
+    const context = await loadRunContext(legacy, LOCAL_OWNER, "legacy-run", root);
     expect(context.loaded.stages[0]!.system_prompt).toBe("EDITED work prompt");
     expect(context.task.goal).toBe("stored goal");
   });
@@ -355,9 +355,9 @@ describe("runs pin a catalog revision in the stage worker", () => {
     const run = await startGated(root, store);
     await editEverything(run);
 
-    await store.writeEnvelope(run.runId, "gate", okEnvelope("gate-ok"));
-    await store.ensureStageWorkspace(run.runId, "after");
-    await store.createStageExecution(run.runId, "after");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "gate", okEnvelope("gate-ok"));
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "after");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "after");
     const opened: StageRunInput[] = [];
     vi.spyOn(PiAgentAdapter.prototype, "openStage").mockImplementation((input: StageRunInput): StageHandle => {
       opened.push(input);
@@ -372,6 +372,7 @@ describe("runs pin a catalog revision in the stage worker", () => {
     });
 
     const outcome = await runStageWorker({
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "after",
       rootDir: root,

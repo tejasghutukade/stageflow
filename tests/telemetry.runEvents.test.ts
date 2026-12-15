@@ -26,6 +26,7 @@ import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
 import type { RunStore } from "../src/runstore/port.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const SECRET_KEY = "sk-ant-api03-telemetry-secret";
 const SECRET_PATH = "/Users/operator/private/pipeline-secret.yaml";
@@ -140,7 +141,7 @@ async function startHost(
   bindStageflowHomeForTests(home);
   const cwd = extra.cwd ?? catalogRoot;
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(cwd);
+  await store.ensureProject(LOCAL_OWNER, cwd);
   const started = await startUiServer({
     agent,
     cwd,
@@ -187,8 +188,8 @@ async function finishedRun(
   runId: string,
   status: "succeeded" | "failed" | "cancelled",
 ) {
-  await waitFor(async () => (await store.readRun(runId)).status === status);
-  const meta = await store.readRunMeta(runId);
+  await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === status);
+  const meta = await store.readRunMeta(LOCAL_OWNER, runId);
   return meta;
 }
 
@@ -230,8 +231,8 @@ describe("run_finished", () => {
     await finishedRun(host.store, mcpId, "succeeded");
 
     await getHostTelemetry().flush();
-    const cliMeta = await host.store.readRunMeta(cliId);
-    const mcpMeta = await host.store.readRunMeta(mcpId);
+    const cliMeta = await host.store.readRunMeta(LOCAL_OWNER, cliId);
+    const mcpMeta = await host.store.readRunMeta(LOCAL_OWNER, mcpId);
     const events = runFinished(sink);
     expect(events.map((event) => event.properties.origin)).toEqual(["ui", "cli", "mcp"]);
     const metas = [uiMeta, cliMeta, mcpMeta];
@@ -315,7 +316,7 @@ describe("run_finished", () => {
     });
     const runId = started.body.runId as string;
     await waitFor(async () => {
-      const detail = await host.store.readRun(runId);
+      const detail = await host.store.readRun(LOCAL_OWNER, runId);
       return detail.stages.some((stage) => stage.status === "waiting_for_input");
     });
     const cancelled = await host.call("POST", `/api/runs/${encodeURIComponent(runId)}/cancel`, {
@@ -417,7 +418,7 @@ describe("run_finished", () => {
     await finishedRun(failedHost.store, runId, "succeeded");
     expect(performance.now() - startedAt).toBeLessThan(2_500);
     await getHostTelemetry().flush();
-    expect((await failedHost.store.readRun(runId)).status).toBe("succeeded");
+    expect((await failedHost.store.readRun(LOCAL_OWNER, runId)).status).toBe("succeeded");
     expect(failing.events).toEqual([]);
 
     const hanging = createFakeTelemetrySink();
@@ -435,7 +436,7 @@ describe("run_finished", () => {
     const slowId = slow.body.runId as string;
     await finishedRun(slowHost.store, slowId, "succeeded");
     expect(performance.now() - slowStarted).toBeLessThan(2_500);
-    expect((await slowHost.store.readRun(slowId)).status).toBe("succeeded");
+    expect((await slowHost.store.readRun(LOCAL_OWNER, slowId)).status).toBe("succeeded");
     expect(hanging.events).toEqual([]);
   });
 });

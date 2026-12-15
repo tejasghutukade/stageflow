@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { isStageTimeoutReason } from "../../agent/stageTimeout.js";
 import { loadPipelineOutcome } from "../../config/loadPipeline.js";
 import { readYamlObject } from "../../config/readYamlObject.js";
-import { getRequestOwner } from "../../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../../owner/context.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { projectRun } from "../../projection/projectRun.js";
 import { isWaitingProjection } from "../../runread/waitRun.js";
@@ -208,7 +208,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
 
   async function cancelStageRun(state: EvalRunState, runId: string, reason: StopReason): Promise<void> {
     if (!state.stops.has(runId)) state.stops.set(runId, reason);
-    await runnerAwait(() => manager.cancelRun(runId, `eval_${reason}`)).catch(() => undefined);
+    await runnerAwait(() => runWithOwner(ownerOf(), () => manager.cancelRun(runId, `eval_${reason}`))).catch(() => undefined);
   }
 
   async function startWithRetry(
@@ -246,7 +246,7 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
         await sleep(pollMs, wakeUp.signal);
         if (stop) break;
         try {
-          const detail = await runnerAwait(() => store.readRun(runId));
+          const detail = await runnerAwait(() => store.readRun(ownerOf(), runId));
           if (detail.status === "running" && isWaitingProjection(projectRun(detail))) return "waiting";
         } catch {
           /* run row not readable yet; retry on next tick */
@@ -273,12 +273,12 @@ export function createStageCaseRunner(deps: StageCaseRunnerDeps): StageCaseRunne
     stageId: string,
     fallbackLatencyMs: number,
   ): Promise<RunCaseResult> {
-    const detail = await runnerAwait(() => store.readRun(runId));
+    const detail = await runnerAwait(() => store.readRun(ownerOf(), runId));
     const stage: StageSnapshot | undefined = detail.stages.find((s) => s.stage_id === stageId) ?? detail.stages[0];
     const costUsd = stage?.cost_usd ?? stage?.usage?.costUsd ?? detail.total_cost_usd ?? 0;
     let latencyMs = fallbackLatencyMs;
     try {
-      const executions = await runnerAwait(() => store.listStageExecutions(runId, stage?.stage_id ?? stageId));
+      const executions = await runnerAwait(() => store.listStageExecutions(ownerOf(), runId, stage?.stage_id ?? stageId));
       const latest = executions[executions.length - 1];
       if (latest?.started_at !== undefined && latest.finished_at !== undefined) {
         latencyMs = Math.max(0, Date.parse(latest.finished_at) - Date.parse(latest.started_at));

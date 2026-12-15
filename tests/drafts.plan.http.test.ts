@@ -11,6 +11,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const MODEL = "anthropic/claude-sonnet-4-5";
 
 const CATALOG_MANIFEST = [
@@ -52,7 +53,7 @@ function packageDraft(id: string, prompt = "Plan the work."): DraftPackage {
 
 async function withDraftServer(root: string) {
   const store = createRunStore({ rootDir: root });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const started = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd: root,

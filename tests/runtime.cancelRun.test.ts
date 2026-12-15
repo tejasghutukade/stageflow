@@ -104,7 +104,7 @@ describe("runtime cancelRun", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "running");
     });
 
@@ -113,12 +113,12 @@ describe("runtime cancelRun", () => {
     const result = await manager.cancelRun(started.runId, "operator stop");
     expect(result).toEqual({ ok: true, runId: started.runId });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("cancelled");
     expect(detail.cancel_reason).toBe("operator stop");
     const stage = detail.stages.find((s) => s.stage_id === "clarify");
     expect(stage?.status).toBe("failed");
-    const events = await store.listStageEvents(started.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(events.find((e) => e.event === "failed")?.reason).toBe(
       OPERATOR_CANCEL_REASON,
     );
@@ -133,8 +133,8 @@ describe("runtime cancelRun", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const cancelRun = vi.fn().mockResolvedValue(undefined);
     const mockLauncher = {
@@ -175,11 +175,11 @@ describe("runtime cancelRun", () => {
       pipelineId: "single",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const prompt = {
       kind: "free_text" as const,
@@ -188,7 +188,7 @@ describe("runtime cancelRun", () => {
     };
     const waitPromise = manager
       .getHitlController()
-      .enterWait(run.runId, "clarify", {
+      .enterWait(LOCAL_OWNER, run.runId, "clarify", {
         async next() {
           return {
             status: "completed" as const,
@@ -211,7 +211,7 @@ describe("runtime cancelRun", () => {
       manager.getHitlController().hasLiveWait(run.runId, "clarify"),
     );
 
-    const waiting = await store.readRun(run.runId);
+    const waiting = await store.readRun(LOCAL_OWNER, run.runId);
     expect(waiting.stages.find((s) => s.stage_id === "clarify")?.pending_prompt?.id).toBe("prompt-1");
 
     const result = await manager.cancelRun(run.runId, "stop waiting");
@@ -224,7 +224,7 @@ describe("runtime cancelRun", () => {
       false,
     );
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("cancelled");
     expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "failed",
@@ -256,24 +256,24 @@ describe("runtime cancelRun", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const first = await manager.cancelRun(run.runId, "first");
     expect(first).toEqual({ ok: true, runId: run.runId });
 
-    const eventsAfterFirst = await store.listStageEvents(run.runId, "build");
+    const eventsAfterFirst = await store.listStageEvents(LOCAL_OWNER, run.runId, "build");
     const failedCount = eventsAfterFirst.filter((e) => e.event === "failed")
       .length;
 
     const second = await manager.cancelRun(run.runId, "second");
     expect(second).toEqual({ ok: true, runId: run.runId });
 
-    const eventsAfterSecond = await store.listStageEvents(run.runId, "build");
+    const eventsAfterSecond = await store.listStageEvents(LOCAL_OWNER, run.runId, "build");
     expect(eventsAfterSecond.filter((e) => e.event === "failed").length).toBe(
       failedCount,
     );
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.cancel_reason).toBe("first");
   });
 
@@ -292,7 +292,7 @@ describe("runtime cancelRun", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const result = await manager.cancelRun(run.runId, "too late");
     expect(result.ok).toBe(false);
@@ -308,13 +308,13 @@ describe("runtime cancelRun", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "cancelled");
-    await store.setCancelReason(run.runId, "already cancelled");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "cancelled");
+    await store.setCancelReason(LOCAL_OWNER, run.runId, "already cancelled");
 
-    await writeTerminalRunStatus(store, run.runId, "failed");
-    await writeTerminalRunStatus(store, run.runId, "succeeded");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, run.runId, "failed");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, run.runId, "succeeded");
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("cancelled");
     expect(meta.cancel_reason).toBe("already cancelled");
   });

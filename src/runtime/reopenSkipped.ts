@@ -6,6 +6,7 @@ import { forkCohortMapsFromStore } from "./forkGeneration.js";
 import type { FunctionRouteSelections } from "./functionRoute.js";
 import { joinAllowsRun } from "../config/joinReadiness.js";
 import type { StageScheduleState } from "./pipelineScheduler.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export function isUnchosenForkChild(
   dag: ResolvedPipelineDag,
@@ -61,30 +62,32 @@ export function shouldReopenSkippedStage(
 
 export async function persistReopenedStages(
   store: Pick<RunStore, "appendStageEvent">,
+  owner: OwnerScope,
   runId: string,
   stageIds: Iterable<string>,
   states: Map<string, StageScheduleState>,
 ): Promise<void> {
   for (const id of stageIds) {
     if (states.get(id) !== "skipped") continue;
-    await store.appendStageEvent(runId, id, { event: "reopened" });
+    await store.appendStageEvent(owner, runId, id, { event: "reopened" });
     states.set(id, "pending");
   }
 }
 
 export async function reopenRunnableSkippedStages(
   store: Pick<RunStore, "appendStageEvent" | "listStageEvents" | "listForkGenerations">,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   states: Map<string, StageScheduleState>,
   envelopes: Map<string, StageEnvelope>,
   functionSelections?: FunctionRouteSelections,
 ): Promise<void> {
-  const { supersededCloneIds } = await forkCohortMapsFromStore(store, runId);
+  const { supersededCloneIds } = await forkCohortMapsFromStore(store, owner, runId);
   const ids: string[] = [];
   for (const [id, state] of states) {
     if (state !== "skipped") continue;
-    const events = await store.listStageEvents(runId, id);
+    const events = await store.listStageEvents(owner, runId, id);
     if (
       !shouldReopenSkippedStage(
         dag,
@@ -99,5 +102,5 @@ export async function reopenRunnableSkippedStages(
     }
     ids.push(id);
   }
-  await persistReopenedStages(store, runId, ids, states);
+  await persistReopenedStages(store, owner, runId, ids, states);
 }

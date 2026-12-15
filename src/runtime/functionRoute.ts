@@ -16,6 +16,7 @@ import {
   routingFailureText,
   type FunctionRouteChild,
 } from "./functionRouteSelection.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type { FunctionRouteRecord };
 export {
@@ -97,12 +98,13 @@ function routeNode(
 
 async function readStoredRoute(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   attempt: number,
 ): Promise<FunctionRouteRecord | undefined> {
   try {
-    const execution = await store.getStageExecution(runId, stageId, attempt);
+    const execution = await store.getStageExecution(owner, runId, stageId, attempt);
     return execution.function_route ?? undefined;
   } catch {
     return undefined;
@@ -149,6 +151,8 @@ function realRouteInvoker(input: {
 export async function commitFunctionRoute(input: {
   store: RunStore;
   dag: ResolvedPipelineDag | undefined;
+  /** The run's owner: the route function runs as it. */
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   attempt?: number;
@@ -161,8 +165,7 @@ export async function commitFunctionRoute(input: {
   const node = routeNode(input.dag, input.stageId);
   if (input.dag === undefined || node?.routeFunction === undefined) return undefined;
   // The route function is the run's work, also when a Host restart resumes the run.
-  const owner = ownerScope((await input.store.readRunMeta(input.runId)).ownerScope);
-  return runWithOwner(owner, () => commitFunctionRouteAsOwner(input, node));
+  return runWithOwner(input.owner, () => commitFunctionRouteAsOwner(input, node));
 }
 
 async function commitFunctionRouteAsOwner(
@@ -170,14 +173,15 @@ async function commitFunctionRouteAsOwner(
   node: NonNullable<ReturnType<typeof routeNode>>,
 ): Promise<FunctionRouteRecord | undefined> {
   if (input.dag === undefined || node.routeFunction === undefined) return undefined;
+  const { owner } = input;
   if (input.envelope.status !== "success") return undefined;
   if (input.envelope.feedback_loop?.action === "send_back") return undefined;
   const attempt =
     input.attempt ??
-    (await input.store.getLatestStageExecution(input.runId, input.stageId))?.attempt ??
+    (await input.store.getLatestStageExecution(owner, input.runId, input.stageId))?.attempt ??
     1;
   if (input.force !== true) {
-    const existing = await readStoredRoute(input.store, input.runId, input.stageId, attempt);
+    const existing = await readStoredRoute(input.store, owner, input.runId, input.stageId, attempt);
     if (existing !== undefined) return existing;
   }
   const children = eligibleRouteChildren(input.dag, input.stageId, input.envelope.payload);
@@ -227,7 +231,7 @@ async function commitFunctionRouteAsOwner(
     decision.status === "selected"
       ? withCloneExpansion(decision, input.dag, input.stageId)
       : decision;
-  await input.store.updateStageExecution(input.runId, input.stageId, attempt, {
+  await input.store.updateStageExecution(owner, input.runId, input.stageId, attempt, {
     function_route: stored,
   });
   return stored;
@@ -235,13 +239,14 @@ async function commitFunctionRouteAsOwner(
 
 export async function loadFunctionRouteSelections(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
 ): Promise<Map<string, readonly string[]>> {
   const selections = new Map<string, readonly string[]>();
   for (const node of dag.nodes) {
     if (node.routeFunction === undefined) continue;
-    const execution = await store.getLatestStageExecution(runId, node.id);
+    const execution = await store.getLatestStageExecution(owner, runId, node.id);
     if (execution?.function_route?.status === "selected") {
       selections.set(node.id, execution.function_route.nextStageIds);
     }

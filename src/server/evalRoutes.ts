@@ -790,7 +790,7 @@ async function recentStageCosts(c: Ctx, target: { pipelinePath?: string; stageId
   if (target.stageId === undefined) return [];
   const pipelines = [`standalone-${target.stageId}`];
   if (target.pipelinePath !== undefined) pipelines.push(target.pipelinePath);
-  const summaries = (await evalCall(() => Promise.all(pipelines.map((pipeline) => c.store.listRuns({ pipeline, owner: getRequestOwner() }))))).flat();
+  const summaries = (await evalCall(() => Promise.all(pipelines.map((pipeline) => c.store.listRuns(getRequestOwner(), { pipeline }))))).flat();
   summaries.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
   const costs: number[] = [];
   for (const summary of summaries) {

@@ -121,14 +121,16 @@ export function completionVerificationFailureReason(
 
 function gateDecisionsForAttempt(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   attempt: number;
 }): GateDecisionProvider {
+  const { owner } = options;
   const { store, runId, stageId, attempt } = options;
   return {
     async listDecisions(kind) {
-      const events = await store.listStageEvents(runId, stageId, attempt);
+      const events = await store.listStageEvents(owner, runId, stageId, attempt);
       return listQaExchanges(events)
         .filter((exchange) => exchange.prompt.kind === kind && exchange.answer !== null)
         .map((exchange) => {
@@ -154,6 +156,7 @@ function gateDecisionsForAttempt(options: {
  */
 export function createVerifiedStageExecution(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   attempt: number;
@@ -170,13 +173,14 @@ export function createVerifiedStageExecution(options: {
   /** A feedback-loop replay launch: judge it from where it starts, not from the earlier pass. */
   replayLaunch?: boolean;
 }): VerifiedStageExecution {
+  const { owner } = options;
   const { store, runId, stageId, attempt, stage, dag, roots, commandEnv } =
     options;
   const contract = dag?.nodes.find((node) => node.id === stageId)?.completion;
   const executorId = `${runId}:${stageId}:${attempt}`;
   let cachedOwner: OwnerScope | undefined;
   const runOwner = async (): Promise<OwnerScope> => {
-    cachedOwner ??= ownerScope((await store.readRunMeta(runId)).ownerScope);
+    cachedOwner ??= ownerScope((await store.readRunMeta(owner, runId)).ownerScope);
     return cachedOwner;
   };
   let checkout: CheckoutCapability | undefined;
@@ -241,7 +245,7 @@ export function createVerifiedStageExecution(options: {
             owner: await runOwner(),
             ...(commandEnv !== undefined ? { commandEnv } : {}),
           }),
-          gates: gateDecisionsForAttempt({ store, runId, stageId, attempt }),
+          gates: gateDecisionsForAttempt({ owner, store, runId, stageId, attempt }),
           checkout,
           checkoutBefore,
           checkoutError,
@@ -276,7 +280,7 @@ export function createVerifiedStageExecution(options: {
               }
             : {}),
           onCheckStart: async (check) => {
-            await store.upsertVerificationCheckResult(runId, stageId, {
+            await store.upsertVerificationCheckResult(owner, runId, stageId, {
               check_id: check.id,
               check_type: check.type,
               status: "running",
@@ -284,7 +288,7 @@ export function createVerifiedStageExecution(options: {
             }, { attempt });
           },
           onCheckComplete: async (check) => {
-            await store.upsertVerificationCheckResult(runId, stageId, {
+            await store.upsertVerificationCheckResult(owner, runId, stageId, {
               check_id: check.check_id,
               check_type: check.check_type,
               status: check.outcome === "passed" ? "passed" : "failed",
@@ -297,7 +301,7 @@ export function createVerifiedStageExecution(options: {
             }, { attempt });
           },
         });
-        await store.updateStageExecution(runId, stageId, attempt, {
+        await store.updateStageExecution(owner, runId, stageId, attempt, {
           verification_outcome: verification.outcome,
         });
         if (verification.outcome === "passed") return candidate;
@@ -307,7 +311,7 @@ export function createVerifiedStageExecution(options: {
           ...(candidate.usage !== undefined ? { usage: candidate.usage } : {}),
         };
       } catch (error) {
-        await store.updateStageExecution(runId, stageId, attempt, {
+        await store.updateStageExecution(owner, runId, stageId, attempt, {
           verification_outcome: "error",
         });
         throw error;

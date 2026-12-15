@@ -25,28 +25,28 @@ export async function seedDiamondRun(
   });
 
   for (const [stageId, status] of Object.entries(stages)) {
-    await store.ensureStageWorkspace(created.runId, stageId);
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, stageId);
     if (status === "pending") continue;
-    await store.createStageExecution(created.runId, stageId);
-    await store.appendStageEvent(created.runId, stageId, { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "started" });
     if (status === "failed") {
-      await store.appendStageEvent(created.runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, {
         event: "failed",
         reason: `${stageId} boom`,
       });
     } else if (status === "skipped") {
-      await store.appendStageEvent(created.runId, stageId, { event: "skipped" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "skipped" });
     } else if (status === "waiting_for_input") {
-      await store.appendStageEvent(created.runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, {
         event: "waiting_for_input",
       });
     } else if (status === "succeeded") {
-      await store.appendStageEvent(created.runId, stageId, { event: "succeeded" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "succeeded" });
     }
   }
 
   if (runStatus !== undefined && runStatus !== "created") {
-    await store.updateRunStatus(created.runId, runStatus);
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, runStatus);
   }
 
   return { runId: created.runId };

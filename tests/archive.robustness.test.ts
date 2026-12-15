@@ -35,7 +35,7 @@ function put(home: string, relative: string, content: string | Buffer): void {
   writeFileSync(file, content);
 }
 
-const fakeStore = (store: RunStore, listRuns: () => Promise<never[]> = async () => []) => ({ snapshotInto: store.snapshotInto.bind(store), listRuns, getWorkspaceDir: () => "" });
+const fakeStore = (store: RunStore, listRunsAllOwners: () => Promise<never[]> = async () => []) => ({ snapshotInto: store.snapshotInto.bind(store), listRunsAllOwners, getWorkspaceDir: () => "" });
 
 describe("files of 8 GiB or more", () => {
   it("carry their size in a PAX record, because the ustar size field cannot hold it", () => {

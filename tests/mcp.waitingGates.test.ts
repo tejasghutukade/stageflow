@@ -9,6 +9,7 @@ import type {
   RunSummary,
   StageSnapshot,
 } from "../src/runstore/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function stage(
   overrides: Partial<StageSnapshot> & Pick<StageSnapshot, "stage_id" | "status">,
@@ -284,7 +285,7 @@ describe("projectWaitingGates", () => {
         opts.onListRuns?.();
         return opts.summaries;
       },
-      async readRun(runId: string) {
+      async readRun(_owner: unknown, runId: string) {
         if (opts.failRead?.has(runId)) {
           throw new Error(`read failed: ${runId}`);
         }
@@ -323,7 +324,7 @@ describe("projectWaitingGates", () => {
         ],
       ]),
     });
-    const items = await projectWaitingGates(store as RunStore);
+    const items = await projectWaitingGates(store as RunStore, LOCAL_OWNER);
     expect(items).toHaveLength(1);
     expect(items[0]!.stageId).toBe("clarify");
   });
@@ -373,11 +374,11 @@ describe("projectWaitingGates", () => {
         ),
     });
 
-    const all = await projectWaitingGates(store as RunStore);
+    const all = await projectWaitingGates(store as RunStore, LOCAL_OWNER);
     expect(all.map((i) => i.runId)).toEqual(["run-a", "run-b"]);
     expect(listRunsCalls).toBe(1);
 
-    const filtered = await projectWaitingGates(store as RunStore, {
+    const filtered = await projectWaitingGates(store as RunStore, LOCAL_OWNER, {
       runId: "run-b",
     });
     expect(listRunsCalls).toBe(1);
@@ -397,7 +398,7 @@ describe("projectWaitingGates", () => {
       failRead: new Set(["missing"]),
       details: new Map(),
     });
-    const items = await projectWaitingGates(store as RunStore, {
+    const items = await projectWaitingGates(store as RunStore, LOCAL_OWNER, {
       runId: "missing",
     });
     expect(items).toEqual([]);
@@ -443,7 +444,7 @@ describe("projectWaitingGates", () => {
       ]),
     });
 
-    const items = await projectWaitingGates(store as RunStore);
+    const items = await projectWaitingGates(store as RunStore, LOCAL_OWNER);
     expect(items).toHaveLength(1);
     expect(items[0]).toEqual(
       expect.objectContaining({

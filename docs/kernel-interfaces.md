@@ -32,6 +32,16 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
 | `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
 
+## Owner scope
+
+Every `RunStore` call that reads or writes an owner's rows takes that owner first (since 0.73.38): `readRun(owner, runId)`, `appendStageEvent(owner, runId, …)`, `listRuns(owner, filter?)`, `upsertTrigger(owner, input)`, `ensureProject(owner, path)` and the rest. `createRun` keeps `input.owner`; `getWorkspaceDir(runId)` only computes a path and takes no owner. A store keeps each run, trigger (with its fires and adapter state) and registered project under its owner:
+
+- A run asked for under another owner is the same as a missing run. Calls that fail for a missing run throw `Run not found: <runId>`; the reads that answer a missing run with nothing (`readRunOrigin`, `readRunIdentity`, `listStageExecutions`, `getLatestStageExecution`, `countStageAttempts`, `listVerificationCheckResults`, `listStageEvents`, `markIndexedArtifactsExpired`) answer another owner's run the same way. `getRunBySubmission` and `findRunByDispatchKey` find only the owner's own runs.
+- Lists (`listRuns`, `listRunStatRows`, `listRunOverviewRows`, `listInterruptedStageExecutions`, `listTriggers`, `listTriggerFires`, `listRegisteredProjects`) return only the owner's rows. Another owner's trigger reads as missing.
+- Host sweeps that need every owner call methods whose names say so, so a database store can run them under a separate, narrower role: `listRunsAllOwners(filter?)` and `listInterruptedStageExecutionsAllOwners()` return `OwnedRow<T>` items (`{ owner, row }`), and `readRunOwnerAllOwners(runId)` returns the owner of a run the Host knows only by id (browser sessions and profile locks).
+
+`defineRunStoreConformance` checks every call that takes a run id under the wrong owner, and the lists and sweeps.
+
 ## Build run detail and run summary
 
 `RunStore.readRun` returns a `RunDetail` and `listRuns` returns `RunSummary` items: stage snapshots, the pipeline track, waiting prompts, the failed stage, the active feedback loop and costs. `stageflow/kernel` exports the functions Core's stores build them with (added in 0.73.37). Another store reads its rows and passes them in; it does not copy the logic. `MemoryRunStore` and the SQLite store call the same functions, and `defineRunStoreConformance` checks that `readRun` and `listRuns` equal this projection of the store's own rows.
@@ -40,7 +50,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 |----------|-------|---------|
 | `projectStageSnapshot` | `StageSnapshotRows`: the stage's execution rows (`StageExecution[]`, one per attempt), the latest attempt's events, its envelope (else the stage's), and its artifact names | `StageSnapshot` |
 | `latestStageExecution` | `StageExecution[]` | The row with the highest attempt, or `null` |
-| `buildStageSnapshotFromStore` | A `RunStore`, run id, stage id and workspace folder; optional `listArtifacts(stageId, attempt)` when artifacts are not on local disk | `StageSnapshot`, read through the store's own methods |
+| `buildStageSnapshotFromStore` | A `RunStore`, the run's owner, run id, stage id and workspace folder; optional `listArtifacts(stageId, attempt)` when artifacts are not on local disk | `StageSnapshot`, read through the store's own methods |
 | `orderStageSnapshots` | The DAG snapshot's `stage_ids` and the snapshots | Snapshots in DAG order, with a pending snapshot for each stage that has no rows yet |
 | `projectFeedbackHistory` | `FeedbackHistoryRows`: the run's loops and fork generations (oldest first), replays and replay stage passes (any order) | `{ feedback_loops, active_feedback_loop? }` |
 | `projectRunSummary` | `RunMeta`, the ordered stage snapshots, `{ active_feedback_loop }` | `RunSummary` |
@@ -59,11 +69,12 @@ import {
   projectFeedbackHistory,
   projectRunDetail,
   projectStageSnapshot,
+  type OwnerScope,
   type RunDetail,
 } from "stageflow/kernel";
 
-async function readRun(runId: string): Promise<RunDetail> {
-  const meta = await readRunMetaRow(runId); // your rows, as RunMeta
+async function readRun(owner: OwnerScope, runId: string): Promise<RunDetail> {
+  const meta = await readRunMetaRow(owner, runId); // your rows, as RunMeta; throws Run not found for another owner's run
   const dagIds = meta.pipeline_dag?.stage_ids ?? [];
   // An empty stage_ids counts as no DAG: list the stages that have rows, by stage id.
   const stageIds = dagIds.length > 0 ? dagIds : await stageIdsWithRows(runId);
@@ -117,7 +128,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
-| `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, the run projection, feedback loops, fork generations, triggers, delete and retention. Not the eval rows (`defineEvalStoreConformance`), the artifact index methods or `snapshotInto` |
+| `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, the run projection, feedback loops, fork generations, triggers, delete and retention, and [owner scope](#owner-scope) on every call that takes a run id. Not the eval rows (`defineEvalStoreConformance`), the artifact index methods or `snapshotInto` |
 | `defineSecretSourceConformance` | `SecretSourceFixture` |
 | `defineTimerStoreConformance` | `TimerStore` |
 | `defineWorkspaceSnapshotsConformance` | `WorkspaceSnapshots`, given a scratch folder; a third argument says what the implementation keeps (`copiesContent`, `discardInvalidatesRestore`, `keepsModes`) |

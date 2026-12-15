@@ -62,7 +62,7 @@ describe("ScheduleSource", () => {
       clearFindProjectRootCacheForTests();
 
       const store = createRunStore({ rootDir: await mkdtempHome() });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
       const source = new ScheduleSource({
   owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
@@ -71,7 +71,7 @@ describe("ScheduleSource", () => {
       await source.tick(onFire);
 
       expect(onFire).not.toHaveBeenCalled();
-      const record = await store.getTrigger(triggerStoreId(wireRoot, "schedule-every-minute"));
+      const record = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(record?.next_run_at).toBeDefined();
       expect(new Date(record!.next_run_at!).getTime()).toBeGreaterThan(clock.now().getTime());
     } finally {
@@ -87,7 +87,7 @@ describe("ScheduleSource", () => {
       clearFindProjectRootCacheForTests();
 
       const store = createRunStore({ rootDir: await mkdtempHome() });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
       const source = new ScheduleSource({
   owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
@@ -98,6 +98,7 @@ describe("ScheduleSource", () => {
 
       // Force the seeded next_run_at far into the past to simulate a due fire.
       await store.setTriggerNextRun(
+        LOCAL_OWNER,
         triggerStoreId(wireRoot, "schedule-every-minute"),
         "2025-01-01T00:00:00.000Z",
       );
@@ -110,7 +111,7 @@ describe("ScheduleSource", () => {
         triggerId: "schedule-every-minute",
         project_root: wireRoot,
       });
-      const record = await store.getTrigger(triggerStoreId(wireRoot, "schedule-every-minute"));
+      const record = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(new Date(record!.next_run_at!).getTime()).toBeGreaterThan(clock.now().getTime());
     } finally {
       clearFindProjectRootCacheForTests();
@@ -125,21 +126,21 @@ describe("ScheduleSource", () => {
       clearFindProjectRootCacheForTests();
 
       const store = createRunStore({ rootDir: await mkdtempHome() });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
       const source = new ScheduleSource({
   owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
       const onFire = vi.fn(async (_event: TriggerFireEvent) => {});
 
       await source.tick(onFire);
-      const seeded = await store.getTrigger(triggerStoreId(wireRoot, "schedule-every-minute"));
+      const seeded = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(seeded?.next_run_at).toBeDefined();
 
       clock.set("2026-01-01T00:00:10.000Z"); // still within the same minute
       await source.tick(onFire);
 
       expect(onFire).not.toHaveBeenCalled();
-      const record = await store.getTrigger(triggerStoreId(wireRoot, "schedule-every-minute"));
+      const record = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(record?.next_run_at).toBe(seeded?.next_run_at);
     } finally {
       clearFindProjectRootCacheForTests();
@@ -154,7 +155,7 @@ describe("ScheduleSource", () => {
       clearFindProjectRootCacheForTests();
 
       const store = createRunStore({ rootDir: await mkdtempHome() });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
       const source = new ScheduleSource({
   owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
@@ -163,7 +164,7 @@ describe("ScheduleSource", () => {
       await source.tick(onFire);
 
       expect(onFire).not.toHaveBeenCalled();
-      expect(await store.getTrigger("schedule-disabled")).toBeNull();
+      expect(await store.getTrigger(LOCAL_OWNER, "schedule-disabled")).toBeNull();
     } finally {
       clearFindProjectRootCacheForTests();
       await cleanup();
@@ -177,7 +178,7 @@ describe("ScheduleSource", () => {
       clearFindProjectRootCacheForTests();
 
       const store = createRunStore({ rootDir: await mkdtempHome() });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const clock = makeClock("2026-01-01T00:00:00.000Z");
       const source = new ScheduleSource({
   owner: LOCAL_OWNER, timers: new MemoryTimerStore(), store, cwd: root, now: clock.now });
@@ -198,7 +199,7 @@ describe("ScheduleSource", () => {
       await source.tick(onFire); // fires once more, next -> 00:03:00
       expect(onFire).toHaveBeenCalledTimes(2);
 
-      const record = await store.getTrigger(triggerStoreId(wireRoot, "schedule-every-minute"));
+      const record = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(record?.next_run_at).toBe("2026-01-01T00:03:00.000Z");
     } finally {
       clearFindProjectRootCacheForTests();

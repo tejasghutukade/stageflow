@@ -36,7 +36,7 @@ export async function handleSettingsRoutes(
     }
     const now = new Date();
     const since = new Date(now.getTime() - 2 * overviewWindowMs(rangeParam)).toISOString();
-    json(res, 200, buildOverview(await runsGetCall(() => store.listRunOverviewRows(since, getRequestOwner())), rangeParam, now));
+    json(res, 200, buildOverview(await runsGetCall(() => store.listRunOverviewRows(getRequestOwner(), since)), rangeParam, now));
     return true;
   }
 

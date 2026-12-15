@@ -113,7 +113,7 @@ describe("store root and one-shot migrate", () => {
     expect(await readFile(path.join(oldRoot, "from-old.txt"), "utf8")).toBe(
       "old-sibling\n",
     );
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.some((r) => r.run_id === "old-run")).toBe(false);
   });
 
@@ -214,7 +214,7 @@ describe("store root and one-shot migrate", () => {
     if (store instanceof SqliteRunStore) {
       await store.ready();
     }
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.some((r) => r.run_id === "planted-run")).toBe(true);
   });
 
@@ -346,7 +346,7 @@ describe("global store flatten", () => {
       if (store instanceof SqliteRunStore) {
         await store.ready();
       }
-      const runs = await store.listRuns();
+      const runs = await store.listRuns(LOCAL_OWNER);
       expect(runs.some((r) => r.task_id === "flat")).toBe(true);
       expect(runs.some((r) => r.task_id === "nested")).toBe(false);
       expect(existsSync(path.join(nested, "state.db"))).toBe(true);

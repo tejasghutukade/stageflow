@@ -131,7 +131,7 @@ describe("runtime disk-floor admission (U9)", () => {
     expect(rejected.minFreeBytes).toBe(FLOOR);
     expect(rejected.reason).toMatch(/Insufficient free disk/);
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
     expect(manager.getActiveCount()).toBe(0);
   });
@@ -205,13 +205,13 @@ describe("runtime disk-floor admission (U9)", () => {
     release();
 
     await waitFor(async () => {
-      const a = await store.readRunMeta(queuedA.runId);
-      const b = await store.readRunMeta(queuedB.runId);
+      const a = await store.readRunMeta(LOCAL_OWNER, queuedA.runId);
+      const b = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
       return a.status === "cancelled" && b.status === "cancelled";
     });
 
-    const metaA = await store.readRunMeta(queuedA.runId);
-    const metaB = await store.readRunMeta(queuedB.runId);
+    const metaA = await store.readRunMeta(LOCAL_OWNER, queuedA.runId);
+    const metaB = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
     expect(metaA.cancel_reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
     expect(metaB.cancel_reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
     expect(starts).not.toContain(queuedA.runId);
@@ -280,11 +280,11 @@ describe("runtime disk-floor admission (U9)", () => {
     release();
 
     await waitFor(async () => {
-      const m = await store.readRunMeta(queuedB.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
       return m.status === "cancelled";
     });
 
-    const meta = await store.readRunMeta(queuedB.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
     expect(meta.cancel_reason).toBe(PROJECT_ROOT_UNAVAILABLE_REASON);
     expect(starts).not.toContain(queuedB.runId);
 
@@ -360,7 +360,7 @@ describe("runtime disk-floor admission (U9)", () => {
     expect(rejected.code).toBe("disk_check_failed");
     expect(rejected.status).toBe(503);
     expect(rejected.reason).toContain("statfs exploded");
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
   });
 });

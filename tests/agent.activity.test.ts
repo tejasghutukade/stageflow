@@ -169,15 +169,15 @@ describe("stage activity observer", () => {
       taskYaml: "id: t\ngoal: demo\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "agent_start" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "agent_start" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "tool_start",
       toolName: "read",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages[0]?.status).toBe("succeeded");
     expect(detail.status).toBe("succeeded");
     expect(detail.stages[0]?.events.some((e) => e.event === "tool_start")).toBe(
@@ -205,6 +205,7 @@ describe("stage activity observer", () => {
       },
     });
     const result = await runStage({
+      owner: LOCAL_OWNER,
       agent,
       store,
       runId: run.runId,
@@ -213,7 +214,7 @@ describe("stage activity observer", () => {
       priorEnvelope: null,
     });
     expect(result.ok).toBe(true);
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const events = detail.stages[0]?.events.map((e) => e.event) ?? [];
     expect(events[0]).toBe("started");
     expect(events).toContain("tool_start");

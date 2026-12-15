@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { waitingGatesStream } from "../src/runread/waitingGates.js";
 import type { RunDetail, RunStore } from "../src/runstore/port.js";
 import { createRunChangeBus, wrapRunStoreWithChangeBus } from "../src/runtime/runChangeBus.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function detail(waiting: boolean): RunDetail {
   return {
@@ -40,7 +41,7 @@ describe("waitingGatesStream", () => {
     const store = wrapRunStoreWithChangeBus(stub as unknown as RunStore, bus);
     const seen: Array<Array<Record<string, unknown>>> = [];
     const fiber = Effect.runFork(
-      waitingGatesStream(store, "run-1").pipe(Stream.runForEach((gates) => Effect.sync(() => void seen.push(gates)))),
+      waitingGatesStream(store, LOCAL_OWNER, "run-1").pipe(Stream.runForEach((gates) => Effect.sync(() => void seen.push(gates)))),
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(seen).toEqual([[]]);

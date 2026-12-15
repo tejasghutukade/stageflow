@@ -246,7 +246,7 @@ describe("per-project concurrency cap", () => {
     releaseH1();
     await hold1.done;
     await waitFor(async () => {
-      const m = await store.readRunMeta(a1.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, a1.runId);
       return m.status === "running" || m.status === "succeeded";
     });
     expect(manager.getActiveCount()).toBe(2);
@@ -263,11 +263,11 @@ describe("per-project concurrency cap", () => {
     releaseH2();
     await hold2.done;
     await waitFor(async () => {
-      const m = await store.readRunMeta(b1.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, b1.runId);
       return m.status === "running" || m.status === "succeeded";
     });
 
-    const a2Meta = await store.readRunMeta(a2.runId);
+    const a2Meta = await store.readRunMeta(LOCAL_OWNER, a2.runId);
     expect(a2Meta.status).toBe("queued");
 
     releaseA();

@@ -52,7 +52,7 @@ async function indexEnvelopeArtifacts(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,
   });
-  await store.createStageExecution(created.runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
   await mkdir(dir, { recursive: true });
   for (const [rel, body] of Object.entries(options.files)) {
@@ -65,6 +65,7 @@ async function indexEnvelopeArtifacts(
     db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(projectRoot, created.runId);
   }
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     stageId,
     {
@@ -648,7 +649,7 @@ describe("runArtifactCommand", () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-art-pub-"));
     const home = globalStageflowHome();
     const store = createRunStore({ rootDir: home });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     await store.close();
     const file = path.join(projectRoot, "note.md");
     await writeFile(file, "# from file\n");
@@ -737,7 +738,7 @@ describe("runArtifactCommand", () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-art-live-"));
     const home = globalStageflowHome();
     const store = createRunStore({ rootDir: home });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     await store.close();
     const source = "export const access = { network: [] };\nexport default async function execute(context) {\n  return { weeks: context.input && context.input.weeks };\n}\n";
     const file = functionFilePath(projectRoot, "revenue_by_week");
@@ -860,7 +861,7 @@ stages:
     expect(JSON.parse(expired.stdout.join("\n")).code).toBe("artifact.content_unavailable");
     homeDb.prepare(`UPDATE artifacts SET status = 'available', expired_reason = NULL WHERE id = 'weekly' AND kind = 'live.declarative'`).run();
     const emptyRoot = await mkdtemp(path.join(tmpdir(), "sf-art-empty-"));
-    await homeStore.ensureProject(emptyRoot);
+    await homeStore.ensureProject(LOCAL_OWNER, emptyRoot);
     const foreign = captureIo();
     expect(
       await runArtifactCommand(["refresh", key, "--project-root", emptyRoot, "--json"], {
@@ -871,7 +872,7 @@ stages:
     ).toBe(1);
     expect(JSON.parse(foreign.stdout.join("\n")).code).toBe("artifact.not_found");
     const otherRoot = await mkdtemp(path.join(tmpdir(), "sf-art-other-"));
-    const other = await homeStore.ensureProject(otherRoot);
+    const other = await homeStore.ensureProject(LOCAL_OWNER, otherRoot);
     homeDb.prepare(
       `INSERT INTO artifacts (
          key, owner_kind, owner_pipeline, owner_stage, project_root_id, id, title, tags_json,

@@ -27,6 +27,7 @@ import {
   stageOwnerKey,
 } from "./keys.js";
 import { canonicalProjectWireId, catalogRootsForArtifacts } from "./projectScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /** Files larger than this are indexed with content_hash null. */
 export const ARTIFACT_HASH_MAX_BYTES = 64 * 1024 * 1024;
@@ -97,12 +98,14 @@ async function sizeAndHash(absolute: string): Promise<{ size: number; hash: stri
 export async function indexDeclaredDeliverables(input: {
   artifacts: ArtifactStorePort;
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   attempt: number;
   envelope: StageEnvelope;
 }): Promise<void> {
-  const meta = await input.store.readRunMeta(input.runId);
+  const { owner } = input;
+  const meta = await input.store.readRunMeta(owner, input.runId);
   if (meta === undefined) return;
   const storeOwner = ownerScope(meta.ownerScope);
   if (input.envelope.status !== "success" || input.envelope.artifacts.length === 0) {
@@ -113,7 +116,7 @@ export async function indexDeclaredDeliverables(input: {
     });
     return;
   }
-  const identity = await input.store.readRunIdentity(input.runId);
+  const identity = await input.store.readRunIdentity(owner, input.runId);
   if (identity === undefined) return;
   const run = {
     pipeline_id: identity.pipelineId,

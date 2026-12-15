@@ -21,6 +21,7 @@ import {
   collectSupersededCloneIdsForRoute,
   retireCohortsForRoute,
 } from "./forkGeneration.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /** Launch/schedule payload consumed only by ReplayLifecycle. */
 export type FeedbackSendBackLaunchMaps = {
@@ -74,6 +75,7 @@ function toStageSessionMode(
 
 export async function terminalizeCurrentFeedbackReplay(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   loop: FeedbackLoopRecord,
   status: Extract<
@@ -82,11 +84,12 @@ export async function terminalizeCurrentFeedbackReplay(
   >,
 ): Promise<void> {
   if (loop.current_replay_id === undefined) return;
-  await store.updateFeedbackReplay(runId, loop.current_replay_id, { status });
+  await store.updateFeedbackReplay(owner, runId, loop.current_replay_id, { status });
 }
 
 export async function updateFeedbackReplaySourcePass(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   loop: FeedbackLoopRecord;
   sourceStageId: string;
@@ -96,9 +99,11 @@ export async function updateFeedbackReplaySourcePass(options: {
   >;
   envelope?: StageEnvelope;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, loop, sourceStageId, status, envelope } = options;
   if (loop.current_replay_id === undefined) return;
   const passes = await store.listFeedbackReplayStagePasses(
+    owner,
     runId,
     loop.current_replay_id,
   );
@@ -107,6 +112,7 @@ export async function updateFeedbackReplaySourcePass(options: {
   if (sourcePass.status === "succeeded") return;
   if (status === "waiting") {
     await store.updateFeedbackReplayStagePass(
+      owner,
       runId,
       loop.current_replay_id,
       sourceStageId,
@@ -116,6 +122,7 @@ export async function updateFeedbackReplaySourcePass(options: {
   }
   if (status === "succeeded") {
     await store.updateFeedbackReplayStagePass(
+      owner,
       runId,
       loop.current_replay_id,
       sourceStageId,
@@ -128,6 +135,7 @@ export async function updateFeedbackReplaySourcePass(options: {
     return;
   }
   await store.updateFeedbackReplayStagePass(
+    owner,
     runId,
     loop.current_replay_id,
     sourceStageId,
@@ -140,14 +148,16 @@ export async function updateFeedbackReplaySourcePass(options: {
 
 async function resolveResumeSessionAttempt(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   loopId: string,
   stageId: string,
   fallbackAttempt?: number,
 ): Promise<number | undefined> {
-  const replays = await store.listFeedbackReplays(runId, loopId);
+  const replays = await store.listFeedbackReplays(owner, runId, loopId);
   for (const replay of replays) {
     const passes = await store.listFeedbackReplayStagePasses(
+      owner,
       runId,
       replay.replay_id,
     );
@@ -197,6 +207,7 @@ function buildContext(options: {
 
 async function attachActiveForkContext(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   contextsByStageId: Map<string, FeedbackLoopContext>,
@@ -214,7 +225,7 @@ async function attachActiveForkContext(
     const sample = dag.nodes.find((n) => n.id === instances[0]);
     const forkParentId = sample?.needs;
     if (forkParentId === undefined || forkParentId === null) continue;
-    const gens = await store.listForkGenerations(runId, {
+    const gens = await store.listForkGenerations(owner, runId, {
       forkParentStageId: forkParentId,
     });
     const active = gens.find((g) => g.status === "active");
@@ -229,6 +240,7 @@ async function attachActiveForkContext(
 
 async function rebuildLaunchMaps(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   loop: FeedbackLoopRecord,
   replay: FeedbackReplayRecord,
@@ -244,13 +256,14 @@ async function rebuildLaunchMaps(
   const sessionModeByStageId = new Map<string, StageSessionMode>();
   const priorAttemptByStageId = new Map<string, number>();
   const launchAttemptByStageId = new Map<string, number>();
-  const passes = await store.listFeedbackReplayStagePasses(runId, replay.replay_id);
+  const passes = await store.listFeedbackReplayStagePasses(owner, runId, replay.replay_id);
   for (const pass of passes) {
     const prior =
       replay.replay_session === "resume"
         ? (pass.session_origin_attempt ??
           (await resolveResumeSessionAttempt(
             store,
+            owner,
             runId,
             loop.loop_id,
             pass.stage_id,
@@ -275,7 +288,7 @@ async function rebuildLaunchMaps(
     launchAttemptByStageId.set(pass.stage_id, pass.stage_attempt);
   }
   if (dag !== undefined) {
-    await attachActiveForkContext(store, runId, dag, contextsByStageId);
+    await attachActiveForkContext(store, owner, runId, dag, contextsByStageId);
   }
   return {
     contextsByStageId,
@@ -287,12 +300,14 @@ async function rebuildLaunchMaps(
 
 export async function acceptFeedbackSendBack(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   dag: ResolvedPipelineDag;
   sourceNode: ResolvedPipelineStageNode;
   sourceAttempt: number;
   envelope: StageEnvelope;
 }): Promise<FeedbackSendBackResult> {
+  const { owner } = options;
   const { store, runId, dag, sourceNode, sourceAttempt, envelope } = options;
   const action = envelope.feedback_loop;
   if (action === undefined || action.action !== "send_back") {
@@ -306,7 +321,7 @@ export async function acceptFeedbackSendBack(options: {
     };
   }
 
-  const loops = await store.listFeedbackLoops(runId);
+  const loops = await store.listFeedbackLoops(owner, runId);
   const otherActive = loops.find(
     (loop) =>
       (loop.state === "active" || loop.state === "waiting_for_human") &&
@@ -332,7 +347,7 @@ export async function acceptFeedbackSendBack(options: {
   }
 
   if (loop === undefined) {
-    loop = await store.createFeedbackLoop(runId, {
+    loop = await store.createFeedbackLoop(owner, runId, {
       loop_id: randomUUID(),
       source_stage_id: sourceNode.id,
       source_attempt: sourceAttempt,
@@ -340,15 +355,16 @@ export async function acceptFeedbackSendBack(options: {
     });
   }
 
-  const existingReplays = await store.listFeedbackReplays(runId, loop.loop_id);
+  const existingReplays = await store.listFeedbackReplays(owner, runId, loop.loop_id);
   const duplicate = existingReplays.find(
     (replay) =>
       replay.source_attempt === sourceAttempt &&
       replay.target_stage_id === action.target,
   );
   if (duplicate !== undefined) {
-    const maps = await rebuildLaunchMaps(store, runId, loop, duplicate, dag);
+    const maps = await rebuildLaunchMaps(store, owner, runId, loop, duplicate, dag);
     const supersededCloneIds = await collectSupersededCloneIdsForRoute({
+      owner,
       store,
       runId,
       dag,
@@ -377,22 +393,24 @@ export async function acceptFeedbackSendBack(options: {
       };
       await terminalizeCurrentFeedbackReplay(
         store,
+        owner,
         runId,
         loop,
         "waiting_for_human",
       );
       await updateFeedbackReplaySourcePass({
+        owner,
         store,
         runId,
         loop,
         sourceStageId: sourceNode.id,
         status: "waiting",
       });
-      await store.updateFeedbackLoop(runId, loop.loop_id, {
+      await store.updateFeedbackLoop(owner, runId, loop.loop_id, {
         state: "waiting_for_human",
         deferred_send_back: deferred,
       });
-      const waitingLoop = await store.getFeedbackLoop(runId, loop.loop_id);
+      const waitingLoop = await store.getFeedbackLoop(owner, runId, loop.loop_id);
       return {
         kind: "waiting_for_human",
         loop: waitingLoop,
@@ -401,8 +419,8 @@ export async function acceptFeedbackSendBack(options: {
         sourceAttempt,
       };
     }
-    await terminalizeCurrentFeedbackReplay(store, runId, loop, "failed");
-    await store.updateFeedbackLoop(runId, loop.loop_id, {
+    await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "failed");
+    await store.updateFeedbackLoop(owner, runId, loop.loop_id, {
       state: "completed",
     });
     return {
@@ -413,6 +431,7 @@ export async function acceptFeedbackSendBack(options: {
 
   if (loop.current_replay_id !== undefined) {
     await updateFeedbackReplaySourcePass({
+      owner,
       store,
       runId,
       loop,
@@ -420,13 +439,14 @@ export async function acceptFeedbackSendBack(options: {
       status: "succeeded",
       envelope,
     });
-    await store.updateFeedbackReplay(runId, loop.current_replay_id, {
+    await store.updateFeedbackReplay(owner, runId, loop.current_replay_id, {
       status: "completed",
     });
   }
 
   const routeStageIds = feedbackRouteStageIds(sourceNode, action.target);
   const { supersededCloneIds } = await retireCohortsForRoute({
+    owner,
     store,
     runId,
     dag,
@@ -434,7 +454,7 @@ export async function acceptFeedbackSendBack(options: {
   });
 
   const replayId = randomUUID();
-  const replay = await store.createFeedbackReplay(runId, {
+  const replay = await store.createFeedbackReplay(owner, runId, {
     replay_id: replayId,
     loop_id: loop.loop_id,
     source_stage_id: sourceNode.id,
@@ -455,19 +475,20 @@ export async function acceptFeedbackSendBack(options: {
   const launchAttemptByStageId = new Map<string, number>();
 
   for (const stageId of routeStageIds) {
-    const latest = await store.getLatestStageExecution(runId, stageId);
+    const latest = await store.getLatestStageExecution(owner, runId, stageId);
     const priorAttempt =
       policy.replay_session === "resume"
         ? await resolveResumeSessionAttempt(
             store,
+            owner,
             runId,
             loop.loop_id,
             stageId,
             latest?.attempt,
           )
         : latest?.attempt;
-    const nextExecution = await store.createStageExecution(runId, stageId);
-    await store.createFeedbackReplayStagePass(runId, {
+    const nextExecution = await store.createStageExecution(owner, runId, stageId);
+    await store.createFeedbackReplayStagePass(owner, runId, {
       replay_id: replayId,
       stage_id: stageId,
       stage_attempt: nextExecution.attempt,
@@ -493,16 +514,16 @@ export async function acceptFeedbackSendBack(options: {
     launchAttemptByStageId.set(stageId, nextExecution.attempt);
   }
 
-  await attachActiveForkContext(store, runId, dag, contextsByStageId);
+  await attachActiveForkContext(store, owner, runId, dag, contextsByStageId);
 
-  await store.updateFeedbackLoop(runId, loop.loop_id, {
+  await store.updateFeedbackLoop(owner, runId, loop.loop_id, {
     state: "active",
     current_replay_id: replayId,
     current_replay_number: nextReplayNumber,
     deferred_send_back: null,
   });
 
-  const updatedLoop = await store.getFeedbackLoop(runId, loop.loop_id);
+  const updatedLoop = await store.getFeedbackLoop(owner, runId, loop.loop_id);
   return {
     kind: "accepted",
     loop: updatedLoop,
@@ -520,12 +541,14 @@ export async function acceptFeedbackSendBack(options: {
 
 export async function markFeedbackLoopContinued(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   sourceStageId: string;
   envelope: StageEnvelope;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, sourceStageId, envelope } = options;
-  const loops = await store.listFeedbackLoops(runId);
+  const loops = await store.listFeedbackLoops(owner, runId);
   const loop = loops.find(
     (entry) =>
       entry.source_stage_id === sourceStageId &&
@@ -534,6 +557,7 @@ export async function markFeedbackLoopContinued(options: {
   if (loop === undefined) return;
 
   await updateFeedbackReplaySourcePass({
+    owner,
     store,
     runId,
     loop,
@@ -541,26 +565,28 @@ export async function markFeedbackLoopContinued(options: {
     status: "succeeded",
     envelope,
   });
-  await terminalizeCurrentFeedbackReplay(store, runId, loop, "completed");
+  await terminalizeCurrentFeedbackReplay(store, owner, runId, loop, "completed");
 
-  await store.updateFeedbackLoop(runId, loop.loop_id, {
+  await store.updateFeedbackLoop(owner, runId, loop.loop_id, {
     state: "continued",
   });
 }
 
 export async function markFeedbackRouteStageSucceeded(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   replayId: string | undefined;
   stageId: string;
   envelope: StageEnvelope;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, replayId, stageId, envelope } = options;
   if (replayId === undefined) return;
-  const passes = await store.listFeedbackReplayStagePasses(runId, replayId);
+  const passes = await store.listFeedbackReplayStagePasses(owner, runId, replayId);
   const pass = passes.find((p) => p.stage_id === stageId);
   if (pass === undefined) return;
-  await store.updateFeedbackReplayStagePass(runId, replayId, stageId, {
+  await store.updateFeedbackReplayStagePass(owner, runId, replayId, stageId, {
     status: "succeeded",
     finished_at: new Date().toISOString(),
     emitted_envelope: envelope,
@@ -569,15 +595,16 @@ export async function markFeedbackRouteStageSucceeded(options: {
 
 export async function markFeedbackRouteStageFailed(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   replayId: string | undefined,
   stageId: string,
 ): Promise<void> {
   if (replayId === undefined) return;
-  const passes = await store.listFeedbackReplayStagePasses(runId, replayId);
+  const passes = await store.listFeedbackReplayStagePasses(owner, runId, replayId);
   const pass = passes.find((p) => p.stage_id === stageId);
   if (pass === undefined || pass.status === "succeeded") return;
-  await store.updateFeedbackReplayStagePass(runId, replayId, stageId, {
+  await store.updateFeedbackReplayStagePass(owner, runId, replayId, stageId, {
     status: "failed",
     finished_at: new Date().toISOString(),
   });
@@ -585,16 +612,18 @@ export async function markFeedbackRouteStageFailed(
 
 export async function markFeedbackRouteStageRunning(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   replayId: string | undefined;
   stageId: string;
 }): Promise<void> {
+  const { owner } = options;
   const { store, runId, replayId, stageId } = options;
   if (replayId === undefined) return;
-  const passes = await store.listFeedbackReplayStagePasses(runId, replayId);
+  const passes = await store.listFeedbackReplayStagePasses(owner, runId, replayId);
   const pass = passes.find((p) => p.stage_id === stageId);
   if (pass === undefined || pass.status !== "pending") return;
-  await store.updateFeedbackReplayStagePass(runId, replayId, stageId, {
+  await store.updateFeedbackReplayStagePass(owner, runId, replayId, stageId, {
     status: "running",
     started_at: new Date().toISOString(),
   });
@@ -602,13 +631,14 @@ export async function markFeedbackRouteStageRunning(options: {
 
 export async function hydrateActiveFeedbackScheduleFromStore(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   feedback: FeedbackScheduleState,
 ): Promise<
   { loop: FeedbackLoopRecord; replay: FeedbackReplayRecord } | undefined
 > {
-  const loops = await store.listFeedbackLoops(runId);
+  const loops = await store.listFeedbackLoops(owner, runId);
   const loop = loops.find(
     (entry) => entry.state === "active" && entry.current_replay_id !== undefined,
   );
@@ -616,10 +646,10 @@ export async function hydrateActiveFeedbackScheduleFromStore(
     return undefined;
   }
 
-  const replay = await store.getFeedbackReplay(runId, loop.current_replay_id);
+  const replay = await store.getFeedbackReplay(owner, runId, loop.current_replay_id);
   if (replay.status !== "active") return undefined;
 
-  const maps = await rebuildLaunchMaps(store, runId, loop, replay, dag);
+  const maps = await rebuildLaunchMaps(store, owner, runId, loop, replay, dag);
   feedback.contextsByStageId = maps.contextsByStageId;
   feedback.sessionModeByStageId = maps.sessionModeByStageId;
   feedback.priorAttemptByStageId = maps.priorAttemptByStageId;
@@ -633,6 +663,7 @@ export async function hydrateActiveFeedbackScheduleFromStore(
 
   feedback.activeCloneIdsByForkParent = new Map();
   const supersededCloneIds = await collectSupersededCloneIdsForRoute({
+    owner,
     store,
     runId,
     dag,
@@ -645,7 +676,7 @@ export async function hydrateActiveFeedbackScheduleFromStore(
       feedback.activeCloneIdsByForkParent.set(forkParentId, new Set());
     }
   }
-  const gens = await store.listForkGenerations(runId, {
+  const gens = await store.listForkGenerations(owner, runId, {
     replayId: replay.replay_id,
   });
   for (const gen of gens) {
@@ -661,15 +692,16 @@ export async function hydrateActiveFeedbackScheduleFromStore(
 
 export async function rebindFeedbackRoutePassAttempts(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   replayId: string,
   attemptOverrides: ReadonlyMap<string, number>,
 ): Promise<void> {
-  const passes = await store.listFeedbackReplayStagePasses(runId, replayId);
+  const passes = await store.listFeedbackReplayStagePasses(owner, runId, replayId);
   const passStages = new Set(passes.map((p) => p.stage_id));
   for (const [stageId, stageAttempt] of attemptOverrides) {
     if (!passStages.has(stageId)) continue;
-    await store.updateFeedbackReplayStagePass(runId, replayId, stageId, {
+    await store.updateFeedbackReplayStagePass(owner, runId, replayId, stageId, {
       stage_attempt: stageAttempt,
       status: "pending",
       started_at: null,
@@ -681,20 +713,22 @@ export async function rebindFeedbackRoutePassAttempts(
 
 export async function loadActiveFeedbackLoopContext(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   dag?: ResolvedPipelineDag,
 ): Promise<FeedbackLoopContext | undefined> {
-  const loops = await store.listFeedbackLoops(runId);
+  const loops = await store.listFeedbackLoops(owner, runId);
   const active = loops
     .filter((l) => l.state === "active" || l.state === "waiting_for_human")
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   if (active?.current_replay_id === undefined) return undefined;
 
-  const replay = await store.getFeedbackReplay(runId, active.current_replay_id);
+  const replay = await store.getFeedbackReplay(owner, runId, active.current_replay_id);
   if (!replay.route_stage_ids.includes(stageId)) return undefined;
 
   const passes = await store.listFeedbackReplayStagePasses(
+    owner,
     runId,
     replay.replay_id,
   );
@@ -708,6 +742,7 @@ export async function loadActiveFeedbackLoopContext(
       ? (pass?.session_origin_attempt ??
         (await resolveResumeSessionAttempt(
           store,
+          owner,
           runId,
           active.loop_id,
           stageId,
@@ -723,6 +758,6 @@ export async function loadActiveFeedbackLoopContext(
   });
   if (dag === undefined) return ctx;
   const contexts = new Map([[stageId, ctx]]);
-  await attachActiveForkContext(store, runId, dag, contexts);
+  await attachActiveForkContext(store, owner, runId, dag, contexts);
   return contexts.get(stageId);
 }

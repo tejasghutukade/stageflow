@@ -55,7 +55,7 @@ describe("run deletion", () => {
       const db = (store as unknown as { db: Database.Database }).db;
       insertRun(db, LOCAL_OWNER.id, "r1");
       await store.runEvents.append(LOCAL_OWNER, "r1", 0, [started(), scheduled()]);
-      await store.deleteRun("r1");
+      await store.deleteRun(LOCAL_OWNER, "r1");
       expect(db.prepare("SELECT count(*) AS n FROM run_events").get()).toEqual({ n: 0 });
     } finally {
       await rm(root, { recursive: true, force: true });

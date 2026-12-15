@@ -3,6 +3,7 @@ import type { RunDetail } from "../src/runstore/port.js";
 import type { RunStore } from "../src/runstore/port.js";
 import { createRunChangeBus, wrapRunStoreWithChangeBus } from "../src/runtime/runChangeBus.js";
 import { POLL_INTERVAL_MS, waitRun } from "../src/runread/waitRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function detail(status: RunDetail["status"]): RunDetail {
   return {
@@ -24,7 +25,7 @@ describe("waitRun with a change bus", () => {
     const stub = { readRun: async () => detail(status) };
     const bus = createRunChangeBus();
     const store = wrapRunStoreWithChangeBus(stub as unknown as RunStore, bus);
-    const pending = waitRun({ store, runId: "run-1", until: "terminal", timeoutMs: 5_000 });
+    const pending = waitRun({ owner: LOCAL_OWNER, store, runId: "run-1", until: "terminal", timeoutMs: 5_000 });
     await new Promise((resolve) => setTimeout(resolve, 20));
     status = "succeeded";
     bus.emit({ runId: "run-1", kind: "status" });
@@ -38,7 +39,7 @@ describe("waitRun with a change bus", () => {
     const stub = { readRun: async () => detail(status) };
     const bus = createRunChangeBus();
     const store = wrapRunStoreWithChangeBus(stub as unknown as RunStore, bus);
-    const pending = waitRun({ store, runId: "run-1", until: "terminal", timeoutMs: 5_000 });
+    const pending = waitRun({ owner: LOCAL_OWNER, store, runId: "run-1", until: "terminal", timeoutMs: 5_000 });
     await new Promise((resolve) => setTimeout(resolve, 20));
     bus.emit({ runId: "other", kind: "status" });
     status = "succeeded";

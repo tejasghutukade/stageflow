@@ -6,6 +6,7 @@ import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { isTrustedLocalHttpRequest } from "./allowedHosts.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
+import { getRequestOwner } from "../owner/context.js";
 
 export async function handleProjectRoutes(
   req: IncomingMessage,
@@ -54,7 +55,7 @@ export async function handleProjectRoutes(
       const registered = await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        return yield* runStore.ensureProject(projectRoot);
+        return yield* runStore.ensureProject(getRequestOwner(), projectRoot);
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
       json(res, 200, { project_root: registered });

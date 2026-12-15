@@ -46,7 +46,7 @@ describe("in-process stage bootstrap", () => {
       await value.channels!.send({ text: "shipped", operationKey: "k" });
       return { ok: true, envelope: { status: "success", summary: "sent", artifacts: [] } };
     } }); } };
-    const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
+    const opened = await openStageAttempt({ owner: LOCAL_OWNER, agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
       task: { id: "notification", goal: "Notify" }, workspaceDir: run.workspaceDir, factoryCwd: root });
     expect(opened.ok).toBe(true);
     if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }
@@ -59,13 +59,13 @@ describe("in-process stage bootstrap", () => {
     const withDefaults = await workspace("", channelsYaml);
     let observed: StageRunInput | undefined;
     const agent = { openStage(value: StageRunInput) { observed = value; return createCompletedOnlyStageHandle({ stageId: "notify", run: async () => ({ ok: true, envelope: { status: "success", summary: "", artifacts: [] } }) }); } };
-    const a = await openStageAttempt({ agent, store: withDefaults.store, runId: withDefaults.run.runId, stage: withDefaults.loaded.stages[0], dag: withDefaults.loaded.dag,
+    const a = await openStageAttempt({ owner: LOCAL_OWNER, agent, store: withDefaults.store, runId: withDefaults.run.runId, stage: withDefaults.loaded.stages[0], dag: withDefaults.loaded.dag,
       task: { id: "n", goal: "n" }, workspaceDir: withDefaults.run.workspaceDir, factoryCwd: withDefaults.root });
     expect(a.ok).toBe(true);
     expect(observed?.channels).toBeDefined();
     const none = await workspace("");
     observed = undefined;
-    const b = await openStageAttempt({ agent, store: none.store, runId: none.run.runId, stage: none.loaded.stages[0], dag: none.loaded.dag,
+    const b = await openStageAttempt({ owner: LOCAL_OWNER, agent, store: none.store, runId: none.run.runId, stage: none.loaded.stages[0], dag: none.loaded.dag,
       task: { id: "n", goal: "n" }, workspaceDir: none.run.workspaceDir, factoryCwd: none.root });
     expect(b.ok).toBe(true);
     expect(observed?.channels).toBeUndefined();
@@ -75,7 +75,7 @@ describe("in-process stage bootstrap", () => {
     const { root, loaded, store, run } = await workspace(channelsYaml);
     await writeFile(path.join(root, "connections.yaml"), "version: 1\n");
     const agent = { openStage() { throw new Error("must not open"); } };
-    const opened = await openStageAttempt({ agent: agent as never, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
+    const opened = await openStageAttempt({ owner: LOCAL_OWNER, agent: agent as never, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
       task: { id: "n", goal: "n" }, workspaceDir: run.workspaceDir, factoryCwd: root });
     expect(opened).toMatchObject({ ok: false, reason: "CHANNEL_NOT_FOUND" });
   });

@@ -56,7 +56,7 @@ async function setup(triggers: Array<{ name: string; body: string }>) {
   const home = await mkdtemp(path.join(tmpdir(), "sf-timers-home-"));
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
-  const wireRoot = await store.ensureProject(root);
+  const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
   return {
     root,
     store,
@@ -98,15 +98,15 @@ describe("schedule triggers on durable timers", () => {
       expect(ran).toEqual(["trigger.reconcile:schedule"]);
       expect(onFire).not.toHaveBeenCalled();
       const storeId = triggerStoreId(env.wireRoot, "schedule-every-minute");
-      expect((await env.store.getTrigger(storeId))?.next_run_at).toBe("2026-01-01T00:01:00.000Z");
+      expect((await env.store.getTrigger(LOCAL_OWNER, storeId))?.next_run_at).toBe("2026-01-01T00:01:00.000Z");
       expect(await timers.nextDueAt(), "the schedule timer is due at next_run_at").toBe("2026-01-01T00:01:00.000Z");
-      expect(await env.store.getTrigger(triggerStoreId(env.wireRoot, "schedule-off"))).toBeNull();
+      expect(await env.store.getTrigger(LOCAL_OWNER, triggerStoreId(env.wireRoot, "schedule-off"))).toBeNull();
 
       time.set("2026-01-01T00:01:00.000Z");
       await runDueTimers({ timers, runStore: env.store, handlers, nowIso: time.iso() });
       expect(onFire).toHaveBeenCalledTimes(1);
       expect(onFire).toHaveBeenCalledWith({ triggerId: "schedule-every-minute", project_root: env.wireRoot });
-      expect((await env.store.getTrigger(storeId))?.next_run_at).toBe("2026-01-01T00:02:00.000Z");
+      expect((await env.store.getTrigger(LOCAL_OWNER, storeId))?.next_run_at).toBe("2026-01-01T00:02:00.000Z");
       expect(await timers.nextDueAt()).toBe("2026-01-01T00:02:00.000Z");
 
       await runDueTimers({ timers, runStore: env.store, handlers, nowIso: time.iso() });
@@ -196,7 +196,7 @@ describe("schedule triggers on durable timers", () => {
       });
       await before.stop();
       // Due while stopped: both the stored next run and its timer are in the past.
-      await env.store.setTriggerNextRun(storeId, "2025-01-01T00:00:00.000Z");
+      await env.store.setTriggerNextRun(LOCAL_OWNER, storeId, "2025-01-01T00:00:00.000Z");
       await timers.set({
         owner: LOCAL_OWNER,
         timerId: `trigger.schedule:${storeId}`,
@@ -227,7 +227,7 @@ describe("schedule triggers on durable timers", () => {
         await vi.waitFor(() => expect(onFire).toHaveBeenCalledTimes(1), { timeout: 5000 });
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(onFire, "exactly once, not once per missed occurrence").toHaveBeenCalledTimes(1);
-        const next = (await env.store.getTrigger(storeId))?.next_run_at;
+        const next = (await env.store.getTrigger(LOCAL_OWNER, storeId))?.next_run_at;
         expect(Date.parse(next!)).toBeGreaterThan(restartedAt);
         expect(new Date(next!).toISOString().slice(5, 16), "next Jan 1 00:00 after the restart").toBe("01-01T00:00");
         expect(await timers.nextDueAt(), "the next reconcile or the next occurrence is queued").toBeDefined();

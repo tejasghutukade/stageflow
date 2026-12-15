@@ -153,7 +153,7 @@ describe("Clone Chain Join Loop pipeline run", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -174,7 +174,7 @@ describe("Clone Chain Join Loop pipeline run", () => {
     expect(agent.openCounts.get("gather")).toBe(2);
     expect(agent.openCounts.get("done")).toBe(1);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.feedback_loops).toHaveLength(1);
     const history = detail.feedback_loops![0]!;
     expect(history.loop.state).toBe("continued");

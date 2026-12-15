@@ -78,14 +78,14 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
       );
     });
 
-    const events = await store.listStageEvents(started.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     const names = events.map((e) => e.event);
     const promptIdx = names.indexOf("operator_prompt");
     const waitIdx = names.indexOf("waiting_for_input");
@@ -103,7 +103,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     );
     expect(delivered.ok).toBe(true);
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
   });
@@ -131,7 +131,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -146,11 +146,11 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const events = await store.listStageEvents(started.runId, "clarify");
+      const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
       return events.some((e) => e.event === "resumed");
     });
 
-    const events = await store.listStageEvents(started.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     const names = events.map((e) => e.event);
     const answerIdx = names.indexOf("operator_answer");
     const resumedIdx = names.indexOf("resumed");
@@ -163,7 +163,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     });
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
   });
@@ -194,14 +194,14 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
       );
     });
 
-    const before = await store.listStageEvents(started.runId, "clarify");
+    const before = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(before.some((e) => e.event === "operator_prompt")).toBe(true);
     expect(before.some((e) => e.event === "operator_answer")).toBe(false);
 
@@ -213,7 +213,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     expect(delivered.ok).toBe(false);
     if (!delivered.ok) expect(delivered.status).toBe(400);
 
-    const after = await store.listStageEvents(started.runId, "clarify");
+    const after = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(after.some((e) => e.event === "operator_answer")).toBe(false);
     expect(after.some((e) => e.event === "resumed")).toBe(false);
     expect(after.map((e) => e.event)).toEqual(before.map((e) => e.event));
@@ -241,7 +241,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -249,7 +249,7 @@ describe("runtime HITL durable Q&A ordering (T3 U2)", () => {
     });
 
     const store2 = createRunStore({ rootDir: root });
-    const detail = await store2.readRun(started.runId);
+    const detail = await store2.readRun(LOCAL_OWNER, started.runId);
     const stage = detail.stages.find((s) => s.stage_id === "clarify")!;
     expect(stage.status).toBe("waiting_for_input");
     expect(stage.pending_prompt).toEqual(prompt);

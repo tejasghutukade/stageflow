@@ -31,16 +31,16 @@ describe("runstore catalog", () => {
       taskYaml: "id: t1\ngoal: first\n",
       taskId: "t1",
     });
-    await store.appendStageEvent(a.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(a.runId, "clarify", { event: "succeeded" });
-    await store.createStageExecution(a.runId, "clarify");
-    await store.writeEnvelope(a.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, a.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, a.runId, "clarify", { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, a.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, a.runId, "clarify", {
       status: "success",
       summary: "ok",
       artifacts: [],
     });
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.length).toBeGreaterThanOrEqual(2);
     expect(runs[0]?.created_at >= runs[1]!.created_at).toBe(true);
 
@@ -68,7 +68,7 @@ describe("runstore catalog", () => {
       await store.ready();
     }
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.some((r) => r.run_id === "good-run")).toBe(true);
     expect(runs.some((r) => r.run_id === "broken-run")).toBe(false);
   });
@@ -82,13 +82,13 @@ describe("runstore catalog", () => {
       taskYaml: "id: t\ngoal: demo\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "failed",
       reason: "boom",
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.task_yaml).toContain("goal: demo");
     expect(detail.stages).toHaveLength(1);
     expect(detail.stages[0]?.status).toBe("failed");
@@ -329,8 +329,8 @@ describe("runstore catalog", () => {
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "operator_prompt",
       prompt: {
         kind,
@@ -338,11 +338,11 @@ describe("runstore catalog", () => {
         message,
       },
     });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     const row = listed.find((r) => r.run_id === run.runId);
     expect(row?.status).toBe("running");
     expect(row?.waiting_stage_id).toBe("clarify");
@@ -354,7 +354,7 @@ describe("runstore catalog", () => {
     ]);
     expect(row?.failed_stage_id).toBeUndefined();
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("running");
     expect(detail.waiting_stage_id).toBe("clarify");
     expect(detail.waiting_summary).toBe(message);
@@ -362,14 +362,14 @@ describe("runstore catalog", () => {
     expect(detail.waiting_prompt_id).toBe("prompt-1");
     expect(detail.failed_stage_id).toBeUndefined();
 
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "operator_answer",
       promptId: "prompt-1",
       answer,
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "resumed" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "resumed" });
 
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     const cleared = after.find((r) => r.run_id === run.runId);
     expect(cleared?.waiting_stage_id).toBeUndefined();
     expect(cleared?.waiting_summary).toBeUndefined();
@@ -379,7 +379,7 @@ describe("runstore catalog", () => {
       { id: "clarify", status: "running", attempt_count: 1 },
     ]);
 
-    const afterDetail = await store.readRun(run.runId);
+    const afterDetail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(afterDetail.waiting_stage_id).toBeUndefined();
     expect(afterDetail.waiting_summary).toBeUndefined();
     expect(afterDetail.waiting_kind).toBeUndefined();
@@ -395,14 +395,14 @@ describe("runstore catalog", () => {
       taskYaml: "id: t\ngoal: fail\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "implement", { event: "started" });
-    await store.appendStageEvent(run.runId, "implement", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implement", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implement", {
       event: "failed",
       reason: "envelope payload failed schema",
     });
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     const row = listed.find((r) => r.run_id === run.runId);
     expect(row?.status).toBe("failed");
     expect(row?.failed_stage_id).toBe("implement");
@@ -413,7 +413,7 @@ describe("runstore catalog", () => {
       { id: "implement", status: "failed", attempt_count: 1 },
     ]);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     expect(detail.failed_stage_id).toBe("implement");
     expect(detail.failed_reason).toBe("envelope payload failed schema");
@@ -429,17 +429,17 @@ describe("runstore catalog", () => {
       taskYaml: "id: t\ngoal: wait\n",
       taskId: "t",
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages[0]?.status).toBe("waiting_for_input");
     expect(detail.status).toBe("running");
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "resumed" });
-    const resumed = await store.readRun(run.runId);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "resumed" });
+    const resumed = await store.readRun(LOCAL_OWNER, run.runId);
     expect(resumed.stages[0]?.status).toBe("running");
     expect(resumed.status).toBe("running");
   });
@@ -453,8 +453,8 @@ describe("runstore catalog", () => {
       taskYaml: "id: t\ngoal: g\n",
       taskId: "t",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
-    const detail = await store.readRun(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("succeeded");
   });
 });

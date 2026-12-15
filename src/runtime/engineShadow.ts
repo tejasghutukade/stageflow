@@ -117,35 +117,37 @@ export function observeRunStore(store: RunStore): RunStore {
     get(target, prop, receiver) {
       if (prop === "appendStageEvent") {
         return (
+          owner: OwnerScope,
           runId: string,
           stageId: string,
           event: StageLogLine,
           options?: { attempt?: number },
         ) =>
-          notifyAfter(target.appendStageEvent(runId, stageId, event, options), () => {
+          notifyAfter(target.appendStageEvent(owner, runId, stageId, event, options), () => {
             noteStageEvent(runId, stageId, event, options?.attempt);
           });
       }
       if (prop === "writeEnvelope") {
         return (
+          owner: OwnerScope,
           runId: string,
           stageId: string,
           envelope: StageEnvelope,
           options?: { attempt?: number },
         ) =>
-          notifyAfter(target.writeEnvelope(runId, stageId, envelope, options), () => {
+          notifyAfter(target.writeEnvelope(owner, runId, stageId, envelope, options), () => {
             noteEnvelope(runId, stageId, envelope, options?.attempt);
           });
       }
       if (prop === "updateStageExecution") {
-        return (runId: string, stageId: string, attempt: number, patch: StageExecutionPatch) =>
-          notifyAfter(target.updateStageExecution(runId, stageId, attempt, patch), () => {
+        return (owner: OwnerScope, runId: string, stageId: string, attempt: number, patch: StageExecutionPatch) =>
+          notifyAfter(target.updateStageExecution(owner, runId, stageId, attempt, patch), () => {
             noteExecution(runId, stageId, attempt, patch);
           });
       }
       if (prop === "updateRunStatus") {
-        return (runId: string, status: RunStatus) =>
-          notifyAfter(target.updateRunStatus(runId, status), () => {
+        return (owner: OwnerScope, runId: string, status: RunStatus) =>
+          notifyAfter(target.updateRunStatus(owner, runId, status), () => {
             if (status === "cancelled") noteAction(runId, { type: "cancel" });
           });
       }
@@ -176,6 +178,7 @@ export function dropEngineShadowAction(
 
 export function beginEngineShadow(input: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   workspaceDir: string;
   maxActiveStages: number;
@@ -334,6 +337,7 @@ class Session {
   constructor(
     private readonly input: {
       store: RunStore;
+      owner: OwnerScope;
       runId: string;
       workspaceDir: string;
       maxActiveStages: number;
@@ -476,7 +480,7 @@ class Session {
 
   private async drive(signal: AbortSignal): Promise<void> {
     try {
-      const meta = await this.input.store.readRunMeta(this.input.runId);
+      const meta = await this.input.store.readRunMeta(this.input.owner, this.input.runId);
       this.pipelineId = meta.pipeline_id;
       const dag = meta.pipeline_dag;
       if (dag === undefined) {
@@ -489,7 +493,7 @@ class Session {
         await this.publish({ outcome: "skipped", feature: unsupported.join(",") });
         return;
       }
-      this.owner = ownerScope(meta.ownerScope);
+      this.owner = this.input.owner;
       this.ownerResolved = true;
       this.events.registerRun(this.owner, this.input.runId);
       await this.rewriteRunningMarker();
@@ -740,7 +744,7 @@ class Session {
       this.pushOutcome(slot, { status: "failed", reason });
       return;
     }
-    const checks = await this.input.store.listVerificationCheckResults(this.input.runId, stageId, attempt).catch(
+    const checks = await this.input.store.listVerificationCheckResults(this.input.owner, this.input.runId, stageId, attempt).catch(
       () => [],
     );
     const failedChecks = checks.filter((check) => check.status === "failed");
@@ -785,7 +789,7 @@ class Session {
     seen: readonly StoredRunEvent[],
     status: string | undefined,
   ): Promise<void> {
-    const current = await normaliseCurrent(this.input.store, this.input.runId, pipeline, this.haltReason);
+    const current = await normaliseCurrent(this.input.store, this.input.owner, this.input.runId, pipeline, this.haltReason);
     const next = normaliseEngineEvents({
       pipeline,
       events: seen,
@@ -873,12 +877,13 @@ function haltReasonOf(reason: string | undefined): string | undefined {
 
 async function normaliseCurrent(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   pipeline: EnginePipeline,
   runReason: string | undefined,
 ): Promise<NormalisedRun> {
-  const detail = await store.readRun(runId);
-  const meta = await store.readRunMeta(runId);
+  const detail = await store.readRun(owner, runId);
+  const meta = await store.readRunMeta(owner, runId);
   const finalDag = meta.pipeline_dag ?? pipeline.dag;
   const stages: NormalisedRun["stages"] = {};
   const finishedAt = new Map<string, number>();
@@ -887,7 +892,7 @@ async function normaliseCurrent(
   const kinds: Record<string, string[]> = {};
   for (const node of finalDag.nodes) {
     const snapshot = detail.stages.find((stage) => stage.stage_id === node.id);
-    const executions = await store.listStageExecutions(runId, node.id);
+    const executions = await store.listStageExecutions(owner, runId, node.id);
     const final =
       snapshot?.status === "succeeded" || snapshot?.status === "failed" || snapshot?.status === "skipped"
         ? snapshot.status
@@ -908,7 +913,7 @@ async function normaliseCurrent(
       const parsed = Date.parse(finished);
       if (Number.isFinite(parsed)) finishedAt.set(node.id, parsed);
     }
-    const events = await store.listStageEvents(runId, node.id);
+    const events = await store.listStageEvents(owner, runId, node.id);
     for (const event of events) {
       if (event.event === "operator_prompt") (kinds[node.id] ??= []).push(event.prompt.kind);
     }
@@ -917,9 +922,9 @@ async function normaliseCurrent(
       while (list.length < executions.length) list.push(undefined);
     }
   }
-  for (const loop of await store.listFeedbackLoops(runId)) {
-    for (const replay of await store.listFeedbackReplays(runId, loop.loop_id)) {
-      for (const pass of await store.listFeedbackReplayStagePasses(runId, replay.replay_id)) {
+  for (const loop of await store.listFeedbackLoops(owner, runId)) {
+    for (const replay of await store.listFeedbackReplays(owner, runId, loop.loop_id)) {
+      for (const pass of await store.listFeedbackReplayStagePasses(owner, runId, replay.replay_id)) {
         const list = (modes[pass.stage_id] ??= []);
         while (list.length < pass.stage_attempt) list.push(undefined);
         list[pass.stage_attempt - 1] = pass.session_mode === "resume" ? "feedback_resume" : "new_session";
@@ -934,8 +939,8 @@ async function normaliseCurrent(
       : "failed";
   const sessionModes = feedbackSessionModes(modes);
   const replays: Record<string, number> = {};
-  for (const loop of await store.listFeedbackLoops(runId)) {
-    const count = (await store.listFeedbackReplays(runId, loop.loop_id)).length;
+  for (const loop of await store.listFeedbackLoops(owner, runId)) {
+    const count = (await store.listFeedbackReplays(owner, runId, loop.loop_id)).length;
     if (count > 0) replays[loop.source_stage_id] = count;
   }
   const haltReason = haltReasonOf(runReason);

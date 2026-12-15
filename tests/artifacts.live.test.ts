@@ -75,7 +75,7 @@ async function openStore(): Promise<{ store: RunStore; home: string; project: st
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
   services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -687,7 +687,7 @@ describe("live artifact routes and tools", () => {
     const { store, project } = await openStore();
     const otherDir = await mkdtemp(path.join(tmpdir(), "sf-live-other-"));
     cleanups.push(() => rm(otherDir, { recursive: true, force: true }));
-    const other = await store.ensureProject(otherDir);
+    const other = await store.ensureProject(LOCAL_OWNER, otherDir);
     for (const root of [project, other]) {
       await writeFunction(root, "revenue_by_week", toolSource("{ network: [] }"));
       await writeStage(root, ["revenue_by_week"]);
@@ -736,7 +736,7 @@ describe("live artifact routes and tools", () => {
     expect(ambiguousRefresh.body?.code).toBe("artifact.ambiguous");
     const emptyDir = await mkdtemp(path.join(tmpdir(), "sf-live-empty-"));
     cleanups.push(() => rm(emptyDir, { recursive: true, force: true }));
-    const empty = await store.ensureProject(emptyDir);
+    const empty = await store.ensureProject(LOCAL_OWNER, emptyDir);
     const foreign = await call(
       store,
       "POST",
@@ -1364,6 +1364,7 @@ stages:
        ) VALUES ('indexed-live', 'rows', 'h', '{"n":1}', ?, 1, 'ok')`,
     ).run(now);
     await indexDeclaredDeliverables({
+      owner: LOCAL_OWNER,
       artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",

@@ -63,6 +63,7 @@ import type {
   UpsertTriggerInput,
   VerificationCheckResult,
   VerificationCheckResultPatch,
+  OwnedRow,
 } from "./port.js";
 
 /**
@@ -122,6 +123,7 @@ type StageRecord = { envelope: StageEnvelope | null };
 type EventRecord = { attempt: number; event: StageLogEvent };
 
 type TriggerFire = {
+  owner_scope: string;
   trigger_id: string;
   run_id: string | null;
   fired_at: string;
@@ -166,6 +168,7 @@ export class MemoryRunStore implements RunStore {
   private readonly forks = new Map<string, Array<ForkGenerationRecord & { seq: number }>>();
   private readonly projects = new Set<string>();
   private readonly triggers = new Map<string, TriggerRecord>();
+  private readonly triggerOwners = new Map<string, string>();
   private readonly fires: TriggerFire[] = [];
   private readonly adapterState = new Map<string, { value: string; updated_at: string }>();
 
@@ -204,7 +207,7 @@ export class MemoryRunStore implements RunStore {
     // Look up and insert with no await in between, so concurrent calls with
     // one dispatch key create a single run, as SQLite's ON CONFLICT does.
     if (input.dispatchKey) {
-      const existing = this.runByDispatchKey(input.dispatchKey);
+      const existing = this.runByDispatchKey(input.owner, input.dispatchKey);
       if (existing) return existing;
     }
     if (input.submission) {
@@ -267,28 +270,37 @@ export class MemoryRunStore implements RunStore {
     return { runId, workspaceDir: this.getWorkspaceDir(runId), ...(input.dispatchKey ? { created: true } : {}) };
   }
 
-  async findRunByDispatchKey(dispatchKey: string): Promise<CreatedRun | undefined> {
-    return this.runByDispatchKey(dispatchKey);
+  async findRunByDispatchKey(owner: OwnerScope, dispatchKey: string): Promise<CreatedRun | undefined> {
+    return this.runByDispatchKey(owner, dispatchKey);
   }
 
-  private runByDispatchKey(dispatchKey: string): CreatedRun | undefined {
+  private runByDispatchKey(owner: OwnerScope, dispatchKey: string): CreatedRun | undefined {
     for (const run of this.runs.values()) {
-      if (run.dispatch_key === dispatchKey) {
+      if (run.dispatch_key === dispatchKey && run.owner_scope === owner.id) {
         return { runId: run.run_id, workspaceDir: this.getWorkspaceDir(run.run_id), created: false };
       }
     }
     return undefined;
   }
 
-  async getRunBySubmission(key: string): Promise<RunSubmissionRecord | null> {
+  async getRunBySubmission(owner: OwnerScope, key: string): Promise<RunSubmissionRecord | null> {
     const row = this.submissions.get(key);
-    return row ? { ...row } : null;
+    return row && this.ownsRun(owner, row.runId) ? { ...row } : null;
   }
 
   private run(runId: string): RunRecord {
     const run = this.runs.get(runId);
     if (!run) throw notFound("Run", runId);
     return run;
+  }
+
+  private ownsRun(owner: OwnerScope, runId: string): boolean {
+    return this.runs.get(runId)?.owner_scope === owner.id;
+  }
+
+  /** Another owner's run is `Run not found`, like a missing one. */
+  private assertOwnsRun(owner: OwnerScope, runId: string): void {
+    if (!this.ownsRun(owner, runId)) throw notFound("Run", runId);
   }
 
   private applyStatus(run: RunRecord, status: RunStatus): void {
@@ -300,11 +312,13 @@ export class MemoryRunStore implements RunStore {
     if (decision.action === "clear") run.finished_at = null;
   }
 
-  async updateRunStatus(runId: string, status: RunStatus): Promise<void> {
+  async updateRunStatus(owner: OwnerScope, runId: string, status: RunStatus): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     this.applyStatus(this.run(runId), status);
   }
 
-  async tryUpdateRunStatus(runId: string, status: RunStatus, expectedStatus: RunStatus): Promise<boolean> {
+  async tryUpdateRunStatus(owner: OwnerScope, runId: string, status: RunStatus, expectedStatus: RunStatus): Promise<boolean> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     if (run.status !== expectedStatus) return false;
     this.applyStatus(run, status);
@@ -312,6 +326,7 @@ export class MemoryRunStore implements RunStore {
   }
 
   async patchRunWorkspaceBinding(
+    owner: OwnerScope,
     runId: string,
     patch: { checkoutRoot?: string; repository?: string; ref?: string; resolvedSha?: string; runBranch?: string },
   ): Promise<void> {
@@ -324,13 +339,15 @@ export class MemoryRunStore implements RunStore {
     ];
     const set = fields.filter(([, value]) => value !== undefined);
     if (set.length === 0) return;
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     for (const [key, value] of set) (run as Record<string, unknown>)[key] = value;
     run.updated_at = new Date().toISOString();
   }
 
-  async appendConfigOrigins(runId: string, origins: ConfigOriginRecord[]): Promise<void> {
+  async appendConfigOrigins(owner: OwnerScope, runId: string, origins: ConfigOriginRecord[]): Promise<void> {
     if (origins.length === 0) return;
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     const existing = run.config_origins ?? [];
     const keyOf = (o: ConfigOriginRecord) => `${o.name}\0${o.origin}\0${o.path ?? ""}`;
@@ -347,33 +364,40 @@ export class MemoryRunStore implements RunStore {
     run.updated_at = new Date().toISOString();
   }
 
-  async setCancelReason(runId: string, reason: string): Promise<void> {
+  async setCancelReason(owner: OwnerScope, runId: string, reason: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     run.cancel_reason = reason;
     run.updated_at = new Date().toISOString();
   }
 
-  async setRunDiskUsage(runId: string, diskBytes: number, measuredAt: string): Promise<void> {
+  async setRunDiskUsage(owner: OwnerScope, runId: string, diskBytes: number, measuredAt: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     run.disk_bytes = diskBytes;
     run.disk_measured_at = measuredAt;
   }
 
-  async setSlimmedAt(runId: string, slimmedAt: string): Promise<void> {
+  async setSlimmedAt(owner: OwnerScope, runId: string, slimmedAt: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId).slimmed_at = slimmedAt;
   }
 
-  async markIndexedArtifactsExpired(): Promise<void> {}
+  async markIndexedArtifactsExpired(_owner: OwnerScope, _runId: string): Promise<void> {}
 
-  async markSlimmedIndexedArtifacts(): Promise<string[]> {
+  async markSlimmedIndexedArtifacts(owner: OwnerScope, runId: string): Promise<string[]> {
+    this.assertOwnsRun(owner, runId);
     return [];
   }
 
-  async restorePresentSlimmedIndexedArtifacts(): Promise<void> {}
+  async restorePresentSlimmedIndexedArtifacts(owner: OwnerScope, runId: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
+  }
 
   async repairMissingIndexedArtifacts(_owner: OwnerScope, _now: string, _limit?: number): Promise<void> {}
 
-  async deleteRun(runId: string): Promise<void> {
+  async deleteRun(owner: OwnerScope, runId: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     this.runs.delete(runId);
     for (const [key, row] of this.submissions) if (row.runId === runId) this.submissions.delete(key);
@@ -386,19 +410,25 @@ export class MemoryRunStore implements RunStore {
     this.forks.delete(runId);
   }
 
-  async updatePipelineDag(runId: string, dag: RunPipelineDagSnapshot): Promise<void> {
+  async updatePipelineDag(owner: OwnerScope, runId: string, dag: RunPipelineDagSnapshot): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     run.pipeline_dag = clone(dag);
     run.updated_at = new Date().toISOString();
   }
 
-  async readRunMeta(runId: string): Promise<RunMeta> {
+  async readRunMeta(owner: OwnerScope, runId: string): Promise<RunMeta> {
+    this.assertOwnsRun(owner, runId);
     return this.meta(this.run(runId));
   }
 
-  async readRunIdentity(runId: string): Promise<RunIdentity | undefined> {
+  async readRunOwnerAllOwners(runId: string): Promise<OwnerScope | undefined> {
+    return this.ownerOf(runId);
+  }
+
+  async readRunIdentity(owner: OwnerScope, runId: string): Promise<RunIdentity | undefined> {
     const run = this.runs.get(runId);
-    if (!run) return undefined;
+    if (!run || run.owner_scope !== owner.id) return undefined;
     return {
       pipelineId: run.pipeline_id,
       projectRoot: run.project_root,
@@ -408,19 +438,23 @@ export class MemoryRunStore implements RunStore {
     };
   }
 
-  async readRunOrigin(runId: string): Promise<string | null> {
+  async readRunOrigin(owner: OwnerScope, runId: string): Promise<string | null> {
+    if (!this.ownsRun(owner, runId)) return null;
     return this.runs.get(runId)?.origin ?? null;
   }
 
-  async readTaskYaml(runId: string): Promise<string> {
+  async readTaskYaml(owner: OwnerScope, runId: string): Promise<string> {
+    this.assertOwnsRun(owner, runId);
     return this.run(runId).task_yaml;
   }
 
-  async readPipelineBody(runId: string): Promise<string | null> {
+  async readPipelineBody(owner: OwnerScope, runId: string): Promise<string | null> {
+    this.assertOwnsRun(owner, runId);
     return this.run(runId).pipeline_body;
   }
 
-  async updateRunManifest(runId: string, manifest: unknown): Promise<void> {
+  async updateRunManifest(owner: OwnerScope, runId: string, manifest: unknown): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     run.run_manifest = manifest === null || manifest === undefined ? null : clone(manifest);
     run.updated_at = new Date().toISOString();
@@ -491,13 +525,15 @@ export class MemoryRunStore implements RunStore {
     return row;
   }
 
-  async ensureStageWorkspace(runId: string, stageId: string): Promise<void> {
+  async ensureStageWorkspace(owner: OwnerScope, runId: string, stageId: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     this.stageRow(runId, stageId);
   }
 
-  async ensureAttemptWorkspace(runId: string, stageId: string): Promise<void> {
-    await this.ensureStageWorkspace(runId, stageId);
+  async ensureAttemptWorkspace(owner: OwnerScope, runId: string, stageId: string): Promise<void> {
+    this.assertOwnsRun(owner, runId);
+    await this.ensureStageWorkspace(owner, runId, stageId);
   }
 
   private executionList(runId: string, stageId: string): StageExecution[] {
@@ -516,7 +552,8 @@ export class MemoryRunStore implements RunStore {
     return found;
   }
 
-  async createStageExecution(runId: string, stageId: string): Promise<StageExecution> {
+  async createStageExecution(owner: OwnerScope, runId: string, stageId: string): Promise<StageExecution> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     const list = this.executionList(runId, stageId);
     const attempt = list.reduce((max, e) => Math.max(max, e.attempt), 0) + 1;
@@ -533,42 +570,59 @@ export class MemoryRunStore implements RunStore {
     return clone(row);
   }
 
-  async listStageExecutions(runId: string, stageId: string): Promise<StageExecution[]> {
+  async listStageExecutions(owner: OwnerScope, runId: string, stageId: string): Promise<StageExecution[]> {
+    if (!this.ownsRun(owner, runId)) return [];
     const list = this.executions.get(this.stageKey(runId, stageId)) ?? [];
     return clone([...list].sort((a, b) => a.attempt - b.attempt));
   }
 
-  async getLatestStageExecution(runId: string, stageId: string): Promise<StageExecution | null> {
-    const list = await this.listStageExecutions(runId, stageId);
+  async getLatestStageExecution(owner: OwnerScope, runId: string, stageId: string): Promise<StageExecution | null> {
+    if (!this.ownsRun(owner, runId)) return null;
+    const list = await this.listStageExecutions(owner, runId, stageId);
     return list.at(-1) ?? null;
   }
 
-  async countStageAttempts(runId: string, stageId: string): Promise<number> {
+  async countStageAttempts(owner: OwnerScope, runId: string, stageId: string): Promise<number> {
+    if (!this.ownsRun(owner, runId)) return 0;
     return this.executions.get(this.stageKey(runId, stageId))?.length ?? 0;
   }
 
-  async getStageExecution(runId: string, stageId: string, attempt: number): Promise<StageExecution> {
+  async getStageExecution(owner: OwnerScope, runId: string, stageId: string, attempt: number): Promise<StageExecution> {
+    this.assertOwnsRun(owner, runId);
     return clone(this.execution(runId, stageId, attempt));
   }
 
-  async listInterruptedStageExecutions(): Promise<StageExecution[]> {
-    const out: StageExecution[] = [];
+  async listInterruptedStageExecutions(owner: OwnerScope): Promise<StageExecution[]> {
+    return this.interruptedStageExecutions(owner).map(({ row }) => row);
+  }
+
+  async listInterruptedStageExecutionsAllOwners(): Promise<OwnedRow<StageExecution>[]> {
+    return this.interruptedStageExecutions(undefined);
+  }
+
+  private interruptedStageExecutions(owner: OwnerScope | undefined): OwnedRow<StageExecution>[] {
+    const out: OwnedRow<StageExecution>[] = [];
     for (const list of this.executions.values()) {
       const latest = list.reduce<StageExecution | undefined>(
         (best, e) => (best === undefined || e.attempt > best.attempt ? e : best),
         undefined,
       );
-      if (latest?.status === "interrupted") out.push(clone(latest));
+      if (latest?.status !== "interrupted") continue;
+      const run = this.runs.get(latest.run_id);
+      if (run === undefined || (owner !== undefined && run.owner_scope !== owner.id)) continue;
+      out.push({ owner: ownerScope(run.owner_scope), row: clone(latest) });
     }
-    return out.sort((a, b) => binary(a.run_id, b.run_id) || binary(a.stage_id, b.stage_id));
+    return out.sort((a, b) => binary(a.row.run_id, b.row.run_id) || binary(a.row.stage_id, b.row.stage_id));
   }
 
   async updateStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
     patch: StageExecutionPatch,
   ): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     if (Object.values(patch).every((value) => value === undefined)) return;
     const row = this.execution(runId, stageId, attempt);
     if (patch.status !== undefined) row.status = patch.status;
@@ -586,11 +640,13 @@ export class MemoryRunStore implements RunStore {
   }
 
   async upsertVerificationCheckResult(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     result: VerificationCheckResultPatch,
     options?: { attempt?: number },
   ): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const attempt = options?.attempt ?? 1;
     this.execution(runId, stageId, attempt);
     const key = this.stageKey(runId, stageId);
@@ -619,10 +675,12 @@ export class MemoryRunStore implements RunStore {
   }
 
   async listVerificationCheckResults(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<VerificationCheckResult[]> {
+    if (!this.ownsRun(owner, runId)) return [];
     const list = this.checks.get(this.stageKey(runId, stageId)) ?? [];
     const rows =
       attempt === undefined
@@ -632,24 +690,27 @@ export class MemoryRunStore implements RunStore {
   }
 
   async writeEnvelope(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     envelope: StageEnvelope,
     options?: { attempt?: number },
   ): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const attempt = options?.attempt ?? 1;
-    await this.ensureAttemptWorkspace(runId, stageId);
+    await this.ensureAttemptWorkspace(owner, runId, stageId);
     this.stageRow(runId, stageId).envelope = clone(envelope);
-    await this.updateStageExecution(runId, stageId, attempt, { envelope });
+    await this.updateStageExecution(owner, runId, stageId, attempt, { envelope });
   }
 
-  async readEnvelope(runId: string, stageId: string, attempt?: number): Promise<StageEnvelope> {
+  async readEnvelope(owner: OwnerScope, runId: string, stageId: string, attempt?: number): Promise<StageEnvelope> {
+    this.assertOwnsRun(owner, runId);
     if (attempt !== undefined) {
       const execution = this.execution(runId, stageId, attempt);
       if (execution.envelope != null) return clone(execution.envelope);
       throw new Error(`Envelope not found: ${runId}/${stageId}`);
     }
-    const latest = await this.getLatestStageExecution(runId, stageId);
+    const latest = await this.getLatestStageExecution(owner, runId, stageId);
     if (latest?.envelope != null) return latest.envelope;
     const fromStage = this.stages.get(runId)?.get(stageId)?.envelope;
     if (fromStage != null) return clone(fromStage);
@@ -657,13 +718,15 @@ export class MemoryRunStore implements RunStore {
   }
 
   async appendStageEvent(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     event: StageLogLine,
     options?: { attempt?: number },
   ): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const attempt = options?.attempt ?? 1;
-    await this.ensureAttemptWorkspace(runId, stageId);
+    await this.ensureAttemptWorkspace(owner, runId, stageId);
     const rest: Record<string, unknown> = clone({ ...event });
     delete rest.event;
     delete rest.at;
@@ -676,7 +739,8 @@ export class MemoryRunStore implements RunStore {
     });
   }
 
-  async listStageEvents(runId: string, stageId: string, attempt?: number): Promise<StageLogEvent[]> {
+  async listStageEvents(owner: OwnerScope, runId: string, stageId: string, attempt?: number): Promise<StageLogEvent[]> {
+    if (!this.ownsRun(owner, runId)) return [];
     const list = this.events.get(this.stageKey(runId, stageId)) ?? [];
     return clone(list.filter((e) => !attempt || e.attempt === attempt).map((e) => e.event));
   }
@@ -686,7 +750,7 @@ export class MemoryRunStore implements RunStore {
     const ids = stageIds?.length ? stageIds : [...(this.stages.get(run.run_id)?.keys() ?? [])].sort();
     const workspaceDir = this.getWorkspaceDir(run.run_id);
     const snapshots = await Promise.all(
-      ids.map((stageId) => buildStageSnapshotFromStore(this, run.run_id, stageId, workspaceDir)),
+      ids.map((stageId) => buildStageSnapshotFromStore(this, ownerScope(run.owner_scope), run.run_id, stageId, workspaceDir)),
     );
     return stageIds?.length ? orderStageSnapshots(stageIds, snapshots) : snapshots;
   }
@@ -703,39 +767,50 @@ export class MemoryRunStore implements RunStore {
     );
   }
 
-  async listRuns(filter?: ListRunsFilter): Promise<RunSummary[]> {
+  async listRuns(owner: OwnerScope, filter?: ListRunsFilter): Promise<RunSummary[]> {
+    return (await this.queryRuns(owner, filter)).map(({ row }) => row);
+  }
+
+  async listRunsAllOwners(filter?: ListRunsFilter): Promise<OwnedRow<RunSummary>[]> {
+    return this.queryRuns(undefined, filter);
+  }
+
+  private async queryRuns(owner: OwnerScope | undefined, filter?: ListRunsFilter): Promise<OwnedRow<RunSummary>[]> {
     const rows = [...this.runs.values()]
       .filter((run) => filter?.status === undefined || run.status === filter.status)
       .filter((run) => filter?.since === undefined || run.created_at >= filter.since)
       .filter((run) => this.matchesPipeline(run, filter?.pipeline))
       .filter((run) => filter?.caller_id === undefined || run.caller_id === filter.caller_id)
-      .filter((run) => filter?.owner === undefined || run.owner_scope === filter.owner.id)
+      .filter((run) => owner === undefined || run.owner_scope === owner.id)
       .filter((run) =>
         filter?.origin === "eval" ? run.origin === "eval" : filter?.origin === "any" || run.origin !== "eval",
       )
       .sort(newestFirst);
-    const out: RunSummary[] = [];
+    const out: OwnedRow<RunSummary>[] = [];
     for (const run of rows) {
       const { active_feedback_loop } = this.feedbackHistory(run.run_id);
-      out.push(projectRunSummary(this.meta(run), await this.stageSnapshots(run), { active_feedback_loop }));
+      out.push({
+        owner: ownerScope(run.owner_scope),
+        row: projectRunSummary(this.meta(run), await this.stageSnapshots(run), { active_feedback_loop }),
+      });
     }
     return out;
   }
 
-  async listRunStatRows(filter: ListRunStatsFilter): Promise<RunStatRow[]> {
+  async listRunStatRows(owner: OwnerScope, filter: ListRunStatsFilter): Promise<RunStatRow[]> {
     return [...this.runs.values()]
       .filter((run) => run.created_at >= filter.since && run.created_at <= filter.until && run.origin !== "eval")
       .filter((run) => filter.status === undefined || run.status === filter.status)
       .filter((run) => this.matchesPipeline(run, filter.pipeline))
-      .filter((run) => filter.owner === undefined || run.owner_scope === filter.owner.id)
+      .filter((run) => run.owner_scope === owner.id)
       .sort(oldestFirst)
       .map((run) => ({ pipeline_id: run.pipeline_id, status: run.status, created_at: run.created_at }));
   }
 
-  async listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]> {
+  async listRunOverviewRows(owner: OwnerScope, since: string): Promise<OverviewRunRow[]> {
     return [...this.runs.values()]
       .filter((run) => run.created_at >= since && run.origin !== "eval")
-      .filter((run) => owner === undefined || run.owner_scope === owner.id)
+      .filter((run) => run.owner_scope === owner.id)
       .sort(newestFirst)
       .map((run) => {
         let cost: number | undefined;
@@ -754,7 +829,8 @@ export class MemoryRunStore implements RunStore {
       });
   }
 
-  async readRun(runId: string): Promise<RunDetail> {
+  async readRun(owner: OwnerScope, runId: string): Promise<RunDetail> {
+    this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     const meta = this.meta(run);
     return projectRunDetail(
@@ -785,7 +861,8 @@ export class MemoryRunStore implements RunStore {
     return rest;
   }
 
-  async createFeedbackLoop(runId: string, input: CreateFeedbackLoopInput): Promise<FeedbackLoopRecord> {
+  async createFeedbackLoop(owner: OwnerScope, runId: string, input: CreateFeedbackLoopInput): Promise<FeedbackLoopRecord> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     const list = this.loops.get(runId) ?? [];
     this.loops.set(runId, list);
@@ -804,24 +881,28 @@ export class MemoryRunStore implements RunStore {
       updated_at: now,
       seq: this.seq++,
     });
-    return this.getFeedbackLoop(runId, input.loop_id);
+    return this.getFeedbackLoop(owner, runId, input.loop_id);
   }
 
-  async getFeedbackLoop(runId: string, loopId: string): Promise<FeedbackLoopRecord> {
+  async getFeedbackLoop(owner: OwnerScope, runId: string, loopId: string): Promise<FeedbackLoopRecord> {
+    this.assertOwnsRun(owner, runId);
     return MemoryRunStore.strip(this.loopRow(runId, loopId));
   }
 
-  async listFeedbackLoops(runId: string): Promise<FeedbackLoopRecord[]> {
+  async listFeedbackLoops(owner: OwnerScope, runId: string): Promise<FeedbackLoopRecord[]> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     return [...(this.loops.get(runId) ?? [])].sort(oldestFirst).map(MemoryRunStore.strip);
   }
 
   async updateFeedbackLoop(
+    owner: OwnerScope,
     runId: string,
     loopId: string,
     patch: FeedbackLoopPatch,
     options?: { expectedState?: FeedbackLoopState },
   ): Promise<boolean> {
+    this.assertOwnsRun(owner, runId);
     const row = this.loopRow(runId, loopId);
     if (options?.expectedState !== undefined && row.state !== options.expectedState) return false;
     row.updated_at = new Date().toISOString();
@@ -836,7 +917,8 @@ export class MemoryRunStore implements RunStore {
     return true;
   }
 
-  async createFeedbackReplay(runId: string, input: CreateFeedbackReplayInput): Promise<FeedbackReplayRecord> {
+  async createFeedbackReplay(owner: OwnerScope, runId: string, input: CreateFeedbackReplayInput): Promise<FeedbackReplayRecord> {
+    this.assertOwnsRun(owner, runId);
     this.loopRow(runId, input.loop_id);
     const list = this.replays.get(runId) ?? [];
     this.replays.set(runId, list);
@@ -852,14 +934,16 @@ export class MemoryRunStore implements RunStore {
       updated_at: now,
       seq: this.seq++,
     });
-    return this.getFeedbackReplay(runId, input.replay_id);
+    return this.getFeedbackReplay(owner, runId, input.replay_id);
   }
 
-  async getFeedbackReplay(runId: string, replayId: string): Promise<FeedbackReplayRecord> {
+  async getFeedbackReplay(owner: OwnerScope, runId: string, replayId: string): Promise<FeedbackReplayRecord> {
+    this.assertOwnsRun(owner, runId);
     return MemoryRunStore.strip(this.replayRow(runId, replayId));
   }
 
-  async listFeedbackReplays(runId: string, loopId: string): Promise<FeedbackReplayRecord[]> {
+  async listFeedbackReplays(owner: OwnerScope, runId: string, loopId: string): Promise<FeedbackReplayRecord[]> {
+    this.assertOwnsRun(owner, runId);
     this.loopRow(runId, loopId);
     return (this.replays.get(runId) ?? [])
       .filter((r) => r.loop_id === loopId)
@@ -867,16 +951,19 @@ export class MemoryRunStore implements RunStore {
       .map(MemoryRunStore.strip);
   }
 
-  async updateFeedbackReplay(runId: string, replayId: string, patch: FeedbackReplayPatch): Promise<void> {
+  async updateFeedbackReplay(owner: OwnerScope, runId: string, replayId: string, patch: FeedbackReplayPatch): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const row = this.replayRow(runId, replayId);
     row.updated_at = new Date().toISOString();
     if (patch.status !== undefined) row.status = patch.status;
   }
 
   async createFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackReplayStagePassInput,
   ): Promise<FeedbackReplayStagePassRecord> {
+    this.assertOwnsRun(owner, runId);
     this.replayRow(runId, input.replay_id);
     const key = this.stageKey(runId, input.replay_id);
     const list = this.passes.get(key) ?? [];
@@ -900,18 +987,21 @@ export class MemoryRunStore implements RunStore {
     return clone(row);
   }
 
-  async listFeedbackReplayStagePasses(runId: string, replayId: string): Promise<FeedbackReplayStagePassRecord[]> {
+  async listFeedbackReplayStagePasses(owner: OwnerScope, runId: string, replayId: string): Promise<FeedbackReplayStagePassRecord[]> {
+    this.assertOwnsRun(owner, runId);
     this.replayRow(runId, replayId);
     const list = this.passes.get(this.stageKey(runId, replayId)) ?? [];
     return clone([...list].sort((a, b) => binary(a.stage_id, b.stage_id)));
   }
 
   async updateFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
     stageId: string,
     patch: FeedbackReplayStagePassPatch,
   ): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     if (Object.values(patch).every((value) => value === undefined)) return;
     const row = this.passes.get(this.stageKey(runId, replayId))?.find((p) => p.stage_id === stageId);
     if (!row) throw notFound("Feedback replay stage pass", `${runId}/${replayId}/${stageId}`);
@@ -929,7 +1019,8 @@ export class MemoryRunStore implements RunStore {
     }
   }
 
-  async createForkGeneration(runId: string, input: CreateForkGenerationInput): Promise<ForkGenerationRecord> {
+  async createForkGeneration(owner: OwnerScope, runId: string, input: CreateForkGenerationInput): Promise<ForkGenerationRecord> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     if (input.replay_id !== undefined) this.replayRow(runId, input.replay_id);
     const list = this.forks.get(runId) ?? [];
@@ -955,9 +1046,11 @@ export class MemoryRunStore implements RunStore {
   }
 
   async listForkGenerations(
+    owner: OwnerScope,
     runId: string,
     options?: { replayId?: string; forkParentStageId?: string },
   ): Promise<ForkGenerationRecord[]> {
+    this.assertOwnsRun(owner, runId);
     this.run(runId);
     return (this.forks.get(runId) ?? [])
       .filter((g) => options?.replayId === undefined || g.replay_id === options.replayId)
@@ -966,7 +1059,8 @@ export class MemoryRunStore implements RunStore {
       .map(MemoryRunStore.strip);
   }
 
-  async updateForkGeneration(runId: string, generationId: string, patch: ForkGenerationPatch): Promise<void> {
+  async updateForkGeneration(owner: OwnerScope, runId: string, generationId: string, patch: ForkGenerationPatch): Promise<void> {
+    this.assertOwnsRun(owner, runId);
     const row = this.forks.get(runId)?.find((g) => g.generation_id === generationId);
     if (!row) throw notFound("Fork generation", `${runId}/${generationId}`);
     row.updated_at = new Date().toISOString();
@@ -985,7 +1079,7 @@ export class MemoryRunStore implements RunStore {
 
   // ---- projects and triggers ----
 
-  async ensureProject(absPath: string): Promise<string> {
+  async ensureProject(owner: OwnerScope, absPath: string): Promise<string> {
     const resolved = path.resolve(absPath);
     let st;
     try {
@@ -998,18 +1092,20 @@ export class MemoryRunStore implements RunStore {
     if (normalized === path.parse(normalized).root) {
       throw new Error(`project_root must not be filesystem root: ${normalized}`);
     }
-    this.projects.add(normalized);
+    this.projects.add(`${owner.id}\0${normalized}`);
     return normalized;
   }
 
-  async listRegisteredProjects(): Promise<string[]> {
-    return [...this.projects].sort();
+  async listRegisteredProjects(owner: OwnerScope): Promise<string[]> {
+    const prefix = `${owner.id}\0`;
+    return [...this.projects].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).sort();
   }
 
-  async upsertTrigger(input: UpsertTriggerInput): Promise<TriggerRecord> {
+  async upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord> {
     const now = new Date().toISOString();
     const existing = this.triggers.get(input.id);
     if (existing) {
+      if (this.triggerOwners.get(input.id) !== owner.id) throw new Error(`Trigger not found after upsert: ${input.id}`);
       existing.definition_ref = input.definitionRef;
       existing.enabled = input.enabled;
       existing.updated_at = now;
@@ -1021,35 +1117,46 @@ export class MemoryRunStore implements RunStore {
         created_at: now,
         updated_at: now,
       });
+      this.triggerOwners.set(input.id, owner.id);
     }
     return clone(this.triggers.get(input.id)!);
   }
 
-  async getTrigger(id: string): Promise<TriggerRecord | null> {
-    return clone(this.triggers.get(id) ?? null);
+  async getTrigger(owner: OwnerScope, id: string): Promise<TriggerRecord | null> {
+    return this.ownsTrigger(owner, id) ? clone(this.triggers.get(id) ?? null) : null;
   }
 
-  async listTriggers(): Promise<TriggerRecord[]> {
-    return clone([...this.triggers.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  async listTriggers(owner: OwnerScope): Promise<TriggerRecord[]> {
+    return clone(
+      [...this.triggers.values()]
+        .filter((row) => this.ownsTrigger(owner, row.id))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    );
   }
 
-  private trigger(id: string): TriggerRecord {
+  private ownsTrigger(owner: OwnerScope, id: string): boolean {
+    return this.triggers.has(id) && this.triggerOwners.get(id) === owner.id;
+  }
+
+  /** Another owner's trigger is `Trigger not found`, like a missing one. */
+  private trigger(owner: OwnerScope, id: string): TriggerRecord {
     const row = this.triggers.get(id);
-    if (!row) throw notFound("Trigger", id);
+    if (!row || !this.ownsTrigger(owner, id)) throw notFound("Trigger", id);
     return row;
   }
 
-  async recordTriggerFired(id: string, runId: string): Promise<void> {
-    const row = this.trigger(id);
+  async recordTriggerFired(owner: OwnerScope, id: string, runId: string): Promise<void> {
+    const row = this.trigger(owner, id);
     const now = new Date().toISOString();
     row.last_fired_at = now;
     row.last_run_id = runId;
     row.updated_at = now;
-    this.fires.push({ trigger_id: id, run_id: runId, fired_at: now, seq: this.seq++ });
+    this.fires.push({ owner_scope: owner.id, trigger_id: id, run_id: runId, fired_at: now, seq: this.seq++ });
   }
 
-  async recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void> {
+  async recordTriggerFireFailed(owner: OwnerScope, id: string, failure: { code: string; message: string }): Promise<void> {
     this.fires.push({
+      owner_scope: owner.id,
       trigger_id: id,
       run_id: null,
       fired_at: new Date().toISOString(),
@@ -1059,9 +1166,9 @@ export class MemoryRunStore implements RunStore {
     });
   }
 
-  async listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
+  async listTriggerFires(owner: OwnerScope, triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
     return this.fires
-      .filter((f) => f.trigger_id === triggerId)
+      .filter((f) => f.owner_scope === owner.id && f.trigger_id === triggerId)
       .sort((a, b) => binary(b.fired_at, a.fired_at) || b.seq - a.seq)
       .slice(0, Math.max(0, limit))
       .map((f) => ({
@@ -1072,22 +1179,22 @@ export class MemoryRunStore implements RunStore {
       }));
   }
 
-  async setTriggerNextRun(id: string, nextRunAt: string): Promise<void> {
-    const row = this.trigger(id);
+  async setTriggerNextRun(owner: OwnerScope, id: string, nextRunAt: string): Promise<void> {
+    const row = this.trigger(owner, id);
     row.next_run_at = nextRunAt;
     row.updated_at = new Date().toISOString();
   }
 
-  async getTriggerAdapterState(triggerId: string, key: string): Promise<string | null> {
-    return this.adapterState.get(`${triggerId}\0${key}`)?.value ?? null;
+  async getTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string): Promise<string | null> {
+    return (await this.getTriggerAdapterStateMeta(owner, triggerId, key))?.value ?? null;
   }
 
-  async getTriggerAdapterStateMeta(triggerId: string, key: string): Promise<{ value: string; updated_at: string } | null> {
-    const row = this.adapterState.get(`${triggerId}\0${key}`);
+  async getTriggerAdapterStateMeta(owner: OwnerScope, triggerId: string, key: string): Promise<{ value: string; updated_at: string } | null> {
+    const row = this.adapterState.get(`${owner.id}\0${triggerId}\0${key}`);
     return row ? { ...row } : null;
   }
 
-  async setTriggerAdapterState(triggerId: string, key: string, value: string): Promise<void> {
-    this.adapterState.set(`${triggerId}\0${key}`, { value, updated_at: new Date().toISOString() });
+  async setTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string, value: string): Promise<void> {
+    this.adapterState.set(`${owner.id}\0${triggerId}\0${key}`, { value, updated_at: new Date().toISOString() });
   }
 }

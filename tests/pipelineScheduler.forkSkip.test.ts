@@ -65,7 +65,7 @@ function stageKeyedAgent(
   };
 }
 
-function stageEvents(detail: Awaited<ReturnType<typeof createRunStore>["readRun"]>, stageId: string) {
+function stageEvents(detail: Awaited<ReturnType<ReturnType<typeof createRunStore>["readRun"]>>, stageId: string) {
   return detail.stages.find((s) => s.stage_id === stageId)?.events ?? [];
 }
 
@@ -95,7 +95,7 @@ describe("fork skip store persistence", () => {
       prepared: {
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -123,7 +123,7 @@ describe("fork skip store persistence", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
 
@@ -157,7 +157,7 @@ describe("fork skip store persistence", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     const design = detail.stages.find((s) => s.stage_id === "design-doc");
     const impl = detail.stages.find((s) => s.stage_id === "implementation-plan");
 
@@ -188,6 +188,7 @@ describe("fork skip store persistence", () => {
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       runId,
       loaded.dag,
       "process",

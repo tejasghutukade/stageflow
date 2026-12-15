@@ -58,7 +58,7 @@ describe("examples/artifacts publish integration", () => {
     });
     const store = createRunStore({ rootDir: home });
     cleanups.push(() => store.close().catch(() => undefined));
-    const projectRoot = await store.ensureProject(project);
+    const projectRoot = await store.ensureProject(LOCAL_OWNER, project);
     const db = sqliteConnectionFromStore(store);
     expect(db).toBeDefined();
     if (!db) return;

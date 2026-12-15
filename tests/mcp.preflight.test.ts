@@ -12,6 +12,7 @@ import { mcpCall } from "./helpers/mcpCall.js";
 import { TOOLCHAIN_MANIFEST_ENV } from "../src/preflight/toolchain.js";
 import type { RunStore } from "../src/runstore/port.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures",
@@ -76,7 +77,7 @@ describe("MCP preflight", () => {
     process.env[TOOLCHAIN_MANIFEST_ENV] = manifestPath;
 
     store = createRunStore({ rootDir: home, openerMode: "migrate" });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const { server } = await startUiServer({
       agent: completedAgent(),
       cwd: catalogRoot,
@@ -106,7 +107,7 @@ describe("MCP preflight", () => {
   });
 
   it("path pipeline returns tool_version_mismatch and creates no Run", async () => {
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await mcpCall(base, "validate", {
       kind: "pipeline",
       preflight: true,
@@ -121,12 +122,12 @@ describe("MCP preflight", () => {
           c.status === "tool_version_mismatch" && c.tool === "pnpm",
       ),
     ).toBe(true);
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after.length).toBe(before.length);
   });
 
   it("inline pipeline preflight works without creating a Run", async () => {
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await mcpCall(base, "validate", {
       kind: "pipeline",
       preflight: true,
@@ -149,19 +150,19 @@ describe("MCP preflight", () => {
     expect(result.isError).toBe(false);
     expect(result.payload.ok).toBe(false);
     expect(result.payload.code).toBe("missing_tool");
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after.length).toBe(before.length);
   });
 
   it("start_run fails with same code and creates no Run", async () => {
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await mcpCall(base, "start_run", {
       pipeline: "pipelines/requires-demo.pipeline.yaml",
       task_path: "tasks/sample.task.yaml",
     });
     expect(result.isError).toBe(true);
     expect(result.payload.code).toBe("tool_version_mismatch");
-    const after = await store.listRuns();
+    const after = await store.listRuns(LOCAL_OWNER);
     expect(after.length).toBe(before.length);
   });
 

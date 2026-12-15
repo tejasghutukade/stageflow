@@ -140,7 +140,7 @@ describe("stage case runner", () => {
     if (!result.ok) return;
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
     expect(runner.spend("er_1")).toBeCloseTo(0.02);
-    const detail = await store.readRun(result.stageRunId);
+    const detail = await store.readRun(LOCAL_OWNER, result.stageRunId);
     expect(detail.status).toBe("succeeded");
     expect(detail.pipeline_id).toBe("standalone-review");
   });
@@ -149,11 +149,11 @@ describe("stage case runner", () => {
     const runner = runnerFor(managerFor(usageAgent(0)));
     const result = await runner.runCase(makePlan(), req());
     if (!result.ok) throw new Error("expected success");
-    const meta = await store.readRunMeta(result.stageRunId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.stageRunId);
     expect(meta.origin).toBe("eval");
     expect(meta.caller_id).toBeUndefined();
-    expect(await store.listRuns({})).toEqual([]);
-    expect((await store.listRuns({ origin: "any" })).map((r) => r.run_id)).toEqual([result.stageRunId]);
+    expect(await store.listRuns(LOCAL_OWNER, {})).toEqual([]);
+    expect((await store.listRuns(LOCAL_OWNER, { origin: "any" })).map((r) => r.run_id)).toEqual([result.stageRunId]);
   });
 
   it("maps a stage failure to EVAL_STAGE_FAILED with the run id", async () => {
@@ -196,7 +196,7 @@ describe("stage case runner", () => {
     const result = await runner.runCase(plan, req());
     expect(result).toMatchObject({ ok: false, code: "EVAL_STAGE_TIMEOUT" });
     if (result.ok || result.stageRunId === undefined) throw new Error("expected run id");
-    expect((await store.readRun(result.stageRunId)).status).toBe("cancelled");
+    expect((await store.readRun(LOCAL_OWNER, result.stageRunId)).status).toBe("cancelled");
     release.resolve();
   });
 
@@ -212,7 +212,7 @@ describe("stage case runner", () => {
     const result = await runnerFor(manager).runCase(makePlan(), req());
     expect(result).toMatchObject({ ok: false, code: "EVAL_STAGE_NEEDS_INPUT" });
     if (result.ok || result.stageRunId === undefined) throw new Error("expected run id");
-    expect((await store.readRun(result.stageRunId)).status).toBe("cancelled");
+    expect((await store.readRun(LOCAL_OWNER, result.stageRunId)).status).toBe("cancelled");
     expect(manager.getActiveCount()).toBe(0);
   });
 
@@ -282,10 +282,10 @@ describe("stage case runner", () => {
     expect((await runner.runCase(plan, req("c1"))).ok).toBe(true);
     expect((await runner.runCase(plan, req("c2"))).ok).toBe(true);
     expect(runner.spend("er_1")).toBeCloseTo(1.2);
-    const before = (await store.listRuns({ origin: "any" })).length;
+    const before = (await store.listRuns(LOCAL_OWNER, { origin: "any" })).length;
     const refused = await runner.runCase(plan, req("c1", 1));
     expect(refused).toMatchObject({ ok: false, code: "EVAL_BUDGET_EXCEEDED" });
-    expect((await store.listRuns({ origin: "any" })).length).toBe(before);
+    expect((await store.listRuns(LOCAL_OWNER, { origin: "any" })).length).toBe(before);
   });
 
   it("counts judge spend through addSpend", async () => {
@@ -308,7 +308,7 @@ describe("stage case runner", () => {
     for (const r of results) {
       expect(r).toMatchObject({ ok: false, code: "EVAL_CANCELLED" });
       if (r.ok || r.stageRunId === undefined) throw new Error("expected run id");
-      expect((await store.readRun(r.stageRunId)).status).toBe("cancelled");
+      expect((await store.readRun(LOCAL_OWNER, r.stageRunId)).status).toBe("cancelled");
     }
     expect((await runner.runCase(plan, req("c1", 1))).ok).toBe(false);
     release.resolve();
@@ -328,6 +328,6 @@ describe("stage case runner", () => {
     const plan = makePlan({ cases: [{ id: "bad", position: 0, input: { diff: 5 }, tags: [] }] });
     const result = await runner.runCase(plan, req("bad"));
     expect(result).toMatchObject({ ok: false, code: "EVAL_ENGINE_ERROR" });
-    expect(await store.listRuns({ origin: "any" })).toEqual([]);
+    expect(await store.listRuns(LOCAL_OWNER, { origin: "any" })).toEqual([]);
   });
 });

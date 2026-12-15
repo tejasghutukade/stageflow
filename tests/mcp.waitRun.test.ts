@@ -11,6 +11,7 @@ import {
   sleepAbortable,
   waitRun,
 } from "../src/runread/waitRun.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function baseProjection(
   overrides: Partial<RunProjection> = {},
@@ -82,7 +83,7 @@ function terminalDetail(
 function fakeStore(sequence: RunDetail[] | (() => RunDetail)) {
   let i = 0;
   return {
-    async readRun(runId: string): Promise<RunDetail> {
+    async readRun(_owner: unknown, runId: string): Promise<RunDetail> {
       if (typeof sequence === "function") {
         return { ...sequence(), run_id: runId };
       }
@@ -193,6 +194,7 @@ describe("waitRun helpers", () => {
 describe("waitRun loop", () => {
   it("T1: already waiting / already terminal → reason already without sleeping", async () => {
     const waiting = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([waitingDetail()]),
       runId: "run-1",
       until: "waiting",
@@ -206,6 +208,7 @@ describe("waitRun loop", () => {
     expect(waiting.ok && waiting.elapsed_ms).toBeLessThan(POLL_INTERVAL_MS);
 
     const terminal = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([terminalDetail()]),
       runId: "run-1",
       until: "terminal",
@@ -222,6 +225,7 @@ describe("waitRun loop", () => {
 
   it("T1b: terminal store + until waiting → already promptly (not timeout)", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([terminalDetail()]),
       runId: "run-1",
       until: "waiting",
@@ -236,6 +240,7 @@ describe("waitRun loop", () => {
     expect(result.ok && result.elapsed_ms).toBeLessThan(POLL_INTERVAL_MS);
 
     const failed = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([terminalDetail("failed")]),
       runId: "run-1",
       until: "waiting",
@@ -252,6 +257,7 @@ describe("waitRun loop", () => {
 
   it("T1c: running → terminal under until waiting → reason terminal", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), terminalDetail()]),
       runId: "run-1",
       until: "waiting",
@@ -267,6 +273,7 @@ describe("waitRun loop", () => {
 
   it("T2: transitions to waiting → reason waiting after poll", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), waitingDetail()]),
       runId: "run-1",
       until: "any",
@@ -285,6 +292,7 @@ describe("waitRun loop", () => {
 
   it("T3: transitions to terminal → reason terminal", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), terminalDetail()]),
       runId: "run-1",
       until: "terminal",
@@ -300,6 +308,7 @@ describe("waitRun loop", () => {
 
   it("T4: timeout with no wake → reason timeout and nested run", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail()]),
       runId: "run-1",
       until: "terminal",
@@ -317,6 +326,7 @@ describe("waitRun loop", () => {
   it("T5: abort mid-wait → code aborted; no orphaned timers", async () => {
     const controller = new AbortController();
     const pending = waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail()]),
       runId: "run-1",
       until: "terminal",
@@ -335,6 +345,7 @@ describe("waitRun loop", () => {
 
   it("T6: invalid timeoutMs → 400-style error", async () => {
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail()]),
       runId: "run-1",
       timeoutMs: 0,
@@ -348,11 +359,12 @@ describe("waitRun loop", () => {
 
   it("T7: missing run → 404-style error", async () => {
     const store = {
-      async readRun(runId: string): Promise<RunDetail> {
+      async readRun(_owner: unknown, runId: string): Promise<RunDetail> {
         throw new Error(`Run not found: ${runId}`);
       },
     };
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store,
       runId: "no-such-run",
       timeoutMs: 500,
@@ -367,6 +379,7 @@ describe("waitRun loop", () => {
   it("T8: onProgress invoked on cadence when wait spans PROGRESS_EVERY_MS", async () => {
     const onProgress = vi.fn();
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail()]),
       runId: "run-1",
       until: "terminal",
@@ -384,6 +397,7 @@ describe("waitRun loop", () => {
   it("T8b: hanging onProgress does not block timeout", async () => {
     const onProgress = vi.fn(() => new Promise<void>(() => {}));
     const result = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail()]),
       runId: "run-1",
       until: "terminal",
@@ -396,6 +410,7 @@ describe("waitRun loop", () => {
 
   it("T9: until waiting | terminal | any predicate via loop", async () => {
     const waitingOnly = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), waitingDetail()]),
       runId: "run-1",
       until: "waiting",
@@ -404,6 +419,7 @@ describe("waitRun loop", () => {
     expect(waitingOnly).toMatchObject({ ok: true, reason: "waiting" });
 
     const terminalOnly = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([waitingDetail()]),
       runId: "run-1",
       until: "terminal",
@@ -412,6 +428,7 @@ describe("waitRun loop", () => {
     expect(terminalOnly).toMatchObject({ ok: true, reason: "timeout" });
 
     const anyWaiting = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), waitingDetail()]),
       runId: "run-1",
       until: "any",
@@ -420,6 +437,7 @@ describe("waitRun loop", () => {
     expect(anyWaiting).toMatchObject({ ok: true, reason: "waiting" });
 
     const anyTerminal = await waitRun({
+      owner: LOCAL_OWNER,
       store: fakeStore([detail(), terminalDetail("failed")]),
       runId: "run-1",
       until: "any",

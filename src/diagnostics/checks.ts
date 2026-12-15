@@ -16,6 +16,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import type { RunStore } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -166,7 +167,7 @@ function checkHomeWritable(home: string): boolean {
 
 async function checkStoreOpenable(store: RunStore): Promise<boolean> {
   try {
-    await store.listRuns({ origin: "any" });
+    await store.listRunsAllOwners({ origin: "any" });
     return true;
   } catch {
     return false;

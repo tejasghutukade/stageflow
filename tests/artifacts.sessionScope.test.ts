@@ -45,7 +45,7 @@ async function openStore() {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const project = await store.ensureProject(projectDir);
+  const project = await store.ensureProject(LOCAL_OWNER, projectDir);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });

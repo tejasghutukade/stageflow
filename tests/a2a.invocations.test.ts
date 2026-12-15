@@ -184,7 +184,7 @@ describe("A2A publication on a channel", () => {
     const task = await s.invocations.send(caller, invoke("supplier_assessment", { supplier: "Northstar" }, "m-2"));
     const runId = s.spy.mock.results.at(-1) && (await s.spy.mock.results.at(-1)!.value as { runId?: string }).runId;
     expect(task.id).toEqual(expect.any(String));
-    expect((await s.store.readRunMeta(runId!)).catalog_revision).toBe(published.revision);
+    expect((await s.store.readRunMeta(LOCAL_OWNER, runId!)).catalog_revision).toBe(published.revision);
   });
 
   it("rejects a publication that sets both pipeline_revision and channel", async () => {

@@ -461,7 +461,7 @@ describe("function-verify fixture", () => {
     });
     expect(result.ok).toBe(false);
     expect(opened).toEqual(["check"]);
-    await expect(store.listVerificationCheckResults(result.runId, "check")).resolves.toEqual([]);
+    await expect(store.listVerificationCheckResults(LOCAL_OWNER, result.runId, "check")).resolves.toEqual([]);
   });
 
   it("an after-phase failure stops at the repair attempt limit and keeps the pinned revision", async () => {
@@ -513,9 +513,9 @@ describe("function-verify fixture", () => {
       reason: "Completion verification failed: score",
     });
     expect(opened).toEqual(["check", "check"]);
-    await expect(store.countStageAttempts(result.runId, "check")).resolves.toBe(2);
-    const first = await store.listVerificationCheckResults(result.runId, "check", 1);
-    const second = await store.listVerificationCheckResults(result.runId, "check", 2);
+    await expect(store.countStageAttempts(LOCAL_OWNER, result.runId, "check")).resolves.toBe(2);
+    const first = await store.listVerificationCheckResults(LOCAL_OWNER, result.runId, "check", 1);
+    const second = await store.listVerificationCheckResults(LOCAL_OWNER, result.runId, "check", 2);
     expect(first).toMatchObject([{ check_id: "score", status: "failed", evidence: { revision: 1 } }]);
     expect(second).toMatchObject([{ check_id: "score", status: "failed", evidence: { revision: 1 } }]);
     expect(await service.getPin(root, "run", result.runId, "score")).toMatchObject({ revision: 1 });

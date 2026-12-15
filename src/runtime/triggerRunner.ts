@@ -31,10 +31,12 @@ export async function fireTrigger(
   runManager: RunManager,
   options: { cwd?: string; project_root?: string; task?: TaskFile; owner: OwnerScope; dispatchKey?: string },
 ): Promise<StartRunResult> {
+  const { owner } = options;
   const blocked = hostWorkRefusal();
   if (blocked) return blocked;
   const bootCwd = options.cwd ?? process.cwd();
   const located = await findCatalogTrigger({
+    owner,
     store,
     bootCwd,
     triggerId,
@@ -105,7 +107,7 @@ export async function fireTrigger(
   }
 
   const storeId = triggerStoreId(match.project_root, trigger.id);
-  await store.upsertTrigger({
+  await store.upsertTrigger(owner, {
     id: storeId,
     definitionRef: match.definition_ref,
     enabled: trigger.enabled,
@@ -113,7 +115,7 @@ export async function fireTrigger(
 
   const replayed =
     options.dispatchKey !== undefined
-      ? await store.findRunByDispatchKey?.(options.dispatchKey)
+      ? await store.findRunByDispatchKey?.(owner, options.dispatchKey)
       : undefined;
 
   const revision =
@@ -132,7 +134,7 @@ export async function fireTrigger(
   });
 
   if (started.ok && replayed === undefined) {
-    await store.recordTriggerFired(storeId, started.runId);
+    await store.recordTriggerFired(owner, storeId, started.runId);
   }
   if (!started.ok && started.code === "revision.not_found") {
     const failure = {
@@ -141,7 +143,7 @@ export async function fireTrigger(
       status: started.status,
       code: "trigger.revision_not_found" as const,
     };
-    await store.recordTriggerFireFailed(storeId, { code: failure.code, message: failure.reason });
+    await store.recordTriggerFireFailed(owner, storeId, { code: failure.code, message: failure.reason });
     return failure;
   }
 

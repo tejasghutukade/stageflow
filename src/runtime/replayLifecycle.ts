@@ -27,6 +27,7 @@ import {
   releaseFeedbackHold,
   type FeedbackScheduleState,
 } from "./feedbackLoopSchedule.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export { terminalizeCurrentFeedbackReplay };
 type StageScheduleState =
@@ -214,6 +215,7 @@ function projectAccepted(
 
 export async function applySendBack(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   sourceNode: ResolvedPipelineStageNode;
   sourceAttempt: number;
@@ -221,7 +223,9 @@ export async function applySendBack(options: {
   schedule: ReplayScheduleHandle;
   projection: ScheduleProjection;
 }): Promise<ReplayApplyResult> {
+  const { owner } = options;
   const accepted = await acceptFeedbackSendBack({
+    owner,
     store: options.store,
     runId: options.runId,
     dag: options.projection.dag,
@@ -269,11 +273,14 @@ export async function applySendBack(options: {
 
 export async function onRouteStageRunning(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   schedule: ReplayScheduleHandle;
   stageId: string;
 }): Promise<void> {
+  const { owner } = options;
   await markFeedbackRouteStageRunning({
+    owner,
     store: options.store,
     runId: options.runId,
     replayId: options.schedule.feedback.activeReplayId,
@@ -283,12 +290,15 @@ export async function onRouteStageRunning(options: {
 
 export async function onRouteStageSucceeded(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   schedule: ReplayScheduleHandle;
   stageId: string;
   envelope: StageEnvelope;
 }): Promise<void> {
+  const { owner } = options;
   await markFeedbackRouteStageSucceeded({
+    owner,
     store: options.store,
     runId: options.runId,
     replayId: options.schedule.feedback.activeReplayId,
@@ -300,12 +310,15 @@ export async function onRouteStageSucceeded(options: {
 
 export async function onRouteStageFailed(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   schedule: ReplayScheduleHandle;
   stageId: string;
 }): Promise<void> {
+  const { owner } = options;
   await markFeedbackRouteStageFailed(
     options.store,
+    owner,
     options.runId,
     options.schedule.feedback.activeReplayId,
     options.stageId,
@@ -315,6 +328,7 @@ export async function onRouteStageFailed(options: {
 export async function hydrateFromStore(
   schedule: ReplayScheduleHandle,
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
 ): Promise<
@@ -323,6 +337,7 @@ export async function hydrateFromStore(
 > {
   return hydrateActiveFeedbackScheduleFromStore(
     store,
+    owner,
     runId,
     dag,
     schedule.feedback,
@@ -332,12 +347,13 @@ export async function hydrateFromStore(
 export async function rebindRouteAttempts(
   schedule: ReplayScheduleHandle,
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   overrides: ReadonlyMap<string, number>,
 ): Promise<void> {
   const replayId = schedule.feedback.activeReplayId;
   if (replayId === undefined || overrides.size === 0) return;
-  await rebindFeedbackRoutePassAttempts(store, runId, replayId, overrides);
+  await rebindFeedbackRoutePassAttempts(store, owner, runId, replayId, overrides);
   for (const [stageId, attempt] of overrides) {
     if (!schedule.feedback.launchAttemptByStageId.has(stageId)) continue;
     schedule.feedback.launchAttemptByStageId.set(stageId, attempt);
@@ -346,12 +362,15 @@ export async function rebindRouteAttempts(
 
 export async function onContinued(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   sourceStageId: string;
   envelope: StageEnvelope;
   schedule: ReplayScheduleHandle;
 }): Promise<void> {
+  const { owner } = options;
   await markFeedbackLoopContinued({
+    owner,
     store: options.store,
     runId: options.runId,
     sourceStageId: options.sourceStageId,
@@ -362,6 +381,7 @@ export async function onContinued(options: {
 
 export async function resolveDecision(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   decision: import("./feedbackLoopDecision.js").FeedbackLoopDecisionKind;
   loopId?: string;
@@ -372,10 +392,12 @@ export async function resolveDecision(options: {
 }): Promise<
   import("./feedbackLoopDecision.js").ResolveFeedbackLoopDecisionResult
 > {
+  const { owner } = options;
   const { resolveFeedbackLoopDecision } = await import(
     "./feedbackLoopDecision.js"
   );
   return resolveFeedbackLoopDecision({
+    owner,
     store: options.store,
     runId: options.runId,
     decision: options.decision,

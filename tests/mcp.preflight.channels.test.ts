@@ -12,6 +12,7 @@ import { mcpCall } from "./helpers/mcpCall.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
 import type { RunStore } from "../src/runstore/port.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const IO = { io: { input: { schema: { type: "object" } }, output: { schema: { type: "object" } } } };
 const inline = (connection = "ops") => ({
   id: "inline-channels",
@@ -37,7 +38,7 @@ describe("preflight and start_run with channels", () => {
     clearFindProjectRootCacheForTests();
     home = await mkdtemp(path.join(tmpdir(), "sf-mcp-channels-"));
     store = createRunStore({ rootDir: home, openerMode: "migrate" });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const { server } = await startUiServer({
       agent: { startStage: async () => createCompletedOnlyStageHandle() },
       cwd: catalogRoot, rootDir: home, store, port: 0, uiDistDir: path.join(home, "missing-ui"), mcpStateless: true,
@@ -66,7 +67,7 @@ describe("preflight and start_run with channels", () => {
 
   it("preflight reports a failed connection as channel_check_failed without creating a Run", async () => {
     provider.health = "failed";
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await mcpCall(base, "validate", { kind: "pipeline", preflight: true, pipeline: inline() });
     expect(result.isError).toBe(false);
     expect(result.payload.ok).toBe(false);
@@ -75,7 +76,7 @@ describe("preflight and start_run with channels", () => {
       kind: "channel", status: "channel_check_failed", connection: "ops", channelCode: "CHANNEL_AUTH_FAILED", retryable: false,
     }));
     expect(JSON.stringify(result.payload)).not.toContain("super-secret");
-    expect((await store.listRuns()).length).toBe(before.length);
+    expect((await store.listRuns(LOCAL_OWNER)).length).toBe(before.length);
   });
 
   it("preflight passes when the connection is healthy", async () => {
@@ -87,14 +88,14 @@ describe("preflight and start_run with channels", () => {
 
   it("start_run blocks the run with the same code and creates no Run", async () => {
     provider.health = "failed";
-    const before = await store.listRuns();
+    const before = await store.listRuns(LOCAL_OWNER);
     const result = await mcpCall(base, "start_run", { pipeline: inline(), task: { id: "t", goal: "g" } });
     expect(result.isError).toBe(true);
     expect(result.payload.code).toBe("channel_check_failed");
     expect(JSON.stringify(result.payload)).toContain("ops: Credentials were rejected (CHANNEL_AUTH_FAILED)");
     expect(JSON.stringify(result.payload)).not.toContain("super-secret");
     expect(provider.sent).toHaveLength(0);
-    expect((await store.listRuns()).length).toBe(before.length);
+    expect((await store.listRuns(LOCAL_OWNER)).length).toBe(before.length);
   });
 
   it("start_run fails static validation first when the connection is not defined", async () => {

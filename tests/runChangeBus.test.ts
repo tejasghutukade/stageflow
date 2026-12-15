@@ -93,7 +93,7 @@ describe("RunChangeBus", () => {
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, runId, "succeeded");
     expect(events).toEqual([
       { runId, kind: "created" },
       { runId, kind: "status" },
@@ -114,11 +114,11 @@ describe("RunChangeBus", () => {
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.appendStageEvent(runId, "clarify", { event: "resumed" });
-    await store.appendStageEvent(runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, runId, "clarify", { event: "resumed" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "clarify", {
       event: "started",
     });
     expect(kinds.filter((k) => k === "waiting")).toEqual(["waiting", "waiting"]);
@@ -306,8 +306,8 @@ describe("RunChangeBus", () => {
     );
     expect(missingRunStoreMethods(wrapped)).toEqual([]);
 
-    await wrapped.readRun("r1");
-    await wrapped.listRuns({ status: "running" });
+    await wrapped.readRun(LOCAL_OWNER, "r1");
+    await wrapped.listRuns(LOCAL_OWNER, { status: "running" });
     expect(wrapped.getWorkspaceDir("r1")).toBe("/workspace");
 
     expect(readRun).toHaveBeenCalledWith("r1");

@@ -53,15 +53,15 @@ function fakeLauncher(
     list.push(child);
     children.set(stageId, list);
     setImmediate(async () => {
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       if (mode === "hang") return;
       if (mode === "wait") {
-        await store.appendStageEvent(runId, stageId, { event: "waiting_for_input" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "waiting_for_input" }, { attempt });
         child.emit("exit", STAGE_WORKER_EXIT.WAITING, null);
         return;
       }
-      await store.writeEnvelope(runId, stageId, { status: "success", summary: "ok", artifacts: [], payload: {} }, { attempt });
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, { status: "success", summary: "ok", artifacts: [], payload: {} }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       child.emit("exit", 0, null);
     });
     return child;
@@ -85,7 +85,7 @@ async function killWhenAsked(child: FakeChild, before: number): Promise<void> {
 }
 
 async function stageStatus(store: ReturnType<typeof createRunStore>, runId: string, stageId: string) {
-  return (await store.readRun(runId)).stages.find((stage) => stage.stage_id === stageId)?.status;
+  return (await store.readRun(LOCAL_OWNER, runId)).stages.find((stage) => stage.stage_id === stageId)?.status;
 }
 
 function spawnCount(children: Map<string, FakeChild[]>): number {
@@ -124,7 +124,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
     expect(await stageStatus(store, runId, "improve-b")).toBe("running");
     // The sibling still runs, so the run keeps its slot, lease and scheduling halt.
     expect(manager.getActiveCount()).toBe(1);
-    const reasons = (await store.listStageEvents(runId, "improve-a"))
+    const reasons = (await store.listStageEvents(LOCAL_OWNER, runId, "improve-a"))
       .filter((event) => event.event === "failed")
       .map((event) => (event as { reason?: string }).reason);
     expect(reasons.length).toBeGreaterThan(0);
@@ -138,7 +138,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
     expect((await cancelling).ok).toBe(true);
     await waitFor(() => manager.getActiveCount() === 0);
     expect(await stageStatus(store, runId, "improve-b")).toBe("failed");
-    expect((await store.readRunMeta(runId)).status).toBe("failed");
+    expect((await store.readRunMeta(LOCAL_OWNER, runId)).status).toBe("failed");
     await new Promise((resolve) => setTimeout(resolve, 100));
     // Nothing new was launched after the cancel.
     expect(spawnCount(children)).toBe(spawnedBeforeCancel);

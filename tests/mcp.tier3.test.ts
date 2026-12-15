@@ -268,7 +268,7 @@ describe("MCP Tier 3 run resources", () => {
   it("list/read run resource; no catalog URI; tool and resource agree", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-res-"));
     const store = createRunStore({ rootDir: root });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const agent = scriptedFakeAgent([
       {
         type: "emit",
@@ -301,7 +301,7 @@ describe("MCP Tier 3 run resources", () => {
       const runId = started.payload.runId as string;
 
       for (let i = 0; i < 80; i++) {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         if (detail.status === "succeeded" || detail.status === "failed") break;
         await new Promise((r) => setTimeout(r, 25));
       }
@@ -348,7 +348,7 @@ describe("MCP Tier 3 run resources", () => {
     async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-sub-"));
     const store = createRunStore({ rootDir: root });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const freeTextPrompt = {
       kind: "free_text" as const,
       id: "prompt-1",
@@ -420,7 +420,7 @@ describe("MCP Tier 3 run resources", () => {
       await mcpSessionCall(base, sessionId, "resources/subscribe", { uri });
 
       for (let i = 0; i < 120; i++) {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         if (detail.stages.some((s) => s.status === "waiting_for_input")) break;
         await new Promise((r) => setTimeout(r, 25));
       }

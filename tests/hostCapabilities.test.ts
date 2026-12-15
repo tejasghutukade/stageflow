@@ -341,9 +341,9 @@ describe("validation and stored runs", () => {
       const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline });
       expect(started.ok).toBe(true);
       if (!started.ok) return;
-      await waitFor(async () => (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "worker")?.status === "failed");
-      await markStageInterrupted({ store, runId: started.runId, stageId: "worker", reason: "orphaned_no_worker", status: "interrupted" });
-      await store.updateRunStatus(started.runId, "running");
+      await waitFor(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "worker")?.status === "failed");
+      await markStageInterrupted({ owner: LOCAL_OWNER, store, runId: started.runId, stageId: "worker", reason: "orphaned_no_worker", status: "interrupted" });
+      await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
       const sessionFile = attemptSessionPath(store.getWorkspaceDir(started.runId), "worker", 1);
       await mkdir(path.dirname(sessionFile), { recursive: true });
       await writeFile(sessionFile, '{"role":"assistant","text":"partial"}\n');
@@ -351,8 +351,8 @@ describe("validation and stored runs", () => {
       await writeFile(path.join(root, "stageflow.yaml"), "version: 1\ncatalog:\n  pipelines:\n    - .\n  tasks: []\nagent: claude\n");
       vi.stubEnv(DISABLED, "agent_backend:claude");
       await manager.resumeTimedOutStage(started.runId, "worker");
-      await waitFor(async () => (await store.readRunMeta(started.runId)).status === "failed");
-      const worker = (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "worker");
+      await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "failed");
+      const worker = (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "worker");
       expect(worker?.events.at(-1)).toMatchObject({ event: "failed" });
       expect(worker?.events.at(-1)?.reason).toMatch(/^stage\.capability_unavailable: .*agent_backend:claude/);
     } finally {

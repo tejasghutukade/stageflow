@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.38] - 2026-12-15
+
+### Changed
+- **Breaking for other `RunStore` implementations:** every `RunStore` method that reads or writes an owner's rows takes that owner first: the run, stage, attempt, envelope, event, verification, feedback-loop, replay and fork-generation methods (`readRun(owner, runId)`, `appendStageEvent(owner, runId, …)`, …), `getRunBySubmission`, `findRunByDispatchKey`, and the trigger and project methods. `listRuns(owner, filter?)`, `listRunStatRows(owner, filter)`, `listRunOverviewRows(owner, since)`, `listInterruptedStageExecutions(owner)`, `listTriggers(owner)` and `listRegisteredProjects(owner)` return only that owner's rows; `ListRunsFilter.owner` and `ListRunStatsFilter.owner` are gone. A run, trigger or project of another owner reads as missing: a call that fails for a missing run throws `Run not found: <runId>`, and the reads that answer a missing run with nothing do the same for another owner's run. `RunTerminalEvent` carries the run's owner. `createRun` keeps `input.owner`; `getWorkspaceDir` takes no owner. See [Kernel interfaces](docs/kernel-interfaces.md#owner-scope).
+- Host sweeps that need every owner use new methods whose names say so: `listRunsAllOwners(filter?)`, `listInterruptedStageExecutionsAllOwners()` (both return `{ owner, row }` items) and `readRunOwnerAllOwners(runId)`. Recovery at Host start, the retention sweep, the archive, the update preflight's waiting-gate count, the health check, and browser session and profile-lock sweeps use them; everything else passes the owner it holds (the request's, the run's, or the Host's for trigger sources).
+- `defineRunStoreConformance` checks every call that takes a run id under the wrong owner, the owner-scoped lists and the sweeps.
+- Migration 045 adds `owner_scope` to triggers and trigger fires and keys trigger adapter state and registered projects per owner. Existing rows are the local owner.
+- Internal: stage workers get the run's owner from the Host (`--owner`) instead of reading it from the run; no behaviour change for local runs.
+
 ## [0.73.37] - 2026-12-15
 
 ### Added

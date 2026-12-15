@@ -19,6 +19,7 @@ import { ensureGlobalHome, globalStageflowHome } from "../project/globalHome.js"
 import type { RunMeta, RunStore } from "../runstore/port.js";
 import type { TaskFile } from "../types/task.js";
 import type { WorkspaceBinding } from "./workspaceBinding.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type StartFailureCode =
   | "busy_capacity"
@@ -228,10 +229,11 @@ export async function reclaimWorkspaceBinding(
 
 export async function reclaimWorkspaceOnRunSucceeded(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
 ): Promise<void> {
   try {
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(owner, runId);
     await reclaimWorkspaceBinding(meta, { keepRunBranch: true });
   } catch (err) {
     console.error(

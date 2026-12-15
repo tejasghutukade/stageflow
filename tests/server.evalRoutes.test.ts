@@ -163,7 +163,7 @@ async function setup(opts: { sampleSourceDir?: string } = {}): Promise<Harness> 
   await writeFile(path.join(root, "evals", "review.eval.yaml"), evalYaml());
 
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const runner = fakeRunner({ verdict: () => "ok", delayMs: 0 });
   let engineFactory: () => EvalEngine = () => new FakeEngine();
   const evalRunManager = new EvalRunManager({

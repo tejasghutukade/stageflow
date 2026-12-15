@@ -18,6 +18,7 @@ import {
   listArtifactNames,
   stageLogPath,
 } from "../workspaceLayout.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 
 export { listArtifactNames };
 
@@ -48,10 +49,11 @@ export async function loadStageSnapshotFromDisk(
   workspaceDir: string,
   stageId: string,
   store?: import("../port.js").RunStore,
+  owner?: OwnerScope,
   runId?: string,
 ): Promise<StageSnapshot> {
-  if (store !== undefined && runId !== undefined) {
-    return buildStageSnapshotFromStore(store, runId, stageId, workspaceDir);
+  if (store !== undefined && owner !== undefined && runId !== undefined) {
+    return buildStageSnapshotFromStore(store, owner, runId, stageId, workspaceDir);
   }
 
   const events = await readStageLogFromDisk(workspaceDir, stageId);

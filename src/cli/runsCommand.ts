@@ -44,6 +44,7 @@ import {
   AskOperatorError,
   parseAskOperatorAnswer,
 } from "../tools/askOperator.js";
+import { type OwnerScope, LOCAL_OWNER } from "../owner/ownerScope.js";
 
 export const RUNS_USAGE = `Usage:
   sf runs list [--status created|queued|running|succeeded|failed|cancelled] [--since <iso>] [--pipeline <id-or-path>] [--json]
@@ -506,6 +507,7 @@ export async function runRunsCommand(
       if (parsed.pipeline !== undefined) filter.pipeline = parsed.pipeline;
       const runs = await runsCall(() =>
         getStore().listRuns(
+          LOCAL_OWNER,
           Object.keys(filter).length > 0 ? filter : undefined,
         ),
       );
@@ -532,7 +534,7 @@ export async function runRunsCommand(
         return usageError(out, "Missing --run (or --from <sf-run.json>)");
       }
       try {
-        const detail = await runsCall(() => getStore().readRun(runId));
+        const detail = await runsCall(() => getStore().readRun(LOCAL_OWNER, runId));
         const projection = projectRun(detail);
         if (parsed.json) {
           printJson(out, {
@@ -572,6 +574,7 @@ export async function runRunsCommand(
         const history = await runsCall(() =>
           readStageVerificationHistory(
             getStore(),
+            LOCAL_OWNER,
             verifyRunId,
             verifyStageId,
           ),
@@ -596,7 +599,7 @@ export async function runRunsCommand(
 
     case "waiting": {
       const waiting = await runsCall(() =>
-        projectWaitingGates(getStore(), {
+        projectWaitingGates(getStore(), LOCAL_OWNER, {
           runId: parsed.runId,
         }),
       );
@@ -643,6 +646,7 @@ export async function runRunsCommand(
         const result = await runsCall(() =>
           waitRun({
             store: getStore(),
+            owner: LOCAL_OWNER,
             runId,
             timeoutMs: parsed.timeoutMs,
             until: untilRaw,
@@ -680,7 +684,7 @@ export async function runRunsCommand(
                   : "The run finished.";
           try {
             const detail = await runsCall(() =>
-              getStore().readRun(result.run.run_id),
+              getStore().readRun(LOCAL_OWNER, result.run.run_id),
             );
             out.log(
               `${headline}\n\n${formatRunShow(detail, {

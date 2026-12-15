@@ -93,7 +93,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         runId === undefined && scopePath !== undefined
           ? (findProjectRoot(path.resolve(cwd, scopePath)) ?? path.resolve(cwd, scopePath))
           : undefined;
-      const waiting = await controlDep(() => projectWaitingGates(store, { runId, projectRoot, owner: getRequestOwner() }));
+      const waiting = await controlDep(() => projectWaitingGates(store, getRequestOwner(), { runId, projectRoot }));
       if (detail === "summary") {
         const runs = waiting.map((item) => ({
           runId: item.runId as string,
@@ -207,7 +207,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       if (view === "verification") {
         try {
           return textResult(
-            await controlDep(() => readStageVerificationHistory(store, runId, stageId)),
+            await controlDep(() => readStageVerificationHistory(store, getRequestOwner(), runId, stageId)),
           );
         } catch (err) {
           const mapped = mapStoreLookupError(err, { policy: "run" });
@@ -215,19 +215,19 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
         }
       }
       try {
-        await controlDep(() => store.readRunMeta(runId));
+        await controlDep(() => store.readRunMeta(getRequestOwner(), runId));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });
         return textResult({ error: mapped.error, status: 404 }, true);
       }
       try {
-        const detail = await controlDep(() => store.readRun(runId));
+        const detail = await controlDep(() => store.readRun(getRequestOwner(), runId));
         const stage = detail.stages.find((s) => s.stage_id === stageId);
         if (!stage) {
           return textResult({ error: `Stage not found: ${stageId}`, status: 404 }, true);
         }
         if (view === "events") {
-          const events = await controlDep(() => store.listStageEvents(runId, stageId, attempt));
+          const events = await controlDep(() => store.listStageEvents(getRequestOwner(), runId, stageId, attempt));
           return textResult({ runId, stageId, attempt, events });
         }
         if (view === "log") {
@@ -247,7 +247,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
             ...(tail.truncated ? { truncated: true, earliest_offset: tail.earliestOffset } : {}),
           });
         }
-        const envelope = await controlDep(() => store.readEnvelope(runId, stageId, attempt));
+        const envelope = await controlDep(() => store.readEnvelope(getRequestOwner(), runId, stageId, attempt));
         return textResult({ runId, stageId, attempt, envelope });
       } catch (err) {
         const mapped = mapStoreLookupError(

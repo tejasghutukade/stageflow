@@ -115,7 +115,7 @@ async function start(s: ReturnType<typeof setup>) {
   const started = await s.manager.startRun({ owner: LOCAL_OWNER,  task: path.resolve("tests/fixtures/tasks/sample.task.yaml"), pipeline: FIXTURE });
   if (!started.ok) throw new Error(JSON.stringify(started));
   const status = async (id: string) =>
-    (await s.store.readRun(started.runId)).stages.find((x) => x.stage_id === id);
+    (await s.store.readRun(LOCAL_OWNER, started.runId)).stages.find((x) => x.stage_id === id);
   return { started, status };
 }
 
@@ -141,7 +141,7 @@ describe("browser human login stage", () => {
     });
     const { started, status } = await start(s);
     await waitFor(async () => (await status("login"))?.status === "waiting_for_input");
-    const detail = await s.store.readRun(started.runId);
+    const detail = await s.store.readRun(LOCAL_OWNER, started.runId);
     const prompt = detail.stages.find((x) => x.stage_id === "login")!.pending_prompt as Record<string, unknown>;
     expect(prompt).toMatchObject({
       kind: "confirm",
@@ -227,7 +227,7 @@ describe("browser human login stage", () => {
     expect(closes(s.calls).filter((c) => c.env.AGENT_BROWSER_HEADED === "1")).toEqual([]);
     expect((await s.locks.holder({ scope: "local", name: "acct" }))?.runId).toBe(started.runId);
 
-    const pending = (await s.store.readRun(started.runId)).stages.find((x) => x.stage_id === "login")!.pending_prompt!;
+    const pending = (await s.store.readRun(LOCAL_OWNER, started.runId)).stages.find((x) => x.stage_id === "login")!.pending_prompt!;
     await s.manager.deliverAnswer(started.runId, "login", { promptId: pending.id, kind: "confirm", decision: "accept" });
     const result = await started.done;
     expect(result.ok).toBe(true);

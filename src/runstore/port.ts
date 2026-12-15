@@ -82,6 +82,8 @@ export type RunIdentity = {
 };
 
 export type RunTerminalEvent = {
+  /** The owner that started the run. */
+  owner: OwnerScope;
   runId: string;
   status: "succeeded" | "failed" | "cancelled";
   finishedAt: string;
@@ -553,8 +555,6 @@ export type ListRunsFilter = {
   caller_id?: string;
   /** Default (undefined) hides eval stage runs; `"any"` includes them; `"eval"` returns only them. */
   origin?: Extract<RunOrigin, "eval"> | "any";
-  /** Only runs this owner started. Default: every owner's runs. */
-  owner?: OwnerScope;
 };
 
 /** Light rows for run_stats. Inclusive window on created_at. Eval-origin runs are omitted. */
@@ -569,16 +569,11 @@ export type ListRunStatsFilter = {
   until: string;
   status?: RunStatus;
   pipeline?: string;
-  /** Only runs this owner started. Default: every owner's runs. */
-  owner?: OwnerScope;
 };
 
-/**
- * Persistence port for pipeline run state.
- * Call sites should prefer CreatedRun.workspaceDir from createRun over
- * getWorkspaceDir; the latter returns the opaque run workspace root when a
- * run id is all you have (catalog / rehydrate).
- */
+/** A row from a sweep across every owner, with the owner to pass to the run's other calls. */
+export type OwnedRow<T> = { owner: OwnerScope; row: T };
+
 /** One trigger fire: the run it started, or for a failed fire no run and an error code. */
 export type TriggerFireRecord = {
   fired_at: string;
@@ -587,6 +582,15 @@ export type TriggerFireRecord = {
   error?: string;
 };
 
+/**
+ * Persistence port for pipeline run state.
+ * Every call that reads or writes an owner's rows takes that owner first. A run, trigger or
+ * project of another owner reads as missing (`Run not found: …` for a run). Sweeps that need
+ * every owner use the `…AllOwners` methods.
+ * Call sites should prefer CreatedRun.workspaceDir from createRun over
+ * getWorkspaceDir; the latter returns the opaque run workspace root when a
+ * run id is all you have (catalog / rehydrate).
+ */
 export interface RunStore {
   /** Pipeline revisions that runs pin. */
   readonly revisions: RevisionStore;
@@ -603,22 +607,24 @@ export interface RunStore {
    * Only SqliteRunStore implements this; callers must not open a second raw connection.
    */
   snapshotInto(destPath: string): Promise<{ userVersion: number }>;
-  getRunBySubmission(key: string): Promise<RunSubmissionRecord | null>;
+  getRunBySubmission(owner: OwnerScope, key: string): Promise<RunSubmissionRecord | null>;
   createRun(input: CreateRunInput): Promise<CreatedRun>;
-  findRunByDispatchKey?(dispatchKey: string): Promise<CreatedRun | undefined>;
-  updateRunStatus(runId: string, status: RunStatus): Promise<void>;
+  findRunByDispatchKey?(owner: OwnerScope, dispatchKey: string): Promise<CreatedRun | undefined>;
+  updateRunStatus(owner: OwnerScope, runId: string, status: RunStatus): Promise<void>;
   /**
    * Conditional status update (CAS): sets `status` only when the row currently
    * has `expectedStatus`. Returns false when the run exists but status differs;
    * throws when the run is missing.
    */
   tryUpdateRunStatus(
+    owner: OwnerScope,
     runId: string,
     status: RunStatus,
     expectedStatus: RunStatus,
   ): Promise<boolean>;
   /** Patch workspace-binding columns on an existing run (queued → materialize). */
   patchRunWorkspaceBinding(
+    owner: OwnerScope,
     runId: string,
     patch: {
       checkoutRoot?: string;
@@ -630,23 +636,26 @@ export interface RunStore {
   ): Promise<void>;
   /** Append resolved config origin records (MCP / skill / verify). Dedupes by name+origin+path. */
   appendConfigOrigins(
+    owner: OwnerScope,
     runId: string,
     origins: ConfigOriginRecord[],
   ): Promise<void>;
-  setCancelReason(runId: string, reason: string): Promise<void>;
+  setCancelReason(owner: OwnerScope, runId: string, reason: string): Promise<void>;
   /** Persist cached disk usage for `listRuns` (never measured inside listRuns). */
   setRunDiskUsage(
+    owner: OwnerScope,
     runId: string,
     diskBytes: number,
     measuredAt: string,
   ): Promise<void>;
   /** Record that SLIM reclaim completed for this run (R18 idempotency gate). */
-  setSlimmedAt(runId: string, slimmedAt: string): Promise<void>;
+  setSlimmedAt(owner: OwnerScope, runId: string, slimmedAt: string): Promise<void>;
   /**
    * Expire every indexed artifact of a run. A missing run updates nothing.
    * Published rows are left alone. A second call does not change expired_at.
    */
   markIndexedArtifactsExpired(
+    owner: OwnerScope,
     runId: string,
     reason: ArtifactExpiredReason,
     now: string,
@@ -656,12 +665,12 @@ export interface RunStore {
    * file is larger than maxBytes. Returns the keys marked in this call.
    * Files that are still present stay available.
    */
-  markSlimmedIndexedArtifacts(runId: string, maxBytes: number, now: string): Promise<string[]>;
+  markSlimmedIndexedArtifacts(owner: OwnerScope, runId: string, maxBytes: number, now: string): Promise<string[]>;
   /**
    * If slim did not remove the files, clear run_slimmed on keys from this
    * attempt whose files are still in the attempt artifacts directory.
    */
-  restorePresentSlimmedIndexedArtifacts(runId: string, keys: readonly string[]): Promise<void>;
+  restorePresentSlimmedIndexedArtifacts(owner: OwnerScope, runId: string, keys: readonly string[]): Promise<void>;
   /**
    * Mark up to `limit` available indexed artifacts whose contained file is
    * missing, or whose run row is gone. Resumes after the previous batch and
@@ -671,42 +680,53 @@ export interface RunStore {
    */
   repairMissingIndexedArtifacts(owner: OwnerScope, now: string, limit?: number): Promise<void>;
   /** Hard-delete every run-scoped row. Throws `Run not found: …` when missing. */
-  deleteRun(runId: string): Promise<void>;
-  readRunMeta(runId: string): Promise<RunMeta>;
+  deleteRun(owner: OwnerScope, runId: string): Promise<void>;
+  readRunMeta(owner: OwnerScope, runId: string): Promise<RunMeta>;
+  /**
+   * The owner that started the run, or undefined when there is no such run. Only for Host sweeps that
+   * hold a run id and nothing else (browser sessions and profile locks).
+   */
+  readRunOwnerAllOwners(runId: string): Promise<OwnerScope | undefined>;
   /** Stored `runs.origin`, including `ui` / `cli` / `mcp` omitted from run meta. */
-  readRunOrigin(runId: string): Promise<string | null>;
+  readRunOrigin(owner: OwnerScope, runId: string): Promise<string | null>;
   /** The few run fields other domains key on, or undefined when the run is gone. Eval runs included. */
-  readRunIdentity(runId: string): Promise<RunIdentity | undefined>;
-  readTaskYaml(runId: string): Promise<string>;
-  readPipelineBody(runId: string): Promise<string | null>;
+  readRunIdentity(owner: OwnerScope, runId: string): Promise<RunIdentity | undefined>;
+  readTaskYaml(owner: OwnerScope, runId: string): Promise<string>;
+  readPipelineBody(owner: OwnerScope, runId: string): Promise<string | null>;
   /**
    * Atomic replace of the `run_manifest` JSON blob (build → redact → write).
    * Pass `null` to clear.
    */
-  updateRunManifest(runId: string, manifest: unknown): Promise<void>;
+  updateRunManifest(owner: OwnerScope, runId: string, manifest: unknown): Promise<void>;
   /** Opaque run workspace root for agents and artifact tools. */
   getWorkspaceDir(runId: string): string;
-  ensureStageWorkspace(runId: string, stageId: string): Promise<void>;
+  ensureStageWorkspace(owner: OwnerScope, runId: string, stageId: string): Promise<void>;
   ensureAttemptWorkspace(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
   ): Promise<void>;
-  createStageExecution(runId: string, stageId: string): Promise<StageExecution>;
-  listStageExecutions(runId: string, stageId: string): Promise<StageExecution[]>;
+  createStageExecution(owner: OwnerScope, runId: string, stageId: string): Promise<StageExecution>;
+  listStageExecutions(owner: OwnerScope, runId: string, stageId: string): Promise<StageExecution[]>;
   getLatestStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<StageExecution | null>;
-  countStageAttempts(runId: string, stageId: string): Promise<number>;
+  countStageAttempts(owner: OwnerScope, runId: string, stageId: string): Promise<number>;
   getStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
   ): Promise<StageExecution>;
   /** Latest attempt rows whose status is `interrupted` (targeted scan; not listRuns). */
-  listInterruptedStageExecutions(): Promise<StageExecution[]>;
+  listInterruptedStageExecutions(owner: OwnerScope): Promise<StageExecution[]>;
+  /** `listInterruptedStageExecutions` for every owner, for the Host-start sweep. */
+  listInterruptedStageExecutionsAllOwners(): Promise<OwnedRow<StageExecution>[]>;
   updateStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
@@ -714,6 +734,7 @@ export interface RunStore {
   ): Promise<void>;
   /** Create or update evidence for one check in a stage execution attempt. */
   upsertVerificationCheckResult(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     result: VerificationCheckResultPatch,
@@ -724,114 +745,133 @@ export interface RunStore {
    * attempts for the stage; callers may pass an attempt to inspect one retry.
    */
   listVerificationCheckResults(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<VerificationCheckResult[]>;
   writeEnvelope(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     envelope: StageEnvelope,
     options?: { attempt?: number },
   ): Promise<void>;
   readEnvelope(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<StageEnvelope>;
   appendStageEvent(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     event: StageLogLine,
     options?: { attempt?: number },
   ): Promise<void>;
   listStageEvents(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<StageLogEvent[]>;
-  listRuns(filter?: ListRunsFilter): Promise<RunSummary[]>;
+  /** This owner's runs. */
+  listRuns(owner: OwnerScope, filter?: ListRunsFilter): Promise<RunSummary[]>;
+  /** `listRuns` for every owner, for Host-wide sweeps (recovery at Host start, retention, backup). */
+  listRunsAllOwners(filter?: ListRunsFilter): Promise<OwnedRow<RunSummary>[]>;
   /** Status, pipeline and created_at only. No stages. Eval-origin runs are omitted. */
-  listRunStatRows(filter: ListRunStatsFilter): Promise<RunStatRow[]>;
+  listRunStatRows(owner: OwnerScope, filter: ListRunStatsFilter): Promise<RunStatRow[]>;
   /** One light row per run created at or after `since` (ISO), newest first, with summed stage cost. No stages are loaded. */
-  listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]>;
+  listRunOverviewRows(owner: OwnerScope, since: string): Promise<OverviewRunRow[]>;
   /** Idempotent upsert; returns the realpath/resolve-normalized absolute key. */
-  ensureProject(absPath: string): Promise<string>;
-  /** Absolute roots from the durable projects registry. */
-  listRegisteredProjects(): Promise<string[]>;
+  ensureProject(owner: OwnerScope, absPath: string): Promise<string>;
+  /** Absolute roots this owner registered. */
+  listRegisteredProjects(owner: OwnerScope): Promise<string[]>;
   /** Idempotent create-or-update of a trigger's catalog registration. */
-  upsertTrigger(input: UpsertTriggerInput): Promise<TriggerRecord>;
-  getTrigger(id: string): Promise<TriggerRecord | null>;
-  listTriggers(): Promise<TriggerRecord[]>;
+  upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord>;
+  getTrigger(owner: OwnerScope, id: string): Promise<TriggerRecord | null>;
+  listTriggers(owner: OwnerScope): Promise<TriggerRecord[]>;
   /** Record a fire: stamps last_fired_at/last_run_id and appends trigger_fires. Throws if the trigger is missing. */
-  recordTriggerFired(id: string, runId: string): Promise<void>;
+  recordTriggerFired(owner: OwnerScope, id: string, runId: string): Promise<void>;
   /** Record a fire that started no run, such as one whose revision or channel is not stored. */
-  recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void>;
+  recordTriggerFireFailed(owner: OwnerScope, id: string, failure: { code: string; message: string }): Promise<void>;
   /** Newest first. */
-  listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]>;
+  listTriggerFires(owner: OwnerScope, triggerId: string, limit: number): Promise<TriggerFireRecord[]>;
   /** Persist the next computed fire time for a schedule-kind trigger. Throws if the trigger is missing. */
-  setTriggerNextRun(id: string, nextRunAt: string): Promise<void>;
+  setTriggerNextRun(owner: OwnerScope, id: string, nextRunAt: string): Promise<void>;
   /** Read a single adapter-owned state value for a trigger, or null if unset. */
-  getTriggerAdapterState(triggerId: string, key: string): Promise<string | null>;
+  getTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string): Promise<string | null>;
   getTriggerAdapterStateMeta(
+    owner: OwnerScope,
     triggerId: string,
     key: string,
   ): Promise<{ value: string; updated_at: string } | null>;
   /** Upsert a single adapter-owned state value for a trigger. */
-  setTriggerAdapterState(triggerId: string, key: string, value: string): Promise<void>;
-  readRun(runId: string): Promise<RunDetail>;
-  updatePipelineDag(runId: string, dag: RunPipelineDagSnapshot): Promise<void>;
+  setTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string, value: string): Promise<void>;
+  readRun(owner: OwnerScope, runId: string): Promise<RunDetail>;
+  updatePipelineDag(owner: OwnerScope, runId: string, dag: RunPipelineDagSnapshot): Promise<void>;
   createFeedbackLoop(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackLoopInput,
   ): Promise<FeedbackLoopRecord>;
-  getFeedbackLoop(runId: string, loopId: string): Promise<FeedbackLoopRecord>;
-  listFeedbackLoops(runId: string): Promise<FeedbackLoopRecord[]>;
+  getFeedbackLoop(owner: OwnerScope, runId: string, loopId: string): Promise<FeedbackLoopRecord>;
+  listFeedbackLoops(owner: OwnerScope, runId: string): Promise<FeedbackLoopRecord[]>;
   /**
    * Patch a feedback loop. When `expectedState` is set, the update is conditional
    * (CAS): returns false if the row exists but state does not match.
    * Throws if the loop is missing.
    */
   updateFeedbackLoop(
+    owner: OwnerScope,
     runId: string,
     loopId: string,
     patch: FeedbackLoopPatch,
     options?: { expectedState?: FeedbackLoopState },
   ): Promise<boolean>;
   createFeedbackReplay(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackReplayInput,
   ): Promise<FeedbackReplayRecord>;
-  getFeedbackReplay(runId: string, replayId: string): Promise<FeedbackReplayRecord>;
-  listFeedbackReplays(runId: string, loopId: string): Promise<FeedbackReplayRecord[]>;
+  getFeedbackReplay(owner: OwnerScope, runId: string, replayId: string): Promise<FeedbackReplayRecord>;
+  listFeedbackReplays(owner: OwnerScope, runId: string, loopId: string): Promise<FeedbackReplayRecord[]>;
   updateFeedbackReplay(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
     patch: FeedbackReplayPatch,
   ): Promise<void>;
   createFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackReplayStagePassInput,
   ): Promise<FeedbackReplayStagePassRecord>;
   listFeedbackReplayStagePasses(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
   ): Promise<FeedbackReplayStagePassRecord[]>;
   updateFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
     stageId: string,
     patch: FeedbackReplayStagePassPatch,
   ): Promise<void>;
   createForkGeneration(
+    owner: OwnerScope,
     runId: string,
     input: CreateForkGenerationInput,
   ): Promise<ForkGenerationRecord>;
   listForkGenerations(
+    owner: OwnerScope,
     runId: string,
     options?: { replayId?: string; forkParentStageId?: string },
   ): Promise<ForkGenerationRecord[]>;
   updateForkGeneration(
+    owner: OwnerScope,
     runId: string,
     generationId: string,
     patch: ForkGenerationPatch,

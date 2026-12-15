@@ -350,7 +350,7 @@ export class GithubPollSource implements TriggerSourcePort {
   private async cancelAll(): Promise<void> {
     await this.timers.cancel(this.owner, GITHUB_POLL_RECONCILE_TIMER_ID);
     try {
-      const matches = await listCatalogTriggerMatches({ store: this.store, bootCwd: this.cwd, sourceRootsOnly: true });
+      const matches = await listCatalogTriggerMatches({ store: this.store, owner: this.owner, bootCwd: this.cwd, sourceRootsOnly: true });
       for (const [, group] of this.discover(matches)) {
         for (const match of group) {
           await this.timers.cancel(
@@ -395,13 +395,13 @@ export class GithubPollSource implements TriggerSourcePort {
         payload: { source: "github_poll" },
       });
       const catalogTriggers = yield* Effect.tryPromise(() =>
-        listCatalogTriggerMatches({ store: source.store, bootCwd: source.cwd, sourceRootsOnly: true }),
+        listCatalogTriggerMatches({ store: source.store, owner: source.owner, bootCwd: source.cwd, sourceRootsOnly: true }),
       );
       const wanted = new Set<string>();
       for (const [, group] of source.discover(catalogTriggers)) {
         for (const match of group) {
           const storeId = triggerStoreId(match.project_root, match.definition.id);
-          yield* runStore.upsertTrigger({ id: storeId, definitionRef: match.definition_ref, enabled: true });
+          yield* runStore.upsertTrigger(source.owner, { id: storeId, definitionRef: match.definition_ref, enabled: true });
           const timerId = githubPollTimerId(storeId);
           wanted.add(timerId);
           // A timer this process already armed is left alone: `set` would move its due time.
@@ -428,7 +428,7 @@ export class GithubPollSource implements TriggerSourcePort {
       if (onFire === undefined || source.intervalMs <= 0) return;
       const payload = timer.payload as PollPayload;
       const catalogTriggers = yield* Effect.tryPromise(() =>
-        listCatalogTriggerMatches({ store: source.store, bootCwd: source.cwd, sourceRootsOnly: true }),
+        listCatalogTriggerMatches({ store: source.store, owner: source.owner, bootCwd: source.cwd, sourceRootsOnly: true }),
       ).pipe(Effect.catch(() => Effect.succeed([] as CatalogTriggerMatch[])));
       let found: { repo: string; matches: CatalogTriggerMatch[] } | undefined;
       for (const [repo, matches] of source.discover(catalogTriggers)) {
@@ -458,10 +458,12 @@ export class GithubPollSource implements TriggerSourcePort {
   async tick(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
     const catalogTriggers = await listCatalogTriggerMatches({
       store: this.store,
+      owner: this.owner,
       bootCwd: this.cwd,
       sourceRootsOnly: true,
     });
     const groups = this.discover(catalogTriggers);
+    const storeOwner = this.owner;
 
     for (const [repo, matches] of groups) {
       for (const match of matches) {
@@ -469,7 +471,7 @@ export class GithubPollSource implements TriggerSourcePort {
           this.store,
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.upsertTrigger({
+            yield* runStore.upsertTrigger(storeOwner, {
               id: triggerStoreId(match.project_root, match.definition.id),
               definitionRef: match.definition_ref,
               enabled: true,
@@ -532,11 +534,12 @@ export class GithubPollSource implements TriggerSourcePort {
     }
 
     const adapterId = `github:${repo}`;
+    const storeOwner = this.owner;
     const etag = await runWithStore(
       this.store,
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        return yield* runStore.getTriggerAdapterState(adapterId, "etag");
+        return yield* runStore.getTriggerAdapterState(storeOwner, adapterId, "etag");
       }),
     );
     const cursor = parseCursor(
@@ -544,7 +547,7 @@ export class GithubPollSource implements TriggerSourcePort {
         this.store,
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          return yield* runStore.getTriggerAdapterState(adapterId, "cursor");
+          return yield* runStore.getTriggerAdapterState(storeOwner, adapterId, "cursor");
         }),
       ),
     );
@@ -552,7 +555,7 @@ export class GithubPollSource implements TriggerSourcePort {
       this.store,
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        return yield* runStore.getTriggerAdapterState(adapterId, "heads");
+        return yield* runStore.getTriggerAdapterState(storeOwner, adapterId, "heads");
       }),
     );
     let heads = parseHeads(headsRaw);
@@ -582,7 +585,7 @@ export class GithubPollSource implements TriggerSourcePort {
         this.store,
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.setTriggerAdapterState(adapterId, "etag", response.etag!);
+          yield* runStore.setTriggerAdapterState(storeOwner, adapterId, "etag", response.etag!);
         }),
       );
     }
@@ -599,8 +602,9 @@ export class GithubPollSource implements TriggerSourcePort {
         this.store,
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
+          yield* runStore.setTriggerAdapterState(storeOwner, adapterId, "heads", JSON.stringify(heads));
           yield* runStore.setTriggerAdapterState(
+            storeOwner,
             adapterId,
             "cursor",
             JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),
@@ -632,8 +636,9 @@ export class GithubPollSource implements TriggerSourcePort {
       this.store,
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.setTriggerAdapterState(adapterId, "heads", JSON.stringify(heads));
+        yield* runStore.setTriggerAdapterState(storeOwner, adapterId, "heads", JSON.stringify(heads));
         yield* runStore.setTriggerAdapterState(
+          storeOwner,
           adapterId,
           "cursor",
           JSON.stringify({ updatedAt: newest.updated_at, number: newest.number }),

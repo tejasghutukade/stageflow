@@ -6,6 +6,7 @@ import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffec
 import { getRunChangeBusFromWrappedStore } from "../runtime/runChangeBus.js";
 import { mapStoreLookupError } from "../server/operatorResults.js";
 import { projectRun } from "../projection/projectRun.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type WaitUntil = "any" | "waiting" | "terminal";
 
@@ -40,6 +41,8 @@ export type WaitRunResult = WaitRunSuccess | WaitRunFailure;
 
 export type WaitRunOpts = {
   store: Pick<RunStore, "readRun">;
+  /** The run's owner. */
+  owner: OwnerScope;
   runId: string;
   timeoutMs?: number;
   until?: WaitUntil;
@@ -146,7 +149,7 @@ export async function waitRun(opts: WaitRunOpts): Promise<WaitRunResult> {
 
   const readOnce = Effect.gen(function* () {
     const runStore = yield* RunStoreService;
-    return yield* runStore.readRun(opts.runId);
+    return yield* runStore.readRun(opts.owner, opts.runId);
   }).pipe(
     Effect.map((detail) => ({ ok: true as const, detail })),
     Effect.catch((error) => Effect.succeed({ ok: false as const, error })),

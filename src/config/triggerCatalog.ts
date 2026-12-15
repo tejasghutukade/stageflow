@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { getCatalogScanPaths } from "./browseCatalog.js";
 import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
@@ -13,6 +14,7 @@ import {
 import type { RunStore } from "../runstore/port.js";
 import type { TriggerFile } from "../types/trigger.js";
 import type { TriggerRecord } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type TriggerListItem = TriggerFile & {
   definition_ref: string;
@@ -39,12 +41,13 @@ export function triggerStoreId(wireProjectRoot: string, catalogId: string): stri
 
 export async function readTriggerStoreRecord(
   store: RunStore,
+  owner: OwnerScope,
   wireProjectRoot: string,
   catalogId: string,
 ): Promise<TriggerRecord | null> {
-  const namespaced = await store.getTrigger(triggerStoreId(wireProjectRoot, catalogId));
+  const namespaced = await store.getTrigger(owner, triggerStoreId(wireProjectRoot, catalogId));
   if (namespaced) return namespaced;
-  return store.getTrigger(catalogId);
+  return store.getTrigger(owner, catalogId);
 }
 
 async function catalogContextForRoot(root: CatalogRoot): Promise<CatalogContext | null> {
@@ -165,6 +168,7 @@ export async function loadCatalogTriggers(
   for (const match of matches) {
     const record = await readTriggerStoreRecord(
       store,
+      options.owner ?? getRequestOwner(),
       match.project_root,
       match.definition.id,
     );

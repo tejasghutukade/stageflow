@@ -15,6 +15,7 @@ import { readRunArtifactBytes } from "../runread/readArtifact.js";
 import { mapStoreLookupError } from "../server/operatorResults.js";
 import { imageResult, textResult } from "./toolResults.js";
 import { runFilesFlatSchema } from "../toolkit/runToolModes.js";
+import { getRequestOwner } from "../owner/context.js";
 
 function checkoutDep<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
@@ -49,7 +50,7 @@ export function registerCheckoutTools(
     async ({ runId, view, path: filePath, mode, maxBytes }) => {
       if (view === "artifact") {
         try {
-          const bytes = await checkoutDep(() => readRunArtifactBytes(store, runId, filePath!));
+          const bytes = await checkoutDep(() => readRunArtifactBytes(store, getRequestOwner(), runId, filePath!));
           const classified = classifyArtifactContent(filePath!, bytes);
           if (classified.kind === "image") {
             return imageResult(classified.mimeType, bytes, {
@@ -69,7 +70,7 @@ export function registerCheckoutTools(
       }
       if (view === "changes") {
         try {
-          const result = await checkoutDep(() => listCheckoutChanges(store, runId));
+          const result = await checkoutDep(() => listCheckoutChanges(store, getRequestOwner(), runId));
           if (!result.ok) return visibilityErrorResult(result);
           return textResult({ runId, changes: result.changes, truncated: result.truncated });
         } catch (err) {
@@ -80,7 +81,7 @@ export function registerCheckoutTools(
       if (view === "diff") {
         try {
           const result = await checkoutDep(() =>
-            getRunDiff(store, runId, { mode, path: filePath, maxBytes }),
+            getRunDiff(store, getRequestOwner(), runId, { mode, path: filePath, maxBytes }),
           );
           if (!result.ok) return visibilityErrorResult(result);
           return textResult({
@@ -98,7 +99,7 @@ export function registerCheckoutTools(
         }
       }
       try {
-        const result = await checkoutDep(() => readCheckoutFileBytes(store, runId, filePath!));
+        const result = await checkoutDep(() => readCheckoutFileBytes(store, getRequestOwner(), runId, filePath!));
         if (!result.ok) return visibilityErrorResult(result);
         const classified = classifyArtifactContent(filePath!, result.bytes);
         if (classified.kind === "image") {

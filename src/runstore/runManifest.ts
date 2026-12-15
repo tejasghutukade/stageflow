@@ -14,6 +14,7 @@ import {
 import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { CURRENT_SCHEMA_VERSION } from "./sqlite/migrations/index.js";
 import type { RunStore } from "./port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const RUN_MANIFEST_VERSION = 1 as const;
 
@@ -463,33 +464,36 @@ export function finaliseRunManifest(
 
 export async function readParsedRunManifest(
   store: Pick<RunStore, "readRunMeta">,
+  owner: OwnerScope,
   runId: string,
 ): Promise<RunManifest | null> {
-  const meta = await store.readRunMeta(runId);
+  const meta = await store.readRunMeta(owner, runId);
   return parseRunManifest(meta.run_manifest);
 }
 
 export async function patchRunManifest(
   store: Pick<RunStore, "readRunMeta" | "updateRunManifest">,
+  owner: OwnerScope,
   runId: string,
   mutate: (current: RunManifestV1) => RunManifestV1,
   namedSecrets?: readonly NamedSecret[],
 ): Promise<RunManifestV1 | null> {
-  const current = await readParsedRunManifest(store, runId);
+  const current = await readParsedRunManifest(store, owner, runId);
   if (current === null || current.manifest_version !== 1) return null;
   const next = redactRunManifest(mutate(current), {
     namedSecrets: namedSecrets ?? getNamedSecrets(),
   });
-  await store.updateRunManifest(runId, next);
+  await store.updateRunManifest(owner, runId, next);
   return next;
 }
 
 export async function finaliseStoredRunManifest(
   store: Pick<RunStore, "readRunMeta" | "updateRunManifest">,
+  owner: OwnerScope,
   runId: string,
   finalisedAt: string = new Date().toISOString(),
 ): Promise<void> {
-  await patchRunManifest(store, runId, (m) =>
+  await patchRunManifest(store, owner, runId, (m) =>
     m.finalised_at !== undefined ? m : finaliseRunManifest(m, finalisedAt),
   );
 }

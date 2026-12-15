@@ -26,6 +26,7 @@ import {
   withIsolatedHome,
 } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 async function jsonFetch(url: string, init?: RequestInit) {
   const res = await fetch(url, init);
   const body = await res.json().catch(() => ({}));
@@ -38,7 +39,7 @@ async function withServer(
   workshopOperatorHost?: ReturnType<typeof createWorkshopOperatorHost>,
 ) {
   const store = createRunStore({ rootDir: storeRoot });
-  await store.ensureProject(cwd);
+  await store.ensureProject(LOCAL_OWNER, cwd);
   const started = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd,

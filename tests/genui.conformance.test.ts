@@ -467,7 +467,7 @@ describe("generative UI conformance: save_card", () => {
     process.env.STAGEFLOW_HOME = home;
     resetGlobalStageflowHomeForTests();
     const store = createRunStore({ rootDir: home });
-    const project = await store.ensureProject(dir);
+    const project = await store.ensureProject(LOCAL_OWNER, dir);
     saveCleanups.push(async () => {
       await store.close().catch(() => undefined);
       await rm(home, { recursive: true, force: true });

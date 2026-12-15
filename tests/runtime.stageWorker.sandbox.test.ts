@@ -176,7 +176,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     });
 
     const opened = mockOpenStage("succeeded");
-    const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+    const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
 
     expect(outcome).toMatchObject({ ok: true });
     expect(opened[0]?.roots.containerName).toBeUndefined();
@@ -201,7 +201,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     });
 
     const opened = mockOpenStage("succeeded");
-    const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+    const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
 
     expect(outcome).toMatchObject({ ok: true });
     const containerName = opened[0]?.roots.containerName;
@@ -230,7 +230,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     });
 
     const opened = mockOpenStage("failed");
-    const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+    const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
 
     expect(outcome).toMatchObject({ ok: false });
     const containerName = opened[0]?.roots.containerName;
@@ -258,7 +258,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     });
 
     const opened = mockOpenStage("waiting");
-    const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+    const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
 
     expect(outcome).toEqual({ waiting: true });
     const containerName = opened[0]?.roots.containerName;
@@ -288,8 +288,8 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     const opened = mockOpenStage("succeeded");
 
     const [outcomeOne, outcomeTwo] = await Promise.all([
-      runStageWorker({ runId: run.runId, stageId: "work-a", rootDir: root }),
-      runStageWorker({ runId: run.runId, stageId: "work-b", rootDir: root }),
+      runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work-a", rootDir: root }),
+      runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work-b", rootDir: root }),
     ]);
 
     expect(outcomeOne).toMatchObject({ ok: true });
@@ -397,7 +397,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
       };
     });
 
-    const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+    const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
     expect(outcome).toMatchObject({ ok: true });
     expect(await readFile(path.join(attemptDir, "work", "hello.txt"), "utf8")).toBe("from-desk\n");
     expect(await readFile(path.join(attemptDir, "work", "from-bash.txt"), "utf8")).toBe("bash\n");
@@ -443,7 +443,7 @@ describe("runStageWorker — sandbox container lifecycle (bash-in-a-box)", () =>
     });
 
     try {
-      const outcome = await runStageWorker({ runId: run.runId, stageId: "work", rootDir: root });
+      const outcome = await runStageWorker({ owner: LOCAL_OWNER, runId: run.runId, stageId: "work", rootDir: root });
       expect(outcome.ok).toBe(false);
       if (outcome.ok === false) {
         expect(outcome.reason).toMatch(/copy/i);

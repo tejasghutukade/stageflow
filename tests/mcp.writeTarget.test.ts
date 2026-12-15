@@ -9,6 +9,7 @@ import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const exists = (p: string) => access(p).then(() => true, () => false);
 
 describe("MCP write tools target the Host workspace", () => {
@@ -122,7 +123,7 @@ describe("MCP write tools target the Host workspace", () => {
       );
       const registered = await mkdtemp(path.join(tmpdir(), "sf-wt-reg-"));
       try {
-        await store.ensureProject(registered);
+        await store.ensureProject(LOCAL_OWNER, registered);
         const dag = await mcpCall(base, "read_pipeline", { path: "pipelines/dag-demo.pipeline.yaml", view: "dag" });
         expect(dag.isError, JSON.stringify(dag.content)).toBe(false);
         expect(JSON.stringify(dag.payload)).toContain("dag-demo");
@@ -173,7 +174,7 @@ describe("MCP write tools target the Host workspace", () => {
       try {
         await mkdir(path.join(registered, "pipelines"), { recursive: true });
         await writeFile(path.join(registered, "pipelines", "both.pipeline.yaml"), pipelineYaml("from-registered"));
-        await store.ensureProject(registered);
+        await store.ensureProject(LOCAL_OWNER, registered);
         const dag = await mcpCall(base, "read_pipeline", { path: "pipelines/both.pipeline.yaml", view: "dag" });
         expect(dag.isError, JSON.stringify(dag.content)).toBe(false);
         expect(JSON.stringify(dag.payload)).toContain("from-registered");
@@ -191,7 +192,7 @@ describe("MCP write tools target the Host workspace", () => {
       await writeFile(outside, "id: outside\nstages: []\n");
       const registered = await mkdtemp(path.join(tmpdir(), "sf-wt-reg-"));
       try {
-        await store.ensureProject(registered);
+        await store.ensureProject(LOCAL_OWNER, registered);
         const dag = await mcpCall(base, "read_pipeline", {
           path: `../${path.basename(outside)}`,
           view: "dag",

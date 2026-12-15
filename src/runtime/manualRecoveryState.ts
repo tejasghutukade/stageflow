@@ -1,4 +1,5 @@
 import type { RunStore, StageSnapshot } from "../runstore/port.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /**
  * The derived recovery state of one stage. It deliberately separates the
@@ -22,13 +23,14 @@ export type ManualRecoveryEligibility =
  */
 export async function readManualRecoveryState(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
 ): Promise<ManualRecoveryState> {
   const [detail, meta, latestExecution] = await Promise.all([
-    store.readRun(runId),
-    store.readRunMeta(runId),
-    store.getLatestStageExecution(runId, stageId),
+    store.readRun(owner, runId),
+    store.readRunMeta(owner, runId),
+    store.getLatestStageExecution(owner, runId, stageId),
   ]);
   const stage = detail.stages.find((item) => item.stage_id === stageId);
   if (!stage) return { kind: "stage_not_found" };
@@ -43,6 +45,7 @@ export async function readManualRecoveryState(
   if (latestExecution === null) return { kind: "not_verification_failure" };
 
   const events = await store.listStageEvents(
+    owner,
     runId,
     stageId,
     latestExecution.attempt,
