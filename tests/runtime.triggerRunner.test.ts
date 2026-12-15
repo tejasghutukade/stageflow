@@ -68,7 +68,7 @@ describe("fireTrigger", () => {
 
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-home-"));
       const store = createRunStore({ rootDir: homeRoot });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const runManager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, cwd: root, store });
@@ -83,11 +83,11 @@ describe("fireTrigger", () => {
 
       await result.done;
 
-      const trigger = await store.getTrigger(triggerStoreId(wireRoot, "manual-hello-world"));
+      const trigger = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "manual-hello-world"));
       expect(trigger?.last_run_id).toBe(result.runId);
       expect(trigger?.last_fired_at).toEqual(expect.any(String));
 
-      const run = await store.readRun(result.runId);
+      const run = await store.readRun(LOCAL_OWNER, result.runId);
       expect(run.pipeline_id).toBe("hello");
       expect(run.task_id).toBe("my-task");
 
@@ -134,7 +134,7 @@ describe("fireTrigger", () => {
 
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-home-"));
       const store = createRunStore({ rootDir: homeRoot });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
       const runManager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, cwd: root, store });
@@ -150,10 +150,10 @@ describe("fireTrigger", () => {
 
       await result.done;
 
-      const trigger = await store.getTrigger(triggerStoreId(wireRoot, "dynamic-hello"));
+      const trigger = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "dynamic-hello"));
       expect(trigger?.last_run_id).toBe(result.runId);
 
-      const run = await store.readRun(result.runId);
+      const run = await store.readRun(LOCAL_OWNER, result.runId);
       expect(run.pipeline_id).toBe("hello");
       expect(run.task_id).toBe("inline-task");
 
@@ -174,7 +174,7 @@ describe("fireTrigger", () => {
 
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-home-"));
       const store = createRunStore({ rootDir: homeRoot });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const runManager = new RunManager({
         entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
@@ -205,7 +205,7 @@ describe("fireTrigger", () => {
 
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-home-"));
       const store = createRunStore({ rootDir: homeRoot });
-      const wireRoot = await store.ensureProject(root);
+      const wireRoot = await store.ensureProject(LOCAL_OWNER, root);
       const runManager = new RunManager({
         entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),

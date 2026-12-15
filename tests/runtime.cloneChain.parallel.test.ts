@@ -166,7 +166,7 @@ async function prepareCloneChainParallelRun(root: string, agent: StagePort) {
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: fixtures,
@@ -250,7 +250,7 @@ describe("Clone Chain parallel failure", () => {
     expect(agent.openCounts.get("handle-item~3")).toBe(1);
     expect(agent.openCounts.get("gather") ?? 0).toBe(0);
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "handle-item~1")?.status).toBe(
       "succeeded",
     );

@@ -83,17 +83,18 @@ function fakeWorkerLauncher(
     child.pid = undefined;
     setImmediate(async () => {
       const fail = stageId === failFirstAttemptOf && attempt === 1;
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       if (fail) {
-        await store.appendStageEvent(runId, stageId, { event: "failed", reason: "boom" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "failed", reason: "boom" }, { attempt });
       } else {
         await store.writeEnvelope(
+          LOCAL_OWNER,
           runId,
           stageId,
           { status: "success", summary: "ok", artifacts: [], payload: {} },
           { attempt },
         );
-        await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       }
       child.emit("exit", fail ? 1 : 0, null);
     });
@@ -109,7 +110,7 @@ async function waitForStatus(
 ): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < 8000) {
-    if ((await store.readRunMeta(runId)).status === status) return;
+    if ((await store.readRunMeta(LOCAL_OWNER, runId)).status === status) return;
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`timeout waiting for ${status}`);

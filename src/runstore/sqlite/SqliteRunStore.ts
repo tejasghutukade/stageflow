@@ -46,6 +46,7 @@ import {
   type VerificationCheckResultPatch,
   type ConfigOriginRecord,
   type TriggerFireRecord,
+  type OwnedRow,
 } from "../port.js";
 import {
   projectFeedbackHistory,
@@ -81,6 +82,7 @@ import type { ArtifactExpiredReason } from "../../artifacts/record.js";
 import { indexDeclaredDeliverables } from "../../artifacts/indexDeclared.js";
 import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
 import { ownerScope, type OwnerScope } from "../../owner/ownerScope.js";
+import { runNotFoundMessage } from "../../owner/runOwner.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
 import { readRunIdentityRow } from "./runIdentity.js";
 import {
@@ -492,7 +494,7 @@ export class SqliteRunStore implements RunStore {
 
   async createRun(input: CreateRunInput): Promise<CreatedRun> {
     await this.ready();
-    const existing = input.dispatchKey ? await this.findRunByDispatchKey(input.dispatchKey) : undefined;
+    const existing = input.dispatchKey ? await this.findRunByDispatchKey(input.owner, input.dispatchKey) : undefined;
     if (existing) return existing;
     const runId = input.runId ?? newRunId();
     const workspaceDir = this.getWorkspaceDir(runId);
@@ -519,7 +521,7 @@ export class SqliteRunStore implements RunStore {
 
     this.db.transaction(() => {
       if (input.submission) {
-        const existing = this.readSubmission(input.submission.key);
+        const existing = this.readSubmission(input.owner, input.submission.key);
         if (existing) throw new RunSubmissionExistsError(existing);
       }
       const inserted = this.db
@@ -528,7 +530,7 @@ export class SqliteRunStore implements RunStore {
           (run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, dispatch_key, owner_scope, catalog_revision, engine)
          VALUES
           (@run_id, @pipeline_id, @task_id, @task_yaml, @status, @created_at, @updated_at, @checkout_root, @pipeline_dag_json, @git_sha, @ci_pr_url, @ci_job_url, @pipeline_path, @task_path, @project_root, @repository, @ref, @resolved_sha, @run_branch, @git_author_name, @git_author_email, @pipeline_source, @pipeline_body, @caller_id, @origin, @run_manifest, @skip_gates, @dispatch_key, @owner_scope, @catalog_revision, @engine)
-          ON CONFLICT(dispatch_key) DO NOTHING`,
+          ON CONFLICT(owner_scope, dispatch_key) DO NOTHING`,
       )
       .run({
         run_id: runId,
@@ -571,34 +573,35 @@ export class SqliteRunStore implements RunStore {
       });
       if (!inserted.changes) return;
       if (input.submission) {
-        this.db.prepare("INSERT INTO run_submissions (submission_key, request_hash, run_id) VALUES (?, ?, ?)")
-          .run(input.submission.key, input.submission.requestHash, runId);
+        this.db.prepare("INSERT INTO run_submissions (owner_scope, submission_key, request_hash, run_id) VALUES (?, ?, ?, ?)")
+          .run(input.owner.id, input.submission.key, input.submission.requestHash, runId);
       }
     })();
 
     if (input.dispatchKey) {
-      const selected = await this.findRunByDispatchKey(input.dispatchKey);
+      const selected = await this.findRunByDispatchKey(input.owner, input.dispatchKey);
       if (selected && selected.runId !== runId) return selected;
+      if (selected === undefined) throw new Error(`Run was not created for dispatch key: ${input.dispatchKey}`);
       await mkdir(path.join(workspaceDir, "stages"), { recursive: true });
     }
     return { runId, workspaceDir, ...(input.dispatchKey ? { created: true } : {}) };
   }
 
-  async findRunByDispatchKey(dispatchKey: string): Promise<CreatedRun | undefined> {
+  async findRunByDispatchKey(owner: OwnerScope, dispatchKey: string): Promise<CreatedRun | undefined> {
     await this.ready();
-    const row = this.db.prepare("SELECT run_id FROM runs WHERE dispatch_key = ?").get(dispatchKey) as { run_id: string } | undefined;
+    const row = this.db.prepare("SELECT run_id FROM runs WHERE dispatch_key = ? AND owner_scope = ?").get(dispatchKey, owner.id) as { run_id: string } | undefined;
     return row ? { runId: row.run_id, workspaceDir: this.getWorkspaceDir(row.run_id), created: false } : undefined;
   }
 
-  private readSubmission(key: string): RunSubmissionRecord | null {
-    const row = this.db.prepare("SELECT submission_key AS key, request_hash AS requestHash, run_id AS runId FROM run_submissions WHERE submission_key = ?")
-      .get(key) as RunSubmissionRecord | undefined;
+  private readSubmission(owner: OwnerScope, key: string): RunSubmissionRecord | null {
+    const row = this.db.prepare("SELECT submission_key AS key, request_hash AS requestHash, run_id AS runId FROM run_submissions WHERE owner_scope = ? AND submission_key = ?")
+      .get(owner.id, key) as RunSubmissionRecord | undefined;
     return row ?? null;
   }
 
-  async getRunBySubmission(key: string): Promise<RunSubmissionRecord | null> {
+  async getRunBySubmission(owner: OwnerScope, key: string): Promise<RunSubmissionRecord | null> {
     await this.ready();
-    return this.readSubmission(key);
+    return this.readSubmission(owner, key);
   }
 
   private artifacts(): ReturnType<typeof sqliteArtifactStore> {
@@ -606,6 +609,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   private async applyRunStatusUpdate(
+    owner: OwnerScope,
     runId: string,
     status: RunStatus,
     expectedStatus: RunStatus | undefined,
@@ -651,7 +655,7 @@ export class SqliteRunStore implements RunStore {
       .run(params);
     if (result.changes > 0 && decision.action === "stamp") {
       try {
-        await stampIndexedExpiresAt(this.artifacts(), this.runStoreOwner(runId), runId, status, decision.finishedAt);
+        await stampIndexedExpiresAt(this.artifacts(), owner, runId, status, decision.finishedAt);
       } catch (error) {
         logArtifactIndexFailure(`updateRunStatus ${runId}`, error);
       }
@@ -660,7 +664,7 @@ export class SqliteRunStore implements RunStore {
         this.onRunTerminal !== undefined
       ) {
         try {
-          this.onRunTerminal({ runId, status, finishedAt: decision.finishedAt });
+          this.onRunTerminal({ owner, runId, status, finishedAt: decision.finishedAt });
         } catch {
           // The hook never changes run status.
         }
@@ -669,20 +673,23 @@ export class SqliteRunStore implements RunStore {
     return result.changes;
   }
 
-  async updateRunStatus(runId: string, status: RunStatus): Promise<void> {
+  async updateRunStatus(owner: OwnerScope, runId: string, status: RunStatus): Promise<void> {
     await this.ready();
-    if ((await this.applyRunStatusUpdate(runId, status, undefined)) === 0) {
+    this.assertOwnsRun(owner, runId);
+    if ((await this.applyRunStatusUpdate(owner, runId, status, undefined)) === 0) {
       throw new Error(`Run not found: ${runId}`);
     }
   }
 
   async tryUpdateRunStatus(
+    owner: OwnerScope,
     runId: string,
     status: RunStatus,
     expectedStatus: RunStatus,
   ): Promise<boolean> {
     await this.ready();
-    const changes = await this.applyRunStatusUpdate(runId, status, expectedStatus);
+    this.assertOwnsRun(owner, runId);
+    const changes = await this.applyRunStatusUpdate(owner, runId, status, expectedStatus);
     if (changes > 0) return true;
     const exists = this.db
       .prepare(`SELECT 1 AS ok FROM runs WHERE run_id = ?`)
@@ -694,6 +701,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   async patchRunWorkspaceBinding(
+    owner: OwnerScope,
     runId: string,
     patch: {
       checkoutRoot?: string;
@@ -707,6 +715,7 @@ export class SqliteRunStore implements RunStore {
     const sets: string[] = ["updated_at = @updated_at"];
     const params: Record<string, unknown> = {
       run_id: runId,
+      owner_scope: owner.id,
       updated_at: new Date().toISOString(),
     };
     if (patch.checkoutRoot !== undefined) {
@@ -733,7 +742,7 @@ export class SqliteRunStore implements RunStore {
       return;
     }
     const result = this.db
-      .prepare(`UPDATE runs SET ${sets.join(", ")} WHERE run_id = @run_id`)
+      .prepare(`UPDATE runs SET ${sets.join(", ")} WHERE run_id = @run_id AND owner_scope = @owner_scope`)
       .run(params);
     if (result.changes === 0) {
       throw new Error(`Run not found: ${runId}`);
@@ -741,12 +750,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async appendConfigOrigins(
+    owner: OwnerScope,
     runId: string,
     origins: ConfigOriginRecord[],
   ): Promise<void> {
     await this.ready();
     if (origins.length === 0) return;
-    const row = this.getRunRow(runId);
+    const row = this.getRunRow(owner, runId);
     const existing: ConfigOriginRecord[] = row.config_origins_json
       ? (JSON.parse(row.config_origins_json) as ConfigOriginRecord[])
       : [];
@@ -775,8 +785,9 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  async setCancelReason(runId: string, reason: string): Promise<void> {
+  async setCancelReason(owner: OwnerScope, runId: string, reason: string): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const result = this.db
       .prepare(
         `UPDATE runs SET cancel_reason = @cancel_reason, updated_at = @updated_at WHERE run_id = @run_id`,
@@ -792,11 +803,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async setRunDiskUsage(
+    owner: OwnerScope,
     runId: string,
     diskBytes: number,
     measuredAt: string,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const result = this.db
       .prepare(
         `UPDATE runs SET disk_bytes = @disk_bytes, disk_measured_at = @disk_measured_at
@@ -812,8 +825,9 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  async setSlimmedAt(runId: string, slimmedAt: string): Promise<void> {
+  async setSlimmedAt(owner: OwnerScope, runId: string, slimmedAt: string): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const result = this.db
       .prepare(
         `UPDATE runs SET slimmed_at = @slimmed_at WHERE run_id = @run_id`,
@@ -828,33 +842,35 @@ export class SqliteRunStore implements RunStore {
   }
 
   async markIndexedArtifactsExpired(
+    owner: OwnerScope,
     runId: string,
     reason: ArtifactExpiredReason,
     now: string,
   ): Promise<void> {
     await this.ready();
-    const row = this.db
-      .prepare(`SELECT owner_scope FROM runs WHERE run_id = ?`)
-      .get(runId) as { owner_scope: string } | undefined;
-    if (!row) return;
-    await expireIndexedRun(this.artifacts(), ownerScope(row.owner_scope), runId, reason, now);
+    if (!this.ownsRun(owner, runId)) return;
+    await expireIndexedRun(this.artifacts(), owner, runId, reason, now);
   }
 
   async markSlimmedIndexedArtifacts(
+    owner: OwnerScope,
     runId: string,
     maxBytes: number,
     now: string,
   ): Promise<string[]> {
     await this.ready();
-    return expireSlimmedIndexed(this.artifacts(), this.runStoreOwner(runId), this.getWorkspaceDir(runId), runId, maxBytes, now);
+    this.assertOwnsRun(owner, runId);
+    return expireSlimmedIndexed(this.artifacts(), owner, this.getWorkspaceDir(runId), runId, maxBytes, now);
   }
 
   async restorePresentSlimmedIndexedArtifacts(
+    owner: OwnerScope,
     runId: string,
     keys: readonly string[],
   ): Promise<void> {
     await this.ready();
-    await restorePresentSlimmedIndexed(this.artifacts(), this.runStoreOwner(runId), this.getWorkspaceDir(runId), keys);
+    this.assertOwnsRun(owner, runId);
+    await restorePresentSlimmedIndexed(this.artifacts(), owner, this.getWorkspaceDir(runId), keys);
   }
 
   async repairMissingIndexedArtifacts(owner: OwnerScope, now: string, limit?: number): Promise<void> {
@@ -877,8 +893,9 @@ export class SqliteRunStore implements RunStore {
     );
   }
 
-  async deleteRun(runId: string): Promise<void> {
+  async deleteRun(owner: OwnerScope, runId: string): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const deleteAll = this.db.transaction(() => {
       const exists = this.db
         .prepare(`SELECT 1 AS ok FROM runs WHERE run_id = ?`)
@@ -906,10 +923,12 @@ export class SqliteRunStore implements RunStore {
   }
 
   async updatePipelineDag(
+    owner: OwnerScope,
     runId: string,
     dag: RunPipelineDagSnapshot,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const result = this.db
       .prepare(
         `UPDATE runs SET pipeline_dag_json = @pipeline_dag_json, updated_at = @updated_at WHERE run_id = @run_id`,
@@ -924,36 +943,45 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  async readRunMeta(runId: string): Promise<RunMeta> {
+  async readRunMeta(owner: OwnerScope, runId: string): Promise<RunMeta> {
     await this.ready();
-    return this.runMetaFromRow(this.getRunRow(runId));
+    return this.runMetaFromRow(this.getRunRow(owner, runId));
   }
 
-  async readRunIdentity(runId: string): Promise<RunIdentity | undefined> {
+  async readRunOwnerAllOwners(runId: string): Promise<OwnerScope | undefined> {
     await this.ready();
-    return readRunIdentityRow(this.db, runId);
+    const row = this.db.prepare(`SELECT owner_scope FROM runs WHERE run_id = ?`).get(runId) as
+      | { owner_scope: string }
+      | undefined;
+    return row === undefined ? undefined : ownerScope(row.owner_scope);
   }
 
-  async readRunOrigin(runId: string): Promise<string | null> {
+  async readRunIdentity(owner: OwnerScope, runId: string): Promise<RunIdentity | undefined> {
+    await this.ready();
+    return readRunIdentityRow(this.db, owner, runId);
+  }
+
+  async readRunOrigin(owner: OwnerScope, runId: string): Promise<string | null> {
     await this.ready();
     const row = this.db
-      .prepare(`SELECT origin FROM runs WHERE run_id = ?`)
-      .get(runId) as { origin: string | null } | undefined;
+      .prepare(`SELECT origin FROM runs WHERE run_id = ? AND owner_scope = ?`)
+      .get(runId, owner.id) as { origin: string | null } | undefined;
     return row?.origin ?? null;
   }
 
-  async readTaskYaml(runId: string): Promise<string> {
+  async readTaskYaml(owner: OwnerScope, runId: string): Promise<string> {
     await this.ready();
-    return this.getRunRow(runId).task_yaml;
+    return this.getRunRow(owner, runId).task_yaml;
   }
 
-  async readPipelineBody(runId: string): Promise<string | null> {
+  async readPipelineBody(owner: OwnerScope, runId: string): Promise<string | null> {
     await this.ready();
-    return this.getRunRow(runId).pipeline_body;
+    return this.getRunRow(owner, runId).pipeline_body;
   }
 
-  async updateRunManifest(runId: string, manifest: unknown): Promise<void> {
+  async updateRunManifest(owner: OwnerScope, runId: string, manifest: unknown): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const result = this.db
       .prepare(
         `UPDATE runs SET run_manifest = @run_manifest, updated_at = @updated_at WHERE run_id = @run_id`,
@@ -971,9 +999,9 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  async ensureStageWorkspace(runId: string, stageId: string): Promise<void> {
+  async ensureStageWorkspace(owner: OwnerScope, runId: string, stageId: string): Promise<void> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     const workspaceDir = this.getWorkspaceDir(runId);
     const dir = stageDir(workspaceDir, stageId);
     if (!ensuredStageDirs.has(dir)) {
@@ -989,13 +1017,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async ensureAttemptWorkspace(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
   ): Promise<void> {
     await this.ready();
-    await this.ensureStageWorkspace(runId, stageId);
-    this.getRunRow(runId);
+    await this.ensureStageWorkspace(owner, runId, stageId);
+    this.getRunRow(owner, runId);
     const workspaceDir = this.getWorkspaceDir(runId);
     const key = `${runId}:${stageId}:${attempt}`;
     if (!ensuredStageDirs.has(key)) {
@@ -1010,11 +1039,12 @@ export class SqliteRunStore implements RunStore {
   }
 
   async createStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<StageExecution> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     return this.db.transaction(() => {
       const maxRow = this.db
         .prepare(
@@ -1047,10 +1077,12 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listStageExecutions(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<StageExecution[]> {
     await this.ready();
+    if (!this.ownsRun(owner, runId)) return [];
     const rows = this.db
       .prepare(
         `SELECT ${EXECUTION_SELECT_COLS}
@@ -1063,10 +1095,12 @@ export class SqliteRunStore implements RunStore {
   }
 
   async getLatestStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
   ): Promise<StageExecution | null> {
     await this.ready();
+    if (!this.ownsRun(owner, runId)) return null;
     const row = this.db
       .prepare(
         `SELECT ${EXECUTION_SELECT_COLS}
@@ -1079,8 +1113,9 @@ export class SqliteRunStore implements RunStore {
     return row ? executionFromRow(row) : null;
   }
 
-  async countStageAttempts(runId: string, stageId: string): Promise<number> {
+  async countStageAttempts(owner: OwnerScope, runId: string, stageId: string): Promise<number> {
     await this.ready();
+    if (!this.ownsRun(owner, runId)) return 0;
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM stage_executions
@@ -1091,11 +1126,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async getStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
   ): Promise<StageExecution> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const row = this.db
       .prepare(
         `SELECT ${EXECUTION_SELECT_COLS}
@@ -1111,13 +1148,23 @@ export class SqliteRunStore implements RunStore {
     return executionFromRow(row);
   }
 
-  async listInterruptedStageExecutions(): Promise<StageExecution[]> {
+  async listInterruptedStageExecutions(owner: OwnerScope): Promise<StageExecution[]> {
+    return (await this.queryInterruptedStageExecutions(owner)).map(({ row }) => row);
+  }
+
+  async listInterruptedStageExecutionsAllOwners(): Promise<OwnedRow<StageExecution>[]> {
+    return this.queryInterruptedStageExecutions(undefined);
+  }
+
+  private async queryInterruptedStageExecutions(owner: OwnerScope | undefined): Promise<OwnedRow<StageExecution>[]> {
     await this.ready();
     const rows = this.db
       .prepare(
-        `SELECT ${EXECUTION_SELECT_COLS}
+        `SELECT ${EXECUTION_SELECT_COLS.split(", ").map((col) => `e.${col}`).join(", ")}, r.owner_scope AS run_owner_scope
          FROM stage_executions e
+         JOIN runs r ON r.run_id = e.run_id
          WHERE e.status = 'interrupted'
+           AND (@owner IS NULL OR r.owner_scope = @owner)
            AND e.attempt = (
              SELECT MAX(e2.attempt)
              FROM stage_executions e2
@@ -1125,17 +1172,19 @@ export class SqliteRunStore implements RunStore {
            )
          ORDER BY e.run_id ASC, e.stage_id ASC, e.attempt ASC`,
       )
-      .all() as ExecutionRow[];
-    return rows.map(executionFromRow);
+      .all({ owner: owner?.id ?? null }) as Array<ExecutionRow & { run_owner_scope: string }>;
+    return rows.map((row) => ({ owner: ownerScope(row.run_owner_scope), row: executionFromRow(row) }));
   }
 
   async updateStageExecution(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt: number,
     patch: StageExecutionPatch,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const sets: string[] = [];
     const params: Record<string, unknown> = {
       run_id: runId,
@@ -1195,14 +1244,16 @@ export class SqliteRunStore implements RunStore {
   }
 
   async upsertVerificationCheckResult(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     result: VerificationCheckResultPatch,
     options?: { attempt?: number },
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const attempt = options?.attempt ?? 1;
-    await this.getStageExecution(runId, stageId, attempt);
+    await this.getStageExecution(owner, runId, stageId, attempt);
     this.db
       .prepare(
         `INSERT INTO verification_check_results
@@ -1231,11 +1282,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listVerificationCheckResults(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<VerificationCheckResult[]> {
     await this.ready();
+    if (!this.ownsRun(owner, runId)) return [];
     const rows = attempt === undefined
       ? (this.db
           .prepare(
@@ -1257,13 +1310,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async writeEnvelope(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     envelope: StageEnvelope,
     options?: { attempt?: number },
   ): Promise<void> {
     const attempt = options?.attempt ?? 1;
-    await this.ensureAttemptWorkspace(runId, stageId, attempt);
+    await this.ensureAttemptWorkspace(owner, runId, stageId, attempt);
     this.db
       .prepare(
         `INSERT INTO stages
@@ -1282,9 +1336,10 @@ export class SqliteRunStore implements RunStore {
         envelope_json: JSON.stringify(envelope),
       });
 
-    await this.updateStageExecution(runId, stageId, attempt, { envelope });
+    await this.updateStageExecution(owner, runId, stageId, attempt, { envelope });
     try {
       await indexDeclaredDeliverables({
+        owner,
         artifacts: this.artifacts(),
         store: this,
         runId,
@@ -1299,19 +1354,21 @@ export class SqliteRunStore implements RunStore {
   }
 
   async readEnvelope(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<StageEnvelope> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     if (attempt !== undefined) {
-      const execution = await this.getStageExecution(runId, stageId, attempt);
+      const execution = await this.getStageExecution(owner, runId, stageId, attempt);
       if (execution.envelope != null) {
         return execution.envelope;
       }
       throw new Error(`Envelope not found: ${runId}/${stageId}`);
     }
-    const execution = await this.getLatestStageExecution(runId, stageId);
+    const execution = await this.getLatestStageExecution(owner, runId, stageId);
     if (execution?.envelope != null) {
       return execution.envelope;
     }
@@ -1338,13 +1395,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async appendStageEvent(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     event: StageLogLine,
     options?: { attempt?: number },
   ): Promise<void> {
     const attempt = options?.attempt ?? 1;
-    await this.ensureAttemptWorkspace(runId, stageId, attempt);
+    await this.ensureAttemptWorkspace(owner, runId, stageId, attempt);
     const at = new Date().toISOString();
     const eventName = event.event;
     const rest: Record<string, unknown> = { ...event };
@@ -1409,15 +1467,25 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listStageEvents(
+    owner: OwnerScope,
     runId: string,
     stageId: string,
     attempt?: number,
   ): Promise<StageLogEvent[]> {
     await this.ready();
+    if (!this.ownsRun(owner, runId)) return [];
     return this.loadEvents(runId, stageId, attempt);
   }
 
-  async listRuns(filter?: ListRunsFilter): Promise<RunSummary[]> {
+  async listRuns(owner: OwnerScope, filter?: ListRunsFilter): Promise<RunSummary[]> {
+    return (await this.queryRuns(owner, filter)).map(({ row }) => row);
+  }
+
+  async listRunsAllOwners(filter?: ListRunsFilter): Promise<OwnedRow<RunSummary>[]> {
+    return this.queryRuns(undefined, filter);
+  }
+
+  private async queryRuns(owner: OwnerScope | undefined, filter?: ListRunsFilter): Promise<OwnedRow<RunSummary>[]> {
     await this.ready();
     const clauses: string[] = [];
     const params: unknown[] = [];
@@ -1442,9 +1510,9 @@ export class SqliteRunStore implements RunStore {
       clauses.push("caller_id = ?");
       params.push(filter.caller_id);
     }
-    if (filter?.owner !== undefined) {
+    if (owner !== undefined) {
       clauses.push("owner_scope = ?");
-      params.push(filter.owner.id);
+      params.push(owner.id);
     }
     if (filter?.origin === "eval") {
       clauses.push("origin = 'eval'");
@@ -1461,19 +1529,21 @@ export class SqliteRunStore implements RunStore {
       )
       .all(...params) as RunRow[];
 
-    const summaries: RunSummary[] = [];
+    const summaries: OwnedRow<RunSummary>[] = [];
     for (const row of rows) {
+      const rowOwner = ownerScope(row.owner_scope);
       const dagSnapshot = this.readPipelineDagSnapshotFromRow(row);
-      const stages = await this.loadStageSnapshots(row.run_id, dagSnapshot?.stage_ids);
-      const { active_feedback_loop } = await this.loadFeedbackLoopHistory(row.run_id);
-      summaries.push(
-        projectRunSummary(this.runMetaFromRow(row), stages, { active_feedback_loop }),
-      );
+      const stages = await this.loadStageSnapshots(rowOwner, row.run_id, dagSnapshot?.stage_ids);
+      const { active_feedback_loop } = await this.loadFeedbackLoopHistory(rowOwner, row.run_id);
+      summaries.push({
+        owner: rowOwner,
+        row: projectRunSummary(this.runMetaFromRow(row), stages, { active_feedback_loop }),
+      });
     }
     return summaries;
   }
 
-  async listRunStatRows(filter: ListRunStatsFilter): Promise<RunStatRow[]> {
+  async listRunStatRows(owner: OwnerScope, filter: ListRunStatsFilter): Promise<RunStatRow[]> {
     await this.ready();
     const clauses = ["created_at >= ?", "created_at <= ?", "origin IS NOT 'eval'"];
     const params: unknown[] = [filter.since, filter.until];
@@ -1487,10 +1557,8 @@ export class SqliteRunStore implements RunStore {
       clauses.push("(pipeline_id = ? OR pipeline_path = ? OR pipeline_path = ?)");
       params.push(pipeline, pipeline, normalized);
     }
-    if (filter.owner !== undefined) {
-      clauses.push("owner_scope = ?");
-      params.push(filter.owner.id);
-    }
+    clauses.push("owner_scope = ?");
+    params.push(owner.id);
     const rows = this.db
       .prepare(
         `SELECT pipeline_id, status, created_at FROM runs WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC`,
@@ -1499,17 +1567,17 @@ export class SqliteRunStore implements RunStore {
     return rows;
   }
 
-  async listRunOverviewRows(since: string, owner?: OwnerScope): Promise<OverviewRunRow[]> {
+  async listRunOverviewRows(owner: OwnerScope, since: string): Promise<OverviewRunRow[]> {
     await this.ready();
     const rows = this.db
       .prepare(
         `SELECT r.run_id, r.pipeline_id, r.status, r.created_at, r.finished_at,
                 (SELECT SUM(e.cost_usd) FROM stage_executions e WHERE e.run_id = r.run_id) AS cost_usd
          FROM runs r
-         WHERE r.created_at >= ? AND r.origin IS NOT 'eval' AND (? IS NULL OR r.owner_scope = ?)
+         WHERE r.created_at >= ? AND r.origin IS NOT 'eval' AND r.owner_scope = ?
          ORDER BY r.created_at DESC`,
       )
-      .all(since, owner?.id ?? null, owner?.id ?? null) as Array<{
+      .all(since, owner.id) as Array<{
       run_id: string;
       pipeline_id: string;
       status: RunStatus;
@@ -1528,7 +1596,7 @@ export class SqliteRunStore implements RunStore {
   }
 
 
-  async ensureProject(absPath: string): Promise<string> {
+  async ensureProject(owner: OwnerScope, absPath: string): Promise<string> {
     await this.ready();
     const resolved = path.resolve(absPath);
     let st;
@@ -1547,110 +1615,111 @@ export class SqliteRunStore implements RunStore {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO projects (project_root, created_at) VALUES (?, ?)
-         ON CONFLICT(project_root) DO NOTHING`,
+        `INSERT INTO projects (owner_scope, project_root, created_at) VALUES (?, ?, ?)
+         ON CONFLICT(owner_scope, project_root) DO NOTHING`,
       )
-      .run(normalized, now);
+      .run(owner.id, normalized, now);
     return normalized;
   }
 
-  async listRegisteredProjects(): Promise<string[]> {
+  async listRegisteredProjects(owner: OwnerScope): Promise<string[]> {
     await this.ready();
     const rows = this.db
-      .prepare(`SELECT project_root FROM projects ORDER BY project_root`)
-      .all() as { project_root: string }[];
+      .prepare(`SELECT project_root FROM projects WHERE owner_scope = ? ORDER BY project_root`)
+      .all(owner.id) as { project_root: string }[];
     return rows.map((row) => row.project_root);
   }
 
-  async upsertTrigger(input: UpsertTriggerInput): Promise<TriggerRecord> {
+  async upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord> {
     await this.ready();
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO triggers (id, definition_ref, enabled, created_at, updated_at)
-         VALUES (@id, @definition_ref, @enabled, @created_at, @updated_at)
-         ON CONFLICT(id) DO UPDATE SET
+        `INSERT INTO triggers (id, definition_ref, enabled, created_at, updated_at, owner_scope)
+         VALUES (@id, @definition_ref, @enabled, @created_at, @updated_at, @owner_scope)
+         ON CONFLICT(owner_scope, id) DO UPDATE SET
            definition_ref = @definition_ref,
            enabled = @enabled,
            updated_at = @updated_at`,
       )
       .run({
+        owner_scope: owner.id,
         id: input.id,
         definition_ref: input.definitionRef,
         enabled: input.enabled ? 1 : 0,
         created_at: now,
         updated_at: now,
       });
-    const record = await this.getTrigger(input.id);
+    const record = await this.getTrigger(owner, input.id);
     if (!record) throw new Error(`Trigger not found after upsert: ${input.id}`);
     return record;
   }
 
-  async getTrigger(id: string): Promise<TriggerRecord | null> {
+  async getTrigger(owner: OwnerScope, id: string): Promise<TriggerRecord | null> {
     await this.ready();
     const row = this.db
       .prepare(
         `SELECT id, definition_ref, enabled, last_fired_at, last_run_id, next_run_at, created_at, updated_at
-         FROM triggers WHERE id = ?`,
+         FROM triggers WHERE id = ? AND owner_scope = ?`,
       )
-      .get(id) as TriggerRow | undefined;
+      .get(id, owner.id) as TriggerRow | undefined;
     return row ? triggerFromRow(row) : null;
   }
 
-  async listTriggers(): Promise<TriggerRecord[]> {
+  async listTriggers(owner: OwnerScope): Promise<TriggerRecord[]> {
     await this.ready();
     const rows = this.db
       .prepare(
         `SELECT id, definition_ref, enabled, last_fired_at, last_run_id, next_run_at, created_at, updated_at
-         FROM triggers ORDER BY id`,
+         FROM triggers WHERE owner_scope = ? ORDER BY id`,
       )
-      .all() as TriggerRow[];
+      .all(owner.id) as TriggerRow[];
     return rows.map(triggerFromRow);
   }
 
-  async recordTriggerFired(id: string, runId: string): Promise<void> {
+  async recordTriggerFired(owner: OwnerScope, id: string, runId: string): Promise<void> {
     await this.ready();
     const now = new Date().toISOString();
     const apply = this.db.transaction(() => {
       const result = this.db
         .prepare(
           `UPDATE triggers SET last_fired_at = @last_fired_at, last_run_id = @last_run_id, updated_at = @updated_at
-           WHERE id = @id`,
+           WHERE id = @id AND owner_scope = @owner_scope`,
         )
-        .run({ id, last_fired_at: now, last_run_id: runId, updated_at: now });
+        .run({ id, owner_scope: owner.id, last_fired_at: now, last_run_id: runId, updated_at: now });
       if (result.changes === 0) {
         throw new Error(`Trigger not found: ${id}`);
       }
       this.db
         .prepare(
-          `INSERT INTO trigger_fires (trigger_id, run_id, fired_at)
-           VALUES (@trigger_id, @run_id, @fired_at)`,
+          `INSERT INTO trigger_fires (owner_scope, trigger_id, run_id, fired_at)
+           VALUES (@owner_scope, @trigger_id, @run_id, @fired_at)`,
         )
-        .run({ trigger_id: id, run_id: runId, fired_at: now });
+        .run({ owner_scope: owner.id, trigger_id: id, run_id: runId, fired_at: now });
     });
     apply();
   }
 
-  async recordTriggerFireFailed(id: string, failure: { code: string; message: string }): Promise<void> {
+  async recordTriggerFireFailed(owner: OwnerScope, id: string, failure: { code: string; message: string }): Promise<void> {
     await this.ready();
     this.db
       .prepare(
-        `INSERT INTO trigger_fires (trigger_id, run_id, fired_at, error_code, error)
-         VALUES (?, NULL, ?, ?, ?)`,
+        `INSERT INTO trigger_fires (owner_scope, trigger_id, run_id, fired_at, error_code, error)
+         VALUES (?, ?, NULL, ?, ?, ?)`,
       )
-      .run(id, new Date().toISOString(), failure.code, failure.message);
+      .run(owner.id, id, new Date().toISOString(), failure.code, failure.message);
   }
 
-  async listTriggerFires(triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
+  async listTriggerFires(owner: OwnerScope, triggerId: string, limit: number): Promise<TriggerFireRecord[]> {
     await this.ready();
     const rows = this.db
       .prepare(
         `SELECT fired_at, run_id, error_code, error FROM trigger_fires
-         WHERE trigger_id = ?
+         WHERE owner_scope = ? AND trigger_id = ?
          ORDER BY fired_at DESC, id DESC
          LIMIT ?`,
       )
-      .all(triggerId, limit) as Array<{
+      .all(owner.id, triggerId, limit) as Array<{
       fired_at: string;
       run_id: string | null;
       error_code: string | null;
@@ -1664,72 +1733,74 @@ export class SqliteRunStore implements RunStore {
     }));
   }
 
-  async setTriggerNextRun(id: string, nextRunAt: string): Promise<void> {
+  async setTriggerNextRun(owner: OwnerScope, id: string, nextRunAt: string): Promise<void> {
     await this.ready();
     const now = new Date().toISOString();
     const result = this.db
       .prepare(
         `UPDATE triggers SET next_run_at = @next_run_at, updated_at = @updated_at
-         WHERE id = @id`,
+         WHERE id = @id AND owner_scope = @owner_scope`,
       )
-      .run({ id, next_run_at: nextRunAt, updated_at: now });
+      .run({ id, owner_scope: owner.id, next_run_at: nextRunAt, updated_at: now });
     if (result.changes === 0) {
       throw new Error(`Trigger not found: ${id}`);
     }
   }
 
-  async getTriggerAdapterState(triggerId: string, key: string): Promise<string | null> {
-    const row = await this.getTriggerAdapterStateMeta(triggerId, key);
+  async getTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string): Promise<string | null> {
+    const row = await this.getTriggerAdapterStateMeta(owner, triggerId, key);
     return row?.value ?? null;
   }
 
   async getTriggerAdapterStateMeta(
+    owner: OwnerScope,
     triggerId: string,
     key: string,
   ): Promise<{ value: string; updated_at: string } | null> {
     await this.ready();
     const row = this.db
       .prepare(
-        `SELECT value, updated_at FROM trigger_adapter_state WHERE trigger_id = ? AND key = ?`,
+        `SELECT value, updated_at FROM trigger_adapter_state WHERE owner_scope = ? AND trigger_id = ? AND key = ?`,
       )
-      .get(triggerId, key) as { value: string; updated_at: string } | undefined;
+      .get(owner.id, triggerId, key) as { value: string; updated_at: string } | undefined;
     return row ?? null;
   }
 
-  async setTriggerAdapterState(triggerId: string, key: string, value: string): Promise<void> {
+  async setTriggerAdapterState(owner: OwnerScope, triggerId: string, key: string, value: string): Promise<void> {
     await this.ready();
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO trigger_adapter_state (trigger_id, key, value, updated_at)
-         VALUES (@trigger_id, @key, @value, @updated_at)
-         ON CONFLICT(trigger_id, key) DO UPDATE SET
+        `INSERT INTO trigger_adapter_state (owner_scope, trigger_id, key, value, updated_at)
+         VALUES (@owner_scope, @trigger_id, @key, @value, @updated_at)
+         ON CONFLICT(owner_scope, trigger_id, key) DO UPDATE SET
            value = @value,
            updated_at = @updated_at`,
       )
-      .run({ trigger_id: triggerId, key, value, updated_at: now });
+      .run({ owner_scope: owner.id, trigger_id: triggerId, key, value, updated_at: now });
   }
 
-  async readRun(runId: string): Promise<RunDetail> {
+  async readRun(owner: OwnerScope, runId: string): Promise<RunDetail> {
     await this.ready();
-    const row = this.getRunRow(runId);
+    const row = this.getRunRow(owner, runId);
     const dagSnapshot = this.readPipelineDagSnapshotFromRow(row);
-    const stages = await this.loadStageSnapshots(runId, dagSnapshot?.stage_ids);
+    const stages = await this.loadStageSnapshots(owner, runId, dagSnapshot?.stage_ids);
     return projectRunDetail(
       this.runMetaFromRow(row),
       stages,
       row.task_yaml,
       dagSnapshot,
-      await this.loadFeedbackLoopHistory(runId),
+      await this.loadFeedbackLoopHistory(owner, runId),
     );
   }
 
   async createFeedbackLoop(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackLoopInput,
   ): Promise<FeedbackLoopRecord> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     const now = new Date().toISOString();
     const state = input.state ?? "active";
     this.db
@@ -1751,11 +1822,12 @@ export class SqliteRunStore implements RunStore {
         created_at: now,
         updated_at: now,
       });
-    return this.getFeedbackLoop(runId, input.loop_id);
+    return this.getFeedbackLoop(owner, runId, input.loop_id);
   }
 
-  async getFeedbackLoop(runId: string, loopId: string): Promise<FeedbackLoopRecord> {
+  async getFeedbackLoop(owner: OwnerScope, runId: string, loopId: string): Promise<FeedbackLoopRecord> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const row = this.db
       .prepare(
         `SELECT run_id, loop_id, source_stage_id, source_attempt, policy_json, state,
@@ -1770,9 +1842,9 @@ export class SqliteRunStore implements RunStore {
     return feedbackLoopFromRow(row);
   }
 
-  async listFeedbackLoops(runId: string): Promise<FeedbackLoopRecord[]> {
+  async listFeedbackLoops(owner: OwnerScope, runId: string): Promise<FeedbackLoopRecord[]> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     const rows = this.db
       .prepare(
         `SELECT run_id, loop_id, source_stage_id, source_attempt, policy_json, state,
@@ -1785,12 +1857,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async updateFeedbackLoop(
+    owner: OwnerScope,
     runId: string,
     loopId: string,
     patch: FeedbackLoopPatch,
     options?: { expectedState?: FeedbackLoopState },
   ): Promise<boolean> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const sets: string[] = ["updated_at = @updated_at"];
     const params: Record<string, unknown> = {
       run_id: runId,
@@ -1849,11 +1923,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async createFeedbackReplay(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackReplayInput,
   ): Promise<FeedbackReplayRecord> {
     await this.ready();
-    await this.getFeedbackLoop(runId, input.loop_id);
+    this.assertOwnsRun(owner, runId);
+    await this.getFeedbackLoop(owner, runId, input.loop_id);
     const now = new Date().toISOString();
     const status = input.status ?? "scheduled";
     this.db
@@ -1883,14 +1959,16 @@ export class SqliteRunStore implements RunStore {
         created_at: now,
         updated_at: now,
       });
-    return this.getFeedbackReplay(runId, input.replay_id);
+    return this.getFeedbackReplay(owner, runId, input.replay_id);
   }
 
   async getFeedbackReplay(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
   ): Promise<FeedbackReplayRecord> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const row = this.db
       .prepare(
         `SELECT run_id, replay_id, loop_id, source_stage_id, source_attempt, target_stage_id,
@@ -1906,11 +1984,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listFeedbackReplays(
+    owner: OwnerScope,
     runId: string,
     loopId: string,
   ): Promise<FeedbackReplayRecord[]> {
     await this.ready();
-    await this.getFeedbackLoop(runId, loopId);
+    this.assertOwnsRun(owner, runId);
+    await this.getFeedbackLoop(owner, runId, loopId);
     const rows = this.db
       .prepare(
         `SELECT run_id, replay_id, loop_id, source_stage_id, source_attempt, target_stage_id,
@@ -1925,11 +2005,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async updateFeedbackReplay(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
     patch: FeedbackReplayPatch,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const sets: string[] = ["updated_at = @updated_at"];
     const params: Record<string, unknown> = {
       run_id: runId,
@@ -1952,11 +2034,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async createFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     input: CreateFeedbackReplayStagePassInput,
   ): Promise<FeedbackReplayStagePassRecord> {
     await this.ready();
-    await this.getFeedbackReplay(runId, input.replay_id);
+    this.assertOwnsRun(owner, runId);
+    await this.getFeedbackReplay(owner, runId, input.replay_id);
     const status = input.status ?? "pending";
     this.db
       .prepare(
@@ -1994,11 +2078,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listFeedbackReplayStagePasses(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
   ): Promise<FeedbackReplayStagePassRecord[]> {
     await this.ready();
-    await this.getFeedbackReplay(runId, replayId);
+    this.assertOwnsRun(owner, runId);
+    await this.getFeedbackReplay(owner, runId, replayId);
     const rows = this.db
       .prepare(
         `SELECT run_id, replay_id, stage_id, stage_attempt, session_origin_attempt,
@@ -2012,12 +2098,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async updateFeedbackReplayStagePass(
+    owner: OwnerScope,
     runId: string,
     replayId: string,
     stageId: string,
     patch: FeedbackReplayStagePassPatch,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const sets: string[] = [];
     const params: Record<string, unknown> = {
       run_id: runId,
@@ -2062,13 +2150,14 @@ export class SqliteRunStore implements RunStore {
   }
 
   async createForkGeneration(
+    owner: OwnerScope,
     runId: string,
     input: CreateForkGenerationInput,
   ): Promise<ForkGenerationRecord> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     if (input.replay_id !== undefined) {
-      await this.getFeedbackReplay(runId, input.replay_id);
+      await this.getFeedbackReplay(owner, runId, input.replay_id);
     }
     const now = new Date().toISOString();
     const status = input.status ?? "active";
@@ -2103,11 +2192,12 @@ export class SqliteRunStore implements RunStore {
   }
 
   async listForkGenerations(
+    owner: OwnerScope,
     runId: string,
     options?: { replayId?: string; forkParentStageId?: string },
   ): Promise<ForkGenerationRecord[]> {
     await this.ready();
-    this.getRunRow(runId);
+    this.getRunRow(owner, runId);
     const clauses = ["run_id = ?"];
     const params: unknown[] = [runId];
     if (options?.replayId !== undefined) {
@@ -2131,11 +2221,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async updateForkGeneration(
+    owner: OwnerScope,
     runId: string,
     generationId: string,
     patch: ForkGenerationPatch,
   ): Promise<void> {
     await this.ready();
+    this.assertOwnsRun(owner, runId);
     const sets: string[] = ["updated_at = @updated_at"];
     const params: Record<string, unknown> = {
       run_id: runId,
@@ -2157,21 +2249,21 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  private async loadFeedbackLoopHistory(runId: string): Promise<FeedbackProjectionInput> {
-    const loops = await this.listFeedbackLoops(runId);
+  private async loadFeedbackLoopHistory(owner: OwnerScope, runId: string): Promise<FeedbackProjectionInput> {
+    const loops = await this.listFeedbackLoops(owner, runId);
     const replays = (
-      await Promise.all(loops.map((loop) => this.listFeedbackReplays(runId, loop.loop_id)))
+      await Promise.all(loops.map((loop) => this.listFeedbackReplays(owner, runId, loop.loop_id)))
     ).flat();
     const stagePasses = (
       await Promise.all(
-        replays.map((replay) => this.listFeedbackReplayStagePasses(runId, replay.replay_id)),
+        replays.map((replay) => this.listFeedbackReplayStagePasses(owner, runId, replay.replay_id)),
       )
     ).flat();
     return projectFeedbackHistory({
       loops,
       replays,
       stagePasses,
-      forkGenerations: await this.listForkGenerations(runId),
+      forkGenerations: await this.listForkGenerations(owner, runId),
     });
   }
 
@@ -2243,19 +2335,24 @@ export class SqliteRunStore implements RunStore {
     };
   }
 
-  private getRunRow(runId: string): RunRow {
+  /** The run's row when `owner` started it; another owner's run is `Run not found`, like a missing one. */
+  private getRunRow(owner: OwnerScope, runId: string): RunRow {
     const row = this.db
       .prepare(
         `SELECT run_id, pipeline_id, task_id, task_yaml, status, created_at, updated_at, checkout_root, pipeline_dag_json, git_sha, ci_pr_url, ci_job_url, pipeline_path, task_path, project_root, repository, ref, resolved_sha, run_branch, git_author_name, git_author_email, cancel_reason, finished_at, slimmed_at, disk_bytes, disk_measured_at, config_origins_json, pipeline_source, pipeline_body, caller_id, origin, run_manifest, skip_gates, owner_scope, catalog_revision, engine
-         FROM runs WHERE run_id = ?`,
+         FROM runs WHERE run_id = ? AND owner_scope = ?`,
       )
-      .get(runId) as RunRow | undefined;
-    if (!row) throw new Error(`Run not found: ${runId}`);
+      .get(runId, owner.id) as RunRow | undefined;
+    if (!row) throw new Error(runNotFoundMessage(runId));
     return row;
   }
 
-  private runStoreOwner(runId: string): OwnerScope {
-    return ownerScope(this.getRunRow(runId).owner_scope);
+  private ownsRun(owner: OwnerScope, runId: string): boolean {
+    return this.db.prepare(`SELECT 1 FROM runs WHERE run_id = ? AND owner_scope = ?`).get(runId, owner.id) !== undefined;
+  }
+
+  private assertOwnsRun(owner: OwnerScope, runId: string): void {
+    if (!this.ownsRun(owner, runId)) throw new Error(runNotFoundMessage(runId));
   }
 
   private loadEvents(
@@ -2288,6 +2385,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   private async loadStageSnapshots(
+    owner: OwnerScope,
     runId: string,
     stageIds?: string[],
   ): Promise<StageSnapshot[]> {
@@ -2305,7 +2403,7 @@ export class SqliteRunStore implements RunStore {
 
     const snapshots = await Promise.all(
       ids.map((stageId) =>
-        buildStageSnapshotFromStore(this, runId, stageId, workspaceDir),
+        buildStageSnapshotFromStore(this, owner, runId, stageId, workspaceDir),
       ),
     );
 

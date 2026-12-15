@@ -17,31 +17,32 @@ import { MIGRATION_004 } from "../src/runstore/sqlite/migrations/004-auto-resume
 import { MIGRATION_005 } from "../src/runstore/sqlite/migrations/005-config-origins.js";
 import { MIGRATION_006 } from "../src/runstore/sqlite/migrations/006-pipeline-body-and-caller.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 describe("projects registry", () => {
   it("rejects missing path and non-directory", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-proj-miss-home-"));
     const store = createRunStore({ rootDir: home });
     const missing = path.join(home, "no-such-dir");
-    await expect(store.ensureProject(missing)).rejects.toThrow(
+    await expect(store.ensureProject(LOCAL_OWNER, missing)).rejects.toThrow(
       /does not exist/,
     );
     const filePath = path.join(home, "not-a-dir");
     writeFileSync(filePath, "x");
-    await expect(store.ensureProject(filePath)).rejects.toThrow(
+    await expect(store.ensureProject(LOCAL_OWNER, filePath)).rejects.toThrow(
       /not a directory/,
     );
-    expect(await store.listRegisteredProjects()).toEqual([]);
+    expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([]);
   });
 
   it("ensureProject is idempotent and listRegisteredProjects returns stable key", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-proj-reg-"));
     const project = mkdtempSync(path.join(tmpdir(), "sf-proj-dir-"));
     const store = createRunStore({ rootDir: home });
-    const first = await store.ensureProject(project);
+    const first = await store.ensureProject(LOCAL_OWNER, project);
     expect(first).toBe(normalizeProjectRoot(project));
-    const second = await store.ensureProject(path.join(project, "."));
+    const second = await store.ensureProject(LOCAL_OWNER, path.join(project, "."));
     expect(second).toBe(first);
-    expect(await store.listRegisteredProjects()).toEqual([first]);
+    expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([first]);
   });
 
   it("normalizes symlink input to the realpath key", async () => {
@@ -51,9 +52,9 @@ describe("projects registry", () => {
     const link = path.join(linkParent, "alias");
     symlinkSync(real, link);
     const store = createRunStore({ rootDir: home });
-    const ensured = await store.ensureProject(link);
+    const ensured = await store.ensureProject(LOCAL_OWNER, link);
     expect(ensured).toBe(normalizeProjectRoot(real));
-    expect(await store.listRegisteredProjects()).toEqual([ensured]);
+    expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([ensured]);
   });
 
   it("migration 007 backfills absolute project_root from historical runs", async () => {
@@ -92,7 +93,7 @@ describe("projects registry", () => {
     db.close();
 
     const store = createRunStore({ rootDir: home });
-    const registered = await store.listRegisteredProjects();
+    const registered = await store.listRegisteredProjects(LOCAL_OWNER);
     expect(registered).toEqual([normalizeProjectRoot(absoluteRoot)]);
 
     const check = new Database(dbPath);

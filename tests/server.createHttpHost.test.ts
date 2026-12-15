@@ -70,8 +70,8 @@ describe("createHttpHost shared listen", () => {
         status: "running",
         pipelineDag: linearCompatDagSnapshot(["work"]),
       });
-      await store.appendStageEvent(created.runId, "work", { event: "started" });
-      const before = await store.readRun(created.runId);
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, "work", { event: "started" });
+      const before = await store.readRun(LOCAL_OWNER, created.runId);
       expect(before.stages.find((stage) => stage.stage_id === "work")?.status).toBe("running");
 
       await expect(
@@ -85,7 +85,7 @@ describe("createHttpHost shared listen", () => {
         }),
       ).rejects.toMatchObject({ code: "EADDRINUSE" });
 
-      const after = await store.readRun(created.runId);
+      const after = await store.readRun(LOCAL_OWNER, created.runId);
       expect(after.stages.find((stage) => stage.stage_id === "work")?.status).toBe("running");
     } finally {
       await closeServer(started.server);

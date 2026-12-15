@@ -28,7 +28,7 @@ async function setup() {
   const home = await mkdtemp(path.join(tmpdir(), "sf-eval-labels-"));
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
-  const projectRoot = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-eval-labels-proj-")));
+  const projectRoot = await store.ensureProject(LOCAL_OWNER, await mkdtemp(path.join(tmpdir(), "sf-eval-labels-proj-")));
   const run = await store.evals.createEvalRun(LOCAL_OWNER, {
     projectRoot,
     evalId: "review",

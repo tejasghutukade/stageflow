@@ -6,6 +6,7 @@ import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { classifyRealPathContainment } from "../runstore/workspaceLayout.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 function existingError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
@@ -124,14 +125,14 @@ export function classifyArtifactContent(
   return { kind: "binary" };
 }
 
-function resolveRunArtifactFile(runId: string, relativePath: string) {
+function resolveRunArtifactFile(owner: OwnerScope, runId: string, relativePath: string) {
   return Effect.gen(function* () {
     yield* Effect.try({
       try: () => assertSafeRunId(runId),
       catch: existingError,
     });
     const runStore = yield* RunStoreService;
-    yield* runStore.readRunMeta(runId);
+    yield* runStore.readRunMeta(owner, runId);
     const workspaceDir = yield* runStore.getWorkspaceDir(runId);
     return yield* Effect.tryPromise({
       try: () =>
@@ -143,12 +144,13 @@ function resolveRunArtifactFile(runId: string, relativePath: string) {
 
 export async function readRunArtifact(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   relativePath: string,
 ): Promise<string> {
   return runEffect(
     Effect.gen(function* () {
-      const fileReal = yield* resolveRunArtifactFile(runId, relativePath);
+      const fileReal = yield* resolveRunArtifactFile(owner, runId, relativePath);
       return yield* Effect.tryPromise({
         try: () => readFile(fileReal, "utf8"),
         catch: existingError,
@@ -159,12 +161,13 @@ export async function readRunArtifact(
 
 export async function readRunArtifactBytes(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   relativePath: string,
 ): Promise<Buffer> {
   return runEffect(
     Effect.gen(function* () {
-      const fileReal = yield* resolveRunArtifactFile(runId, relativePath);
+      const fileReal = yield* resolveRunArtifactFile(owner, runId, relativePath);
       return yield* Effect.tryPromise({
         try: () => readFile(fileReal),
         catch: existingError,

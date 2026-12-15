@@ -50,13 +50,13 @@ async function seedTimedOutClarifyRun(root: string) {
     taskYaml: "id: sample\ngoal: timeout-resume-process\n",
     taskId: "sample",
   });
-  await store.createStageExecution(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-  await store.appendStageEvent(run.runId, "clarify", {
+  await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
     event: "failed",
     reason: stageTimeoutReason(1000),
   });
-  await store.updateRunStatus(run.runId, "failed");
+  await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
   return { store, run };
 }
 
@@ -106,14 +106,14 @@ describe("resume attempt prep (U12)", () => {
       taskYaml: "id: sample\ngoal: resume-prep\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await appendOperatorPrompt(store, run.runId, "clarify", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", {
       kind: "free_text",
       id: "q1",
       message: "Need input?",
     });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
@@ -190,7 +190,7 @@ describe("resume attempt prep (U12)", () => {
     const { store, run } = await seedTimedOutClarifyRun(root);
     // The run is cancelled while the worker runs; the worker then dies and launch reports a failure.
     const launch = vi.fn(async () => {
-      await store.updateRunStatus(run.runId, "cancelled");
+      await store.updateRunStatus(LOCAL_OWNER, run.runId, "cancelled");
       return { type: "failed", reason: "stage process exited (SIGTERM)" };
     });
     const manager = new RunManager({
@@ -208,7 +208,7 @@ describe("resume attempt prep (U12)", () => {
     await manager.resumeTimedOutStage(run.runId, "clarify");
     await poll(async () => launch.mock.calls.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect((await store.readRunMeta(run.runId)).status).toBe("cancelled");
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).status).toBe("cancelled");
   });
 
   it("process-mode timeout worker child has no provider key or control token", async () => {
@@ -308,7 +308,7 @@ describe("resume attempt prep (U12)", () => {
     if (!started.ok) return;
 
     await poll(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed"
       );
@@ -368,14 +368,14 @@ describe("resume attempt prep (U12)", () => {
           taskYaml: "id: sample\ngoal: process-mode-hitl\n",
           taskId: "sample",
         });
-        await store.ensureStageWorkspace(run.runId, "clarify");
-        await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-        await appendOperatorPrompt(store, run.runId, "clarify", {
+        await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+        await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+        await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", {
           kind: "free_text",
           id: "q1",
           message: "Need input?",
         });
-        await store.appendStageEvent(run.runId, "clarify", {
+        await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
           event: "waiting_for_input",
         });
         const attemptHome = path.join(

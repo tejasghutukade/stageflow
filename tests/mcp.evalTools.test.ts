@@ -140,7 +140,7 @@ async function setup(opts: { withManager?: boolean } = {}) {
   await writeFile(path.join(root, "evals", "review.eval.yaml"), evalYaml());
 
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const runner = fakeRunner({ verdict: "ok", delayMs: 0 });
   const evalRunManager = new EvalRunManager({
     store,

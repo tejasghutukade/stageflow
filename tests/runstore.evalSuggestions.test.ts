@@ -59,7 +59,7 @@ describe("migration 017 and suggestion rows", () => {
     db.close();
 
     const store = createRunStore({ rootDir: root, kind: "sqlite", openerMode: "migrate" });
-    const project = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-suggestions-proj-")));
+    const project = await store.ensureProject(LOCAL_OWNER, await mkdtemp(path.join(tmpdir(), "sf-suggestions-proj-")));
     const run = await store.evals.createEvalRun(LOCAL_OWNER, {
       projectRoot: project, evalId: "e", evalPath: "e.yaml", evalHash: "h", targetKind: "stage", targetRef: {},
       targetVersionHash: "h", datasetPath: "d", datasetHash: "h", config: {}, configFingerprint: "f", configComponents: {},
@@ -95,7 +95,7 @@ describe("migration 017 and suggestion rows", () => {
     await store.close();
 
     const after = new Database(dbPath);
-    expect(CURRENT_SCHEMA_VERSION).toBe(44);
+    expect(CURRENT_SCHEMA_VERSION).toBe(45);
     expect(after.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
     after.close();
   });

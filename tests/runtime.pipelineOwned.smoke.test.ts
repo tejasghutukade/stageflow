@@ -273,7 +273,7 @@ describe("U6 task input pairing", () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    const yaml = await store.readTaskYaml(result.runId);
+    const yaml = await store.readTaskYaml(LOCAL_OWNER, result.runId);
     const stored = loadTaskFromYaml(yaml);
     expect(stored.input).toEqual({ title: "From HTTP" });
     await result.done;

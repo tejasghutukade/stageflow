@@ -73,7 +73,7 @@ async function run(browser: unknown, opts: { failEvents?: boolean; args?: string
           if (prop === "listStageEvents") {
             return async (_r: string, _s: string, attempt?: number) => {
               if (attempt === undefined) throw new Error("log unreadable");
-              return target.listStageEvents(_r, _s, attempt);
+              return target.listStageEvents(LOCAL_OWNER, _r, _s, attempt);
             };
           }
           const v = Reflect.get(target, prop, receiver);
@@ -93,7 +93,7 @@ async function run(browser: unknown, opts: { failEvents?: boolean; args?: string
   } as never);
   await started.done;
   const workspace = real.getWorkspaceDir(started.runId);
-  return { audit, workspace, status: (await real.readRunMeta(started.runId)).status };
+  return { audit, workspace, status: (await real.readRunMeta(LOCAL_OWNER, started.runId)).status };
 }
 
 describe("soft allowlist audit for profile stages", () => {

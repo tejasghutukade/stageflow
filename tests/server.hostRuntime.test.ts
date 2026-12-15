@@ -9,6 +9,7 @@ import type { RunManager } from "../src/runtime/runManager.js";
 import { createHostRuntime, HostTelemetryService } from "../src/server/hostRuntime.js";
 import { createFakeTelemetrySink } from "../src/telemetry/fakeSink.js";
 import { createTelemetryEmitter } from "../src/telemetry/emitter.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 function fakeStore(tag: string): RunStore {
   return {
@@ -93,7 +94,7 @@ describe("host runtime", () => {
     } as unknown as RunStore;
     const runtime = createHostRuntime({ telemetry, store });
     try {
-      const result = await waitRun({ store: {} as RunStore, runtime, runId: "r", timeoutMs: 1000 });
+      const result = await waitRun({ owner: LOCAL_OWNER, store: {} as RunStore, runtime, runId: "r", timeoutMs: 1000 });
       expect(result.ok).toBe(false);
       expect(reads).toBe(1);
     } finally {

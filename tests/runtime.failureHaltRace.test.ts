@@ -69,7 +69,7 @@ describe("failure halts scheduling before skipped writes finish", () => {
         const value = Reflect.get(target, prop, receiver);
         if (prop !== "appendStageEvent") return value;
         return async (...args: Parameters<typeof inner.appendStageEvent>) => {
-          if (args[2].event === "skipped") {
+          if (args[3].event === "skipped") {
             await new Promise((r) => setTimeout(r, 200));
           }
           return inner.appendStageEvent(...args);
@@ -94,7 +94,7 @@ describe("failure halts scheduling before skipped writes finish", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent: agentFor("branch-b", started),
         store,
         cwd: fixtures,
@@ -104,7 +104,7 @@ describe("failure halts scheduling before skipped writes finish", () => {
     });
     expect(started).toContain("branch-b");
     expect(started).not.toContain("join-doc");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const join = detail.stages.find((st) => st.stage_id === "join-doc");
     expect(join?.events.map((e) => e.event) ?? []).not.toContain("started");
     expect(result.reason).not.toMatch(/missing envelope/);

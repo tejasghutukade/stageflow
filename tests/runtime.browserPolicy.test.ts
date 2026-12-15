@@ -90,10 +90,10 @@ describe("browser stage with cookie-looking output", () => {
     } as never);
     await started.done;
 
-    const detail = await store.readRun(started.runId);
-    const envelope = await store.readEnvelope(started.runId, "work");
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
+    const envelope = await store.readEnvelope(LOCAL_OWNER, started.runId, "work");
     const state = JSON.stringify({ detail, envelope });
-    expect((await store.readRunMeta(started.runId)).status).toBe("succeeded");
+    expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).status).toBe("succeeded");
     expect(state).not.toContain(COOKIE);
     expect(state).not.toContain(home);
     expect(state).not.toContain("browser-env");
@@ -122,7 +122,7 @@ describe("browser stage with cookie-looking output", () => {
       executionMode: "inprocess",
     } as never);
     await started.done;
-    const envelope = await store.readEnvelope(started.runId, "work");
+    const envelope = await store.readEnvelope(LOCAL_OWNER, started.runId, "work");
     expect(envelope?.summary).toContain(COOKIE);
     expect(JSON.stringify(envelope?.payload)).toContain(COOKIE);
   });
@@ -141,7 +141,7 @@ describe("browser stage with cookie-looking output", () => {
       browser: support,
     } as never);
     const result = await started.done;
-    expect((await store.readRunMeta(started.runId)).status).toBe("failed");
+    expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).status).toBe("failed");
     expect(result).toMatchObject({ ok: false });
     expect((result as { reason?: string }).reason).toMatch(
       /Stage "work".*app\.blocked\.example.*blocked by Host policy \(browser\.blocked_sites\)/,

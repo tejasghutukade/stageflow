@@ -111,6 +111,8 @@ export type StageLaunchResult =
   | { type: "waiting" };
 
 export type ActiveStageProcess = {
+  /** The run's owner. */
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   startedAt: number;
@@ -537,7 +539,8 @@ export class StageProcessLauncher {
   }
 
   getActiveStageProcesses(): ActiveStageProcess[] {
-    return [...this.active.values()].map(({ runId, stageId, startedAt }) => ({
+    return [...this.active.values()].map(({ owner, runId, stageId, startedAt }) => ({
+      owner,
       runId,
       stageId,
       startedAt,
@@ -757,6 +760,8 @@ export class StageProcessLauncher {
       input.runId,
       "--stage-id",
       input.stageId,
+      "--owner",
+      input.owner.id,
       "--mode",
       mode,
     ];
@@ -851,6 +856,7 @@ export class StageProcessLauncher {
     const key = activeKey(input.runId, input.stageId);
     const tracked: TrackedChild = {
       child,
+      owner: input.owner,
       runId: input.runId,
       stageId: input.stageId,
       startedAt: Date.now(),
@@ -1064,7 +1070,7 @@ export class StageProcessLauncher {
                 const wire = request.input as ArtifactWorkerPublishInput;
                 const artifacts = this.artifactHostServices();
                 const result = await publishSessionArtifact(
-                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store), catalog: artifacts.catalog, programs: artifacts.programs },
+                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store, input.owner), catalog: artifacts.catalog, programs: artifacts.programs },
                   context,
                   {
                     id: wire.id,

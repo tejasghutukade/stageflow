@@ -67,7 +67,7 @@ async function indexFiles(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot: options.projectRoot,
   });
-  await store.createStageExecution(created.runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
   await mkdir(dir, { recursive: true });
   for (const [rel, body] of Object.entries(options.files)) {
@@ -79,6 +79,7 @@ async function indexFiles(
   if (!db) throw new Error("expected sqlite");
   db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(options.projectRoot, created.runId);
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     stageId,
     {
@@ -143,7 +144,7 @@ describe("artifact index", () => {
   it("indexes the three envelope paths and leaves a spill file in the same folder out", async () => {
     const root = await temp("sf-art-proj-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: {
@@ -165,14 +166,14 @@ describe("artifact index", () => {
     const db = sqliteConnectionFromStore(store)!;
     const sources = db.prepare(`SELECT source_run_id FROM artifacts`).all() as Array<{ source_run_id: string }>;
     expect(sources.every((row) => row.source_run_id === runId)).toBe(true);
-    const envelope = await store.readEnvelope(runId, "summarize");
+    const envelope = await store.readEnvelope(LOCAL_OWNER, runId, "summarize");
     expect(envelope.artifacts).toEqual(["report.md", "numbers.csv", "shot.png"]);
   });
 
   it("does not index tool-output, .pi-agent, auth.json, or paths the guard denies", async () => {
     const root = await temp("sf-art-deny-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     await indexFiles(store, {
       projectRoot: root,
       files: {
@@ -246,8 +247,8 @@ describe("artifact index", () => {
     const alpha = await temp("sf-art-a-");
     const beta = await temp("sf-art-b-");
     const store = await openStore();
-    await store.ensureProject(alpha);
-    await store.ensureProject(beta);
+    await store.ensureProject(LOCAL_OWNER, alpha);
+    await store.ensureProject(LOCAL_OWNER, beta);
     const runA = await indexFiles(store, { projectRoot: alpha, files: { "report.md": "a" } });
     const runB = await indexFiles(store, { projectRoot: beta, files: { "report.md": "b" } });
     const indexed = rows(store);
@@ -277,14 +278,14 @@ describe("artifact index", () => {
     expect(() => artifactStorageKey("/proj", "stage:sales:summarize", "a::b")).toThrow(/must not contain "::"/);
     const root = await temp("sf-art-sep-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       pipelineId: "bad::pipe",
       files: { "report.md": "x" },
     });
     expect(rows(store)).toEqual([]);
-    expect((await store.readEnvelope(runId, "summarize")).status).toBe("success");
+    expect((await store.readEnvelope(LOCAL_OWNER, runId, "summarize")).status).toBe("success");
     const rejected = await getArtifacts(store, "/api/artifacts/stage:sales:summarize/a::b");
     expect(rejected.status).toBe(400);
     expect(rejected.body.code).toBe("artifact.invalid_id");
@@ -296,18 +297,18 @@ describe("artifact index", () => {
   it("does not fail the run when indexing throws", async () => {
     const root = await temp("sf-art-fail-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     db.exec(`DROP TABLE artifact_versions; DROP TABLE artifacts;`);
     const runId = await indexFiles(store, { projectRoot: root, files: { "report.md": "x" } });
-    expect((await store.readEnvelope(runId, "summarize")).artifacts).toEqual(["report.md"]);
-    expect((await store.readRunMeta(runId)).run_id).toBe(runId);
+    expect((await store.readEnvelope(LOCAL_OWNER, runId, "summarize")).artifacts).toEqual(["report.md"]);
+    expect((await store.readRunMeta(LOCAL_OWNER, runId)).run_id).toBe(runId);
   });
 
   it("does not index a failure envelope", async () => {
     const root = await temp("sf-art-failure-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     await indexFiles(store, {
       projectRoot: root,
       files: { "report.md": "x" },
@@ -349,8 +350,8 @@ describe("artifact index", () => {
     const alpha = await temp("sf-art-http-a-");
     const beta = await temp("sf-art-http-b-");
     const store = await openStore();
-    await store.ensureProject(alpha);
-    await store.ensureProject(beta);
+    await store.ensureProject(LOCAL_OWNER, alpha);
+    await store.ensureProject(LOCAL_OWNER, beta);
     await indexFiles(store, { projectRoot: alpha, files: { "report.md": "a" } });
     await indexFiles(store, { projectRoot: beta, files: { "other.md": "b" } });
     const service = await startTestService(store, scriptedFakeAgent([]), alpha);
@@ -394,13 +395,13 @@ describe("artifact index", () => {
   it("drops indexed rows that a later envelope for the same attempt no longer lists", async () => {
     const root = await temp("sf-art-stale-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: { "a.md": "a", "b.md": "b", "c.md": "c" },
     });
     expect(rows(store)).toHaveLength(3);
-    await store.writeEnvelope(runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, runId, "summarize", {
       status: "success",
       summary: "shorter",
       artifacts: ["a.md"],
@@ -411,7 +412,7 @@ describe("artifact index", () => {
 
     const db = sqliteConnectionFromStore(store)!;
     db.prepare(`UPDATE artifacts SET origin = 'published' WHERE id = ?`).run(artifactIdFromRelative("a.md"));
-    await store.writeEnvelope(runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, runId, "summarize", {
       status: "success",
       summary: "empty",
       artifacts: [],
@@ -423,16 +424,16 @@ describe("artifact index", () => {
   it("replaces an earlier attempt's live set and clears a failure rewrite", async () => {
     const root = await temp("sf-art-retry-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const runId = await indexFiles(store, {
       projectRoot: root,
       files: { "a.md": "a", "b.md": "b" },
     });
-    const second = await store.createStageExecution(runId, "summarize");
+    const second = await store.createStageExecution(LOCAL_OWNER, runId, "summarize");
     const dir = attemptArtifactsDir(store.getWorkspaceDir(runId), "summarize", second.attempt);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "a.md"), "a2");
-    await store.writeEnvelope(runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, runId, "summarize", {
       status: "success",
       summary: "retry",
       artifacts: ["a.md"],
@@ -442,7 +443,7 @@ describe("artifact index", () => {
     const live = db.prepare(`SELECT id, source_attempt FROM artifacts`).all() as Array<{ id: string; source_attempt: number }>;
     expect(live).toEqual([{ id: artifactIdFromRelative("a.md"), source_attempt: second.attempt }]);
 
-    await store.writeEnvelope(runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, runId, "summarize", {
       status: "failure",
       summary: "failed",
       artifacts: [],
@@ -458,11 +459,11 @@ describe("artifact index", () => {
       pipelineId: "sales",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createStageExecution(created.runId, "summarize");
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "summarize");
     const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), "summarize", 1);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "report.md"), "x");
-    await store.writeEnvelope(created.runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, created.runId, "summarize", {
       status: "success",
       summary: "ok",
       artifacts: ["report.md"],
@@ -472,7 +473,7 @@ describe("artifact index", () => {
 
     const db = sqliteConnectionFromStore(store)!;
     db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run("workspace", created.runId);
-    await store.writeEnvelope(created.runId, "summarize", {
+    await store.writeEnvelope(LOCAL_OWNER, created.runId, "summarize", {
       status: "success",
       summary: "ok",
       artifacts: ["report.md"],
@@ -484,7 +485,7 @@ describe("artifact index", () => {
   it("skips hashing a file over the cap and continues when one file is unreadable", async () => {
     const root = await temp("sf-art-hash-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     setArtifactHashMaxBytesForTests(4);
     const runId = await indexFiles(store, {
       projectRoot: root,
@@ -499,21 +500,21 @@ describe("artifact index", () => {
     expect(big?.size_bytes).toBe(5);
     expect(big?.content_hash).toBeNull();
     expect(small?.content_hash).toMatch(/^[a-f0-9]{64}$/);
-    expect((await store.readEnvelope(runId, "summarize")).artifacts).toEqual(["big.txt", "small.txt"]);
+    expect((await store.readEnvelope(LOCAL_OWNER, runId, "summarize")).artifacts).toEqual(["big.txt", "small.txt"]);
 
     const locked = path.join(attemptArtifactsDir(store.getWorkspaceDir(runId), "summarize", 1), "locked");
     await mkdir(locked);
     await writeFile(path.join(locked, "secret.txt"), "secret");
     await chmod(locked, 0o000);
     try {
-      await store.writeEnvelope(runId, "summarize", {
+      await store.writeEnvelope(LOCAL_OWNER, runId, "summarize", {
         status: "success",
         summary: "partial",
         artifacts: ["locked/secret.txt", "small.txt"],
         payload: {},
       }, { attempt: 1 });
       expect(rows(store).map((row) => row.id)).toEqual([artifactIdFromRelative("small.txt")]);
-      expect((await store.readEnvelope(runId, "summarize")).status).toBe("success");
+      expect((await store.readEnvelope(LOCAL_OWNER, runId, "summarize")).status).toBe("success");
     } finally {
       await chmod(locked, 0o755);
     }

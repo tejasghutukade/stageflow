@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { realpathSync, constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -8,6 +9,7 @@ import {
   workspaceCatalogPath,
   type WorkspaceCatalogState,
 } from "../project/workspaceCatalog.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type CatalogRootKind = "registered" | "seeded" | "workspace";
 
@@ -25,6 +27,8 @@ export type CatalogRoot = {
 
 export type ResolveCatalogRootsOptions = {
   store: RunStore;
+  /** Whose registered projects are catalog roots. Default: the request's owner. */
+  owner?: OwnerScope;
   /** Unused for catalog membership; retained so call sites may still pass Host cwd. */
   bootCwd?: string;
   /** Optional seeded roots (U10); default none. */
@@ -55,9 +59,10 @@ export async function resolveCatalogRoots(
 
   const workspaceAbs = realOrResolve(workspaceCatalogPath());
 
+  const owner = options.owner ?? getRequestOwner();
   let registered: string[] = [];
   try {
-    registered = await options.store.listRegisteredProjects();
+    registered = await options.store.listRegisteredProjects(owner);
   } catch {
     registered = [];
   }

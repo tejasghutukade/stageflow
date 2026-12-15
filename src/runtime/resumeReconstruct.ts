@@ -39,6 +39,8 @@ import {
 } from "./stageAttemptBootstrap.js";
 
 export type PreparedResumeContext = {
+  /** The run's owner: every store call for the run passes it. */
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   opaqueAnswer: OpaqueAnswer;
@@ -67,13 +69,14 @@ export type LoadedRunContext = {
 
 export async function loadRunContext(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   cwd: string,
 ): Promise<LoadedRunContext> {
   const meta = await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      return yield* runStore.readRunMeta(runId);
+      return yield* runStore.readRunMeta(owner, runId);
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
   const pinned = await runEffect(
@@ -97,7 +100,7 @@ export async function loadRunContext(
   const taskYaml = await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      return yield* runStore.readTaskYaml(runId);
+      return yield* runStore.readTaskYaml(owner, runId);
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
   const task = loadTaskFromYaml(taskYaml, `run ${runId} task`);
@@ -108,19 +111,19 @@ export async function loadRunContext(
 export async function reconstructAndContinue(
   ctx: PreparedResumeContext,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const { runId, stageId, opaqueAnswer, agent, store, cwd } = ctx;
+  const { owner, runId, stageId, opaqueAnswer, agent, store, cwd } = ctx;
 
   try {
     const latestExecution = await runEffect(
       Effect.tryPromise({
-        try: () => store.getLatestStageExecution(runId, stageId),
+        try: () => store.getLatestStageExecution(owner, runId, stageId),
         catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
       }),
     );
     const attemptCtx = attemptContext(latestExecution?.attempt ?? 1);
     const attemptOpt = attemptCtx.eventOptions();
 
-    const { meta, task, loaded } = await loadRunContext(store, runId, cwd);
+    const { meta, task, loaded } = await loadRunContext(store, owner, runId, cwd);
     const factoryCwd = meta.project_root ?? ctx.factoryCwd ?? cwd;
     const definitionId = definitionIdForInstance(meta.pipeline_dag, stageId);
     const stageIndex = loaded.stages.findIndex((s) => s.id === definitionId);
@@ -130,6 +133,7 @@ export async function reconstructAndContinue(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
           yield* runStore.appendStageEvent(
+            owner,
             runId,
             stageId,
             {
@@ -138,7 +142,7 @@ export async function reconstructAndContinue(
             },
             attemptOpt,
           );
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason };
@@ -156,8 +160,8 @@ export async function reconstructAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.appendStageEvent(runId, stageId, { event: "failed", reason: capabilityFailure }, attemptOpt);
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.appendStageEvent(owner, runId, stageId, { event: "failed", reason: capabilityFailure }, attemptOpt);
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: capabilityFailure };
@@ -183,6 +187,7 @@ export async function reconstructAndContinue(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
           yield* runStore.appendStageEvent(
+            owner,
             runId,
             stageId,
             {
@@ -191,7 +196,7 @@ export async function reconstructAndContinue(
             },
             attemptOpt,
           );
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason };
@@ -217,8 +222,8 @@ export async function reconstructAndContinue(
         await runEffect(
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.appendStageEvent(runId, stageId, { event: "failed", reason }, attemptOpt);
-            yield* runStore.updateRunStatus(runId, "failed");
+            yield* runStore.appendStageEvent(owner, runId, stageId, { event: "failed", reason }, attemptOpt);
+            yield* runStore.updateRunStatus(owner, runId, "failed");
           }).pipe(Effect.provide(runStoreFromInstance(store))),
         );
         return { ok: false, reason };
@@ -229,6 +234,7 @@ export async function reconstructAndContinue(
     const opened = await openStageAttempt({
       agent,
       store,
+      owner,
       runId,
       stage,
       stageId,
@@ -243,7 +249,7 @@ export async function reconstructAndContinue(
       ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
       ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       onActivity: (event) => {
-        void store.appendStageEvent(runId, stageId, event, attemptOpt);
+        void store.appendStageEvent(owner, runId, stageId, event, attemptOpt);
       },
     });
     if (!opened.ok) {
@@ -252,6 +258,7 @@ export async function reconstructAndContinue(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
           yield* runStore.appendStageEvent(
+            owner,
             runId,
             stageId,
             {
@@ -260,7 +267,7 @@ export async function reconstructAndContinue(
             },
             attemptOpt,
           );
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: opened.reason };
@@ -271,6 +278,7 @@ export async function reconstructAndContinue(
     const result = await runStage({
       agent,
       store,
+      owner,
       runId,
       stage,
       stageId,
@@ -292,7 +300,7 @@ export async function reconstructAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return {
@@ -305,7 +313,7 @@ export async function reconstructAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: result.reason };
@@ -315,7 +323,7 @@ export async function reconstructAndContinue(
       prepared: {
         task,
         loaded,
-        run: { runId, workspaceDir },
+        run: { runId, workspaceDir, owner },
         agent,
         store,
         cwd: factoryCwd,
@@ -344,7 +352,7 @@ export async function reconstructAndContinue(
     try {
       const latestExecution = await runEffect(
         Effect.tryPromise({
-          try: () => store.getLatestStageExecution(runId, stageId),
+          try: () => store.getLatestStageExecution(owner, runId, stageId),
           catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
         }),
       );
@@ -354,6 +362,7 @@ export async function reconstructAndContinue(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
           yield* runStore.appendStageEvent(
+            owner,
             runId,
             stageId,
             {
@@ -362,7 +371,7 @@ export async function reconstructAndContinue(
             },
             attemptOpt,
           );
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
     } catch {

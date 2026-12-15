@@ -59,7 +59,7 @@ async function openStore(): Promise<{ store: RunStore; home: string; project: st
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -278,7 +278,7 @@ describe("publish and version artifacts", () => {
   it("rolls back version, source, and attempt rows when the insert fails", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     setPublishVersionInsertFailureForTests(true);
     await expect(
       publishArtifact(sqlitePublishStores(db), {
@@ -423,7 +423,7 @@ describe("publish and version artifacts", () => {
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
     });
-    await store.createStageExecution(created.runId, stageId);
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
     const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "report.md"), "# indexed\n");
@@ -435,6 +435,7 @@ describe("publish and version artifacts", () => {
       created.runId,
     );
     await store.writeEnvelope(
+      LOCAL_OWNER,
       created.runId,
       stageId,
       { status: "success", summary: "ok", artifacts: ["report.md", "other.md"], payload: {} },
@@ -465,8 +466,8 @@ describe("publish and version artifacts", () => {
     expect(indexedDelete.status).toBe(409);
     expect(indexedDelete.body.code).toBe("artifact.not_deletable");
 
-    await store.markIndexedArtifactsExpired(created.runId, "run_deleted", "2026-11-02T00:00:00.000Z");
-    await store.deleteRun(created.runId);
+    await store.markIndexedArtifactsExpired(LOCAL_OWNER, created.runId, "run_deleted", "2026-11-02T00:00:00.000Z");
+    await store.deleteRun(LOCAL_OWNER, created.runId);
     await store.repairMissingIndexedArtifacts(LOCAL_OWNER, "2026-11-02T00:00:00.000Z");
 
     const keptRow = db.prepare(`SELECT origin, status FROM artifacts WHERE id = 'kept'`).get() as {
@@ -512,7 +513,7 @@ describe("publish and version artifacts", () => {
     const { store, project } = await openStore();
     const other = await mkdtemp(path.join(tmpdir(), "sf-pub-other-"));
     cleanups.push(() => rm(other, { recursive: true, force: true }));
-    const registered = await store.ensureProject(other);
+    const registered = await store.ensureProject(LOCAL_OWNER, other);
     const missing = await publish(store, project, { project_root: undefined });
     expect(missing.status).toBe(409);
     expect(missing.body.code).toBe("artifact.ambiguous");

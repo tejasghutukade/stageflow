@@ -8,7 +8,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createAgentPublishArtifactTool } from "../src/agents/artifactTools.js";
 import { agentProjectKey } from "../src/agents/store.js";
 import { canonicalJson } from "../src/evals/canonical.js";
@@ -61,7 +62,7 @@ async function openStore(): Promise<{ store: RunStore; home: string; project: st
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -86,7 +87,7 @@ async function publishHtml(
   bytes = PAGE,
 ) {
   const db = sqliteConnectionFromStore(store)!;
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   return publishArtifact(sqlitePublishStores(db), {
     ownerScope: LOCAL_OWNER,
     owner: OWNER,
@@ -161,7 +162,7 @@ describe("origin approvals", () => {
   it("approves the current set, keeps it across a republish, and requires a new approval when the set changes", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const first = await publishHtml(store, project, "page", { format: "html", csp: csp(["https://API.Example.com"]) });
     expect(first.warnings?.map((warning) => warning.message)).toContain(ORIGIN_APPROVAL_WARNING);
     const key = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "page");
@@ -197,7 +198,7 @@ describe("origin approvals", () => {
   it("rejects an empty set, a static artifact, a hidden eval artifact, and a missing version", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await publishHtml(store, project, "plain", { format: "html" });
     const plain = artifactStorageKey(project, stageOwnerKey("sales", "summarize"), "plain");
     expect((await readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, OWNER_KEY, "plain", project, roots)).live?.origins?.approved).toBe(true);
@@ -269,7 +270,7 @@ describe("origin approvals", () => {
     expect((await listOriginApprovals(sqliteArtifactStore(db), LOCAL_OWNER, key))).toEqual([]);
 
     (await approveOrigins(sqliteArtifactStore(db), LOCAL_OWNER, key, { originsHash: hash, by: "cli" }));
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, OWNER_KEY, "page", project, roots);
     expect((await listOriginApprovals(sqliteArtifactStore(db), LOCAL_OWNER, key))).toEqual([]);
 
@@ -292,6 +293,7 @@ describe("origin approvals", () => {
        VALUES ('indexed-live', ?, '{}', ?, 'api')`,
     ).run("b".repeat(64), now);
     await indexDeclaredDeliverables({
+      owner: LOCAL_OWNER,
       artifacts: sqliteArtifactStore(db),
       store,
       runId: "run-idx",
@@ -377,7 +379,7 @@ describe("origin approval routes", () => {
     const { store, project } = await openStore();
     const other = await mkdtemp(path.join(tmpdir(), "sf-origin-other-"));
     cleanups.push(() => rm(other, { recursive: true, force: true }));
-    const otherId = await store.ensureProject(other);
+    const otherId = await store.ensureProject(LOCAL_OWNER, other);
     await publishHtml(store, project, "page", { format: "html", csp: csp(["https://api.example.com"]) });
     await publishHtml(store, otherId, "page", { format: "html", csp: csp(["https://api.example.com"]) });
     const hash = originsHash(csp(["https://api.example.com"]));
@@ -416,7 +418,7 @@ describe("origin approval is operator-only", () => {
   it("puts the approval warning on the stage and agent tool results", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     db.prepare(
       `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
        VALUES (?, 'helper', 1, 0, '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,

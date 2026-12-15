@@ -18,6 +18,7 @@ import type { RunStore, StageLogEvent } from "./port.js";
 import { readStageVerificationHistory } from "./verificationHistory.js";
 import { attemptStreamLogPath } from "./workspaceLayout.js";
 import { readEngineShadowReport, type ShadowReport } from "../runtime/engineShadow.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const DEBUG_BUNDLE_EVENTS_MAX_BYTES = 256 * 1024;
 export const DEBUG_BUNDLE_VERIFICATION_MAX_BYTES = 256 * 1024;
@@ -121,6 +122,7 @@ function emptyVerification(): DebugVerificationSection {
 
 export async function buildDebugBundle(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   options: {
     env?: NodeJS.ProcessEnv;
@@ -130,7 +132,7 @@ export async function buildDebugBundle(
     diffMaxBytes?: number;
   } = {},
 ): Promise<DebugBundle> {
-  const detail = await store.readRun(runId);
+  const detail = await store.readRun(owner, runId);
   const exportPayload = buildRunExportPayload(detail);
   const workspaceDir = store.getWorkspaceDir(runId);
   const streamLogMaxBytes =
@@ -148,7 +150,7 @@ export async function buildDebugBundle(
   const streamTails: DebugStreamLogTail[] = [];
 
   for (const stage of stageSnapshots) {
-    const executions = await store.listStageExecutions(runId, stage.stage_id);
+    const executions = await store.listStageExecutions(owner, runId, stage.stage_id);
     const attemptNums =
       executions.length > 0
         ? executions.map((e) => e.attempt)
@@ -164,6 +166,7 @@ export async function buildDebugBundle(
       [];
     for (const attempt of cappedAttempts) {
       const events = await store.listStageEvents(
+        owner,
         runId,
         stage.stage_id,
         attempt,
@@ -191,7 +194,7 @@ export async function buildDebugBundle(
     }
 
     if (attemptNums.length === 0) {
-      const events = await store.listStageEvents(runId, stage.stage_id);
+      const events = await store.listStageEvents(owner, runId, stage.stage_id);
       attemptEvents.push({ attempt: 0, events });
     }
 
@@ -201,7 +204,7 @@ export async function buildDebugBundle(
     });
 
     verificationRows.push(
-      await readStageVerificationHistory(store, runId, stage.stage_id),
+      await readStageVerificationHistory(store, owner, runId, stage.stage_id),
     );
   }
 
@@ -238,7 +241,7 @@ export async function buildDebugBundle(
       }) satisfies DebugStreamLogsSection,
   );
 
-  const diffResult = await getRunDiff(store, runId, {
+  const diffResult = await getRunDiff(store, owner, runId, {
     mode: "patch",
     maxBytes: diffMaxBytes,
   });

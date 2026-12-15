@@ -15,6 +15,7 @@ import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoo
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const stageFixture = path.join(fixtures, "stages", "clarify.yaml");
 const triggerFixture = (name: string) => path.join(fixtures, "triggers", name);
@@ -51,7 +52,7 @@ async function storeForCatalog(catalogRoot: string) {
   const home = await mkdtempHome();
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   return store;
 }
 
@@ -133,6 +134,7 @@ describe("EmailSource", () => {
       const fake = makeFakeClient({ uidNext: 5, fetchImpl: () => [message] });
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -173,6 +175,7 @@ describe("EmailSource", () => {
       const fake = makeFakeClient({ uidNext: 3, fetchImpl: () => [message] });
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -204,6 +207,7 @@ describe("EmailSource", () => {
       const fake = makeFakeClient({ uidNext: 7, fetchImpl: () => [message] });
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -240,6 +244,7 @@ describe("EmailSource", () => {
 
       let createCalls = 0;
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -294,6 +299,7 @@ describe("EmailSource", () => {
       };
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -335,6 +341,7 @@ describe("EmailSource", () => {
       const logError = vi.fn();
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD_2: "secret" },
@@ -372,6 +379,7 @@ describe("EmailSource", () => {
       };
 
       const source = new EmailSource({
+        owner: LOCAL_OWNER,
         store,
         cwd: root,
         env: { EMAIL_PASSWORD: "secret" },
@@ -408,6 +416,7 @@ describe("EmailSource", () => {
 
       const missingFake = makeFakeClient({ uidNext: 5, fetchImpl: () => [] });
       const missing = new EmailSource({
+        owner: LOCAL_OWNER,
         store, cwd: root, env: { EMAIL_PASSWORD: "env-secret" }, logError,
         secrets: { get: () => undefined },
         createEmailClient: () => missingFake.client,
@@ -420,6 +429,7 @@ describe("EmailSource", () => {
       const presentFake = makeFakeClient({ uidNext: 5, fetchImpl: () => [] });
       const passwords: string[] = [];
       const present = new EmailSource({
+        owner: LOCAL_OWNER,
         store, cwd: root, env: {}, logError,
         secrets: { get: (name) => (name === "trigger.email-store.secret" ? "store-password" : undefined) },
         createEmailClient: (config) => { passwords.push(config.password); return presentFake.client; },

@@ -68,14 +68,14 @@ async function setup(options: { env?: NodeJS.ProcessEnv } = {}) {
   const projectRoot = await realpath(project);
   const storeRoot = path.join(base, "store");
   const { store, connection } = createRunStoreWithConnection({ rootDir: storeRoot });
-  await store.ensureProject(projectRoot);
+  await store.ensureProject(LOCAL_OWNER, projectRoot);
   const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
   const secrets = new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }), LOCAL_OWNER);
   const env = { STAGEFLOW_PUBLIC_URL: "https://ws.stage-flow.dev", ...options.env };
   const configFile = path.join(base, "home", "a2a.yaml");
   const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, connection, ownerResolver: localOwnerResolver }, undefined, env, secrets);
-  const management = new A2aManagement({ host, secrets, store, env, configPath: () => configFile });
+  const management = new A2aManagement({ host, secrets, store, owner: LOCAL_OWNER, env, configPath: () => configFile });
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url!, "http://localhost").pathname;
     const json = (response: typeof res, status: number, body: unknown) => {

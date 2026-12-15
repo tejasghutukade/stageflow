@@ -71,21 +71,21 @@ async function seedFailedRun(options?: {
     },
   });
 
-  await store.ensureStageWorkspace(created.runId, "stage-a");
-  await store.createStageExecution(created.runId, "stage-a");
-  await store.appendStageEvent(created.runId, "stage-a", {
+  await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, "stage-a");
+  await store.createStageExecution(LOCAL_OWNER, created.runId, "stage-a");
+  await store.appendStageEvent(LOCAL_OWNER, created.runId, "stage-a", {
     event: "started",
   });
   if (options?.withSecretEvent) {
-    await store.appendStageEvent(created.runId, "stage-a", {
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "stage-a", {
       event: "note",
       detail: `token=${SECRET_TOKEN}`,
     });
   }
-  await store.appendStageEvent(created.runId, "stage-a", {
+  await store.appendStageEvent(LOCAL_OWNER, created.runId, "stage-a", {
     event: "failed",
   });
-  await store.upsertVerificationCheckResult(created.runId, "stage-a", {
+  await store.upsertVerificationCheckResult(LOCAL_OWNER, created.runId, "stage-a", {
     check_id: "c1",
     check_type: "command",
     status: "failed",
@@ -111,7 +111,7 @@ async function seedFailedRun(options?: {
     "utf8",
   );
 
-  await store.updateRunStatus(created.runId, "failed");
+  await store.updateRunStatus(LOCAL_OWNER, created.runId, "failed");
   return { runId: created.runId, store };
 }
 
@@ -206,7 +206,7 @@ describe("runDebugRunCommand", () => {
 
   it("marks oversize stream and event sections with truncation markers", async () => {
     const { runId, store } = await seedFailedRun({ streamBytes: 8_000 });
-    const bundle = await buildDebugBundle(store, runId, {
+    const bundle = await buildDebugBundle(store, LOCAL_OWNER, runId, {
       streamLogMaxBytes: 64,
       eventsMaxBytes: 32,
     });

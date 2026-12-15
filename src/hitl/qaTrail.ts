@@ -20,6 +20,7 @@ import type {
 } from "../tools/askOperator.js";
 import type { PreEmitCheck } from "../types/preEmitCheck.js";
 import type { StageGateKind } from "../types/stage.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type {
   OperatorAnswerActivityEvent,
@@ -78,6 +79,7 @@ function storeIo(run: () => Promise<void>): Effect.Effect<void, Error> {
 
 export async function appendOperatorPrompt(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   prompt: AskOperatorPrompt,
@@ -85,13 +87,14 @@ export async function appendOperatorPrompt(
 ): Promise<void> {
   await runEffect(
     storeIo(() =>
-      store.appendStageEvent(runId, stageId, operatorPromptEvent(prompt), options),
+      store.appendStageEvent(owner, runId, stageId, operatorPromptEvent(prompt), options),
     ),
   );
 }
 
 export async function appendOperatorAnswer(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   answer: AskOperatorAnswer,
@@ -99,7 +102,7 @@ export async function appendOperatorAnswer(
 ): Promise<void> {
   await runEffect(
     storeIo(() =>
-      store.appendStageEvent(runId, stageId, operatorAnswerEvent(answer), options),
+      store.appendStageEvent(owner, runId, stageId, operatorAnswerEvent(answer), options),
     ),
   );
 }
@@ -151,6 +154,7 @@ const DECISION_GATE_KINDS = new Set<StageGateKind>([
  */
 export function createAttemptQaTrailReader(
   store: Pick<RunStore, "listStageEvents">,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   attempt: number,
@@ -158,7 +162,7 @@ export function createAttemptQaTrailReader(
   return async () => {
     const events = await runEffect(
       Effect.tryPromise({
-        try: () => store.listStageEvents(runId, stageId, attempt),
+        try: () => store.listStageEvents(owner, runId, stageId, attempt),
         catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
       }),
     );

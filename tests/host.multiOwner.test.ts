@@ -95,7 +95,8 @@ describe("one Host serving two owners on the in-memory kernel stores", () => {
     await withEnv({ SF_ENGINE: "next", STAGEFLOW_MCP_STATELESS: "1" }, async () => {
       const rootDir = await project();
       const run = new MemoryRunStore({ workspaceRoot: await scratch("sf-multi-owner-ws-") });
-      await run.ensureProject(rootDir);
+      await run.ensureProject(ALICE, rootDir);
+      await run.ensureProject(BOB, rootDir);
       const runEvents = new MemoryRunEventStore({ runs: run });
       const prompt: AskOperatorPrompt = { kind: "free_text", id: "prompt-1", message: "Name the module" };
       const agent = stageKeyedAgent({
@@ -129,11 +130,12 @@ describe("one Host serving two owners on the in-memory kernel stores", () => {
         return String(started.body.runId);
       };
       const [aliceRun, bobRun] = await Promise.all([start(ALICE), start(BOB)]);
-      for (const id of [aliceRun, bobRun]) {
-        await poll(async () => (await run.readRun(id)).stages[0]?.status === "waiting_for_input", `gate opens on ${id}`);
+      for (const [owner, id] of [[ALICE, aliceRun], [BOB, bobRun]] as const) {
+        await poll(async () => (await run.readRun(owner, id)).stages[0]?.status === "waiting_for_input", `gate opens on ${id}`);
       }
-      expect((await run.readRunMeta(aliceRun)).ownerScope).toBe(ALICE.id);
-      expect((await run.readRunMeta(bobRun)).ownerScope).toBe(BOB.id);
+      expect((await run.readRunMeta(ALICE, aliceRun)).ownerScope).toBe(ALICE.id);
+      expect((await run.readRunMeta(BOB, bobRun)).ownerScope).toBe(BOB.id);
+      await expect(run.readRunMeta(ALICE, bobRun)).rejects.toThrow(`Run not found: ${bobRun}`);
 
       // A request with no owner is refused, on the API and on /mcp.
       expect((await api(host, undefined, "/api/runs")).status).toBe(401);
@@ -184,20 +186,20 @@ describe("one Host serving two owners on the in-memory kernel stores", () => {
       expect((await runEvents.read(BOB, bobRun)).map((item) => item.event.type)).toContain("RunStarted");
 
       // Nothing Alice tried reached Bob's run: his gate is still open and answers for him.
-      expect((await run.readRun(bobRun)).status).toBe("running");
-      expect((await run.readRun(bobRun)).stages[0]?.status).toBe("waiting_for_input");
+      expect((await run.readRun(BOB, bobRun)).status).toBe("running");
+      expect((await run.readRun(BOB, bobRun)).stages[0]?.status).toBe("waiting_for_input");
       const answer = (owner: OwnerScope, id: string) =>
         api(host, owner, `/api/runs/${id}/stages/clarify/answer`, {
           method: "POST",
           body: JSON.stringify({ promptId: "prompt-1", kind: "free_text", text: owner.id }),
         });
       expect((await answer(BOB, bobRun)).status).toBe(202);
-      await poll(async () => (await run.readRun(bobRun)).status === "succeeded", "bob's run");
+      await poll(async () => (await run.readRun(BOB, bobRun)).status === "succeeded", "bob's run");
 
       // Alice cancels her own run.
       expect((await api(host, ALICE, `/api/runs/${aliceRun}`)).status).toBe(200);
       expect((await api(host, ALICE, `/api/runs/${aliceRun}/cancel`, { method: "POST", body: JSON.stringify({ reason: "done" }) })).status).toBeLessThan(300);
-      await poll(async () => (await run.readRun(aliceRun)).status === "cancelled", "alice's run cancelled");
+      await poll(async () => (await run.readRun(ALICE, aliceRun)).status === "cancelled", "alice's run cancelled");
       expect((await api(host, BOB, `/api/runs/${aliceRun}`)).status).toBe(404);
     });
   });

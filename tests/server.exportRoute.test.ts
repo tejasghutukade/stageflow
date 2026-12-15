@@ -26,8 +26,8 @@ describe("GET /api/export mid-stream failure", () => {
       const original = store.readRun.bind(store);
       let armFailure = false;
       let reads = 0;
-      (store as RunStore).readRun = async (runId: string) => {
-        const detail = await original(runId);
+      (store as RunStore).readRun = async (owner, runId: string) => {
+        const detail = await original(owner, runId);
         if (armFailure) {
           reads += 1;
           if (reads >= 2) {

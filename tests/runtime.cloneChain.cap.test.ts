@@ -96,7 +96,7 @@ async function prepareCloneChainRun(
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: fixtures,
@@ -181,9 +181,9 @@ describe("Clone Chain clone cap pipeline run", () => {
     expect(agent.openCounts.get("handle-item~1") ?? 0).toBe(0);
     expect(agent.openCounts.get("gather") ?? 0).toBe(0);
 
-    const dag = (await store.readRunMeta(runId)).pipeline_dag;
+    const dag = (await store.readRunMeta(LOCAL_OWNER, runId)).pipeline_dag;
     expect(dag?.stage_ids.some((id) => id.startsWith("handle-item~"))).toBe(false);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((stage) => stage.stage_id === "emit-items")?.status).toBe(
       "failed",
     );
@@ -222,9 +222,9 @@ describe("Clone Chain clone cap pipeline run", () => {
     expect(agent.openCounts.get("handle-item~5") ?? 0).toBe(0);
     expect(agent.openCounts.get("gather") ?? 0).toBe(0);
 
-    const dag = (await store.readRunMeta(runId)).pipeline_dag;
+    const dag = (await store.readRunMeta(LOCAL_OWNER, runId)).pipeline_dag;
     expect(dag?.stage_ids.filter((id) => id.startsWith("handle-item~"))).toEqual([]);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((stage) => stage.stage_id === "emit-items")?.status).toBe(
       "failed",
     );
@@ -258,7 +258,7 @@ describe("Clone Chain clone cap pipeline run", () => {
     expect(agent.openCounts.get("handle-item~1") ?? 0).toBe(0);
     expect(agent.openCounts.get("gather") ?? 0).toBe(0);
 
-    const dag = (await store.readRunMeta(runId)).pipeline_dag;
+    const dag = (await store.readRunMeta(LOCAL_OWNER, runId)).pipeline_dag;
     expect(dag?.stage_ids.some((id) => id.startsWith("handle-item~"))).toBe(false);
   });
 
@@ -295,7 +295,7 @@ describe("Clone Chain clone cap pipeline run", () => {
     expect(agent.openCounts.get("handle-item~2") ?? 0).toBe(0);
     expect(agent.openCounts.get("gather")).toBe(1);
 
-    const dag = (await store.readRunMeta(runId)).pipeline_dag;
+    const dag = (await store.readRunMeta(LOCAL_OWNER, runId)).pipeline_dag;
     expect(dag?.stage_ids).toContain("handle-item~1");
     expect(dag?.stage_ids).not.toContain("handle-item");
   });

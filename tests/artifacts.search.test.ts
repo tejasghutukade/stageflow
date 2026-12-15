@@ -63,7 +63,7 @@ async function openStore(): Promise<{ store: RunStore; db: Database.Database; pr
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(() => store.close());
   const db = sqliteConnectionFromStore(store);
   if (!db) throw new Error("expected sqlite");
@@ -198,7 +198,7 @@ describe("artifact search", () => {
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: project,
     });
-    await store.createStageExecution(created.runId, stageId);
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
     const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
     await mkdir(dir, { recursive: true });
     const files: Record<string, string> = {
@@ -212,6 +212,7 @@ describe("artifact search", () => {
     for (const [name, body] of Object.entries(files)) await writeFile(path.join(dir, name), body);
     db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(project, created.runId);
     await store.writeEnvelope(
+      LOCAL_OWNER,
       created.runId,
       stageId,
       { status: "success", summary: "ok", artifacts: Object.keys(files), payload: {} },
@@ -320,7 +321,7 @@ describe("artifact search", () => {
       taskYaml: "id: t\ngoal: g\n",
       projectRoot: opened.project,
     });
-    await opened.store.createStageExecution(created.runId, stageId);
+    await opened.store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
     const dir = attemptArtifactsDir(opened.store.getWorkspaceDir(created.runId), stageId, 1);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "expire.md"), "expirebodytoken");
@@ -330,6 +331,7 @@ describe("artifact search", () => {
       created.runId,
     );
     await opened.store.writeEnvelope(
+      LOCAL_OWNER,
       created.runId,
       stageId,
       { status: "success", summary: "ok", artifacts: ["expire.md"], payload: {} },

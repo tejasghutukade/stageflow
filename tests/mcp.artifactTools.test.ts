@@ -59,7 +59,7 @@ async function open() {
   process.env.STAGEFLOW_CREDENTIAL_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const project = await store.ensureProject(projectDir);
+  const project = await store.ensureProject(LOCAL_OWNER, projectDir);
   closers.push(async () => {
     await store.close().catch(() => undefined);
   });
@@ -229,7 +229,7 @@ describe("artifact MCP tools", () => {
       origin: "eval",
     });
     await publishSessionArtifact(
-      { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store) },
+      { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store, LOCAL_OWNER) },
       {
         ownerScope: LOCAL_OWNER,
         owner: OWNER,
@@ -255,7 +255,7 @@ describe("artifact MCP tools", () => {
     const { project, projectDir, store, tools } = await open();
     const otherDir = await mkdtemp(path.join(tmpdir(), "sf-art-mcp-other-"));
     dirs.push(otherDir);
-    const other = await store.ensureProject(otherDir);
+    const other = await store.ensureProject(LOCAL_OWNER, otherDir);
     const saved = await call(tools, "save_artifact", stage(project, { content: "one" }));
     expect(saved.payload).toMatchObject({ key: `${OWNER_KEY}/weekly`, version: 1, unchanged: false, project_root: project });
     expect(sqliteConnectionFromStore(store)!.prepare(`SELECT source, hidden FROM artifacts WHERE id = 'weekly'`).get()).toEqual({
@@ -444,13 +444,13 @@ stages:
     expect(expiredData.payload.code).toBe("artifact.content_unavailable");
     const emptyDir = await mkdtemp(path.join(tmpdir(), "sf-art-mcp-empty-"));
     dirs.push(emptyDir);
-    const empty = await store.ensureProject(emptyDir);
+    const empty = await store.ensureProject(LOCAL_OWNER, emptyDir);
     const foreign = await call(tools, "refresh_artifact", { key: `${OWNER_KEY}/weekly`, project_root: empty });
     expect(foreign.payload.code).toBe("artifact.not_found");
     db.prepare(`UPDATE artifacts SET status = 'available', expired_reason = NULL WHERE id = 'weekly'`).run();
     const otherDir = await mkdtemp(path.join(tmpdir(), "sf-art-mcp-other-"));
     dirs.push(otherDir);
-    const other = await store.ensureProject(otherDir);
+    const other = await store.ensureProject(LOCAL_OWNER, otherDir);
     const copy = await call(tools, "save_artifact", stage(other, { content: "other" }));
     expect(copy.isError).toBe(false);
     const ambiguous = await call(tools, "refresh_artifact", { key: `${OWNER_KEY}/weekly` });

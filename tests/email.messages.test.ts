@@ -238,7 +238,7 @@ it("reads through in-process stage execution and rejects bad account declaration
     } });
   } };
   try {
-    const input = { agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag, task: { id: "read", goal: "Read" }, workspaceDir: run.workspaceDir, factoryCwd: root, email };
+    const input = { agent, store, owner: LOCAL_OWNER, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag, task: { id: "read", goal: "Read" }, workspaceDir: run.workspaceDir, factoryCwd: root, email };
     const opened = await openStageAttempt(input);
     expect(opened.ok).toBe(true);
     if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }

@@ -141,6 +141,7 @@ export class ScheduleSource implements TriggerSourcePort {
   private async scheduleMatches(): Promise<CatalogTriggerMatch[]> {
     const catalogTriggers = await listCatalogTriggerMatches({
       store: this.store,
+      owner: this.owner,
       bootCwd: this.cwd,
       sourceRootsOnly: true,
     });
@@ -180,12 +181,12 @@ export class ScheduleSource implements TriggerSourcePort {
       }
       const runStore = yield* RunStoreService;
       const storeId = triggerStoreId(match.project_root, definition.id);
-      yield* runStore.upsertTrigger({ id: storeId, definitionRef: match.definition_ref, enabled: true });
+      yield* runStore.upsertTrigger(source.owner, { id: storeId, definitionRef: match.definition_ref, enabled: true });
       const record = yield* Effect.promise(() =>
-        readTriggerStoreRecord(source.store, match.project_root, definition.id),
+        readTriggerStoreRecord(source.store, source.owner, match.project_root, definition.id),
       );
       if (record?.next_run_at) return new Date(record.next_run_at);
-      if (next) yield* runStore.setTriggerNextRun(storeId, next.toISOString());
+      if (next) yield* runStore.setTriggerNextRun(source.owner, storeId, next.toISOString());
       return next ?? undefined;
     });
   }
@@ -273,6 +274,7 @@ export class ScheduleSource implements TriggerSourcePort {
       );
       if (next) {
         yield* runStore.setTriggerNextRun(
+          source.owner,
           triggerStoreId(match.project_root, match.definition.id),
           next.toISOString(),
         );
@@ -293,7 +295,7 @@ export class ScheduleSource implements TriggerSourcePort {
         const matches = yield* Effect.tryPromise(() => source.scheduleMatches());
         for (const match of matches) {
           const record = yield* Effect.promise(() =>
-            readTriggerStoreRecord(source.store, match.project_root, match.definition.id),
+            readTriggerStoreRecord(source.store, source.owner, match.project_root, match.definition.id),
           );
           const dueAt = yield* source.seed(match, now);
           if (dueAt === undefined || !record?.next_run_at) continue;
@@ -302,6 +304,7 @@ export class ScheduleSource implements TriggerSourcePort {
           const next = computeNextRunAt(match.definition.schedule!, now);
           if (next) {
             yield* runStore.setTriggerNextRun(
+              source.owner,
               triggerStoreId(match.project_root, match.definition.id),
               next.toISOString(),
             );

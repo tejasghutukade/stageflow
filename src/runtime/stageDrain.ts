@@ -3,6 +3,7 @@ import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import type { StageProcessLauncher } from "./stageProcessLauncher.js";
 import { markStageInterrupted, syncRunStatusFromStages } from "./stageRecovery.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type StageDrainPorts = {
   store: RunStore;
@@ -22,19 +23,20 @@ export async function drainActiveStages(
   }
 
   const previouslyActive = launcher.getActiveStageProcesses();
-  const seenRuns = new Set<string>();
-  for (const { runId, stageId } of previouslyActive) {
+  const seenRuns = new Map<string, OwnerScope>();
+  for (const { owner, runId, stageId } of previouslyActive) {
     await markStageInterrupted({
+      owner,
       store: ports.store,
       runId,
       stageId,
       reason: "host_shutdown",
       status: "interrupted",
     });
-    seenRuns.add(runId);
+    seenRuns.set(runId, owner);
   }
-  for (const runId of seenRuns) {
-    await syncRunStatusFromStages(ports.store, runId).catch(() => undefined);
+  for (const [runId, owner] of seenRuns) {
+    await syncRunStatusFromStages(ports.store, owner, runId).catch(() => undefined);
   }
 
   launcher.signalAllActive("SIGTERM");

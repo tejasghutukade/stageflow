@@ -31,6 +31,7 @@ import {
 import { a2aStatusView, scrubA2aPaths } from "./errorText.js";
 import type { A2aHost } from "./server.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type A2aSecretStore = SecretReader & {
   set(name: string, value: string): void;
@@ -51,6 +52,8 @@ export type A2aManagementOptions = {
   host: A2aHost;
   secrets: A2aSecretStore;
   store: RunStore;
+  /** The Host's owner: publications resolve against its registered projects. */
+  owner: OwnerScope;
   env: NodeJS.ProcessEnv;
   /** The file the API writes; read again on every change so a project file that appears later is followed. */
   configPath: () => string;
@@ -436,7 +439,7 @@ export class A2aManagement {
   }
 
   private async catalogRoots(): Promise<CatalogRoot[]> {
-    return resolveCatalogRoots({ store: this.options.store });
+    return resolveCatalogRoots({ store: this.options.store, owner: this.options.owner });
   }
 
   /** Turns the API's catalog-relative paths into the absolute project root and root-relative paths stored in the file. */

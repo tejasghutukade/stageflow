@@ -183,6 +183,7 @@ describe("sealed skill inject", () => {
     await expect(
       reconstructStageSessionForAnswer(
         {
+          owner: LOCAL_OWNER,
           roots,
           stage: {
             id: "clarify",
@@ -210,6 +211,7 @@ describe("stage skill invoke prefix", () => {
     const skillFilePath = "/tmp/skills/improve-codebase-architecture/SKILL.md";
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: buildStageRoots(runWs, "review", checkout),
         stage: {
           id: "review",
@@ -238,6 +240,7 @@ describe("stage skill invoke prefix", () => {
   it("does not prefix unnamed stages and keeps checkout-only bound wording", () => {
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: buildStageRoots("/tmp/run-ws", "clarify", "/tmp/checkout"),
         stage: {
           id: "clarify",
@@ -268,6 +271,7 @@ describe("stage skill invoke prefix", () => {
   it("unbound prompt prefers write_stage_artifact under attempt artifacts", () => {
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: buildStageRoots("/tmp/run-ws", "hamilton-weather"),
         stage: {
           id: "hamilton-weather",
@@ -296,6 +300,7 @@ describe("stage skill invoke prefix", () => {
     const skillFilePath = "/tmp/skills/improve-codebase-architecture/SKILL.md";
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: {
           ...buildStageRoots("/tmp/run-ws", "review", "/tmp/checkout"),
           containerName: "stageflow-run-review-1-abc",
@@ -325,6 +330,7 @@ describe("stage skill invoke prefix", () => {
   it("bound and unbound prompts cite attempt from roots", () => {
     const unbound = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: {
           ...buildStageRoots("/tmp/run-ws", "clarify"),
           attempt: 2,
@@ -343,6 +349,7 @@ describe("stage skill invoke prefix", () => {
     );
     const bound = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: {
           ...buildStageRoots("/tmp/run-ws", "clarify", "/tmp/checkout"),
           attempt: 3,
@@ -367,6 +374,7 @@ describe("stage skill invoke prefix", () => {
   it("uses instance stageId for prompt identity and artifact path", () => {
     const prompt = composeStageUserPrompt(
       {
+        owner: LOCAL_OWNER,
         roots: buildStageRoots("/tmp/run-ws", "work~2"),
         stage: {
           id: "work",

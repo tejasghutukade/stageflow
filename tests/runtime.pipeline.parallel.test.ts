@@ -128,7 +128,7 @@ async function prepareProcessPipeline(
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: fixtures,
@@ -165,7 +165,7 @@ describe("parallel pipeline scheduler process mode", () => {
           await gate;
           concurrent -= 1;
         }
-        await store.writeEnvelope(runId, stageId, okEnvelope(stageId));
+        await store.writeEnvelope(LOCAL_OWNER, runId, stageId, okEnvelope(stageId));
         return { type: "succeeded" as const };
       },
     );
@@ -214,12 +214,12 @@ describe("parallel pipeline scheduler process mode", () => {
       }) => {
         launched.push(stageId);
         if (stageId === "design-doc") {
-          await store.appendStageEvent(runId, stageId, {
+          await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
             event: "waiting_for_input",
           });
           return { type: "waiting" as const };
         }
-        await store.writeEnvelope(runId, stageId, okEnvelope(stageId));
+        await store.writeEnvelope(LOCAL_OWNER, runId, stageId, okEnvelope(stageId));
         return { type: "succeeded" as const };
       },
     );
@@ -240,7 +240,7 @@ describe("parallel pipeline scheduler process mode", () => {
     expect(result.outcome).toBe("waiting");
     expect(result.ok).toBe(false);
 
-    const detail = await store.readRun(prepared.run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.status).toBe("running");
     expect(
       detail.stages.find((s) => s.stage_id === "design-doc")?.status,
@@ -263,7 +263,7 @@ describe("parallel pipeline scheduler process mode", () => {
         stageId: string;
       }) => {
         if (stageId === "design-doc") {
-          await store.appendStageEvent(runId, stageId, {
+          await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
             event: "waiting_for_input",
           });
           return { type: "waiting" as const };
@@ -271,7 +271,7 @@ describe("parallel pipeline scheduler process mode", () => {
         if (stageId === "implementation-plan") {
           return { type: "failed" as const, reason: "sibling exploded" };
         }
-        await store.writeEnvelope(runId, stageId, okEnvelope(stageId));
+        await store.writeEnvelope(LOCAL_OWNER, runId, stageId, okEnvelope(stageId));
         return { type: "succeeded" as const };
       },
     );
@@ -319,19 +319,19 @@ describe("parallel pipeline scheduler process mode", () => {
     );
     const runId = prepared.run.runId;
 
-    await store.createStageExecution(runId, "clarify");
-    await store.appendStageEvent(runId, "clarify", { event: "started" });
-    await store.writeEnvelope(runId, "clarify", okEnvelope("clarify"));
-    await store.appendStageEvent(runId, "clarify", { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "clarify", { event: "started" });
+    await store.writeEnvelope(LOCAL_OWNER, runId, "clarify", okEnvelope("clarify"));
+    await store.appendStageEvent(LOCAL_OWNER, runId, "clarify", { event: "succeeded" });
 
-    await store.createStageExecution(runId, "design-doc");
-    await store.appendStageEvent(runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(runId, "design-doc", {
+    await store.createStageExecution(LOCAL_OWNER, runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "design-doc", {
       event: "waiting_for_input",
     });
 
-    await store.createStageExecution(runId, "implementation-plan");
-    await store.appendStageEvent(runId, "implementation-plan", {
+    await store.createStageExecution(LOCAL_OWNER, runId, "implementation-plan");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "implementation-plan", {
       event: "started",
     });
 
@@ -500,9 +500,9 @@ describe("parallel pipeline scheduler (U3–U6)", () => {
     });
 
     await waitFor(async () => {
-      const runs = await store.listRuns();
+      const runs = await store.listRuns(LOCAL_OWNER);
       if (runs.length === 0) return false;
-      const detail = await store.readRun(runs[0]!.run_id);
+      const detail = await store.readRun(LOCAL_OWNER, runs[0]!.run_id);
       return detail.stages.some((s) => s.stage_id === "implementation-plan");
     });
 
@@ -513,8 +513,8 @@ describe("parallel pipeline scheduler (U3–U6)", () => {
     expect(result.reason).toBe("branch-b failed");
 
     const runId = result.runId;
-    await expect(store.readEnvelope(runId, "clarify")).resolves.toBeDefined();
-    const detail = await store.readRun(runId);
+    await expect(store.readEnvelope(LOCAL_OWNER, runId, "clarify")).resolves.toBeDefined();
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(
       detail.stages.find((s) => s.stage_id === "design-doc")?.status,
     ).toBe("failed");
@@ -584,7 +584,7 @@ describe("parallel pipeline scheduler (U3–U6)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "waiting_for_input"
@@ -602,7 +602,7 @@ describe("parallel pipeline scheduler (U3–U6)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 

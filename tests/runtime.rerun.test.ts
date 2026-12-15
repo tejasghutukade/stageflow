@@ -69,7 +69,7 @@ describe("run manager re-run", () => {
     if (!result.ok) return;
 
     expect(result.runId).not.toBe(source.runId);
-    const copy = await store.readTaskYaml(result.runId);
+    const copy = await store.readTaskYaml(LOCAL_OWNER, result.runId);
     expect(copy).toBe(sourceTask);
 
     await new Promise((r) => setTimeout(r, 50));
@@ -238,7 +238,7 @@ describe("run manager re-run", () => {
       await new Promise((r) => setTimeout(r, 20));
     }
 
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.status).toBe("failed");
 
     const retry = await manager.retryStage(started.runId, "design-doc");
@@ -289,7 +289,7 @@ describe("run manager re-run", () => {
       await new Promise((r) => setTimeout(r, 20));
     }
 
-    const source = await store.readRunMeta(started.runId);
+    const source = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(source.git_sha).toBe("deadbeef");
     expect(source.ci_pr_url).toBe("https://github.com/acme/repo/pull/42");
     expect(source.ci_job_url).toBe(
@@ -301,7 +301,7 @@ describe("run manager re-run", () => {
     if (!result.ok) return;
     expect(result.runId).not.toBe(started.runId);
 
-    const copy = await store.readRunMeta(result.runId);
+    const copy = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(copy.git_sha).toBe("deadbeef");
     expect(copy.ci_pr_url).toBe("https://github.com/acme/repo/pull/42");
     expect(copy.ci_job_url).toBe(

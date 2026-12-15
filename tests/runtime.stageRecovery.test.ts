@@ -173,14 +173,16 @@ describe("runtime stage recovery", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "build",
       { event: "started" },
       { attempt: 1 },
     );
     await markStageInterrupted({
+      owner: LOCAL_OWNER,
       store,
       runId: run.runId,
       stageId: "build",
@@ -188,13 +190,13 @@ describe("runtime stage recovery", () => {
       status: "interrupted",
     });
 
-    const events = await store.listStageEvents(run.runId, "build", 1);
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "build", 1);
     expect(stageStatusFromEvents(events)).toBe("interrupted");
     expect(events.at(-1)).toMatchObject({
       event: "interrupted",
       reason: STARTUP_RECONCILE_REASON,
     });
-    const execution = await store.getStageExecution(run.runId, "build", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1);
     expect(execution.status).toBe("interrupted");
     expect(execution.finished_at).toBeUndefined();
     expect(execution.attempt).toBe(1);
@@ -211,14 +213,16 @@ describe("runtime stage recovery", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "build",
       { event: "started" },
       { attempt: 1 },
     );
     await markStageInterrupted({
+      owner: LOCAL_OWNER,
       store,
       runId: run.runId,
       stageId: "build",
@@ -226,7 +230,7 @@ describe("runtime stage recovery", () => {
       status: "failed",
     });
 
-    const execution = await store.getStageExecution(run.runId, "build", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1);
     expect(execution.status).toBe("failed");
     expect(execution.finished_at).toBeDefined();
   });
@@ -257,20 +261,21 @@ describe("runtime stage recovery", () => {
         taskYaml: "id: t\ngoal: g\n",
       });
 
-      await store.appendStageEvent(run.runId, "build", { event: "started" });
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
       await markStageInterrupted({
+        owner: LOCAL_OWNER,
         store,
         runId: run.runId,
         stageId: "build",
         reason,
         status: stageStatus,
       });
-      await store.updateRunStatus(run.runId, runBefore);
+      await store.updateRunStatus(LOCAL_OWNER, run.runId, runBefore);
 
-      await syncRunStatusFromStages(store, run.runId);
+      await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
 
-      expect((await store.readRunMeta(run.runId)).status).toBe(runAfter);
-      expect((await store.readRun(run.runId)).status).toBe(runAfter);
+      expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).status).toBe(runAfter);
+      expect((await store.readRun(LOCAL_OWNER, run.runId)).status).toBe(runAfter);
     },
   );
 
@@ -285,34 +290,37 @@ describe("runtime stage recovery", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "design-doc",
       { event: "failed", reason: "design-fail-2" },
       { attempt: 2 },
     );
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
       { event: "started" },
       { attempt: 2 },
     );
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "implementation-plan",
       { event: "succeeded" },
       { attempt: 2 },
     );
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
-    await syncRunStatusFromStages(store, run.runId);
+    await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("failed");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
   });
 
@@ -327,21 +335,22 @@ describe("runtime stage recovery", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
     await markStageInterrupted({
+      owner: LOCAL_OWNER,
       store,
       runId: run.runId,
       stageId: "build",
       reason: OPERATOR_CANCEL_REASON,
       status: "failed",
     });
-    await store.updateRunStatus(run.runId, "cancelled");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "cancelled");
 
-    await syncRunStatusFromStages(store, run.runId);
+    await syncRunStatusFromStages(store, LOCAL_OWNER, run.runId);
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("cancelled");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("cancelled");
   });
 
@@ -367,14 +376,15 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
     await store.appendStageEvent(
+      LOCAL_OWNER,
       run.runId,
       "build",
       { event: "started" },
       { attempt: 1 },
     );
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -392,12 +402,12 @@ describe("runtime stage recovery reconcile", () => {
       },
     ]);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("running");
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.status).toBe("interrupted");
     expect(build?.attempt_count).toBe(1);
-    const execution = await store.getStageExecution(run.runId, "build", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1);
     expect(execution.status).toBe("interrupted");
     expect(execution.finished_at).toBeUndefined();
   });
@@ -419,14 +429,16 @@ describe("runtime stage recovery reconcile", () => {
           taskYaml: "id: t\ngoal: g\n",
         });
 
-        await store.createStageExecution(run.runId, "build");
+        await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
         await store.appendStageEvent(
+          LOCAL_OWNER,
           run.runId,
           "build",
           { event: "started" },
           { attempt: 1 },
         );
         await markStageInterrupted({
+          owner: LOCAL_OWNER,
           store,
           runId: run.runId,
           stageId: "build",
@@ -434,30 +446,32 @@ describe("runtime stage recovery reconcile", () => {
           status: "interrupted",
           attemptCtx: attemptContext(1),
         });
-        await store.updateStageExecution(run.runId, "build", 1, {
+        await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 1, {
           auto_resume_count: 3,
         });
 
-        const attempt2 = await store.createStageExecution(run.runId, "build");
+        const attempt2 = await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
         expect(attempt2.attempt).toBe(2);
         await store.appendStageEvent(
+          LOCAL_OWNER,
           run.runId,
           "build",
           { event: "started" },
           { attempt: 2 },
         );
         await store.appendStageEvent(
+          LOCAL_OWNER,
           run.runId,
           "build",
           { event: "succeeded" },
           { attempt: 2 },
         );
-        await store.updateStageExecution(run.runId, "build", 2, {
+        await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 2, {
           status: "succeeded",
         });
-        await store.updateRunStatus(run.runId, "succeeded");
+        await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
-        const listed = await store.listInterruptedStageExecutions();
+        const listed = await store.listInterruptedStageExecutions(LOCAL_OWNER);
         expect(listed).toEqual([]);
 
         const manager = new RunManager({
@@ -470,15 +484,15 @@ describe("runtime stage recovery reconcile", () => {
         expect(auto.capped).toEqual([]);
         expect(auto.resumed).toEqual([]);
 
-        const detail = await store.readRun(run.runId);
+        const detail = await store.readRun(LOCAL_OWNER, run.runId);
         expect(detail.status).toBe("succeeded");
         expect(detail.stages.find((s) => s.stage_id === "build")?.status).toBe(
           "succeeded",
         );
-        const latest = await store.getLatestStageExecution(run.runId, "build");
+        const latest = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "build");
         expect(latest?.attempt).toBe(2);
         expect(latest?.status).toBe("succeeded");
-        const events = await store.listStageEvents(run.runId, "build", 2);
+        const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "build", 2);
         expect(events.some((e) => e.event === "interrupted")).toBe(false);
       },
     );
@@ -495,8 +509,8 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "cancelled");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "cancelled");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -514,9 +528,9 @@ describe("runtime stage recovery reconcile", () => {
       },
     ]);
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("cancelled");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("cancelled");
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.status).toBe("failed");
@@ -536,7 +550,7 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
       status: "queued",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -547,9 +561,9 @@ describe("runtime stage recovery reconcile", () => {
     const result = await manager.reconcileOrphanedStages();
     expect(result.reconciled).toEqual([]);
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("queued");
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages.find((s) => s.stage_id === "build")?.status).toBe(
       "running",
     );
@@ -566,8 +580,8 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const roots = buildStageRoots(run.workspaceDir, "clarify");
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
     const resumePath = fakeHitlResumePath(roots, "clarify");
     await writeFile(
       resumePath,
@@ -578,10 +592,10 @@ describe("runtime stage recovery reconcile", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -592,7 +606,7 @@ describe("runtime stage recovery reconcile", () => {
     const result = await manager.reconcileOrphanedStages();
 
     expect(result.reconciled).toEqual([]);
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -610,14 +624,14 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "succeeded",
     });
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -635,7 +649,7 @@ describe("runtime stage recovery reconcile", () => {
       },
     ]);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages.find((s) => s.stage_id === "design-doc")?.status).toBe(
       "succeeded",
     );
@@ -656,8 +670,8 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const roots = buildStageRoots(run.workspaceDir, "clarify");
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
     const resumePath = fakeHitlResumePath(roots, "clarify");
     await writeFile(
       resumePath,
@@ -668,10 +682,10 @@ describe("runtime stage recovery reconcile", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -690,7 +704,7 @@ describe("runtime stage recovery reconcile", () => {
 
     expect(attached).toEqual([{ runId: run.runId, stageId: "clarify" }]);
 
-    const stillWaiting = await store.readRun(run.runId);
+    const stillWaiting = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -703,7 +717,7 @@ describe("runtime stage recovery reconcile", () => {
     );
     expect(delivered.ok).toBe(true);
 
-    const done = await store.readRun(run.runId);
+    const done = await store.readRun(LOCAL_OWNER, run.runId);
     expect(done.status).toBe("succeeded");
     expect(done.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "succeeded",
@@ -721,12 +735,12 @@ describe("runtime stage recovery reconcile", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
 
     const designRoots = buildStageRoots(run.workspaceDir, "design-doc");
-    await store.ensureStageWorkspace(run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
     await writeFile(
       fakeHitlResumePath(designRoots, "design-doc"),
       `${JSON.stringify({
@@ -736,14 +750,14 @@ describe("runtime stage recovery reconcile", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "waiting_for_input",
     });
 
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -753,7 +767,7 @@ describe("runtime stage recovery reconcile", () => {
     });
     await manager.reconcileOrphanedStages();
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "design-doc")?.status,
     ).toBe("waiting_for_input");
@@ -793,8 +807,8 @@ describe("runtime stage recovery abandon", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -810,12 +824,12 @@ describe("runtime stage recovery abandon", () => {
       stageId: "build",
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     expect(detail.stages.find((s) => s.stage_id === "build")?.status).toBe(
       "failed",
     );
-    const events = await store.listStageEvents(run.runId, "build");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "build");
     expect(events.some((e) => e.event === "failed")).toBe(true);
     expect(
       events.find((e) => e.event === "failed")?.reason,
@@ -833,8 +847,8 @@ describe("runtime stage recovery abandon", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const cancelRun = vi.fn().mockResolvedValue(undefined);
     const mockLauncher = {
@@ -859,7 +873,7 @@ describe("runtime stage recovery abandon", () => {
     expect(result.ok).toBe(true);
     expect(cancelRun).toHaveBeenCalledWith(run.runId);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages.find((s) => s.stage_id === "build")?.status).toBe(
       "failed",
     );
@@ -875,11 +889,11 @@ describe("runtime stage recovery abandon", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const mockWorker = fileURLToPath(
       new URL("./fixtures/mockStageWorker.mjs", import.meta.url),
@@ -917,7 +931,7 @@ describe("runtime stage recovery abandon", () => {
         launcher.getActiveStageProcesses().map((entry) => entry.stageId),
       ).toEqual(["implementation-plan"]);
 
-      const detail = await store.readRun(run.runId);
+      const detail = await store.readRun(LOCAL_OWNER, run.runId);
       expect(
         detail.stages.find((s) => s.stage_id === "design-doc")?.status,
       ).toBe("failed");
@@ -941,8 +955,8 @@ describe("runtime stage recovery abandon", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.appendStageEvent(run.runId, "build", { event: "failed" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "failed" });
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
@@ -969,8 +983,8 @@ describe("runtime stage recovery abandon", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
     const roots = buildStageRoots(run.workspaceDir, "clarify");
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
     const resumePath = fakeHitlResumePath(roots, "clarify");
     await writeFile(
       resumePath,
@@ -981,7 +995,7 @@ describe("runtime stage recovery abandon", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
@@ -1022,7 +1036,7 @@ describe("runtime stage recovery abandon", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const design = detail.stages.find((s) => s.stage_id === "design-doc");
       return design?.status === "running";
     });
@@ -1031,7 +1045,7 @@ describe("runtime stage recovery abandon", () => {
     expect(abandoned.ok).toBe(true);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -1040,11 +1054,11 @@ describe("runtime stage recovery abandon", () => {
     if (!retry.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       detail.stages.find((s) => s.stage_id === "design-doc")?.status,
     ).toBe("succeeded");
@@ -1084,7 +1098,7 @@ describe("runtime stage recovery abandon", () => {
       if (!started.ok) return;
 
       await waitFor(async () => {
-        const detail = await store.readRun(started.runId);
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
         const design = detail.stages.find((s) => s.stage_id === "design-doc");
         const impl = detail.stages.find(
           (s) => s.stage_id === "implementation-plan",
@@ -1099,13 +1113,13 @@ describe("runtime stage recovery abandon", () => {
       expect(abandoned.ok).toBe(true);
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "failed";
       });
 
       const retryDesign = manager.retryStage(started.runId, "design-doc");
       await waitFor(async () => {
-        const detail = await store.readRun(started.runId);
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
         return (
           detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
           "running"
@@ -1125,11 +1139,11 @@ describe("runtime stage recovery abandon", () => {
       expect(designResult.ok).toBe(true);
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "succeeded";
       });
 
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(
         detail.stages.find((s) => s.stage_id === "design-doc")?.status,
       ).toBe("succeeded");
@@ -1224,7 +1238,7 @@ describe("runtime stage recovery abandon parallel interaction", () => {
       if (!started.ok) return;
 
       await waitFor(async () => {
-        const detail = await store.readRun(started.runId);
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
         const design = detail.stages.find((s) => s.stage_id === "design-doc");
         const impl = detail.stages.find(
           (s) => s.stage_id === "implementation-plan",
@@ -1234,7 +1248,7 @@ describe("runtime stage recovery abandon parallel interaction", () => {
 
       const retryDesign = manager.retryStage(started.runId, "design-doc");
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "running";
       });
       const retryImpl = manager.retryStage(
@@ -1252,7 +1266,7 @@ describe("runtime stage recovery abandon parallel interaction", () => {
 
       releaseImpl();
       await waitFor(async () => {
-        const detail = await store.readRun(started.runId);
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
         return (
           detail.stages.find((s) => s.stage_id === "implementation-plan")
             ?.status === "succeeded"
@@ -1267,11 +1281,11 @@ describe("runtime stage recovery abandon parallel interaction", () => {
       releaseDesign();
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "failed";
       });
 
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(
         detail.stages.find((s) => s.stage_id === "design-doc")?.status,
       ).toBe("failed");

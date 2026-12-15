@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { access, mkdtemp, realpath, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import type { McpToolDeps } from "../src/mcp/deps.js";
 import type { IssueFetch } from "../src/config/importTask.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 type RecordedTool = {
   name: string;
   description: string;
@@ -93,7 +95,7 @@ async function withTools(
   try {
     await seedCatalog(root);
     clearFindProjectRootCacheForTests();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const tools = recordTools({
       manager: {} as McpToolDeps["manager"],
       store,

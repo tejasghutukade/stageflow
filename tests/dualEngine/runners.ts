@@ -97,7 +97,7 @@ function withScriptedDelays(
             await untilDeadline(`hold timed out for ${instanceId}`, async () => {
               const detail =
                 holdTarget.store !== undefined && holdTarget.runId !== undefined
-                  ? await holdTarget.store.readRun(holdTarget.runId)
+                  ? await holdTarget.store.readRun(LOCAL_OWNER, holdTarget.runId)
                   : undefined;
               return detail?.stages.some((row) => row.stage_id === instanceId && row.status === "failed") === true;
             });
@@ -266,7 +266,7 @@ async function answerUntilSettled(
   const kinds: Record<string, string[]> = {};
   const deadline = Date.now() + 20_000;
   for (;;) {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") return kinds;
     const waiting = detail.stages
       .filter((stage) => stage.status === "waiting_for_input" && stage.pending_prompt !== undefined)
@@ -315,7 +315,7 @@ export async function loadFixture(fixture: string): Promise<EnginePipeline> {
 
 async function untilTerminal(store: RunStore, runId: string): Promise<void> {
   await untilDeadline(`run ${runId} did not finish`, async () => {
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     return meta.status === "succeeded" || meta.status === "failed" || meta.status === "cancelled";
   });
 }
@@ -325,10 +325,10 @@ function stageStamp(detail: { stages: Array<{ stage_id: string; status: string; 
 }
 
 async function untilLeftFailed(store: RunStore, runId: string): Promise<void> {
-  const initial = (await store.readRunMeta(runId)).status;
+  const initial = (await store.readRunMeta(LOCAL_OWNER, runId)).status;
   let left = initial === "running" || initial === "queued";
   await untilDeadline(`run ${runId} did not finish after the operator action`, async () => {
-    const status = (await store.readRunMeta(runId)).status;
+    const status = (await store.readRunMeta(LOCAL_OWNER, runId)).status;
     if (status === "running" || status === "queued") left = true;
     if (status === "succeeded" || status === "cancelled") return true;
     return status === "failed" && (left || status !== initial);
@@ -337,7 +337,7 @@ async function untilLeftFailed(store: RunStore, runId: string): Promise<void> {
 
 async function untilDecisionSettled(store: RunStore, runId: string, before: string, terminal: boolean): Promise<void> {
   await untilDeadline(`feedback decision did not settle ${runId}`, async () => {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     if (detail.stages.some((stage) => stage.status === "running")) return false;
     if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") return true;
     if (terminal) return false;
@@ -348,7 +348,7 @@ async function untilDecisionSettled(store: RunStore, runId: string, before: stri
 
 async function untilRunning(store: RunStore, runId: string, stageId: string): Promise<void> {
   await untilDeadline(`${stageId} did not start`, async () => {
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     const stage = detail.stages.find((row) => row.stage_id === stageId);
     if (stage?.status === "running") return true;
     if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") {
@@ -575,6 +575,7 @@ async function runOnCurrentEngineWith(
       });
       const shadow = engineShadowEnabled()
         ? beginEngineShadow({
+            owner: LOCAL_OWNER,
             store,
             runId: created.runId,
             workspaceDir: created.workspaceDir,
@@ -584,7 +585,7 @@ async function runOnCurrentEngineWith(
       const preparedRun = {
         task,
         loaded,
-        run: { runId: created.runId, workspaceDir: created.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: created.runId, workspaceDir: created.workspaceDir },
         agent,
         store,
         cwd: FIXTURES_ROOT,
@@ -656,7 +657,7 @@ async function runOnCurrentEngineWith(
         for (const step of steps) {
           if (step.op === "abandon") continue;
           if (step.op === "feedback-decide") {
-            const before = stageStamp(await store.readRun(runId));
+            const before = stageStamp(await store.readRun(LOCAL_OWNER, runId));
             const result = await manager.decideFeedbackLoop(runId, step.stageId, {
               decision: step.decision,
               ...(step.reason !== undefined ? { reason: step.reason } : {}),
@@ -702,13 +703,13 @@ async function runOnCurrentEngineWith(
       runId = result.runId;
       reason = result.reason;
     }
-    const detail = await store.readRun(runId);
-    const finalDag = (await store.readRunMeta(runId)).pipeline_dag ?? pipeline.dag;
+    const detail = await store.readRun(LOCAL_OWNER, runId);
+    const finalDag = (await store.readRunMeta(LOCAL_OWNER, runId)).pipeline_dag ?? pipeline.dag;
     const stages: NormalisedRun["stages"] = {};
     const times = new Map<string, { started?: string; finished?: string }>();
     for (const node of finalDag.nodes) {
       const snapshot = detail.stages.find((s) => s.stage_id === node.id);
-      const executions = await store.listStageExecutions(runId, node.id);
+      const executions = await store.listStageExecutions(LOCAL_OWNER, runId, node.id);
       const final: StageFinal =
         snapshot?.status === "succeeded" || snapshot?.status === "failed" || snapshot?.status === "skipped"
           ? snapshot.status
@@ -737,8 +738,8 @@ async function runOnCurrentEngineWith(
     const haltReason = haltReasonOf(reason);
     const sessionModes = sessionModesOf(Object.fromEntries(keyed.sessionModes));
     const replays: Record<string, number> = {};
-    for (const loop of await store.listFeedbackLoops(runId)) {
-      const count = (await store.listFeedbackReplays(runId, loop.loop_id)).length;
+    for (const loop of await store.listFeedbackLoops(LOCAL_OWNER, runId)) {
+      const count = (await store.listFeedbackReplays(LOCAL_OWNER, runId, loop.loop_id)).length;
       if (count > 0) replays[loop.source_stage_id] = count;
     }
     const shadow = engineShadowEnabled() ? await engineShadowDone(runId) : undefined;

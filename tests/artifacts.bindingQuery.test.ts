@@ -132,7 +132,7 @@ async function setup(ids = ["revenue_by_week"], additional = false) {
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
   services = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -151,7 +151,7 @@ async function publish(
   options: { program?: string; bindings?: Array<{ id: string; function: string; args?: Record<string, unknown> }>; id?: string; kind?: string } = {},
 ) {
   const db = sqliteConnectionFromStore(store)!;
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   const id = options.id ?? "weekly";
   const kind = options.kind ?? "live.declarative";
   await publishArtifact(sqlitePublishStores(db), {
@@ -391,7 +391,7 @@ describe("binding query", () => {
     expect(republished.map((row) => row.args_hash)).toEqual([argsHash({ weeks: 12 })]);
     await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 3 } });
     expect(rowsOf(db, key)).toHaveLength(2);
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots);
     expect(rowsOf(db, key)).toEqual([]);
   });

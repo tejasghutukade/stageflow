@@ -333,8 +333,8 @@ describe("presentArtifact", () => {
     process.env.STAGEFLOW_HOME = home;
     resetGlobalStageflowHomeForTests();
     const store = createRunStore({ rootDir: home });
-    const projectA = await store.ensureProject(dirA);
-    const projectB = await store.ensureProject(dirB);
+    const projectA = await store.ensureProject(LOCAL_OWNER, dirA);
+    const projectB = await store.ensureProject(LOCAL_OWNER, dirB);
     cleanups.push(async () => {
       await store.close().catch(() => undefined);
       await rm(home, { recursive: true, force: true });
@@ -342,7 +342,7 @@ describe("presentArtifact", () => {
       await rm(dirB, { recursive: true, force: true });
     });
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     return { db, roots, projectA, projectB };
   }
 

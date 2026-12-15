@@ -2,6 +2,7 @@ import type { OwnerScope } from "../owner/ownerScope.js";
 import { Effect, Queue, Stream } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type {
+  OwnedRow,
   RunDetail,
   RunStore,
   RunSummary,
@@ -108,44 +109,57 @@ function projectGatesForRun(
   return items;
 }
 
+/** Waiting gates on this owner's runs, or on one run of theirs. */
 export async function projectWaitingGates(
   store: RunStore,
-  opts?: { runId?: string; projectRoot?: string; owner?: OwnerScope },
+  owner: OwnerScope,
+  opts?: { runId?: string; projectRoot?: string },
 ): Promise<Array<Record<string, unknown>>> {
   if (opts?.runId !== undefined) {
     const runId = opts.runId;
     let detail;
     try {
-      detail = await runEffect(
-        Effect.gen(function* () {
-          const runStore = yield* RunStoreService;
-          return yield* runStore.readRun(runId);
-        }).pipe(Effect.provide(runStoreFromInstance(store))),
-      );
+      detail = await readRunDetail(store, owner, runId);
     } catch {
       return [];
     }
     return projectGatesForRun(detail, detail);
   }
+  const summaries = (await store.listRuns(owner)).map((row) => ({ owner, row }));
+  return projectWaitingSummaries(store, summaries, opts?.projectRoot);
+}
 
-  const summaries = await store.listRuns(opts?.owner !== undefined ? { owner: opts.owner } : undefined);
+/** Waiting gates on every owner's runs, for Host-wide checks such as the update preflight. */
+export async function projectWaitingGatesAllOwners(store: RunStore): Promise<Array<Record<string, unknown>>> {
+  return projectWaitingSummaries(store, await store.listRunsAllOwners(), undefined);
+}
+
+function readRunDetail(store: RunStore, owner: OwnerScope, runId: string) {
+  return runEffect(
+    Effect.gen(function* () {
+      const runStore = yield* RunStoreService;
+      return yield* runStore.readRun(owner, runId);
+    }).pipe(Effect.provide(runStoreFromInstance(store))),
+  );
+}
+
+async function projectWaitingSummaries(
+  store: RunStore,
+  summaries: OwnedRow<RunSummary>[],
+  projectRoot: string | undefined,
+): Promise<Array<Record<string, unknown>>> {
   const waiting = summaries.filter(
-    (r) =>
-      (opts?.projectRoot === undefined || r.project_root === opts.projectRoot) &&
+    ({ row: r }) =>
+      (projectRoot === undefined || r.project_root === projectRoot) &&
       ((r.waiting_stage_ids !== undefined && r.waiting_stage_ids.length > 0) ||
         r.waiting_stage_id !== undefined),
   );
 
   const perRun = await Promise.all(
-    waiting.map(async (summary) => {
+    waiting.map(async ({ owner, row: summary }) => {
       let detail;
       try {
-        detail = await runEffect(
-          Effect.gen(function* () {
-            const runStore = yield* RunStoreService;
-            return yield* runStore.readRun(summary.run_id);
-          }).pipe(Effect.provide(runStoreFromInstance(store))),
-        );
+        detail = await readRunDetail(store, owner, summary.run_id);
       } catch {
         return [] as Array<Record<string, unknown>>;
       }
@@ -157,9 +171,10 @@ export async function projectWaitingGates(
 
 export function waitingGatesStream(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
 ): Stream.Stream<Array<Record<string, unknown>>> {
-  const project = Effect.promise(() => projectWaitingGates(store, { runId }));
+  const project = Effect.promise(() => projectWaitingGates(store, owner, { runId }));
   const bus = getRunChangeBusFromWrappedStore(store);
   const changes: Stream.Stream<void> =
     bus === undefined

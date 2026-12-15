@@ -49,7 +49,7 @@ describe("run locator persistence", () => {
       projectRoot: root,
     });
 
-    const meta = await store.readRunMeta(started.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
     expect(meta.pipeline_path).toBe(normalizeCatalogPath(pipelineFile));
     expect(meta.task_path).toBe(normalizeCatalogPath(taskFile));
     expect(meta.project_root).toBe(normalizeCatalogPath(root));
@@ -68,7 +68,7 @@ describe("run locator persistence", () => {
       projectRoot: owned,
     });
 
-    const ctx = await loadRunContext(store, run.runId, "/unrelated/cwd");
+    const ctx = await loadRunContext(store, LOCAL_OWNER, run.runId, "/unrelated/cwd");
     expect(ctx.loaded.pipeline.id).toBe("inline-leaf");
   });
 
@@ -118,7 +118,7 @@ describe("run locator persistence", () => {
       projectRoot: root,
     });
 
-    await expect(loadRunContext(store, source.runId, fixtures)).rejects.toThrow(
+    await expect(loadRunContext(store, LOCAL_OWNER, source.runId, fixtures)).rejects.toThrow(
       `Pipeline not found at stored path: ${missingPath}`,
     );
   });

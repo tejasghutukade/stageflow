@@ -88,7 +88,7 @@ describe("migration 016", () => {
     db.close();
 
     const store = createRunStore({ rootDir: root, kind: "sqlite", openerMode: "migrate" });
-    await store.listRuns();
+    await store.listRuns(LOCAL_OWNER);
     await store.close();
 
     const after = new Database(dbPath);

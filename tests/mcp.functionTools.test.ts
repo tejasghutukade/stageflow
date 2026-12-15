@@ -19,6 +19,7 @@ import { createRunStore, createRunStoreWithConnection } from "../src/runstore/cr
 import { createRunChangeBus } from "../src/runtime/runChangeBus.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const SOURCE = "export default function execute(context) {\n  return { passed: true };\n}\n";
 
 function definition(id: string, description = "Checks a report") {
@@ -310,8 +311,8 @@ describe("function MCP tools", () => {
     const { store, connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });
     closers.push(() => connection.close());
     clearFindProjectRootCacheForTests();
-    await store.ensureProject(repoA);
-    await store.ensureProject(repoB);
+    await store.ensureProject(LOCAL_OWNER, repoA);
+    await store.ensureProject(LOCAL_OWNER, repoB);
     const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
     const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     await service.create(repoB, definition("remote_only"), { source: "api", author: "test" });

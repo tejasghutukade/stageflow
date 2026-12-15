@@ -91,7 +91,7 @@ async function setup() {
     "version: 1\nmodel: anthropic/claude-sonnet-4-5\ncatalog:\n  pipelines:\n    - pipelines\n  evals:\n    - evals\n  datasets:\n    - datasets\n  tasks: []\n",
   );
   const store: RunStore = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const state: { script: Script } = { script: () => "pass" };
   const manager = new EvalRunManager({
     store,

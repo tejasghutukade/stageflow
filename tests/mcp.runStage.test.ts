@@ -15,6 +15,7 @@ import { mcpCall } from "./helpers/mcpCall.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { waitFor } from "./helpers/waitFor.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 const REQUIRED_IO = {
@@ -48,12 +49,12 @@ async function runAndWait(
   const started = await mcpCall(base, "start_run", args);
   expect(started.isError).toBe(false);
   const runId = started.payload.runId as string;
-  await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+  await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
   return runId;
 }
 
 async function readTask(store: RunStore, runId: string) {
-  const detail = await store.readRun(runId);
+  const detail = await store.readRun(LOCAL_OWNER, runId);
   return parse(detail.task_yaml) as { goal: string; input?: Record<string, unknown> };
 }
 
@@ -97,7 +98,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
   ): Promise<void> {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-run-stage-"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const agent = Array.isArray(agentOrBehaviors)
       ? scriptedFakeAgent(agentOrBehaviors)
       : agentOrBehaviors;
@@ -129,7 +130,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
       expect(runId).toBeTruthy();
       expect(started.payload.stageId).toBe("check");
 
-      await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
 
       const detail = await mcpCall(base, "get_run", { runId });
       expect(detail.isError).toBe(false);
@@ -157,7 +158,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
       const runId = started.payload.runId as string;
       expect(started.payload.stageId).toBe("research");
 
-      await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+      await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
 
       const envelope = await mcpCall(base, "get_stage", { view: "envelope", runId, stageId: "research" });
       expect(envelope.isError).toBe(false);
@@ -171,7 +172,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
         stage: checkStage(),
         task: { id: "t", goal: "check", checkout: projectRoot },
       });
-      const meta = await store.readRunMeta(runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, runId);
       expect(meta.checkout_root).toBe(projectRoot);
     });
   });
@@ -290,7 +291,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
           // is just as valid a terminal wake as "terminal" here.
           expect(["terminal", "already"]).toContain(waited.payload.reason);
 
-          await waitFor(async () => (await store.readRun(runId)).status === "succeeded");
+          await waitFor(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded");
         },
       );
     });
@@ -358,7 +359,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
         });
         let runId = "";
         await waitFor(async () => {
-          const runs = await store.listRuns();
+          const runs = await store.listRuns(LOCAL_OWNER);
           runId = runs[0]?.run_id ?? "";
           return runId !== "";
         });
@@ -426,7 +427,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
           // Only the "first" stage needs a stored envelope to be
           // referenceable — don't require the whole run to finish.
           await waitFor(async () => {
-            const detail = await store.readRun(pipelineRunId);
+            const detail = await store.readRun(LOCAL_OWNER, pipelineRunId);
             return detail.stages.find((s) => s.stage_id === "first")?.status === "succeeded";
           });
 
@@ -454,7 +455,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
           stage: checkStage("research", { system_prompt: "Research" }),
           task: { id: "t1", goal: "research it" },
         });
-        const runsBefore = await store.listRuns();
+        const runsBefore = await store.listRuns(LOCAL_OWNER);
         const inArray = await mcpCall(base, "start_run", {
           stage: checkStage(),
           envelope_ref: [
@@ -464,7 +465,7 @@ describe("run_stage — standalone stage execution (MCP)", () => {
         });
         expect(inArray.isError).toBe(true);
         expect(inArray.payload.status).toBe(404);
-        expect(await store.listRuns()).toHaveLength(runsBefore.length);
+        expect(await store.listRuns(LOCAL_OWNER)).toHaveLength(runsBefore.length);
       });
     });
 
@@ -474,13 +475,13 @@ describe("run_stage — standalone stage execution (MCP)", () => {
           stage: checkStage("a", { system_prompt: "a" }),
           task: { id: "t", goal: "g", checkout: projectRoot },
         });
-        expect((await store.readRunMeta(firstRunId)).checkout_root).toBe(projectRoot);
+        expect((await store.readRunMeta(LOCAL_OWNER, firstRunId)).checkout_root).toBe(projectRoot);
 
         const secondRunId = await runAndWait(base, store, {
           stage: checkStage("b", { system_prompt: "b" }),
           envelope_ref: { runId: firstRunId, stageId: "a" },
         });
-        expect((await store.readRunMeta(secondRunId)).checkout_root).toBeUndefined();
+        expect((await store.readRunMeta(LOCAL_OWNER, secondRunId)).checkout_root).toBeUndefined();
       });
     });
   });

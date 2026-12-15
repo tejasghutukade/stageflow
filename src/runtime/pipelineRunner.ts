@@ -171,7 +171,7 @@ export type StartedPipeline = {
 export type PreparedPipeline = {
   task: TaskFile;
   loaded: LoadedPipeline;
-  run: { runId: string; workspaceDir: string; created?: boolean };
+  run: { runId: string; workspaceDir: string; owner: OwnerScope; created?: boolean };
   agent: StagePort;
   store: RunStore;
   cwd: string;
@@ -281,6 +281,7 @@ async function preparePipeline(options: {
 }): Promise<PreparedPipeline> {
   // A queued run was validated and pinned when it was enqueued; activating it
   // must run that revision, not whatever the files say now.
+  const { owner } = options;
   const pinnedForQueuedRun =
     options.reuseExistingRun === true && options.runId !== undefined
       ? await readPinnedRevision(
@@ -288,7 +289,7 @@ async function preparePipeline(options: {
           await runEffect(
             Effect.gen(function* () {
               const store = yield* RunStoreService;
-              return yield* store.readRunMeta(options.runId!);
+              return yield* store.readRunMeta(owner, options.runId!);
             }).pipe(Effect.provide(runStoreFromInstance(options.store))),
           ),
         )
@@ -389,13 +390,13 @@ async function preparePipeline(options: {
     task.git_identity,
   );
 
-  let run: { runId: string; workspaceDir: string };
+  let run: PreparedPipeline["run"];
   if (options.reuseExistingRun === true) {
     const runId = options.runId;
     if (runId === undefined || runId.trim() === "") {
       throw new Error("reuseExistingRun requires a preallocated runId");
     }
-    await options.store.patchRunWorkspaceBinding(runId, {
+    await options.store.patchRunWorkspaceBinding(owner, runId, {
       ...(checkoutRoot !== undefined ? { checkoutRoot } : {}),
       ...(options.repository !== undefined
         ? { repository: options.repository }
@@ -411,7 +412,7 @@ async function preparePipeline(options: {
     const activated = await runEffect(
       Effect.gen(function* () {
         const store = yield* RunStoreService;
-        return yield* store.tryUpdateRunStatus(runId, "running", "queued");
+        return yield* store.tryUpdateRunStatus(owner, runId, "running", "queued");
       }).pipe(Effect.provide(runStoreFromInstance(options.store))),
     );
     if (!activated) {
@@ -421,7 +422,7 @@ async function preparePipeline(options: {
           await runEffect(
             Effect.gen(function* () {
               const store = yield* RunStoreService;
-              return yield* store.readRunMeta(runId);
+              return yield* store.readRunMeta(owner, runId);
             }).pipe(Effect.provide(runStoreFromInstance(options.store))),
           )
         ).status;
@@ -430,7 +431,7 @@ async function preparePipeline(options: {
       }
       throw new QueuedRunActivationAborted(runId, currentStatus);
     }
-    run = { runId, workspaceDir: options.store.getWorkspaceDir(runId) };
+    run = { runId, workspaceDir: options.store.getWorkspaceDir(runId), owner };
   } else {
     const runId = options.runId ?? newRunId();
     const createdAt = new Date().toISOString();
@@ -529,7 +530,7 @@ async function preparePipeline(options: {
           owner: options.owner,
         });
       }).pipe(Effect.provide(runStoreFromInstance(options.store))),
-    );
+    ).then((created) => ({ ...created, owner }));
   }
   if (options.skills !== undefined && Object.keys(options.skills).length > 0) {
     await materializeRunSkills(run.workspaceDir, options.skills);
@@ -615,7 +616,7 @@ async function drivePreparedNextEngine(
     functionRouteInvoker: options?.functionRouteInvoker,
     stageBinding: binding,
   };
-  const host = options?.nextEngine ?? new NextEngineHost(async (runId) => (runId === ctx.runId ? ctx : undefined));
+  const host = options?.nextEngine ?? new NextEngineHost(async (owner, runId) => (runId === ctx.runId && owner.id === ctx.owner.id ? ctx : undefined));
   return host.run(ctx);
 }
 
@@ -623,7 +624,8 @@ export async function executeStages(
   prepared: PreparedPipeline,
   options?: ExecuteStagesOptions,
 ): Promise<PipelineRunResult> {
-  const runMeta = await prepared.store.readRunMeta(prepared.run.runId);
+  const { owner } = prepared.run;
+  const runMeta = await prepared.store.readRunMeta(owner, prepared.run.runId);
   if (runMeta.engine === "next" && runMeta.pipeline_dag !== undefined) {
     return drivePreparedNextEngine(prepared, runMeta.pipeline_dag, runMeta, options);
   }
@@ -641,6 +643,7 @@ export async function executeStages(
   );
   const shadow = beginEngineShadow({
     store: prepared.store,
+    owner: prepared.run.owner,
     runId: prepared.run.runId,
     workspaceDir: prepared.run.workspaceDir,
     maxActiveStages: maxActiveStagesPerRun,
@@ -765,6 +768,7 @@ export async function startPipeline(options: {
   owner: OwnerScope;
   revision?: StoredPipelineRevision;
 }): Promise<StartedPipeline> {
+  const { owner } = options;
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = options.projectRoot ?? cwd;
   const store = engineShadowEnabled() ? observeRunStore(options.store) : options.store;
@@ -805,7 +809,7 @@ export async function startPipeline(options: {
     ...(options.revision !== undefined ? { revision: options.revision } : {}),
   });
   if (prepared.run.created === false) {
-    const meta = await prepared.store.readRunMeta(prepared.run.runId);
+    const meta = await prepared.store.readRunMeta(owner, prepared.run.runId);
     return {
       created: false,
       runId: prepared.run.runId,
@@ -824,10 +828,10 @@ export async function startPipeline(options: {
     await runEffect(
       Effect.gen(function* () {
         const store = yield* RunStoreService;
-        yield* store.updateRunStatus(prepared.run.runId, "failed");
+        yield* store.updateRunStatus(owner, prepared.run.runId, "failed");
       }).pipe(Effect.provide(runStoreFromInstance(prepared.store))),
     ).catch(() => undefined);
-    await finaliseStoredRunManifest(prepared.store, prepared.run.runId).catch(
+    await finaliseStoredRunManifest(prepared.store, owner, prepared.run.runId).catch(
       () => undefined,
     );
     return {

@@ -28,8 +28,8 @@ function isCandidateRun(meta: RunMeta, target: CandidateTarget): boolean {
   return meta.pipeline_dag?.roots.includes(target.stageId) ?? false;
 }
 
-async function recordedInput(store: RunStore, runId: string): Promise<Record<string, unknown> | undefined> {
-  const detail = await store.readRun(runId);
+async function recordedInput(store: RunStore, owner: OwnerScope, runId: string): Promise<Record<string, unknown> | undefined> {
+  const detail = await store.readRun(owner, runId);
   let task: unknown;
   try {
     task = parseYaml(detail.task_yaml);
@@ -47,12 +47,12 @@ export async function listDatasetCandidates(input: {
   target: CandidateTarget;
   limit: number;
 }): Promise<DatasetCandidate[]> {
-  const { store, target, limit } = input;
+  const { store, owner, target, limit } = input;
   const pipelines = [standalonePipelineId(target.stageId)];
   if (target.pipelinePath !== undefined) pipelines.push(target.pipelinePath);
 
   const summaries = (
-    await Promise.all(pipelines.map((pipeline) => store.listRuns({ pipeline, status: "succeeded", owner: input.owner })))
+    await Promise.all(pipelines.map((pipeline) => store.listRuns(owner, { pipeline, status: "succeeded" })))
   ).flat();
   const seen = new Set<string>();
   const ordered = summaries
@@ -62,9 +62,9 @@ export async function listDatasetCandidates(input: {
   const items: DatasetCandidate[] = [];
   for (const summary of ordered) {
     if (items.length >= limit) break;
-    const meta = await store.readRunMeta(summary.run_id);
+    const meta = await store.readRunMeta(owner, summary.run_id);
     if (!isCandidateRun(meta, target)) continue;
-    const recorded = await recordedInput(store, summary.run_id);
+    const recorded = await recordedInput(store, owner, summary.run_id);
     if (recorded === undefined) continue;
     items.push({
       runId: summary.run_id,
@@ -82,19 +82,16 @@ export async function casesFromRuns(input: {
   runIds: readonly string[];
   target: CandidateTarget;
 }): Promise<NewDatasetCase[]> {
-  const { store, target } = input;
+  const { store, owner, target } = input;
   const cases: NewDatasetCase[] = [];
   for (const runId of input.runIds) {
     let meta: RunMeta;
     try {
-      meta = await store.readRunMeta(runId);
+      meta = await store.readRunMeta(owner, runId);
     } catch {
       throw new EvalsWriteError("DATASET_CASE_OP_INVALID", `run ${runId} not found`);
     }
-    if (meta.ownerScope !== input.owner.id) {
-      throw new EvalsWriteError("DATASET_CASE_OP_INVALID", `run ${runId} not found`);
-    }
-    const recorded = isCandidateRun(meta, target) ? await recordedInput(store, runId) : undefined;
+    const recorded = isCandidateRun(meta, target) ? await recordedInput(store, owner, runId) : undefined;
     if (recorded === undefined) {
       throw new EvalsWriteError(
         "DATASET_CASE_OP_INVALID",

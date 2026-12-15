@@ -135,7 +135,7 @@ describe("sf runs gc", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
       const now = new Date();
       setFinishedAt(
         connection,
@@ -165,7 +165,7 @@ describe("sf runs gc", () => {
       expect(dryReport.slimmed).toEqual([planted.runId]);
       expect(dryReport.purged).toEqual([]);
       expect(existsSync(streamPath)).toBe(true);
-      const afterDry = await store.readRunMeta(planted.runId);
+      const afterDry = await store.readRunMeta(LOCAL_OWNER, planted.runId);
       expect(afterDry.slimmed_at).toBeUndefined();
 
       const mutCap = captureIo();
@@ -185,7 +185,7 @@ describe("sf runs gc", () => {
       expect(mutReport.purged).toEqual(dryReport.purged);
       expect(mutReport.bareCachesEvicted).toEqual(dryReport.bareCachesEvicted);
       expect(existsSync(streamPath)).toBe(false);
-      const afterMut = await store.readRunMeta(planted.runId);
+      const afterMut = await store.readRunMeta(LOCAL_OWNER, planted.runId);
       expect(afterMut.slimmed_at).toBeDefined();
     } finally {
       await new Promise<void>((resolve, reject) => {
@@ -204,7 +204,7 @@ describe("sf runs gc", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
       setFinishedAt(
         connection,
         planted.runId,

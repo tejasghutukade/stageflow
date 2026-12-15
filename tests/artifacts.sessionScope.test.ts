@@ -45,7 +45,7 @@ async function openStore() {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const project = await store.ensureProject(projectDir);
+  const project = await store.ensureProject(LOCAL_OWNER, projectDir);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -56,7 +56,7 @@ async function openStore() {
     `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
      VALUES (?, 'helper', 1, 0, '2026-11-25T00:00:00.000Z', '2026-11-25T00:00:00.000Z')`,
   ).run(agentProjectKey(project));
-  const roots = await catalogRootsForArtifacts(store);
+  const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
   return { db, roots, project };
 }
 

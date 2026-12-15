@@ -1,5 +1,5 @@
 import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { existsSync } from "node:fs";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -106,7 +106,7 @@ async function indexFiles(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,
   });
-  await store.createStageExecution(created.runId, "summarize");
+  await store.createStageExecution(LOCAL_OWNER, created.runId, "summarize");
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), "summarize", 1);
   await mkdir(dir, { recursive: true });
   for (const [rel, body] of Object.entries(files)) {
@@ -118,6 +118,7 @@ async function indexFiles(
   if (!db) throw new Error("expected sqlite");
   db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(projectRoot, created.runId);
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     "summarize",
     {
@@ -242,8 +243,8 @@ describe("indexed artifacts follow run retention", () => {
 
     const firstAt = "2026-06-01T00:00:00.000Z";
     const secondAt = "2026-06-02T00:00:00.000Z";
-    await store.markSlimmedIndexedArtifacts(runId, 1024 * 1024, firstAt);
-    await store.markSlimmedIndexedArtifacts(runId, 1024 * 1024, secondAt);
+    await store.markSlimmedIndexedArtifacts(LOCAL_OWNER, runId, 1024 * 1024, firstAt);
+    await store.markSlimmedIndexedArtifacts(LOCAL_OWNER, runId, 1024 * 1024, secondAt);
     const hugeId = artifactIdFromRelative("huge.bin");
     const smallId = artifactIdFromRelative("small.txt");
     expect(stateFor(db, hugeId)).toMatchObject({
@@ -290,9 +291,9 @@ describe("indexed artifacts follow run retention", () => {
     let sawWorkspace = false;
     const original = store.markIndexedArtifactsExpired.bind(store);
     (store as { markIndexedArtifactsExpired: RunStore["markIndexedArtifactsExpired"] }).markIndexedArtifactsExpired =
-      async (runId, reason, at) => {
+      async (owner, runId, reason, at) => {
         if (existsSync(workspace)) sawWorkspace = true;
-        return original(runId, reason, at);
+        return original(owner, runId, reason, at);
       };
 
     const report = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
@@ -312,17 +313,17 @@ describe("indexed artifacts follow run retention", () => {
     });
     expect(stateFor(db, artifactIdFromRelative("two.txt")).expired_reason).toBe("run_purged");
     expect(stateFor(db, "published-keep")).toMatchObject({ status: "available", expired_at: null });
-    await expect(store.readRun(purgedId)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, purgedId)).rejects.toThrow(/Run not found/);
 
     const deletedId = await indexFiles(store, { "gone.txt": "c" }, project);
     const deletedWorkspace = store.getWorkspaceDir(deletedId);
     let deleteSawWorkspace = false;
     (store as { markIndexedArtifactsExpired: RunStore["markIndexedArtifactsExpired"] }).markIndexedArtifactsExpired =
-      async (runId, reason, at) => {
+      async (owner, runId, reason, at) => {
         if (runId === deletedId && existsSync(deletedWorkspace)) deleteSawWorkspace = true;
-        return original(runId, reason, at);
+        return original(owner, runId, reason, at);
       };
-    await deleteRunEverywhere(store, a2a, deletedId);
+    await deleteRunEverywhere(store, LOCAL_OWNER, a2a, deletedId);
     expect(deleteSawWorkspace).toBe(true);
     expect(existsSync(deletedWorkspace)).toBe(false);
     expect(stateFor(db, artifactIdFromRelative("gone.txt"))).toMatchObject({
@@ -360,16 +361,16 @@ describe("indexed artifacts follow run retention", () => {
     finish(db, first, new Date(now.getTime() - 40 * DAY_MS).toISOString());
     finish(db, second, new Date(now.getTime() - 40 * DAY_MS).toISOString());
     const deleteRun = store.deleteRun.bind(store);
-    (store as { deleteRun: RunStore["deleteRun"] }).deleteRun = async (runId) => {
+    (store as { deleteRun: RunStore["deleteRun"] }).deleteRun = async (owner, runId) => {
       if (runId === first) throw new Error(`Run not found: ${runId}`);
-      return deleteRun(runId);
+      return deleteRun(owner, runId);
     };
     const purged = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
       artifactRepairBatch: 0 });
     expect(purged.purged).toEqual(expect.arrayContaining([first, second]));
     expect(stateFor(db, artifactIdFromRelative("a.txt")).expired_reason).toBe("run_purged");
-    await expect(store.readRun(second)).rejects.toThrow(/Run not found/);
-    await expect(store.markIndexedArtifactsExpired("missing-run", "run_deleted", now.toISOString())).resolves.toBeUndefined();
+    await expect(store.readRun(LOCAL_OWNER, second)).rejects.toThrow(/Run not found/);
+    await expect(store.markIndexedArtifactsExpired(LOCAL_OWNER, "missing-run", "run_deleted", now.toISOString())).resolves.toBeUndefined();
     await expect(store.repairMissingIndexedArtifacts(LOCAL_OWNER, now.toISOString(), 10)).resolves.toBeUndefined();
 
     const doomed = await indexFiles(store, { "c.txt": "c" }, project);
@@ -382,9 +383,24 @@ describe("indexed artifacts follow run retention", () => {
     const still = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
       artifactRepairBatch: 0 });
     expect(still.purged).toContain(doomed);
-    await expect(store.readRun(doomed)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, doomed)).rejects.toThrow(/Run not found/);
     expect(stateFor(db, artifactIdFromRelative("c.txt")).status).toBe("available");
     await store.close();
+  });
+
+  it("leaves a run's indexed artifacts alone when another owner asks to expire or slim them", async () => {
+    const project = await temp("sf-art-owner-proj-");
+    const { store, db } = await openStore();
+    const runId = await indexFiles(store, { "a.txt": "a", "b.txt": "b" }, project);
+    const other = ownerScope("tenant-b");
+    await store.markIndexedArtifactsExpired(other, runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    await expect(store.markSlimmedIndexedArtifacts(other, runId, 0, "2026-04-01T00:00:00.000Z")).rejects.toThrow(`Run not found: ${runId}`);
+    expect(states(db).map((row) => [row.status, row.expired_at])).toEqual([
+      ["available", null],
+      ["available", null],
+    ]);
+    await store.markIndexedArtifactsExpired(LOCAL_OWNER, runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    expect(states(db).map((row) => row.status)).toEqual(["expired", "expired"]);
   });
 
   it("repairs a bounded batch of missing files on terminal runs only", async () => {
@@ -396,7 +412,7 @@ describe("indexed artifacts follow run retention", () => {
     for (const name of ["a.txt", "b.txt", "c.txt"]) {
       const runId = await indexFiles(store, { [name]: name }, project);
       await unlink(path.join(attemptArtifactsDir(store.getWorkspaceDir(runId), "summarize", 1), name));
-      await store.updateRunStatus(runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, runId, "succeeded");
       ids.push(runId);
     }
     const running = await indexFiles(store, { "live.txt": "live" }, project);
@@ -428,7 +444,7 @@ describe("indexed artifacts follow run retention", () => {
     const a2a = new A2aStore(root, db);
     const now = new Date("2026-06-01T00:00:00.000Z");
     const runId = await indexFiles(store, { "seed.txt": "seed" }, project);
-    await store.updateRunStatus(runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, runId, "succeeded");
     const projectId = (
       db.prepare(`SELECT project_root_id FROM artifacts WHERE source_run_id = ? LIMIT 1`).get(runId) as {
         project_root_id: string;
@@ -540,16 +556,16 @@ describe("indexed artifacts follow run retention", () => {
     const okId = artifactIdFromRelative("ok.txt");
     expect(stateFor(db, okId).expires_at).toBeNull();
     process.env.STAGEFLOW_PURGE_SUCCEEDED_MS = "123456";
-    await store.updateRunStatus(succeeded, "succeeded");
-    const finished = (await store.readRunMeta(succeeded)).finished_at;
+    await store.updateRunStatus(LOCAL_OWNER, succeeded, "succeeded");
+    const finished = (await store.readRunMeta(LOCAL_OWNER, succeeded)).finished_at;
     expect(finished).toBeTruthy();
     const stamped = indexedExpiresAt("succeeded", finished ?? null);
     expect(stateFor(db, okId).expires_at).toBe(stamped);
     expect(Date.parse(stamped!) - Date.parse(finished!)).toBe(retentionWindowsFromEnv().succeeded.purgeMs);
 
     process.env.STAGEFLOW_PURGE_SUCCEEDED_MS = "1";
-    await store.updateRunStatus(succeeded, "succeeded");
-    await store.writeEnvelope(succeeded, "summarize", {
+    await store.updateRunStatus(LOCAL_OWNER, succeeded, "succeeded");
+    await store.writeEnvelope(LOCAL_OWNER, succeeded, "summarize", {
       status: "success",
       summary: "again",
       artifacts: ["ok.txt"],
@@ -559,8 +575,8 @@ describe("indexed artifacts follow run retention", () => {
 
     delete process.env.STAGEFLOW_PURGE_FAILED_MS;
     const failed = await indexFiles(store, { "bad.txt": "bad" }, project);
-    await store.updateRunStatus(failed, "failed");
-    const failedAt = (await store.readRunMeta(failed)).finished_at!;
+    await store.updateRunStatus(LOCAL_OWNER, failed, "failed");
+    const failedAt = (await store.readRunMeta(LOCAL_OWNER, failed)).finished_at!;
     const failedExpires = stateFor(db, artifactIdFromRelative("bad.txt")).expires_at;
     expect(failedExpires).toBe(indexedExpiresAt("failed", failedAt));
     expect(Date.parse(failedExpires!) - Date.parse(failedAt)).toBe(retentionWindowsFromEnv().failed.purgeMs);
@@ -585,7 +601,7 @@ describe("indexed artifacts follow run retention", () => {
     const detail = await getRecord(store, `/api/artifacts/stage:sales:summarize/${id}`);
     expect(detail.status).toBe(200);
     expect(detail.body.status).toBe("available");
-    await store.markIndexedArtifactsExpired(runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    await store.markIndexedArtifactsExpired(LOCAL_OWNER, runId, "run_deleted", "2026-04-01T00:00:00.000Z");
     const expired = await getRecord(store, `/api/artifacts/stage:sales:summarize/${id}`);
     expect(expired.body).toMatchObject({
       status: "expired",

@@ -53,7 +53,7 @@ describe("cli run waiting outcome", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cli-wait-"));
     const store = createRunStore({ rootDir: root });
     const launch = vi.fn(async ({ runId, stageId }) => {
-      await store.appendStageEvent(runId, stageId, {
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
         event: "waiting_for_input",
       });
       return { type: "waiting" as const };

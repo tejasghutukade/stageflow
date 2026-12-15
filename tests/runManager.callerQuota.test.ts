@@ -301,13 +301,13 @@ describe("per-caller concurrency quota", () => {
     await holdFiller.done;
 
     await waitFor(async () => {
-      const m = await store.readRunMeta(queuedOther.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, queuedOther.runId);
       return m.status === "running" || m.status === "succeeded";
     });
 
-    const otherMeta = await store.readRunMeta(queuedOther.runId);
+    const otherMeta = await store.readRunMeta(LOCAL_OWNER, queuedOther.runId);
     expect(["running", "succeeded"]).toContain(otherMeta.status);
-    const ciStillQueued = await store.readRunMeta(queuedCi.runId);
+    const ciStillQueued = await store.readRunMeta(LOCAL_OWNER, queuedCi.runId);
     expect(ciStillQueued.status).toBe("queued");
 
     releaseCi();

@@ -501,7 +501,7 @@ async function evalProject() {
   await writeFile(path.join(root, "datasets", "review.dataset.jsonl"), cases.map((c) => JSON.stringify(c)).join("\n") + "\n");
   await writeFile(path.join(root, "evals", "review.eval.yaml"), EVAL_YAML);
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   cleanups.push(() => store.close());
   const evalRunManager = new EvalRunManager({
     store,

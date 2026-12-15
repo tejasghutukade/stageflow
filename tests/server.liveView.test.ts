@@ -18,6 +18,7 @@ import { createOperatorRoutes } from "../src/server/http.js";
 import { operatorRouteChatDeps } from "./helpers/operatorRouteChatDeps.js";
 import { LIVE_VIEW_CSRF_HEADER, LIVE_VIEW_MAX_DIALOG_BYTES, LIVE_VIEW_MAX_INPUT_BYTES } from "../src/server/liveViewRoutes.js";
 import { localOwnerResolver } from "../src/owner/resolve.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const DRIVE = "d".repeat(32);
 const READ = "r".repeat(32);
@@ -72,17 +73,18 @@ async function startHarness(
 
   const storeEvents: unknown[] = [];
   const store = {
-    readRunMeta: async (runId: string) => {
+    readRunOwnerAllOwners: async (runId: string) => (runId === "run-1" ? LOCAL_OWNER : undefined),
+    readRunMeta: async (_owner: unknown, runId: string) => {
       if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
       return { ownerScope: "local" };
     },
-    readRun: async (runId: string) => {
+    readRun: async (_owner: unknown, runId: string) => {
       if (runId !== "run-1") throw new Error(`Run not found: ${runId}`);
       return { stages };
     },
     getWorkspaceDir: (runId: string) => path.join(root, runId),
     appendStageEvent: async (...args: unknown[]) => {
-      storeEvents.push(args);
+      storeEvents.push(args.slice(1));
     },
   } as unknown as RunStore;
 

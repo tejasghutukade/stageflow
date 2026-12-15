@@ -19,7 +19,7 @@ import { gatedAgent, recordingAgent } from "./helpers/admissionAgents.js";
 import { pipelinePath } from "./helpers/fixturePaths.js";
 import { plantMiniProject } from "./helpers/miniProject.js";
 import { waitFor } from "./helpers/waitFor.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -131,7 +131,7 @@ describe("runtime disk-floor admission (U9)", () => {
     expect(rejected.minFreeBytes).toBe(FLOOR);
     expect(rejected.reason).toMatch(/Insufficient free disk/);
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
     expect(manager.getActiveCount()).toBe(0);
   });
@@ -205,13 +205,13 @@ describe("runtime disk-floor admission (U9)", () => {
     release();
 
     await waitFor(async () => {
-      const a = await store.readRunMeta(queuedA.runId);
-      const b = await store.readRunMeta(queuedB.runId);
+      const a = await store.readRunMeta(LOCAL_OWNER, queuedA.runId);
+      const b = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
       return a.status === "cancelled" && b.status === "cancelled";
     });
 
-    const metaA = await store.readRunMeta(queuedA.runId);
-    const metaB = await store.readRunMeta(queuedB.runId);
+    const metaA = await store.readRunMeta(LOCAL_OWNER, queuedA.runId);
+    const metaB = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
     expect(metaA.cancel_reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
     expect(metaB.cancel_reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
     expect(starts).not.toContain(queuedA.runId);
@@ -220,6 +220,47 @@ describe("runtime disk-floor admission (U9)", () => {
     const doneA = await queuedA.done;
     expect(doneA.outcome).toBe("cancelled");
     expect(doneA.reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
+  }, 15000);
+
+  it("cancels another owner's queued run under that owner when the dequeue cannot start it", async () => {
+    await withHome();
+    let freeBytes = FLOOR + 1;
+    const reader: FreeSpaceReader = async () => ({ freeBytes, totalBytes: TOTAL });
+    const root = await mkdtemp(path.join(tmpdir(), "sf-disk-adm-owner-"));
+    const store = createRunStore({ rootDir: root });
+    const rootA = path.join(root, "proj-a");
+    const rootB = path.join(root, "proj-b");
+    const pipelineA = await plantMiniProject(rootA);
+    const pipelineB = await plantMiniProject(rootB);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: gatedAgent(gate),
+      store,
+      cwd: rootA,
+      projectRoot: rootA,
+      maxConcurrent: 1,
+      freeSpaceReader: reader,
+    });
+    const tenant = ownerScope("tenant-b");
+
+    const holder = await manager.startRun({ owner: LOCAL_OWNER, pipeline: pipelineA, task: { id: "hold", goal: "hold" } });
+    expect(holder.ok).toBe(true);
+    if (!holder.ok) return;
+    const queued = await manager.startRun({ owner: tenant, pipeline: pipelineB, task: { id: "qb", goal: "queued-b" } });
+    expect(queued.ok).toBe(true);
+    if (!queued.ok) return;
+    expect(queued.queued).toBe(true);
+
+    freeBytes = FLOOR - 1;
+    release();
+
+    await waitFor(async () => (await store.readRunMeta(tenant, queued.runId)).status === "cancelled");
+    expect((await store.readRunMeta(tenant, queued.runId)).cancel_reason).toBe(INSUFFICIENT_DISK_CANCEL_REASON);
+    expect((await queued.done).outcome).toBe("cancelled");
   }, 15000);
 
   it("project_root removed from known roots → cancel project_root_unavailable", async () => {
@@ -280,11 +321,11 @@ describe("runtime disk-floor admission (U9)", () => {
     release();
 
     await waitFor(async () => {
-      const m = await store.readRunMeta(queuedB.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
       return m.status === "cancelled";
     });
 
-    const meta = await store.readRunMeta(queuedB.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, queuedB.runId);
     expect(meta.cancel_reason).toBe(PROJECT_ROOT_UNAVAILABLE_REASON);
     expect(starts).not.toContain(queuedB.runId);
 
@@ -360,7 +401,7 @@ describe("runtime disk-floor admission (U9)", () => {
     expect(rejected.code).toBe("disk_check_failed");
     expect(rejected.status).toBe(503);
     expect(rejected.reason).toContain("statfs exploded");
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
   });
 });

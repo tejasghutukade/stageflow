@@ -117,6 +117,7 @@ import {
   type DerivedBindingKind,
   type StageRoots,
 } from "./stageRoots.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type OperatorCatalog = {
   cwd?: string;
@@ -130,6 +131,8 @@ type OpenStageWithOperatorCatalogResult =
 export type StageAttemptOpenInput = {
   agent: Pick<StagePort, "openStage">;
   store: RunStore;
+  /** The run's owner: every store call for the run passes it. */
+  owner: OwnerScope;
   runId: string;
   stage: LoadedStageConfig;
   task: TaskFile;
@@ -388,6 +391,7 @@ async function openStageWithOperatorCatalog(
     stageEnv?: Record<string, string>;
     execEnv?: Record<string, string>;
     store: RunStore;
+    owner: OwnerScope;
     runId: string;
     pipelinePath?: string;
     dag: ResolvedPipelineDag;
@@ -454,7 +458,7 @@ async function openStageWithOperatorCatalog(
     ),
   );
   if (origins.length > 0) {
-    await resolveOptions.store.appendConfigOrigins(resolveOptions.runId, origins);
+    await resolveOptions.store.appendConfigOrigins(resolveOptions.owner, resolveOptions.runId, origins);
   }
   const stageIdForManifest = input.stageId ?? input.stage.id;
   if (resolvedMcpServers !== undefined) {
@@ -474,6 +478,7 @@ async function openStageWithOperatorCatalog(
     );
     await patchRunManifest(
       resolveOptions.store,
+      resolveOptions.owner,
       resolveOptions.runId,
       (m) => withStageMcpServers(m, stageIdForManifest, mcpServers),
       [...getNamedSecrets(), ...mcpSecrets],
@@ -488,7 +493,7 @@ async function openStageWithOperatorCatalog(
       } catch {
         digest = sha256Digest(skill.skillFilePath);
       }
-      await patchRunManifest(resolveOptions.store, resolveOptions.runId, (m) =>
+      await patchRunManifest(resolveOptions.store, resolveOptions.owner, resolveOptions.runId, (m) =>
         withSkillEntry(m, {
           name: skillName,
           origin: skill.skillOrigin!,
@@ -577,6 +582,7 @@ async function openStageWithOperatorCatalog(
           onResolvedModel: async (info) => {
             await patchRunManifest(
               resolveOptions.store,
+              resolveOptions.owner,
               resolveOptions.runId,
               (m) =>
                 withStageResolvedModel(m, info.stageId, {
@@ -692,7 +698,7 @@ async function repairContextForAttempt(
   if (recovery?.mode !== "repair" && recovery?.mode !== "manual") {
     return undefined;
   }
-  const events = await input.store.listStageEvents(input.runId, stageId, attempt);
+  const events = await input.store.listStageEvents(input.owner, input.runId, stageId, attempt);
   const guidance = events
     .slice()
     .reverse()
@@ -701,6 +707,7 @@ async function repairContextForAttempt(
     return undefined;
   }
   const failed = (await input.store.listVerificationCheckResults(
+    input.owner,
     input.runId,
     stageId,
     attempt - 1,
@@ -734,6 +741,7 @@ export async function openStageAttempt(
     input.completedEnvelopes ??
     (await buildCompletedEnvelopesFromRun(
       input.store,
+      input.owner,
       input.runId,
       undefined,
       input.dag,
@@ -751,6 +759,7 @@ export async function openStageAttempt(
       stageId,
       completedEnvelopes,
       store: input.store,
+      owner: input.owner,
       runId: input.runId,
     }));
   if (!priorResult.ok) return priorResult;
@@ -797,12 +806,13 @@ export async function openStageAttempt(
   const repairContext = await repairContextForAttempt(input, stageId, attempt);
   const readQaTrail = createAttemptQaTrailReader(
     input.store,
+    input.owner,
     input.runId,
     stageId,
     attempt,
   );
 
-  const meta = await input.store.readRunMeta(input.runId);
+  const meta = await input.store.readRunMeta(input.owner, input.runId);
   const publishOptIn = input.stage.artifacts?.publish === true;
   const publishContext: SessionPublishContext | undefined = publishOptIn
     ? {
@@ -820,7 +830,7 @@ export async function openStageAttempt(
       publishedArtifactIds = workerPublishedIds;
     } else {
       const db = sqliteConnectionFromStore(input.store);
-      const roots = db ? await catalogRootsForArtifacts(input.store) : [];
+      const roots = db ? await catalogRootsForArtifacts(input.store, input.owner) : [];
       const artifacts = input.artifacts ?? createArtifactHostServices();
       publishArtifact = (body) => {
         if (!db) {
@@ -934,6 +944,7 @@ export async function openStageAttempt(
       stageEnv: input.stageEnv,
       ...(input.execEnv !== undefined ? { execEnv: input.execEnv } : {}),
       store: input.store,
+      owner: input.owner,
       runId: input.runId,
       pipelinePath: meta.pipeline_path,
       dag: input.dag,

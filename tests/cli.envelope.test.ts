@@ -42,21 +42,21 @@ async function seedRun(
   });
 
   for (const stageId of stageIds) {
-    await store.ensureStageWorkspace(created.runId, stageId);
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, stageId);
     if (options.skippedStages?.includes(stageId)) {
-      await store.appendStageEvent(created.runId, stageId, { event: "skipped" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "skipped" });
       continue;
     }
-    await store.createStageExecution(created.runId, stageId);
-    await store.appendStageEvent(created.runId, stageId, { event: "started" });
-    await store.appendStageEvent(created.runId, stageId, { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "succeeded" });
     const envelope = options.envelopes?.[stageId];
     if (envelope) {
-      await store.writeEnvelope(created.runId, stageId, envelope);
+      await store.writeEnvelope(LOCAL_OWNER, created.runId, stageId, envelope);
     }
   }
 
-  await store.updateRunStatus(created.runId, "succeeded");
+  await store.updateRunStatus(LOCAL_OWNER, created.runId, "succeeded");
   return { runId: created.runId, runDir: created.workspaceDir };
 }
 

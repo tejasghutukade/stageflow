@@ -58,7 +58,7 @@ describe("GET /api/runs/:id/export", () => {
           toolchain: [],
         },
       });
-      await store.updateRunStatus(created.runId, "running");
+      await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
       const tokens = loadControlTokens({
         STAGEFLOW_CONTROL_TOKEN: DRIVE,

@@ -60,7 +60,7 @@ async function setup(options: { judge?: string | null } = {}): Promise<Harness> 
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
   const fixture = await startSystemOneFixture();
-  const projectRoot = await store.ensureProject(await mkdtemp(path.join(tmpdir(), "sf-eval-triage-proj-")));
+  const projectRoot = await store.ensureProject(LOCAL_OWNER, await mkdtemp(path.join(tmpdir(), "sf-eval-triage-proj-")));
   const base = {
     evalId: "review",
     evalPath: "evals/review.eval.yaml",

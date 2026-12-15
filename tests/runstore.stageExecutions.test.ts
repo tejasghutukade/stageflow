@@ -25,24 +25,25 @@ async function seedTwoAttempts(
   runId: string,
   stageId: string,
 ) {
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 1 });
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 1 });
   await store.appendStageEvent(
+    LOCAL_OWNER,
     runId,
     stageId,
     { event: "failed", reason: "fail" },
     { attempt: 1 },
   );
-  await store.updateStageExecution(runId, stageId, 1, {
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
     status: "failed",
     envelope: { status: "failure", summary: "fail", artifacts: [] },
   });
 
-  await store.createStageExecution(runId, stageId);
-  await store.ensureAttemptWorkspace(runId, stageId, 2);
-  await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 2 });
-  await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt: 2 });
-  await store.updateStageExecution(runId, stageId, 2, {
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.ensureAttemptWorkspace(LOCAL_OWNER, runId, stageId, 2);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 2 });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt: 2 });
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 2, {
     status: "succeeded",
     envelope: { status: "success", summary: "ok", artifacts: [] },
   });
@@ -58,9 +59,9 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    const first = await store.createStageExecution(run.runId, "build");
-    const second = await store.createStageExecution(run.runId, "build");
-    const third = await store.createStageExecution(run.runId, "build");
+    const first = await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    const second = await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    const third = await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
 
     expect(first.attempt).toBe(1);
     expect(second.attempt).toBe(2);
@@ -68,11 +69,11 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     expect(first.status).toBe("pending");
     expect(first.verification_outcome).toBe("not_run");
 
-    await store.updateStageExecution(run.runId, "build", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 1, {
       verification_outcome: "failed",
     });
     await expect(
-      store.getStageExecution(run.runId, "build", 1),
+      store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
   });
 
@@ -87,7 +88,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    const executions = await store.listStageExecutions(run.runId, "build");
+    const executions = await store.listStageExecutions(LOCAL_OWNER, run.runId, "build");
     expect(executions).toHaveLength(2);
     expect(executions[0]?.attempt).toBe(1);
     expect(executions[1]?.attempt).toBe(2);
@@ -106,11 +107,11 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    const attempt1 = await store.getStageExecution(run.runId, "build", 1);
+    const attempt1 = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1);
     expect(attempt1.envelope?.summary).toBe("fail");
     expect(attempt1.status).toBe("failed");
 
-    const attempt2 = await store.getStageExecution(run.runId, "build", 2);
+    const attempt2 = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 2);
     expect(attempt2.envelope?.summary).toBe("ok");
   });
 
@@ -125,8 +126,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    expect(await store.countStageAttempts(run.runId, "build")).toBe(2);
-    const latest = await store.getLatestStageExecution(run.runId, "build");
+    expect(await store.countStageAttempts(LOCAL_OWNER, run.runId, "build")).toBe(2);
+    const latest = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "build");
     expect(latest?.attempt).toBe(2);
     expect(latest?.status).toBe("succeeded");
   });
@@ -141,7 +142,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     });
 
     await expect(
-      store.getStageExecution(run.runId, "build", 1),
+      store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1),
     ).rejects.toThrow(/not found/);
   });
 
@@ -156,12 +157,12 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    await expect(store.readEnvelope(run.runId, "build", 1)).resolves.toEqual({
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "build", 1)).resolves.toEqual({
       status: "failure",
       summary: "fail",
       artifacts: [],
     });
-    await expect(store.readEnvelope(run.runId, "build")).resolves.toEqual({
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "build")).resolves.toEqual({
       status: "success",
       summary: "ok",
       artifacts: [],
@@ -179,7 +180,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    await expect(store.readEnvelope(run.runId, "build", 99)).rejects.toThrow(
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "build", 99)).rejects.toThrow(
       /not found/,
     );
   });
@@ -193,19 +194,20 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
     await store.writeEnvelope(
+      LOCAL_OWNER,
       run.runId,
       "build",
       { status: "success", summary: "latest-stages", artifacts: [] },
       { attempt: 1 },
     );
-    await store.createStageExecution(run.runId, "build");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
 
-    await expect(store.readEnvelope(run.runId, "build", 2)).rejects.toThrow(
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "build", 2)).rejects.toThrow(
       `Envelope not found: ${run.runId}/build`,
     );
-    await expect(store.readEnvelope(run.runId, "build")).resolves.toEqual({
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "build")).resolves.toEqual({
       status: "success",
       summary: "latest-stages",
       artifacts: [],
@@ -223,8 +225,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    const attempt1Events = await store.listStageEvents(run.runId, "build", 1);
-    const attempt2Events = await store.listStageEvents(run.runId, "build", 2);
+    const attempt1Events = await store.listStageEvents(LOCAL_OWNER, run.runId, "build", 1);
+    const attempt2Events = await store.listStageEvents(LOCAL_OWNER, run.runId, "build", 2);
 
     expect(attempt1Events.some((e) => e.event === "failed")).toBe(true);
     expect(attempt1Events.some((e) => e.event === "succeeded")).toBe(false);
@@ -241,14 +243,14 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskYaml: "id: t\\ngoal: g\\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
-    await store.upsertVerificationCheckResult(run.runId, "build", {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "build", {
       check_id: "unit-tests",
       check_type: "command",
       status: "running",
       started_at: "2026-09-03T10:00:00.000Z",
     });
-    await store.upsertVerificationCheckResult(run.runId, "build", {
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "build", {
       check_id: "unit-tests",
       check_type: "command",
       status: "failed",
@@ -256,8 +258,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       evidence: { exit_code: 1, stderr: "expected true to be false" },
     });
 
-    await store.createStageExecution(run.runId, "build");
-    await store.upsertVerificationCheckResult(run.runId, "build", {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "build", {
       check_id: "unit-tests",
       check_type: "command",
       status: "passed",
@@ -267,7 +269,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     }, { attempt: 2 });
 
     await expect(
-      store.listVerificationCheckResults(run.runId, "build", 1),
+      store.listVerificationCheckResults(LOCAL_OWNER, run.runId, "build", 1),
     ).resolves.toEqual([
       {
         run_id: run.runId,
@@ -282,7 +284,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       },
     ]);
     await expect(
-      store.listVerificationCheckResults(run.runId, "build", 2),
+      store.listVerificationCheckResults(LOCAL_OWNER, run.runId, "build", 2),
     ).resolves.toEqual([
       {
         run_id: run.runId,
@@ -297,7 +299,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       },
     ]);
     await expect(
-      store.listVerificationCheckResults(run.runId, "build"),
+      store.listVerificationCheckResults(LOCAL_OWNER, run.runId, "build"),
     ).resolves.toHaveLength(2);
   });
 
@@ -311,7 +313,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
     });
 
     await expect(
-      store.upsertVerificationCheckResult(run.runId, "build", {
+      store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "build", {
         check_id: "unit-tests",
         check_type: "command",
         status: "passed",
@@ -328,8 +330,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
-    await store.ensureAttemptWorkspace(run.runId, "build", 1);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.ensureAttemptWorkspace(LOCAL_OWNER, run.runId, "build", 1);
 
     const ws = store.getWorkspaceDir(run.runId);
     await expect(access(attemptArtifactsDir(ws, "build", 1))).resolves.toBeUndefined();
@@ -341,8 +343,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       path.join("stages", "build", "attempts", "1", "log.jsonl"),
     );
 
-    await store.createStageExecution(run.runId, "build");
-    await store.ensureAttemptWorkspace(run.runId, "build", 2);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.ensureAttemptWorkspace(LOCAL_OWNER, run.runId, "build", 2);
 
     await expect(access(attemptArtifactsDir(ws, "build", 2))).resolves.toBeUndefined();
     expect(attemptWorkspaceDir(ws, "build", 2)).toContain(
@@ -361,8 +363,8 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       pipelineDag: frozen,
     });
     const stageIds = ["detect", "author-diagrams~1", "author-diagrams~2", "collect"];
-    await store.updatePipelineDag(run.runId, { ...frozen, stage_ids: stageIds });
-    const meta = await store.readRunMeta(run.runId);
+    await store.updatePipelineDag(LOCAL_OWNER, run.runId, { ...frozen, stage_ids: stageIds });
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.pipeline_dag?.stage_ids).toEqual(stageIds);
   });
 
@@ -377,7 +379,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.attempt_count).toBe(2);
     expect(build?.status).toBe("succeeded");
@@ -394,17 +396,17 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskId: "t",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", {
       status: "success",
       summary: "ok",
       artifacts: [],
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("succeeded");
     expect(detail.stages).toHaveLength(1);
     expect(detail.stages[0]?.status).toBe("succeeded");
@@ -430,20 +432,20 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       } },
     };
 
-    await store.createStageExecution(run.runId, "build");
-    await store.appendStageEvent(run.runId, "build", { event: "started" }, { attempt: 1 });
-    await store.appendStageEvent(run.runId, "build", { event: "succeeded" }, { attempt: 1 });
-    await store.updateStageExecution(run.runId, "build", 1, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" }, { attempt: 1 });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "succeeded" }, { attempt: 1 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 1, {
       status: "succeeded",
       cost_usd: usage.costUsd,
       usage,
     });
 
-    const execution = await store.getStageExecution(run.runId, "build", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, run.runId, "build", 1);
     expect(execution.cost_usd).toBe(0.0123);
     expect(execution.usage).toEqual(usage);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.cost_usd).toBe(0.0123);
     expect(detail.total_cost_usd).toBe(0.0123);
@@ -458,22 +460,22 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "build");
-    await store.appendStageEvent(run.runId, "build", { event: "started" }, { attempt: 1 });
-    await store.appendStageEvent(run.runId, "build", { event: "failed", reason: "x" }, { attempt: 1 });
-    await store.updateStageExecution(run.runId, "build", 1, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" }, { attempt: 1 });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "failed", reason: "x" }, { attempt: 1 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 1, {
       status: "failed",
       cost_usd: 0.01,
     });
-    await store.createStageExecution(run.runId, "build");
-    await store.appendStageEvent(run.runId, "build", { event: "started" }, { attempt: 2 });
-    await store.appendStageEvent(run.runId, "build", { event: "succeeded" }, { attempt: 2 });
-    await store.updateStageExecution(run.runId, "build", 2, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" }, { attempt: 2 });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "succeeded" }, { attempt: 2 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 2, {
       status: "succeeded",
       cost_usd: 0.02,
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.cost_usd).toBeCloseTo(0.03, 10);
     expect(detail.total_cost_usd).toBeCloseTo(0.03, 10);
@@ -496,18 +498,18 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       costUsd: cost,
     });
 
-    await store.createStageExecution(run.runId, "build");
-    await store.appendStageEvent(run.runId, "build", { event: "started" }, { attempt: 1 });
-    await store.appendStageEvent(run.runId, "build", { event: "failed", reason: "x" }, { attempt: 1 });
-    await store.updateStageExecution(run.runId, "build", 1, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" }, { attempt: 1 });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "failed", reason: "x" }, { attempt: 1 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 1, {
       status: "failed",
       cost_usd: 0.01,
       usage: { costUsd: 0.01, models: { "anthropic/sonnet": breakdown(100, 20, 0.01) } },
     });
-    await store.createStageExecution(run.runId, "build");
-    await store.appendStageEvent(run.runId, "build", { event: "started" }, { attempt: 2 });
-    await store.appendStageEvent(run.runId, "build", { event: "succeeded" }, { attempt: 2 });
-    await store.updateStageExecution(run.runId, "build", 2, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" }, { attempt: 2 });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "succeeded" }, { attempt: 2 });
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "build", 2, {
       status: "succeeded",
       cost_usd: 0.03,
       usage: {
@@ -519,7 +521,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
       },
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.usage?.costUsd).toBeCloseTo(0.04, 10);
     expect(build?.usage?.models["anthropic/sonnet"]).toMatchObject({
@@ -543,7 +545,7 @@ describe.each(kinds)("stage executions (%s)", (kind) => {
 
     await seedTwoAttempts(store, run.runId, "build");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.cost_usd).toBeUndefined();
     expect(detail.total_cost_usd).toBeUndefined();
@@ -561,7 +563,7 @@ describe("stage executions (sqlite import)", () => {
     });
 
     await expect(
-      store.writeEnvelope(run.runId, "clarify", {
+      store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", {
         status: "success",
         summary: "ok",
         artifacts: [],
@@ -578,14 +580,14 @@ describe("stage executions (sqlite import)", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", {
       status: "success",
       summary: "sqlite-only",
       artifacts: [],
     });
 
-    const execution = await store.getStageExecution(run.runId, "clarify", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, run.runId, "clarify", 1);
     expect(execution.envelope?.summary).toBe("sqlite-only");
 
     const workspaceDir = store.getWorkspaceDir(run.runId);
@@ -604,13 +606,13 @@ describe("stage executions (sqlite import)", () => {
     });
 
     await seedTwoAttempts(store, run.runId, "build");
-    await store.writeEnvelope(run.runId, "build", {
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "build", {
       status: "failure",
       summary: "stale",
       artifacts: [],
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const build = detail.stages.find((s) => s.stage_id === "build");
     expect(build?.envelope?.summary).toBe("ok");
     expect(build?.attempt_count).toBe(2);
@@ -641,7 +643,7 @@ describe("stage executions (sqlite import)", () => {
       await sqlite.ready();
     }
 
-    const executions = await sqlite.listStageExecutions(runId, "clarify");
+    const executions = await sqlite.listStageExecutions(LOCAL_OWNER, runId, "clarify");
     expect(executions).toHaveLength(1);
     expect(executions[0]?.attempt).toBe(1);
     expect(executions[0]?.status).toBe("succeeded");
@@ -689,7 +691,7 @@ CREATE TABLE stage_executions (
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    const execution = await store.createStageExecution(run.runId, "build");
+    const execution = await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
     expect(execution.cost_usd).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import { readYamlObject } from "../config/readYamlObject.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
 import { resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
+import { runWithOwner } from "../owner/context.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -302,7 +303,7 @@ export class A2aInvocations {
     let taskInput: string | TaskFile;
     if (cmd.envelope_ref) {
       try {
-        taskInput = await resolveEnvelopeRefsToTask(this.runStore, cmd.envelope_ref, cmd.checkout);
+        taskInput = await resolveEnvelopeRefsToTask(this.runStore, await this.ownerFor(caller.id), cmd.envelope_ref, cmd.checkout);
       } catch (err) {
         if (err instanceof EnvelopeRefError) {
           throw new A2aApplicationError(
@@ -326,7 +327,7 @@ export class A2aInvocations {
         let absPath = "";
         try {
           const { wireRoot, roots } = await resolveCatalogStartInput(
-            { store: this.runStore },
+            { store: this.runStore, owner: await this.ownerFor(caller.id) },
             cmd.project_root,
           );
           runProjectRoot = wireRoot.path;
@@ -447,7 +448,7 @@ export class A2aInvocations {
     this.store.recordMessage({ callerId: caller.id, messageId: cmd.messageId, taskId, operation: "run_stage", requestHash: hash, outcome: { ok: true } });
 
     if (cmd.blocking) {
-      await waitRun({ store: this.runStore, runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any", signal: this.shutdown.signal }).catch(() => undefined);
+      await waitRun({ store: this.runStore, owner: await this.ownerFor(caller.id), runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any", signal: this.shutdown.signal }).catch(() => undefined);
     }
     return this.projectTask(caller, taskId);
   }
@@ -484,7 +485,7 @@ export class A2aInvocations {
     if (!row.run_id) {
       throw new A2aApplicationError("stale-question", "Task has no active run to answer");
     }
-    const detail = await this.runStore.readRun(row.run_id);
+    const detail = await this.runStore.readRun(await this.ownerFor(row.caller_id), row.run_id);
     const stage = detail.stages.find((candidate) => candidate.stage_id === decoded.stageId);
     if (
       !stage ||
@@ -500,7 +501,10 @@ export class A2aInvocations {
     } catch (err) {
       throw new A2aApplicationError("invalid-input", err instanceof Error ? err.message : "Invalid answer");
     }
-    const delivered = await this.manager.deliverAnswer(row.run_id, decoded.stageId, parsed);
+    const runId = row.run_id;
+    const delivered = await runWithOwner(await this.ownerFor(row.caller_id), () =>
+      this.manager.deliverAnswer(runId, decoded.stageId, parsed),
+    );
     if (!delivered.ok) {
       const category = delivered.status === 404 ? "not-found" : "stale-question";
       throw new A2aApplicationError(category, delivered.reason);
@@ -512,9 +516,10 @@ export class A2aInvocations {
   private async maybeFinalize(row: A2aTaskRow): Promise<A2aTaskRow> {
     if (row.state === "completed" || row.state === "failed" || row.state === "canceled") return row;
     if (!row.run_id) return row;
+    const owner = await this.ownerFor(row.caller_id);
     let detail;
     try {
-      detail = await this.runStore.readRun(row.run_id);
+      detail = await this.runStore.readRun(owner, row.run_id);
     } catch {
       return row;
     }
@@ -539,7 +544,7 @@ export class A2aInvocations {
           const artifacts = [];
           for (const match of stage.artifacts) {
             const name = match.split("/").pop()!;
-            const bytes = await readRunArtifactBytes(this.runStore, row.run_id, match);
+            const bytes = await readRunArtifactBytes(this.runStore, owner, row.run_id, match);
             artifacts.push({ name, mediaType: artifactMediaType(name), bytes });
           }
           await this.store.freezeCompleted(row.task_id, {
@@ -582,7 +587,7 @@ export class A2aInvocations {
         for (const name of pinned.artifacts) {
           const match = stage.artifacts.find((entry) => entry.split("/").pop() === name);
           if (!match) throw new Error("Declared artifact " + name + " was not produced");
-          const bytes = await readRunArtifactBytes(this.runStore, row.run_id, match);
+          const bytes = await readRunArtifactBytes(this.runStore, owner, row.run_id, match);
           artifacts.push({ name, mediaType: artifactMediaType(name), bytes });
         }
         await this.store.freezeCompleted(row.task_id, {
@@ -632,7 +637,7 @@ export class A2aInvocations {
     if (!row.run_id) {
       return this.buildTask(row, { state: "submitted" });
     }
-    const detail = await this.runStore.readRun(row.run_id);
+    const detail = await this.runStore.readRun(await this.ownerFor(row.caller_id), row.run_id);
     const waitingIds = detail.waiting_stage_ids ?? (detail.waiting_stage_id ? [detail.waiting_stage_id] : []);
     let answerableIds: string[];
     if (row.kind === "standalone") {

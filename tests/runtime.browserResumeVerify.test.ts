@@ -67,14 +67,15 @@ function setup(options: { maxAttempts: number; rightFromAttempt: number }) {
     child.pid = undefined;
     setImmediate(async () => {
       if (stageId === "login" && mode !== "resume") {
-        await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
-        await store.appendStageEvent(runId, stageId, { event: "waiting_for_input" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "waiting_for_input" }, { attempt });
         child.emit("exit", STAGE_WORKER_EXIT.WAITING, null);
         return;
       }
       if (stageId === "login" && attempt < options.rightFromAttempt) {
-        await store.updateStageExecution(runId, stageId, attempt, { verification_outcome: "failed" });
+        await store.updateStageExecution(LOCAL_OWNER, runId, stageId, attempt, { verification_outcome: "failed" });
         await store.appendStageEvent(
+          LOCAL_OWNER,
           runId,
           stageId,
           { event: "failed", reason: "Completion verification failed: logged-in" },
@@ -83,10 +84,10 @@ function setup(options: { maxAttempts: number; rightFromAttempt: number }) {
         child.emit("exit", STAGE_WORKER_EXIT.FAILED, null);
         return;
       }
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       const payload = stageId === "check" ? { logged_in: false, url: "https://app.example.test/login" } : {};
-      await store.writeEnvelope(runId, stageId, { status: "success", summary: "ok", artifacts: [], payload }, { attempt });
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, { status: "success", summary: "ok", artifacts: [], payload }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       child.emit("exit", 0, null);
     });
     return child;
@@ -100,7 +101,7 @@ function setup(options: { maxAttempts: number; rightFromAttempt: number }) {
     socketRoot: path.join(root, "sock"),
     loginCheck: { settleMs: 0 },
     display: () => ({ hasDisplay: true, docker: false }),
-    ownerScope: storedRunOwnerResolver(async (runId) => (await store.readRunMeta(runId)).ownerScope, LOCAL_OWNER),
+    ownerScope: storedRunOwnerResolver(async (runId) => (await store.readRunMeta(LOCAL_OWNER, runId)).ownerScope, LOCAL_OWNER),
   };
   const manager = new RunManager({
     entryOwner: LOCAL_OWNER,
@@ -122,7 +123,7 @@ async function startAtGate(store: ReturnType<typeof setup>["store"], manager: Ru
   });
   if (!started.ok) throw new Error(JSON.stringify(started));
   const loginStatus = async () =>
-    (await store.readRun(started.runId)).stages.find((s) => s.stage_id === "login")?.status;
+    (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "login")?.status;
   await waitFor(async () => (await loginStatus()) === "waiting_for_input");
   return { runId: started.runId, loginStatus };
 }
@@ -137,15 +138,15 @@ describe("human login confirm with a failing login re-check (process mode)", () 
     const wrong = await manager.deliverAnswer(runId, "login", accept("gate-1"));
     expect(wrong).toEqual({ ok: true, verification: "failed_retrying" });
 
-    await waitFor(async () => (await store.getLatestStageExecution(runId, "login"))?.attempt === 2);
+    await waitFor(async () => (await store.getLatestStageExecution(LOCAL_OWNER, runId, "login"))?.attempt === 2);
     await waitFor(async () => (await loginStatus()) === "waiting_for_input");
-    expect((await store.readRun(runId)).status).not.toBe("failed");
+    expect((await store.readRun(LOCAL_OWNER, runId)).status).not.toBe("failed");
 
     const right = await manager.deliverAnswer(runId, "login", accept("gate-2"));
     expect(right.ok).toBe(true);
     await waitFor(async () => (await loginStatus()) === "succeeded");
     await waitFor(
-      async () => (await store.readRun(runId)).stages.find((x) => x.stage_id === "work")?.status === "succeeded",
+      async () => (await store.readRun(LOCAL_OWNER, runId)).stages.find((x) => x.stage_id === "work")?.status === "succeeded",
     );
   });
 
@@ -157,11 +158,11 @@ describe("human login confirm with a failing login re-check (process mode)", () 
       last = await manager.deliverAnswer(runId, "login", accept(`gate-${i}`));
       if (i < 3) {
         expect(last).toEqual({ ok: true, verification: "failed_retrying" });
-        await waitFor(async () => (await store.getLatestStageExecution(runId, "login"))?.attempt === i + 1);
+        await waitFor(async () => (await store.getLatestStageExecution(LOCAL_OWNER, runId, "login"))?.attempt === i + 1);
         await waitFor(async () => (await loginStatus()) === "waiting_for_input");
       }
     }
     expect(last).toMatchObject({ ok: false, status: 500 });
-    expect((await store.readRun(runId)).status).toBe("failed");
+    expect((await store.readRun(LOCAL_OWNER, runId)).status).toBe("failed");
   });
 });

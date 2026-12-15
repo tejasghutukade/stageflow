@@ -82,7 +82,7 @@ async function sessionPublishHidden(stores: SessionPublishStores, context: Sessi
   const runId = context.source.runId;
   if (runId !== undefined) {
     try {
-      const run = await stores.runs.readRunIdentity(runId);
+      const run = await stores.runs.readRunIdentity(context.ownerScope, runId);
       if (run?.origin === "eval") return true;
     } catch {
       return true;
@@ -165,7 +165,7 @@ async function attemptIdForRun(
   source: { runId: string; stageId: string; attempt: number },
   stored: string,
 ): Promise<string | undefined> {
-  const run = await stores.runs.readRunIdentity(source.runId);
+  const run = await stores.runs.readRunIdentity(ownerScope, source.runId);
   if (stored.includes("::")) {
     const id = stored.slice(stored.lastIndexOf("/") + 1);
     if (!run?.projectRoot || !run.pipelineId) return id;
@@ -216,7 +216,7 @@ export async function publishedArtifactsForRun(
   ownerScope: OwnerScope,
   runId: string,
 ): Promise<Map<string, PublishedArtifactSummary[]>> {
-  const run = await stores.runs.readRunIdentity(runId);
+  const run = await stores.runs.readRunIdentity(ownerScope, runId);
   const rows = await stores.artifacts.listPublishedForRun(ownerScope, {
     runId,
     run: run === undefined ? undefined : { projectRoot: run.projectRoot, pipelineId: run.pipelineId },

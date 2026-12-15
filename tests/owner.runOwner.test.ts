@@ -57,7 +57,7 @@ async function startHost(agent = scriptedFakeAgent([success(), success(), succes
   dirs.push(home);
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   const started = await startUiServer({
     agent,
     cwd: catalogRoot,
@@ -102,14 +102,14 @@ describe("run owner_scope", () => {
     expect(response.status).toBe(202);
     const body = (await response.json()) as { runId: string };
     expect(ownerScopeFromDb(host.home, body.runId)).toBe("local");
-    const meta = await host.store.readRunMeta(body.runId);
+    const meta = await host.store.readRunMeta(LOCAL_OWNER, body.runId);
     expect(meta.ownerScope).toBe("local");
     const detail = await fetch(`${host.base}/api/runs/${body.runId}`);
     const detailBody = await detail.text();
     expect(detailBody).not.toContain("ownerScope");
     expect(detailBody).not.toContain("owner_scope");
     await waitFor(async () => {
-      const status = (await host.store.readRunMeta(body.runId)).status;
+      const status = (await host.store.readRunMeta(LOCAL_OWNER, body.runId)).status;
       return status === "succeeded" || status === "failed";
     });
   });
@@ -126,7 +126,7 @@ describe("run owner_scope", () => {
     expect(JSON.stringify(started.payload)).not.toContain("ownerScope");
     expect(JSON.stringify(started.payload)).not.toContain("owner_scope");
     await waitFor(async () => {
-      const status = (await host.store.readRunMeta(runId)).status;
+      const status = (await host.store.readRunMeta(LOCAL_OWNER, runId)).status;
       return status === "succeeded" || status === "failed";
     });
   });
@@ -164,7 +164,7 @@ describe("run owner_scope", () => {
     );
 
     const store = createRunStore({ rootDir: home });
-    const wireRoot = await store.ensureProject(project);
+    const wireRoot = await store.ensureProject(LOCAL_OWNER, project);
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([success()]),
@@ -190,18 +190,12 @@ describe("run owner_scope", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const seenOwners: string[] = [];
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,
       maxConcurrent: 1,
-      onBeforeQueuedMaterialize: async (runId) => {
-        const meta = await store.readRunMeta(runId);
-        seenOwners.push(meta.ownerScope);
-        expect(ownerScope(meta.ownerScope).id).toBe(meta.ownerScope);
-      },
     });
 
     const first = await manager.startRun({
@@ -231,16 +225,32 @@ describe("run owner_scope", () => {
     db.prepare(`UPDATE catalog_revisions SET owner_scope = ?`).run("tenant-x");
     db.close();
 
-    expect((await store.readRunMeta(queued.runId)).ownerScope).toBe("tenant-x");
+    const tenant = ownerScope("tenant-x");
+    expect((await store.readRunMeta(tenant, queued.runId)).ownerScope).toBe("tenant-x");
+    await expect(store.readRunMeta(LOCAL_OWNER, queued.runId)).rejects.toThrow("Run not found");
 
-    release();
-    await waitFor(async () => {
-      const m = await store.readRunMeta(queued.runId);
-      return m.status === "running" || m.status === "succeeded";
+    // A restarted Host rebuilds its queue from the stored rows, each under the owner stored on it.
+    const seenOwners: string[] = [];
+    const restarted = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: scriptedFakeAgent([success()]),
+      store,
+      cwd: fixtures,
+      maxConcurrent: 1,
+      onBeforeQueuedMaterialize: async (runId) => {
+        const owner = await store.readRunOwnerAllOwners(runId);
+        if (owner !== undefined) seenOwners.push(owner.id);
+      },
     });
-    await queued.done;
+    await restarted.reenqueuePersistedQueuedRuns();
+    await waitFor(async () => {
+      const m = await store.readRunMeta(tenant, queued.runId);
+      return m.status === "succeeded" || m.status === "failed";
+    });
     expect(seenOwners).toContain("tenant-x");
     expect(ownerScopeFromDb(home, queued.runId)).toBe("tenant-x");
+    release();
+    await first.done;
   });
 });
 
@@ -254,7 +264,7 @@ describe("migration 033 run owner", () => {
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
-    const meta = await store.readRunMeta(created.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, created.runId);
     expect(meta.ownerScope).toBe("local");
     expect(ownerScopeFromDb(root, created.runId)).toBe("local");
 
@@ -299,7 +309,7 @@ describe("migration 033 run owner", () => {
       kind: "sqlite",
       openerMode: "migrate",
     });
-    const meta = await store.readRunMeta("legacy-1");
+    const meta = await store.readRunMeta(LOCAL_OWNER, "legacy-1");
     expect(meta.ownerScope).toBe("local");
     expect(ownerScopeFromDb(root, "legacy-1")).toBe("local");
   });

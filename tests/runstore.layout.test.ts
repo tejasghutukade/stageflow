@@ -16,10 +16,10 @@ describe("runstore layout", () => {
       taskYaml: "id: t1\ngoal: demo\n",
     });
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.pipeline_id).toBe("docs-only");
     expect(meta.checkout_root).toBeUndefined();
-    expect(await store.readTaskYaml(run.runId)).toContain("goal: demo");
+    expect(await store.readTaskYaml(LOCAL_OWNER, run.runId)).toContain("goal: demo");
   });
 
   it("stamps checkout_root on meta when createRun receives checkoutRoot", async () => {
@@ -33,7 +33,7 @@ describe("runstore layout", () => {
       checkoutRoot: checkout,
     });
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.checkout_root).toBe(checkout);
   });
 
@@ -46,11 +46,11 @@ describe("runstore layout", () => {
       taskYaml: "id: t1\ngoal: demo\n",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "failed",
       reason: "missing emit",
     });
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "failed")).toBe(true);
     await access(attemptAgentDir(run.workspaceDir, "clarify", 1));
   });

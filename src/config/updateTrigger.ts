@@ -20,6 +20,7 @@ import {
   scheduleCronError,
   triggerReferenceError,
 } from "./createTrigger.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type PatchTriggerInput = {
   enabled: boolean;
@@ -169,6 +170,7 @@ async function locateWritableTrigger(
 export async function updateTriggerEnabled(
   cwd: string,
   store: RunStore,
+  owner: OwnerScope,
   triggerId: string,
   enabled: boolean,
   options: { projectRootFilter?: string } = {},
@@ -202,7 +204,7 @@ export async function updateTriggerEnabled(
 
   await writeFile(match.path, patched, "utf8");
 
-  await store.upsertTrigger({
+  await store.upsertTrigger(owner, {
     id: triggerStoreId(match.project_root, loadOutcome.value.id),
     definitionRef: match.definition_ref,
     enabled: loadOutcome.value.enabled,
@@ -221,6 +223,7 @@ export async function updateTriggerEnabled(
 export async function updateTriggerDefinition(
   cwd: string,
   store: RunStore,
+  owner: OwnerScope,
   triggerId: string,
   input: PutTriggerInput,
   options: { projectRootFilter?: string } = {},
@@ -300,7 +303,7 @@ export async function updateTriggerDefinition(
 
   await writeFile(match.path, patched, "utf8");
 
-  await store.upsertTrigger({
+  await store.upsertTrigger(owner, {
     id: triggerStoreId(match.project_root, loadOutcome.value.id),
     definitionRef: match.definition_ref,
     enabled: loadOutcome.value.enabled,

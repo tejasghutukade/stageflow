@@ -293,7 +293,7 @@ describe("fork routing integration", () => {
       if (!started.ok) return;
 
       await waitFor(async () => {
-        const meta = await store.readRunMeta(started.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
         return meta.status === "succeeded";
       });
 
@@ -305,7 +305,7 @@ describe("fork routing integration", () => {
         opened.includes("join-doc") ? 1 : 0,
       );
 
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.status).toBe("succeeded");
     },
   );
@@ -337,7 +337,7 @@ describe("fork routing integration", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
@@ -345,7 +345,7 @@ describe("fork routing integration", () => {
     expect(retry.ok).toBe(true);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
@@ -354,7 +354,7 @@ describe("fork routing integration", () => {
     expect(agent.openCounts.get("implementation-plan")).toBe(1);
     expect(agent.openCounts.get("join-doc")).toBe(1);
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("succeeded");
   }, 15000);
 
@@ -373,23 +373,24 @@ describe("fork routing integration", () => {
       taskId: "sample",
     });
 
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.createStageExecution(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
     await store.writeEnvelope(
+      LOCAL_OWNER,
       run.runId,
       "clarify",
       okEnvelope("clarify-chose-design", { fork_choice: ["design-doc"] }),
     );
 
-    await store.ensureStageWorkspace(run.runId, "design-doc");
-    await store.createStageExecution(run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
-    await store.appendStageEvent(run.runId, "design-doc", { event: "succeeded" });
-    await store.writeEnvelope(run.runId, "design-doc", okEnvelope("design-ok"));
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "succeeded" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "design-doc", okEnvelope("design-ok"));
 
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
     const loaded = await loadPipeline(pipelinePath("fork-route-cascade"), { cwd: fixtures });
     const workspaceDir = store.getWorkspaceDir(run.runId);
@@ -397,6 +398,7 @@ describe("fork routing integration", () => {
 
     const hydrated = await hydrateScheduleForRetryRoots(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
       ["clarify"],
@@ -419,7 +421,7 @@ describe("fork routing integration", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -452,16 +454,17 @@ describe("fork routing integration", () => {
       taskId: "sample",
     });
 
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.createStageExecution(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
     await store.writeEnvelope(
+      LOCAL_OWNER,
       run.runId,
       "clarify",
       okEnvelope("clarify-ok"),
     );
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const task = loadTaskFromYaml(taskYaml, "sample");
     const loaded = await loadPipeline(pipelinePath("fork-route-cascade"), { cwd: fixtures });
@@ -469,6 +472,7 @@ describe("fork routing integration", () => {
 
     const hydrated = await hydrateScheduleFromStore(
       store,
+      LOCAL_OWNER,
       run.runId,
       loaded.dag,
     );
@@ -484,7 +488,7 @@ describe("fork routing integration", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -552,7 +556,7 @@ describe("forward route if eq scheduling", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -623,11 +627,11 @@ describe("forward route if eq scheduling", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded" || meta.status === "failed";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("succeeded");
     expect(detail.stages.find((s) => s.stage_id === "page")?.status).toBe(page);
     expect(detail.stages.find((s) => s.stage_id === "notify")?.status).toBe(
@@ -664,11 +668,11 @@ describe("resume after exclusive route-if", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded" || meta.status === "failed";
     });
 
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("succeeded");
     expect(detail.stages.find((s) => s.stage_id === "branch-a")?.status).toBe(
       "succeeded",
@@ -697,12 +701,12 @@ describe("resume after exclusive route-if", () => {
     });
 
     const envelope = okEnvelope("decide-ok", { payload: { branch: "branch-a" } });
-    await store.ensureStageWorkspace(run.runId, "decide");
-    await store.createStageExecution(run.runId, "decide");
-    await store.appendStageEvent(run.runId, "decide", { event: "started" });
-    await store.appendStageEvent(run.runId, "decide", { event: "succeeded" });
-    await store.writeEnvelope(run.runId, "decide", envelope);
-    await store.updateRunStatus(run.runId, "running");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "decide");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "decide");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "decide", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "decide", { event: "succeeded" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "decide", envelope);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const agent = stageKeyedAgent({
       "branch-a": [{ type: "emit", envelope: okEnvelope("branch-a-ok") }],
@@ -714,7 +718,7 @@ describe("resume after exclusive route-if", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: fixtures,
@@ -728,7 +732,7 @@ describe("resume after exclusive route-if", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
     expect(result.reason).toBeUndefined();
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages.find((s) => s.stage_id === "branch-a")?.status).toBe(
       "succeeded",
     );
@@ -816,7 +820,7 @@ describe("function route", () => {
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: root,
@@ -875,7 +879,7 @@ describe("function route", () => {
     ]);
     expect(prepared.agent.openCounts.get("left")).toBe(1);
     expect(prepared.agent.openCounts.get("right")).toBe(1);
-    const execution = await store.getLatestStageExecution(run.runId, "choose");
+    const execution = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "choose");
     expect(execution?.envelope?.fork_choice).toBeUndefined();
     expect(
       (execution as { function_route?: { status: string; nextStageIds: string[] } } | null)
@@ -901,7 +905,7 @@ describe("function route", () => {
     expect(result.outcome).toBe("succeeded");
     expect(prepared.agent.openCounts.get("left") ?? 0).toBe(0);
     expect(prepared.agent.openCounts.get("right") ?? 0).toBe(0);
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.stages.find((stage) => stage.stage_id === "left")?.status).toBe("skipped");
     expect(detail.stages.find((stage) => stage.stage_id === "right")?.status).toBe("skipped");
   });
@@ -923,7 +927,7 @@ describe("function route", () => {
       expect(prepared.agent.openCounts.get("choose")).toBe(1);
       expect(prepared.agent.openCounts.get("left") ?? 0).toBe(0);
       expect(prepared.agent.openCounts.get("right") ?? 0).toBe(0);
-      const execution = await store.getLatestStageExecution(run.runId, "choose");
+      const execution = await store.getLatestStageExecution(LOCAL_OWNER, run.runId, "choose");
       expect(
         (execution as { function_route?: { status: string } } | null)?.function_route?.status,
       ).toBe("error");
@@ -949,14 +953,14 @@ describe("function route", () => {
       taskId: task.id,
       pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
     });
-    await store.createStageExecution(run.runId, "choose");
-    await store.appendStageEvent(run.runId, "choose", { event: "started" });
-    await store.appendStageEvent(run.runId, "choose", { event: "succeeded" });
-    await store.writeEnvelope(run.runId, "choose", envelope);
-    await store.updateStageExecution(run.runId, "choose", 1, {
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "choose");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "choose", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "choose", { event: "succeeded" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "choose", envelope);
+    await store.updateStageExecution(LOCAL_OWNER, run.runId, "choose", 1, {
       function_route: { status: "selected", nextStageIds: ["left"] },
     } as never);
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
     const agent = stageKeyedAgent({
       left: [{ type: "emit", envelope: okEnvelope("left-ok") }],
       right: [{ type: "throw", message: "right must not run" }],
@@ -967,7 +971,7 @@ describe("function route", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: root,
@@ -1004,11 +1008,11 @@ describe("function route", () => {
       taskId: task.id,
       pipelineDag: buildPipelineDagSnapshotFromLoaded(loaded),
     });
-    await store.createStageExecution(run.runId, "choose");
-    await store.appendStageEvent(run.runId, "choose", { event: "started" });
-    await store.appendStageEvent(run.runId, "choose", { event: "succeeded" });
-    await store.writeEnvelope(run.runId, "choose", envelope);
-    await store.updateRunStatus(run.runId, "running");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "choose");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "choose", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "choose", { event: "succeeded" });
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "choose", envelope);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
     const agent = stageKeyedAgent({
       left: [{ type: "emit", envelope: okEnvelope("left-ok") }],
       right: [{ type: "throw", message: "right must not run" }],
@@ -1017,8 +1021,8 @@ describe("function route", () => {
     const invoker = routeInvoker(
       () => ({ nextStageIds: ["left"] }),
       async () => {
-        const left = await store.listStageEvents(run.runId, "left");
-        const right = await store.listStageEvents(run.runId, "right");
+        const left = await store.listStageEvents(LOCAL_OWNER, run.runId, "left");
+        const right = await store.listStageEvents(LOCAL_OWNER, run.runId, "right");
         childEventsAtInvoke.push(left.length + right.length);
       },
     );
@@ -1027,7 +1031,7 @@ describe("function route", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: root,
@@ -1175,7 +1179,7 @@ describe("function route", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
     expect(prepared.agent.openCounts.get("handle-item~1") ?? 0).toBe(0);
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages.some((stage) => stage.stage_id.includes("~"))).toBe(false);
   });
 
@@ -1210,7 +1214,7 @@ describe("function route", () => {
     expect(prepared.agent.openCounts.get("write")).toBe(1);
     expect(prepared.agent.openCounts.get("draw") ?? 0).toBe(0);
     expect(prepared.agent.openCounts.get("assemble") ?? 0).toBe(0);
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.stages.find((stage) => stage.stage_id === "assemble")?.status).toBe(
       "skipped",
     );

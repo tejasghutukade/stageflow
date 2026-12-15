@@ -140,13 +140,13 @@ describe("timeout resume", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed"
       );
     });
 
-    const before = await store.readRun(started.runId);
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
     const timedOut = before.stages.find((s) => s.stage_id === "clarify");
     expect(timedOut?.attempt_count).toBe(1);
     expect(isStageTimeoutReason(lastFailedReason(timedOut?.events ?? []))).toBe(
@@ -164,11 +164,11 @@ describe("timeout resume", () => {
     expect(resumed.attemptIndex).toBe(1);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     const clarify = after.stages.find((s) => s.stage_id === "clarify");
     expect(clarify?.status).toBe("succeeded");
     expect(clarify?.attempt_count).toBe(1);
@@ -235,7 +235,7 @@ describe("timeout resume", () => {
       if (!started.ok) return;
 
       await waitFor(async () => {
-        const detail = await store.readRun(started.runId);
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
         return (
           detail.stages.find((s) => s.stage_id === "clarify")?.status ===
           "failed"
@@ -244,6 +244,7 @@ describe("timeout resume", () => {
 
       if (interrupt) {
         await markStageInterrupted({
+          owner: LOCAL_OWNER,
           store,
           runId: started.runId,
           stageId: "clarify",
@@ -261,7 +262,7 @@ describe("timeout resume", () => {
       expect(result.status).toBe(409);
       expect(result.reason).toMatch(reason);
 
-      const after = await store.readRun(started.runId);
+      const after = await store.readRun(LOCAL_OWNER, started.runId);
       const clarify = after.stages.find((s) => s.stage_id === "clarify");
       expect(clarify?.status).toBe(stageStatus);
       expect(clarify?.events.some((e) => e.event === "resumed")).toBe(false);
@@ -292,23 +293,24 @@ describe("timeout resume", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed"
       );
     });
 
     await markStageInterrupted({
+      owner: LOCAL_OWNER,
       store,
       runId: started.runId,
       stageId: "clarify",
       reason: "orphaned_no_worker",
       status: "interrupted",
     });
-    await store.updateRunStatus(started.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
     await seedSessionFile(store, started.runId, "clarify");
 
-    const before = await store.getLatestStageExecution(started.runId, "clarify");
+    const before = await store.getLatestStageExecution(LOCAL_OWNER, started.runId, "clarify");
     expect(before?.attempt).toBe(1);
     expect(before?.status).toBe("interrupted");
 
@@ -318,17 +320,17 @@ describe("timeout resume", () => {
     expect(resumed.attemptIndex).toBe(1);
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "succeeded";
     });
 
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     const clarify = after.stages.find((s) => s.stage_id === "clarify");
     expect(clarify?.status).toBe("succeeded");
     expect(clarify?.attempt_count).toBe(1);
     expect(clarify?.events.some((e) => e.event === "resumed")).toBe(true);
     expect(agent.sessionModes.at(-1)).toBe("timeout_resume");
-    const execution = await store.getStageExecution(started.runId, "clarify", 1);
+    const execution = await store.getStageExecution(LOCAL_OWNER, started.runId, "clarify", 1);
     expect(execution.auto_resume_count).toBe(0);
   });
 });
@@ -358,7 +360,7 @@ describe("boot auto-resume cap", () => {
         if (!started.ok) return;
 
         await waitFor(async () => {
-          const detail = await store.readRun(started.runId);
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
           return (
             detail.stages.find((s) => s.stage_id === "clarify")?.status ===
             "failed"
@@ -366,19 +368,22 @@ describe("boot auto-resume cap", () => {
         });
 
         await markStageInterrupted({
+          owner: LOCAL_OWNER,
           store,
           runId: started.runId,
           stageId: "clarify",
           reason: "orphaned_no_worker",
           status: "interrupted",
         });
-        await store.updateRunStatus(started.runId, "running");
+        await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
         const execution = await store.getLatestStageExecution(
+          LOCAL_OWNER,
           started.runId,
           "clarify",
         );
         expect(execution).not.toBeNull();
         await store.updateStageExecution(
+          LOCAL_OWNER,
           started.runId,
           "clarify",
           execution!.attempt,
@@ -391,7 +396,7 @@ describe("boot auto-resume cap", () => {
         ]);
         expect(auto.resumed).toEqual([]);
 
-        const cappedDetail = await store.readRun(started.runId);
+        const cappedDetail = await store.readRun(LOCAL_OWNER, started.runId);
         const clarify = cappedDetail.stages.find((s) => s.stage_id === "clarify");
         expect(clarify?.status).toBe("interrupted");
         expect(
@@ -401,6 +406,7 @@ describe("boot auto-resume cap", () => {
           ),
         ).toBe(true);
         const cappedExec = await store.getStageExecution(
+          LOCAL_OWNER,
           started.runId,
           "clarify",
           1,
@@ -413,11 +419,11 @@ describe("boot auto-resume cap", () => {
           "clarify",
         );
         expect(resumed.ok).toBe(true);
-        const reset = await store.getStageExecution(started.runId, "clarify", 1);
+        const reset = await store.getStageExecution(LOCAL_OWNER, started.runId, "clarify", 1);
         expect(reset.auto_resume_count).toBe(0);
 
         await waitFor(async () => {
-          const meta = await store.readRunMeta(started.runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
           return meta.status === "succeeded";
         });
       },
@@ -444,7 +450,7 @@ describe("boot auto-resume cap", () => {
         if (!started.ok) return;
 
         await waitFor(async () => {
-          const detail = await store.readRun(started.runId);
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
           return (
             detail.stages.find((s) => s.stage_id === "clarify")?.status ===
             "failed"
@@ -452,19 +458,20 @@ describe("boot auto-resume cap", () => {
         });
 
         await markStageInterrupted({
+          owner: LOCAL_OWNER,
           store,
           runId: started.runId,
           stageId: "clarify",
           reason: "orphaned_no_worker",
           status: "interrupted",
         });
-        await store.updateRunStatus(started.runId, "running");
+        await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
         await seedSessionFile(store, started.runId, "clarify");
 
         const auto = await manager.autoResumeInterruptedStages();
         expect(auto).toEqual({ resumed: [], capped: [], skipped: [] });
 
-        const after = await store.readRun(started.runId);
+        const after = await store.readRun(LOCAL_OWNER, started.runId);
         expect(
           after.stages.find((s) => s.stage_id === "clarify")?.status,
         ).toBe("interrupted");
@@ -496,7 +503,7 @@ describe("boot auto-resume cap", () => {
         if (!started.ok) return;
 
         await waitFor(async () => {
-          const detail = await store.readRun(started.runId);
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
           return (
             detail.stages.find((s) => s.stage_id === "clarify")?.status ===
             "failed"
@@ -504,13 +511,14 @@ describe("boot auto-resume cap", () => {
         });
 
         await markStageInterrupted({
+          owner: LOCAL_OWNER,
           store,
           runId: started.runId,
           stageId: "clarify",
           reason: "orphaned_no_worker",
           status: "interrupted",
         });
-        await store.updateRunStatus(started.runId, "running");
+        await store.updateRunStatus(LOCAL_OWNER, started.runId, "running");
         await seedSessionFile(store, started.runId, "clarify");
 
         const auto = await manager.autoResumeInterruptedStages();
@@ -520,11 +528,12 @@ describe("boot auto-resume cap", () => {
         expect(auto.capped).toEqual([]);
 
         await waitFor(async () => {
-          const meta = await store.readRunMeta(started.runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
           return meta.status === "succeeded";
         });
 
         const execution = await store.getStageExecution(
+          LOCAL_OWNER,
           started.runId,
           "clarify",
           1,

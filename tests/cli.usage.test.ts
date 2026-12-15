@@ -450,9 +450,9 @@ describe("CLI stub", { timeout: 15_000 }, () => {
     );
     expect(code).toBe(0);
     expect(stderr.join("\n")).not.toMatch(/Unknown flag/);
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     expect(listed).toHaveLength(1);
-    const meta = await store.readRunMeta(listed[0]!.run_id);
+    const meta = await store.readRunMeta(LOCAL_OWNER, listed[0]!.run_id);
     expect(meta.git_sha).toBe("deadbeef");
     expect(meta.ci_pr_url).toBe("https://github.com/acme/repo/pull/42");
     expect(meta.ci_job_url).toBe("https://github.com/acme/repo/actions/runs/99");

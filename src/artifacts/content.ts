@@ -156,7 +156,7 @@ export async function readArtifactContent(
   }
   let absolute: string;
   try {
-    await store.readRunMeta(runId);
+    await store.readRunMeta(scope, runId);
     const artifactsDir = attemptArtifactsDir(store.getWorkspaceDir(runId), stageId, attempt);
     absolute = await ioPromise(() =>
       resolveContainedRelativePath(artifactsDir, row.relative_path!, PATH_MESSAGES),
@@ -207,6 +207,7 @@ function storageKeyForRecord(record: {
 
 async function readRunVersionContent(
   store: RunStore,
+  owner: OwnerScope,
   kind: string,
   row: ArtifactVersionRow,
 ): Promise<ArtifactContentBody> {
@@ -220,7 +221,7 @@ async function readRunVersionContent(
   }
   let absolute: string;
   try {
-    await store.readRunMeta(runId);
+    await store.readRunMeta(owner, runId);
     const artifactsDir = attemptArtifactsDir(store.getWorkspaceDir(runId), stageId, attempt);
     absolute = await ioPromise(() =>
       resolveContainedRelativePath(artifactsDir, relativePath, PATH_MESSAGES),
@@ -297,5 +298,5 @@ export async function readPublishedArtifactContent(
     throw unavailable(expiredContentMessage(record.expired_reason));
   }
   if (version === undefined) return null;
-  return readRunVersionContent(store, record.kind, row);
+  return readRunVersionContent(store, scope, record.kind, row);
 }

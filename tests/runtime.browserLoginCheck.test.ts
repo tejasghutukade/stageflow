@@ -93,7 +93,7 @@ async function run(finalUrl: string, emits: Scripted) {
     browser: support,
   });
   const result = await started.done;
-  const detail = await store.readRun(started.runId);
+  const detail = await store.readRun(LOCAL_OWNER, started.runId);
   const status = (id: string) => detail.stages.find((s) => s.stage_id === id)?.status;
   const stored = JSON.parse(
     await readFile(

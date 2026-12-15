@@ -12,6 +12,7 @@ import { initTempGitRepo } from "./helpers/projectContext.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
 import type { RunStore } from "../src/runstore/port.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const SECRET = "super-secret-token-value";
 const credentialRoot = mkdtempSync(path.join(tmpdir(), "sf-conn-cred-"));
 process.env.STAGEFLOW_CREDENTIAL_HOME = credentialRoot;
@@ -46,7 +47,7 @@ describe("/api/connections", () => {
     clearFindProjectRootCacheForTests();
     home = await mkdtemp(path.join(tmpdir(), "sf-conn-"));
     store = createRunStore({ rootDir: home, openerMode: "migrate" });
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     provider = fakeChannelProvider();
     registerChannelProvider(provider);
     process.env.CH_TEST_TOKEN = SECRET;

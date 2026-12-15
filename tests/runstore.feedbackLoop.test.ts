@@ -40,7 +40,7 @@ describe("runstore feedback loops (sqlite)", () => {
       taskYaml: "id: t\ngoal: g\n",
     });
 
-    const created = await store.createFeedbackLoop(run.runId, {
+    const created = await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
@@ -51,15 +51,15 @@ describe("runstore feedback loops (sqlite)", () => {
     expect(created.created_at).toBeTruthy();
     expect(created.updated_at).toBeTruthy();
 
-    await expect(store.getFeedbackLoop(run.runId, "loop-1")).resolves.toEqual(
+    await expect(store.getFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1")).resolves.toEqual(
       created,
     );
 
-    const listed = await store.listFeedbackLoops(run.runId);
+    const listed = await store.listFeedbackLoops(LOCAL_OWNER, run.runId);
     expect(listed).toHaveLength(1);
     expect(listed[0]?.loop_id).toBe("loop-1");
 
-    await store.updateFeedbackLoop(run.runId, "loop-1", {
+    await store.updateFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1", {
       state: "waiting_for_human",
       current_replay_id: "replay-1",
       current_replay_number: 1,
@@ -69,7 +69,7 @@ describe("runstore feedback loops (sqlite)", () => {
         source_attempt: 2,
       },
     });
-    const updated = await store.getFeedbackLoop(run.runId, "loop-1");
+    const updated = await store.getFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1");
     expect(updated.state).toBe("waiting_for_human");
     expect(updated.current_replay_id).toBe("replay-1");
     expect(updated.current_replay_number).toBe(1);
@@ -80,11 +80,11 @@ describe("runstore feedback loops (sqlite)", () => {
     });
     expect(updated.updated_at >= created.updated_at).toBe(true);
 
-    await store.updateFeedbackLoop(run.runId, "loop-1", {
+    await store.updateFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1", {
       deferred_send_back: null,
       policy: { ...policy, max_replays: 3 },
     });
-    const cleared = await store.getFeedbackLoop(run.runId, "loop-1");
+    const cleared = await store.getFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1");
     expect(cleared.deferred_send_back).toBeUndefined();
     expect(cleared.policy.max_replays).toBe(3);
   });
@@ -97,7 +97,7 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
@@ -115,12 +115,12 @@ describe("runstore feedback loops (sqlite)", () => {
       route_stage_ids: ["plan", "implement", "review"],
       feedback_envelope: feedbackEnvelope,
     };
-    await store.createFeedbackReplay(run.runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
       ...base,
       replay_id: "replay-1",
     });
     await expect(
-      store.createFeedbackReplay(run.runId, {
+      store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
         ...base,
         replay_id: "replay-dup",
       }),
@@ -135,13 +135,13 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
       policy,
     });
-    await store.createFeedbackReplay(run.runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       loop_id: "loop-1",
       source_stage_id: "review",
@@ -154,7 +154,7 @@ describe("runstore feedback loops (sqlite)", () => {
       feedback_envelope: feedbackEnvelope,
     });
 
-    const pass = await store.createFeedbackReplayStagePass(run.runId, {
+    const pass = await store.createFeedbackReplayStagePass(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       stage_id: "plan",
       stage_attempt: 2,
@@ -166,7 +166,7 @@ describe("runstore feedback loops (sqlite)", () => {
     expect(pass.session_origin_attempt).toBe(1);
     expect(pass.emitted_envelope).toEqual(emitted);
 
-    await store.updateFeedbackReplayStagePass(run.runId, "replay-1", "plan", {
+    await store.updateFeedbackReplayStagePass(LOCAL_OWNER, run.runId, "replay-1", "plan", {
       status: "succeeded",
       finished_at: "2026-09-05T12:00:00.000Z",
       emitted_envelope: {
@@ -175,6 +175,7 @@ describe("runstore feedback loops (sqlite)", () => {
       },
     });
     const listed = await store.listFeedbackReplayStagePasses(
+      LOCAL_OWNER,
       run.runId,
       "replay-1",
     );
@@ -183,7 +184,7 @@ describe("runstore feedback loops (sqlite)", () => {
     expect(listed[0]?.finished_at).toBe("2026-09-05T12:00:00.000Z");
     expect(listed[0]?.emitted_envelope?.summary).toBe("updated summary");
 
-    await store.updateFeedbackReplayStagePass(run.runId, "replay-1", "plan", {
+    await store.updateFeedbackReplayStagePass(LOCAL_OWNER, run.runId, "replay-1", "plan", {
       stage_attempt: 5,
       status: "pending",
       started_at: null,
@@ -191,6 +192,7 @@ describe("runstore feedback loops (sqlite)", () => {
       emitted_envelope: null,
     });
     const rebound = await store.listFeedbackReplayStagePasses(
+      LOCAL_OWNER,
       run.runId,
       "replay-1",
     );
@@ -210,13 +212,13 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
       policy,
     });
-    await store.createFeedbackReplay(run.runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       loop_id: "loop-1",
       source_stage_id: "review",
@@ -229,7 +231,7 @@ describe("runstore feedback loops (sqlite)", () => {
       feedback_envelope: feedbackEnvelope,
     });
 
-    const initial = await store.createForkGeneration(run.runId, {
+    const initial = await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-0",
       fork_parent_stage_id: "implement",
       generation_number: 1,
@@ -238,7 +240,7 @@ describe("runstore feedback loops (sqlite)", () => {
     expect(initial.status).toBe("active");
     expect(initial.replay_id).toBeUndefined();
 
-    const replayGen = await store.createForkGeneration(run.runId, {
+    const replayGen = await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-1",
       replay_id: "replay-1",
       fork_parent_stage_id: "implement",
@@ -247,31 +249,31 @@ describe("runstore feedback loops (sqlite)", () => {
     });
     expect(replayGen.replay_id).toBe("replay-1");
 
-    await store.createForkGeneration(run.runId, {
+    await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-other",
       fork_parent_stage_id: "plan",
       generation_number: 1,
       clone_stage_ids: ["plan#1"],
     });
 
-    const all = await store.listForkGenerations(run.runId);
+    const all = await store.listForkGenerations(LOCAL_OWNER, run.runId);
     expect(all).toHaveLength(3);
 
-    const byReplay = await store.listForkGenerations(run.runId, {
+    const byReplay = await store.listForkGenerations(LOCAL_OWNER, run.runId, {
       replayId: "replay-1",
     });
     expect(byReplay.map((g) => g.generation_id)).toEqual(["gen-1"]);
 
-    const byParent = await store.listForkGenerations(run.runId, {
+    const byParent = await store.listForkGenerations(LOCAL_OWNER, run.runId, {
       forkParentStageId: "implement",
     });
     expect(byParent.map((g) => g.generation_id)).toEqual(["gen-0", "gen-1"]);
 
-    await store.updateForkGeneration(run.runId, "gen-0", {
+    await store.updateForkGeneration(LOCAL_OWNER, run.runId, "gen-0", {
       status: "superseded",
     });
     const superseded = (
-      await store.listForkGenerations(run.runId, {
+      await store.listForkGenerations(LOCAL_OWNER, run.runId, {
         forkParentStageId: "implement",
       })
     ).find((g) => g.generation_id === "gen-0");
@@ -286,13 +288,13 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
       policy,
     });
-    await store.createFeedbackReplay(run.runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       loop_id: "loop-1",
       source_stage_id: "review",
@@ -304,20 +306,20 @@ describe("runstore feedback loops (sqlite)", () => {
       route_stage_ids: ["plan", "implement", "review"],
       feedback_envelope: feedbackEnvelope,
     });
-    await store.createFeedbackReplayStagePass(run.runId, {
+    await store.createFeedbackReplayStagePass(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       stage_id: "plan",
       stage_attempt: 2,
       session_mode: "resume",
       emitted_envelope: emitted,
     });
-    await store.createForkGeneration(run.runId, {
+    await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-0",
       fork_parent_stage_id: "implement",
       generation_number: 1,
       clone_stage_ids: ["implement#1"],
     });
-    await store.createForkGeneration(run.runId, {
+    await store.createForkGeneration(LOCAL_OWNER, run.runId, {
       generation_id: "gen-1",
       replay_id: "replay-1",
       fork_parent_stage_id: "implement",
@@ -325,7 +327,7 @@ describe("runstore feedback loops (sqlite)", () => {
       clone_stage_ids: ["implement#2"],
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.active_feedback_loop?.loop_id).toBe("loop-1");
     expect(detail.active_feedback_loop?.state).toBe("active");
     expect(detail.feedback_loops).toHaveLength(1);
@@ -340,15 +342,15 @@ describe("runstore feedback loops (sqlite)", () => {
     ]);
     expect(hist.fork_generations.map((g) => g.generation_id)).toEqual(["gen-0"]);
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     expect(listed[0]?.active_feedback_loop?.loop_id).toBe("loop-1");
 
-    await store.updateFeedbackLoop(run.runId, "loop-1", { state: "completed" });
-    const after = await store.readRun(run.runId);
+    await store.updateFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1", { state: "completed" });
+    const after = await store.readRun(LOCAL_OWNER, run.runId);
     expect(after.active_feedback_loop).toBeUndefined();
     expect(after.feedback_loops[0]?.loop.state).toBe("completed");
 
-    const listedAfter = await store.listRuns();
+    const listedAfter = await store.listRuns(LOCAL_OWNER);
     expect(listedAfter[0]?.active_feedback_loop).toBeUndefined();
   });
 
@@ -360,14 +362,14 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
       policy,
       state: "waiting_for_human",
     });
-    await store.createFeedbackReplay(run.runId, {
+    await store.createFeedbackReplay(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       loop_id: "loop-1",
       source_stage_id: "review",
@@ -380,7 +382,7 @@ describe("runstore feedback loops (sqlite)", () => {
       feedback_envelope: feedbackEnvelope,
       status: "waiting_for_human",
     });
-    await store.createFeedbackReplayStagePass(run.runId, {
+    await store.createFeedbackReplayStagePass(LOCAL_OWNER, run.runId, {
       replay_id: "replay-1",
       stage_id: "implement",
       stage_attempt: 2,
@@ -390,7 +392,7 @@ describe("runstore feedback loops (sqlite)", () => {
     });
 
     const again = createRunStore({ rootDir: root, kind: "sqlite" });
-    const detail = await again.readRun(run.runId);
+    const detail = await again.readRun(LOCAL_OWNER, run.runId);
     expect(detail.active_feedback_loop?.state).toBe("waiting_for_human");
     expect(detail.feedback_loops).toHaveLength(1);
     expect(detail.feedback_loops[0]?.replays[0]?.stage_passes[0]?.emitted_envelope).toEqual(
@@ -409,7 +411,7 @@ describe("runstore feedback loops (sqlite)", () => {
       pipelineId: "feedback-loop",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createFeedbackLoop(run.runId, {
+    await store.createFeedbackLoop(LOCAL_OWNER, run.runId, {
       loop_id: "loop-1",
       source_stage_id: "review",
       source_attempt: 1,
@@ -418,6 +420,7 @@ describe("runstore feedback loops (sqlite)", () => {
     });
 
     const first = await store.updateFeedbackLoop(
+      LOCAL_OWNER,
       run.runId,
       "loop-1",
       { state: "continued" },
@@ -426,6 +429,7 @@ describe("runstore feedback loops (sqlite)", () => {
     expect(first).toBe(true);
 
     const second = await store.updateFeedbackLoop(
+      LOCAL_OWNER,
       run.runId,
       "loop-1",
       { state: "abandoned" },
@@ -433,7 +437,7 @@ describe("runstore feedback loops (sqlite)", () => {
     );
     expect(second).toBe(false);
 
-    const loop = await store.getFeedbackLoop(run.runId, "loop-1");
+    const loop = await store.getFeedbackLoop(LOCAL_OWNER, run.runId, "loop-1");
     expect(loop.state).toBe("continued");
   });
 });

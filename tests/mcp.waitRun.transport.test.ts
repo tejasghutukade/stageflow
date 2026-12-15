@@ -48,6 +48,7 @@ describe("wait_run over the MCP transport", () => {
 
   async function start(): Promise<{ base: string; sessionId: string }> {
     const store = {
+      readRunOwnerAllOwners: async () => LOCAL_OWNER,
       readRunMeta: async () => ({ ownerScope: LOCAL_OWNER.id }),
       readRun: async () => {
         reads += 1;

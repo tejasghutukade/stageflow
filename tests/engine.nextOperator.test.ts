@@ -25,6 +25,7 @@ import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 import { okEnvelope } from "./helpers/envelopes.js";
 import { FIXTURES_ROOT, pipelinePath, SAMPLE_TASK, SINGLE_PIPELINE } from "./helpers/fixturePaths.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { runWithOwner } from "../src/owner/context.js";
 
 const roots: string[] = [];
 
@@ -62,13 +63,13 @@ describe("SF_ENGINE=next operator actions", () => {
     if (!started.ok) return;
     const outcome = await started.done;
     expect(outcome?.outcome, JSON.stringify(outcome)).toBe("failed");
-    expect((await store.readRunMeta(started.runId)).engine).toBe("next");
+    expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).engine).toBe("next");
 
     const { base, close } = await listen(manager, store, FIXTURES_ROOT);
     try {
       const retry = await fetch(`${base}/api/runs/${started.runId}/stages/clarify/retry`, { method: "POST", body: "{}" });
       const retryText = await retry.text();
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(retry.status, `${retryText} stages=${JSON.stringify(detail.stages.map((stage) => ({ id: stage.stage_id, status: stage.status })))} outcome=${JSON.stringify(outcome)}`).toBe(202);
       const retryBody = JSON.parse(retryText) as { runId: string; stageId: string; attemptIndex: number };
       expect(retryBody).toMatchObject({ runId: started.runId, stageId: "clarify" });
@@ -76,7 +77,7 @@ describe("SF_ENGINE=next operator actions", () => {
       const deadline = Date.now() + 20_000;
       let status = "";
       while (Date.now() < deadline) {
-        status = (await store.readRun(started.runId)).status;
+        status = (await store.readRun(LOCAL_OWNER, started.runId)).status;
         if (status === "succeeded") break;
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
@@ -94,7 +95,7 @@ describe("SF_ENGINE=next operator actions", () => {
         expect.objectContaining({ stage_id: "clarify", status: "succeeded" }),
       ]);
 
-      const bundle = await buildDebugBundle(store, started.runId);
+      const bundle = await buildDebugBundle(store, LOCAL_OWNER, started.runId);
       const bundled = bundle.stage_events.stages.find((stage) => stage.stage_id === "clarify");
       expect(bundled?.attempts.map((attempt) => attempt.attempt)).toEqual([1, 2]);
 
@@ -130,7 +131,7 @@ describe("SF_ENGINE=next operator actions", () => {
       });
       expect(started.ok).toBe(true);
       if (!started.ok) return;
-      await poll(async () => (await store.readRun(started.runId)).stages[0]?.status === "failed");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages[0]?.status === "failed");
       const sessionFile = attemptSessionPath(store.getWorkspaceDir(started.runId), "clarify", 1);
       await mkdir(path.dirname(sessionFile), { recursive: true });
       await writeFile(sessionFile, "{\"role\":\"assistant\",\"text\":\"partial\"}\n");
@@ -143,10 +144,10 @@ describe("SF_ENGINE=next operator actions", () => {
         stageId: "clarify",
         attemptIndex: 1,
       });
-      expect((await store.readRun(started.runId)).status).not.toBe("succeeded");
+      expect((await store.readRun(LOCAL_OWNER, started.runId)).status).not.toBe("succeeded");
       release();
-      await poll(async () => (await store.readRun(started.runId)).status === "succeeded");
-      const detail = await store.readRun(started.runId);
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).status === "succeeded");
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.stages[0]).toMatchObject({ stage_id: "clarify", status: "succeeded", attempt_count: 1 });
     } finally {
       release();
@@ -167,14 +168,14 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(started.ok).toBe(true);
       if (!started.ok) return;
       hold.watch(store, started.runId);
-      await poll(async () => (await store.readRun(started.runId)).stages[0]?.status === "running");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages[0]?.status === "running");
       const startedAt = Date.now();
       const abandon = await fetch(`${base}/api/runs/${started.runId}/stages/clarify/abandon`, { method: "POST", body: "{}" });
       expect(abandon.status).toBe(202);
       expect(Date.now() - startedAt).toBeLessThan(1_000);
       expect(await abandon.json()).toMatchObject({ ok: true, runId: started.runId, stageId: "clarify" });
-      await poll(async () => (await store.readRun(started.runId)).status === "failed");
-      const detail = await store.readRun(started.runId);
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).status === "failed");
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.stages[0]).toMatchObject({ stage_id: "clarify", status: "failed" });
       expect((await showRun(store, started.runId)).stages[0]).toMatchObject({ stage_id: "clarify", status: "failed" });
     } finally {
@@ -222,7 +223,7 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(startedRun.ok).toBe(true);
       if (!startedRun.ok) return;
       const started = startedRun.runId;
-      await poll(async () => (await store.readRun(started)).stages[0]?.status === "waiting_for_input");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started)).stages[0]?.status === "waiting_for_input");
       const startedAt = Date.now();
       const answer = await fetch(`${base}/api/runs/${started}/stages/clarify/answer`, {
         method: "POST",
@@ -232,10 +233,10 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(answer.status).toBe(202);
       expect(Date.now() - startedAt).toBeLessThan(1_000);
       expect(await answer.json()).toMatchObject({ ok: true });
-      expect((await store.readRun(started)).status).not.toBe("succeeded");
+      expect((await store.readRun(LOCAL_OWNER, started)).status).not.toBe("succeeded");
       release();
-      await poll(async () => (await store.readRun(started)).status === "succeeded");
-      expect((await store.readRun(started)).stages[0]).toMatchObject({ stage_id: "clarify", status: "succeeded" });
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started)).status === "succeeded");
+      expect((await store.readRun(LOCAL_OWNER, started)).stages[0]).toMatchObject({ stage_id: "clarify", status: "succeeded" });
     } finally {
       release();
       await close();
@@ -258,7 +259,7 @@ describe("SF_ENGINE=next operator actions", () => {
       });
       expect(started.ok).toBe(true);
       if (!started.ok) return;
-      await poll(async () => (await store.readRun(started.runId)).waiting_kind === "feedback_loop_decision");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).waiting_kind === "feedback_loop_decision");
       const startedAt = Date.now();
       const decide = await fetch(`${base}/api/runs/${started.runId}/stages/review/feedback-decision`, {
         method: "POST",
@@ -268,10 +269,10 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(decide.status).toBe(202);
       expect(Date.now() - startedAt).toBeLessThan(1_000);
       expect(await decide.json()).toMatchObject({ ok: true, effect: "continued" });
-      expect((await store.readRun(started.runId)).stages.find((stage) => stage.stage_id === "submit")?.status).not.toBe("succeeded");
+      expect((await store.readRun(LOCAL_OWNER, started.runId)).stages.find((stage) => stage.stage_id === "submit")?.status).not.toBe("succeeded");
       release();
-      await poll(async () => (await store.readRun(started.runId)).status === "succeeded");
-      const detail = await store.readRun(started.runId);
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).status === "succeeded");
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.stages.find((stage) => stage.stage_id === "review")?.status).toBe("succeeded");
       expect(detail.stages.find((stage) => stage.stage_id === "submit")?.status).toBe("succeeded");
     } finally {
@@ -295,7 +296,7 @@ describe("SF_ENGINE=next operator actions", () => {
       });
       expect(started.ok).toBe(true);
       if (!started.ok) return;
-      await poll(async () => (await store.readRun(started.runId)).stages[0]?.status === "running");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages[0]?.status === "running");
       const startedAt = Date.now();
       const cancel = await fetch(`${base}/api/runs/${started.runId}/cancel`, {
         method: "POST",
@@ -305,12 +306,12 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(cancel.status).toBe(202);
       expect(Date.now() - startedAt).toBeLessThan(1_000);
       expect(await cancel.json()).toMatchObject({ ok: true, runId: started.runId });
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.status).toBe("cancelled");
       expect(detail.stages[0]?.status).toBe("failed");
       release();
       await started.done;
-      const after = await store.readRun(started.runId);
+      const after = await store.readRun(LOCAL_OWNER, started.runId);
       expect(after.status).toBe("cancelled");
       expect(after.stages[0]?.status).toBe("failed");
     } finally {
@@ -354,12 +355,12 @@ describe("SF_ENGINE=next operator actions", () => {
       });
       expect(started.ok).toBe(true);
       if (!started.ok) return;
-      await poll(async () => (await store.readRun(started.runId)).stages[0]?.status === "running");
-      const meta = await store.readRunMeta(started.runId);
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages[0]?.status === "running");
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       await store.createRun({
         runId: "bad-next-load",
         pipelineId: meta.pipeline_id,
-        taskYaml: await store.readTaskYaml(started.runId),
+        taskYaml: await store.readTaskYaml(LOCAL_OWNER, started.runId),
         catalogRevision: null,
         ...(meta.pipeline_dag !== undefined ? { pipelineDag: meta.pipeline_dag } : {}),
         pipelinePath: path.join(root, "missing.pipeline.yaml"),
@@ -383,16 +384,16 @@ describe("SF_ENGINE=next operator actions", () => {
       const startedAt = Date.now();
       await restarted.resumeNextEngineRuns();
       expect(Date.now() - startedAt).toBeLessThan(1_000);
-      expect((await store.readRun(started.runId)).status).toBe("running");
+      expect((await store.readRun(LOCAL_OWNER, started.runId)).status).toBe("running");
       expect(restarted.getActiveCount()).toBeGreaterThanOrEqual(1);
       expect((await restarted.resumeStalledSchedules()).some((row) => row.runId === started.runId)).toBe(false);
       releaseSecond();
-      await poll(async () => (await store.readRun(started.runId)).status === "succeeded");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).status === "succeeded");
       releaseFirst();
       await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(await store.listStageExecutions(started.runId, "clarify")).toHaveLength(1);
-      expect((await store.readRun(started.runId)).status).toBe("succeeded");
-      expect((await store.readRunMeta("bad-next-load")).status).toBe("running");
+      expect(await store.listStageExecutions(LOCAL_OWNER, started.runId, "clarify")).toHaveLength(1);
+      expect((await store.readRun(LOCAL_OWNER, started.runId)).status).toBe("succeeded");
+      expect((await store.readRunMeta(LOCAL_OWNER, "bad-next-load")).status).toBe("running");
     } finally {
       releaseFirst();
       releaseSecond();
@@ -421,7 +422,7 @@ describe("SF_ENGINE=next operator actions", () => {
       expect(started.ok).toBe(true);
       if (!started.ok) return;
       expect((await started.done)?.outcome).toBe("succeeded");
-      expect((await store.readRunMeta(started.runId)).engine).toBe("current");
+      expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).engine).toBe("current");
     });
   });
 });
@@ -525,7 +526,7 @@ function holdUntilFailed(): {
             const deadline = Date.now() + 20_000;
             while (!stopped && Date.now() < deadline) {
               if (store !== undefined && runId !== "") {
-                const detail = await store.readRun(runId);
+                const detail = await store.readRun(LOCAL_OWNER, runId);
                 if (detail.stages.some((stage) => stage.status === "failed")) break;
               }
               await new Promise((resolve) => setTimeout(resolve, 20));
@@ -606,7 +607,7 @@ async function readGetRun(manager: RunManager, store: ReturnType<typeof createRu
   if (tool === undefined) throw new Error("get_run was not registered");
   const parsed = tool.inputSchema?.safeParse({ runId });
   if (parsed === undefined || !parsed.success) throw new Error("get_run args were rejected");
-  const result = await tool.handler(parsed.data);
+  const result = await runWithOwner(LOCAL_OWNER, () => tool.handler(parsed.data));
   return JSON.parse(result.content?.[0]?.text ?? "{}") as { stages: Array<{ stage_id: string; status: string }> };
 }
 
@@ -619,12 +620,12 @@ function listen(manager: RunManager, store: ReturnType<typeof createRunStore>, c
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    void (async () => {
+    void runWithOwner(LOCAL_OWNER, async () => {
       if (await handleRunControlRoutes(req, req.method ?? "GET", url.pathname, url, { store, manager, cwd, auditLog }, res, json)) return;
       if (await handleRunReadRoutes(req.method ?? "GET", url.pathname, url, { store }, res, json)) return;
       res.writeHead(404);
       res.end();
-    })().catch((error: unknown) => {
+    }).catch((error: unknown) => {
       res.writeHead(500);
       res.end(error instanceof Error ? error.message : String(error));
     });

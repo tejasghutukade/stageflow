@@ -139,13 +139,13 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
       const store = stores.run!;
 
       const linear = await startRun(host, rootDir, "route-linear");
-      await poll(async () => (await store.readRun(linear)).status === "succeeded", "linear run");
-      expect((await store.readRunMeta(linear)).engine).toBe("next");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, linear)).status === "succeeded", "linear run");
+      expect((await store.readRunMeta(LOCAL_OWNER, linear)).engine).toBe("next");
       expect((await stores.runEvents!.read(LOCAL_OWNER, linear)).map((item) => item.event.type)).toContain("RunStarted");
 
       const diamond = await startRun(host, rootDir, "diamond-fan-in");
-      await poll(async () => (await store.readRun(diamond)).status === "succeeded", "fan-out/join run");
-      expect((await store.readRun(diamond)).stages.map((stage) => [stage.stage_id, stage.status]).sort()).toEqual([
+      await poll(async () => (await store.readRun(LOCAL_OWNER, diamond)).status === "succeeded", "fan-out/join run");
+      expect((await store.readRun(LOCAL_OWNER, diamond)).stages.map((stage) => [stage.stage_id, stage.status]).sort()).toEqual([
         ["clarify", "succeeded"],
         ["research", "succeeded"],
         ["synthesize", "succeeded"],
@@ -154,7 +154,7 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
 
       const gated = await startRun(host, rootDir, "single");
       await poll(
-        async () => (await store.readRun(gated)).stages[0]?.status === "waiting_for_input",
+        async () => (await store.readRun(LOCAL_OWNER, gated)).stages[0]?.status === "waiting_for_input",
         "gate opens",
       );
       const answer = await fetch(`${host.url}/api/runs/${gated}/stages/clarify/answer`, {
@@ -163,7 +163,7 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
         body: JSON.stringify({ promptId: "prompt-1", kind: "free_text", text: "payments" }),
       });
       expect(answer.status).toBe(202);
-      await poll(async () => (await store.readRun(gated)).status === "succeeded", "gated run");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, gated)).status === "succeeded", "gated run");
 
       expect(await sqliteFiles(globalStageflowHome())).toEqual([]);
       expect(await sqliteFiles(rootDir)).toEqual([]);
@@ -201,18 +201,18 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
       const runId = await startRun(first, rootDir, "route-linear");
       const store = stores.run!;
       await poll(
-        async () => (await store.readRun(runId)).stages.find((stage) => stage.stage_id === "design-doc")?.status === "running",
+        async () => (await store.readRun(LOCAL_OWNER, runId)).stages.find((stage) => stage.stage_id === "design-doc")?.status === "running",
         "design-doc starts",
       );
       await first.close();
-      expect((await store.readRunMeta(runId)).status).toBe("running");
+      expect((await store.readRunMeta(LOCAL_OWNER, runId)).status).toBe("running");
 
       const second = stageKeyedAgent({
         "design-doc": [{ type: "emit", envelope: okEnvelope("design-doc") }],
         "implementation-plan": [{ type: "emit", envelope: okEnvelope("implementation-plan") }],
       });
       await startHost(stores, second, rootDir);
-      await poll(async () => (await store.readRun(runId)).status === "succeeded", "resumed run");
+      await poll(async () => (await store.readRun(LOCAL_OWNER, runId)).status === "succeeded", "resumed run");
       releaseFirst();
       await new Promise((resolve) => setTimeout(resolve, 30));
 
@@ -220,11 +220,11 @@ describe("createHost on in-memory kernel stores with SF_ENGINE=next", () => {
       expect(second.openCounts.get("clarify")).toBeUndefined();
       expect(second.openCounts.get("implementation-plan")).toBe(1);
       expect(firstOpens.get("implementation-plan")).toBeUndefined();
-      expect(await store.listStageExecutions(runId, "clarify")).toHaveLength(1);
-      expect(await store.listStageExecutions(runId, "implementation-plan")).toHaveLength(1);
+      expect(await store.listStageExecutions(LOCAL_OWNER, runId, "clarify")).toHaveLength(1);
+      expect(await store.listStageExecutions(LOCAL_OWNER, runId, "implementation-plan")).toHaveLength(1);
       const events = await stores.runEvents!.read(LOCAL_OWNER, runId);
       expect(events.filter((item) => item.event.type === "RunStarted")).toHaveLength(1);
-      expect((await store.readRun(runId)).status).toBe("succeeded");
+      expect((await store.readRun(LOCAL_OWNER, runId)).status).toBe("succeeded");
     });
   });
 

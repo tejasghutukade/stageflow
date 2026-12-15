@@ -1,5 +1,6 @@
 import { AGENT_AUTHOR_PROFILE_ID } from "../src/operatorAgent/profiles/agentAuthor.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import {
   createWorkshopDraftContext,
   createWorkshopOperatorHost,
@@ -58,6 +59,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const MODEL = "anthropic/claude-sonnet-4-5";
 const REQUIRED_IO = {
   io: {
@@ -761,7 +763,7 @@ describe("Workshop Author build tools", () => {
           },
         });
         const catalog = createRunStore({ rootDir: storeRoot });
-        await catalog.ensureProject(fixture.root);
+        await catalog.ensureProject(LOCAL_OWNER, fixture.root);
         const listed = await listPipelinesMultiProject({ store: catalog });
         await catalog.close();
         const pickerRows = listWorkshopPickerRows(

@@ -79,17 +79,17 @@ describe("runtime admission queue (U8)", () => {
     expect(queued.queued).toBe(true);
     expect(queued.queuePosition).toBe(1);
 
-    const meta = await store.readRunMeta(queued.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
     expect(meta.status).toBe("queued");
     expect(manager.getActiveRunIds()).toEqual([first.runId]);
 
     release();
     await waitFor(async () => {
-      const m = await store.readRunMeta(queued.runId);
+      const m = await store.readRunMeta(LOCAL_OWNER, queued.runId);
       return m.status === "running" || m.status === "succeeded";
     });
     await queued.done;
-    const after = await store.readRunMeta(queued.runId);
+    const after = await store.readRunMeta(LOCAL_OWNER, queued.runId);
     expect(after.status).toBe("succeeded");
   });
 
@@ -145,7 +145,7 @@ describe("runtime admission queue (U8)", () => {
     }
 
     const metas = await Promise.all(
-      queuedIds.map((id) => store.readRunMeta(id)),
+      queuedIds.map((id) => store.readRunMeta(LOCAL_OWNER, id)),
     );
     expect(metas.map((m) => m.project_root)).toEqual(
       await Promise.all([rootA, rootB, rootA, rootB].map(realpathSafe)),
@@ -155,11 +155,11 @@ describe("runtime admission queue (U8)", () => {
     await waitFor(async () => {
       for (const id of queuedIds) {
         if (leaveQueuedOrder.includes(id)) continue;
-        const m = await store.readRunMeta(id);
+        const m = await store.readRunMeta(LOCAL_OWNER, id);
         if (m.status !== "queued") leaveQueuedOrder.push(id);
       }
       const rows = await Promise.all(
-        queuedIds.map((id) => store.readRunMeta(id)),
+        queuedIds.map((id) => store.readRunMeta(LOCAL_OWNER, id)),
       );
       return rows.every((m) => m.status === "succeeded");
     }, 15000);
@@ -253,7 +253,7 @@ describe("runtime admission queue (U8)", () => {
       expect(conflict.code).toBe("busy_checkout");
     }
 
-    const runs = await store.listRuns({ status: "queued" });
+    const runs = await store.listRuns(LOCAL_OWNER, { status: "queued" });
     expect(runs).toHaveLength(0);
 
     release();
@@ -297,11 +297,11 @@ describe("runtime admission queue (U8)", () => {
     await waitFor(async () => {
       for (const id of createdIds) {
         if (leaveQueuedOrder.includes(id)) continue;
-        const m = await store.readRunMeta(id);
+        const m = await store.readRunMeta(LOCAL_OWNER, id);
         if (m.status !== "queued") leaveQueuedOrder.push(id);
       }
       const metas = await Promise.all(
-        createdIds.map((id) => store.readRunMeta(id)),
+        createdIds.map((id) => store.readRunMeta(LOCAL_OWNER, id)),
       );
       return metas.every((m) => m.status === "succeeded");
     }, 15000);
@@ -356,7 +356,7 @@ describe("runtime admission queue (U8)", () => {
     const cancelled = await manager.cancelRun(queued.runId, "not needed");
     expect(cancelled).toEqual({ ok: true, runId: queued.runId });
 
-    const meta = await store.readRunMeta(queued.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
     expect(meta.status).toBe("cancelled");
     expect(meta.cancel_reason).toBe("not needed");
 
@@ -426,7 +426,7 @@ describe("runtime admission queue (U8)", () => {
       await queued.done;
       await new Promise((r) => setTimeout(r, 50));
 
-      const meta = await store.readRunMeta(queued.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
       expect(meta.status).toBe("cancelled");
       expect(meta.cancel_reason).toBe("cancel during materialize");
     } finally {
@@ -523,7 +523,7 @@ describe("runtime admission queue (U8)", () => {
 
       releaseDisk();
       await waitFor(async () => {
-        const meta = await store.readRunMeta(queued.runId);
+        const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
         return meta.status === "queued";
       });
 
@@ -543,7 +543,7 @@ describe("runtime admission queue (U8)", () => {
       await queued.done;
       await probe.done;
 
-      const meta = await store.readRunMeta(queued.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
       expect(meta.status).toBe("succeeded");
     } finally {
       releaseDisk();
@@ -593,7 +593,7 @@ describe("runtime admission queue (U8)", () => {
     await first.done;
 
     await new Promise((r) => setTimeout(r, 150));
-    const meta = await store.readRunMeta(queued.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, queued.runId);
     expect(meta.status).toBe("queued");
     expect(manager.getActiveCount()).toBe(0);
   });

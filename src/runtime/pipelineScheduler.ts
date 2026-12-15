@@ -112,7 +112,8 @@ type SchedulerHalt = Partial<SchedulingHalt> & { halted: boolean };
 type SchedulerPreparedPipeline = {
   task: TaskFile;
   loaded: LoadedPipeline;
-  run: { runId: string; workspaceDir: string };
+  /** The run, and the owner that started it: every store call for it passes this owner. */
+  run: { runId: string; workspaceDir: string; owner: OwnerScope };
   agent: StagePort;
   store: RunStore;
   cwd: string;
@@ -204,12 +205,13 @@ export function snapshotToScheduleState(
 
 export async function hydrateScheduleFromStore(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   executionMode: StageExecutionMode = "process",
 ): Promise<HydratedSchedule> {
-  const runDetail = await store.readRun(runId);
-  const meta = await store.readRunMeta(runId);
+  const runDetail = await store.readRun(owner, runId);
+  const meta = await store.readRunMeta(owner, runId);
   const resolvedDag = meta.pipeline_dag ?? asDagSnapshot(dag);
 
   const states = new Map<string, StageScheduleState>();
@@ -219,6 +221,7 @@ export async function hydrateScheduleFromStore(
 
   const completedEnvelopes = await buildCompletedEnvelopesFromRun(
     store,
+    owner,
     runId,
     runDetail.stages,
     resolvedDag,
@@ -246,9 +249,10 @@ export async function hydrateScheduleFromStore(
     schedulingHalted = true;
   }
 
-  const functionSelections = await loadFunctionRouteSelections(store, runId, resolvedDag);
+  const functionSelections = await loadFunctionRouteSelections(store, owner, runId, resolvedDag);
   await reopenRunnableSkippedStages(
     store,
+    owner,
     runId,
     resolvedDag,
     states,
@@ -267,15 +271,17 @@ export async function hydrateScheduleFromStore(
 
 export async function hydrateScheduleForRetryRoots(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   retryStageIds: string[],
 ): Promise<HydratedSchedule> {
-  const runDetail = await store.readRun(runId);
-  const meta = await store.readRunMeta(runId);
+  const runDetail = await store.readRun(owner, runId);
+  const meta = await store.readRunMeta(owner, runId);
   const resolvedDag = meta.pipeline_dag ?? asDagSnapshot(dag);
   const completedEnvelopes = await buildCompletedEnvelopesFromRun(
     store,
+    owner,
     runId,
     runDetail.stages,
     resolvedDag,
@@ -291,7 +297,7 @@ export async function hydrateScheduleForRetryRoots(
     }
   }
   const retryRootSet = new Set(retryStageIds);
-  const { supersededCloneIds } = await forkCohortMapsFromStore(store, runId);
+  const { supersededCloneIds } = await forkCohortMapsFromStore(store, owner, runId);
 
   const states = new Map<string, StageScheduleState>();
   for (const node of resolvedDag.nodes) {
@@ -327,7 +333,7 @@ export async function hydrateScheduleForRetryRoots(
     skippedToReopen.push(id);
     skipStates.set(id, "skipped");
   }
-  await persistReopenedStages(store, runId, skippedToReopen, skipStates);
+  await persistReopenedStages(store, owner, runId, skippedToReopen, skipStates);
 
   return {
     states,
@@ -340,11 +346,12 @@ export async function hydrateScheduleForRetryRoots(
 
 export async function hydrateScheduleForRetry(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   dag: ResolvedPipelineDag,
   retryStageId: string,
 ): Promise<HydratedSchedule> {
-  return hydrateScheduleForRetryRoots(store, runId, dag, [retryStageId]);
+  return hydrateScheduleForRetryRoots(store, owner, runId, dag, [retryStageId]);
 }
 
 export type ResumeRunOptions = {
@@ -361,21 +368,22 @@ export type ResumeRunOptions = {
 /** Refuses to overwrite a cancelled run (KTD7). */
 export async function writeTerminalRunStatus(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   status: "succeeded" | "failed",
 ): Promise<void> {
-  const meta = await store.readRunMeta(runId);
+  const meta = await store.readRunMeta(owner, runId);
   if (meta.status === "cancelled") return;
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      yield* runStore.updateRunStatus(runId, status);
+      yield* runStore.updateRunStatus(owner, runId, status);
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
-  await finaliseStoredRunManifest(store, runId).catch(() => undefined);
-  await refreshRunDiskUsage(store, runId).catch(() => undefined);
+  await finaliseStoredRunManifest(store, owner, runId).catch(() => undefined);
+  await refreshRunDiskUsage(store, owner, runId).catch(() => undefined);
   if (status === "succeeded") {
-    await reclaimWorkspaceOnRunSucceeded(store, runId);
+    await reclaimWorkspaceOnRunSucceeded(store, owner, runId);
   }
 }
 
@@ -383,7 +391,8 @@ export async function resumeRun(
   options: ResumeRunOptions,
 ): Promise<PipelineRunResult> {
   const { prepared, resumeFromStageId, initialPrior } = options;
-  const meta = await prepared.store.readRunMeta(prepared.run.runId);
+  const { owner } = prepared.run;
+  const meta = await prepared.store.readRunMeta(owner, prepared.run.runId);
   const dag =
     meta.pipeline_dag ?? buildPipelineDagSnapshotFromLoaded(prepared.loaded);
   const downstream = dag.childrenOf[resumeFromStageId];
@@ -394,6 +403,7 @@ export async function resumeRun(
   const executionMode = options.executionMode ?? "process";
   const hydrated = await hydrateScheduleFromStore(
     prepared.store,
+    owner,
     prepared.run.runId,
     dag,
     executionMode,
@@ -422,6 +432,7 @@ export async function resumeRun(
     const unhandledFailure = scheduleHasUnhandledFailure(dag, hydrated.states);
     await writeTerminalRunStatus(
       prepared.store,
+      owner,
       prepared.run.runId,
       unhandledFailure ? "failed" : "succeeded",
     );
@@ -478,12 +489,14 @@ export async function recoverFunctionRoute(options: {
   functionRouteInvoker?: FunctionRouteInvoker;
 }): Promise<PipelineRunResult> {
   const { prepared, stageId } = options;
-  const meta = await prepared.store.readRunMeta(prepared.run.runId);
+  const { owner } = prepared.run;
+  const meta = await prepared.store.readRunMeta(owner, prepared.run.runId);
   const dag = meta.pipeline_dag ?? buildPipelineDagSnapshotFromLoaded(prepared.loaded);
-  const envelope = await prepared.store.readEnvelope(prepared.run.runId, stageId);
-  const latest = await prepared.store.getLatestStageExecution(prepared.run.runId, stageId);
+  const envelope = await prepared.store.readEnvelope(owner, prepared.run.runId, stageId);
+  const latest = await prepared.store.getLatestStageExecution(owner, prepared.run.runId, stageId);
   const projectRoot = prepared.projectRoot ?? prepared.cwd;
   const decision = await commitFunctionRoute({
+    owner,
     store: prepared.store,
     dag,
     runId: prepared.run.runId,
@@ -514,7 +527,7 @@ export async function recoverFunctionRoute(options: {
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      yield* runStore.updateRunStatus(prepared.run.runId, "running");
+      yield* runStore.updateRunStatus(owner, prepared.run.runId, "running");
     }).pipe(Effect.provide(runStoreFromInstance(prepared.store))),
   );
   return runPipelineDag({
@@ -543,8 +556,10 @@ export async function retryRun(
   options: RetryRunOptions,
 ): Promise<PipelineRunResult> {
   const { prepared, retryRoots } = options;
+  const { owner } = prepared.run;
   const hydrated = await hydrateScheduleForRetryRoots(
     prepared.store,
+    owner,
     prepared.run.runId,
     buildPipelineDagSnapshotFromLoaded(prepared.loaded),
     [...retryRoots.keys()],
@@ -777,8 +792,7 @@ export async function runPipelineDag(
   options: RunPipelineDagOptions,
 ): Promise<PipelineRunResult> {
   // The scheduler does the run's work on every path (start, resume, retry, Host restart): run it as the run's owner.
-  const owner = ownerScope((await options.prepared.store.readRunMeta(options.prepared.run.runId)).ownerScope);
-  return runWithOwner(owner, () => runPipelineDagAsOwner(options));
+  return runWithOwner(options.prepared.run.owner, () => runPipelineDagAsOwner(options));
 }
 
 async function runPipelineDagAsOwner(
@@ -797,6 +811,7 @@ async function runPipelineDagAsOwner(
     cwd,
     projectRoot,
   } = prepared;
+  const { owner } = run;
   const factoryCwd = projectRoot ?? cwd ?? process.cwd();
   const browserOf = (): StageBrowserSupport => {
     if (prepared.browser !== undefined) return prepared.browser;
@@ -812,10 +827,10 @@ async function runPipelineDagAsOwner(
     dag: hydratedDag,
   } =
     options.initialSchedule ??
-    (await hydrateScheduleFromStore(store, run.runId, fallbackDag, executionMode));
+    (await hydrateScheduleFromStore(store, owner, run.runId, fallbackDag, executionMode));
   let dag: RunPipelineDagSnapshot = hydratedDag ?? fallbackDag;
   const functionSelections: Map<string, readonly string[]> = new Map();
-  const runMeta = await store.readRunMeta(run.runId);
+  const runMeta = await store.readRunMeta(owner, run.runId);
   if (hydratedDag === undefined) {
     dag = runMeta.pipeline_dag ?? fallbackDag;
   }
@@ -830,7 +845,7 @@ async function runPipelineDagAsOwner(
 
   const retryContext = options.retryContext;
   const feedbackSchedule = createReplaySchedule();
-  await hydrateFromStore(feedbackSchedule, store, run.runId, dag);
+  await hydrateFromStore(feedbackSchedule, store, owner, run.runId, dag);
   if (
     retryContext !== undefined &&
     activeReplayId(feedbackSchedule) !== undefined
@@ -848,12 +863,13 @@ async function runPipelineDagAsOwner(
     for (const stageId of cascade) {
       if (!routeIds.has(stageId)) continue;
       if (overrides.has(stageId)) continue;
-      const exec = await store.createStageExecution(run.runId, stageId);
+      const exec = await store.createStageExecution(owner, run.runId, stageId);
       overrides.set(stageId, exec.attempt);
     }
     await rebindRouteAttempts(
       feedbackSchedule,
       store,
+      owner,
       run.runId,
       overrides,
     );
@@ -869,12 +885,12 @@ async function runPipelineDagAsOwner(
       if (preCreatedAttempt !== undefined) {
         return preCreatedAttempt;
       }
-      const execution = await store.createStageExecution(run.runId, stageId);
+      const execution = await store.createStageExecution(owner, run.runId, stageId);
       return execution.attempt;
     }
-    const latest = await store.getLatestStageExecution(run.runId, stageId);
+    const latest = await store.getLatestStageExecution(owner, run.runId, stageId);
     if (latest !== null) return latest.attempt;
-    return (await store.createStageExecution(run.runId, stageId)).attempt;
+    return (await store.createStageExecution(owner, run.runId, stageId)).attempt;
   };
 
   if (options.resumeFromStageId !== undefined) {
@@ -884,7 +900,7 @@ async function runPipelineDagAsOwner(
       completedEnvelopes.set(resumedId, options.initialPrior);
     } else if (!completedEnvelopes.has(resumedId)) {
       try {
-        const envelope = await store.readEnvelope(run.runId, resumedId);
+        const envelope = await store.readEnvelope(owner, run.runId, resumedId);
         completedEnvelopes.set(resumedId, envelope);
       } catch {
         // prior resolution will fail for downstream if envelope missing
@@ -899,7 +915,7 @@ async function runPipelineDagAsOwner(
         states.set(node.id, "succeeded");
         if (!completedEnvelopes.has(node.id)) {
           try {
-            const envelope = await store.readEnvelope(run.runId, node.id);
+            const envelope = await store.readEnvelope(owner, run.runId, node.id);
             completedEnvelopes.set(node.id, envelope);
           } catch {
             // linear shim: upstream envelopes expected on disk
@@ -937,7 +953,7 @@ async function runPipelineDagAsOwner(
     });
     for (const id of ids) {
       notifyRetryRootTerminal(id, "skipped");
-      await store.appendStageEvent(run.runId, id, { event: "skipped" });
+      await store.appendStageEvent(owner, run.runId, id, { event: "skipped" });
     }
   };
 
@@ -945,7 +961,7 @@ async function runPipelineDagAsOwner(
     if (states.get(id) !== "pending") return;
     states.set(id, "skipped");
     notifyRetryRootTerminal(id, "skipped");
-    await store.appendStageEvent(run.runId, id, { event: "skipped" });
+    await store.appendStageEvent(owner, run.runId, id, { event: "skipped" });
     await persistSkipRejected(id, "skipped");
   };
 
@@ -1052,7 +1068,7 @@ async function runPipelineDagAsOwner(
     completedEnvelopes.set(stageId, failureEnvelope);
     if (envelope === undefined) {
       try {
-        await store.writeEnvelope(run.runId, stageId, failureEnvelope);
+        await store.writeEnvelope(owner, run.runId, stageId, failureEnvelope);
       } catch {
       }
     }
@@ -1060,7 +1076,7 @@ async function runPipelineDagAsOwner(
 
   /** Opens a new attempt of the stage and makes it runnable again. */
   const startNextAttempt = async (stageId: string): Promise<void> => {
-    const nextAttempt = await store.createStageExecution(run.runId, stageId);
+    const nextAttempt = await store.createStageExecution(owner, run.runId, stageId);
     if (retryContext !== undefined) {
       retryContext.retryRoots.set(stageId, nextAttempt.attempt);
     }
@@ -1068,6 +1084,7 @@ async function runPipelineDagAsOwner(
       await rebindRouteAttempts(
         feedbackSchedule,
         store,
+        owner,
         run.runId,
         new Map([[stageId, nextAttempt.attempt]]),
       );
@@ -1081,9 +1098,9 @@ async function runPipelineDagAsOwner(
   ): Promise<boolean> => {
     const recovery = dag.nodes.find((node) => node.id === stageId)?.recovery;
     if (recovery?.mode !== "repair") return false;
-    const latestAttempt = await store.getLatestStageExecution(run.runId, stageId);
+    const latestAttempt = await store.getLatestStageExecution(owner, run.runId, stageId);
     if (latestAttempt?.verification_outcome !== "failed") return false;
-    const attempts = await store.countStageAttempts(run.runId, stageId);
+    const attempts = await store.countStageAttempts(owner, run.runId, stageId);
     if (attempts >= recovery.max_attempts) return false;
 
     await startNextAttempt(stageId);
@@ -1135,7 +1152,7 @@ async function runPipelineDagAsOwner(
   /** The browser host moved a blocked stage's profile to the operator's own browser: run the stage once more there. */
   const retryBlockedStage = async (stageId: string, switched: boolean): Promise<boolean> => {
     if (!switched) return false;
-    if ((await store.countStageAttempts(run.runId, stageId)) >= BLOCKED_STAGE_MAX_ATTEMPTS) return false;
+    if ((await store.countStageAttempts(owner, run.runId, stageId)) >= BLOCKED_STAGE_MAX_ATTEMPTS) return false;
     await startNextAttempt(stageId);
     return true;
   };
@@ -1148,6 +1165,7 @@ async function runPipelineDagAsOwner(
     if (await scheduleAutomaticRepair(stageId)) return;
     if (activeReplayId(feedbackSchedule) !== undefined) {
       await onRouteStageFailed({
+        owner,
         store,
         runId: run.runId,
         schedule: feedbackSchedule,
@@ -1215,7 +1233,7 @@ async function runPipelineDagAsOwner(
     }
     if (minted.kind === "minted") {
       dag = minted.dag;
-      await store.updatePipelineDag(run.runId, dag);
+      await store.updatePipelineDag(owner, run.runId, dag);
       states.delete(minted.catalogChildId);
       for (const id of minted.instanceIds) {
         states.set(id, "pending");
@@ -1224,6 +1242,7 @@ async function runPipelineDagAsOwner(
       if (replayId !== undefined) {
         noteActiveCohort(feedbackSchedule, stageId, minted.instanceIds);
         await mintCohortForFanout({
+          owner,
           store,
           runId: run.runId,
           replayId,
@@ -1242,7 +1261,7 @@ async function runPipelineDagAsOwner(
   ): Promise<boolean> => {
     const selected = new Set(nextStageIds);
     const catalogId = cloneCatalogId(dag, stageId);
-    const latest = await store.getLatestStageExecution(run.runId, stageId);
+    const latest = await store.getLatestStageExecution(owner, run.runId, stageId);
     const route = latest?.function_route;
     const expansion =
       route?.status === "selected" ? route.cloneExpansion : undefined;
@@ -1267,7 +1286,7 @@ async function runPipelineDagAsOwner(
       skipRejectedNeedDependents(dag, childId, states, "skipped", skipPending);
     }
     for (const id of skippedIds) {
-      await store.appendStageEvent(run.runId, id, { event: "skipped" });
+      await store.appendStageEvent(owner, run.runId, id, { event: "skipped" });
     }
     if (
       latest != null &&
@@ -1275,7 +1294,7 @@ async function runPipelineDagAsOwner(
       route.cloneExpansion !== "done" &&
       route.cloneExpansion !== "not_needed"
     ) {
-      await store.updateStageExecution(run.runId, stageId, latest.attempt, {
+      await store.updateStageExecution(owner, run.runId, stageId, latest.attempt, {
         function_route: { ...route, cloneExpansion: "done" },
       });
     }
@@ -1302,9 +1321,10 @@ async function runPipelineDagAsOwner(
         );
         return;
       }
-      const latest = await store.getLatestStageExecution(run.runId, stageId);
+      const latest = await store.getLatestStageExecution(owner, run.runId, stageId);
       const sourceAttempt = latest?.attempt ?? 1;
       const applied = await applySendBack({
+        owner,
         store,
         runId: run.runId,
         sourceNode: node,
@@ -1324,13 +1344,14 @@ async function runPipelineDagAsOwner(
       if (applied.kind === "waiting_for_human") {
         const waitAttempt = sourceAttempt;
         await store.appendStageEvent(
+          owner,
           run.runId,
           stageId,
           { event: "waiting_for_input" },
           { attempt: waitAttempt },
         );
         try {
-          await store.updateStageExecution(run.runId, stageId, waitAttempt, {
+          await store.updateStageExecution(owner, run.runId, stageId, waitAttempt, {
             status: "waiting_for_input",
           });
         } catch {
@@ -1345,6 +1366,7 @@ async function runPipelineDagAsOwner(
             sourceStageId: stageId,
             resolve: async (decision) => {
               decisionResult = await resolveDecision({
+                owner,
                 store,
                 runId: run.runId,
                 decision: decision.decision,
@@ -1380,13 +1402,14 @@ async function runPipelineDagAsOwner(
         return;
       }
       for (const id of applied.retiredSkippedStageIds) {
-        await store.appendStageEvent(run.runId, id, { event: "skipped" });
+        await store.appendStageEvent(owner, run.runId, id, { event: "skipped" });
       }
       return;
     }
 
     if (feedbackAction?.action === "continue") {
       await onContinued({
+        owner,
         store,
         runId: run.runId,
         sourceStageId: stageId,
@@ -1395,6 +1418,7 @@ async function runPipelineDagAsOwner(
       });
     } else if (activeReplayId(feedbackSchedule) !== undefined) {
       await onRouteStageSucceeded({
+        owner,
         store,
         runId: run.runId,
         schedule: feedbackSchedule,
@@ -1404,8 +1428,9 @@ async function runPipelineDagAsOwner(
     }
 
     if (node?.routeFunction !== undefined) {
-      const latest = await store.getLatestStageExecution(run.runId, stageId);
+      const latest = await store.getLatestStageExecution(owner, run.runId, stageId);
       const decision = await commitFunctionRoute({
+        owner,
         store,
         dag,
         runId: run.runId,
@@ -1470,7 +1495,7 @@ async function runPipelineDagAsOwner(
         },
       });
       for (const id of skippedIds) {
-        await store.appendStageEvent(run.runId, id, { event: "skipped" });
+        await store.appendStageEvent(owner, run.runId, id, { event: "skipped" });
       }
     }
 
@@ -1490,6 +1515,7 @@ async function runPipelineDagAsOwner(
 
     await reopenRunnableSkippedStages(
       store,
+      owner,
       run.runId,
       dag,
       states,
@@ -1501,7 +1527,7 @@ async function runPipelineDagAsOwner(
   const handlePostSuccessError = async (stageId: string, reason: string) => {
     if (states.get(stageId) === "succeeded") {
       completedEnvelopes.delete(stageId);
-      await store.appendStageEvent(run.runId, stageId, {
+      await store.appendStageEvent(owner, run.runId, stageId, {
         event: "failed",
         reason,
       });
@@ -1557,7 +1583,7 @@ async function runPipelineDagAsOwner(
               runId: run.runId,
               runDir: run.workspaceDir,
               stageId,
-              events: () => store.listStageEvents(run.runId, stageId),
+              events: () => store.listStageEvents(owner, run.runId, stageId),
             },
           ).catch(() => undefined);
         }
@@ -1600,7 +1626,7 @@ async function runPipelineDagAsOwner(
   };
 
   const replayFunctionRoutes = async () => {
-    const stored = await loadFunctionRouteSelections(store, run.runId, dag);
+    const stored = await loadFunctionRouteSelections(store, owner, run.runId, dag);
     for (const [id, ids] of stored) functionSelections.set(id, ids);
     for (const node of dag.nodes) {
       if (node.routeFunction === undefined) continue;
@@ -1608,8 +1634,9 @@ async function runPipelineDagAsOwner(
       const envelope = completedEnvelopes.get(node.id);
       if (envelope === undefined || envelope.status !== "success") continue;
       if (envelope.feedback_loop?.action === "send_back") continue;
-      const latest = await store.getLatestStageExecution(run.runId, node.id);
+      const latest = await store.getLatestStageExecution(owner, run.runId, node.id);
       const decision = await commitFunctionRoute({
+        owner,
         store,
         dag,
         runId: run.runId,
@@ -1697,7 +1724,7 @@ async function runPipelineDagAsOwner(
       {
         runId: run.runId,
         runDir: run.workspaceDir,
-        events: (stageId) => store.listStageEvents(run.runId, stageId),
+        events: (stageId) => store.listStageEvents(owner, run.runId, stageId),
       },
     );
   }
@@ -1714,9 +1741,9 @@ async function runPipelineDagAsOwner(
     markSkippedPending();
     if (retryContext === undefined) {
       if (options.schedulingHalt?.hostShutdown) {
-        await syncRunStatusFromStages(store, run.runId);
+        await syncRunStatusFromStages(store, owner, run.runId);
       } else {
-        await writeTerminalRunStatus(store, run.runId, "failed");
+        await writeTerminalRunStatus(store, owner, run.runId, "failed");
       }
     }
     return {
@@ -1730,7 +1757,7 @@ async function runPipelineDagAsOwner(
 
   if (scheduleHasUnhandledFailure(dag, states) || !allTerminal()) {
     if (retryContext === undefined) {
-      await writeTerminalRunStatus(store, run.runId, "failed");
+      await writeTerminalRunStatus(store, owner, run.runId, "failed");
     }
     return {
       ok: false,
@@ -1741,7 +1768,7 @@ async function runPipelineDagAsOwner(
     };
   }
 
-  await writeTerminalRunStatus(store, run.runId, "succeeded");
+  await writeTerminalRunStatus(store, owner, run.runId, "succeeded");
   return {
     ok: true,
     outcome: "succeeded",

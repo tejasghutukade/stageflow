@@ -86,13 +86,13 @@ describe("createHost with only blobs injected", () => {
       io: { log: (line) => lines.push(line), error: (line) => lines.push(line) },
     });
     expect(code, lines.join("\n")).toBe(0);
-    const runs = await host.store.listRuns();
+    const runs = await host.store.listRuns(LOCAL_OWNER);
     expect(runs.some((run) => run.status === "succeeded")).toBe(true);
     expect((await readdir(globalStageflowHome())).some((name) => name === "state.db")).toBe(true);
   });
 
   it("keeps published artifact content in the injected blob store", async () => {
-    await host.store.ensureProject(FIXTURES_ROOT);
+    await host.store.ensureProject(LOCAL_OWNER, FIXTURES_ROOT);
     const published = await fetch(`${host.url}/api/artifacts`, {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -16,7 +16,7 @@ function runIdArgument(args: unknown): string | undefined {
 }
 
 /** Every tool that takes a run id answers "not found" for a run another owner started. */
-export function withRunOwnerGuard(server: McpServer, store: Pick<RunStore, "readRunMeta">): McpServer {
+export function withRunOwnerGuard(server: McpServer, store: Pick<RunStore, "readRunOwnerAllOwners">): McpServer {
   const registerTool = (name: string, config: unknown, handler: (args: unknown, ctx: unknown) => unknown) => {
     const guarded = async (args: unknown, ctx: unknown) => {
       const runId = runIdArgument(args);

@@ -248,9 +248,9 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
     expect(cap.combined()).not.toMatch(/Pipeline waiting/);
     expect(cap.combined()).not.toMatch(/Pipeline failed: undefined/);
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.length).toBe(1);
-    const detail = await store.readRun(runs[0]!.run_id);
+    const detail = await store.readRun(LOCAL_OWNER, runs[0]!.run_id);
     expect(detail.status).not.toBe("waiting");
     expect(
       detail.stages.some((s) => s.status === "waiting_for_input"),
@@ -258,7 +258,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
     expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "failed",
     );
-    const events = await store.listStageEvents(runs[0]!.run_id, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, runs[0]!.run_id, "clarify");
     expect(events.some((e) => e.event === "waiting_for_input")).toBe(false);
   });
 
@@ -291,9 +291,9 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
     expect(cap.combined()).not.toMatch(/Pipeline succeeded/);
     expect(cap.combined()).not.toMatch(/Pipeline failed/);
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.length).toBe(1);
-    const detail = await store.readRun(runs[0]!.run_id);
+    const detail = await store.readRun(LOCAL_OWNER, runs[0]!.run_id);
     expect(
       detail.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -302,7 +302,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
   it("POST /api/runs HITL still parks", async () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-skip-gates-http-"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(fixtures);
+    await store.ensureProject(LOCAL_OWNER, fixtures);
     const started = await startUiServer({
       agent: scriptedFakeAgent([waitThenEmit]),
       cwd: fixtures,
@@ -329,7 +329,7 @@ describe("sf run --skip-gates guest proof (U3)", { timeout: 20_000 }, () => {
       const deadline = Date.now() + 5000;
       let parked = false;
       while (Date.now() < deadline) {
-        const detail = await store.readRun(body.runId);
+        const detail = await store.readRun(LOCAL_OWNER, body.runId);
         if (
           detail.stages.some((s) => s.status === "waiting_for_input")
         ) {

@@ -14,6 +14,7 @@ import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 import { netPipeline } from "./helpers/fixturePaths.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 let catalogRoot: string;
@@ -120,7 +121,7 @@ describe("start_run surface parity (U2)", () => {
   it("checkout reaches manager; checkout_override alias; XOR; absolute path-contract; description lists params", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-mcp-u2-"));
     const store = createRunStore({ rootDir: root });
-    await store.ensureProject(catalogRoot);
+    await store.ensureProject(LOCAL_OWNER, catalogRoot);
     const { server } = await startUiServer({
       agent: completedAgent(),
       cwd: catalogRoot,
@@ -280,7 +281,7 @@ describe("start_run surface parity (U2)", () => {
 
       const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-u4-"));
       const store = createRunStore({ rootDir: storeRoot });
-      const wireAbs = await store.ensureProject(wire.root);
+      const wireAbs = await store.ensureProject(LOCAL_OWNER, wire.root);
 
       const { server } = await startUiServer({
         agent: completedAgent(),
@@ -305,7 +306,7 @@ describe("start_run surface parity (U2)", () => {
         });
         expect(mcpStarted.isError).toBe(false);
         const mcpRunId = (mcpStarted.payload as { runId: string }).runId;
-        const mcpMeta = await store.readRunMeta(mcpRunId);
+        const mcpMeta = await store.readRunMeta(LOCAL_OWNER, mcpRunId);
         expect(mcpMeta.project_root).toBe(wireAbs);
         expect(mcpMeta.project_root).not.toBe(bootAbs);
 
@@ -319,7 +320,7 @@ describe("start_run surface parity (U2)", () => {
           }),
         });
         expect(restStarted.status).toBe(202);
-        const restMeta = await store.readRunMeta(restStarted.body.runId as string);
+        const restMeta = await store.readRunMeta(LOCAL_OWNER, restStarted.body.runId as string);
         expect(restMeta.project_root).toBe(wireAbs);
         expect(restMeta.project_root).not.toBe(bootAbs);
       } finally {

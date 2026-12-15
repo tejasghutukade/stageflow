@@ -13,6 +13,7 @@ import { ConsumerIdentityStore } from "../src/identity/store.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import type { RunStore } from "../src/runstore/port.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -74,7 +75,7 @@ function extract(archive: string): string {
 }
 
 const manifestOf = (dir: string): ArchiveManifest => JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as ArchiveManifest;
-const noRuns = { listRuns: async () => [] as Awaited<ReturnType<RunStore["listRuns"]>>, getWorkspaceDir: () => "" };
+const noRuns = { listRunsAllOwners: async () => [] as Awaited<ReturnType<RunStore["listRunsAllOwners"]>>, getWorkspaceDir: () => "" };
 
 describe("buildArchive", () => {
   it("copies every keep path, no disposable path and no secret, and says what it left out", async () => {
@@ -224,7 +225,7 @@ describe("buildArchive", () => {
     put(home, "runs/run-1/stages/s1/attempts/1/.pi-agent/auth.json", CANARY);
     put(home, "runs/run-1/stages/s1/attempts/1/node_modules/x/index.js", "dep");
     put(home, "runs/run-1/stages/s1/auth.json", CANARY);
-    const fake = { snapshotInto: store.snapshotInto.bind(store), listRuns: async () => [{ run_id: "run-1" }] as never, getWorkspaceDir: () => run };
+    const fake = { snapshotInto: store.snapshotInto.bind(store), listRunsAllOwners: async () => [{ owner: LOCAL_OWNER, row: { run_id: "run-1" } }] as never, getWorkspaceDir: () => run };
     const result = await buildArchive({ store: fake, homeDir: home });
     const names = listing(result.path);
     expect(names).toContain("runs/run-1/stages/s1/attempts/1/artifacts/out.txt");

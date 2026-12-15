@@ -89,14 +89,14 @@ describe("stopping an in-process stage", () => {
   entryOwner: LOCAL_OWNER, agent, store, cwd: root, executionMode: "inprocess" });
     const started = await manager.startRun({ owner: LOCAL_OWNER, task: SAMPLE_TASK, pipeline: pipelinePath("single") });
     if (!started.ok) throw new Error(JSON.stringify(started));
-    await waitFor(async () => (await store.readRun(started.runId)).stages.some((s) => s.status === "running"));
+    await waitFor(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages.some((s) => s.status === "running"));
 
     expect((await manager.cancelRun(started.runId, "stop")).ok).toBe(true);
 
     await waitFor(async () => closed.includes("clarify"));
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("cancelled");
-    const events = await store.listStageEvents(started.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(events.find((e) => e.event === "failed")?.reason).toBe(OPERATOR_CANCEL_REASON);
   });
 
@@ -109,7 +109,7 @@ describe("stopping an in-process stage", () => {
     if (!started.ok) throw new Error(JSON.stringify(started));
     const runId = started.runId;
     const status = async (id: string) =>
-      (await store.readRun(runId)).stages.find((s) => s.stage_id === id)?.status;
+      (await store.readRun(LOCAL_OWNER, runId)).stages.find((s) => s.stage_id === id)?.status;
     await waitFor(async () => (await status("improve-a")) === "running" && (await status("improve-b")) === "running");
 
     expect((await manager.abandonStage(runId, "improve-a")).ok).toBe(true);
@@ -117,7 +117,7 @@ describe("stopping an in-process stage", () => {
     expect(closed).toContain("improve-a");
     expect(closed).not.toContain("improve-b");
     await waitFor(async () => (await status("improve-a")) === "failed");
-    const events = await store.listStageEvents(runId, "improve-a");
+    const events = await store.listStageEvents(LOCAL_OWNER, runId, "improve-a");
     expect(events.filter((e) => e.event === "failed").every((e) => e.reason === ABANDON_REASON)).toBe(true);
     expect(await status("improve-b")).toBe("running");
 
@@ -166,7 +166,7 @@ describe("stopping an in-process stage", () => {
     expect((await manager.cancelRun(started.runId, "stop")).ok).toBe(true);
 
     expect(manager.getHitlController().hasLiveWait(started.runId, "clarify")).toBe(false);
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.status).toBe("cancelled");
     expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe("failed");
     await waitFor(async () => closed > 0);

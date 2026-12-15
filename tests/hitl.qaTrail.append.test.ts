@@ -47,16 +47,16 @@ describe("qaTrail append helpers", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
 
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt);
-    const eventsBefore = await store.listStageEvents(run.runId, "clarify");
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt);
+    const eventsBefore = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     const promptBefore = eventsBefore.find((e) => e.event === "operator_prompt");
     expect(promptBefore).toBeDefined();
 
-    await appendOperatorAnswer(store, run.runId, "clarify", answer);
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", answer);
 
-    const events = await store.listStageEvents(run.runId, "clarify");
+    const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.find((e) => e.event === "operator_prompt")).toEqual(promptBefore);
     expect(events.map((e) => e.event)).toEqual([
       "operator_prompt",
@@ -80,15 +80,15 @@ describe("qaTrail append helpers", () => {
       taskYaml: "id: sample\n",
       taskId: "sample",
     });
-    await store.ensureStageWorkspace(run.runId, "clarify");
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt);
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
     const store2 = createRunStore({ rootDir: root });
-    const events = await store2.listStageEvents(run.runId, "clarify");
+    const events = await store2.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.map((e) => e.event)).toEqual([
       "started",
       "operator_prompt",
@@ -98,7 +98,7 @@ describe("qaTrail append helpers", () => {
     expect(events.some((e) => e.event === "operator_answer")).toBe(false);
     expect(derivePendingPrompt(events)).toEqual(prompt);
 
-    const detail = await store2.readRun(run.runId);
+    const detail = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(detail.stages[0]?.pending_prompt).toEqual(prompt);
   });
 });

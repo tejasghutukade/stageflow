@@ -3,6 +3,7 @@ import type {
   LiveViewSession,
   LiveViewSessionRequest,
 } from "./liveViewRelay.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const LIVE_VIEW_SESSION_GRACE_MS = 5_000;
 
@@ -13,7 +14,7 @@ export type LiveViewLease = {
 
 export interface LiveViewSessionManager {
   /** Opens the one relay session of (run, stage) on first use; undefined when the stage has no browser to show. */
-  acquire(runId: string, stageId: string): Promise<LiveViewLease | undefined>;
+  acquire(owner: OwnerScope, runId: string, stageId: string): Promise<LiveViewLease | undefined>;
   /** The open session, if any; never opens one. */
   peek(runId: string, stageId: string): LiveViewSession | undefined;
   closeStage(runId: string, stageId: string): Promise<void>;
@@ -25,7 +26,7 @@ export interface LiveViewSessionManager {
 export type LiveViewSessionManagerOptions = {
   relay: LiveViewRelay;
   /** Rebuilds the relay request from persisted state; undefined when the stage has no browser. */
-  request: (runId: string, stageId: string) => Promise<LiveViewSessionRequest | undefined>;
+  request: (owner: OwnerScope, runId: string, stageId: string) => Promise<LiveViewSessionRequest | undefined>;
   graceMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -95,11 +96,11 @@ export function createLiveViewSessionManager(
     );
   }
 
-  function open(runId: string, stageId: string): Entry {
+  function open(owner: OwnerScope, runId: string, stageId: string): Entry {
     const key = keyOf(runId, stageId);
     const entry = { runId, stageId, refs: 0 } as Entry;
     entry.opening = (async () => {
-      const request = await options.request(runId, stageId);
+      const request = await options.request(owner, runId, stageId);
       if (request === undefined) return undefined;
       const session = await options.relay.open(request);
       entry.session = session;
@@ -121,8 +122,8 @@ export function createLiveViewSessionManager(
   }
 
   return {
-    async acquire(runId, stageId) {
-      const entry = entries.get(keyOf(runId, stageId)) ?? open(runId, stageId);
+    async acquire(owner, runId, stageId) {
+      const entry = entries.get(keyOf(runId, stageId)) ?? open(owner, runId, stageId);
       stopTimer(entry);
       entry.refs += 1;
       let session: LiveViewSession | undefined;

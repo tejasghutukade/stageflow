@@ -38,7 +38,7 @@ async function openProject(): Promise<{ store: RunStore; home: string; project: 
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -123,7 +123,7 @@ describe("Guide save_card", () => {
     expect(second.title).toBe("Kept chart");
 
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const listed = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots));
     expect(listed.artifacts.map((record) => record.owner)).toEqual([{ kind: "guide" }]);
     const kept = listed.artifacts.find((record) => record.title === "Kept chart");
@@ -147,7 +147,7 @@ describe("Guide save_card", () => {
     const key = (first.content as { ui: { key: string } }).ui.key;
     const id = key.slice("guide/".length);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, q: "guide" }, roots)).artifacts.map((record) => record.id)).toContain(id);
     await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "guide", id, project, roots);
     expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { projectRoot: project, limit: 20, owner: "guide" }, roots)).artifacts).toEqual([]);

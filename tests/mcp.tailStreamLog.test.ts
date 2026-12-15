@@ -134,7 +134,7 @@ describe("tail_stage_log (MCP)", () => {
     store: ReturnType<typeof createRunStore>,
     runId: string,
   ) {
-    await store.appendStageEvent(runId, "work", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "work", { event: "started" });
   }
 
   it("reads a fixture stream.log over real MCP/HTTP, with attempt_complete reflecting stage status", async () => {

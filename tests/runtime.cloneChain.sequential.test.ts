@@ -183,7 +183,7 @@ async function prepareCloneChainSequentialRun(root: string, agent: StagePort) {
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: fixtures,
@@ -325,7 +325,7 @@ describe("Clone Chain sequential", () => {
     expect(agent.openCounts.get("handle-item~3") ?? 0).toBe(0);
     expect(agent.openCounts.get("gather") ?? 0).toBe(0);
 
-    const afterFail = await store.readRun(runId);
+    const afterFail = await store.readRun(LOCAL_OWNER, runId);
     expect(afterFail.stages.find((s) => s.stage_id === "handle-item~1")?.status).toBe(
       "failed",
     );
@@ -341,6 +341,7 @@ describe("Clone Chain sequential", () => {
 
     const coordinator = new RunRetryCoordinator();
     const retried = await coordinator.retryStage({
+      owner: LOCAL_OWNER,
       runId,
       stageId: "handle-item~1",
       store,
@@ -365,7 +366,7 @@ describe("Clone Chain sequential", () => {
       agent.launchOrder.lastIndexOf("handle-item~1"),
     );
 
-    const afterRetry = await store.readRun(runId);
+    const afterRetry = await store.readRun(LOCAL_OWNER, runId);
     expect(
       afterRetry.stages.find((s) => s.stage_id === "handle-item~1")?.status,
     ).toBe("succeeded");

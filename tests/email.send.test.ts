@@ -125,7 +125,7 @@ describe("SMTP outcomes and stage configuration", () => {
       await value.email!.send(input); return { ok: true, envelope: { status: "success", summary: "sent", artifacts: [] } };
     } }); } };
     try {
-      const opened = await openStageAttempt({ agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
+      const opened = await openStageAttempt({ owner: LOCAL_OWNER, agent, store, runId: run.runId, stage: loaded.stages[0], dag: loaded.dag,
         task: { id: "notification", goal: "Notify" }, workspaceDir: run.workspaceDir, factoryCwd: root, email });
       expect(opened.ok).toBe(true);
       if (opened.ok) { expect(await opened.handle.next()).toMatchObject({ status: "completed", result: { ok: true } }); await opened.handle.close(); }

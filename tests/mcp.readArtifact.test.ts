@@ -37,7 +37,7 @@ describe("readRunArtifact deny-list", () => {
       JSON.stringify({ secret: "nope" }),
     );
 
-    await expect(readRunArtifact(store, created.runId, rel)).rejects.toThrow(
+    await expect(readRunArtifact(store, LOCAL_OWNER, created.runId, rel)).rejects.toThrow(
       /Artifact path denied/,
     );
   });
@@ -57,7 +57,7 @@ describe("readRunArtifact deny-list", () => {
     });
     await writeFile(path.join(created.workspaceDir, rel), '{"x":1}');
 
-    await expect(readRunArtifact(store, created.runId, rel)).rejects.toThrow(
+    await expect(readRunArtifact(store, LOCAL_OWNER, created.runId, rel)).rejects.toThrow(
       /Artifact path denied/,
     );
   });
@@ -84,7 +84,7 @@ describe("readRunArtifact deny-list", () => {
     });
     await writeFile(path.join(created.workspaceDir, rel), "hello artifact");
 
-    await expect(readRunArtifact(store, created.runId, rel)).resolves.toBe(
+    await expect(readRunArtifact(store, LOCAL_OWNER, created.runId, rel)).resolves.toBe(
       "hello artifact",
     );
   });
@@ -113,7 +113,7 @@ describe("readRunArtifact deny-list", () => {
     await writeFile(path.join(created.workspaceDir, rel), png);
 
     expect(artifactMediaType(rel)).toBe("image/png");
-    await expect(readRunArtifactBytes(store, created.runId, rel)).resolves.toEqual(
+    await expect(readRunArtifactBytes(store, LOCAL_OWNER, created.runId, rel)).resolves.toEqual(
       png,
     );
   });
@@ -142,7 +142,7 @@ describe("readRunArtifact deny-list", () => {
     await writeFile(path.join(created.workspaceDir, rel), png);
 
     await expect(
-      readRunArtifactBytes(store, created.runId, rel),
+      readRunArtifactBytes(store, LOCAL_OWNER, created.runId, rel),
     ).rejects.toThrow(/Artifact path denied/);
   });
 
@@ -157,13 +157,13 @@ describe("readRunArtifact deny-list", () => {
     });
 
     await expect(
-      readRunArtifact(store, created.runId, "../outside.txt"),
+      readRunArtifact(store, LOCAL_OWNER, created.runId, "../outside.txt"),
     ).rejects.toThrow(/^\.\.|must not contain/);
     await expect(
-      readRunArtifact(store, created.runId, "/etc/passwd"),
+      readRunArtifact(store, LOCAL_OWNER, created.runId, "/etc/passwd"),
     ).rejects.toThrow(/relative/);
     await expect(
-      readRunArtifact(store, "../escape", "stages/clarify/artifacts/a.txt"),
+      readRunArtifact(store, LOCAL_OWNER, "../escape", "stages/clarify/artifacts/a.txt"),
     ).rejects.toThrow(/path separators|\.\./);
   });
 
@@ -195,7 +195,7 @@ describe("readRunArtifact deny-list", () => {
       path.join(created.workspaceDir, rel),
     );
 
-    await expect(readRunArtifact(store, created.runId, rel)).rejects.toThrow(
+    await expect(readRunArtifact(store, LOCAL_OWNER, created.runId, rel)).rejects.toThrow(
       /escapes the run workspace/,
     );
   });

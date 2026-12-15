@@ -18,11 +18,13 @@ import {
   type ActiveCohort,
 } from "./forkGeneration.js";
 import { expandJoinParent } from "../config/joinReadiness.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 async function resolveActiveCohortForNeeds(
   dag: ResolvedPipelineDag,
   needsId: string,
   store?: RunStore,
+  owner?: OwnerScope,
   runId?: string,
   activeCloneIds?: Set<string> | null,
   scheduleOverride?: ReadonlyMap<string, ReadonlySet<string>>,
@@ -30,8 +32,9 @@ async function resolveActiveCohortForNeeds(
   if (activeCloneIds !== undefined) {
     return activeCohortFromCloneIds(activeCloneIds);
   }
-  if (store === undefined || runId === undefined) return { kind: "untracked" };
+  if (store === undefined || owner === undefined || runId === undefined) return { kind: "untracked" };
   return selectActiveInput({
+    owner,
     store,
     runId,
     dag,
@@ -42,12 +45,13 @@ async function resolveActiveCohortForNeeds(
 
 export async function buildCompletedEnvelopesFromRun(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stages?: StageSnapshot[],
   dag?: ResolvedPipelineDag,
 ): Promise<Map<string, StageEnvelope>> {
   const completedEnvelopes = new Map<string, StageEnvelope>();
-  const snapshotStages = stages ?? (await store.readRun(runId)).stages;
+  const snapshotStages = stages ?? (await store.readRun(owner, runId)).stages;
   for (const snap of snapshotStages) {
     const isCloneInstance =
       dag !== undefined &&
@@ -58,7 +62,7 @@ export async function buildCompletedEnvelopesFromRun(
     }
     try {
       const envelope =
-        snap.envelope ?? (await store.readEnvelope(runId, snap.stage_id));
+        snap.envelope ?? (await store.readEnvelope(owner, runId, snap.stage_id));
       completedEnvelopes.set(snap.stage_id, envelope);
     } catch {
       if (snap.status === "failed" && isCloneInstance) {
@@ -100,7 +104,9 @@ type ResolvePriorEnvelopeOptions = {
   dag: ResolvedPipelineDag;
   stageId: string;
   completedEnvelopes: Map<string, StageEnvelope>;
+  /** With `owner` and `runId`, reads what the map and snapshots lack from the run. */
   store?: RunStore;
+  owner?: OwnerScope;
   runId?: string;
   stages?: StageSnapshot[];
   /** When set (including null), skips store lookup for active fork generation. */
@@ -112,8 +118,8 @@ async function loadStageSnapshots(
   options: ResolvePriorEnvelopeOptions,
 ): Promise<StageSnapshot[]> {
   if (options.stages !== undefined) return options.stages;
-  if (options.store !== undefined && options.runId !== undefined) {
-    return (await options.store.readRun(options.runId)).stages;
+  if (options.store !== undefined && options.owner !== undefined && options.runId !== undefined) {
+    return (await options.store.readRun(options.owner, options.runId)).stages;
   }
   return [];
 }
@@ -127,9 +133,9 @@ async function readCachedEnvelope(
   if (fromMap !== undefined) return structuredClone(fromMap);
   const snap = snapshots.get(stageId);
   if (snap?.envelope) return structuredClone(snap.envelope);
-  if (options.store !== undefined && options.runId !== undefined) {
+  if (options.store !== undefined && options.owner !== undefined && options.runId !== undefined) {
     try {
-      return structuredClone(await options.store.readEnvelope(options.runId, stageId));
+      return structuredClone(await options.store.readEnvelope(options.owner, options.runId, stageId));
     } catch {
       return undefined;
     }
@@ -222,6 +228,9 @@ async function resolveGenericJoinPriors(
 export async function resolvePriorEnvelope(
   options: ResolvePriorEnvelopeOptions,
 ): Promise<ResolvePriorEnvelopeResult> {
+  if (options.store !== undefined && options.runId !== undefined && options.owner === undefined) {
+    throw new Error("resolvePriorEnvelope reads the run from its store only with the run's owner");
+  }
   const node = dagNode(options.dag, options.stageId);
   if (!node) {
     return {
@@ -246,6 +255,7 @@ export async function resolvePriorEnvelope(
       options.dag,
       parentId,
       options.store,
+      options.owner,
       options.runId,
       options.activeCloneIds,
       options.scheduleOverride,
@@ -267,9 +277,9 @@ export async function resolvePriorEnvelope(
         }
         continue;
       }
-      if (options.store !== undefined && options.runId !== undefined) {
+      if (options.store !== undefined && options.owner !== undefined && options.runId !== undefined) {
         try {
-          const envelope = await options.store.readEnvelope(options.runId, id);
+          const envelope = await options.store.readEnvelope(options.owner, options.runId, id);
           if (envelope.status === "success") {
             joinPriors.push(structuredClone(envelope));
           }
@@ -291,9 +301,9 @@ export async function resolvePriorEnvelope(
 
   const fromMap = options.completedEnvelopes.get(parentId);
   let parent: StageEnvelope | undefined = fromMap;
-  if (parent === undefined && options.store !== undefined && options.runId !== undefined) {
+  if (parent === undefined && options.store !== undefined && options.owner !== undefined && options.runId !== undefined) {
     try {
-      parent = await options.store.readEnvelope(options.runId, parentId);
+      parent = await options.store.readEnvelope(options.owner, options.runId, parentId);
     } catch {
       return {
         ok: false,

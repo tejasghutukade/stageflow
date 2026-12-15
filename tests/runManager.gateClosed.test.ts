@@ -39,7 +39,7 @@ async function waitingRun() {
   const started = await manager.startRun({ owner: LOCAL_OWNER,  pipeline: pipelinePath("single"), task: SAMPLE_TASK });
   if (!started.ok) throw new Error("start failed");
   await waitFor(async () => {
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     return detail.stages.find((s) => s.stage_id === "clarify")?.status === "waiting_for_input";
   });
   return { manager, store, runId: started.runId, closed };

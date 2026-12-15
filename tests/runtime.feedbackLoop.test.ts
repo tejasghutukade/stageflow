@@ -51,7 +51,7 @@ async function prepareFeedbackLoopRun(pipelineId = "feedback-loop") {
     store,
     task,
     loaded,
-    run: { runId: run.runId, workspaceDir: run.workspaceDir },
+    run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
   };
 }
 
@@ -103,7 +103,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(agent.feedbackContexts.get("implement")).toBe(1);
     expect(agent.feedbackContexts.get("review")).toBe(1);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.feedback_loops).toHaveLength(1);
     const history = detail.feedback_loops![0]!;
     expect(history.loop.state).toBe("continued");
@@ -209,7 +209,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(agent.openCounts.get("review")).toBe(3);
     expect(agent.openCounts.get("submit") ?? 0).toBe(0);
 
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     const history = detail.feedback_loops![0]!;
     expect(history.replays).toHaveLength(2);
     expect(detail.active_feedback_loop).toBeUndefined();
@@ -230,11 +230,12 @@ describe("runtime feedback-loop scheduler", () => {
     const loaded = prepared.loaded;
     const reviewNode = loaded.dag.nodes.find((n) => n.id === "review")!;
 
-    await prepared.store.createStageExecution(prepared.run.runId, "plan");
-    await prepared.store.createStageExecution(prepared.run.runId, "implement");
-    await prepared.store.createStageExecution(prepared.run.runId, "review");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "plan");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "implement");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "review");
 
     const first = await acceptFeedbackSendBack({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       dag: loaded.dag,
@@ -245,6 +246,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(first.kind).toBe("accepted");
 
     const second = await acceptFeedbackSendBack({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       dag: loaded.dag,
@@ -258,6 +260,7 @@ describe("runtime feedback-loop scheduler", () => {
     }
 
     const replays = await prepared.store.listFeedbackReplays(
+      LOCAL_OWNER,
       prepared.run.runId,
       first.kind === "rejected" ? "" : first.loop.loop_id,
     );
@@ -274,11 +277,12 @@ describe("runtime feedback-loop scheduler", () => {
     const loaded = prepared.loaded;
     const reviewNode = loaded.dag.nodes.find((n) => n.id === "review")!;
 
-    await prepared.store.createStageExecution(prepared.run.runId, "plan");
-    await prepared.store.createStageExecution(prepared.run.runId, "implement");
-    await prepared.store.createStageExecution(prepared.run.runId, "review");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "plan");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "implement");
+    await prepared.store.createStageExecution(LOCAL_OWNER, prepared.run.runId, "review");
 
     const first = await acceptFeedbackSendBack({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       dag: loaded.dag,
@@ -291,6 +295,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(first.launch.priorAttemptByStageId.get("implement")).toBe(1);
     expect(first.launch.launchAttemptByStageId.get("implement")).toBe(2);
     const firstPasses = await prepared.store.listFeedbackReplayStagePasses(
+      LOCAL_OWNER,
       prepared.run.runId,
       first.replay.replay_id,
     );
@@ -299,6 +304,7 @@ describe("runtime feedback-loop scheduler", () => {
     ).toBe(1);
 
     const second = await acceptFeedbackSendBack({
+      owner: LOCAL_OWNER,
       store: prepared.store,
       runId: prepared.run.runId,
       dag: loaded.dag,
@@ -311,6 +317,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(second.launch.priorAttemptByStageId.get("implement")).toBe(1);
     expect(second.launch.launchAttemptByStageId.get("implement")).toBe(3);
     const secondPasses = await prepared.store.listFeedbackReplayStagePasses(
+      LOCAL_OWNER,
       prepared.run.runId,
       second.replay.replay_id,
     );
@@ -321,6 +328,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     const ctx = await loadActiveFeedbackLoopContext(
       prepared.store,
+      LOCAL_OWNER,
       prepared.run.runId,
       "implement",
       loaded.dag,
@@ -392,7 +400,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     await waitFor(() => implement2Reached);
     {
-      const detail = await prepared.store.readRun(prepared.run.runId);
+      const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
       expect(
         detail.stages.find((s) => s.stage_id === "submit")?.status ?? "pending",
       ).toBe("pending");
@@ -404,7 +412,7 @@ describe("runtime feedback-loop scheduler", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
     expect(agent.openCounts.get("submit") ?? 0).toBe(0);
-    const detail = await prepared.store.readRun(prepared.run.runId);
+    const detail = await prepared.store.readRun(LOCAL_OWNER, prepared.run.runId);
     expect(detail.stages.find((s) => s.stage_id === "submit")?.status).toBe(
       "skipped",
     );

@@ -71,15 +71,15 @@ describe("run manager inline pipeline", () => {
     if (!result.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(result.runId);
+      const detail = await store.readRun(LOCAL_OWNER, result.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.pipeline_path).toBeUndefined();
     expect(meta.pipeline_id).toBe("inline-run-demo");
     expect(meta.pipeline_source).toBe("inline");
-    expect(await store.readPipelineBody(result.runId)).toBe(
+    expect(await store.readPipelineBody(LOCAL_OWNER, result.runId)).toBe(
       JSON.stringify(pipeline),
     );
   });
@@ -112,11 +112,11 @@ describe("run manager inline pipeline", () => {
     if (!result.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(result.runId);
+      const detail = await store.readRun(LOCAL_OWNER, result.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.project_root).toBe(fixtures);
   });
 
@@ -156,11 +156,11 @@ describe("run manager inline pipeline", () => {
     if (!result.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(result.runId);
+      const detail = await store.readRun(LOCAL_OWNER, result.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.project_root).toBe(await realpath(wireRoot));
     expect(meta.project_root).not.toBe(await realpath(hostBoot));
   });
@@ -196,13 +196,13 @@ describe("run manager inline pipeline", () => {
     if (!result.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(result.runId);
+      const detail = await store.readRun(LOCAL_OWNER, result.runId);
       return detail.status === "succeeded";
     });
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.pipeline_source).toBe("inline");
-    expect(await store.readPipelineBody(result.runId)).toBe(
+    expect(await store.readPipelineBody(LOCAL_OWNER, result.runId)).toBe(
       JSON.stringify(pipeline),
     );
 
@@ -211,7 +211,7 @@ describe("run manager inline pipeline", () => {
     if (!rerunResult.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(rerunResult.runId);
+      const detail = await store.readRun(LOCAL_OWNER, rerunResult.runId);
       return detail.status === "succeeded";
     });
   });

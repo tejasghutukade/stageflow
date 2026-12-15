@@ -330,19 +330,19 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.createStageExecution(run.runId, "build");
-    await store.upsertVerificationCheckResult(run.runId, "build", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "build");
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, run.runId, "build", {
       check_id: "c1",
       check_type: "command",
       status: "passed",
     });
-    await store.writeEnvelope(run.runId, "build", {
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "build", {
       status: "success",
       summary: "ok",
       artifacts: [],
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(
       connection,
       run.runId,
@@ -382,9 +382,9 @@ describe("runRetentionSweep (U6)", () => {
     expect(existsSync(tree.agentDir)).toBe(false);
     expect(existsSync(tree.oversizedArtifact)).toBe(false);
 
-    const envelope = await store.readEnvelope(run.runId, "build");
+    const envelope = await store.readEnvelope(LOCAL_OWNER, run.runId, "build");
     expect(envelope?.summary).toBe("ok");
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("succeeded");
     expect(meta.slimmed_at).toBeDefined();
     expect(meta.checkout_root).toBe(checkoutRoot);
@@ -429,8 +429,8 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.appendStageEvent(run.runId, "build", { event: "started" });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(
       connection,
       run.runId,
@@ -446,7 +446,7 @@ describe("runRetentionSweep (U6)", () => {
     expect(report.purged).toEqual([run.runId]);
     expect(report.slimmed).toEqual([]);
     expect(existsSync(workspaceDir)).toBe(false);
-    await expect(store.readRun(run.runId)).rejects.toThrow(/Run not found/);
+    await expect(store.readRun(LOCAL_OWNER, run.runId)).rejects.toThrow(/Run not found/);
   });
 
   it("leaves non-terminal runs untouched even when ancient", async () => {
@@ -477,7 +477,7 @@ describe("runRetentionSweep (U6)", () => {
     expect(report.purged).toEqual([]);
     expect(existsSync(tree.streamPath)).toBe(true);
     expect(existsSync(tree.agentDir)).toBe(true);
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.status).toBe("running");
     expect(meta.slimmed_at).toBeUndefined();
   });
@@ -494,7 +494,7 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(
       connection,
       run.runId,
@@ -508,7 +508,7 @@ describe("runRetentionSweep (U6)", () => {
     });
     expect(first.slimmed).toEqual([run.runId]);
     expect(existsSync(tree.streamPath)).toBe(false);
-    const slimmedAt = (await store.readRunMeta(run.runId)).slimmed_at;
+    const slimmedAt = (await store.readRunMeta(LOCAL_OWNER, run.runId)).slimmed_at;
     expect(slimmedAt).toBeDefined();
 
     await writeFile(tree.streamPath, "planted-after-slim\n");
@@ -520,7 +520,7 @@ describe("runRetentionSweep (U6)", () => {
     expect(second.slimmed).toEqual([]);
     expect(second.purged).toEqual([]);
     expect(existsSync(tree.streamPath)).toBe(true);
-    expect((await store.readRunMeta(run.runId)).slimmed_at).toBe(slimmedAt);
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).slimmed_at).toBe(slimmedAt);
   });
 
   it("dry-run reports only status-eligible candidates (failed at 4d is not) without mutating", async () => {
@@ -535,7 +535,7 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(
       connection,
       run.runId,
@@ -547,7 +547,7 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: bad\ngoal: g\n",
     });
-    await store.updateRunStatus(failedRun.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, failedRun.runId, "failed");
     setFinishedAt(
       connection,
       failedRun.runId,
@@ -561,7 +561,7 @@ describe("runRetentionSweep (U6)", () => {
     expect(dry.slimmed).toEqual([run.runId]);
     expect(dry.purged).toEqual([]);
     expect(existsSync(tree.streamPath)).toBe(true);
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.slimmed_at).toBeUndefined();
   });
 
@@ -582,7 +582,7 @@ describe("runRetentionSweep (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(connection, run.runId, now.toISOString());
     const tree = await seedAttemptTree(store.getWorkspaceDir(run.runId));
 
@@ -610,7 +610,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: live\ngoal: g\n",
     });
-    await store.updateRunStatus(live.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, live.runId, "failed");
     setFinishedAt(connection, live.runId, finishedAt);
     const { cachePath, checkoutRoot: liveCheckout } = await seedRepoBinding(
       connection,
@@ -668,9 +668,9 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
     const { writeTerminalRunStatus } = await import(
       "../src/runtime/pipelineScheduler.js"
     );
-    await writeTerminalRunStatus(store, run.runId, "succeeded");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, run.runId, "succeeded");
     expect(existsSync(checkoutRoot)).toBe(false);
-    expect((await store.readRunMeta(run.runId)).slimmed_at).toBeUndefined();
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).slimmed_at).toBeUndefined();
 
     setFinishedAt(
       connection,
@@ -684,7 +684,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
       execute: true,
     });
     expect(report.slimmed).toEqual([run.runId]);
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.slimmed_at).toBeDefined();
     expect(meta.checkout_root).toBe(checkoutRoot);
     expect(git(cachePath, ["branch", "--list", runBranch])).toContain(runBranch);
@@ -703,7 +703,7 @@ describe("runRetentionSweep guards (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(slimTarget.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, slimTarget.runId, "succeeded");
     setFinishedAt(
       connection,
       slimTarget.runId,
@@ -716,7 +716,7 @@ describe("runRetentionSweep guards (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t2\ngoal: g\n",
     });
-    await store.updateRunStatus(purgeTarget.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, purgeTarget.runId, "succeeded");
     setFinishedAt(
       connection,
       purgeTarget.runId,
@@ -727,7 +727,7 @@ describe("runRetentionSweep guards (U6)", () => {
       runRetentionSweep(store, undefined, { now, execute: true }),
     ).rejects.toThrow(/a2aStore is required/);
 
-    const slimMeta = await store.readRunMeta(slimTarget.runId);
+    const slimMeta = await store.readRunMeta(LOCAL_OWNER, slimTarget.runId);
     expect(slimMeta.slimmed_at).toBeUndefined();
   });
 
@@ -743,7 +743,7 @@ describe("runRetentionSweep guards (U6)", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
     setFinishedAt(
       connection,
       run.runId,
@@ -762,7 +762,7 @@ describe("runRetentionSweep guards (U6)", () => {
         execute: true,
       });
       expect(report.slimmed).toEqual([]);
-      const meta = await store.readRunMeta(run.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
       expect(meta.slimmed_at).toBeUndefined();
     } finally {
       spy.mockRestore();

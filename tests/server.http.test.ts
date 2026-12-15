@@ -53,9 +53,9 @@ describe("HTTP verification history", () => {
       taskYaml: "id: task\ngoal: verify\n",
       pipelineDag: linearCompatDagSnapshot(["verify"]),
     });
-    await store.createStageExecution(created.runId, "verify");
-    await store.appendStageEvent(created.runId, "verify", { event: "started" });
-    await store.upsertVerificationCheckResult(created.runId, "verify", {
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "verify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", { event: "started" });
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, created.runId, "verify", {
       check_id: "tests",
       check_type: "command",
       status: "failed",
@@ -108,17 +108,17 @@ describe("HTTP verification history", () => {
       taskYaml: "id: task\ngoal: verify\n",
       pipelineDag: dag,
     });
-    await store.createStageExecution(created.runId, "verify");
-    await store.appendStageEvent(created.runId, "verify", { event: "started" });
-    await store.appendStageEvent(created.runId, "verify", {
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "verify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", {
       event: "failed",
       reason: "Completion verification failed: tests",
     });
-    await store.updateStageExecution(created.runId, "verify", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, created.runId, "verify", 1, {
       status: "failed",
       verification_outcome: "failed",
     });
-    await store.updateRunStatus(created.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "failed");
 
     const { server, base } = await withServer(root, scriptedFakeAgent([]), store);
     try {
@@ -207,7 +207,7 @@ async function withServer(
 ) {
   const cwd = opts.cwd ?? catalogRoot;
   bindStageflowHomeForTests(root);
-  await store.ensureProject(cwd);
+  await store.ensureProject(LOCAL_OWNER, cwd);
   const started = await startUiServer({
     agent,
     cwd,
@@ -1051,7 +1051,7 @@ describe("localhost HTTP API", () => {
     }
 
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoB);
+    await store.ensureProject(LOCAL_OWNER, repoB);
 
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoA,
@@ -1173,7 +1173,7 @@ describe("localhost HTTP API", () => {
     clearFindProjectRootCacheForTests();
 
     const store = createRunStore({ rootDir: storeRoot });
-    const wireAbs = await store.ensureProject(wireRoot);
+    const wireAbs = await store.ensureProject(LOCAL_OWNER, wireRoot);
     const agent = scriptedFakeAgent([
       {
         type: "emit" as const,
@@ -1197,7 +1197,7 @@ describe("localhost HTTP API", () => {
         }),
       });
       expect(started.status).toBe(202);
-      const meta = await store.readRunMeta(started.body.runId as string);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.body.runId as string);
       expect(meta.project_root).toBe(wireAbs);
       expect(meta.project_root).not.toBe(bootAbs);
     } finally {
@@ -1286,7 +1286,7 @@ describe("localhost HTTP API", () => {
       const started = await startNetRun(base, "docs-only");
       expect(started.status).toBe(202);
       const startedId = started.body.runId as string;
-      expect((await store.readRunMeta(startedId)).pipeline_id).toBe("docs-only");
+      expect((await store.readRunMeta(LOCAL_OWNER, startedId)).pipeline_id).toBe("docs-only");
 
       await waitUntilIdleHealth(base);
 
@@ -1296,7 +1296,7 @@ describe("localhost HTTP API", () => {
       );
       expect(rerun.status).toBe(202);
       expect(rerun.body.runId).not.toBe(startedId);
-      expect((await store.readRunMeta(rerun.body.runId)).pipeline_id).toBe(
+      expect((await store.readRunMeta(LOCAL_OWNER, rerun.body.runId)).pipeline_id).toBe(
         "docs-only",
       );
 
@@ -1351,7 +1351,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return (
           detail.stages.find((s) => s.stage_id === "clarify")?.status ===
           "waiting_for_input"
@@ -1397,11 +1397,11 @@ describe("localhost HTTP API", () => {
       expect(answered.body).toEqual({ ok: true });
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
-      const after = await store.readRun(runId);
+      const after = await store.readRun(LOCAL_OWNER, runId);
       expect(
         after.stages.find((s) => s.stage_id === "clarify")?.status,
       ).toBe("succeeded");
@@ -1497,7 +1497,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         const a = detail.stages.find((s) => s.stage_id === "branch-a");
         const b = detail.stages.find((s) => s.stage_id === "branch-b");
         return a?.status === "waiting_for_input" && b?.status === "waiting_for_input";
@@ -1535,7 +1535,7 @@ describe("localhost HTTP API", () => {
       expect(answered.status).toBe(202);
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return (
           detail.stages.find((s) => s.stage_id === "branch-a")?.status ===
           "succeeded"
@@ -1611,7 +1611,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         const improves = ["improve-a", "improve-b", "improve-c"].map((id) =>
           detail.stages.find((s) => s.stage_id === id),
         );
@@ -1725,9 +1725,9 @@ describe("localhost HTTP API", () => {
         taskYaml: "id: t\ngoal: fail\n",
         taskId: "t",
       });
-      await store.appendStageEvent(created.runId, "clarify", { event: "started" });
-      await store.appendStageEvent(created.runId, "verify", { event: "started" });
-      await store.appendStageEvent(created.runId, "verify", {
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", { event: "started" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", { event: "started" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", {
         event: "failed",
         reason: "envelope payload failed schema",
       });
@@ -1796,7 +1796,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return (
           detail.stages.find((s) => s.stage_id === "clarify")?.status ===
           "waiting_for_input"
@@ -1815,7 +1815,7 @@ describe("localhost HTTP API", () => {
       expect(answered.body).toEqual({ ok: true });
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
     } finally {
@@ -1843,7 +1843,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
@@ -1909,7 +1909,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           return detail.active_feedback_loop?.state === "waiting_for_human";
         });
         await waitUntilIdleHealth(base);
@@ -1936,10 +1936,10 @@ describe("localhost HTTP API", () => {
         expect(decided.body).toEqual({ ok: true, effect, loopId });
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           return detail.status === runStatus;
         });
-        const events = await store.listStageEvents(runId, "review");
+        const events = await store.listStageEvents(LOCAL_OWNER, runId, "review");
         const names = events.map((e) => e.event);
         const waitIdx = names.lastIndexOf("waiting_for_input");
         const decidedIdx = names.indexOf("feedback_loop_decided", waitIdx + 1);
@@ -1982,7 +1982,7 @@ describe("localhost HTTP API", () => {
       const runId = started.body.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return (
           detail.stages.find((s) => s.stage_id === "clarify")?.status ===
           "waiting_for_input"
@@ -2013,7 +2013,7 @@ describe("localhost HTTP API", () => {
       );
       expect(mismatched.status).toBe(400);
 
-      const stillWaiting = await store.readRun(runId);
+      const stillWaiting = await store.readRun(LOCAL_OWNER, runId);
       expect(
         stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
       ).toBe("waiting_for_input");
@@ -2629,7 +2629,7 @@ describe("localhost HTTP API", () => {
       );
     }
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoB);
+    await store.ensureProject(LOCAL_OWNER, repoB);
     const { server, base } = await withServer(
       storeRoot,
       scriptedFakeAgent([]),
@@ -2756,7 +2756,7 @@ describe("localhost HTTP API", () => {
           const runId = started.body.runId as string;
 
           await waitFor(async () => {
-            const meta = await store.readRunMeta(runId);
+            const meta = await store.readRunMeta(LOCAL_OWNER, runId);
             return meta.status === "failed";
           });
 
@@ -2777,11 +2777,11 @@ describe("localhost HTTP API", () => {
           });
 
           await waitFor(async () => {
-            const detail = await store.readRun(runId);
+            const detail = await store.readRun(LOCAL_OWNER, runId);
             const design = detail.stages.find((s) => s.stage_id === "design-doc");
             return (
               design?.attempt_count === 2 &&
-              (await store.readRunMeta(runId)).status === finalStatus
+              (await store.readRunMeta(LOCAL_OWNER, runId)).status === finalStatus
             );
           });
 
@@ -2840,7 +2840,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const meta = await store.readRunMeta(runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, runId);
           return meta.status === "failed";
         });
 
@@ -2853,7 +2853,7 @@ describe("localhost HTTP API", () => {
         });
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           const clarify = detail.stages.find(
             (s: { stage_id: string }) => s.stage_id === "clarify",
           );
@@ -2893,7 +2893,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           return detail.stages.some((s) => s.status === "waiting_for_input");
         });
 
@@ -3012,7 +3012,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const meta = await store.readRunMeta(runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, runId);
           return meta.status === "failed";
         });
 
@@ -3040,7 +3040,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           const design = detail.stages.find((s) => s.stage_id === "design-doc");
           const impl = detail.stages.find(
             (s) => s.stage_id === "implementation-plan",
@@ -3050,7 +3050,7 @@ describe("localhost HTTP API", () => {
 
         const first = postRetry(base, runId, "design-doc");
         await waitFor(async () => {
-          const meta = await store.readRunMeta(runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, runId);
           return meta.status === "running";
         });
 
@@ -3086,8 +3086,8 @@ describe("localhost HTTP API", () => {
           pipelineId: "docs-only",
           taskYaml: "id: t\ngoal: g\n",
         });
-        await store.appendStageEvent(run.runId, "build", { event: "started" });
-        await store.updateRunStatus(run.runId, "running");
+        await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+        await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
         const abandoned = await postAbandon(base, run.runId, "build");
         expect(abandoned.status).toBe(202);
@@ -3124,8 +3124,8 @@ describe("localhost HTTP API", () => {
           pipelineId: "docs-only",
           taskYaml: "id: t\ngoal: g\n",
         });
-        await store.appendStageEvent(run.runId, "build", { event: "started" });
-        await store.appendStageEvent(run.runId, "build", { event: "failed" });
+        await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "started" });
+        await store.appendStageEvent(LOCAL_OWNER, run.runId, "build", { event: "failed" });
 
         const abandoned = await postAbandon(base, run.runId, "build");
         expect(abandoned.status).toBe(409);
@@ -3153,7 +3153,7 @@ describe("localhost HTTP API", () => {
         const runId = started.body.runId as string;
 
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           const design = detail.stages.find((s) => s.stage_id === "design-doc");
           const impl = detail.stages.find(
             (s) => s.stage_id === "implementation-plan",
@@ -3165,13 +3165,13 @@ describe("localhost HTTP API", () => {
         expect(abandoned.status).toBe(202);
 
         await waitFor(async () => {
-          const meta = await store.readRunMeta(runId);
+          const meta = await store.readRunMeta(LOCAL_OWNER, runId);
           return meta.status === "failed";
         });
 
         const retryDesign = postRetry(base, runId, "design-doc");
         await waitFor(async () => {
-          const detail = await store.readRun(runId);
+          const detail = await store.readRun(LOCAL_OWNER, runId);
           return (
             detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
             "running"
@@ -4721,7 +4721,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-http-bf1-store-"));
     await seedHttpCatalogRepo(repoRoot);
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4813,7 +4813,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-http-bf2-store-"));
     await seedHttpCatalogRepo(repoRoot);
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4835,7 +4835,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     await seedHttpCatalogRepo(repoRoot);
     await writeFile(path.join(repoRoot, ".env"), "SECRET=1\n");
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4859,7 +4859,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     await writeFile(path.join(repoRoot, ".env"), "SECRET=1\n");
     await symlink(path.join(repoRoot, ".env"), path.join(repoRoot, "alias.yaml"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4882,7 +4882,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     await seedHttpCatalogRepo(repoRoot);
     await mkdir(path.join(repoRoot, "dir.yaml"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4907,7 +4907,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     await writeFile(path.join(outside, "secret.yaml"), "id: leaked\n");
     await symlink(path.join(outside, "secret.yaml"), path.join(repoRoot, "pipelines/leak.yaml"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4929,7 +4929,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-http-bf2-miss-store-"));
     await seedHttpCatalogRepo(repoRoot);
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -4953,7 +4953,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     const bigPath = path.join(repoRoot, "tasks/huge.task.yaml");
     await writeFile(bigPath, `id: huge\ngoal: ${"x".repeat(512 * 1024)}\n`);
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(repoRoot);
+    await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });
@@ -5056,8 +5056,8 @@ describe("HTTP console foundation BF-1–BF-6", () => {
       expect(onDisk).toContain("enabled: false");
       const wireRoot = await realpath(repoRoot);
       const record =
-        (await store.getTrigger(`${wireRoot}::manual-fire`)) ??
-        (await store.getTrigger("manual-fire"));
+        (await store.getTrigger(LOCAL_OWNER, `${wireRoot}::manual-fire`)) ??
+        (await store.getTrigger(LOCAL_OWNER, "manual-fire"));
       expect(record?.enabled).toBe(false);
     } finally {
       await new Promise<void>((resolve, reject) => {
@@ -5173,7 +5173,7 @@ describe("HTTP console foundation BF-1–BF-6", () => {
     );
     clearFindProjectRootCacheForTests();
     const store = createRunStore({ rootDir: storeRoot });
-    const registeredRoot = await store.ensureProject(repoRoot);
+    const registeredRoot = await store.ensureProject(LOCAL_OWNER, repoRoot);
     const { server, base } = await withServer(storeRoot, scriptedFakeAgent([]), store, {
       cwd: repoRoot,
     });

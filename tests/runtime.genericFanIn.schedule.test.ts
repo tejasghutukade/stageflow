@@ -165,7 +165,7 @@ async function prepareInprocessPipeline(
       entryOwner: LOCAL_OWNER,
       task,
       loaded,
-      run: { runId: run.runId, workspaceDir: run.workspaceDir },
+      run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
       agent,
       store,
       cwd: fixtures,
@@ -384,7 +384,7 @@ describe("generic fan-in scheduler", () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(agent.openCounts.get("join-doc") ?? 0).toBe(0);
     {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       expect(
         detail.stages.find((s) => s.stage_id === "join-doc")?.status,
       ).toBe("pending");
@@ -401,7 +401,7 @@ describe("generic fan-in scheduler", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "branch-a")?.status).toBe(
       "succeeded",
     );
@@ -444,12 +444,12 @@ describe("generic fan-in scheduler", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const meta = await store.readRunMeta(started.runId);
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
       return meta.status === "failed";
     });
 
     expect(agent.openCounts.get("synthesize") ?? 0).toBe(0);
-    const detail = await store.readRun(started.runId);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
     expect(detail.stages.find((s) => s.stage_id === "research")?.status).toBe(
       "failed",
     );
@@ -502,7 +502,7 @@ describe("generic fan-in scheduler", () => {
     expect(result.ok).toBe(false);
     expect(result.outcome).toBe("failed");
     expect(agent.openCounts.get("synthesize") ?? 0).toBe(0);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "research")?.status).toBe(
       "failed",
     );
@@ -556,7 +556,7 @@ describe("route if join scheduler", () => {
     await waitFor(() => (agent.openCounts.get("write") ?? 0) === 1);
     await waitFor(() => (agent.openCounts.get("draw") ?? 0) === 1);
     await waitFor(async () => {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       return (
         detail.stages.find((s) => s.stage_id === "write")?.status ===
         "succeeded"
@@ -565,7 +565,7 @@ describe("route if join scheduler", () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(agent.openCounts.get("assemble") ?? 0).toBe(0);
     {
-      const detail = await store.readRun(runId);
+      const detail = await store.readRun(LOCAL_OWNER, runId);
       expect(detail.stages.find((s) => s.stage_id === "assemble")?.status).toBe(
         "pending",
       );
@@ -576,7 +576,7 @@ describe("route if join scheduler", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
     expect(agent.openCounts.get("assemble") ?? 0).toBe(0);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "assemble")?.status).toBe(
       "skipped",
     );
@@ -618,7 +618,7 @@ describe("route if join scheduler", () => {
     const priors = agent.priorByStage.get("assemble");
     expect(priors?.write).toMatchObject({ payload: { ready: true } });
     expect(priors?.draw).toMatchObject({ payload: { complete: true } });
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "assemble")?.status).toBe(
       "succeeded",
     );
@@ -657,7 +657,7 @@ describe("route if join scheduler", () => {
     expect(result.ok).toBe(true);
     expect(result.outcome).toBe("succeeded");
     expect(agent.openCounts.get("assemble") ?? 0).toBe(0);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "assemble")?.status).toBe(
       "skipped",
     );
@@ -692,7 +692,7 @@ describe("route if join scheduler", () => {
     expect(result.ok).toBe(false);
     expect(result.outcome).toBe("failed");
     expect(agent.openCounts.get("assemble") ?? 0).toBe(0);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.stages.find((s) => s.stage_id === "write")?.status).toBe(
       "failed",
     );

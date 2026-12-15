@@ -109,7 +109,7 @@ describe("runRunsCommand answer", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "waiting_for_input");
     });
 
@@ -172,7 +172,7 @@ describe("runRunsCommand answer", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "waiting_for_input");
     });
 
@@ -235,7 +235,7 @@ describe("runRunsCommand answer", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "waiting_for_input");
     });
 
@@ -291,7 +291,7 @@ describe("runRunsCommand answer", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "waiting_for_input");
     });
 
@@ -364,10 +364,10 @@ describe("runRunsCommand answer", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.stages.some((s) => s.status === "waiting_for_input");
     });
-    const before = await store.readRun(started.runId);
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
 
     const cap = captureIo();
     const code = await runRunsCommand(
@@ -392,7 +392,7 @@ describe("runRunsCommand answer", () => {
       },
     );
     expect(code).toBe(1);
-    const after = await store.readRun(started.runId);
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       after.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -411,10 +411,11 @@ describe("runRunsCommand answer", () => {
       taskId: "sample",
       pipelineDag: linearCompatDagSnapshot(["clarify"]),
     });
-    await store.ensureStageWorkspace(created.runId, "clarify");
-    await store.createStageExecution(created.runId, "clarify");
-    await store.appendStageEvent(created.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", { event: "started" });
     await store.appendStageEvent(
+      LOCAL_OWNER,
       created.runId,
       "clarify",
       operatorPromptEvent(freeTextPrompt),
@@ -432,10 +433,10 @@ describe("runRunsCommand answer", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(created.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(created.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
     const service = await startTestService(store, scriptedFakeAgent([]), fixtures);
     try {

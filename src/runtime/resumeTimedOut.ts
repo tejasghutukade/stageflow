@@ -53,6 +53,8 @@ import {
 import { deriveExecutionPatchFromEvent } from "../runstore/stageExecution.js";
 
 export type ResumeTimedOutContext = {
+  /** The run's owner: every store call for the run passes it. */
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   agent: StagePort;
@@ -97,21 +99,22 @@ export function assertResumableStage(
 export async function reconstructTimedOutAndContinue(
   ctx: ResumeTimedOutContext,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const { runId, stageId, agent, store, cwd } = ctx;
+  const { owner, runId, stageId, agent, store, cwd } = ctx;
   const factoryCwd = ctx.factoryCwd ?? cwd;
 
   try {
-    const latestExecution = await store.getLatestStageExecution(runId, stageId);
+    const latestExecution = await store.getLatestStageExecution(owner, runId, stageId);
     const attempt = latestExecution?.attempt ?? 1;
     const attemptCtx = attemptContext(attempt);
     const attemptOpt = attemptCtx.eventOptions();
 
-    const { meta, task, loaded } = await loadRunContext(store, runId, cwd);
+    const { meta, task, loaded } = await loadRunContext(store, owner, runId, cwd);
     const definitionId = definitionIdForInstance(meta.pipeline_dag, stageId);
     const stageIndex = loaded.stages.findIndex((s) => s.id === definitionId);
     if (stageIndex < 0) {
       const reason = `Stage ${stageId} not in pipeline ${meta.pipeline_id}`;
       await store.appendStageEvent(
+        owner,
         runId,
         stageId,
         { event: "failed", reason },
@@ -120,7 +123,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason };
@@ -144,12 +147,12 @@ export async function reconstructTimedOutAndContinue(
     }
 
     const resumed = { event: "resumed" as const };
-    await store.appendStageEvent(runId, stageId, resumed, attemptOpt);
+    await store.appendStageEvent(owner, runId, stageId, resumed, attemptOpt);
     try {
-      const execution = await store.getStageExecution(runId, stageId, attempt);
+      const execution = await store.getStageExecution(owner, runId, stageId, attempt);
       const patch = deriveExecutionPatchFromEvent(resumed, execution);
       if (Object.keys(patch).length > 0) {
-        await store.updateStageExecution(runId, stageId, attempt, patch);
+        await store.updateStageExecution(owner, runId, stageId, attempt, patch);
       }
     } catch {
       // no execution row yet
@@ -157,7 +160,7 @@ export async function reconstructTimedOutAndContinue(
     await runEffect(
       Effect.gen(function* () {
         const runStore = yield* RunStoreService;
-        yield* runStore.updateRunStatus(runId, "running");
+        yield* runStore.updateRunStatus(owner, runId, "running");
       }).pipe(Effect.provide(runStoreFromInstance(store))),
     );
 
@@ -168,7 +171,7 @@ export async function reconstructTimedOutAndContinue(
       prepared: {
         task,
         loaded,
-        run: { runId, workspaceDir },
+        run: { runId, workspaceDir, owner },
         agent,
         store,
         cwd,
@@ -201,6 +204,7 @@ export async function reconstructTimedOutAndContinue(
     });
     if (capabilityFailure !== undefined) {
       await store.appendStageEvent(
+        owner,
         runId,
         stageId,
         { event: "failed", reason: capabilityFailure },
@@ -209,7 +213,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: capabilityFailure };
@@ -226,6 +230,7 @@ export async function reconstructTimedOutAndContinue(
       if (!launcher) {
         const reason = "stage process launcher is not configured";
         await store.appendStageEvent(
+          owner,
           runId,
           stageId,
           { event: "failed", reason },
@@ -234,7 +239,7 @@ export async function reconstructTimedOutAndContinue(
         await runEffect(
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.updateRunStatus(runId, "failed");
+            yield* runStore.updateRunStatus(owner, runId, "failed");
           }).pipe(Effect.provide(runStoreFromInstance(store))),
         );
         return { ok: false, reason };
@@ -253,6 +258,7 @@ export async function reconstructTimedOutAndContinue(
       } catch (err) {
         const reason = secretUnavailableMessage(err);
         await store.appendStageEvent(
+          owner,
           runId,
           stageId,
           { event: "failed", reason },
@@ -261,7 +267,7 @@ export async function reconstructTimedOutAndContinue(
         await runEffect(
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.updateRunStatus(runId, "failed");
+            yield* runStore.updateRunStatus(owner, runId, "failed");
           }).pipe(Effect.provide(runStoreFromInstance(store))),
         );
         return { ok: false, reason };
@@ -341,13 +347,14 @@ export async function reconstructTimedOutAndContinue(
           runId,
           runDir: workspaceDir,
           stageId,
-          events: () => store.listStageEvents(runId, stageId),
+          events: () => store.listStageEvents(owner, runId, stageId),
         }).catch(() => undefined);
 
         if (launchResult.type === "failed") {
-          const recorded = await store.listStageEvents(runId, stageId, attempt);
+          const recorded = await store.listStageEvents(owner, runId, stageId, attempt);
           if (!recorded.some((event) => event.event === "failed")) {
             await store.appendStageEvent(
+              owner,
               runId,
               stageId,
               { event: "failed", reason: launchResult.reason },
@@ -356,19 +363,19 @@ export async function reconstructTimedOutAndContinue(
           }
           // Same rules as an answer resume: a cancelled run stays cancelled, and a stage that ends while siblings
           // still run (an abandon) leaves the run status to the stages and the siblings' browsers alone.
-          const siblingsLive = (await store.readRun(runId)).stages.some(
+          const siblingsLive = (await store.readRun(owner, runId)).stages.some(
             (snap) =>
               snap.stage_id !== stageId &&
               (snap.status === "running" || snap.status === "waiting_for_input"),
           );
           if (siblingsLive) {
-            await syncRunStatusFromStages(store, runId);
+            await syncRunStatusFromStages(store, owner, runId);
           } else {
-            await writeTerminalRunStatus(store, runId, "failed");
+            await writeTerminalRunStatus(store, owner, runId, "failed");
             await teardownRunBrowsers(browser, {
               runId,
               runDir: workspaceDir,
-              events: (id) => store.listStageEvents(runId, id),
+              events: (id) => store.listStageEvents(owner, runId, id),
             }).catch(() => undefined);
           }
           return { ok: false, reason: launchResult.reason };
@@ -376,7 +383,7 @@ export async function reconstructTimedOutAndContinue(
 
         let initialPrior: StageEnvelope | null = null;
         try {
-          initialPrior = await store.readEnvelope(runId, stageId);
+          initialPrior = await store.readEnvelope(owner, runId, stageId);
         } catch {
           // downstream resume may read envelope from store
         }
@@ -404,11 +411,11 @@ export async function reconstructTimedOutAndContinue(
         });
       } catch (err) {
         const reason = secretUnavailableMessage(err);
-        await store.appendStageEvent(runId, stageId, { event: "failed", reason }, attemptOpt);
+        await store.appendStageEvent(owner, runId, stageId, { event: "failed", reason }, attemptOpt);
         await runEffect(
           Effect.gen(function* () {
             const runStore = yield* RunStoreService;
-            yield* runStore.updateRunStatus(runId, "failed");
+            yield* runStore.updateRunStatus(owner, runId, "failed");
           }).pipe(Effect.provide(runStoreFromInstance(store))),
         );
         return { ok: false, reason };
@@ -419,6 +426,7 @@ export async function reconstructTimedOutAndContinue(
     const opened = await openStageAttempt({
       agent,
       store,
+      owner,
       runId,
       stage,
       stageId,
@@ -433,12 +441,13 @@ export async function reconstructTimedOutAndContinue(
       sessionMode: "timeout_resume",
       resumeToken: sessionFile,
       onActivity: (event) => {
-        void store.appendStageEvent(runId, stageId, event, attemptOpt);
+        void store.appendStageEvent(owner, runId, stageId, event, attemptOpt);
       },
     });
     if (!opened.ok) {
       loopEnv?.cleanup();
       await store.appendStageEvent(
+        owner,
         runId,
         stageId,
         { event: "failed", reason: opened.reason },
@@ -447,7 +456,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: opened.reason };
@@ -456,6 +465,7 @@ export async function reconstructTimedOutAndContinue(
     const result = await runStage({
       agent,
       store,
+      owner,
       runId,
       stage,
       stageId,
@@ -479,7 +489,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return {
@@ -492,7 +502,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       return { ok: false, reason: result.reason };
@@ -503,9 +513,10 @@ export async function reconstructTimedOutAndContinue(
     const reason =
       err instanceof Error ? err.message : `timeout resume failed: ${String(err)}`;
     try {
-      const latestExecution = await store.getLatestStageExecution(runId, stageId);
+      const latestExecution = await store.getLatestStageExecution(owner, runId, stageId);
       const attemptCtx = attemptContext(latestExecution?.attempt ?? 1);
       await store.appendStageEvent(
+        owner,
         runId,
         stageId,
         { event: "failed", reason },
@@ -514,7 +525,7 @@ export async function reconstructTimedOutAndContinue(
       await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          yield* runStore.updateRunStatus(runId, "failed");
+          yield* runStore.updateRunStatus(owner, runId, "failed");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
     } catch {

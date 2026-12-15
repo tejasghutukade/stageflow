@@ -49,11 +49,11 @@ describe("GET /api/overview", () => {
   it("summarises runs in the default 7 day window with cost and per-pipeline rows", async () => {
     await withHost(async ({ base, store }) => {
       const ok = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
-      await store.createStageExecution(ok.runId, "plan");
-      await store.updateStageExecution(ok.runId, "plan", 1, { cost_usd: 0.4 });
-      await store.updateRunStatus(ok.runId, "succeeded");
+      await store.createStageExecution(LOCAL_OWNER, ok.runId, "plan");
+      await store.updateStageExecution(LOCAL_OWNER, ok.runId, "plan", 1, { cost_usd: 0.4 });
+      await store.updateRunStatus(LOCAL_OWNER, ok.runId, "succeeded");
       const bad = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "feature-ship", taskYaml: "id: t\ngoal: g\n" });
-      await store.updateRunStatus(bad.runId, "failed");
+      await store.updateRunStatus(LOCAL_OWNER, bad.runId, "failed");
       await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "bugfix-loop", taskYaml: "id: t\ngoal: g\n" });
 
       const res = await fetch(`${base}/api/overview`, { headers: auth });

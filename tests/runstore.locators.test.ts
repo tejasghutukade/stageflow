@@ -39,7 +39,7 @@ describe("run store locators", () => {
       taskId: "t",
       ...input,
     });
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect({
       pipeline_path: meta.pipeline_path,
       task_path: meta.task_path,
@@ -72,12 +72,12 @@ describe("run store locators", () => {
       inlinePipeline,
     });
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.pipeline_path).toBeUndefined();
     expect(meta.inline_pipeline).toEqual(inlinePipeline);
 
     // Also round-trips through listRuns, not just readRunMeta.
-    const [summary] = await store.listRuns({ pipeline: "standalone-check" });
+    const [summary] = await store.listRuns(LOCAL_OWNER, { pipeline: "standalone-check" });
     expect(summary).toBeDefined();
   });
 
@@ -90,7 +90,7 @@ describe("run store locators", () => {
       taskYaml: "id: t\ngoal: g\n",
       pipelinePath: path.resolve("/abs/pipeline.yaml"),
     });
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.inline_pipeline).toBeUndefined();
   });
 });

@@ -117,7 +117,7 @@ describe("Z2 run store errors", () => {
       await runEffect(
         Effect.gen(function* () {
           const service = yield* RunStoreService;
-          return yield* service.readRunMeta("r1");
+          return yield* service.readRunMeta(LOCAL_OWNER, "r1");
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
     } catch (error) {

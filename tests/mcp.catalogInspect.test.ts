@@ -13,6 +13,7 @@ import { startUiServer } from "../src/server/http.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures",
@@ -89,7 +90,7 @@ async function writeHostCatalog(
 
 async function withInspectServer(root: string) {
   const store = createRunStore({ rootDir: root });
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   const agent = scriptedFakeAgent([]);
   const openStage = vi.spyOn(agent, "openStage");
   const started = await startUiServer({

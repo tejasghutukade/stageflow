@@ -85,7 +85,7 @@ async function openStore() {
   process.env.STAGEFLOW_HOME = home;
   resetGlobalStageflowHomeForTests();
   const store = createRunStore({ rootDir: home });
-  const registered = await store.ensureProject(project);
+  const registered = await store.ensureProject(LOCAL_OWNER, project);
   cleanups.push(async () => {
     await store.close().catch(() => undefined);
     await rm(home, { recursive: true, force: true });
@@ -400,7 +400,7 @@ describe("live program publish", () => {
   it("rejects an invalid program with no stored row and accepts a corrected publish", async () => {
     const { store, home, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const bad = 'root = NotAThing("x")';
     await expect(
       publishArtifact(sqlitePublishStores(db), {
@@ -463,7 +463,7 @@ describe("live program publish", () => {
   it("returns program issues from the stage and agent tools, then accepts the fix", async () => {
     const { store, project } = await openStore();
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     db.prepare(
       `INSERT INTO agent_definitions (project_key, agent_id, current_revision, archived, created_at, updated_at)
        VALUES (?, 'helper', 1, 0, '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:00.000Z')`,

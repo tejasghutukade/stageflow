@@ -7,6 +7,7 @@ import { logArtifactIndexFailure } from "../runstore/artifactRetention.js";
 import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import { reclaimWorkspaceBinding } from "./repositoryMaterialize.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /**
  * Hard-delete a run across A2A, workspace, worktree/branch, then store rows last.
@@ -14,12 +15,13 @@ import { reclaimWorkspaceBinding } from "./repositoryMaterialize.js";
  */
 export async function deleteRunEverywhere(
   store: RunStore,
+  owner: OwnerScope,
   a2aStore: A2aStore,
   runId: string,
   reason: Extract<ArtifactExpiredReason, "run_purged" | "run_deleted"> = "run_deleted",
 ): Promise<void> {
   try {
-    await store.markIndexedArtifactsExpired(runId, reason, new Date().toISOString());
+    await store.markIndexedArtifactsExpired(owner, runId, reason, new Date().toISOString());
   } catch (err) {
     logArtifactIndexFailure(`deleteRunEverywhere ${runId}`, err);
   }
@@ -36,7 +38,7 @@ export async function deleteRunEverywhere(
 
   let meta;
   try {
-    meta = await store.readRunMeta(runId);
+    meta = await store.readRunMeta(owner, runId);
   } catch {
     meta = undefined;
   }
@@ -67,7 +69,7 @@ export async function deleteRunEverywhere(
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
-      yield* runStore.deleteRun(runId);
+      yield* runStore.deleteRun(owner, runId);
     }).pipe(Effect.provide(runStoreFromInstance(store))),
   );
 }

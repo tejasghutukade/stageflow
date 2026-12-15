@@ -28,7 +28,7 @@ describe("MemoryRunEventStore paired with a run store", () => {
     await runs.createRun({ runId: "r1", pipelineId: "p", taskYaml: "id: t\n", owner: LOCAL_OWNER });
     expect(await events.append(LOCAL_OWNER, "r1", 0, [started()])).toEqual({ lastSeq: 1 });
     await expect(events.read(ownerScope("other"), "r1")).rejects.toMatchObject({ code: "EVENT_RUN_NOT_FOUND" });
-    await runs.deleteRun("r1");
+    await runs.deleteRun(LOCAL_OWNER, "r1");
     await expect(events.read(LOCAL_OWNER, "r1")).rejects.toMatchObject({ code: "EVENT_RUN_NOT_FOUND" });
   });
 });

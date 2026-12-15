@@ -228,7 +228,7 @@ describe("provider_view through the live view route", () => {
         ],
       }),
       getWorkspaceDir: () => runDir,
-      appendStageEvent: async (...args: unknown[]) => void storeEvents.push(args),
+      appendStageEvent: async (...args: unknown[]) => void storeEvents.push(args.slice(1)),
     } as unknown as RunStore;
     const tickets = createLiveViewTicketService({ now: () => clock.at });
     const routes = createLiveViewRoutes({

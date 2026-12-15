@@ -36,24 +36,24 @@ async function seedRun(
   });
 
   for (const stageId of stageIds) {
-    await store.ensureStageWorkspace(created.runId, stageId);
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, stageId);
     if (!completeStages && stageId !== stageIds[0]) {
       continue;
     }
-    await store.createStageExecution(created.runId, stageId);
-    await store.appendStageEvent(created.runId, stageId, { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "started" });
     if (completeStages) {
-      await store.appendStageEvent(created.runId, stageId, { event: "succeeded" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "succeeded" });
     }
     const envelope = options.envelopes?.[stageId];
     if (envelope) {
-      await store.writeEnvelope(created.runId, stageId, envelope);
+      await store.writeEnvelope(LOCAL_OWNER, created.runId, stageId, envelope);
     }
   }
 
   const runStatus = options.runStatus ?? "succeeded";
   if (runStatus !== "created") {
-    await store.updateRunStatus(created.runId, runStatus);
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, runStatus);
   }
 
   return { runId: created.runId };
@@ -169,7 +169,7 @@ describe("runExportRunCommand", () => {
       runStatus: "running",
     });
     const store = createRunStore({ rootDir: globalStageflowHome() });
-    await store.updateRunManifest(runId, {
+    await store.updateRunManifest(LOCAL_OWNER, runId, {
       manifest_version: 1,
       run_id: runId,
       created_at: new Date().toISOString(),
@@ -218,7 +218,7 @@ describe("runExportRunCommand", () => {
     expect(parsed.run_manifest?.manifest_version).toBe(1);
     expect(parsed.run_manifest?.run_id).toBe(runId);
 
-    await store.updateRunStatus(runId, "cancelled");
+    await store.updateRunStatus(LOCAL_OWNER, runId, "cancelled");
     const stdout2: string[] = [];
     const code2 = await runExportRunCommand(["--run", runId], {
       cwd: projectRoot,

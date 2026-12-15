@@ -55,16 +55,16 @@ function launcherFor(store: ReturnType<typeof createRunStore>, attempts: number[
     child.stderr = null;
     child.pid = undefined;
     setTimeout(async () => {
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       const summary = summaries[attempt - 1];
       if (summary !== undefined) {
-        await store.writeEnvelope(runId, stageId, { status: "failure", summary, artifacts: [], payload: {} }, { attempt });
-        await store.appendStageEvent(runId, stageId, { event: "failed", reason: "status: failure" }, { attempt });
+        await store.writeEnvelope(LOCAL_OWNER, runId, stageId, { status: "failure", summary, artifacts: [], payload: {} }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "failed", reason: "status: failure" }, { attempt });
         child.emit("exit", 1, null);
         return;
       }
-      await store.writeEnvelope(runId, stageId, { status: "success", summary: "ok", artifacts: [], payload: {} }, { attempt });
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, { status: "success", summary: "ok", artifacts: [], payload: {} }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       child.emit("exit", 0, null);
     }, 20);
     return child;
@@ -126,7 +126,7 @@ describe("a browser stage blocked by a site", () => {
     expect((await started.done).outcome).toBe("succeeded");
     expect(attempts).toEqual([1, 2]);
     expect(noted).toEqual([{ scope: "local", profile: "acct" }]);
-    expect((await store.countStageAttempts(started.runId, "jobs"))).toBe(2);
+    expect((await store.countStageAttempts(LOCAL_OWNER, started.runId, "jobs"))).toBe(2);
   });
 
   it("is not retried when the profile was already on that browser, and the run fails", async () => {

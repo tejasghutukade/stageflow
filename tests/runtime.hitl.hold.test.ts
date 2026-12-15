@@ -42,10 +42,10 @@ async function seedWaitingClarify(opts: {
     taskYaml,
     taskId: "sample",
   });
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
   if (opts.prompt) {
-    await appendOperatorPrompt(store, run.runId, "clarify", opts.prompt);
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", opts.prompt);
   }
   const resumePath = fakeHitlResumePath(
     buildStageRoots(run.workspaceDir, "clarify"),
@@ -58,10 +58,10 @@ async function seedWaitingClarify(opts: {
       : `${JSON.stringify(opts.resume)}\n`,
     "utf8",
   );
-  await store.appendStageEvent(run.runId, "clarify", {
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
     event: "waiting_for_input",
   });
-  if (opts.markRunning) await store.updateRunStatus(run.runId, "running");
+  if (opts.markRunning) await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
   return { root, run };
 }
 
@@ -132,13 +132,13 @@ describe("runtime HITL hold/resume (U4)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const clarify = detail.stages.find((s) => s.stage_id === "clarify");
       return clarify?.status === "waiting_for_input";
     });
 
     expect(opened).toEqual(["clarify"]);
-    const duringWait = await store.readRun(started.runId);
+    const duringWait = await store.readRun(LOCAL_OWNER, started.runId);
     expect(duringWait.status).toBe("running");
     const designDoc = duringWait.stages.find((s) => s.stage_id === "design-doc");
     expect(designDoc?.status).toBe("pending");
@@ -151,12 +151,12 @@ describe("runtime HITL hold/resume (U4)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 
     expect(opened).toEqual(["clarify", "design-doc", "implementation-plan"]);
-    const clarifyEvents = await store.listStageEvents(started.runId, "clarify");
+    const clarifyEvents = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(clarifyEvents.some((e) => e.event === "waiting_for_input")).toBe(
       true,
     );
@@ -217,7 +217,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -228,7 +228,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     await manager.deliverAnswer(started.runId, "clarify", "a1");
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const clarify = detail.stages.find((s) => s.stage_id === "clarify");
       return (
         clarify?.status === "waiting_for_input" &&
@@ -241,7 +241,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     await manager.deliverAnswer(started.runId, "clarify", "a2");
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
     expect(opened).toEqual(["clarify", "design-doc", "implementation-plan"]);
@@ -268,7 +268,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -283,7 +283,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const clarify = detail.stages.find((s) => s.stage_id === "clarify");
       return (
         clarify?.events.some((e) => e.event === "resumed") === true &&
@@ -291,7 +291,7 @@ describe("runtime HITL hold/resume (U4)", () => {
       );
     });
 
-    const afterFirst = await store.readRun(started.runId);
+    const afterFirst = await store.readRun(LOCAL_OWNER, started.runId);
     const clarify = afterFirst.stages.find((s) => s.stage_id === "clarify")!;
     expect(clarify.status).not.toBe("succeeded");
     const trail = clarify.events
@@ -302,7 +302,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     const second = await manager.deliverAnswer(started.runId, "clarify", "second");
     expect(second.ok).toBe(true);
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
   });
@@ -317,7 +317,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     await manager2.reconcileOrphanedStages();
     expect(attached).toEqual([{ runId: run.runId, stageId: "clarify" }]);
 
-    const stillWaiting = await store2.readRun(run.runId);
+    const stillWaiting = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -330,7 +330,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     );
     expect(delivered.ok).toBe(true);
 
-    const done = await store2.readRun(run.runId);
+    const done = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(done.status).toBe("succeeded");
     expect(done.stages.find((s) => s.stage_id === "clarify")?.status).toBe(
       "succeeded",
@@ -354,7 +354,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 
@@ -387,7 +387,7 @@ describe("runtime HITL hold/resume (U4)", () => {
     );
     expect(delivered.ok).toBe(false);
 
-    const detail = await store2.readRun(run.runId);
+    const detail = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     const clarify = detail.stages.find((s) => s.stage_id === "clarify")!;
     expect(clarify.status).toBe("failed");
@@ -428,11 +428,11 @@ describe("runtime HITL hold/resume (U4)", () => {
       expect(rejected.reason).toMatch(/kind/i);
     }
 
-    const stillWaiting = await store2.readRun(run.runId);
+    const stillWaiting = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
-    const events = await store2.listStageEvents(run.runId, "clarify");
+    const events = await store2.listStageEvents(LOCAL_OWNER, run.runId, "clarify");
     expect(events.some((e) => e.event === "operator_answer")).toBe(false);
     expect(events.some((e) => e.event === "resumed")).toBe(false);
   });
@@ -451,13 +451,13 @@ describe("runtime HITL hold/resume (U4)", () => {
       taskId: "sample",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", successEnvelope);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", successEnvelope);
 
-    await store.ensureStageWorkspace(run.runId, "design-doc");
-    await store.appendStageEvent(run.runId, "design-doc", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
     const designResumePath = fakeHitlResumePath(
       buildStageRoots(run.workspaceDir, "design-doc"),
       "design-doc",
@@ -471,14 +471,14 @@ describe("runtime HITL hold/resume (U4)", () => {
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, "design-doc", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
       event: "waiting_for_input",
     });
 
-    await store.appendStageEvent(run.runId, "implementation-plan", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "implementation-plan", {
       event: "started",
     });
-    await store.updateRunStatus(run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
     const store2 = createRunStore({ rootDir: root });
     const agent2 = scriptedFakeAgent([
@@ -506,7 +506,7 @@ describe("runtime HITL hold/resume (U4)", () => {
       },
     ]);
 
-    const mid = await store2.readRun(run.runId);
+    const mid = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(
       mid.stages.find((s) => s.stage_id === "design-doc")?.status,
     ).toBe("waiting_for_input");
@@ -522,14 +522,14 @@ describe("runtime HITL hold/resume (U4)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store2.readRun(run.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, run.runId);
       return (
         detail.stages.find((s) => s.stage_id === "design-doc")?.status ===
         "succeeded"
       );
     });
 
-    const done = await store2.readRun(run.runId);
+    const done = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(done.stages.find((s) => s.stage_id === "design-doc")?.status).toBe(
       "succeeded",
     );

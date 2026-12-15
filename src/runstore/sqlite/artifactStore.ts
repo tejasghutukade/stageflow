@@ -1396,11 +1396,11 @@ export function sqliteArtifactStore(db: Database.Database): SqliteArtifactStore 
 export function sqlitePublishStores(db: Database.Database): {
   artifacts: SqliteArtifactStore;
   agents: SqliteAgentStore;
-  runs: { readRunIdentity(runId: string): Promise<RunIdentity | undefined> };
+  runs: { readRunIdentity(owner: OwnerScope, runId: string): Promise<RunIdentity | undefined> };
 } {
   return {
     artifacts: sqliteArtifactStore(db),
     agents: new SqliteAgentStore(db),
-    runs: { readRunIdentity: async (runId) => readRunIdentityRow(db, runId) },
+    runs: { readRunIdentity: async (owner, runId) => readRunIdentityRow(db, owner, runId) },
   };
 }

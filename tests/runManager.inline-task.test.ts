@@ -63,7 +63,7 @@ describe("run manager inline task", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    const yaml = await store.readTaskYaml(result.runId);
+    const yaml = await store.readTaskYaml(LOCAL_OWNER, result.runId);
     const task = loadTaskFromYaml(yaml);
     expect(task.id).toBe("inline-demo");
     expect(task.goal).toBe("prove inline task start");

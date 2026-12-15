@@ -354,6 +354,7 @@ describe("stage binding env (U6)", () => {
     const opened = await openStageAttempt({
       agent: agent as never,
       store: store as never,
+      owner: LOCAL_OWNER,
       runId: "run-same",
       stage: {
         id: "s1",

@@ -126,14 +126,14 @@ describe("runtime HITL plan-review proving (U3)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "plan-review")?.status ===
         "waiting_for_input"
       );
     });
     expect(opened).toEqual(["plan-review"]);
-    const followupDuringWait = (await store.readRun(started.runId)).stages.find(
+    const followupDuringWait = (await store.readRun(LOCAL_OWNER, started.runId)).stages.find(
       (s) => s.stage_id === "plan-review-followup",
     );
     expect(followupDuringWait?.status).toBe("pending");
@@ -146,12 +146,12 @@ describe("runtime HITL plan-review proving (U3)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
 
     expect(opened).toEqual(["plan-review", "plan-review-followup"]);
-    const done = await store.readRun(started.runId);
+    const done = await store.readRun(LOCAL_OWNER, started.runId);
     expect(
       done.stages.find((s) => s.stage_id === "plan-review")?.status,
     ).toBe("succeeded");
@@ -200,7 +200,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
     if (!started.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return (
         detail.stages.find((s) => s.stage_id === "plan-review")?.status ===
         "waiting_for_input"
@@ -211,7 +211,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
     await manager.deliverAnswer(started.runId, "plan-review", reject);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       const review = detail.stages.find((s) => s.stage_id === "plan-review");
       return (
         review?.status === "waiting_for_input" &&
@@ -220,7 +220,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
       );
     });
     expect(opened).toEqual(["plan-review"]);
-    const followupDuringReject = (await store.readRun(started.runId)).stages.find(
+    const followupDuringReject = (await store.readRun(LOCAL_OWNER, started.runId)).stages.find(
       (s) => s.stage_id === "plan-review-followup",
     );
     expect(followupDuringReject?.status).toBe("pending");
@@ -228,7 +228,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
     await manager.deliverAnswer(started.runId, "plan-review", accept);
 
     await waitFor(async () => {
-      const detail = await store.readRun(started.runId);
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
       return detail.status === "succeeded";
     });
     expect(opened).toEqual(["plan-review", "plan-review-followup"]);
@@ -244,9 +244,9 @@ describe("runtime HITL plan-review proving (U3)", () => {
       taskYaml,
       taskId: "prove-plan-review",
     });
-    await store.ensureStageWorkspace(run.runId, "plan-review");
-    await store.appendStageEvent(run.runId, "plan-review", { event: "started" });
-    await store.appendStageEvent(run.runId, "plan-review", {
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "plan-review");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "plan-review", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "plan-review", {
       event: "waiting_for_input",
     });
 
@@ -276,7 +276,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
       expect(delivered.reason).toMatch(/missing resume context/i);
     }
 
-    const detail = await store2.readRun(run.runId);
+    const detail = await store2.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("failed");
     expect(
       detail.stages.find((s) => s.stage_id === "plan-review")?.status,
@@ -325,7 +325,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
         if (!started.ok) return;
 
         await waitFor(async () => {
-          const detail = await store.readRun(started.runId);
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
           return (
             detail.stages.find((s) => s.stage_id === "clarify")?.status ===
             "waiting_for_input"
@@ -340,7 +340,7 @@ describe("runtime HITL plan-review proving (U3)", () => {
         expect(delivered.ok).toBe(true);
 
         await waitFor(async () => {
-          const detail = await store.readRun(started.runId);
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
           return detail.status === "succeeded";
         });
       });

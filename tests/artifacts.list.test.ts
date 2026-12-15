@@ -66,7 +66,7 @@ async function indexOne(
     taskYaml: "id: t\ngoal: g\n",
     projectRoot,
   });
-  await store.createStageExecution(created.runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
   const dir = attemptArtifactsDir(store.getWorkspaceDir(created.runId), stageId, 1);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, file), body);
@@ -74,6 +74,7 @@ async function indexOne(
   if (!db) throw new Error("expected sqlite");
   db.prepare(`UPDATE runs SET project_root = ? WHERE run_id = ?`).run(projectRoot, created.runId);
   await store.writeEnvelope(
+    LOCAL_OWNER,
     created.runId,
     stageId,
     { status: "success", summary: "ok", artifacts: [file], payload: {} },
@@ -169,7 +170,7 @@ describe("artifact list filters and sort", () => {
   it("rejects invalid filter params with artifact.invalid_filter", async () => {
     const store = await openStore();
     const root = await temp("sf-art-bad-");
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     expect(() => parseArtifactListSort("nope")).toThrow(ArtifactQueryError);
     expect(() => parseArtifactListSort("nope")).toThrow(expect.objectContaining({ code: "artifact.invalid_filter" }));
     expect(() => parseArtifactTagFilter("Bad")).toThrow(/lowercase/);
@@ -188,7 +189,7 @@ describe("artifact list filters and sort", () => {
   it("filters by kind exact and family prefix, owner, tag, status, and live", async () => {
     const root = await temp("sf-art-filters-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     const projectId = root;
     insertArtifact(db, {
@@ -229,7 +230,7 @@ describe("artifact list filters and sort", () => {
       stage: "report",
     });
 
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50 }, roots)).artifacts).toHaveLength(4);
     const prefix = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, kind: "static" }, roots));
     expect(prefix.artifacts.map((r) => r.id).sort()).toEqual(["expired-one", "img-one", "md-one"]);
@@ -268,7 +269,7 @@ describe("artifact list filters and sort", () => {
   it("sorts and pages by updated, title, and size with stable key ties", async () => {
     const root = await temp("sf-art-sort-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     const projectId = root;
     const sameTime = "2026-06-01T12:00:00.000Z";
@@ -329,7 +330,7 @@ describe("artifact list filters and sort", () => {
     expect(decodeArtifactCursor(legacy)?.sort).toBe("updated");
     const root = await temp("sf-art-cursor-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     insertArtifact(db, {
       projectId: root,
@@ -353,7 +354,7 @@ describe("artifact list filters and sort", () => {
   it("lists 1,000 rows under 500 ms in-process", async () => {
     const root = await temp("sf-art-perf-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     for (let i = 0; i < 1000; i += 1) {
       const id = `row-${String(i).padStart(4, "0")}`;
@@ -376,7 +377,7 @@ describe("artifact list filters and sort", () => {
   it("combines project scope with filters over HTTP", async () => {
     const root = await temp("sf-art-http-f-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     await indexOne(store, root, "report.md", "# x");
     const db = sqliteConnectionFromStore(store)!;
     insertArtifact(db, {
@@ -417,7 +418,7 @@ describe("artifact list filters and sort", () => {
   it("pages tied updated, title, and size values in both orders", async () => {
     const root = await temp("sf-art-ties-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     const sameTime = "2026-06-01T12:00:00.000Z";
     const ids = Array.from({ length: 30 }, (_, index) => `tie-${String(index).padStart(2, "0")}`);
@@ -446,7 +447,7 @@ describe("artifact list filters and sort", () => {
   it("pages mixed and missing sizes without repeating a row", async () => {
     const root = await temp("sf-art-sizes-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     const rows = [
       { id: "s-missing", size: null },
@@ -486,7 +487,7 @@ describe("artifact list filters and sort", () => {
   it("pages titles with newlines, quotes, punctuation, and mixed case", async () => {
     const root = await temp("sf-art-titles-");
     const store = await openStore();
-    await store.ensureProject(root);
+    await store.ensureProject(LOCAL_OWNER, root);
     const db = sqliteConnectionFromStore(store)!;
     const titles = ["line1\nline2", 'say "hi"', "café 你好", "a|b", "a:b", "Alpha", "alpha", "BETA"];
     titles.forEach((title, index) => {
@@ -556,7 +557,7 @@ describe("artifact list filters and sort", () => {
     try {
       const root = await temp("sf-art-tag-proj-");
       const store = await openStore();
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const url = new URL("/api/artifacts", "http://127.0.0.1");
       let status = 0;
       let payload = "";

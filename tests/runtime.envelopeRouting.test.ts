@@ -149,25 +149,26 @@ async function seedAttempt2EnvelopeOnDiskOnly(
   stageId: string,
   envelope: StageEnvelope,
 ) {
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 1 });
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 1 });
   await store.appendStageEvent(
+    LOCAL_OWNER,
     runId,
     stageId,
     { event: "failed", reason: "fail" },
     { attempt: 1 },
   );
-  await store.updateStageExecution(runId, stageId, 1, {
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
     status: "failed",
     envelope: { status: "failure", summary: "fail", artifacts: [] },
   });
 
-  await store.createStageExecution(runId, stageId);
-  await store.ensureAttemptWorkspace(runId, stageId, 2);
-  await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt: 2 });
-  await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt: 2 });
-  await store.writeEnvelope(runId, stageId, envelope, { attempt: 2 });
-  await store.updateStageExecution(runId, stageId, 2, {
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.ensureAttemptWorkspace(LOCAL_OWNER, runId, stageId, 2);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt: 2 });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt: 2 });
+  await store.writeEnvelope(LOCAL_OWNER, runId, stageId, envelope, { attempt: 2 });
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 2, {
     status: "succeeded",
     envelope: null,
   });
@@ -201,11 +202,12 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
       "clarify",
       upstreamEnvelope,
     );
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     const completed = await buildCompletedEnvelopesFromRun(
       store,
+      LOCAL_OWNER,
       run.runId,
       detail.stages,
     );
@@ -241,7 +243,7 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
     await expect(
       access(attemptEnvelopePath(workspaceDir, "clarify", 2)),
     ).rejects.toThrow();
-    await expect(store.readEnvelope(run.runId, "clarify")).resolves.toEqual(
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "clarify")).resolves.toEqual(
       upstreamEnvelope,
     );
 
@@ -251,6 +253,7 @@ describe.each(storeKinds)("buildCompletedEnvelopesFromRun (%s)", (kind) => {
       stageId: "design-doc",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -271,38 +274,38 @@ async function seedStageTerminal(
   status: "succeeded" | "failed" | "skipped",
   options?: { envelope?: StageEnvelope; reason?: string },
 ) {
-  await store.ensureStageWorkspace(runId, stageId);
+  await store.ensureStageWorkspace(LOCAL_OWNER, runId, stageId);
   if (status === "skipped") {
     if (options?.envelope) {
-      await store.createStageExecution(runId, stageId);
-      await store.writeEnvelope(runId, stageId, options.envelope);
+      await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, options.envelope);
     }
-    await store.appendStageEvent(runId, stageId, { event: "skipped" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "skipped" });
     return;
   }
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" });
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
   if (status === "succeeded") {
-    await store.appendStageEvent(runId, stageId, { event: "succeeded" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" });
     if (options?.envelope) {
-      await store.writeEnvelope(runId, stageId, options.envelope);
-      await store.updateStageExecution(runId, stageId, 1, {
+      await store.writeEnvelope(LOCAL_OWNER, runId, stageId, options.envelope);
+      await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
         status: "succeeded",
         envelope: options.envelope,
       });
     }
     return;
   }
-  await store.appendStageEvent(runId, stageId, {
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, {
     event: "failed",
     reason: options?.reason ?? "stage failed",
   });
-  await store.updateStageExecution(runId, stageId, 1, {
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
     status: "failed",
     envelope: options?.envelope ?? null,
   });
   if (options?.envelope) {
-    await store.writeEnvelope(runId, stageId, options.envelope);
+    await store.writeEnvelope(LOCAL_OWNER, runId, stageId, options.envelope);
   }
 }
 
@@ -332,6 +335,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -372,6 +376,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -433,6 +438,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       stageId: "synthesize",
       completedEnvelopes: completed ? new Map([["research", completed]]) : new Map(),
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
     });
 
@@ -503,7 +509,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
         entryOwner: LOCAL_OWNER,
         task,
         loaded,
-        run: { runId: run.runId, workspaceDir: run.workspaceDir },
+        run: { owner: LOCAL_OWNER, runId: run.runId, workspaceDir: run.workspaceDir },
         agent,
         store,
         cwd: root,
@@ -518,7 +524,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
       },
     });
     expect(result.ok).toBe(true);
-    const stored = await store.readEnvelope(run.runId, "choose");
+    const stored = await store.readEnvelope(LOCAL_OWNER, run.runId, "choose");
     expect(stored.fork_choice).toBeUndefined();
     expect(stored.payload).toEqual({ tag: "kept" });
     const prior = await resolvePriorEnvelope({
@@ -529,6 +535,6 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     expect(prior.ok).toBe(true);
     if (!prior.ok) return;
     expect(prior.prior?.summary).toBe("choose-ok");
-    await expect(store.readEnvelope(run.runId, "right")).rejects.toThrow(/Envelope not found/);
+    await expect(store.readEnvelope(LOCAL_OWNER, run.runId, "right")).rejects.toThrow(/Envelope not found/);
   });
 });

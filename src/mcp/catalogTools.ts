@@ -146,7 +146,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
             let runSkills: string | undefined;
             let checkoutRoot: string | undefined;
             if (runId !== undefined) {
-              const meta = await catalogDep(() => store.readRunMeta(runId));
+              const meta = await catalogDep(() => store.readRunMeta(getRequestOwner(), runId));
               runSkills = runSkillsDir(store.getWorkspaceDir(runId));
               checkoutRoot = meta.checkout_root;
             }
@@ -256,7 +256,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ runId, view, status, since, pipeline, caller_id }) => {
       if (runId === undefined) {
-        const filter: ListRunsFilter = { owner: getRequestOwner() };
+        const filter: ListRunsFilter = {};
         if (status !== undefined) filter.status = status as RunStatus;
         if (since !== undefined) {
           if (!Number.isFinite(Date.parse(since))) {
@@ -267,12 +267,12 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
         if (pipeline !== undefined) filter.pipeline = pipeline;
         if (caller_id !== undefined) filter.caller_id = caller_id;
         const runs = await catalogDep(() =>
-          store.listRuns(filter),
+          store.listRuns(getRequestOwner(), filter),
         );
         return textResult({ runs });
       }
       try {
-        const detail = await catalogDep(() => store.readRun(runId));
+        const detail = await catalogDep(() => store.readRun(getRequestOwner(), runId));
         if (view === "export") {
           return textResult(buildRunExportPayload(detail));
         }
@@ -300,7 +300,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
       if (!parsed.success) {
         return textResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments", status: 400 }, true);
       }
-      const result = await catalogDep(() => collectRunStats(store, parsed.data, new Date(), getRequestOwner()));
+      const result = await catalogDep(() => collectRunStats(store, getRequestOwner(), parsed.data, new Date()));
       if (!result.ok) return textResult({ error: result.message, status: 400 }, true);
       return textResult(result.value);
     },

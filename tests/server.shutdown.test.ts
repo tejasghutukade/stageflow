@@ -121,7 +121,7 @@ describe("ShutdownController", () => {
     }
 
     const reopened = createRunStore({ rootDir: root, kind: "sqlite" });
-    const listed = await reopened.listRuns();
+    const listed = await reopened.listRuns(LOCAL_OWNER);
     expect(listed.length).toBe(1);
     await reopened.close();
   });
@@ -335,8 +335,8 @@ describe.skipIf(process.platform === "win32")(
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
       });
-      await store.appendStageEvent(run.runId, "wedged", { event: "started" });
-      await store.createStageExecution(run.runId, "wedged");
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "wedged", { event: "started" });
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "wedged");
 
       const launcher = new StageProcessLauncher({
         cliEntry: mockWorker,
@@ -384,10 +384,10 @@ describe.skipIf(process.platform === "win32")(
 
       const reopened = createRunStore({ rootDir: root, kind: "sqlite" });
       try {
-        const detail = await reopened.readRun(run.runId);
+        const detail = await reopened.readRun(LOCAL_OWNER, run.runId);
         const stage = detail.stages.find((s) => s.stage_id === "wedged");
         expect(stage?.status).toBe("interrupted");
-        const events = await reopened.listStageEvents(run.runId, "wedged");
+        const events = await reopened.listStageEvents(LOCAL_OWNER, run.runId, "wedged");
         expect(
           events.some(
             (e) =>
@@ -409,9 +409,9 @@ describe.skipIf(process.platform === "win32")(
         taskYaml: "id: t\ngoal: g\n",
         taskId: "t",
       });
-      await store.appendStageEvent(run.runId, "coop", { event: "started" });
-      await store.createStageExecution(run.runId, "coop");
-      await store.updateRunStatus(run.runId, "running");
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "coop", { event: "started" });
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "coop");
+      await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
 
       const launcher = new StageProcessLauncher({
         cliEntry: mockWorker,
@@ -445,11 +445,11 @@ describe.skipIf(process.platform === "win32")(
       expect(drain.forced).toBe(false);
       await launchPromise.catch(() => undefined);
 
-      const detail = await store.readRun(run.runId);
+      const detail = await store.readRun(LOCAL_OWNER, run.runId);
       expect(detail.status).toBe("running");
       const stage = detail.stages.find((s) => s.stage_id === "coop");
       expect(stage?.status).toBe("interrupted");
-      const events = await store.listStageEvents(run.runId, "coop");
+      const events = await store.listStageEvents(LOCAL_OWNER, run.runId, "coop");
       expect(
         events.some(
           (e) =>

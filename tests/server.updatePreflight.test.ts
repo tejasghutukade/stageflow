@@ -155,7 +155,7 @@ describe("GET /api/update/preflight", () => {
             taskId: "t",
             pipelineDag: linearCompatDagSnapshot(["s1"]),
           });
-          await store.createStageExecution(run.runId, "s1");
+          await store.createStageExecution(LOCAL_OWNER, run.runId, "s1");
           void launcher.launch({ runId: run.runId, stageId: "s1", rootDir: home, owner: LOCAL_OWNER });
           await waitFor(() => launcher.activeCount() === 1, { timeout: 3_000 });
           await fetch(`${started.url}/api/update/check`, {
@@ -203,11 +203,11 @@ describe("GET /api/update/preflight", () => {
           taskId: "t",
           pipelineDag: linearCompatDagSnapshot(["gate"]),
         });
-        await store.appendStageEvent(created.runId, "gate", { event: "started" });
-        await store.appendStageEvent(created.runId, "gate", {
+        await store.appendStageEvent(LOCAL_OWNER, created.runId, "gate", { event: "started" });
+        await store.appendStageEvent(LOCAL_OWNER, created.runId, "gate", {
           event: "waiting_for_input",
         });
-        await store.updateRunStatus(created.runId, "waiting_for_input", {
+        await store.updateRunStatus(LOCAL_OWNER, created.runId, "waiting_for_input", {
           waiting_stage_id: "gate",
           waiting_kind: "free_text",
         });

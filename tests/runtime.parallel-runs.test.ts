@@ -255,12 +255,12 @@ describe("parallel pipeline runs (U1)", () => {
 
     const start = Date.now();
     while (Date.now() - start < 5000) {
-      const detail = await store.readRun(first.runId);
+      const detail = await store.readRun(LOCAL_OWNER, first.runId);
       const clarify = detail.stages.find((s) => s.stage_id === "clarify");
       if (clarify?.status === "waiting_for_input") break;
       await new Promise((r) => setTimeout(r, 20));
     }
-    const waiting = await store.readRun(first.runId);
+    const waiting = await store.readRun(LOCAL_OWNER, first.runId);
     expect(
       waiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -463,7 +463,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
     if (!first.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(first.runId);
+      const detail = await store.readRun(LOCAL_OWNER, first.runId);
       return (
         detail.stages.find((s) => s.stage_id === "clarify")?.status ===
         "waiting_for_input"
@@ -479,7 +479,7 @@ describe("parallel pipeline runs (U2 bound env)", () => {
     if (!second.ok) return;
 
     await waitFor(async () => {
-      const detail = await store.readRun(second.runId);
+      const detail = await store.readRun(LOCAL_OWNER, second.runId);
       return detail.status === "succeeded";
     });
 
@@ -536,8 +536,8 @@ async function seedWaitingRun(
     taskId: opts.taskId,
     checkoutRoot: checkout,
   });
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
   const resumePath = fakeHitlResumePath(
     buildStageRoots(run.workspaceDir, "clarify", checkout),
     "clarify",
@@ -551,7 +551,7 @@ async function seedWaitingRun(
     })}\n`,
     "utf8",
   );
-  await store.appendStageEvent(run.runId, "clarify", {
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
     event: "waiting_for_input",
   });
   return run;
@@ -571,14 +571,14 @@ async function seedIntraRunMultiWait(
     taskId: opts.taskId,
   });
   const roots = buildStageRoots(run.workspaceDir, "clarify");
-  await store.ensureStageWorkspace(run.runId, "clarify");
-  await store.createStageExecution(run.runId, "clarify");
-  await store.writeEnvelope(run.runId, "clarify", successEnvelope);
-  await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-  await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
+  await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
+  await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+  await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", successEnvelope);
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
   for (const stageId of ["branch-a", "branch-b"] as const) {
-    await store.ensureStageWorkspace(run.runId, stageId);
-    await store.appendStageEvent(run.runId, stageId, { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, stageId, { event: "started" });
     const resumePath = fakeHitlResumePath(roots, stageId);
     await writeFile(
       resumePath,
@@ -589,7 +589,7 @@ async function seedIntraRunMultiWait(
       })}\n`,
       "utf8",
     );
-    await store.appendStageEvent(run.runId, stageId, {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, stageId, {
       event: "waiting_for_input",
     });
   }
@@ -660,11 +660,11 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store2.readRun(runA.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, runA.runId);
       return detail.status === "succeeded";
     });
 
-    const stillB = await store2.readRun(runB.runId);
+    const stillB = await store2.readRun(LOCAL_OWNER, runB.runId);
     expect(stillB.status).toBe("running");
     expect(
       stillB.stages.find((s) => s.stage_id === "clarify")?.status,
@@ -741,11 +741,11 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     );
     expect(delivered.ok).toBe(true);
     await waitFor(async () => {
-      const detail = await store2.readRun(runA.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, runA.runId);
       return detail.status === "succeeded";
     });
 
-    const stillB = await store2.readRun(runB.runId);
+    const stillB = await store2.readRun(LOCAL_OWNER, runB.runId);
     expect(
       stillB.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -798,7 +798,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       keeperId === runFirst.runId ? runDup.runId : runFirst.runId;
     expect(manager.getActiveRunIds()).toEqual([keeperId]);
 
-    const dupDetail = await store2.readRun(quarantinedId);
+    const dupDetail = await store2.readRun(LOCAL_OWNER, quarantinedId);
     expect(dupDetail.status).toBe("failed");
     const dupClarify = dupDetail.stages.find((s) => s.stage_id === "clarify")!;
     expect(dupClarify.status).toBe("failed");
@@ -953,7 +953,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(firstResult.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store2.readRun(run.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, run.runId);
       return detail.status === "succeeded";
     });
   });
@@ -998,7 +998,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     }
     expect(manager.getActiveRunIds()).not.toContain(waiting.runId);
 
-    const stillWaiting = await store.readRun(waiting.runId);
+    const stillWaiting = await store.readRun(LOCAL_OWNER, waiting.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -1022,10 +1022,10 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
       taskYaml: "id: orphan\ngoal: stuck\n",
       taskId: "orphan",
     });
-    await store.appendStageEvent(runOrphan.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, runOrphan.runId, "clarify", {
       event: "started",
     });
-    await store.updateRunStatus(runOrphan.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, runOrphan.runId, "running");
 
     const store2 = createRunStore({ rootDir: root });
     const agent2 = scriptedFakeAgent([
@@ -1059,13 +1059,13 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(manager.getActiveRunIds()).toContain(runWaiting.runId);
     expect(manager.getActiveRunIds()).not.toContain(runOrphan.runId);
 
-    const orphanDetail = await store2.readRun(runOrphan.runId);
+    const orphanDetail = await store2.readRun(LOCAL_OWNER, runOrphan.runId);
     expect(orphanDetail.status).toBe("running");
     expect(
       orphanDetail.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("interrupted");
 
-    const stillWaiting = await store2.readRun(runWaiting.runId);
+    const stillWaiting = await store2.readRun(LOCAL_OWNER, runWaiting.runId);
     expect(
       stillWaiting.stages.find((s) => s.stage_id === "clarify")?.status,
     ).toBe("waiting_for_input");
@@ -1078,7 +1078,7 @@ describe("parallel pipeline runs (U4 attach + multi-wait)", () => {
     expect(delivered.ok).toBe(true);
 
     await waitFor(async () => {
-      const detail = await store2.readRun(runWaiting.runId);
+      const detail = await store2.readRun(LOCAL_OWNER, runWaiting.runId);
       return detail.status === "succeeded";
     });
   });

@@ -7,6 +7,7 @@ import type {
 import { instancesOfDefinition } from "../runstore/pipelineDagSnapshot.js";
 import type { ResolvedPipelineDag } from "../types/pipeline.js";
 import { collectDownstreamStageIds } from "./dagTraversal.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 function asDagSnapshot(dag: ResolvedPipelineDag): RunPipelineDagSnapshot {
   const snapshot = dag as RunPipelineDagSnapshot;
@@ -132,6 +133,7 @@ export function cloneInstanceIdsForForkParent(
 
 export async function backfillActiveGenerationIfNeeded(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   options: {
     dag: ResolvedPipelineDag;
@@ -139,7 +141,7 @@ export async function backfillActiveGenerationIfNeeded(
   },
 ): Promise<ForkGenerationRecord | undefined> {
   const { dag, forkParentStageId } = options;
-  const existing = await store.listForkGenerations(runId, {
+  const existing = await store.listForkGenerations(owner, runId, {
     forkParentStageId,
   });
   if (existing.some((g) => g.status === "active")) {
@@ -151,7 +153,7 @@ export async function backfillActiveGenerationIfNeeded(
     (max, g) => Math.max(max, g.generation_number),
     0,
   );
-  return store.createForkGeneration(runId, {
+  return store.createForkGeneration(owner, runId, {
     generation_id: randomUUID(),
     fork_parent_stage_id: forkParentStageId,
     generation_number: maxNumber + 1,
@@ -203,6 +205,7 @@ export function forkParentForNeedsStage(
 
 export async function supersedeActiveGenerations(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   options: {
     dag: ResolvedPipelineDag;
@@ -216,14 +219,14 @@ export async function supersedeActiveGenerations(
   const supersededGenerations: ForkGenerationRecord[] = [];
 
   for (const forkParentStageId of options.forkParentStageIds) {
-    await backfillActiveGenerationIfNeeded(store, runId, {
+    await backfillActiveGenerationIfNeeded(store, owner, runId, {
       dag: options.dag,
       forkParentStageId,
     });
-    const gens = await store.listForkGenerations(runId, { forkParentStageId });
+    const gens = await store.listForkGenerations(owner, runId, { forkParentStageId });
     for (const gen of gens) {
       if (gen.status !== "active") continue;
-      await store.updateForkGeneration(runId, gen.generation_id, {
+      await store.updateForkGeneration(owner, runId, gen.generation_id, {
         status: "superseded",
       });
       supersededGenerations.push({ ...gen, status: "superseded" });
@@ -238,6 +241,7 @@ export async function supersedeActiveGenerations(
 
 export async function retireCohortsForRoute(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   dag: ResolvedPipelineDag;
   routeStageIds: readonly string[];
@@ -245,12 +249,14 @@ export async function retireCohortsForRoute(options: {
   supersededCloneIds: ReadonlySet<string>;
   forkParentIds: string[];
 }> {
+  const { owner } = options;
   const forkParentIds = routeRelatedForkParentIds(
     options.dag,
     options.routeStageIds,
   );
   const { supersededCloneIds } = await supersedeActiveGenerations(
     options.store,
+    owner,
     options.runId,
     {
       dag: options.dag,
@@ -262,17 +268,19 @@ export async function retireCohortsForRoute(options: {
 
 export async function collectSupersededCloneIdsForRoute(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   dag: ResolvedPipelineDag;
   routeStageIds: readonly string[];
 }): Promise<ReadonlySet<string>> {
+  const { owner } = options;
   const forkParentIds = routeRelatedForkParentIds(
     options.dag,
     options.routeStageIds,
   );
   const supersededCloneIds = new Set<string>();
   for (const parentId of forkParentIds) {
-    const gens = await options.store.listForkGenerations(options.runId, {
+    const gens = await options.store.listForkGenerations(owner, options.runId, {
       forkParentStageId: parentId,
     });
     for (const gen of gens) {
@@ -287,6 +295,7 @@ export async function collectSupersededCloneIdsForRoute(options: {
 
 export async function createGenerationForFanout(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   options: {
     replayId?: string;
@@ -294,14 +303,14 @@ export async function createGenerationForFanout(
     cloneStageIds: string[];
   },
 ): Promise<ForkGenerationRecord> {
-  const existing = await store.listForkGenerations(runId, {
+  const existing = await store.listForkGenerations(owner, runId, {
     forkParentStageId: options.forkParentStageId,
   });
   const maxNumber = existing.reduce(
     (max, g) => Math.max(max, g.generation_number),
     0,
   );
-  return store.createForkGeneration(runId, {
+  return store.createForkGeneration(owner, runId, {
     generation_id: randomUUID(),
     ...(options.replayId !== undefined ? { replay_id: options.replayId } : {}),
     fork_parent_stage_id: options.forkParentStageId,
@@ -313,12 +322,14 @@ export async function createGenerationForFanout(
 
 export async function mintCohortForFanout(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   replayId?: string;
   forkParent: string;
   cloneStageIds: string[];
 }): Promise<ForkGenerationRecord> {
-  return createGenerationForFanout(options.store, options.runId, {
+  const { owner } = options;
+  return createGenerationForFanout(options.store, owner, options.runId, {
     ...(options.replayId !== undefined ? { replayId: options.replayId } : {}),
     forkParentStageId: options.forkParent,
     cloneStageIds: options.cloneStageIds,
@@ -327,20 +338,22 @@ export async function mintCohortForFanout(options: {
 
 export async function activeCloneIdsForParent(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   forkParentStageId: string,
 ): Promise<Set<string> | null> {
   return cloneIdsFromActiveCohort(
-    await activeCohortForParent(store, runId, forkParentStageId),
+    await activeCohortForParent(store, owner, runId, forkParentStageId),
   );
 }
 
 export async function activeCohortForParent(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   forkParentStageId: string,
 ): Promise<ActiveCohort> {
-  const gens = await store.listForkGenerations(runId, { forkParentStageId });
+  const gens = await store.listForkGenerations(owner, runId, { forkParentStageId });
   if (gens.length === 0) return { kind: "untracked" };
   const active = gens.filter((g) => g.status === "active");
   if (active.length === 0) return { kind: "awaiting_mint" };
@@ -355,11 +368,13 @@ export async function activeCohortForParent(
 
 export async function selectActiveInput(options: {
   store: RunStore;
+  owner: OwnerScope;
   runId: string;
   dag: ResolvedPipelineDag;
   needsStageId: string;
   scheduleOverride?: ReadonlyMap<string, ReadonlySet<string>>;
 }): Promise<ActiveCohort> {
+  const { owner } = options;
   const forkParentId = forkParentForNeedsStage(
     options.dag,
     options.needsStageId,
@@ -374,17 +389,18 @@ export async function selectActiveInput(options: {
     return activeCohortFromCloneIds(tracked);
   }
 
-  return activeCohortForParent(options.store, options.runId, forkParentId);
+  return activeCohortForParent(options.store, owner, options.runId, forkParentId);
 }
 
 export async function forkCohortMapsFromStore(
   store: Pick<RunStore, "listForkGenerations">,
+  owner: OwnerScope,
   runId: string,
 ): Promise<{
   supersededCloneIds: Set<string>;
   cohortByForkParent: Map<string, Set<string>>;
 }> {
-  const gens = await store.listForkGenerations(runId);
+  const gens = await store.listForkGenerations(owner, runId);
   const supersededCloneIds = new Set<string>();
   const cohortByForkParent = new Map<string, Set<string>>();
   for (const gen of gens) {

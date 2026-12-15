@@ -9,7 +9,7 @@ import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
 import { createHost, CreateHostError, type StageflowHost } from "../src/host/index.js";
 import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
 import type { ModelAccess, OpenModelRuntimeInput } from "../src/models/modelAccess.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
 import { sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
 import type { RunMeta } from "../src/runstore/port.js";
@@ -56,9 +56,9 @@ async function poll(check: () => boolean | Promise<boolean>, label: string): Pro
 /** A run store whose methods touch a JavaScript private field, as a caller's own class might. */
 class PrivateFieldRunStore extends MemoryRunStore {
   #metaReads = 0;
-  override async readRunMeta(runId: string): Promise<RunMeta> {
+  override async readRunMeta(owner: OwnerScope, runId: string): Promise<RunMeta> {
     this.#metaReads += 1;
-    return super.readRunMeta(runId);
+    return super.readRunMeta(owner, runId);
   }
   get metaReads(): number {
     return this.#metaReads;
@@ -152,9 +152,9 @@ describe("createHost injected services", () => {
       projectRoot: FIXTURES_ROOT,
     });
     if (!started.ok) throw new Error(started.reason);
-    await poll(async () => (await host.store.readRun(started.runId)).status === "succeeded", "run succeeds");
+    await poll(async () => (await host.store.readRun(LOCAL_OWNER, started.runId)).status === "succeeded", "run succeeds");
     expect(run.metaReads).toBeGreaterThan(0);
-    const hash = (await host.store.readRunMeta(started.runId)).catalog_revision;
+    const hash = (await host.store.readRunMeta(LOCAL_OWNER, started.runId)).catalog_revision;
     expect(hash).toBeTruthy();
     expect(await revisions.getPipelineRevision(LOCAL_OWNER, hash!)).toBeDefined();
     expect(await run.revisions.getPipelineRevision(LOCAL_OWNER, hash!)).toBeUndefined();

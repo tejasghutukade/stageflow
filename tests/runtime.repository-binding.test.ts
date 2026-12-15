@@ -148,7 +148,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.repository).toBe("acme/api");
     expect(meta.ref).toBe("main");
     expect(meta.resolved_sha).toBe(sha);
@@ -243,7 +243,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       expect(result.status).toBe(404);
     }
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
     const cache = bareCachePath("acme/api");
     expect(worktreeList(cache)).not.toMatch(/worktrees\//);
@@ -291,7 +291,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       expect(result.reason).toMatch(/injected createRun failure/);
     }
 
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs).toHaveLength(0);
     const cache = bareCachePath("acme/api");
     expect(worktreeList(cache)).not.toMatch(/worktrees\//);
@@ -319,9 +319,9 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       runBranch: "stageflow/run-test",
       checkoutRoot: leasedPath,
     });
-    await store.updateRunStatus(created.runId, "running");
-    await store.appendStageEvent(created.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(created.runId, "clarify", {
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", {
       event: "waiting_for_input",
       prompt: "need input",
     });
@@ -380,7 +380,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     if (!first.ok) return;
     await first.done;
     await waitUntilIdle(manager);
-    const firstMeta = await store.readRunMeta(first.runId);
+    const firstMeta = await store.readRunMeta(LOCAL_OWNER, first.runId);
     expect(firstMeta.resolved_sha).toBe(firstSha);
 
     await writeFile(path.join(source, "README"), "moved tip\n");
@@ -392,7 +392,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     const tipRerun = await manager.rerun(first.runId, { owner: LOCAL_OWNER });
     expect(tipRerun.ok).toBe(true);
     if (!tipRerun.ok) return;
-    const tipMeta = await store.readRunMeta(tipRerun.runId);
+    const tipMeta = await store.readRunMeta(LOCAL_OWNER, tipRerun.runId);
     expect(tipMeta.ref).toBe("main");
     expect(tipMeta.resolved_sha).toBe(tipSha);
     await tipRerun.done;
@@ -401,7 +401,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     const pinnedOk = await manager.rerun(first.runId, { owner: LOCAL_OWNER, pinned: true });
     expect(pinnedOk.ok).toBe(true);
     if (!pinnedOk.ok) return;
-    const pinnedMeta = await store.readRunMeta(pinnedOk.runId);
+    const pinnedMeta = await store.readRunMeta(LOCAL_OWNER, pinnedOk.runId);
     expect(pinnedMeta.ref).toBe("main");
     expect(pinnedMeta.resolved_sha).toBe(firstSha);
     await pinnedOk.done;
@@ -427,7 +427,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       expect(pinnedMiss.code).toBe("pinned_sha_unavailable");
       expect(pinnedMiss.status).toBe(404);
     }
-    const runs = await store.listRuns();
+    const runs = await store.listRuns(LOCAL_OWNER);
     expect(runs.filter((r) => r.binding.kind === "repository").length).toBeGreaterThanOrEqual(1);
     // No new run was created for the failed pinned start
     expect(runs.some((r) => r.run_id !== ghost.runId && r.binding.resolved_sha === "b".repeat(40))).toBe(
@@ -454,7 +454,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    const meta = await store.readRunMeta(result.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, result.runId);
     expect(meta.resolved_sha).toBe(sha);
     expect(meta.repository).toBeUndefined();
     await result.done;

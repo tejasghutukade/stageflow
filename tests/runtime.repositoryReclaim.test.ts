@@ -276,9 +276,9 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
       await createBoundStoreRun({ runId: "run-succeed-wt" });
     expect(existsSync(checkoutRoot)).toBe(true);
 
-    await writeTerminalRunStatus(store, runId, "succeeded");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, runId, "succeeded");
 
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("succeeded");
     expect(existsSync(checkoutRoot)).toBe(false);
     expect(branchList(cachePath, runBranch)).toContain(runBranch);
@@ -290,14 +290,14 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
   it("syncRunStatusFromStages derived succeeded reclaims the worktree", async () => {
     const { store, runId, cachePath, checkoutRoot, runBranch } =
       await createBoundStoreRun({ runId: "run-sync-succeed" });
-    await store.appendStageEvent(runId, "build", { event: "started" });
-    await store.appendStageEvent(runId, "build", { event: "succeeded" });
-    await store.updateRunStatus(runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "build", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "build", { event: "succeeded" });
+    await store.updateRunStatus(LOCAL_OWNER, runId, "running");
     expect(existsSync(checkoutRoot)).toBe(true);
 
-    await syncRunStatusFromStages(store, runId);
+    await syncRunStatusFromStages(store, LOCAL_OWNER, runId);
 
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("succeeded");
     expect(existsSync(checkoutRoot)).toBe(false);
     expect(branchList(cachePath, runBranch)).toContain(runBranch);
@@ -310,8 +310,8 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
       runId: "run-reclaim-throw",
     });
     const orig = store.readRunMeta.bind(store);
-    vi.spyOn(store, "readRunMeta").mockImplementation(async (id) => {
-      const meta = await orig(id);
+    vi.spyOn(store, "readRunMeta").mockImplementation(async (owner, id) => {
+      const meta = await orig(owner, id);
       if (meta.status === "succeeded") {
         throw new Error("reclaim boom");
       }
@@ -319,11 +319,11 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
     });
 
     await expect(
-      writeTerminalRunStatus(store, runId, "succeeded"),
+      writeTerminalRunStatus(store, LOCAL_OWNER, runId, "succeeded"),
     ).resolves.toBeUndefined();
 
     vi.mocked(store.readRunMeta).mockRestore();
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("succeeded");
     expect(existsSync(checkoutRoot)).toBe(true);
   });
@@ -332,17 +332,17 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
     const { store, runId, checkoutRoot } = await createBoundStoreRun({
       runId: "run-multi-stage",
     });
-    await store.appendStageEvent(runId, "stage1", { event: "started" });
-    await store.appendStageEvent(runId, "stage1", { event: "succeeded" });
-    await store.updateRunStatus(runId, "running");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "stage1", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "stage1", { event: "succeeded" });
+    await store.updateRunStatus(LOCAL_OWNER, runId, "running");
     expect(existsSync(checkoutRoot)).toBe(true);
 
-    await store.appendStageEvent(runId, "stage2", { event: "started" });
-    await store.appendStageEvent(runId, "stage2", { event: "succeeded" });
-    await writeTerminalRunStatus(store, runId, "succeeded");
+    await store.appendStageEvent(LOCAL_OWNER, runId, "stage2", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, runId, "stage2", { event: "succeeded" });
+    await writeTerminalRunStatus(store, LOCAL_OWNER, runId, "succeeded");
 
     expect(existsSync(checkoutRoot)).toBe(false);
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("succeeded");
     expect(meta.checkout_root).toBe(checkoutRoot);
   });
@@ -351,11 +351,11 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
     const { store, runId, checkoutRoot, cachePath, runBranch } =
       await createBoundStoreRun({ runId: "run-fail-keep" });
 
-    await writeTerminalRunStatus(store, runId, "failed");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, runId, "failed");
 
     expect(existsSync(checkoutRoot)).toBe(true);
     expect(branchList(cachePath, runBranch)).toContain(runBranch);
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("failed");
   });
 
@@ -363,27 +363,27 @@ describe.skipIf(!gitAvailable)("reclaim on run succeeded (U2)", () => {
     const { store, runId, checkoutRoot } = await createBoundStoreRun({
       runId: "run-cancel-keep",
     });
-    await store.updateRunStatus(runId, "cancelled");
-    await store.setCancelReason(runId, "operator cancelled");
+    await store.updateRunStatus(LOCAL_OWNER, runId, "cancelled");
+    await store.setCancelReason(LOCAL_OWNER, runId, "operator cancelled");
 
-    await writeTerminalRunStatus(store, runId, "succeeded");
+    await writeTerminalRunStatus(store, LOCAL_OWNER, runId, "succeeded");
 
     expect(existsSync(checkoutRoot)).toBe(true);
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.status).toBe("cancelled");
   });
 
   it("reclaimWorkspaceOnRunSucceeded is idempotent when worktree already gone", async () => {
     const { store, runId, checkoutRoot, cachePath, runBranch } =
       await createBoundStoreRun({ runId: "run-idempotent" });
-    await reclaimWorkspaceOnRunSucceeded(store, runId);
+    await reclaimWorkspaceOnRunSucceeded(store, LOCAL_OWNER, runId);
     expect(existsSync(checkoutRoot)).toBe(false);
     expect(branchList(cachePath, runBranch)).toContain(runBranch);
 
     await expect(
-      reclaimWorkspaceOnRunSucceeded(store, runId),
+      reclaimWorkspaceOnRunSucceeded(store, LOCAL_OWNER, runId),
     ).resolves.toBeUndefined();
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.checkout_root).toBe(checkoutRoot);
     expect(meta.slimmed_at).toBeUndefined();
   });

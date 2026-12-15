@@ -11,6 +11,7 @@ import { forbiddenWriteTarget } from "../src/agents/policy.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { mcpCall } from "./helpers/mcpCall.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const MODEL = "anthropic/claude-sonnet-4-5";
 
 const REQUIRED_IO = {
@@ -37,7 +38,7 @@ catalog:
   );
   clearFindProjectRootCacheForTests();
   const store = createRunStore({ rootDir: storeRoot });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const { server } = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd: root,

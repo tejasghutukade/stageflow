@@ -91,7 +91,7 @@ describe("live program budgets", () => {
     process.env.STAGEFLOW_HOME = home;
     resetGlobalStageflowHomeForTests();
     const store = createRunStore({ rootDir: home });
-    const registered = await store.ensureProject(project);
+    const registered = await store.ensureProject(LOCAL_OWNER, project);
     cleanups.push(async () => {
       await store.close().catch(() => undefined);
       await rm(home, { recursive: true, force: true });
@@ -127,7 +127,7 @@ describe("live program budgets", () => {
     const bindings = ids.map((id) => ({ id: `b_${id}`, function: id, args: {} }));
     validateProgram(program);
     const db = sqliteConnectionFromStore(store)!;
-    const roots = await catalogRootsForArtifacts(store);
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     const live = manifest(program, bindings);
     const calls: string[] = [];
     const started = performance.now();

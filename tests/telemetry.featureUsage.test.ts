@@ -191,11 +191,11 @@ describe("feature usage call sites", () => {
       close: async () => {},
     };
     const request = { kind: "free_text", id: "prompt-1", message: SECRET };
-    const first = hitl.enterWait(run.runId, "clarify", handle, request);
+    const first = hitl.enterWait(LOCAL_OWNER, run.runId, "clarify", handle, request);
     await vi.waitFor(() => expect(hitl.hasLiveWait(run.runId, "clarify")).toBe(true));
     hitl.clearLiveWait(run.runId, "clarify");
     await first.catch(() => undefined);
-    const second = hitl.enterWait(run.runId, "clarify", handle, request);
+    const second = hitl.enterWait(LOCAL_OWNER, run.runId, "clarify", handle, request);
     await vi.waitFor(() => expect(hitl.hasLiveWait(run.runId, "clarify")).toBe(true));
     hitl.clearLiveWait(run.runId, "clarify");
     await second.catch(() => undefined);
@@ -371,9 +371,9 @@ connections:
     resetGlobalStageflowHomeForTests();
     const store = createRunStore({ rootDir: home });
     try {
-      const registered = await store.ensureProject(project);
+      const registered = await store.ensureProject(LOCAL_OWNER, project);
       const db = sqliteConnectionFromStore(store)!;
-      const roots = await catalogRootsForArtifacts(store);
+      const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
       const body = {
         ownerScope: LOCAL_OWNER, owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
         projectRoot: registered,

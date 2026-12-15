@@ -25,7 +25,7 @@ import type { ResolvedPipelineDag } from "../src/types/pipeline.js";
 import type { StageConfig } from "../src/types/stage.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import type { TaskFile } from "../src/types/task.js";
-import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -111,12 +111,12 @@ async function seedSucceeded(
   stageId: string,
   envelope: StageEnvelope,
 ): Promise<void> {
-  await store.ensureStageWorkspace(runId, stageId);
-  await store.createStageExecution(runId, stageId);
-  await store.appendStageEvent(runId, stageId, { event: "started" });
-  await store.appendStageEvent(runId, stageId, { event: "succeeded" });
-  await store.writeEnvelope(runId, stageId, envelope);
-  await store.updateStageExecution(runId, stageId, 1, {
+  await store.ensureStageWorkspace(LOCAL_OWNER, runId, stageId);
+  await store.createStageExecution(LOCAL_OWNER, runId, stageId);
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" });
+  await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" });
+  await store.writeEnvelope(LOCAL_OWNER, runId, stageId, envelope);
+  await store.updateStageExecution(LOCAL_OWNER, runId, stageId, 1, {
     status: "succeeded",
     envelope,
   });
@@ -124,7 +124,7 @@ async function seedSucceeded(
 
 type OpenOverrides = Omit<
   Parameters<typeof openStageAttempt>[0],
-  "agent" | "store" | "runId" | "task" | "workspaceDir" | "dag"
+  "agent" | "store" | "owner" | "runId" | "task" | "workspaceDir" | "dag"
 > & { dag?: ResolvedPipelineDag };
 
 /** A fresh store + run with a recording agent; `open` calls openStageAttempt with defaults filled in. */
@@ -143,6 +143,7 @@ async function bootHarness(
     ...runArgs,
   } as Parameters<typeof store.createRun>[0]);
   const { agent, opened } = recordingAgent();
+  const owner = (runArgs.owner as OwnerScope | undefined) ?? LOCAL_OWNER;
   return {
     store,
     run,
@@ -151,6 +152,7 @@ async function bootHarness(
       openStageAttempt({
         agent,
         store,
+        owner,
         runId: run.runId,
         task: taskOverride,
         workspaceDir: run.workspaceDir,
@@ -319,8 +321,8 @@ describe("openStageAttempt", () => {
       ...envelopeOf("from-clarify", {}),
       artifacts: ["stages/clarify/attempts/1/artifacts/a.md"],
     };
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", parent);
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", parent);
 
     const result = await open({
       stage: loaded.stages.find((s) => s.id === "design-doc")!,
@@ -459,7 +461,7 @@ describe("openStageAttempt", () => {
       "sf-boot-trail-",
       factoryCwd,
     );
-    await store.ensureStageWorkspace(run.runId, "clarify");
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "clarify");
     const prompt: AskOperatorPrompt = {
       kind: "artifact_backed",
       id: "plan-1",
@@ -471,10 +473,10 @@ describe("openStageAttempt", () => {
       kind: "artifact_backed",
       decision: "accept",
     };
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt, {
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt, {
       attempt: 1,
     });
-    await appendOperatorAnswer(store, run.runId, "clarify", accept, {
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", accept, {
       attempt: 1,
     });
 
@@ -490,10 +492,10 @@ describe("openStageAttempt", () => {
     // Attempt-scoped: attempt 1's prompt/answer must not leak into attempt 2.
     expect(await reader?.()).toEqual([]);
 
-    await appendOperatorPrompt(store, run.runId, "clarify", prompt, {
+    await appendOperatorPrompt(store, LOCAL_OWNER, run.runId, "clarify", prompt, {
       attempt: 2,
     });
-    await appendOperatorAnswer(store, run.runId, "clarify", accept, {
+    await appendOperatorAnswer(store, LOCAL_OWNER, run.runId, "clarify", accept, {
       attempt: 2,
     });
     expect(await reader?.()).toEqual([{ prompt, answer: accept }]);
@@ -575,7 +577,7 @@ describe("openStageAttempt", () => {
         cwd: path.resolve(factoryCwd),
       },
     });
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.config_origins).toEqual([
       {
         name: "github",
@@ -643,7 +645,7 @@ describe("openStageAttempt", () => {
       command: "npx",
       cwd: path.resolve(checkout),
     });
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.config_origins).toEqual([
       {
         name: "github",
@@ -817,8 +819,9 @@ describe("openStageAttempt", () => {
         "sf-boot-prior-",
         factoryCwd,
       );
-      await store.createStageExecution(run.runId, "clarify");
+      await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
       await store.writeEnvelope(
+        LOCAL_OWNER,
         run.runId,
         "clarify",
         envelopeOf("from-parent", payload),
@@ -966,6 +969,7 @@ describe("openStageAttempt — stream-log wiring", () => {
     const result = await openStageAttempt({
       agent,
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stage: stage("clarify"),
       task,
@@ -1001,6 +1005,7 @@ describe("openStageAttempt — stream-log wiring", () => {
     const result = await openStageAttempt({
       agent,
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stage: stage("clarify"),
       task,

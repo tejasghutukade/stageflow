@@ -58,24 +58,24 @@ async function seedRun(
   });
 
   for (const stageId of stageIds) {
-    await store.ensureStageWorkspace(created.runId, stageId);
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, stageId);
     if (!completeStages && stageId !== stageIds[0]) {
       continue;
     }
-    await store.createStageExecution(created.runId, stageId);
-    await store.appendStageEvent(created.runId, stageId, { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, created.runId, stageId);
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "started" });
     if (completeStages) {
-      await store.appendStageEvent(created.runId, stageId, { event: "succeeded" });
+      await store.appendStageEvent(LOCAL_OWNER, created.runId, stageId, { event: "succeeded" });
     }
     const envelope = options.envelopes?.[stageId];
     if (envelope) {
-      await store.writeEnvelope(created.runId, stageId, envelope);
+      await store.writeEnvelope(LOCAL_OWNER, created.runId, stageId, envelope);
     }
   }
 
   const runStatus = options.runStatus ?? "succeeded";
   if (runStatus !== "created") {
-    await store.updateRunStatus(created.runId, runStatus);
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, runStatus);
   }
 
   return { runId: created.runId, store };
@@ -106,7 +106,7 @@ describe("runRunsCommand inspect/wait", () => {
       io: cap.io,
     });
     expect(code).toBe(0);
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     const parsed = JSON.parse(cap.stdout.join("\n")) as { runs: unknown };
     expect(parsed.runs).toEqual(listed);
     expect(listed.map((r) => r.run_id)).toContain(runId);
@@ -142,7 +142,7 @@ describe("runRunsCommand inspect/wait", () => {
       io: cap.io,
     });
     expect(code).toBe(0);
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.status).toBe("running");
     const parsed = JSON.parse(cap.stdout.join("\n"));
     expect(parsed).toEqual(projectRun(detail));
@@ -222,7 +222,7 @@ describe("runRunsCommand inspect/wait", () => {
   it("verify prints one stage's completion-check history", async () => {
     const projectRoot = await mkdtemp(path.join(tmpdir(), "sf-runs-verify-"));
     const { runId, store } = await seedRun(projectRoot, { stageIds: ["stage-a"] });
-    await store.upsertVerificationCheckResult(runId, "stage-a", {
+    await store.upsertVerificationCheckResult(LOCAL_OWNER, runId, "stage-a", {
       check_id: "tests",
       check_type: "command",
       status: "passed",
@@ -269,17 +269,17 @@ describe("runRunsCommand inspect/wait", () => {
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: dag,
     });
-    await store.createStageExecution(created.runId, "verify");
-    await store.appendStageEvent(created.runId, "verify", { event: "started" });
-    await store.appendStageEvent(created.runId, "verify", {
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "verify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "verify", {
       event: "failed",
       reason: "Completion verification failed: tests",
     });
-    await store.updateStageExecution(created.runId, "verify", 1, {
+    await store.updateStageExecution(LOCAL_OWNER, created.runId, "verify", 1, {
       status: "failed",
       verification_outcome: "failed",
     });
-    await store.updateRunStatus(created.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "failed");
 
     const service = await startTestService(store, scriptedFakeAgent([]), projectRoot);
     try {
@@ -320,18 +320,19 @@ describe("runRunsCommand inspect/wait", () => {
       id: "prompt-1",
       message: "Module name?",
     };
-    await store.ensureStageWorkspace(created.runId, "clarify");
-    await store.createStageExecution(created.runId, "clarify");
-    await store.appendStageEvent(created.runId, "clarify", { event: "started" });
+    await store.ensureStageWorkspace(LOCAL_OWNER, created.runId, "clarify");
+    await store.createStageExecution(LOCAL_OWNER, created.runId, "clarify");
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", { event: "started" });
     await store.appendStageEvent(
+      LOCAL_OWNER,
       created.runId,
       "clarify",
       operatorPromptEvent(prompt),
     );
-    await store.appendStageEvent(created.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, created.runId, "clarify", {
       event: "waiting_for_input",
     });
-    await store.updateRunStatus(created.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
     const cap = captureIo();
     const code = await runRunsCommand(["waiting", "--json"], {
@@ -352,7 +353,7 @@ describe("runRunsCommand inspect/wait", () => {
         }),
       ]),
     );
-    const meta = await store.readRunMeta(created.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, created.runId);
     expect(meta.status).toBe("running");
   });
 
@@ -383,7 +384,7 @@ describe("runRunsCommand inspect/wait", () => {
       completeStages: false,
       runStatus: "running",
     });
-    const before = await store.readRun(runId);
+    const before = await store.readRun(LOCAL_OWNER, runId);
     const cap = captureIo();
     const code = await runRunsCommand(
       ["wait", "--run", runId, "--timeout-ms", "1000", "--json"],
@@ -396,7 +397,7 @@ describe("runRunsCommand inspect/wait", () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.reason).toBe("timeout");
-    const after = await store.readRun(runId);
+    const after = await store.readRun(LOCAL_OWNER, runId);
     expect(after.status).toBe(before.status);
   });
 
@@ -468,7 +469,7 @@ describe("runRunsCommand inspect/wait", () => {
       completeStages: false,
       runStatus: "running",
     });
-    const before = await store.readRun(runId);
+    const before = await store.readRun(LOCAL_OWNER, runId);
     const controller = new AbortController();
     controller.abort();
     const cap = captureIo();
@@ -488,7 +489,7 @@ describe("runRunsCommand inspect/wait", () => {
     };
     expect(parsed.error).toMatch(/abort/i);
     expect(parsed.code).toBe("aborted");
-    const after = await store.readRun(runId);
+    const after = await store.readRun(LOCAL_OWNER, runId);
     expect(after.status).toBe(before.status);
   });
 

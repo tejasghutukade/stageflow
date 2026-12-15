@@ -35,7 +35,7 @@ export function registerRunResources(
     "run",
     new ResourceTemplate(RUN_RESOURCE_URI_TEMPLATE, {
       list: async () => {
-        const runs = await storeDep(() => store.listRuns({ owner: getRequestOwner() }));
+        const runs = await storeDep(() => store.listRuns(getRequestOwner()));
         return {
           resources: runs.map((run) => ({
             uri: runResourceUri(run.run_id),
@@ -57,7 +57,7 @@ export function registerRunResources(
       }
       if (await runHiddenFrom(store, runId, getRequestOwner())) throw new ResourceNotFoundError(uri.href);
       try {
-        const detail = await storeDep(() => store.readRun(runId));
+        const detail = await storeDep(() => store.readRun(getRequestOwner(), runId));
         const projected = projectRun(detail);
         return {
           contents: [

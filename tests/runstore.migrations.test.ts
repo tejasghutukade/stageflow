@@ -299,7 +299,7 @@ INSERT INTO verification_check_results
 
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     await expect(
-      store.getStageExecution("legacy-run", "verify", 1),
+      store.getStageExecution(LOCAL_OWNER, "legacy-run", "verify", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
 
     const stampedDb = new Database(dbPath);
@@ -365,7 +365,7 @@ INSERT INTO verification_check_results
       ciPrUrl: "https://github.com/acme/repo/pull/7",
       ciJobUrl: "https://github.com/acme/repo/actions/runs/11",
     });
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.checkout_root).toBe(checkout);
     expect(meta.git_sha).toBe("cafe1234");
     expect(meta.ci_pr_url).toBe("https://github.com/acme/repo/pull/7");
@@ -379,6 +379,8 @@ INSERT INTO verification_check_results
       LEGACY_RUNS_DDL +
         LEGACY_EXECUTIONS_DDL +
         `
+INSERT INTO runs (run_id, pipeline_id, task_yaml, status, created_at, updated_at)
+  VALUES ('legacy-run', 'p', 'yaml', 'failed', 't', 't');
 INSERT INTO stage_executions (run_id, stage_id, attempt, status)
   VALUES ('legacy-run', 'verify', 1, 'failed');
 INSERT INTO verification_check_results
@@ -389,7 +391,7 @@ INSERT INTO verification_check_results
 
     const store = createRunStore({ rootDir: root, kind: "sqlite" });
     await expect(
-      store.getStageExecution("legacy-run", "verify", 1),
+      store.getStageExecution(LOCAL_OWNER, "legacy-run", "verify", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
     expect(columnNames(dbPath, "stage_executions")).toContain("verification_outcome");
   });
@@ -408,7 +410,7 @@ VALUES ('legacy-1', 'docs-only', 'id: t\ngoal: g\n', 'succeeded', '2026-01-01T00
     for (let open = 0; open < 2; open += 1) {
       const store = new SqliteRunStore(root);
       await store.ready();
-      const meta = await store.readRunMeta("legacy-1");
+      const meta = await store.readRunMeta(LOCAL_OWNER, "legacy-1");
       expect(meta.pipeline_path).toBeUndefined();
     }
 
@@ -942,7 +944,7 @@ CREATE TABLE runs (
         .filter((c) => c.pk > 0)
         .map((c) => c.name)
         .sort(),
-    ).toEqual(["key", "trigger_id"]);
+    ).toEqual(["key", "owner_scope", "trigger_id"]);
     expect(after.prepare(`SELECT * FROM trigger_adapter_state`).all()).toEqual([]);
     after.close();
   });

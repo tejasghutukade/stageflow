@@ -100,7 +100,7 @@ describe("pipeline DAG snapshot persistence", () => {
       taskId: "t",
       pipelineDag: snapshot as NonNullable<ReturnType<typeof parsePipelineDagSnapshot>>,
     });
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.pipeline_dag?.nodes[1]?.needsEdges).toEqual([
       { id: "a", on: ["succeeded"] },
     ]);
@@ -312,7 +312,7 @@ describe("pipeline DAG snapshot persistence", () => {
       pipelineDag: snapshot,
     });
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.pipeline_dag?.stage_ids).toEqual([
       "clarify",
       "design-doc",
@@ -340,7 +340,7 @@ describe("pipeline DAG snapshot persistence", () => {
       pipelineDag: snapshot,
     });
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.pipeline_track.nodes.map((n) => n.stage_id)).toEqual([
       "gate",
       "finish",
@@ -363,7 +363,7 @@ describe("pipeline DAG snapshot persistence", () => {
       taskYaml: "id: t\ngoal: fan\n",
       pipelineDag: snapshot,
     });
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(
       detail.pipeline_track.edges
         .filter((e) => e.from === "decide")
@@ -426,8 +426,8 @@ describe("appendCloneInstances", () => {
       taskYaml: "id: t\ngoal: g\n",
       pipelineDag: frozen,
     });
-    await store.updatePipelineDag(run.runId, snapshot);
-    const detail = await store.readRun(run.runId);
+    await store.updatePipelineDag(LOCAL_OWNER, run.runId, snapshot);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.pipeline_track.nodes.map((n) => n.stage_id)).toEqual(
       snapshot.stage_ids,
     );

@@ -97,10 +97,10 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(planted.runId, "build", {
+      await store.appendStageEvent(LOCAL_OWNER, planted.runId, "build", {
         event: "started",
       });
-      await store.updateRunStatus(planted.runId, "running");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "running");
 
       const cancelled = await mcpCall(base, "cancel_run", {
         runId: planted.runId,
@@ -112,13 +112,13 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         runId: planted.runId,
       });
 
-      const detail = await store.readRun(planted.runId);
+      const detail = await store.readRun(LOCAL_OWNER, planted.runId);
       expect(detail.status).toBe("cancelled");
       expect(detail.cancel_reason).toBe("mcp stop");
       expect(detail.stages.find((s) => s.stage_id === "build")?.status).toBe(
         "failed",
       );
-      const events = await store.listStageEvents(planted.runId, "build");
+      const events = await store.listStageEvents(LOCAL_OWNER, planted.runId, "build");
       expect(events.find((e) => e.event === "failed")?.reason).toBe(
         OPERATOR_CANCEL_REASON,
       );
@@ -135,7 +135,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(succeeded.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, succeeded.runId, "succeeded");
       const conflict = await mcpCall(base, "cancel_run", {
         runId: succeeded.runId,
         reason: "nope",
@@ -158,10 +158,10 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(planted.runId, "build", {
+      await store.appendStageEvent(LOCAL_OWNER, planted.runId, "build", {
         event: "started",
       });
-      await store.updateRunStatus(planted.runId, "running");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "running");
 
       const res = await fetch(`${base}/api/runs/${planted.runId}/cancel`, {
         method: "POST",
@@ -174,7 +174,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         runId: planted.runId,
       });
 
-      const detail = await store.readRun(planted.runId);
+      const detail = await store.readRun(LOCAL_OWNER, planted.runId);
       expect(detail.status).toBe("cancelled");
       expect(detail.cancel_reason).toBe("rest stop");
     } finally {
@@ -193,10 +193,10 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(planted.runId, "build", {
+      await store.appendStageEvent(LOCAL_OWNER, planted.runId, "build", {
         event: "started",
       });
-      await store.updateRunStatus(planted.runId, "running");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "running");
 
       const cap = captureIo();
       const code = await runRunsCommand(
@@ -224,7 +224,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
         runId: planted.runId,
       });
 
-      const detail = await store.readRun(planted.runId);
+      const detail = await store.readRun(LOCAL_OWNER, planted.runId);
       expect(detail.status).toBe("cancelled");
       expect(detail.cancel_reason).toBe("cli stop");
     } finally {
@@ -283,10 +283,10 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(planted.runId, "build", {
+      await store.appendStageEvent(LOCAL_OWNER, planted.runId, "build", {
         event: "started",
       });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
 
       const deleted = await mcpCall(base, "delete_runs", {
         runId: planted.runId,
@@ -296,7 +296,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         ok: true,
         runId: planted.runId,
       });
-      await expect(store.readRun(planted.runId)).rejects.toThrow(/Run not found/);
+      await expect(store.readRun(LOCAL_OWNER, planted.runId)).rejects.toThrow(/Run not found/);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -313,7 +313,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(terminal.runId, "failed");
+      await store.updateRunStatus(LOCAL_OWNER, terminal.runId, "failed");
       const res = await fetch(`${base}/api/runs/${terminal.runId}`, {
         method: "DELETE",
       });
@@ -322,15 +322,15 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         ok: true,
         runId: terminal.runId,
       });
-      await expect(store.readRun(terminal.runId)).rejects.toThrow(/Run not found/);
+      await expect(store.readRun(LOCAL_OWNER, terminal.runId)).rejects.toThrow(/Run not found/);
 
       const active = await store.createRun({
         owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.appendStageEvent(active.runId, "build", { event: "started" });
-      await store.updateRunStatus(active.runId, "running");
+      await store.appendStageEvent(LOCAL_OWNER, active.runId, "build", { event: "started" });
+      await store.updateRunStatus(LOCAL_OWNER, active.runId, "running");
 
       const conflict = await fetch(`${base}/api/runs/${active.runId}`, {
         method: "DELETE",
@@ -346,7 +346,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         ok: true,
         runId: active.runId,
       });
-      await expect(store.readRun(active.runId)).rejects.toThrow(/Run not found/);
+      await expect(store.readRun(LOCAL_OWNER, active.runId)).rejects.toThrow(/Run not found/);
 
       const missing = await fetch(`${base}/api/runs/no-such-run`, {
         method: "DELETE",
@@ -368,7 +368,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
 
       const cap = captureIo();
       const code = await runRunsCommand(
@@ -388,7 +388,7 @@ describe("MCP/REST/CLI delete_run lifecycle", () => {
         ok: true,
         runId: planted.runId,
       });
-      await expect(store.readRun(planted.runId)).rejects.toThrow(/Run not found/);
+      await expect(store.readRun(LOCAL_OWNER, planted.runId)).rejects.toThrow(/Run not found/);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
@@ -409,7 +409,7 @@ describe("MCP/REST/CLI gc_runs lifecycle", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(planted.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, planted.runId, "succeeded");
       connection
         .prepare(`UPDATE runs SET finished_at = ? WHERE run_id = ?`)
         .run(
@@ -424,7 +424,7 @@ describe("MCP/REST/CLI gc_runs lifecycle", () => {
         purged: [],
         bareCachesEvicted: [],
       });
-      const metaAfterDry = await store.readRunMeta(planted.runId);
+      const metaAfterDry = await store.readRunMeta(LOCAL_OWNER, planted.runId);
       expect(metaAfterDry.slimmed_at).toBeUndefined();
 
       const rest = await fetch(`${base}/api/runs/gc`, {
@@ -455,7 +455,7 @@ describe("MCP/REST/CLI gc_runs lifecycle", () => {
         purged: [],
         bareCachesEvicted: [],
       });
-      const metaAfter = await store.readRunMeta(planted.runId);
+      const metaAfter = await store.readRunMeta(LOCAL_OWNER, planted.runId);
       expect(metaAfter.slimmed_at).toBeDefined();
     } finally {
       await new Promise<void>((resolve, reject) => {

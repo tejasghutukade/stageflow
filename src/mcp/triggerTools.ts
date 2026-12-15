@@ -161,7 +161,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         const triggers = await Promise.all(
           items.map(async (item) => ({
             ...item,
-            adapter_status: await triggerDep(() => readTriggerAdapterStatus(item, store)),
+            adapter_status: await triggerDep(() => readTriggerAdapterStatus(item, store, getRequestOwner())),
           })),
         );
         return textResult({ triggers });
@@ -180,7 +180,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       }
       return textResult({
         ...found,
-        adapter_status: await triggerDep(() => readTriggerAdapterStatus(found, store)),
+        adapter_status: await triggerDep(() => readTriggerAdapterStatus(found, store, getRequestOwner())),
       });
     },
   );
@@ -331,7 +331,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         const patchParsed = parsePatchTriggerBody({ enabled });
         if ("ok" in patchParsed) return textResult({ error: patchParsed.error, status: patchParsed.status }, true);
         const result = await triggerDep(() =>
-          updateTriggerEnabled(cwd, store, id, patchParsed.enabled, {
+          updateTriggerEnabled(cwd, store, getRequestOwner(), id, patchParsed.enabled, {
             projectRootFilter: project_root,
           }),
         );
@@ -352,7 +352,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       const putParsed = parsePutTriggerBody(putBody, id);
       if ("ok" in putParsed) return textResult({ error: putParsed.error, status: putParsed.status }, true);
       const result = await triggerDep(() =>
-        updateTriggerDefinition(cwd, store, id, putParsed, { projectRootFilter: project_root }),
+        updateTriggerDefinition(cwd, store, getRequestOwner(), id, putParsed, { projectRootFilter: project_root }),
       );
       writeAudit(auditLog, {
         caller_id: callerIdFromRequestAuth(),

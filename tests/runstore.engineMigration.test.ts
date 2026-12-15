@@ -7,6 +7,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import { applyPendingMigrations, STORE_MIGRATIONS } from "../src/runstore/sqlite/migrations/index.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -32,7 +33,7 @@ describe("migration 039", () => {
     db.close();
 
     const store = createRunStore({ rootDir: root });
-    const meta = await store.readRunMeta("run-38");
+    const meta = await store.readRunMeta(LOCAL_OWNER, "run-38");
     expect(meta.engine).toBe("current");
     expect(meta.ownerScope).toBe("local");
   });

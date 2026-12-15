@@ -7,6 +7,7 @@ import {
   type DeliverAnswerResult,
   type StageHitlController,
 } from "./controller.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export function resumeInProgressReason(runId: string, stageId: string): string {
   return `Resume already in progress for run ${runId} stage ${stageId}`;
@@ -61,6 +62,7 @@ export type AnswerDeliveryPorts = {
 
 export async function deliverOperatorAnswer(
   ports: AnswerDeliveryPorts,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   opaqueAnswer: OpaqueAnswer,
@@ -81,7 +83,7 @@ export async function deliverOperatorAnswer(
 
   let detail;
   try {
-    detail = await ports.store.readRun(runId);
+    detail = await ports.store.readRun(owner, runId);
   } catch {
     if (!isLive) ports.guard.release(resumeKey);
     return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
@@ -123,6 +125,7 @@ export async function deliverOperatorAnswer(
 
   try {
     const prefix = await ports.hitl.deliverAnswerPrefix(
+      owner,
       runId,
       stageId,
       opaqueAnswer,

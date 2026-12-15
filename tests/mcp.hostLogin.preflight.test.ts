@@ -241,7 +241,7 @@ describe("host-login preflight and sf run --json", () => {
       expect(text).not.toContain("boards.example");
       expect(text).not.toMatch(/access_token|refresh_token|Bearer /);
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(await store.listRuns()).toHaveLength(0);
+      expect(await store.listRuns(LOCAL_OWNER)).toHaveLength(0);
     } finally {
       fetchSpy.mockRestore();
       await store.close();

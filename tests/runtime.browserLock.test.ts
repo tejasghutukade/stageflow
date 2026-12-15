@@ -88,27 +88,28 @@ function launcherFor(
     child.stderr = null;
     child.pid = undefined;
     setTimeout(async () => {
-      await store.appendStageEvent(runId, stageId, { event: "started" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "started" }, { attempt });
       if (behavior === "hang") return;
       if (behavior === "wait") {
-        await store.appendStageEvent(runId, stageId, { event: "waiting_for_input" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "waiting_for_input" }, { attempt });
         span.end = Date.now();
         child.emit("exit", STAGE_WORKER_EXIT.WAITING, null);
         return;
       }
       if (behavior === "fail") {
-        await store.appendStageEvent(runId, stageId, { event: "failed", reason: "boom" }, { attempt });
+        await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "failed", reason: "boom" }, { attempt });
         span.end = Date.now();
         child.emit("exit", 1, null);
         return;
       }
       await store.writeEnvelope(
+        LOCAL_OWNER,
         runId,
         stageId,
         { status: "success", summary: "ok", artifacts: [], payload: {} },
         { attempt },
       );
-      await store.appendStageEvent(runId, stageId, { event: "succeeded" }, { attempt });
+      await store.appendStageEvent(LOCAL_OWNER, runId, stageId, { event: "succeeded" }, { attempt });
       span.end = Date.now();
       child.emit("exit", 0, null);
     }, holdMs);
@@ -214,10 +215,10 @@ describe.each(lockImplementations)("browser profile lock in pipelines: %s", (_n,
     const second = await startRun([withProfile("b", "acct")]);
 
     await waitFor(async () => {
-      const events = await store.listStageEvents(second.runId, "b");
+      const events = await store.listStageEvents(LOCAL_OWNER, second.runId, "b");
       return events.some((e) => "text" in e && /waiting for browser profile/.test(String(e.text)));
     });
-    const events = await store.listStageEvents(second.runId, "b");
+    const events = await store.listStageEvents(LOCAL_OWNER, second.runId, "b");
     const waiting = events.find((e) => "text" in e && /waiting for browser profile/.test(String(e.text)));
     expect(String((waiting as { text: string }).text)).toContain(first.runId);
     expect(spans.filter((s) => s.runId === second.runId)).toHaveLength(0);
@@ -258,19 +259,20 @@ describe.each(lockImplementations)("browser profile lock in pipelines: %s", (_n,
       { maxActiveStagesPerRun: 1 },
     );
     await waitFor(() => spans.some((x) => x.runId === second.runId && x.stageId === "c"));
-    const events = await store.listStageEvents(second.runId, "b");
+    const events = await store.listStageEvents(LOCAL_OWNER, second.runId, "b");
     expect(events.some((e) => "text" in e && /held by run/.test(String(e.text)))).toBe(true);
     expect(spans.filter((x) => x.runId === second.runId && x.stageId === "b")).toHaveLength(0);
     expect((await locks.holder({ scope: "local", name: "acct" }))?.runId).toBe(first.runId);
 
     const held = spans.find((x) => x.runId === first.runId && x.stageId === "a");
     await store.writeEnvelope(
+      LOCAL_OWNER,
       first.runId,
       "a",
       { status: "success", summary: "ok", artifacts: [], payload: {} },
       { attempt: 1 },
     );
-    await store.appendStageEvent(first.runId, "a", { event: "succeeded" }, { attempt: 1 });
+    await store.appendStageEvent(LOCAL_OWNER, first.runId, "a", { event: "succeeded" }, { attempt: 1 });
     if (held) held.end = Date.now();
     children[0]!.emit("exit", 0, null);
 
@@ -348,9 +350,9 @@ describe("stale locks at Host start", () => {
     const locks = createLocalProfileLock();
     const { store, browser } = setup(locks);
     const live = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(live.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, live.runId, "running");
     const done = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
-    await store.updateRunStatus(done.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, done.runId, "failed");
     await locks.acquire({ scope: "local", name: "live" }, { runId: live.runId, stageId: "s" });
     await locks.acquire({ scope: "local", name: "done" }, { runId: done.runId, stageId: "s" });
     await locks.acquire({ scope: "local", name: "gone" }, { runId: "no-such-run", stageId: "s" });

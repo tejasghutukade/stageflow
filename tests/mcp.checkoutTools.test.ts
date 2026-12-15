@@ -82,7 +82,7 @@ describe("checkout visibility tools (U8)", () => {
       checkoutRoot: checkout,
     });
 
-    const changes = await listCheckoutChanges(store, created.runId);
+    const changes = await listCheckoutChanges(store, LOCAL_OWNER, created.runId);
     expect(changes.ok).toBe(true);
     if (!changes.ok) return;
     expect(changes.truncated).toBe(false);
@@ -93,7 +93,7 @@ describe("checkout visibility tools (U8)", () => {
       ]),
     );
 
-    const stat = await getRunDiff(store, created.runId, { mode: "stat" });
+    const stat = await getRunDiff(store, LOCAL_OWNER, created.runId, { mode: "stat" });
     expect(stat.ok).toBe(true);
     if (!stat.ok) return;
     expect(stat.base_sha).toBe(sha);
@@ -102,13 +102,13 @@ describe("checkout visibility tools (U8)", () => {
     expect(stat.untracked).toContain("extra.txt");
     expect(stat.truncated).toBe(false);
 
-    const patch = await getRunDiff(store, created.runId, { mode: "patch" });
+    const patch = await getRunDiff(store, LOCAL_OWNER, created.runId, { mode: "patch" });
     expect(patch.ok).toBe(true);
     if (!patch.ok) return;
     expect(patch.content).toMatch(/diff --git/);
     expect(patch.content).toMatch(/changed/);
 
-    const file = await readCheckoutFileBytes(store, created.runId, "extra.txt");
+    const file = await readCheckoutFileBytes(store, LOCAL_OWNER, created.runId, "extra.txt");
     expect(file.ok).toBe(true);
     if (!file.ok) return;
     expect(file.bytes.toString("utf8")).toBe("new\n");
@@ -126,7 +126,7 @@ describe("checkout visibility tools (U8)", () => {
       taskYaml: "id: a\ngoal: g\n",
       taskId: "a",
     });
-    const result = await listCheckoutChanges(store, created.runId);
+    const result = await listCheckoutChanges(store, LOCAL_OWNER, created.runId);
     expect(result).toMatchObject({
       ok: false,
       code: "run_not_bound",
@@ -149,14 +149,14 @@ describe("checkout visibility tools (U8)", () => {
       checkoutRoot: checkout,
     });
 
-    const changes = await listCheckoutChanges(store, created.runId);
+    const changes = await listCheckoutChanges(store, LOCAL_OWNER, created.runId);
     expect(changes.ok).toBe(true);
     if (!changes.ok) return;
     expect(changes.changes).toEqual([
       { path: "note.txt", status: "untracked" },
     ]);
 
-    const diffResult = await getRunDiff(store, created.runId);
+    const diffResult = await getRunDiff(store, LOCAL_OWNER, created.runId);
     expect(diffResult).toMatchObject({
       ok: false,
       code: "not_a_git_repository",
@@ -174,7 +174,7 @@ describe("checkout visibility tools (U8)", () => {
       taskId: "a",
       checkoutRoot: path.join(storeRoot, "gone-checkout"),
     });
-    const result = await listCheckoutChanges(store, created.runId);
+    const result = await listCheckoutChanges(store, LOCAL_OWNER, created.runId);
     expect(result).toMatchObject({
       ok: false,
       code: "checkout_reclaimed",
@@ -206,16 +206,16 @@ describe("checkout visibility tools (U8)", () => {
     });
 
     await expect(
-      readCheckoutFileBytes(store, created.runId, "escape.txt"),
+      readCheckoutFileBytes(store, LOCAL_OWNER, created.runId, "escape.txt"),
     ).rejects.toThrow(/escapes the checkout/);
     await expect(
-      readCheckoutFileBytes(store, created.runId, ".pi-agent/session.json"),
+      readCheckoutFileBytes(store, LOCAL_OWNER, created.runId, ".pi-agent/session.json"),
     ).rejects.toThrow(/Artifact path denied/);
     await expect(
-      readCheckoutFileBytes(store, created.runId, "auth.json"),
+      readCheckoutFileBytes(store, LOCAL_OWNER, created.runId, "auth.json"),
     ).rejects.toThrow(/Artifact path denied/);
 
-    const ok = await readCheckoutFileBytes(store, created.runId, "ok.txt");
+    const ok = await readCheckoutFileBytes(store, LOCAL_OWNER, created.runId, "ok.txt");
     expect(ok.ok).toBe(true);
   });
 
@@ -238,7 +238,7 @@ describe("checkout visibility tools (U8)", () => {
       checkoutRoot: checkout,
     });
 
-    const patch = await getRunDiff(store, created.runId, {
+    const patch = await getRunDiff(store, LOCAL_OWNER, created.runId, {
       mode: "patch",
       maxBytes: 64,
     });

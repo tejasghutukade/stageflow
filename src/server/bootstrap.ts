@@ -717,7 +717,7 @@ export async function bootstrapStageflowHost(
       );
     }
   }
-  await hostBootCall(() => ensureProjectRootsFromEnv(env, store));
+  await hostBootCall(() => ensureProjectRootsFromEnv(env, store, hostOwner));
   const workspaceCatalog = workspaceCatalogState.ensure(ctx.globalHome);
   rawStore.setArtifactRefresh?.(artifacts.refresh);
   if (!workspaceCatalog.ok) {
@@ -950,6 +950,7 @@ export async function bootstrapStageflowHost(
 
   const emailSource = new EmailSource({
     store,
+    owner: hostOwner,
     cwd,
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.email_source_failed", message),
@@ -1049,6 +1050,7 @@ export async function bootstrapStageflowHost(
   if (agentHost) void evalRunManager.sweepAgentSessions(recoveredEvalRuns);
   const preflightHost = {
     homeDir: ctx.globalHome,
+    owner: hostOwner,
     cwd,
     store,
     manager,
@@ -1121,6 +1123,7 @@ export async function bootstrapStageflowHost(
       host: a2a,
       secrets: a2aSecrets,
       store,
+      owner: hostOwner,
       env: process.env,
       configPath: () => a2aWriteTargetPath(rootDir),
     }),

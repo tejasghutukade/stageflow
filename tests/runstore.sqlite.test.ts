@@ -23,26 +23,26 @@ describe("sqlite run store", () => {
       taskId: "t",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.createStageExecution(run.runId, "clarify");
-    await store.writeEnvelope(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "clarify");
+    await store.writeEnvelope(LOCAL_OWNER, run.runId, "clarify", {
       status: "success",
       summary: "ok",
       artifacts: [],
     });
-    await store.appendStageEvent(run.runId, "clarify", { event: "succeeded" });
-    await store.updateRunStatus(run.runId, "succeeded");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "succeeded" });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.status).toBe("succeeded");
     expect(detail.stages).toHaveLength(1);
     expect(detail.stages[0]?.envelope?.summary).toBe("ok");
     expect(detail.task_yaml).toContain("goal: g");
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     expect(listed.some((r) => r.run_id === run.runId)).toBe(true);
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.checkout_root).toBeUndefined();
     expect(meta.git_sha).toBeUndefined();
     expect(meta.ci_pr_url).toBeUndefined();
@@ -71,7 +71,7 @@ describe("sqlite run store", () => {
     });
     expect(run.runId).toBe(runId);
 
-    const meta = await store.readRunMeta(runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.repository).toBe("acme/api");
     expect(meta.ref).toBe("main");
     expect(meta.resolved_sha).toBe(sha);
@@ -80,7 +80,7 @@ describe("sqlite run store", () => {
     expect(meta.git_author_name).toBe("Stageflow");
     expect(meta.git_author_email).toBe("stageflow@localhost");
 
-    const detail = await store.readRun(runId);
+    const detail = await store.readRun(LOCAL_OWNER, runId);
     expect(detail.binding).toEqual({
       kind: "repository",
       repository: "acme/api",
@@ -90,7 +90,7 @@ describe("sqlite run store", () => {
       checkout_root: checkout,
     });
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     const summary = listed.find((r) => r.run_id === runId);
     expect(summary?.binding).toEqual({
       kind: "repository",
@@ -131,7 +131,7 @@ describe("sqlite run store", () => {
       taskYaml: "id: t\ngoal: g\n",
       ...input,
     });
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect({
       git_sha: meta.git_sha,
       ci_pr_url: meta.ci_pr_url,
@@ -184,11 +184,11 @@ describe("sqlite run store", () => {
     if (sqlite instanceof SqliteRunStore) {
       await sqlite.ready();
     }
-    const detail = await sqlite.readRun(runId);
+    const detail = await sqlite.readRun(LOCAL_OWNER, runId);
     expect(detail.task_id).toBe("legacy");
     expect(detail.stages[0]?.envelope?.summary).toBe("from disk");
     expect(detail.status).toBe("succeeded");
-    const meta = await sqlite.readRunMeta(runId);
+    const meta = await sqlite.readRunMeta(LOCAL_OWNER, runId);
     expect(meta.checkout_root).toBe(checkout);
   });
 
@@ -219,7 +219,7 @@ describe("sqlite run store", () => {
     if (again instanceof SqliteRunStore) {
       await again.ready();
     }
-    const runs = await again.listRuns();
+    const runs = await again.listRuns(LOCAL_OWNER);
     expect(runs.some((r) => r.run_id === "should-not-import")).toBe(false);
     expect(runs.some((r) => r.task_id === "only")).toBe(true);
   });
@@ -234,17 +234,17 @@ describe("sqlite run store", () => {
       taskId: "t",
     });
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "started" });
-    await store.appendStageEvent(run.runId, "clarify", {
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
       event: "waiting_for_input",
     });
 
-    const waiting = await store.readRun(run.runId);
+    const waiting = await store.readRun(LOCAL_OWNER, run.runId);
     expect(waiting.stages[0]?.status).toBe("waiting_for_input");
     expect(waiting.status).toBe("running");
 
-    await store.appendStageEvent(run.runId, "clarify", { event: "resumed" });
-    const resumed = await store.readRun(run.runId);
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", { event: "resumed" });
+    const resumed = await store.readRun(LOCAL_OWNER, run.runId);
     expect(resumed.stages[0]?.status).toBe("running");
     expect(resumed.status).toBe("running");
   });
@@ -264,25 +264,25 @@ describe("sqlite run store", () => {
     const writerC = createRunStore({ rootDir: root, kind: "sqlite" });
 
     await Promise.all([
-      writerA.appendStageEvent(run.runId, "branch-a", { event: "started" }),
-      writerB.appendStageEvent(run.runId, "branch-b", { event: "started" }),
-      writerC.appendStageEvent(run.runId, "branch-c", { event: "started" }),
+      writerA.appendStageEvent(LOCAL_OWNER, run.runId, "branch-a", { event: "started" }),
+      writerB.appendStageEvent(LOCAL_OWNER, run.runId, "branch-b", { event: "started" }),
+      writerC.appendStageEvent(LOCAL_OWNER, run.runId, "branch-c", { event: "started" }),
     ]);
 
     await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
         Promise.all([
-          writerA.appendStageEvent(run.runId, "branch-a", {
+          writerA.appendStageEvent(LOCAL_OWNER, run.runId, "branch-a", {
             event: "message",
             role: "assistant",
             text: `a-${i}`,
           }),
-          writerB.appendStageEvent(run.runId, "branch-b", {
+          writerB.appendStageEvent(LOCAL_OWNER, run.runId, "branch-b", {
             event: "message",
             role: "assistant",
             text: `b-${i}`,
           }),
-          writerC.appendStageEvent(run.runId, "branch-c", {
+          writerC.appendStageEvent(LOCAL_OWNER, run.runId, "branch-c", {
             event: "message",
             role: "assistant",
             text: `c-${i}`,
@@ -291,7 +291,7 @@ describe("sqlite run store", () => {
       ),
     );
 
-    const detail = await primary.readRun(run.runId);
+    const detail = await primary.readRun(LOCAL_OWNER, run.runId);
     const byStage = Object.fromEntries(
       detail.stages.map((s) => [s.stage_id, s.events.length]),
     );
@@ -316,7 +316,7 @@ describe("sqlite run store", () => {
         taskYaml: "id: t\ngoal: g\n",
       });
 
-      const listed = await store.listRuns();
+      const listed = await store.listRuns(LOCAL_OWNER);
       expect(listed.map((r) => r.run_id)).toEqual([b.runId, a.runId]);
     });
 
@@ -333,9 +333,9 @@ describe("sqlite run store", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(failed.runId, "failed");
+      await store.updateRunStatus(LOCAL_OWNER, failed.runId, "failed");
 
-      const listed = await store.listRuns({ status: "failed" });
+      const listed = await store.listRuns(LOCAL_OWNER, { status: "failed" });
       expect(listed.map((r) => r.run_id)).toEqual([failed.runId]);
       expect(listed.every((r) => r.status === "failed")).toBe(true);
       expect(listed.some((r) => r.run_id === running.runId)).toBe(false);
@@ -358,7 +358,7 @@ describe("sqlite run store", () => {
         taskYaml: "id: t\ngoal: g\n",
       });
 
-      const listed = await store.listRuns({ since: cutoff });
+      const listed = await store.listRuns(LOCAL_OWNER, { since: cutoff });
       expect(listed.map((r) => r.run_id)).toEqual([newer.runId]);
       expect(listed.some((r) => r.run_id === older.runId)).toBe(false);
     });
@@ -380,10 +380,10 @@ describe("sqlite run store", () => {
         pipelinePath: path.join(root, "pipelines", "single.pipeline.yaml"),
       });
 
-      const byId = await store.listRuns({ pipeline: "docs-only" });
+      const byId = await store.listRuns(LOCAL_OWNER, { pipeline: "docs-only" });
       expect(byId.map((r) => r.run_id)).toEqual([match.runId]);
 
-      const byPath = await store.listRuns({ pipeline: pipePath });
+      const byPath = await store.listRuns(LOCAL_OWNER, { pipeline: pipePath });
       expect(byPath.map((r) => r.run_id)).toEqual([match.runId]);
     });
 
@@ -395,20 +395,20 @@ describe("sqlite run store", () => {
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(keep.runId, "succeeded");
+      await store.updateRunStatus(LOCAL_OWNER, keep.runId, "succeeded");
       const wrongStatus = await store.createRun({
         owner: LOCAL_OWNER,
         pipelineId: "docs-only",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(wrongStatus.runId, "failed");
+      await store.updateRunStatus(LOCAL_OWNER, wrongStatus.runId, "failed");
       await store.createRun({
         owner: LOCAL_OWNER,
         pipelineId: "single",
         taskYaml: "id: t\ngoal: g\n",
       });
 
-      const listed = await store.listRuns({
+      const listed = await store.listRuns(LOCAL_OWNER, {
         status: "succeeded",
         pipeline: "docs-only",
       });
@@ -430,9 +430,9 @@ describe("sqlite run store", () => {
       taskYaml: "id: t\ngoal: g\n",
       status: "queued",
     });
-    expect((await store.readRunMeta(running.runId)).status).toBe("running");
-    expect((await store.readRunMeta(queued.runId)).status).toBe("queued");
-    const listedQueued = await store.listRuns({ status: "queued" });
+    expect((await store.readRunMeta(LOCAL_OWNER, running.runId)).status).toBe("running");
+    expect((await store.readRunMeta(LOCAL_OWNER, queued.runId)).status).toBe("queued");
+    const listedQueued = await store.listRuns(LOCAL_OWNER, { status: "queued" });
     expect(listedQueued.map((r) => r.run_id)).toEqual([queued.runId]);
   });
 
@@ -453,18 +453,18 @@ describe("sqlite run store", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(run.runId, "succeeded");
-    const stamped = await store.readRunMeta(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
+    const stamped = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(seen).toEqual([
-      { runId: run.runId, status: "succeeded", finishedAt: stamped.finished_at },
+      { owner: LOCAL_OWNER, runId: run.runId, status: "succeeded", finishedAt: stamped.finished_at },
     ]);
-    await store.updateRunStatus(run.runId, "failed");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
     expect(seen).toHaveLength(1);
-    expect((await store.readRunMeta(run.runId)).finished_at).toBe(stamped.finished_at);
-    await store.updateRunStatus(run.runId, "running");
-    await store.updateRunStatus(run.runId, "cancelled");
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).finished_at).toBe(stamped.finished_at);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "cancelled");
     expect(seen.map((event) => event.status)).toEqual(["succeeded", "cancelled"]);
-    expect((await store.readRunMeta(run.runId)).status).toBe("cancelled");
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).status).toBe("cancelled");
 
     fail = true;
     const other = await store.createRun({
@@ -472,8 +472,8 @@ describe("sqlite run store", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.updateRunStatus(other.runId, "failed");
-    expect((await store.readRunMeta(other.runId)).status).toBe("failed");
+    await store.updateRunStatus(LOCAL_OWNER, other.runId, "failed");
+    expect((await store.readRunMeta(LOCAL_OWNER, other.runId)).status).toBe("failed");
     expect(seen).toHaveLength(2);
   });
 
@@ -485,27 +485,27 @@ describe("sqlite run store", () => {
       pipelineId: "docs-only",
       taskYaml: "id: t\ngoal: g\n",
     });
-    expect((await store.readRunMeta(run.runId)).finished_at).toBeUndefined();
+    expect((await store.readRunMeta(LOCAL_OWNER, run.runId)).finished_at).toBeUndefined();
 
-    await store.updateRunStatus(run.runId, "succeeded");
-    const first = await store.readRunMeta(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "succeeded");
+    const first = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(first.finished_at).toBeDefined();
     expect(first.status).toBe("succeeded");
 
     await new Promise((r) => setTimeout(r, 5));
-    await store.updateRunStatus(run.runId, "failed");
-    const second = await store.readRunMeta(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "failed");
+    const second = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(second.status).toBe("failed");
     expect(second.finished_at).toBe(first.finished_at);
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.finished_at).toBe(first.finished_at);
 
-    await store.updateRunStatus(run.runId, "running");
-    const resumed = await store.readRunMeta(run.runId);
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
+    const resumed = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(resumed.status).toBe("running");
     expect(resumed.finished_at).toBeUndefined();
-    expect((await store.readRun(run.runId)).finished_at).toBeUndefined();
+    expect((await store.readRun(LOCAL_OWNER, run.runId)).finished_at).toBeUndefined();
   });
 
   it("threads lifecycle meta fields through readRun and listRuns", async () => {
@@ -530,18 +530,18 @@ describe("sqlite run store", () => {
     );
     db.close();
 
-    const meta = await store.readRunMeta(run.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, run.runId);
     expect(meta.cancel_reason).toBe("operator request");
     expect(meta.finished_at).toBe("2026-09-01T00:00:00.000Z");
     expect(meta.slimmed_at).toBe("2026-09-02T00:00:00.000Z");
     expect(meta.disk_bytes).toBe(4096);
     expect(meta.disk_measured_at).toBe("2026-09-02T01:00:00.000Z");
 
-    const detail = await store.readRun(run.runId);
+    const detail = await store.readRun(LOCAL_OWNER, run.runId);
     expect(detail.cancel_reason).toBe("operator request");
     expect(detail.disk_bytes).toBe(4096);
 
-    const listed = await store.listRuns();
+    const listed = await store.listRuns(LOCAL_OWNER);
     const row = listed.find((r) => r.run_id === run.runId);
     expect(row?.cancel_reason).toBe("operator request");
     expect(row?.disk_bytes).toBe(4096);
@@ -557,10 +557,10 @@ describe("sqlite run store", () => {
       taskId: "t",
     });
     for (let i = 0; i < 40; i++) {
-      await store.appendStageEvent(run.runId, "clarify", {
+      await store.appendStageEvent(LOCAL_OWNER, run.runId, "clarify", {
         event: "started",
       });
-      await store.updateRunStatus(run.runId, i % 2 === 0 ? "running" : "created");
+      await store.updateRunStatus(LOCAL_OWNER, run.runId, i % 2 === 0 ? "running" : "created");
     }
     await store.close();
 
@@ -573,7 +573,7 @@ describe("sqlite run store", () => {
     }
 
     const reopened = createRunStore({ rootDir: root, kind: "sqlite" });
-    const detail = await reopened.readRun(run.runId);
+    const detail = await reopened.readRun(LOCAL_OWNER, run.runId);
     expect(detail.run_id).toBe(run.runId);
     await reopened.close();
   });

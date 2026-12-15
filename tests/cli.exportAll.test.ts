@@ -22,10 +22,10 @@ describe("export --all", () => {
         pipelineId: "p",
         taskYaml: "id: t\ngoal: g\n",
       });
-      await store.updateRunStatus(running.runId, "running");
+      await store.updateRunStatus(LOCAL_OWNER, running.runId, "running");
 
       const lines: string[] = [];
-      for await (const line of iterateExportNdjson({ store })) {
+      for await (const line of iterateExportNdjson({ owner: LOCAL_OWNER, store })) {
         lines.push(line.trimEnd());
       }
       expect(JSON.parse(lines[0]!)).toMatchObject({
@@ -47,7 +47,7 @@ describe("export --all", () => {
       const plain = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n" });
       const evalRun = await store.createRun({ owner: LOCAL_OWNER,  pipelineId: "p", taskYaml: "id: t\ngoal: g\n", origin: "eval" });
       const lines: string[] = [];
-      for await (const line of iterateExportNdjson({ store, filter: { pipeline: "p" } })) {
+      for await (const line of iterateExportNdjson({ owner: LOCAL_OWNER, store, filter: { pipeline: "p" } })) {
         lines.push(line.trimEnd());
       }
       expect(JSON.parse(lines[0]!).filter).toEqual({ pipeline: "p" });
@@ -81,7 +81,7 @@ describe("projectRunForExport", () => {
       pipelineSource: "inline",
       pipelineBody: body,
     });
-    const detail = await store.readRun(created.runId);
+    const detail = await store.readRun(LOCAL_OWNER, created.runId);
     const projected = projectRunForExport(detail, body);
     expect(projected.pipeline_source).toEqual({
       kind: "inline",
@@ -98,7 +98,7 @@ describe("projectRunForExport", () => {
       pipelineId: "p",
       taskYaml: "id: t\ngoal: g\n",
     });
-    const detail = await store.readRun(created.runId);
+    const detail = await store.readRun(LOCAL_OWNER, created.runId);
     const projected = projectRunForExport(detail, null);
     expect(projected.pipeline_source.kind).toBe("unavailable");
     expect(projected.pipeline_source).toMatchObject({

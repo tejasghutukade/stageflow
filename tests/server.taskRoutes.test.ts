@@ -9,6 +9,7 @@ import { workspaceCatalogPath } from "../src/project/workspaceCatalog.js";
 import { initTempGitRepo, withIsolatedHome } from "./helpers/projectContext.js";
 import { startTestService } from "./helpers/testInProcessService.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 async function seedCatalog(root: string): Promise<void> {
   await mkdir(path.join(root, "tasks"), { recursive: true });
   await writeFile(
@@ -35,7 +36,7 @@ async function withTaskService(
       await seedCatalog(root);
       clearFindProjectRootCacheForTests();
       const store = createRunStore({ rootDir: homeRoot });
-      await store.ensureProject(root);
+      await store.ensureProject(LOCAL_OWNER, root);
       const rootWire = await realpath(root);
       const service = await startTestService(store, scriptedFakeAgent([]), root);
       try {
@@ -180,8 +181,8 @@ describe("task HTTP routes", () => {
         }
         clearFindProjectRootCacheForTests();
         const store = createRunStore({ rootDir: storeRoot });
-        await store.ensureProject(root);
-        await store.ensureProject(otherRoot);
+        await store.ensureProject(LOCAL_OWNER, root);
+        await store.ensureProject(LOCAL_OWNER, otherRoot);
         const service = await startTestService(store, scriptedFakeAgent([]), root);
         try {
           const res = await fetch(`${service.baseUrl}/api/tasks/${ambigId}`);

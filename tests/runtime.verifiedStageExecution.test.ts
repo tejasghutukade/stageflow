@@ -18,10 +18,11 @@ describe("verified stage execution", () => {
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createStageExecution(run.runId, "implement");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "implement");
 
     const execution = createVerifiedStageExecution({
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "implement",
       attempt: 1,
@@ -64,10 +65,10 @@ describe("verified stage execution", () => {
       },
     })).resolves.toMatchObject({ ok: true });
     await expect(
-      store.listVerificationCheckResults(run.runId, "implement", 1),
+      store.listVerificationCheckResults(LOCAL_OWNER, run.runId, "implement", 1),
     ).resolves.toMatchObject([{ check_id: "self-review", status: "passed" }]);
     await expect(
-      store.getStageExecution(run.runId, "implement", 1),
+      store.getStageExecution(LOCAL_OWNER, run.runId, "implement", 1),
     ).resolves.toMatchObject({ verification_outcome: "passed" });
   });
 
@@ -79,10 +80,11 @@ describe("verified stage execution", () => {
       pipelineId: "verified",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createStageExecution(run.runId, "implement");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "implement");
 
     const execution = createVerifiedStageExecution({
       store,
+      owner: LOCAL_OWNER,
       runId: run.runId,
       stageId: "implement",
       attempt: 1,
@@ -121,7 +123,7 @@ describe("verified stage execution", () => {
       usage,
     })).resolves.toMatchObject({ ok: false, usage });
     await expect(
-      store.getStageExecution(run.runId, "implement", 1),
+      store.getStageExecution(LOCAL_OWNER, run.runId, "implement", 1),
     ).resolves.toMatchObject({ verification_outcome: "failed" });
   });
 
@@ -161,9 +163,10 @@ describe("verified stage execution", () => {
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createStageExecution(run.runId, "implement");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "implement");
 
     const execution = createVerifiedStageExecution({
+      owner: LOCAL_OWNER,
       store,
       runId: run.runId,
       stageId: "implement",
@@ -228,7 +231,7 @@ describe("verified stage execution", () => {
       pipelineId: "demo",
       taskYaml: "id: t\ngoal: g\n",
     });
-    await store.createStageExecution(run.runId, "plan");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "plan");
     const artifactsDir = attemptArtifactsDir(run.workspaceDir, "plan", 1);
     const candidate = {
       ok: true as const,
@@ -239,6 +242,7 @@ describe("verified stage execution", () => {
       },
     };
     const execution = createVerifiedStageExecution({
+      owner: LOCAL_OWNER,
       store,
       runId: run.runId,
       stageId: "plan",

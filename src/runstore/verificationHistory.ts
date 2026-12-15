@@ -7,6 +7,7 @@ import {
   manualRecoveryHistory,
   readManualRecoveryState,
 } from "../runtime/manualRecoveryState.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /**
  * The audit trail for every execution of one stage. This is deliberately a
@@ -32,15 +33,16 @@ export type StageVerificationHistory = {
 
 export async function readStageVerificationHistory(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
 ): Promise<StageVerificationHistory> {
-  const run = await store.readRun(runId);
+  const run = await store.readRun(owner, runId);
   if (!run.stages.some((stage) => stage.stage_id === stageId)) {
     throw new Error(`Stage not found: ${stageId}`);
   }
 
-  const executions = await store.listStageExecutions(runId, stageId);
+  const executions = await store.listStageExecutions(owner, runId, stageId);
   const attempts = await Promise.all(
     executions.map(async (execution) => ({
       attempt: execution.attempt,
@@ -53,6 +55,7 @@ export async function readStageVerificationHistory(
         ? { finished_at: execution.finished_at }
         : {}),
       checks: await store.listVerificationCheckResults(
+        owner,
         runId,
         stageId,
         execution.attempt,
@@ -61,7 +64,7 @@ export async function readStageVerificationHistory(
   );
 
   const recovery = manualRecoveryHistory(
-    await readManualRecoveryState(store, runId, stageId),
+    await readManualRecoveryState(store, owner, runId, stageId),
   );
   if (recovery === undefined) {
     return { run_id: runId, stage_id: stageId, attempts };

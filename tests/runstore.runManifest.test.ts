@@ -180,33 +180,33 @@ describe("runManifest store integration", () => {
       pipelineDag: linearCompatDagSnapshot(["implement"]),
       runManifest: manifest,
     });
-    await store.updateRunStatus(created.runId, "running");
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "running");
 
-    const meta = await store.readRunMeta(created.runId);
+    const meta = await store.readRunMeta(LOCAL_OWNER, created.runId);
     expect(meta.status).toBe("running");
     const stored = parseRunManifest(meta.run_manifest) as RunManifestV1;
     expect(stored.manifest_version).toBe(1);
     expect(JSON.stringify(stored)).not.toContain(secret);
     expect(stored.finalised_at).toBeUndefined();
 
-    const detail = await store.readRun(created.runId);
+    const detail = await store.readRun(LOCAL_OWNER, created.runId);
     expect(detail.run_manifest).toBeTruthy();
     expect(JSON.stringify(detail.run_manifest)).not.toContain(secret);
 
-    await patchRunManifest(store, created.runId, (m) =>
+    await patchRunManifest(store, LOCAL_OWNER, created.runId, (m) =>
       withStageResolvedModel(m, "implement", {
         model: "claude-sonnet-4-20250514",
       }),
     );
     const mid = parseRunManifest(
-      (await store.readRunMeta(created.runId)).run_manifest,
+      (await store.readRunMeta(LOCAL_OWNER, created.runId)).run_manifest,
     ) as RunManifestV1;
     expect(mid.stages[0]?.model.resolved).toBe("claude-sonnet-4-20250514");
 
-    await store.updateRunStatus(created.runId, "succeeded");
-    await finaliseStoredRunManifest(store, created.runId);
+    await store.updateRunStatus(LOCAL_OWNER, created.runId, "succeeded");
+    await finaliseStoredRunManifest(store, LOCAL_OWNER, created.runId);
     const done = parseRunManifest(
-      (await store.readRunMeta(created.runId)).run_manifest,
+      (await store.readRunMeta(LOCAL_OWNER, created.runId)).run_manifest,
     ) as RunManifestV1;
     expect(done.finalised_at).toBeTruthy();
   });

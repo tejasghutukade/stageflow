@@ -26,6 +26,7 @@ import {
   resumesRunOnStageRetry,
 } from "./runActionEligibility.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export {
   assertStageRetryEligible,
@@ -102,7 +103,7 @@ export type RetryStageResult =
   | { ok: false; reason: string; status?: number; code?: string };
 
 export type RetryTrackingPort = {
-  ensureResumeTracked(runId: string): Promise<
+  ensureResumeTracked(owner: OwnerScope, runId: string): Promise<
     | { ok: true; insertedForResume?: boolean }
     | { ok: false; reason: string }
   >;
@@ -111,6 +112,7 @@ export type RetryTrackingPort = {
     promise: Promise<PipelineRunResult>,
   ): void;
   rollbackStartTracking(
+    owner: OwnerScope,
     runId: string,
     state: {
       insertedForResume: boolean;
@@ -121,6 +123,7 @@ export type RetryTrackingPort = {
 };
 
 export type RetryStageRequest = {
+  owner: OwnerScope;
   runId: string;
   stageId: string;
   store: RunStore;
@@ -259,6 +262,7 @@ export class RunRetryCoordinator {
     const activeRoots = new Map(roots);
     const { mutationQueue, rejectPendingEnqueues } = createMutationQueue();
     const store = options.prepared.store;
+    const { owner } = options.prepared.run;
     const terminalRoots = new Set<string>();
     const rootWaiters = new Map<string, RootWaiter[]>();
 
@@ -297,7 +301,7 @@ export class RunRetryCoordinator {
       },
     }).finally(async () => {
       try {
-        await syncRunStatusFromStages(store, runId);
+        await syncRunStatusFromStages(store, owner, runId);
       } catch {
         // ignore secondary failures
       }
@@ -334,14 +338,14 @@ export class RunRetryCoordinator {
   }
 
   async retryStage(req: RetryStageRequest): Promise<RetryStageResult> {
-    const { runId, stageId, store, tracking } = req;
+    const { owner, runId, stageId, store, tracking } = req;
 
     let detail;
     let metaStatus: RunStatus;
     let dag: RunPipelineDagSnapshot | undefined;
     try {
-      detail = await store.readRun(runId);
-      const meta = await store.readRunMeta(runId);
+      detail = await store.readRun(owner, runId);
+      const meta = await store.readRunMeta(owner, runId);
       metaStatus = meta.status ?? detail.status;
       dag = meta.pipeline_dag;
     } catch {
@@ -395,7 +399,7 @@ export class RunRetryCoordinator {
 
     try {
       if (!recoveryActive) {
-        const tracked = await tracking.ensureResumeTracked(runId);
+        const tracked = await tracking.ensureResumeTracked(owner, runId);
         if (!tracked.ok) {
           return {
             ok: false,
@@ -409,7 +413,7 @@ export class RunRetryCoordinator {
           await runEffect(
             Effect.gen(function* () {
               const runStore = yield* RunStoreService;
-              yield* runStore.updateRunStatus(runId, "running");
+              yield* runStore.updateRunStatus(owner, runId, "running");
             }).pipe(Effect.provide(runStoreFromInstance(store))),
           );
           bumpedRunning = true;
@@ -419,7 +423,7 @@ export class RunRetryCoordinator {
       const existingAttempts = await runEffect(
         Effect.gen(function* () {
           const runStore = yield* RunStoreService;
-          return yield* runStore.countStageAttempts(runId, stageId);
+          return yield* runStore.countStageAttempts(owner, runId, stageId);
         }).pipe(Effect.provide(runStoreFromInstance(store))),
       );
       if (existingAttempts === 0) {
@@ -428,14 +432,15 @@ export class RunRetryCoordinator {
           snap &&
           (snap.status === "failed" || snap.status === "succeeded")
         ) {
-          await store.createStageExecution(runId, stageId);
+          await store.createStageExecution(owner, runId, stageId);
         }
       }
-      const execution = await store.createStageExecution(runId, stageId);
+      const execution = await store.createStageExecution(owner, runId, stageId);
       await req.beforeAttemptStart?.(execution.attempt);
 
       const { meta, task, loaded, workspaceDir } = await loadRunContext(
         store,
+        owner,
         runId,
         req.cwd,
       );
@@ -443,7 +448,7 @@ export class RunRetryCoordinator {
       const prepared = {
         task,
         loaded,
-        run: { runId, workspaceDir },
+        run: { runId, workspaceDir, owner },
         agent: req.agent,
         store,
         cwd: req.cwd,
@@ -482,7 +487,7 @@ export class RunRetryCoordinator {
         done: this.getOrchestrationPromise(runId),
       };
     } catch (err) {
-      await tracking.rollbackStartTracking(runId, {
+      await tracking.rollbackStartTracking(owner, runId, {
         insertedForResume,
         bumpedRunning,
         priorRunStatus,

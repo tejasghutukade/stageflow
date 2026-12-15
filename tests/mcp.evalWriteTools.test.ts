@@ -153,7 +153,7 @@ async function setup(opts: { withManager?: boolean; agents?: AgentService } = {}
   await writeFile(path.join(root, "evals", "review.eval.yaml"), evalYaml());
 
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const deletedRuns: string[] = [];
   const manager = {
     deleteRun: async (id: string) => {

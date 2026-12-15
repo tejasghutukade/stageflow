@@ -9,6 +9,7 @@ import { startUiServer } from "../src/server/http.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 async function waitFor(
@@ -112,7 +113,7 @@ describe("start_run — inline pipeline (MCP)", () => {
         envelope: { status: "success", summary: "checked", artifacts: [] },
       },
     ]);
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const { server } = await startUiServer({
       agent,
       cwd: projectRoot,
@@ -145,7 +146,7 @@ describe("start_run — inline pipeline (MCP)", () => {
       expect(runId).toBeTruthy();
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
@@ -170,7 +171,7 @@ describe("start_run — inline pipeline (MCP)", () => {
   it("a structurally invalid inline pipeline returns the same ValidationFinding-shaped error a bad file would", async () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-inline-bad-"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const { server } = await startUiServer({
       agent: scriptedFakeAgent([]),
       cwd: projectRoot,
@@ -210,7 +211,7 @@ describe("start_run — inline pipeline (MCP)", () => {
   it("uses: on an inline stage is rejected, not treated as a file reference", async () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-inline-uses-"));
     const store = createRunStore({ rootDir: storeRoot });
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const { server } = await startUiServer({
       agent: scriptedFakeAgent([]),
       cwd: projectRoot,
@@ -249,7 +250,7 @@ describe("start_run — inline pipeline (MCP)", () => {
       { type: "emit", envelope: { status: "success", summary: "ok", artifacts: [] } },
       { type: "emit", envelope: { status: "success", summary: "rerun ok", artifacts: [] } },
     ]);
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const { server } = await startUiServer({
       agent,
       cwd: projectRoot,
@@ -281,7 +282,7 @@ describe("start_run — inline pipeline (MCP)", () => {
       const runId = started.payload.runId as string;
 
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 
@@ -303,7 +304,7 @@ describe("start_run — inline pipeline (MCP)", () => {
     const agent = scriptedFakeAgent([
       { type: "emit", envelope: { status: "success", summary: "ok", artifacts: [] } },
     ]);
-    await store.ensureProject(projectRoot);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
     const { server } = await startUiServer({
       agent,
       cwd: projectRoot,
@@ -337,7 +338,7 @@ describe("start_run — inline pipeline (MCP)", () => {
       expect(started.isError).toBe(false);
       const runId = started.payload.runId as string;
       await waitFor(async () => {
-        const detail = await store.readRun(runId);
+        const detail = await store.readRun(LOCAL_OWNER, runId);
         return detail.status === "succeeded";
       });
 

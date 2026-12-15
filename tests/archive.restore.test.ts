@@ -77,7 +77,7 @@ function rmSync2(file: string): void {
 }
 
 function runsFor(store: RunStore, home: string) {
-  return { snapshotInto: store.snapshotInto.bind(store), listRuns: async () => [{ run_id: "run-1" }] as never, getWorkspaceDir: (id: string) => path.join(home, "runs", id) };
+  return { snapshotInto: store.snapshotInto.bind(store), listRunsAllOwners: async () => [{ owner: LOCAL_OWNER, row: { run_id: "run-1" } }] as never, getWorkspaceDir: (id: string) => path.join(home, "runs", id) };
 }
 
 function tree(home: string, skip: RegExp = /(\.pre-restore-|^backups|^tmp|^host|state\.db|^identity-db)/): Map<string, string> {

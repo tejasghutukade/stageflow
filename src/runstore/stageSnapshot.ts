@@ -4,6 +4,7 @@ import { derivePendingPrompt } from "../hitl/qaTrail.js";
 import type { RunStore, StageExecution, StageLogEvent, StageSnapshot } from "./port.js";
 import { stageStatusFromEvents } from "./port.js";
 import { listArtifactNames } from "./workspaceLayout.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 /**
  * The rows one stage's snapshot is built from. A `RunStore` reads them however
@@ -56,6 +57,7 @@ export function projectStageSnapshot(rows: StageSnapshotRows): StageSnapshot {
 
 async function tryReadEnvelope(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   latest: StageExecution | null,
@@ -64,7 +66,7 @@ async function tryReadEnvelope(
     return latest.envelope;
   }
   try {
-    return await store.readEnvelope(runId, stageId);
+    return await store.readEnvelope(owner, runId, stageId);
   } catch {
     return null;
   }
@@ -81,17 +83,18 @@ export type BuildStageSnapshotOptions = {
  */
 export async function buildStageSnapshotFromStore(
   store: RunStore,
+  owner: OwnerScope,
   runId: string,
   stageId: string,
   workspaceDir: string,
   options: BuildStageSnapshotOptions = {},
 ): Promise<StageSnapshot> {
-  const executions = await store.listStageExecutions(runId, stageId);
+  const executions = await store.listStageExecutions(owner, runId, stageId);
   const latest = latestStageExecution(executions);
   const events = latest !== null
-    ? await store.listStageEvents(runId, stageId, latest.attempt)
-    : await store.listStageEvents(runId, stageId);
-  const envelope = await tryReadEnvelope(store, runId, stageId, latest);
+    ? await store.listStageEvents(owner, runId, stageId, latest.attempt)
+    : await store.listStageEvents(owner, runId, stageId);
+  const envelope = await tryReadEnvelope(store, owner, runId, stageId, latest);
   const attempt = latest?.attempt ?? 1;
   const artifacts = options.listArtifacts
     ? await options.listArtifacts(stageId, attempt)

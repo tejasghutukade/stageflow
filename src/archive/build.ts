@@ -65,7 +65,7 @@ export type ArchiveResult = {
 };
 
 export type BuildArchiveOptions = {
-  store: Pick<RunStore, "snapshotInto" | "listRuns" | "getWorkspaceDir">;
+  store: Pick<RunStore, "snapshotInto" | "listRunsAllOwners" | "getWorkspaceDir">;
   homeDir?: string;
   outPath?: string;
   includeSecrets?: boolean;
@@ -209,7 +209,7 @@ export async function planArchive(homeDir: string, options: { includeSecrets: bo
 }
 
 async function planRuns(store: BuildArchiveOptions["store"], homeDir: string, entries: PlannedEntry[], leftOut: ArchiveLeftOut[]): Promise<void> {
-  for (const run of await store.listRuns()) {
+  for (const { row: run } of await store.listRunsAllOwners()) {
     const workspace = store.getWorkspaceDir(run.run_id);
     const root = await lstatOrGone(workspace);
     if (!root || !root.isDirectory()) continue;

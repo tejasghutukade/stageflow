@@ -190,7 +190,7 @@ graders:
   };
   setStageMcpUpstreamForTests(upstream);
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(root);
+  await store.ensureProject(LOCAL_OWNER, root);
   const pipeline = new RunManager({
     entryOwner: LOCAL_OWNER,
     agent: recordingAgent(seen, listed),

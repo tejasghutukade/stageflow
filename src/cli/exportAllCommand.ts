@@ -11,6 +11,7 @@ import { isInsideDir } from "../runstore/workspaceLayout.js";
 import { ensureGlobalService } from "../server/ensureGlobalService.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 
 
 function exportAllCall<A>(run: () => Promise<A>): Promise<A> {
@@ -197,20 +198,23 @@ function parseExportArgs(args: string[]): ParsedExportArgs {
 
 export async function* iterateExportNdjson(options: {
   store: {
-    listRuns: (filter?: ListRunsFilter) => Promise<
+    listRuns: (owner: OwnerScope, filter?: ListRunsFilter) => Promise<
       Array<{ run_id: string }>
     >;
-    readRun: (runId: string) => Promise<Parameters<typeof projectRun>[0]>;
-    readPipelineBody: (runId: string) => Promise<string | null>;
+    readRun: (owner: OwnerScope, runId: string) => Promise<Parameters<typeof projectRun>[0]>;
+    readPipelineBody: (owner: OwnerScope, runId: string) => Promise<string | null>;
   };
+  /** Only this owner's runs are exported. */
+  owner: OwnerScope;
   filter?: ListRunsFilter;
   now?: Date;
 }): AsyncGenerator<string> {
   yield `${JSON.stringify(buildExportHeader(options.filter, options.now ?? new Date()))}\n`;
-  const runs = await exportAllCall(() => options.store.listRuns({ ...options.filter, origin: "any" }));
+  const { owner } = options;
+  const runs = await exportAllCall(() => options.store.listRuns(owner, { ...options.filter, origin: "any" }));
   for (const summary of runs) {
-    const detail = await exportAllCall(() => options.store.readRun(summary.run_id));
-    const pipelineBody = await exportAllCall(() => options.store.readPipelineBody(summary.run_id));
+    const detail = await exportAllCall(() => options.store.readRun(owner, summary.run_id));
+    const pipelineBody = await exportAllCall(() => options.store.readPipelineBody(owner, summary.run_id));
     const line: ExportRunLine = {
       type: "projectRun",
       run: projectRunForExport(detail, pipelineBody),
@@ -287,6 +291,7 @@ export async function runExportAllCommand(
 
     for await (const line of iterateExportNdjson({
       store,
+      owner: LOCAL_OWNER,
       filter: Object.keys(filter).length > 0 ? filter : undefined,
     })) {
       sink(line);

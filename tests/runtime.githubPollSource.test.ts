@@ -64,7 +64,7 @@ async function storeForCatalog(catalogRoot: string) {
   const home = await mkdtempHome();
   bindStageflowHomeForTests(home);
   const store = createRunStore({ rootDir: home });
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   return store;
 }
 
@@ -378,7 +378,7 @@ describe("GithubPollSource", () => {
       await source.tick(onFire);
 
       expect(onFire).not.toHaveBeenCalled();
-      const headsRaw = await store.getTriggerAdapterState("github:acme/widgets", "heads");
+      const headsRaw = await store.getTriggerAdapterState(LOCAL_OWNER, "github:acme/widgets", "heads");
       expect(JSON.parse(headsRaw!)).toEqual({ "1": "aaa111" });
     } finally {
       clearFindProjectRootCacheForTests();
@@ -411,11 +411,12 @@ describe("GithubPollSource", () => {
 
       const store = await storeForCatalog(root);
       await store.setTriggerAdapterState(
+        LOCAL_OWNER,
         "github:acme/widgets",
         "cursor",
         JSON.stringify({ updatedAt: "2026-01-01T00:00:00.000Z", number: 1 }),
       );
-      await store.setTriggerAdapterState("github:acme/widgets", "etag", "W/\"old\"");
+      await store.setTriggerAdapterState(LOCAL_OWNER, "github:acme/widgets", "etag", "W/\"old\"");
 
       const agedPush = makePr({
         number: 98,
@@ -450,7 +451,7 @@ describe("GithubPollSource", () => {
 
       await source.tick(onFire);
       expect(onFire).not.toHaveBeenCalled();
-      expect(JSON.parse((await store.getTriggerAdapterState("github:acme/widgets", "heads"))!)).toEqual({
+      expect(JSON.parse((await store.getTriggerAdapterState(LOCAL_OWNER, "github:acme/widgets", "heads"))!)).toEqual({
         "98": "sha-after-rebuild",
       });
 

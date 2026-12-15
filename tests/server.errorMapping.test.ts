@@ -15,6 +15,7 @@ import { closeServer } from "./helpers/closeServer.js";
 import { netPipeline } from "./helpers/fixturePaths.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 let catalogRoot: string;
@@ -54,7 +55,7 @@ async function withServer(run: (base: string, root: string) => Promise<void>): P
   const root = await mkdtemp(path.join(tmpdir(), "sf-http-errmap-"));
   const store = createRunStore({ rootDir: root });
   bindStageflowHomeForTests(root);
-  await store.ensureProject(catalogRoot);
+  await store.ensureProject(LOCAL_OWNER, catalogRoot);
   const started = await startUiServer({
     agent: scriptedFakeAgent([]),
     cwd: catalogRoot,
