@@ -128,6 +128,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,
@@ -175,6 +176,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
       release = resolve;
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       cwd: fixtures,
       store,
@@ -219,6 +221,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,
@@ -267,6 +270,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     };
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,
@@ -323,6 +327,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,
@@ -355,6 +360,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,
@@ -435,6 +441,7 @@ describe.skipIf(!gitAvailable)("repository binding start (U5)", () => {
     temps.push(storeRoot);
     const store = createRunStore({ rootDir: storeRoot });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       cwd: fixtures,
       store,

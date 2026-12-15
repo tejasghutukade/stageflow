@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -210,6 +211,7 @@ describe("payload_schema", () => {
 
   it("FakeAgent enforces stage payload_schema", async () => {
     const input: StageRunInput = {
+      owner: LOCAL_OWNER,
       roots: buildStageRoots("/tmp", "name-suggestion"),
       stage: {
         id: "name-suggestion",

@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { TOOL_OUTPUT_HARD_CEILING_BYTES } from "../src/agent/toolOutputBudget.js";
 import { omitFrozenHostLogin } from "../src/config/hostLoginMcp.js";
 import { OAUTH_FILE_KEY_ENV } from "../src/config/mcpOAuth.js";

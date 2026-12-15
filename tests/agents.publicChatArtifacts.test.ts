@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import Database from "better-sqlite3";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -82,14 +83,18 @@ function ref(title: string, key: string) {
   };
 }
 
-async function publish(home: string, project: string, input: Omit<PublishRequest, "roots" | "publishSource" | "projectRoot">) {
+async function publish(
+  home: string,
+  project: string,
+  input: Omit<PublishRequest, "roots" | "publishSource" | "projectRoot" | "ownerScope">,
+) {
   const store = createRunStore({ rootDir: home });
   try {
     await store.ensureProject(project);
     const db = sqliteConnectionFromStore(store);
     if (!db) throw new Error("expected a sqlite store");
     const roots = await catalogRootsForArtifacts(store);
-    return await publishArtifact(sqlitePublishStores(db), { roots, projectRoot: project, publishSource: "api", ...input });
+    return await publishArtifact(sqlitePublishStores(db), { roots, projectRoot: project, publishSource: "api", ...input, ownerScope: LOCAL_OWNER });
   } finally {
     await store.close();
   }

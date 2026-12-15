@@ -88,7 +88,10 @@ import { createHttpHost, DEFAULT_PORT, json, type HttpHostEnvelope, type HttpHos
 import { handleApiHealth, type HostActivity } from "./healthSurfaces.js";
 import { installShutdownController, makeDrainableHostFromOptional, type ShutdownController } from "./shutdown.js";
 import { logger as rootLogger } from "../logging/logger.js";
-import { runWithOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { runHiddenFrom, runNotFoundMessage } from "../owner/runOwner.js";
+import { resolveRequestOwner } from "./requestOwner.js";
 import { requestAuthFromBearer, runWithRequestAuth } from "./requestAuthContext.js";
 import type { AgentAuthorChat } from "../agents/authorChat.js";
 import type { GuideChat } from "../guide/chat.js";
@@ -139,6 +142,7 @@ export type UiServerOptions = {
   timerStore?: StageflowHostOptions["timerStore"];
   inboundEvents?: StageflowHostOptions["inboundEvents"];
   modelAccess?: StageflowHostOptions["modelAccess"];
+  ownerResolver?: StageflowHostOptions["ownerResolver"];
   env?: NodeJS.ProcessEnv;
 };
 
@@ -222,6 +226,8 @@ export function defaultUiDistDir(): string {
 }
 
 export type OperatorRouteDeps = {
+  /** Owner of Host-level work no request starts (`StageflowHostBootstrap.hostOwner`). */
+  hostOwner: OwnerScope;
   manager: RunManager;
   store: RunStore;
   cwd: string;
@@ -331,6 +337,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
     injectedHost ??
     (agentConnection
       ? await createAgentHostContext({
+          hostOwner: deps.hostOwner,
           ...(deps.consumerAuthorization ? { consumerAuthorization: deps.consumerAuthorization } : {}),
           cwd,
           agentDir,
@@ -360,6 +367,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
   const agentScheduleSource =
     agentHost && hostTimers
       ? new AgentScheduleSource({
+          owner: deps.hostOwner,
           service: agentHost.service,
           projectRoot: defaultAgentProjectRoot(cwd),
           intervalMs: agentScheduleTickIntervalMsFromEnv(),
@@ -390,6 +398,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
   const operatorHost =
     workshopOperatorHost ??
     resolveAgentPort({
+      owner: deps.hostOwner,
       cwd,
       projectRoot: cwd,
       ...(workshopPin ? { workshopPin } : {}),
@@ -457,6 +466,11 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         });
         return true;
       }
+      // The eval engine's callback authenticates with its eval run token, which also names the owner: no resolver.
+      if (isEvalInternalPath(pathname)) {
+        if (!assertAllowedHttpAccess(allowedHosts, req, res)) return true;
+        if (await runsGetCall(() => handleEvalInternalRoutes(req, method, pathname, evalServices, res, json))) return true;
+      }
       if (pathname.startsWith("/api/")) {
         if (
           !assertAllowedHttpAccess(allowedHosts, req, res, {
@@ -479,24 +493,28 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           );
           if (!authResult.ok) return true;
           const auth = requestAuthFromBearer(authResult.auth, "rest");
-          return runWithRequestAuth(auth, () =>
-            runWithOwner(
-              boot.ownerResolver({ surface: "rest", callerId: auth?.caller_id ?? null }),
-              () => handleOperatorRequest(),
-            ),
+          const owner = await resolveRequestOwner(
+            boot.ownerResolver,
+            { surface: "rest", callerId: auth?.caller_id ?? null, request: req },
+            res,
           );
+          if (owner === undefined) return true;
+          return runWithRequestAuth(auth, () => runWithOwner(owner, () => handleOperatorRequest()));
         }
       }
 
-      return runWithOwner(
-        boot.ownerResolver({ surface: "rest", callerId: null }),
-        () => handleOperatorRequest(),
-      );
+      const owner = await resolveRequestOwner(boot.ownerResolver, { surface: "rest", callerId: null, request: req }, res);
+      if (owner === undefined) return true;
+      return runWithOwner(owner, () => handleOperatorRequest());
 
       async function handleOperatorRequest(): Promise<boolean> {
       try {
+        const runId = runIdInApiPath(pathname);
+        if (runId !== undefined && (await runsGetCall(() => runHiddenFrom(store, runId, getRequestOwner())))) {
+          json(res, 404, { error: runNotFoundMessage(runId) });
+          return true;
+        }
         if (await runsGetCall(() => liveView.handle(req, res))) return true;
-        if (isEvalInternalPath(pathname) && (await runsGetCall(() => handleEvalInternalRoutes(req, method, pathname, evalServices, res, json)))) return true;
 
         if (method === "POST" && isAuthoringTurnPath(pathname)) {
           const refused = hostWorkRefusal();
@@ -777,7 +795,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
             auditLog,
             engineStatus: () => promptfooEngineStatus({ home: globalStageflowHome() }),
             agents: () => agentHost?.service,
-            loadPrices: createJudgePriceLoader(boot.modelAccess),
+            loadPrices: createJudgePriceLoader(boot.modelAccess, boot.hostOwner),
             triage: { judgeBackend: () => agentHost?.backend },
             isKnownModel: (id) => boot.modelCatalog.isKnown(id),
             modelCatalog: boot.modelCatalog,
@@ -923,6 +941,7 @@ async function launchUiServer(
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
+          hostOwner: boot.hostOwner,
           modelAccess: boot.modelAccess,
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,
@@ -1022,6 +1041,17 @@ export async function startUiServer(
 }
 
 export { DEFAULT_PORT };
+
+/** The run a `/api/runs/<id>/...` path names; reserved words such as `gc` are not runs and pass the owner check. */
+function runIdInApiPath(pathname: string): string | undefined {
+  const match = /^\/api\/runs\/([^/]+)/.exec(pathname);
+  if (match === null) return undefined;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return undefined;
+  }
+}
 
 function isAuthoringTurnPath(pathname: string): boolean {
   return (

@@ -1,3 +1,5 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { localOwnerResolver } from "../src/owner/resolve.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdtemp } from "node:fs/promises";
@@ -23,8 +25,9 @@ async function host(configPath: string, agent: StagePort = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-server-"));
   roots.push(root);
   const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-  const manager = new RunManager({ agent, store, cwd: root });
-  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, connection };
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: root });
+  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, connection, ownerResolver: localOwnerResolver };
   const a2a = await createA2aHost(runtime, configPath, env);
   const server = createServer(async (req, res) => {
     if (!(await a2a.handle(req, res, new URL(req.url!, "http://localhost").pathname))) {

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
@@ -35,8 +36,7 @@ describe.skipIf(process.platform === "win32")("process-group kill", () => {
       },
     });
 
-    const launchPromise = launcher.launch({
-      runId: "run-ignore",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-ignore",
       stageId: "wedged",
       rootDir,
     });
@@ -64,8 +64,7 @@ describe.skipIf(process.platform === "win32")("process-group kill", () => {
       },
     });
 
-    const launchPromise = launcher.launch({
-      runId: "run-gc",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-gc",
       stageId: "parent",
       rootDir,
     });
@@ -99,8 +98,7 @@ describe.skipIf(process.platform === "win32")("process-group kill", () => {
       },
     });
 
-    const launchPromise = launcher.launch({
-      runId: "run-gc-coop",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-gc-coop",
       stageId: "parent",
       rootDir,
     });
@@ -139,8 +137,7 @@ describe.skipIf(process.platform === "win32")("process-group kill", () => {
         return originalKill(pid, signal);
       }) as typeof process.kill);
 
-    const launchPromise = launcher.launch({
-      runId: "run-coop",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-coop",
       stageId: "slow",
       rootDir,
     });
@@ -183,8 +180,7 @@ describe.skipIf(process.platform === "win32")("descendant tree kill", () => {
         ...(opts.ignoreSigterm ? { MOCK_IGNORE_SIGTERM: "1" } : {}),
       },
     });
-    const launchPromise = launcher.launch({
-      runId: "run-tree",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-tree",
       stageId: "parent",
       rootDir,
     });
@@ -270,8 +266,7 @@ describe.skipIf(process.platform === "win32")("resume answer delivery", () => {
       env: { MOCK_STDIN_DUMP: dump, MOCK_DELAY: "300" },
     });
     const answer = { promptId: "p", kind: "free_text", text: "x".repeat(5 * 1024 * 1024) };
-    const result = await launcher.launch({
-      runId: "run-answer",
+    const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "run-answer",
       stageId: "s",
       rootDir,
       resumeAnswer: answer,

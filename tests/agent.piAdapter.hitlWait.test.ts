@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -305,6 +306,7 @@ describe("Pi HITL ask_operator wait channel ↔ StageHandle (U1)", () => {
     const agent = new PiAgentAdapter();
     expect(() =>
       agent.openStage({
+        owner: LOCAL_OWNER,
         roots,
         stage: {
           id: "clarify",
@@ -341,6 +343,7 @@ describe("Pi HITL ask_operator wait channel ↔ StageHandle (U1)", () => {
     withContext = true,
   ) {
     return new PiAgentAdapter().openStage({
+      owner: LOCAL_OWNER,
       roots,
       stage: {
         id: "clarify",

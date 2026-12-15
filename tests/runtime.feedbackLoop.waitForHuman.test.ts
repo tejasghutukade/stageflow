@@ -119,6 +119,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -175,6 +176,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -234,6 +236,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -302,6 +305,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -361,6 +365,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const waiting = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -446,6 +451,7 @@ describe("runtime feedback-loop wait_for_human", () => {
 
     const waiting = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,

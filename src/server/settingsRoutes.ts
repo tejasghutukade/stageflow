@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { OVERVIEW_RANGES, buildOverview, isOverviewRange, overviewWindowMs } from "../runstore/overviewSummary.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getCredentialSourceSettings, setCredentialSource } from "../agent/providerAuth.js";
@@ -35,7 +36,7 @@ export async function handleSettingsRoutes(
     }
     const now = new Date();
     const since = new Date(now.getTime() - 2 * overviewWindowMs(rangeParam)).toISOString();
-    json(res, 200, buildOverview(await runsGetCall(() => store.listRunOverviewRows(since)), rangeParam, now));
+    json(res, 200, buildOverview(await runsGetCall(() => store.listRunOverviewRows(since, getRequestOwner())), rangeParam, now));
     return true;
   }
 

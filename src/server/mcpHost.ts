@@ -119,6 +119,7 @@ async function launchMcpServer(
     boot.store === undefined
       ? async () => false
       : await createOperatorRoutes({
+          hostOwner: boot.hostOwner,
           manager: boot.manager,
           store: boot.store,
           cwd,

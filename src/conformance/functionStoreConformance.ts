@@ -237,17 +237,26 @@ export function defineFunctionStoreConformance(
         for (let day = 1; day <= 6; day += 1) {
           await store.recordInvocation(LOCAL_OWNER, PROJECT, invocation(`d${day}`, at(day)));
         }
-        expect(await store.pruneInvocations(LOCAL_OWNER, { cutoff: at(4), maxRows: 100, limit: 2 })).toBe(2);
+        expect(await store.pruneInvocations({ cutoff: at(4), maxRows: 100, limit: 2 })).toBe(2);
         expect((await store.listInvocations(LOCAL_OWNER, PROJECT, "score")).map((row) => row.id)).toEqual(["d6", "d5", "d4", "d3"]);
-        expect(await store.pruneInvocations(LOCAL_OWNER, { cutoff: at(4), maxRows: 100, limit: 5 })).toBe(1);
-        expect(await store.pruneInvocations(LOCAL_OWNER, { cutoff: at(4), maxRows: 100, limit: 5 })).toBe(0);
+        expect(await store.pruneInvocations({ cutoff: at(4), maxRows: 100, limit: 5 })).toBe(1);
+        expect(await store.pruneInvocations({ cutoff: at(4), maxRows: 100, limit: 5 })).toBe(0);
+      });
+
+      it("prunes every owner's rows together", async () => {
+        await store.recordInvocation(LOCAL_OWNER, PROJECT, invocation("mine", at(1)));
+        await store.recordInvocation(OTHER, PROJECT, invocation("theirs", at(2)));
+        await store.recordInvocation(OTHER, PROJECT, invocation("fresh", at(9)));
+        expect(await store.pruneInvocations({ cutoff: at(5), maxRows: 100, limit: 10 })).toBe(2);
+        expect(await store.listInvocations(LOCAL_OWNER, PROJECT, "score")).toEqual([]);
+        expect((await store.listInvocations(OTHER, PROJECT, "score")).map((row) => row.id)).toEqual(["fresh"]);
       });
 
       it("prunes the oldest rows over the row cap when more are over the cap than past the age", async () => {
         for (let day = 1; day <= 6; day += 1) {
           await store.recordInvocation(LOCAL_OWNER, PROJECT, invocation(`d${day}`, at(day)));
         }
-        expect(await store.pruneInvocations(LOCAL_OWNER, { cutoff: at(2), maxRows: 2, limit: 3 })).toBe(3);
+        expect(await store.pruneInvocations({ cutoff: at(2), maxRows: 2, limit: 3 })).toBe(3);
         expect((await store.listInvocations(LOCAL_OWNER, PROJECT, "score")).map((row) => row.id)).toEqual(["d6", "d5", "d4"]);
       });
     });
@@ -265,7 +274,6 @@ export function defineFunctionStoreConformance(
         expect(await store.findRevisionByYaml(OTHER, PROJECT, "score", "mine")).toBeUndefined();
         expect(await store.getPin(OTHER, PROJECT, "session", "s1", "score")).toBeUndefined();
         expect(await store.listInvocations(OTHER, PROJECT, "score")).toEqual([]);
-        expect(await store.pruneInvocations(OTHER, { cutoff: at(9), maxRows: 0, limit: 10 })).toBe(0);
         await store.updateDefinitionState(OTHER, PROJECT, "score", { deleted: true }, at(2));
 
         expect(await store.saveRevision(OTHER, PROJECT, { ...revision("score", "theirs"), fileHash: "g" })).toBe(1);

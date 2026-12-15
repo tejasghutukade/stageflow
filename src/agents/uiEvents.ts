@@ -9,7 +9,7 @@ import { ArtifactPublishError } from "../artifacts/limits.js";
 import { loadStoredLiveBindings } from "../artifacts/htmlManifest.js";
 import { parseStoredLiveManifest, type LiveBinding, type LiveUiAction } from "../artifacts/manifest.js";
 import { ArtifactQueryError, readArtifact } from "../artifacts/query.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import { readArtifactVersionRow } from "../artifacts/versions.js";
 import { loadPinnedFunction } from "../artifacts/refresh.js";
@@ -310,6 +310,7 @@ function eventBody(id: string, kind: string, rest: Record<string, unknown>): Rec
 
 export async function loadChatArtifact(
   artifacts: ArtifactStorePort,
+  owner: OwnerScope,
   roots: readonly CatalogRoot[],
   projectRoot: string,
   key: string,
@@ -321,7 +322,7 @@ export async function loadChatArtifact(
   if (!parseOwnerKey(ownerKey)) throw new AgentError("agent.invalid", "key is not an artifact key");
   let record;
   try {
-    record = await readArtifact(artifacts, HOST_ARTIFACT_OWNER, ownerKey, id, projectRoot, roots);
+    record = await readArtifact(artifacts, owner, ownerKey, id, projectRoot, roots);
   } catch (error) {
     if (error instanceof ArtifactQueryError) {
       throw new AgentError(error.status === 404 ? "agent.ui_artifact_not_found" : "agent.invalid", error.message);
@@ -330,7 +331,7 @@ export async function loadChatArtifact(
   }
   if (record.status !== "available") throw new AgentError("agent.ui_artifact_not_found", "Artifact is not available");
   const storageKey = artifactStorageKey(record.project.id, ownerKey, record.id);
-  const row = await readArtifactVersionRow(artifacts, HOST_ARTIFACT_OWNER, storageKey, record.version);
+  const row = await readArtifactVersionRow(artifacts, owner, storageKey, record.version);
   const declarative = parseStoredLiveManifest(row?.manifest_json);
   const bindings = declarative?.bindings ?? loadStoredLiveBindings(row?.manifest_json)?.bindings;
   if (!bindings) throw new AgentError("agent.invalid", "Artifact is not live");

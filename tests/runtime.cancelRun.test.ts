@@ -89,6 +89,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-live-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: hangingAgent(),
       store,
       cwd: fixtures,
@@ -146,6 +147,7 @@ describe("runtime cancelRun", () => {
     } as unknown as StageProcessLauncher;
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -162,6 +164,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-wait-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -242,6 +245,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-idem-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,
@@ -277,6 +281,7 @@ describe("runtime cancelRun", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-409-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: reconcileAgent(),
       store,
       cwd: fixtures,

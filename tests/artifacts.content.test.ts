@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, rm, symlink, writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { realpathSync } from "node:fs";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";

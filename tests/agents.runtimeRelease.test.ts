@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { createPiAgentRuntime, type OpenSessionInput } from "../src/agents/runtime/piRuntime.js";
@@ -61,7 +62,8 @@ describe("runtime session lifetime", () => {
   it("releases an idle session after the idle window and reopens it on the next message", async () => {
     vi.useFakeTimers();
     const { open, shutdowns, opened } = fake();
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
     await runtime.complete(turn("ses_1"));
     expect(shutdowns).toEqual([]);
     await vi.advanceTimersByTimeAsync(999);
@@ -75,7 +77,8 @@ describe("runtime session lifetime", () => {
   it("a new turn restarts the idle window", async () => {
     vi.useFakeTimers();
     const { open, shutdowns } = fake();
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
     await runtime.complete(turn("ses_1"));
     await vi.advanceTimersByTimeAsync(800);
     await runtime.complete(turn("ses_1"));
@@ -88,7 +91,8 @@ describe("runtime session lifetime", () => {
   it("0 disables the idle timer", async () => {
     vi.useFakeTimers();
     const { open, shutdowns } = fake();
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 0 });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 0 });
     await runtime.complete(turn("ses_1"));
     await vi.advanceTimersByTimeAsync(10 * 60 * 60_000);
     expect(shutdowns).toEqual([]);
@@ -99,7 +103,8 @@ describe("runtime session lifetime", () => {
   it("dispose releases every open session and cancels their timers", async () => {
     vi.useFakeTimers();
     const { open, shutdowns } = fake();
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: open, idleReleaseMs: 1_000 });
     await runtime.complete(turn("ses_1"));
     await runtime.complete(turn("ses_2"));
     await runtime.dispose?.();
@@ -160,6 +165,7 @@ describe("Host context", () => {
         dispose: async () => void (disposed += 1),
       };
       const host = await createAgentHostContext({
+        hostOwner: LOCAL_OWNER,
         cwd: fixture.project,
         agentDir: fixture.home,
         connection: fixture.connection,

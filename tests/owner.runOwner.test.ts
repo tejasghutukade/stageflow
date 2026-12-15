@@ -166,6 +166,7 @@ describe("run owner_scope", () => {
     const store = createRunStore({ rootDir: home });
     const wireRoot = await store.ensureProject(project);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([success()]),
       cwd: project,
       store,
@@ -191,6 +192,7 @@ describe("run owner_scope", () => {
     });
     const seenOwners: string[] = [];
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: gatedAgent(gate),
       store,
       cwd: fixtures,

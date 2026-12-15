@@ -215,8 +215,8 @@ export class MemoryFunctionStore implements FunctionStorePort {
       .map(({ owner: _owner, projectKey: _projectKey, ...row }) => clone(row));
   }
 
-  async pruneInvocations(owner: OwnerScope, prune: FunctionInvocationPrune): Promise<number> {
-    const mine = this.invocations.filter((row) => row.owner === owner.id).sort((a, b) => -newestFirst(a, b));
+  async pruneInvocations(prune: FunctionInvocationPrune): Promise<number> {
+    const mine = [...this.invocations].sort((a, b) => -newestFirst(a, b));
     const older = mine.filter((row) => row.createdAt < prune.cutoff);
     const over = Math.max(0, mine.length - prune.maxRows);
     if (older.length === 0 && over === 0) return 0;

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { runWithOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type { RunTokenRegistry } from "../evals/engine/promptfoo/runTokens.js";
@@ -103,11 +104,14 @@ export async function handleEvalInternalRoutes(
   }
   try {
     const { binding } = entry;
-    const result = binding.runCase
-      ? await evalInternalCall(() => binding.runCase!(request))
-      : binding.plan
-        ? await evalInternalCall(() => deps.runner.runCase(binding.plan!, request))
-        : undefined;
+    // The engine calls back with only its token: the case is the eval run's work, so it runs as that run's owner.
+    const result = await runWithOwner(entry.owner, () =>
+      binding.runCase
+        ? evalInternalCall(() => binding.runCase!(request))
+        : binding.plan
+          ? evalInternalCall(() => deps.runner.runCase(binding.plan!, request))
+          : Promise.resolve(undefined),
+    );
     if (result === undefined) {
       json(res, 500, { code: "EVAL_ENGINE_ERROR" });
       return true;

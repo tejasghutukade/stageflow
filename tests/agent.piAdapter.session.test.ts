@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -55,6 +56,7 @@ describe("StageRoots session seam", () => {
     });
     const roots = buildStageRoots("/tmp/run-ws", "clarify", "/tmp/checkout");
     const result = await agent.runStage({
+      owner: LOCAL_OWNER,
       roots,
       stage: {
         id: "clarify",
@@ -74,6 +76,7 @@ describe("StageRoots session seam", () => {
       envelope: { status: "success", summary: "unnamed", artifacts: [] },
     });
     const result = await agent.runStage({
+      owner: LOCAL_OWNER,
       roots: buildStageRoots("/tmp/run-ws", "clarify", "/tmp/checkout"),
       stage: {
         id: "clarify",
@@ -360,6 +363,7 @@ describe("Pi stage session path layout (U3)", () => {
     const agent = new PiAgentAdapter();
     expect(() =>
       agent.openStage({
+        owner: LOCAL_OWNER,
         roots,
         stage: {
           id: "clarify",

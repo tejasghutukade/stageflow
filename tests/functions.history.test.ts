@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import {
   FUNCTION_HISTORY_DAYS_ENV,
   FUNCTION_HISTORY_MAX_ROWS_ENV,
@@ -91,7 +92,7 @@ describe("function invocation history", () => {
         insert(connection, projectKey, `new-${index}`, new Date(now.getTime() - index * 1000).toISOString());
       }
       const env = { [FUNCTION_HISTORY_DAYS_ENV]: "30", [FUNCTION_HISTORY_MAX_ROWS_ENV]: "8" };
-      const removed = await pruneFunctionInvocations(functions, LOCAL_OWNER, now, env, 2);
+      const removed = await pruneFunctionInvocations(functions, now, env, 2);
       expect(removed).toBe(2);
       const ids = connection.prepare(`SELECT id FROM function_invocations ORDER BY created_at ASC`).all() as Array<{ id: string }>;
       expect(ids.map((row) => row.id)).not.toContain("old-5");
@@ -103,7 +104,7 @@ describe("function invocation history", () => {
       for (let index = 0; index < 6; index += 1) {
         insert(connection, projectKey, `fresh-${index}`, new Date(now.getTime() - (10 - index) * 1000).toISOString());
       }
-      const capped = await pruneFunctionInvocations(functions, LOCAL_OWNER, now, { [FUNCTION_HISTORY_MAX_ROWS_ENV]: "4", [FUNCTION_HISTORY_DAYS_ENV]: "30" }, 3);
+      const capped = await pruneFunctionInvocations(functions, now, { [FUNCTION_HISTORY_MAX_ROWS_ENV]: "4", [FUNCTION_HISTORY_DAYS_ENV]: "30" }, 3);
       expect(capped).toBe(3);
       const kept = connection.prepare(`SELECT id FROM function_invocations ORDER BY created_at ASC`).all() as Array<{ id: string }>;
       expect(kept).toHaveLength(7);

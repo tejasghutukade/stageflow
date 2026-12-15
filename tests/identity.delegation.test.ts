@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -203,7 +204,8 @@ describe("narrowed consumer delegation", () => {
     const hooks: TurnHooks = { gate: async () => ({ allow: true }), toolStarted: () => undefined, toolFinished: () => undefined,
       modelFinished: () => undefined, delegate: async (agentId) => { delegated = agentId; return "child"; } };
     const opened: OpenSessionInput[] = [];
-    const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: async (input) => {
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: async (input) => {
       opened.push(input);
       const listeners = new Set<(event: unknown) => void>();
       return { toolNames: input.toolNames, shutdown: vi.fn(async () => undefined), session: {

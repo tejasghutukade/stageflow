@@ -137,8 +137,9 @@ export interface FunctionStorePort {
     limit?: number,
   ): Promise<FunctionInvocationView[]>;
   /**
-   * Deletes up to `limit` of the owner's oldest invocation rows: those past the age cutoff, or, when
-   * more rows are over the size limit than past the age, the oldest rows overall. Returns how many.
+   * Host-wide retention, shared by every owner like the rest of retention: deletes up to `limit` of
+   * the oldest invocation rows of any owner, those past the age cutoff, or, when more rows are over
+   * the size limit than past the age, the oldest rows overall. Returns how many.
    */
-  pruneInvocations(owner: OwnerScope, prune: FunctionInvocationPrune): Promise<number>;
+  pruneInvocations(prune: FunctionInvocationPrune): Promise<number>;
 }

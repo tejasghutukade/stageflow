@@ -11,7 +11,7 @@ import type { McpToolDeps } from "../mcp/deps.js";
 import { buildEvalDetail, buildResultsPage, EvalApiError, locateEval, runByIdOr404 } from "../evals/read/api.js";
 import { buildRunDetail } from "../evals/read/runs.js";
 import { evalScope } from "../evals/storePort.js";
-import { currentOwner } from "../owner/context.js";
+import { getRequestOwner } from "../owner/context.js";
 import type { OperatorAgentTool, OperatorAgentToolResult } from "../operatorAgent/types.js";
 import {
   buildChoicesUi,
@@ -284,7 +284,7 @@ async function evalResource(
 ): Promise<Omit<ResourceUi, "component" | "title">> {
   const located = await locateEval({ store: deps.store, bootCwd: deps.cwd }, projectRoot, id);
   const detail = await buildEvalDetail({
-    store: evalScope(deps.store, currentOwner()),
+    store: evalScope(deps.store, getRequestOwner()),
     projectRoot: located.projectRoot,
     absPath: located.ref.absPath,
     ...(deps.agentService !== undefined ? { agents: deps.agentService } : {}),
@@ -405,7 +405,7 @@ async function resourceUi(deps: McpToolDeps, args: Record<string, unknown>): Pro
 
 async function evalReportUi(deps: McpToolDeps, args: Record<string, unknown>): Promise<GuideUi> {
   const input = parseArgs(evalReportArgs, args);
-  const scope = evalScope(deps.store, currentOwner());
+  const scope = evalScope(deps.store, getRequestOwner());
   const row = await runByIdOr404(scope, input.eval_run_id);
   const detail = await buildRunDetail({
     store: scope,

@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { mkdtemp } from "node:fs/promises";
@@ -31,7 +32,7 @@ describe("StageProcessLauncher", () => {
     });
 
     await expect(
-      launcher.launch({ runId: "r-tsx", stageId: "s", rootDir }),
+      launcher.launch({ owner: LOCAL_OWNER, runId: "r-tsx", stageId: "s", rootDir }),
     ).resolves.toEqual({ type: "succeeded" });
 
     expect(calls).toEqual([
@@ -55,9 +56,9 @@ describe("StageProcessLauncher", () => {
       cliEntry: mockWorker,
     });
 
-    const p1 = launcher.launch({ runId: "r1", stageId: "a", rootDir });
-    const p2 = launcher.launch({ runId: "r1", stageId: "b", rootDir });
-    const p3 = launcher.launch({ runId: "r1", stageId: "c", rootDir });
+    const p1 = launcher.launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "a", rootDir });
+    const p2 = launcher.launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "b", rootDir });
+    const p3 = launcher.launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "c", rootDir });
 
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(launcher.activeCount()).toBe(2);
@@ -92,8 +93,7 @@ describe("StageProcessLauncher", () => {
       cliEntry: mockWorker,
     });
 
-    const launchPromise = launcher.launch({
-      runId: "run-cancel",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-cancel",
       stageId: "slow",
       rootDir,
     });
@@ -119,8 +119,7 @@ describe("StageProcessLauncher", () => {
       },
     });
 
-    const launchPromise = launcher.launch({
-      runId: "run-escalate",
+    const launchPromise = launcher.launch({ owner: LOCAL_OWNER, runId: "run-escalate",
       stageId: "wedged",
       rootDir,
     });
@@ -152,7 +151,7 @@ describe("StageProcessLauncher", () => {
       },
     });
 
-    await launcher.launch({ runId: "r1", stageId: "stderr-stage", rootDir });
+    await launcher.launch({ owner: LOCAL_OWNER, runId: "r1", stageId: "stderr-stage", rootDir });
 
     const stderr = lines
       .map((line) => JSON.parse(line))
@@ -174,13 +173,11 @@ describe("StageProcessLauncher", () => {
       env: { MOCK_DELAY: "250" },
     });
 
-    const p1 = launcher.launch({
-      runId: "r1",
+    const p1 = launcher.launch({ owner: LOCAL_OWNER, runId: "r1",
       stageId: "author-diagrams~1",
       rootDir,
     });
-    const p2 = launcher.launch({
-      runId: "r1",
+    const p2 = launcher.launch({ owner: LOCAL_OWNER, runId: "r1",
       stageId: "author-diagrams~2",
       rootDir,
     });
@@ -218,12 +215,11 @@ describe("StageProcessLauncher", () => {
     });
 
     await expect(
-      launcher.launch({ runId: "r-fork", stageId: "boom", rootDir }),
+      launcher.launch({ owner: LOCAL_OWNER, runId: "r-fork", stageId: "boom", rootDir }),
     ).rejects.toThrow("fork failed");
 
     shouldThrow = false;
-    const recovered = await launcher.launch({
-      runId: "r-fork",
+    const recovered = await launcher.launch({ owner: LOCAL_OWNER, runId: "r-fork",
       stageId: "ok",
       rootDir,
     });
@@ -239,8 +235,7 @@ describe("StageProcessLauncher", () => {
       env: { MOCK_DELAY: "400" },
     });
 
-    const holding = launcher.launch({
-      runId: "run-hold",
+    const holding = launcher.launch({ owner: LOCAL_OWNER, runId: "run-hold",
       stageId: "holder",
       rootDir,
     });
@@ -248,8 +243,7 @@ describe("StageProcessLauncher", () => {
       timeout: 2000,
     });
 
-    const queued = launcher.launch({
-      runId: "run-queued",
+    const queued = launcher.launch({ owner: LOCAL_OWNER, runId: "run-queued",
       stageId: "queued",
       rootDir,
     });
@@ -268,8 +262,7 @@ describe("StageProcessLauncher", () => {
     await holding;
     expect(launcher.activeCount()).toBe(0);
 
-    const after = await launcher.launch({
-      runId: "run-after",
+    const after = await launcher.launch({ owner: LOCAL_OWNER, runId: "run-after",
       stageId: "after",
       rootDir,
     });
@@ -301,14 +294,12 @@ describe("StageProcessLauncher", () => {
     });
 
     try {
-      await launcher.launch({
-        runId: "r-cursor",
+      await launcher.launch({ owner: LOCAL_OWNER, runId: "r-cursor",
         stageId: "draft",
         rootDir,
         model: "cursor/composer-2-5",
       });
-      await launcher.launch({
-        runId: "r-other",
+      await launcher.launch({ owner: LOCAL_OWNER, runId: "r-other",
         stageId: "other",
         rootDir,
         model: "anthropic/claude-sonnet-4-5",
@@ -371,8 +362,7 @@ describe("StageProcessLauncher", () => {
     });
 
     try {
-      await launcher.launch({
-        runId: "r-cursor-cred",
+      await launcher.launch({ owner: LOCAL_OWNER, runId: "r-cursor-cred",
         stageId: "draft",
         rootDir,
         model: "cursor/composer-2-5",
@@ -448,8 +438,7 @@ describe("StageProcessLauncher", () => {
       }) as typeof childProcess.fork,
     });
 
-    const pending = launcher.launch({
-      runId: "r-fn-after",
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "r-fn-after",
       stageId: "check",
       rootDir,
       factoryCwd: "/projects/app",
@@ -521,8 +510,7 @@ describe("StageProcessLauncher", () => {
       }) as typeof childProcess.fork,
     });
 
-    const pending = launcher.launch({
-      runId: "r-fn-scope",
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "r-fn-scope",
       stageId: "check",
       rootDir,
       stage: {
@@ -594,8 +582,7 @@ describe("StageProcessLauncher", () => {
       }) as typeof childProcess.fork,
     });
 
-    const pending = launcher.launch({
-      runId: "r-fn",
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "r-fn",
       stageId: "check",
       rootDir,
       factoryCwd: "/projects/app",
@@ -674,8 +661,7 @@ describe("StageProcessLauncher", () => {
       }) as typeof childProcess.fork,
     });
 
-    const pending = launcher.launch({
-      runId: "r-fn",
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "r-fn",
       stageId: "check",
       rootDir,
       stage: {

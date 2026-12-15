@@ -86,6 +86,7 @@ describe("runtime disk-floor admission (U9)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-disk-adm-ok-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       store,
       cwd: fixtures,
@@ -109,6 +110,7 @@ describe("runtime disk-floor admission (U9)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-disk-adm-rej-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       store,
       cwd: fixtures,
@@ -155,6 +157,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
     const starts: string[] = [];
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           starts.push(input.runId);
@@ -237,6 +240,7 @@ describe("runtime disk-floor admission (U9)", () => {
     });
     const starts: string[] = [];
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           starts.push(input.runId);
@@ -294,6 +298,7 @@ describe("runtime disk-floor admission (U9)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-disk-adm-anti-"));
     const store = createRunStore({ rootDir: root });
     const diskManager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       store,
       cwd: fixtures,
@@ -337,6 +342,7 @@ describe("runtime disk-floor admission (U9)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-disk-throw-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: recordingAgent([]),
       store,
       cwd: fixtures,

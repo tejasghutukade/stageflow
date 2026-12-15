@@ -100,11 +100,11 @@ describe("SMTP outcomes and stage configuration", () => {
     try {
       const launcher = new StageProcessLauncher({ emailHost: host, cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify(input), MODEL_TEST_SECRET: "preserved" } });
-      expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
+      expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
       expect(server.messages).toHaveLength(1);
       const unauthorized = new StageProcessLauncher({ emailHost: host, cliEntry: fileURLToPath(new URL("./fixtures/emailStageWorker.mjs", import.meta.url)),
         env: { EMAIL_TEST_INPUT: JSON.stringify({ ...input, accountId: "forged-account" }), MODEL_TEST_SECRET: "preserved", EMAIL_EXPECT_ERROR: "EMAIL_UNAUTHORIZED" } });
-      expect(await unauthorized.launch({ rootDir: root, stageId: "notify", runId: "run-2", stage })).toEqual({ type: "succeeded" });
+      expect(await unauthorized.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-2", stage })).toEqual({ type: "succeeded" });
       expect(server.messages).toHaveLength(1);
       expect(host.accounts.get(account.accountId).accountId).toBe(accounts.get(account.accountId).accountId);
     } finally { if (previous === undefined) delete process.env.MAIL_SECRET; else process.env.MAIL_SECRET = previous; }

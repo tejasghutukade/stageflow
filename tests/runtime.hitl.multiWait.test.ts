@@ -136,7 +136,8 @@ async function startMultiWaitRun(
   store: ReturnType<typeof createRunStore>,
   agent: ReturnType<typeof multiWaitAgent>["agent"],
 ) {
-  const manager = new RunManager({ agent, store, cwd: fixtures });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
   const started = await manager.startRun({
     owner: LOCAL_OWNER,
     pipeline: pipelinePath("parallel-hitl-multi-wait"),
@@ -303,6 +304,7 @@ describe("runtime HITL multi-wait (T3 U3)", () => {
     const store2 = createRunStore({ rootDir: root });
     const agent2 = multiWaitAgent().agent;
     const manager2 = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: agent2,
       store: store2,
       cwd: fixtures,

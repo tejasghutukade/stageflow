@@ -143,6 +143,7 @@ describe("manual completion recovery", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           inputs.push(input);
@@ -218,6 +219,7 @@ describe("manual completion recovery", () => {
     const store = createRunStore({ rootDir: root });
     const initial = await failFirstAttempt(store, root, pipeline);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -269,6 +271,7 @@ describe("manual completion recovery", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           inputs.push(input);
@@ -406,6 +409,7 @@ describe("manual completion recovery", () => {
       },
     ]);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           inputs.push(input);

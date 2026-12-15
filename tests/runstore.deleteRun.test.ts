@@ -339,6 +339,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
     const a2aStore = new A2aStore(root, connection);
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

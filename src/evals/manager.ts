@@ -10,7 +10,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { sleepWithSignal, unrefSleep } from "../effect/time.js";
 import { EvalStoreService, evalStoreFromInstance } from "./storeEffect.js";
 import type { EvalStorePort } from "./storePort.js";
-import { currentOwner } from "../owner/context.js";
+import { getRequestOwner } from "../owner/context.js";
 import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { assertHostAcceptingWork } from "../runtime/hostWorkGate.js";
 import { getHostTelemetry } from "../telemetry/emitter.js";
@@ -317,7 +317,7 @@ export class EvalRunManager {
 
   /** The request's owner. Boot recovery and sweeps work across owners and do not use it. */
   private owner(): OwnerScope {
-    return currentOwner();
+    return getRequestOwner();
   }
 
   /** The live run with this id, when the caller's owner started it. */

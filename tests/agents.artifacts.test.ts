@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores, sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
 import { SqliteFunctionStore } from "../src/runstore/sqlite/functionStore.js";
 import { createFunctionInvoker } from "../src/functions/invoke.js";
@@ -5,7 +6,8 @@ import * as fs from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { deletePublishedArtifact, publishArtifact } from "../src/artifacts/publish.js";
 import { createArtifactRefresh } from "../src/artifacts/refresh.js";
 import { artifactStorageKey } from "../src/artifacts/keys.js";
@@ -111,7 +113,8 @@ async function openRuntime(overrides: Record<string, unknown>, sessionId = "s1")
   const fake = fakeOpen(async (emit) => {
     emit(assistantEnd);
   });
-  const runtime = createPiAgentRuntime({ cwd: "/p", agentDir: "/a", openSession: fake.open, toolkit: () => stubTools });
+  const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fake.open, toolkit: () => stubTools });
   await runtime.complete({
     sessionId,
     projectRoot: "/p",
@@ -142,13 +145,14 @@ async function setup(agents: Record<string, Record<string, unknown>>) {
 
 function toolFor(fx: AgentsFixture, agentId: string, sessionId: string) {
   return createAgentPublishArtifactTool({
+      ownerScope: LOCAL_OWNER,
     agentId,
     projectRoot: fx.project,
     stageflowHome: fx.home,
     publish: (body) =>
       publishSessionArtifact(
         { stores: sqlitePublishStores(fx.connection), roots: roots(fx.project) },
-        { owner: { kind: "agent", agent: agentId }, projectRoot: fx.project, source: { sessionId } },
+        { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: agentId }, projectRoot: fx.project, source: { sessionId } },
         body,
       ),
   });
@@ -257,6 +261,7 @@ describe("agent artifact grants", () => {
       emit(assistantEnd);
     });
     const runtime = createPiAgentRuntime({
+      owner: LOCAL_OWNER,
       cwd: "/p",
       agentDir: "/a",
       openSession: fake.open,
@@ -379,10 +384,11 @@ describe("agent publish tool", () => {
     expect(fx.connection.prepare(`SELECT COUNT(*) AS n FROM artifacts`).get()).toEqual({ n: 0 });
     await publishSessionArtifact(
       { stores: sqlitePublishStores(fx.connection), roots: roots(fx.project) },
-      { owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
+      { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
       { id: "mine", kind: "static.text", title: "Mine", bytes: Buffer.from("mine") },
     );
     await publishArtifact(sqlitePublishStores(fx.connection), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: fx.project,
       id: "theirs",
@@ -407,7 +413,7 @@ describe("agent publish tool", () => {
           const key = String(args.key);
           ran.push(key);
           const parts = key.split("/");
-          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), parts[0]!, parts[1]!, fx.project, roots(fx.project));
+          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), LOCAL_OWNER, parts[0]!, parts[1]!, fx.project, roots(fx.project));
           return { ok: true, text: "{}" };
         },
       },
@@ -491,6 +497,7 @@ ${source
       { source: "console" },
     );
     await publishArtifact(sqlitePublishStores(fx.connection), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "agent", agent: "helper" },
       projectRoot: fx.project,
       id: "weekly",
@@ -521,7 +528,7 @@ ${source
           const key = String(args.key);
           const slash = key.lastIndexOf("/");
           const storageKey = artifactStorageKey(fx.project, key.slice(0, slash), key.slice(slash + 1));
-          const result = await createArtifactRefresh(undefined, createFunctionInvoker({ store: new SqliteFunctionStore(fx.connection) })).refreshArtifact(fx.connection, { projectRoot: fx.project }, storageKey, {});
+          const result = await createArtifactRefresh(undefined, createFunctionInvoker({ store: new SqliteFunctionStore(fx.connection) })).refreshArtifact(fx.connection, { owner: LOCAL_OWNER, projectRoot: fx.project }, storageKey, {});
           return { ok: true, text: JSON.stringify(result) };
         },
       },
@@ -555,6 +562,7 @@ ${source
     ];
     const publishOwned = async (project: string) => {
       await publishArtifact(sqlitePublishStores(fx.connection), {
+        ownerScope: LOCAL_OWNER,
         owner: { kind: "agent", agent: "helper" },
         projectRoot: project,
         id: "x",
@@ -599,7 +607,7 @@ ${source
         const slash = key.lastIndexOf("/");
         const projectRoot = typeof args.project_root === "string" ? args.project_root : undefined;
         try {
-          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), key.slice(0, slash), key.slice(slash + 1), projectRoot, both);
+          await deletePublishedArtifact(sqliteArtifactStore(fx.connection), LOCAL_OWNER, key.slice(0, slash), key.slice(slash + 1), projectRoot, both);
           return { ok: true, text: "{}" };
         } catch (error) {
           if (error instanceof ArtifactQueryError) return { ok: false, text: JSON.stringify({ code: error.code }) };
@@ -612,6 +620,7 @@ ${source
       emit(assistantEnd);
     });
     const runtime = createPiAgentRuntime({
+      owner: LOCAL_OWNER,
       cwd: fx.project,
       agentDir: fx.home,
       openSession: fake.open,
@@ -633,7 +642,7 @@ ${source
         publishedProjects.push(input.projectRoot);
         return publishSessionArtifact(
           { stores: sqlitePublishStores(fx.connection), roots: both },
-          { owner: { kind: "agent", agent: input.agentId }, projectRoot: input.projectRoot, source: { sessionId: input.sessionId } },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: input.agentId }, projectRoot: input.projectRoot, source: { sessionId: input.sessionId } },
           input.body,
         );
       },
@@ -702,6 +711,7 @@ ${source
     fs.closeSync(fd);
     const stored: SessionPublishBody[] = [];
     const tool = createAgentPublishArtifactTool({
+      ownerScope: LOCAL_OWNER,
       agentId: "helper",
       projectRoot: dir,
       stageflowHome: home,
@@ -1001,7 +1011,7 @@ describe("eval sessions and artifact tools", () => {
     });
     const result = await publishSessionArtifact(
       { stores: sqlitePublishStores(db as unknown as typeof fx.connection), roots: roots(fx.project) },
-      { owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
+      { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" }, projectRoot: fx.project, source: { sessionId: session.id } },
       { id: "hidden-note", kind: "static.text", title: "Hidden", bytes: Buffer.from("x") },
     );
     expect(result.key).toContain("eval:agent:helper/hidden-note");

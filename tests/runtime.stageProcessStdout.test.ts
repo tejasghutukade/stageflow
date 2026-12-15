@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,8 +34,7 @@ describe("StageProcessLauncher stream drain", () => {
         },
       });
 
-      const result = await launcher.launch({
-        runId: "run-flood",
+      const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "run-flood",
         stageId: "flood",
         rootDir,
       });
@@ -74,8 +74,7 @@ describe("StageProcessLauncher stream drain", () => {
       },
     });
 
-    await launcher.launch({
-      runId: "run-struct",
+    await launcher.launch({ owner: LOCAL_OWNER, runId: "run-struct",
       stageId: "stream-stage",
       attempt: 3,
       rootDir,
@@ -118,8 +117,7 @@ describe("StageProcessLauncher stream drain", () => {
       },
     });
 
-    await launcher.launch({
-      runId: "run-partial",
+    await launcher.launch({ owner: LOCAL_OWNER, runId: "run-partial",
       stageId: "partial",
       rootDir,
     });
@@ -155,8 +153,7 @@ describe("StageProcessLauncher stream drain", () => {
       },
     });
 
-    const result = await launcher.launch({
-      runId: "run-nolf",
+    const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "run-nolf",
       stageId: "nolf",
       rootDir,
     });

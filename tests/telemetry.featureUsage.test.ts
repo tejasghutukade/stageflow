@@ -2,7 +2,8 @@ import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { publishArtifact } from "../src/artifacts/publish.js";
 import { catalogRootsForArtifacts } from "../src/artifacts/projectScope.js";
 import { createInMemoryProfileStore } from "../src/browser/memoryProfileStore.js";
@@ -220,7 +221,7 @@ connections:
     secrets: { token: env:CH_FEATURE_TOKEN }
 `,
     );
-    const host = createChannelHost(root);
+    const host = createChannelHost(root, { owner: LOCAL_OWNER });
     const stage = {
       id: "notify",
       system_prompt: "x",
@@ -374,7 +375,7 @@ connections:
       const db = sqliteConnectionFromStore(store)!;
       const roots = await catalogRootsForArtifacts(store);
       const body = {
-        owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage" as const, pipeline: "sales", stage: "summarize" },
         projectRoot: registered,
         id: "weekly",
         kind: "static.markdown",

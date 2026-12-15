@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -219,7 +220,14 @@ describe("conversation cards", () => {
 
   it("refuses a saved artifact key when cards stay in the conversation", async () => {
     const policy = { ...uiPolicy({ present: true, persistence: "conversation", kinds: ["live.declarative"], functions: [] }, () => false), canSave: false, canPublish: false as const };
-    const tool = toPiTool(presentUiSpec(policy), { key: "agent:ses_key", id: "ses_key", owner: { kind: "agent", agent: "helper" }, projectRoot: tmpdir(), policy });
+    const tool = toPiTool(presentUiSpec(policy), {
+      key: "agent:ses_key",
+      id: "ses_key",
+      ownerScope: LOCAL_OWNER,
+      owner: { kind: "agent", agent: "helper" },
+      projectRoot: tmpdir(),
+      policy,
+    });
     const result = await tool.execute("call", { key: "agent:helper/weekly" });
     expect(result.isError).toBe(true);
     expect(result.details).toMatchObject({ code: "ui.key_needs_artifacts" });
@@ -341,6 +349,7 @@ describe("presentArtifact", () => {
   it("returns a ui part for this project and refuses another project's key", async () => {
     const { db, roots, projectA, projectB } = await openProjects();
     const published = await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: projectA,
       id: "weekly",
@@ -355,6 +364,7 @@ describe("presentArtifact", () => {
     const shown = await presentArtifact({
       db,
       roots,
+      ownerScope: LOCAL_OWNER,
       projectRoot: projectA,
       key: published.key,
       allowedKinds: ["static.markdown"],
@@ -370,6 +380,7 @@ describe("presentArtifact", () => {
     const other = await presentArtifact({
       db,
       roots,
+      ownerScope: LOCAL_OWNER,
       projectRoot: projectB,
       key: published.key,
       allowedKinds: ["static.markdown"],
@@ -379,6 +390,7 @@ describe("presentArtifact", () => {
     const kind = await presentArtifact({
       db,
       roots,
+      ownerScope: LOCAL_OWNER,
       projectRoot: projectA,
       key: published.key,
       allowedKinds: ["static.table"],
@@ -388,6 +400,7 @@ describe("presentArtifact", () => {
     const missing = await presentArtifact({
       db,
       roots,
+      ownerScope: LOCAL_OWNER,
       projectRoot: projectA,
       key: "agent:helper/missing",
       allowedKinds: ["static.markdown"],

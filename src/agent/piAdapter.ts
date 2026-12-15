@@ -48,7 +48,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createHostModelAccess, createLocalModelAccess } from "../models/localModelAccess.js";
 import type { ModelAccess } from "../models/modelAccess.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   hostLoginAttemptKey,
   omitFrozenHostLogin,
@@ -1252,7 +1251,7 @@ async function prepareStageSessionWiring(
     process.env[SF_STAGE_WORKER] === "1" &&
     provider &&
     isCursorModelRef(input.stage.model) &&
-    !readCursorApiKey()
+    !readCursorApiKey(process.env, undefined, input.owner)
   ) {
     return {
       ok: false,
@@ -1319,6 +1318,7 @@ async function prepareStageSessionWiring(
   const publishOptIn = input.stage.artifacts?.publish === true && input.publishArtifact !== undefined;
   const publishDef = publishOptIn
     ? createPublishArtifactTool({
+        owner: input.owner,
         runWorkspaceDir: roots.runWorkspaceDir,
         stageId: runtimeStageId(input),
         attempt: roots.attempt ?? 1,
@@ -1368,7 +1368,7 @@ async function prepareStageSessionWiring(
       Object.keys(workerMcpServers).length > 0 ? workerMcpServers : undefined;
     const checkoutContext = await readCheckoutAgentsContext(input);
     const opened = await openSessionStep({
-      owner: input.owner ?? LOCAL_OWNER,
+      owner: input.owner,
       purpose: "stage",
       modelAccess,
       ...(roots.authPath && input.execEnv === undefined
@@ -1660,7 +1660,7 @@ function stageBuiltinTools(
 ): SessionBuiltinTools {
   const { roots } = input;
   const workspace = {
-    owner: input.owner ?? LOCAL_OWNER,
+    owner: input.owner,
     id: `${input.runId ?? "local"}:${runtimeStageId(input)}:${roots.attempt ?? 1}`,
   };
   if (roots.containerName !== undefined) {

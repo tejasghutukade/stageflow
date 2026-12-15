@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import * as fs from "node:fs";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
@@ -17,6 +18,8 @@ import { PUBLISH_KINDS } from "../genui/kindsList.js";
 export type PublishArtifactCaller = (body: SessionPublishBody) => Promise<SessionPublishSuccess>;
 
 export type PublishArtifactToolOptions = {
+  /** The run's owner. */
+  owner: OwnerScope;
   runWorkspaceDir: string;
   stageId: string;
   attempt: number;
@@ -156,6 +159,7 @@ export function createPublishArtifactTool(options: PublishArtifactToolOptions) {
     key: surfaceKey("stage", id),
     id,
     projectRoot: options.runWorkspaceDir,
+    ownerScope: options.owner,
     policy: publishOnlyPolicy(PUBLISH_KINDS),
     publish: { readPath: (rawPath) => readArtifactPath(options, rawPath), publish: options.publish },
   });

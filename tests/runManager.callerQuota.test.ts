@@ -120,6 +120,7 @@ describe("per-caller concurrency quota", () => {
     temps.push(root);
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -144,6 +145,7 @@ describe("per-caller concurrency quota", () => {
     temps.push(root);
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -169,6 +171,7 @@ describe("per-caller concurrency quota", () => {
     temps.push(root);
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -191,6 +194,7 @@ describe("per-caller concurrency quota", () => {
     temps.push(root);
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -225,6 +229,7 @@ describe("per-caller concurrency quota", () => {
     });
 
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: {
         openStage(input) {
           const gate =

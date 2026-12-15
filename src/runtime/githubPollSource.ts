@@ -10,7 +10,7 @@ import {
 import type { SecretReader } from "../channels/secretStore.js";
 import { resolveTriggerSecret } from "../config/triggerSecret.js";
 import type { RunStore } from "../runstore/port.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
 import { TimerStoreService } from "../timers/timerStoreEffect.js";
 import type { TaskFile } from "../types/task.js";
@@ -269,7 +269,7 @@ export type GithubPollSourceOptions = {
   intervalMs?: number;
   /** Where the source keeps its timers. */
   timers: TimerStore;
-  owner?: OwnerScope;
+  owner: OwnerScope;
   /** Wake the timer driver after `start` writes the first reconcile timer. */
   poke?: () => void;
   logError?: (message: string) => void;
@@ -312,7 +312,7 @@ export class GithubPollSource implements TriggerSourcePort {
   constructor(options: GithubPollSourceOptions) {
     this.store = options.store;
     this.timers = options.timers;
-    this.owner = options.owner ?? LOCAL_OWNER;
+    this.owner = options.owner;
     this.poke = options.poke ?? (() => {});
     this.cwd = options.cwd ?? process.cwd();
     this.intervalMs = options.intervalMs ?? DEFAULT_GITHUB_POLL_INTERVAL_MS;

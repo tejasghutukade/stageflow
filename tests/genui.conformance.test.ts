@@ -1,8 +1,10 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createAgentPublishArtifactTool } from "../src/agents/artifactTools.js";
 import { createPiAgentRuntime, type OpenSessionInput, type PiRuntimeOptions } from "../src/agents/runtime/piRuntime.js";
 import type { TurnHooks } from "../src/agents/runtime/types.js";
@@ -123,6 +125,7 @@ async function agentSurface(agentId: "conv" | "arts", htmlCards: boolean): Promi
   let outcomes: Outcome[] = [];
   let opened: OpenSessionInput | undefined;
   const runtime = createPiAgentRuntime({
+    owner: LOCAL_OWNER,
     cwd: fx.project,
     agentDir: fx.home,
     idleReleaseMs: 0,
@@ -534,6 +537,7 @@ describe("generative UI conformance: save_card", () => {
     const messages = [message("msg_older", 1, "Older notes", "# Older"), message("msg_latest", 2, "Latest notes", "# Latest")];
     let opened: OpenSessionInput | undefined;
     const runtime = createPiAgentRuntime({
+      owner: LOCAL_OWNER,
       cwd: fx.project,
       agentDir: fx.home,
       idleReleaseMs: 0,
@@ -647,14 +651,10 @@ const PUBLISH_CASES: PublishCase[] = [
 
 describe("generative UI conformance: publish_artifact, stage vs agent", () => {
   function stageTool() {
-    return createPublishArtifactTool({
-      runWorkspaceDir: fx.project,
-      stageId: "publish-note",
-      attempt: 1,
-      publish: (body) =>
+    return createPublishArtifactTool({ owner: LOCAL_OWNER, runWorkspaceDir: fx.project, stageId: "publish-note", attempt: 1, publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(fx.connection), roots: roots() },
-          { owner: { kind: "stage", pipeline: "conformance", stage: "publish-note" }, projectRoot: fx.project, source: { runId: "run-conformance", stageId: "publish-note", attempt: 1 } },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "conformance", stage: "publish-note" }, projectRoot: fx.project, source: { runId: "run-conformance", stageId: "publish-note", attempt: 1 } },
           body,
         ),
     });
@@ -662,13 +662,14 @@ describe("generative UI conformance: publish_artifact, stage vs agent", () => {
 
   function agentTool() {
     return createAgentPublishArtifactTool({
+      ownerScope: LOCAL_OWNER,
       agentId: "arts",
       projectRoot: fx.project,
       stageflowHome: fx.home,
       publish: (body) =>
         publishSessionArtifact(
           { stores: sqlitePublishStores(fx.connection), roots: roots() },
-          { owner: { kind: "agent", agent: "arts" }, projectRoot: fx.project, source: { sessionId: "ses_conformance_publish" } },
+          { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "arts" }, projectRoot: fx.project, source: { sessionId: "ses_conformance_publish" } },
           body,
         ),
     });

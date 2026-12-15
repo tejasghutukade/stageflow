@@ -12,6 +12,8 @@ import {
   type Logger,
 } from "../logging/logger.js";
 import { isCursorModelRef, readCursorApiKey } from "../agent/cursorProvider.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { runWithOwner } from "../owner/context.js";
 import { BROWSER_ENV_PREFIX } from "../browser/browserHost.js";
 import { PACKAGE_VERSION } from "../package-meta.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -99,6 +101,8 @@ export type StageLaunchInput = {
   completion?: import("../types/completion.js").CompletionContract;
   /** Catalog pipeline id. The worker cannot choose the artifact owner. */
   pipelineId?: string;
+  /** The run's stored owner. */
+  owner: OwnerScope;
 };
 
 export type StageLaunchResult =
@@ -475,13 +479,14 @@ export class StageProcessLauncher {
     this.channelHostSource = options.channelHost;
   }
 
-  private channelHostForCwd(cwd: string): ChannelHost {
-    const key = path.resolve(cwd);
+  private channelHostForCwd(cwd: string, owner: OwnerScope): ChannelHost {
+    const root = path.resolve(cwd);
     const shared = this.channelHostSource?.();
-    if (shared && path.resolve(shared.cwd) === key) return shared;
+    if (shared && path.resolve(shared.cwd) === root && shared.registry.owner.id === owner.id) return shared;
+    const key = `${owner.id}\0${root}`;
     let host = this.channelHosts.get(key);
     if (!host) {
-      host = createChannelHost(key);
+      host = createChannelHost(root, { owner });
       this.channelHosts.set(key, host);
     }
     return host;
@@ -583,7 +588,7 @@ export class StageProcessLauncher {
       throw error;
     }
     try {
-      if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir), input.stage);
+      if (input.stage?.channels?.length) validateStageChannelConnections(this.channelHostForCwd(input.factoryCwd ?? input.operatorCatalog?.cwd ?? input.rootDir, input.owner), input.stage);
     } catch (error) {
       if (error instanceof ChannelError) return { result: Promise.resolve({ type: "failed", reason: error.code }) };
       throw error;
@@ -819,7 +824,7 @@ export class StageProcessLauncher {
       [PI_HOME_AUTH_PATH_ENV]: sfOwnedAuthPath(),
       SF_WORKER_STAGEFLOW_HOME: globalStageflowHome(),
     };
-    const cursorApiKey = readCursorApiKey(hostEnv);
+    const cursorApiKey = readCursorApiKey(hostEnv, undefined, input.owner);
     if (
       isCursorModelRef(input.model ?? "") &&
       cursorApiKey !== undefined &&
@@ -831,7 +836,7 @@ export class StageProcessLauncher {
 
     const child = this.forkFn(this.cliEntry, args, {
       cwd: input.rootDir,
-      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), this.channelHostForCwd(factoryCwd)),
+      env: channelsWorkerEnvironment(emailWorkerEnvironment({ ...childEnv, [SF_STAGE_WORKER]: "1" }, this.emailHostForCwd(factoryCwd).accounts), this.channelHostForCwd(factoryCwd, input.owner)),
       stdio: ["pipe", "pipe", "pipe", "ipc"],
       detached: true,
       // Explicit: do not inherit Host execArgv; set heap from cgroup budget.
@@ -904,7 +909,7 @@ export class StageProcessLauncher {
             }
             ids.add(request.requestId);
           }
-          void handleStageFunctionMessage(
+          void runWithOwner(input.owner, () => handleStageFunctionMessage(
             request,
             this.functionHost(),
             input.factoryCwd ?? input.rootDir,
@@ -927,7 +932,7 @@ export class StageProcessLauncher {
                 });
               },
             },
-          ).finally(() => {
+          )).finally(() => {
             if (request.type === "function.invoke" && typeof request.requestId === "string") {
               this.functionCalls.get(child)?.delete(request.requestId);
             }
@@ -1038,6 +1043,7 @@ export class StageProcessLauncher {
               if (!db) throw new SessionPublishError("artifact.invalid_shape", "artifact publish is not available");
               const context: SessionPublishContext = {
                 owner: { kind: "stage", pipeline: input.pipelineId, stage: stage.id },
+                ownerScope: input.owner,
                 projectRoot: input.factoryCwd ?? input.rootDir,
                 source: {
                   runId: input.runId,
@@ -1047,7 +1053,7 @@ export class StageProcessLauncher {
               };
               if (request.type === "artifact.expect") {
                 response = {
-                  ids: await listPublishedIdsForAttempt(sqlitePublishStores(db), {
+                  ids: await listPublishedIdsForAttempt(sqlitePublishStores(db), input.owner, {
                     runId: input.runId,
                     stageId: input.stageId,
                     attempt: input.attempt ?? 1,
@@ -1089,7 +1095,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new ChannelError("CHANNEL_UNAUTHORIZED");
-              response = { receipt: await stageChannels(this.channelHostForCwd(factoryCwd), stage, input.runId).send(request.input as ChannelSendInput) };
+              response = { receipt: await stageChannels(this.channelHostForCwd(factoryCwd, input.owner), stage, input.runId).send(request.input as ChannelSendInput) };
             } catch (error) {
               response = { error: channelFault(error) };
             }

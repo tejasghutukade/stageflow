@@ -1,5 +1,6 @@
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunMeta, RunStore } from "../runstore/port.js";
 import { EvalsWriteError } from "./atomicWrite.js";
 import type { NewDatasetCase } from "./writeDataset.js";
@@ -41,6 +42,8 @@ async function recordedInput(store: RunStore, runId: string): Promise<Record<str
 
 export async function listDatasetCandidates(input: {
   store: RunStore;
+  /** Only this owner's runs are candidates. */
+  owner: OwnerScope;
   target: CandidateTarget;
   limit: number;
 }): Promise<DatasetCandidate[]> {
@@ -49,7 +52,7 @@ export async function listDatasetCandidates(input: {
   if (target.pipelinePath !== undefined) pipelines.push(target.pipelinePath);
 
   const summaries = (
-    await Promise.all(pipelines.map((pipeline) => store.listRuns({ pipeline, status: "succeeded" })))
+    await Promise.all(pipelines.map((pipeline) => store.listRuns({ pipeline, status: "succeeded", owner: input.owner })))
   ).flat();
   const seen = new Set<string>();
   const ordered = summaries
@@ -74,6 +77,8 @@ export async function listDatasetCandidates(input: {
 
 export async function casesFromRuns(input: {
   store: RunStore;
+  /** Only this owner's runs can become cases; another owner's run reads as not found. */
+  owner: OwnerScope;
   runIds: readonly string[];
   target: CandidateTarget;
 }): Promise<NewDatasetCase[]> {
@@ -84,6 +89,9 @@ export async function casesFromRuns(input: {
     try {
       meta = await store.readRunMeta(runId);
     } catch {
+      throw new EvalsWriteError("DATASET_CASE_OP_INVALID", `run ${runId} not found`);
+    }
+    if (meta.ownerScope !== input.owner.id) {
       throw new EvalsWriteError("DATASET_CASE_OP_INVALID", `run ${runId} not found`);
     }
     const recorded = isCandidateRun(meta, target) ? await recordedInput(store, runId) : undefined;

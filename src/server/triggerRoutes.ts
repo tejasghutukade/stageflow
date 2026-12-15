@@ -3,7 +3,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { getRequestOwner } from "../owner/context.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import {
   INBOUND_EVENT_STALE_AFTER_MS,
   type InboundEventStore,
@@ -158,7 +157,7 @@ export async function handleTriggerRoutes(
   ctx: TriggerRoutesCtx,
 ): Promise<boolean> {
   const { cwd, manager, store, json, readJsonBody, readRawBody, auditLog } = ctx;
-  const secrets = ctx.secrets ?? defaultSecretStore();
+  const secrets = ctx.secrets ?? defaultSecretStore(getRequestOwner());
   const method = req.method ?? "GET";
   const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
 
@@ -279,7 +278,7 @@ export async function handleTriggerRoutes(
         cwd,
         task,
         ...(projectRootWire ? { project_root: projectRootWire } : {}),
-        owner: LOCAL_OWNER,
+        owner: getRequestOwner(),
       }),
     );
     if (!result.ok) {

@@ -1,4 +1,4 @@
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { bindSyncSecrets, STORE_NAME_PATTERN, type SecretChange, type SyncSecrets } from "../secrets/fileSecretSource.js";
 import { SecretSourceError, type SecretNamespace, type SecretSource } from "../secrets/secretSource.js";
 import { ChannelError, type ChannelErrorCode } from "./errors.js";
@@ -35,7 +35,7 @@ function mapped<T>(run: () => T): T {
 export class ChannelSecretStore implements SecretReader {
   private readonly secrets: SyncSecrets;
 
-  constructor(source: SecretSource, owner: OwnerScope = LOCAL_OWNER, namespace: SecretNamespace = "channels") {
+  constructor(source: SecretSource, owner: OwnerScope, namespace: SecretNamespace = "channels") {
     this.secrets = mapped(() => bindSyncSecrets(source, owner, namespace));
   }
 

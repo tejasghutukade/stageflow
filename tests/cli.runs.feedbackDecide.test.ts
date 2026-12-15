@@ -121,6 +121,7 @@ describe("runRunsCommand feedback-decide", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-runs-fb-cont-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: parkAgent(),
       store,
       cwd: fixtures,
@@ -195,6 +196,7 @@ describe("runRunsCommand feedback-decide", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-runs-fb-aban-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: parkAgent(),
       store,
       cwd: fixtures,
@@ -270,6 +272,7 @@ describe("runRunsCommand feedback-decide", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-runs-fb-host-"));
     const store = createRunStore({ rootDir: root });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: parkAgent(),
       store,
       cwd: fixtures,

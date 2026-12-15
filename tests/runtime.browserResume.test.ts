@@ -13,6 +13,7 @@ import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import { STAGE_WORKER_EXIT } from "../src/runtime/stageWorkerProtocol.js";
+import { storedRunOwnerResolver } from "../src/browser/ownerScope.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const FIXTURE = path.resolve("tests/fixtures/pipelines/browser-human-login.pipeline.yaml");
@@ -101,8 +102,10 @@ describe("human login stage resume (process mode)", () => {
       socketRoot: path.join(root, "sock"),
       loginCheck: { settleMs: 0 },
       display: () => ({ hasDisplay: true, docker: false }),
+      ownerScope: storedRunOwnerResolver(async (runId) => (await store.readRunMeta(runId)).ownerScope, LOCAL_OWNER),
     };
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

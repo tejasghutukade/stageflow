@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
@@ -41,6 +42,7 @@ function consumerInboundFixture(resolve: () => { status: "found"; accountId: str
       permission: { scope: "own", agents: ["support"], actions: ["conversation:use"] },
     });
     const service = new AgentService({
+      owner: LOCAL_OWNER,
       store: fixture.store,
       now: () => fixture.clock.now,
       getConsumerPublication: () => ({

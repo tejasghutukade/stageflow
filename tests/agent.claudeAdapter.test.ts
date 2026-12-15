@@ -11,6 +11,7 @@ import {
 } from "../src/config/hostLoginMcp.js";
 import { OAUTH_FILE_KEY_ENV } from "../src/config/mcpOAuth.js";
 import { LEAKED_TOOL_CALL_ERROR } from "../src/agent/stageTurnDriver.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 import { claudeSessionMarkerPath } from "../src/agent/claudeSession.js";
 import type { StageRunInput } from "../src/agent/port.js";
@@ -61,6 +62,7 @@ function findTool(options: Record<string, unknown>, name: string): MockToolDef {
 
 function baseInput(overrides: Partial<StageRunInput["stage"]> = {}): StageRunInput {
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots("/tmp/claude-adapter-test-ws", "review"),
     stage: {
       id: "review",

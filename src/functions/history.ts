@@ -146,16 +146,15 @@ export function boundInvocationLimit(limit: number | undefined): number {
   return Math.min(limit, FUNCTION_INVOCATION_LIST_MAX);
 }
 
-/** Prunes one batch of the owner's invocation history to the limits in `env`. Returns how many rows went. */
+/** Prunes one batch of invocation history, every owner's, to the limits in `env`. Returns how many rows went. */
 export function pruneFunctionInvocations(
   store: FunctionStorePort,
-  owner: OwnerScope,
   now: Date,
   env: NodeJS.ProcessEnv = process.env,
   batch: number = FUNCTION_HISTORY_PRUNE_BATCH,
 ): Promise<number> {
   const { days, maxRows } = functionHistoryLimits(env);
-  return store.pruneInvocations(owner, {
+  return store.pruneInvocations({
     cutoff: new Date(now.getTime() - days * DAY_MS).toISOString(),
     maxRows,
     limit: Math.max(1, Math.min(batch, FUNCTION_HISTORY_PRUNE_BATCH)),

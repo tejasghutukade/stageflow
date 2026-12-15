@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { afterEach, describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +21,7 @@ describe("Pi email tool registration", () => {
   it("registers each email tool only for its permitted operation with host wiring", async () => {
     for (const permissions of [undefined, [{ accountId: "company", operations: ["search" as const] }], [{ accountId: "company", operations: ["getMessage" as const] }], [{ accountId: "company", operations: ["reply" as const] }], [{ accountId: "company", operations: ["send" as const] }], [{ accountId: "company", operations: ["downloadAttachment" as const] }]]) {
       const root = await mkdtemp(path.join(tmpdir(), "sf-email-tools-")); roots.push(root);
-      const handle = new PiAgentAdapter().openStage({ roots: buildStageRoots(root, "notify"),
+      const handle = new PiAgentAdapter().openStage({ owner: LOCAL_OWNER, roots: buildStageRoots(root, "notify"),
         stage: { id: "notify", model: "anthropic/claude-sonnet-4-5", system_prompt: "notify", email: permissions },
         task: { id: "notice", goal: "notify" }, priorEnvelope: null,
         email: { async send() { throw new Error("not called"); }, async reply() { throw new Error("not called"); }, async search() { throw new Error("not called"); }, async getMessage() { throw new Error("not called"); }, async downloadAttachment() { throw new Error("not called"); } } });

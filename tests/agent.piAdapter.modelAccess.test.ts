@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +26,7 @@ async function openedWith(extra: Partial<StageRunInput>): Promise<OpenModelRunti
   };
   const roots = { ...buildStageRoots(dir, "work"), authPath: path.join(dir, "auth.json") };
   const result = await new PiAgentAdapter(modelAccess).runStage({
+    owner: LOCAL_OWNER,
     roots,
     stage: { id: "work", system_prompt: "x", model: "anthropic/claude-sonnet-4-5" },
     task: { id: "t", goal: "g" },

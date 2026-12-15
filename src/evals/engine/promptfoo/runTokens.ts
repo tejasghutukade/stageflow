@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { getRequestOwner } from "../../../owner/context.js";
+import type { OwnerScope } from "../../../owner/ownerScope.js";
 import type { EvalPlan, RunCaseRequest, RunCaseResult } from "../../types.js";
 
 export type RunCaseHandler = (req: RunCaseRequest) => Promise<RunCaseResult>;
@@ -8,7 +10,8 @@ export type RunTokenBinding = {
   runCase?: RunCaseHandler;
 };
 
-export type RunTokenEntry = { evalRunId: string; binding: RunTokenBinding };
+/** `owner`: the eval run's owner, whose work every callback with this token is. */
+export type RunTokenEntry = { evalRunId: string; owner: OwnerScope; binding: RunTokenBinding };
 
 function digest(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -18,11 +21,12 @@ export class RunTokenRegistry {
   private readonly byDigest = new Map<string, RunTokenEntry>();
   private readonly byRun = new Map<string, string>();
 
-  issue(evalRunId: string, binding: RunTokenBinding = {}): string {
+  /** Issued while the eval run's work is in progress, so the token carries that run's owner. */
+  issue(evalRunId: string, binding: RunTokenBinding = {}, owner: OwnerScope = getRequestOwner()): string {
     this.revoke(evalRunId);
     const token = randomBytes(32).toString("base64url");
     const key = digest(token);
-    this.byDigest.set(key, { evalRunId, binding });
+    this.byDigest.set(key, { evalRunId, owner, binding });
     this.byRun.set(evalRunId, key);
     return token;
   }

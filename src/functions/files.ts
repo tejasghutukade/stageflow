@@ -61,6 +61,7 @@ export type FileCapabilityInput = {
   stageflowHome: string;
   containerName?: string;
   containerDockerBin?: string;
+  owner?: import("../owner/ownerScope.js").OwnerScope;
   containerFiles?: ContainerFiles;
   signal: AbortSignal;
   beforeCommit?: () => Promise<void> | void;
@@ -91,7 +92,7 @@ export async function performFileCapability(input: FileCapabilityInput): Promise
   if (input.containerName && rootUsesContainerOps(rootPath)) {
     const files =
       input.containerFiles ??
-      dockerContainerFiles({ containerName: input.containerName, dockerBin: input.containerDockerBin });
+      dockerContainerFiles({ owner: input.owner!, containerName: input.containerName, dockerBin: input.containerDockerBin });
     return containerCapability(input, files, rootPath, relative);
   }
   return hostCapability(input, rootPath, relative);

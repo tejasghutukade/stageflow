@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import {
   AGENT_STATE_WRITE_DENIED,
   buildAgentToolEnv,
@@ -182,7 +183,8 @@ describe("project agent turns run built-in tools through the executor", () => {
       modelFinished: () => undefined,
       delegate: async () => "",
     };
-    const runtime = createPiAgentRuntime({ cwd: project, agentDir: path.join(data, "agent"), modelAccess });
+    const runtime = createPiAgentRuntime({
+  owner: LOCAL_OWNER, cwd: project, agentDir: path.join(data, "agent"), modelAccess });
     try {
       const result = await runtime.complete({
         sessionId: "agent-env",
@@ -286,6 +288,7 @@ describe("project agent turns run built-in tools through the executor", () => {
       };
       const invoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), stageflowHome: data });
       const runtime = createPiAgentRuntime({
+        owner: LOCAL_OWNER,
         cwd: project,
         agentDir: path.join(data, "agent"),
         modelAccess,

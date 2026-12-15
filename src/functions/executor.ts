@@ -1,4 +1,5 @@
 import { sleepWithSignal } from "../effect/time.js";
+import { getRequestOwner } from "../owner/context.js";
 import type { ToolExecutor, ToolProcess, ToolProcessExit } from "../toolExecutor/types.js";
 import {
   FUNCTION_JSON_BYTES_MAX,
@@ -67,8 +68,10 @@ export type FunctionCapabilityHandler = (
 ) => Promise<FunctionCapabilityResult>;
 
 export type FunctionExecutorOptions = {
-  /** Starts the runner for a call. Default: `createFunctionRunnerLauncher()`. */
+  /** Starts the runner for a call. Default: `createFunctionRunnerLauncher({ owner })`. */
   launchRunner?: FunctionRunnerLauncher;
+  /** Owner of the default runner. Required when `launchRunner` is omitted. */
+  owner?: import("../owner/ownerScope.js").OwnerScope;
   onCapability?: FunctionCapabilityHandler;
   sideEffect?: (invocationId: string, request: FunctionCapabilityRequest) => boolean;
 };
@@ -82,7 +85,18 @@ export class FunctionExecutor {
   private readonly waiting: Waiter[] = [];
 
   constructor(options: FunctionExecutorOptions = {}) {
-    this.launchRunner = options.launchRunner ?? createFunctionRunnerLauncher();
+    const boundOwner = options.owner;
+    // One launcher per owner: a shared Host executor serves calls for every owner.
+    const launchers = new Map<string, FunctionRunnerLauncher>();
+    this.launchRunner = options.launchRunner ?? ((target) => {
+      const owner = boundOwner ?? getRequestOwner();
+      let launcher = launchers.get(owner.id);
+      if (launcher === undefined) {
+        launcher = createFunctionRunnerLauncher({ owner });
+        launchers.set(owner.id, launcher);
+      }
+      return launcher(target);
+    });
     this.onCapability = options.onCapability;
     this.sideEffect = options.sideEffect;
   }

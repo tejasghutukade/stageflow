@@ -38,10 +38,8 @@ import type {
   FunctionStorePort,
 } from "./storePort.js";
 import { defineErrorTag } from "../effect/errorTag.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
-
-/** The owner function rows are kept under. TRACKED(#257): take it from the request or run. */
-export const HOST_FUNCTION_OWNER: OwnerScope = LOCAL_OWNER;
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 
 export type FunctionActor = { source: FunctionRevisionSource; author?: string | null };
 
@@ -126,14 +124,19 @@ export type FunctionDetail = {
 
 export class FunctionService {
   readonly store: FunctionStorePort;
-  readonly owner: OwnerScope;
+  private readonly fixedOwner: OwnerScope | undefined;
   private readonly now: () => Date;
   private readonly tails = new Map<string, Promise<unknown>>();
 
   constructor(options: { store: FunctionStorePort; owner?: OwnerScope; now?: () => Date }) {
     this.store = options.store;
-    this.owner = options.owner ?? HOST_FUNCTION_OWNER;
+    this.fixedOwner = options.owner;
     this.now = options.now ?? (() => new Date());
+  }
+
+  /** The owner given at construction, else the owner of the request or run this call serves. */
+  get owner(): OwnerScope {
+    return this.fixedOwner ?? getRequestOwner();
   }
 
   private iso(): string {

@@ -32,7 +32,8 @@ async function waitingRun() {
       envelope: { status: "success", summary: "ok", artifacts: [] },
     },
   ]);
-  const manager = new RunManager({ agent, store, cwd: fixtures });
+  const manager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
   const closed: Array<[string, string | undefined]> = [];
   manager.onGateClosed((runId, stageId) => closed.push([runId, stageId]));
   const started = await manager.startRun({ owner: LOCAL_OWNER,  pipeline: pipelinePath("single"), task: SAMPLE_TASK });

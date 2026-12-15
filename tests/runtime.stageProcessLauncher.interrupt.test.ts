@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { Effect, Fiber } from "effect";
 import { describe, expect, it } from "vitest";
 import { mkdtemp } from "node:fs/promises";
@@ -27,7 +28,7 @@ describe("StageProcessLauncher child lifetime", () => {
       maxActiveStageProcesses: 1,
     });
     const fiber = Effect.runFork(
-      launcher.launchEffect({ runId: "run-int", stageId: "s", rootDir }),
+      launcher.launchEffect({ owner: LOCAL_OWNER, runId: "run-int", stageId: "s", rootDir }),
     );
     await until(() => launcher.activeCount() === 1);
     await Effect.runPromise(Fiber.interrupt(fiber));
@@ -39,7 +40,7 @@ describe("StageProcessLauncher child lifetime", () => {
       env: { MOCK_DELAY: "10", MOCK_EXIT_CODE: "0" },
       maxActiveStageProcesses: 1,
     });
-    expect(await next.launch({ runId: "run-next", stageId: "s", rootDir })).toEqual({
+    expect(await next.launch({ owner: LOCAL_OWNER, runId: "run-next", stageId: "s", rootDir })).toEqual({
       type: "succeeded",
     });
   }, 20_000);
@@ -50,7 +51,7 @@ describe("StageProcessLauncher child lifetime", () => {
       cliEntry: mockWorker,
       env: { MOCK_DELAY: "10", MOCK_EXIT_CODE: "0" },
     });
-    expect(await launcher.launch({ runId: "run-ok", stageId: "s", rootDir })).toEqual({
+    expect(await launcher.launch({ owner: LOCAL_OWNER, runId: "run-ok", stageId: "s", rootDir })).toEqual({
       type: "succeeded",
     });
     expect(launcher.activeCount()).toBe(0);
@@ -62,7 +63,7 @@ describe("StageProcessLauncher child lifetime", () => {
       cliEntry: mockWorker,
       env: { MOCK_DELAY: "60000", MOCK_EXIT_CODE: "0" },
     });
-    const pending = launcher.launch({ runId: "run-c", stageId: "s", rootDir });
+    const pending = launcher.launch({ owner: LOCAL_OWNER, runId: "run-c", stageId: "s", rootDir });
     await until(() => launcher.activeCount() === 1);
     await launcher.cancelRun("run-c", 1000);
     const result = await pending;
@@ -88,7 +89,7 @@ describe("StageProcessLauncher child lifetime", () => {
       }
     }, 5);
     const all = ["a", "b", "c", "d"].map((stageId) =>
-      launcher.launch({ runId: "run-fifo", stageId, rootDir }),
+      launcher.launch({ owner: LOCAL_OWNER, runId: "run-fifo", stageId, rootDir }),
     );
     await until(() => launcher.activeCount() === 2);
     expect(started.slice().sort()).toEqual(["a", "b"]);
@@ -106,14 +107,14 @@ describe("StageProcessLauncher child lifetime", () => {
       env: { MOCK_DELAY: "400", MOCK_EXIT_CODE: "0" },
       maxActiveStageProcesses: 1,
     });
-    const holder = launcher.launch({ runId: "run-h", stageId: "h", rootDir });
+    const holder = launcher.launch({ owner: LOCAL_OWNER, runId: "run-h", stageId: "h", rootDir });
     await until(() => launcher.activeCount() === 1);
-    const waiter = launcher.launch({ runId: "run-w", stageId: "w", rootDir });
+    const waiter = launcher.launch({ owner: LOCAL_OWNER, runId: "run-w", stageId: "w", rootDir });
     await new Promise((resolve) => setTimeout(resolve, 30));
     await launcher.cancelRun("run-w", 500);
     expect(await waiter).toEqual({ type: "failed", reason: "cancelled" });
     expect((await holder).type).toBe("succeeded");
-    const after = await launcher.launch({ runId: "run-after", stageId: "x", rootDir });
+    const after = await launcher.launch({ owner: LOCAL_OWNER, runId: "run-after", stageId: "x", rootDir });
     expect(after.type).toBe("succeeded");
   }, 20_000);
 });

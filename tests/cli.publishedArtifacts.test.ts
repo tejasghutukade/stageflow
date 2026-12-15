@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,7 +40,7 @@ describe("published_artifacts JSON field", () => {
     await publishSessionArtifact(
       { stores: sqlitePublishStores(db), roots },
       {
-        owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+        ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
         projectRoot: project,
         source: { runId: "run-9", stageId: "publish-note", attempt: 1 },
       },
@@ -85,7 +86,7 @@ describe("published_artifacts JSON field", () => {
       publishSessionArtifact(
         { stores: sqlitePublishStores(db), roots },
         {
-          owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
+          ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" },
           projectRoot: project,
           source: { runId, stageId: "publish-note", attempt: 1 },
         },

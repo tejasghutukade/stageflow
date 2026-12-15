@@ -97,6 +97,7 @@ function authorHost(
   ) => Promise<PiOperatorSessionHandle>,
 ) {
   return createLiveWorkshopOperatorHost({
+    owner: LOCAL_OWNER,
     cwd,
     agentDir,
     ...(openPiSession !== undefined ? { openPiSession } : {}),
@@ -246,6 +247,7 @@ describe("createPiOperatorAgentModel", () => {
     });
 
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: mock.openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -275,6 +277,7 @@ describe("createPiOperatorAgentModel", () => {
       applied.push(modelId);
     });
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: mock.openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -297,6 +300,7 @@ describe("createPiOperatorAgentModel", () => {
   it("replay path seeds transcript without throwing", async () => {
     const mock = createMockPiHandle();
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: mock.openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -379,6 +383,7 @@ describe("createPiOperatorAgentModel", () => {
     tempHandles.push(multiHandle);
 
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: async () => multiHandle,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -453,6 +458,7 @@ describe("createPiOperatorAgentModel", () => {
     tempHandles.push(handle);
 
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: async () => handle,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -472,6 +478,7 @@ describe("createPiOperatorAgentModel", () => {
 
   it("missing auth surfaces a clear actionable error", async () => {
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       authPath: "/tmp/stageflow-missing-workshop-auth.json",
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -500,6 +507,7 @@ describe("createPiOperatorAgentModel", () => {
       prepare: () => ({ extensionPaths: [], error: "provider prepared without auth.json" }),
     });
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       authPath: "/tmp/stageflow-missing-workshop-auth.json",
       resolveModelId: () => "own-login/model",
@@ -580,6 +588,7 @@ describe("createPiOperatorAgentModel", () => {
     };
 
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -622,6 +631,7 @@ describe("createPiOperatorAgentModel", () => {
       prompted = text;
     });
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: mock.openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -650,6 +660,7 @@ describe("createPiOperatorAgentModel", () => {
       prompted = text;
     });
     const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
       cwd: process.cwd(),
       openPiSession: mock.openPiSession,
       resolveModelId: () => "anthropic/claude-sonnet-4-5",
@@ -756,6 +767,7 @@ describe("createPiOperatorAgentModel", () => {
         throw new Error("fake-model-access");
       });
       const host = createLiveWorkshopOperatorHost({
+        owner: LOCAL_OWNER,
         cwd,
         agentDir: path.join(data, "workshop-agent"),
         modelAccess: { openModelRuntime },

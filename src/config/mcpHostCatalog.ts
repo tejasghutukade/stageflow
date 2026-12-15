@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { STAGEFLOW_MCP_SERVER_NAME } from "../agent/claudeTools.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import {
@@ -68,10 +69,10 @@ export function hostMcpCatalogPath(home: string = globalStageflowHome()): string
   return path.join(home, "mcp", ".mcp.json");
 }
 
-function mcpSecrets(home: string, source?: SecretSource): SyncSecrets {
+function mcpSecrets(home: string, source?: SecretSource, owner?: OwnerScope): SyncSecrets {
   return bindSyncSecrets(
     source ?? createFileSecretSource({ credentialRoot: globalCredentialRoot(), home }),
-    LOCAL_OWNER,
+    owner ?? getRequestOwner(),
     "mcp",
   );
 }
@@ -88,9 +89,10 @@ function readableMcpSecrets<T>(
   home: string,
   read: (secrets: SyncSecrets) => T,
   source?: SecretSource,
+  owner?: OwnerScope,
 ): T {
   try {
-    return read(mcpSecrets(home, source));
+    return read(mcpSecrets(home, source, owner));
   } catch (err) {
     if (err instanceof SecretSourceError && err.code === "SECRET_STORAGE_FAILED") throw corruptSecrets(home);
     throw err;
@@ -477,11 +479,13 @@ export function parsePastedMcpJson(raw: unknown): Record<string, unknown> {
 export function readMcpSecrets(
   home: string = globalStageflowHome(),
   source?: SecretSource,
+  owner?: OwnerScope,
 ): Record<string, string> {
   return readableMcpSecrets(
     home,
     (store) => Object.fromEntries(store.list().map((name) => [name, store.get(name)!])),
     source,
+    owner,
   );
 }
 

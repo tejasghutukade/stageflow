@@ -64,6 +64,7 @@ describe("agent communications", () => {
     fixtures.push(fixture);
     const inbound = new MemoryInboundEventStore();
     const service = new AgentService({
+      owner: LOCAL_OWNER,
       store: fixture.store,
       inboundEvents: inbound,
       now: () => fixture.clock.now,

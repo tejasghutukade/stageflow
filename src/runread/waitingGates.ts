@@ -1,3 +1,4 @@
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { Effect, Queue, Stream } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type {
@@ -109,7 +110,7 @@ function projectGatesForRun(
 
 export async function projectWaitingGates(
   store: RunStore,
-  opts?: { runId?: string; projectRoot?: string },
+  opts?: { runId?: string; projectRoot?: string; owner?: OwnerScope },
 ): Promise<Array<Record<string, unknown>>> {
   if (opts?.runId !== undefined) {
     const runId = opts.runId;
@@ -127,7 +128,7 @@ export async function projectWaitingGates(
     return projectGatesForRun(detail, detail);
   }
 
-  const summaries = await store.listRuns();
+  const summaries = await store.listRuns(opts?.owner !== undefined ? { owner: opts.owner } : undefined);
   const waiting = summaries.filter(
     (r) =>
       (opts?.projectRoot === undefined || r.project_root === opts.projectRoot) &&

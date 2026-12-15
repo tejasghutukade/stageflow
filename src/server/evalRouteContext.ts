@@ -13,7 +13,7 @@ import type { Logger } from "../logging/logger.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
-import { currentOwner } from "../owner/context.js";
+import { getRequestOwner } from "../owner/context.js";
 import { callerIdFromRequestAuth, getRequestAuth } from "./requestAuthContext.js";
 import { HttpBodyError } from "./routeSupport.js";
 
@@ -94,7 +94,7 @@ export function optStringArray(body: Record<string, unknown>, key: string): stri
 
 /** The request owner's eval rows. */
 export function scopeOf(c: Pick<Ctx, "store">): EvalScope {
-  return evalScope(c.store, currentOwner());
+  return evalScope(c.store, getRequestOwner());
 }
 
 export async function runByIdOr404(c: Ctx, id: string): Promise<EvalRunRow> {

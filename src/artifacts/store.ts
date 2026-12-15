@@ -4,7 +4,7 @@ import path from "node:path";
 import { BlobStoreError, parseBlobKey, type BlobKey } from "../blobs/blobKey.js";
 import { readBlobBytes, type BlobStore } from "../blobs/blobStore.js";
 import { LocalBlobStore } from "../blobs/localBlobStore.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createOwnerOnlyDirectory, globalStageflowHome } from "../project/globalHome.js";
 
 let failNextWrite = false;
@@ -66,10 +66,6 @@ export function artifactBlobStore(): BlobStore {
   return installedBlobs ?? new LocalBlobStore({ namespaces: { artifacts: artifactStoreRoot } });
 }
 
-/** Host wiring: artifact rows and content belong to the local owner. */
-export const HOST_ARTIFACT_OWNER: OwnerScope = LOCAL_OWNER;
-const ARTIFACT_CONTENT_OWNER: OwnerScope = HOST_ARTIFACT_OWNER;
-
 export function artifactBlobKey(storageKey: string, version?: number, fileName?: string): BlobKey {
   const segments = ["artifacts", artifactKeyHash(storageKey)];
   if (version !== undefined) segments.push(`v${version}`);
@@ -78,6 +74,7 @@ export function artifactBlobKey(storageKey: string, version?: number, fileName?:
 }
 
 export async function readStoredArtifactFile(
+  owner: OwnerScope,
   storageKey: string,
   version: number,
   fileName: string,
@@ -86,7 +83,7 @@ export async function readStoredArtifactFile(
   const relative = path.posix.join(artifactKeyHash(storageKey), `v${version}`, fileName);
   let stream: AsyncIterable<Uint8Array> | undefined;
   try {
-    stream = await blobs.get(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey, version, fileName));
+    stream = await blobs.get(owner, artifactBlobKey(storageKey, version, fileName));
   } catch (error) {
     if (error instanceof BlobStoreError && error.code === "BLOB_KEY_INVALID") {
       throw new Error("path escapes the artifact store");
@@ -102,6 +99,7 @@ export async function readStoredArtifactFile(
  * its database row commits; blobs without a row are removed by the next publish or sweep.
  */
 export async function putStoredVersion(
+  owner: OwnerScope,
   input: {
     storageKey: string;
     version: number;
@@ -112,18 +110,18 @@ export async function putStoredVersion(
   blobs: BlobStore = artifactBlobStore(),
 ): Promise<void> {
   // A leftover from an earlier crash: no row owns it, so replace it.
-  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(input.storageKey, input.version));
+  await blobs.deletePrefix(owner, artifactBlobKey(input.storageKey, input.version));
   if (failNextWrite) {
     failNextWrite = false;
     throw new Error("injected publish failure");
   }
   await blobs.put(
-    ARTIFACT_CONTENT_OWNER,
+    owner,
     artifactBlobKey(input.storageKey, input.version, input.fileName),
     input.bytes,
   );
   await blobs.put(
-    ARTIFACT_CONTENT_OWNER,
+    owner,
     artifactBlobKey(input.storageKey, input.version, "manifest.json"),
     Buffer.from(JSON.stringify(input.manifest), "utf8"),
     { contentType: "application/json" },
@@ -134,35 +132,40 @@ export async function putStoredVersion(
   }
 }
 
-export async function writeStoredVersion(input: {
-  storageKey: string;
-  version: number;
-  fileName: string;
-  bytes: Buffer;
-  manifest: unknown;
-}): Promise<void> {
+export async function writeStoredVersion(
+  owner: OwnerScope,
+  input: {
+    storageKey: string;
+    version: number;
+    fileName: string;
+    bytes: Buffer;
+    manifest: unknown;
+  },
+): Promise<void> {
   const blobs = artifactBlobStore();
   try {
-    await putStoredVersion(input, blobs);
+    await putStoredVersion(owner, input, blobs);
   } catch (error) {
-    await removeStoredVersion(input.storageKey, input.version, blobs);
+    await removeStoredVersion(owner, input.storageKey, input.version, blobs);
     throw error;
   }
 }
 
 export async function removeStoredVersion(
+  owner: OwnerScope,
   storageKey: string,
   version: number,
   blobs: BlobStore = artifactBlobStore(),
 ): Promise<void> {
-  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey, version));
+  await blobs.deletePrefix(owner, artifactBlobKey(storageKey, version));
 }
 
 export async function removeStoredArtifact(
+  owner: OwnerScope,
   storageKey: string,
   blobs: BlobStore = artifactBlobStore(),
 ): Promise<void> {
-  await blobs.deletePrefix(ARTIFACT_CONTENT_OWNER, artifactBlobKey(storageKey));
+  await blobs.deletePrefix(owner, artifactBlobKey(storageKey));
 }
 
 function keyDirectory(storageKey: string): { keyDir: string } {

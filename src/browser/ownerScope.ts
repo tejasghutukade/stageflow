@@ -1,4 +1,5 @@
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 
 export type RunOwnerRef = { runId: string };
 
@@ -17,12 +18,12 @@ export function storedRunOwnerResolver(
 }
 
 /**
- * The scope string browser modules take. A support the Host did not wire with a resolver (tests,
- * library use) belongs to the local owner.
+ * The scope string browser modules take. The Host wires the resolver; a support without one (tests, library use)
+ * takes the owner of the work in progress.
  */
 export async function runOwnerScope(
   support: { ownerScope?: OwnerScopeResolver },
   run?: RunOwnerRef,
 ): Promise<string> {
-  return (await (support.ownerScope ?? (() => LOCAL_OWNER))(run)).id;
+  return (await (support.ownerScope ?? getRequestOwner)(run)).id;
 }

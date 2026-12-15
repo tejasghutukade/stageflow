@@ -19,10 +19,9 @@ import {
 } from "./repositoryMaterialize.js";
 import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
-import { HOST_ARTIFACT_OWNER } from "../artifacts/store.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
-import { HOST_FUNCTION_OWNER } from "../functions/service.js";
 import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { sqliteConnectionFromStore } from "../runstore/createStore.js";
@@ -36,7 +35,28 @@ export type RetentionSweepReport = {
   bareCachesEvicted: string[];
 };
 
+/** The Host's owner and every owner that has a run, each once. */
+async function sweepArtifactOwners(
+  store: RunStore,
+  runs: readonly { run_id: string }[],
+  hostOwner: OwnerScope | undefined,
+): Promise<OwnerScope[]> {
+  const owners = new Map<string, OwnerScope>();
+  if (hostOwner !== undefined) owners.set(hostOwner.id, hostOwner);
+  for (const run of runs) {
+    try {
+      const id = (await store.readRunMeta(run.run_id)).ownerScope;
+      if (!owners.has(id)) owners.set(id, ownerScope(id));
+    } catch {
+      // A run deleted mid-sweep owns nothing left to sweep.
+    }
+  }
+  return [...owners.values()];
+}
+
 export type RunRetentionSweepOptions = {
+  /** The Host's owner. Artifact repair and session expiry cover it and every owner that has a run. */
+  artifactOwner?: OwnerScope;
   now?: Date;
   /** When false (default), compute candidates but skip mutating calls. */
   execute?: boolean;
@@ -426,12 +446,12 @@ export async function runRetentionSweep(
     }
   }
 
+  const artifactOwners = execute ? await sweepArtifactOwners(store, runs, options.artifactOwner) : [];
   if (execute) {
     try {
-      await store.repairMissingIndexedArtifacts(
-        now.toISOString(),
-        options.artifactRepairBatch,
-      );
+      for (const owner of artifactOwners) {
+        await store.repairMissingIndexedArtifacts(owner, now.toISOString(), options.artifactRepairBatch);
+      }
     } catch (err) {
       logArtifactIndexFailure("runRetentionSweep repair", err);
     }
@@ -448,10 +468,12 @@ export async function runRetentionSweep(
 
   if (execute) {
     try {
-      await pruneFunctionInvocations(store.functions, HOST_FUNCTION_OWNER, now, env);
+      await pruneFunctionInvocations(store.functions, now, env);
       const db = sqliteConnectionFromStore(store);
       if (db) {
-        await expireDueSessionArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, now.toISOString());
+        for (const owner of artifactOwners) {
+          await expireDueSessionArtifacts(sqliteArtifactStore(db), owner, now.toISOString());
+        }
         new SqliteInboundEventStore(db).pruneOlderThan(
           new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
         );

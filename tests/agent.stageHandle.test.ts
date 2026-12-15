@@ -1,4 +1,5 @@
 import { mkdtemp } from "node:fs/promises";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ async function freshInput(
 ): Promise<StageRunInput> {
   const root = await mkdtemp(path.join(tmpdir(), "sf-stage-handle-"));
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(root, "clarify"),
     stage: {
       id: "clarify",

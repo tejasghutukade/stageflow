@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { AGENT_AUTHOR_PROFILE_ID } from "../src/operatorAgent/profiles/agentAuthor.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,19 +16,21 @@ describe("resolveAgentPort", () => {
 
   it("defaults to the Pi agent port and registers Workshop Author", () => {
     expect(AGENT_PORT_BACKENDS).toEqual(["pi"]);
-    const port = resolveAgentPort({ cwd, projectRoot: cwd });
+    const port = resolveAgentPort({ owner: LOCAL_OWNER, cwd, projectRoot: cwd });
     expect(port.listProfiles().map((profile) => profile.id)).toEqual([
       WORKSHOP_AUTHOR_PROFILE_ID,
       AGENT_AUTHOR_PROFILE_ID,
       "stageflow-guide",
     ]);
     expect(
-      createPiAgentPort({ cwd, projectRoot: cwd }).listProfiles().map((profile) => profile.id),
+      createPiAgentPort({
+  owner: LOCAL_OWNER, cwd, projectRoot: cwd }).listProfiles().map((profile) => profile.id),
     ).toEqual([WORKSHOP_AUTHOR_PROFILE_ID, AGENT_AUTHOR_PROFILE_ID, "stageflow-guide"]);
   });
 
   it("selects Pi when the backend is set", () => {
-    const port = resolveAgentPort({ cwd, projectRoot: cwd, backend: "pi" });
+    const port = resolveAgentPort({
+  owner: LOCAL_OWNER, cwd, projectRoot: cwd, backend: "pi" });
     expect(port.listProfiles().map((profile) => profile.id)).toEqual([
       WORKSHOP_AUTHOR_PROFILE_ID,
       AGENT_AUTHOR_PROFILE_ID,

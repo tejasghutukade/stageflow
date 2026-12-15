@@ -70,7 +70,8 @@ describe("fireTrigger", () => {
       const store = createRunStore({ rootDir: homeRoot });
       const wireRoot = await store.ensureProject(root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
-      const runManager = new RunManager({ agent, cwd: root, store });
+      const runManager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: root, store });
 
       const result = await fireTrigger("manual-hello-world", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
@@ -108,6 +109,7 @@ describe("fireTrigger", () => {
       const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-trigger-home-"));
       const store = createRunStore({ rootDir: homeRoot });
       const runManager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         cwd: root,
         store,
@@ -134,7 +136,8 @@ describe("fireTrigger", () => {
       const store = createRunStore({ rootDir: homeRoot });
       const wireRoot = await store.ensureProject(root);
       const agent = scriptedFakeAgent([successEnvelope("clarified")]);
-      const runManager = new RunManager({ agent, cwd: root, store });
+      const runManager = new RunManager({
+  entryOwner: LOCAL_OWNER, agent, cwd: root, store });
 
       const result = await fireTrigger("dynamic-hello", store, runManager, { owner: LOCAL_OWNER, 
         cwd: root,
@@ -173,6 +176,7 @@ describe("fireTrigger", () => {
       const store = createRunStore({ rootDir: homeRoot });
       const wireRoot = await store.ensureProject(root);
       const runManager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         cwd: root,
         store,
@@ -203,6 +207,7 @@ describe("fireTrigger", () => {
       const store = createRunStore({ rootDir: homeRoot });
       const wireRoot = await store.ensureProject(root);
       const runManager = new RunManager({
+        entryOwner: LOCAL_OWNER,
         agent: scriptedFakeAgent([]),
         cwd: root,
         store,

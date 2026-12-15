@@ -97,8 +97,8 @@ describe("owner state isolation", () => {
   it("keeps channel sends and stop state on the host that recorded them", async () => {
     const root = await tempDir("sf-ch-");
     await writeFile(path.join(root, "connections.yaml"), "version: 1\n");
-    const left = createChannelHost(root);
-    const right = createChannelHost(root);
+    const left = createChannelHost(root, { owner: LOCAL_OWNER });
+    const right = createChannelHost(root, { owner: LOCAL_OWNER });
     expect(left.registry).not.toBe(right.registry);
     const identity = { connectionId: "c", operationKey: "op-1", hash: "h" };
     await left.sends.send(identity, async () => ({ id: "m1" }) as never);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -132,7 +133,7 @@ describe("restoring an sf archive", () => {
   it("round trip: a fresh home gets back every file it was given, byte for byte", async () => {
     const { archive, home } = await archiveOf();
     const target = await emptyHome();
-    const result = await applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down });
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down });
     expect(result.kind).toBe("archive");
     expect(result.files_restored).toBeGreaterThan(8);
     const expected = tree(home, /(\.pre-restore-|^backups|^tmp|^host|state\.db|^identity-db|^agent\/|^channel-secrets|^secrets|consumer-identity\.db)/);
@@ -150,7 +151,7 @@ describe("restoring an sf archive", () => {
     const target = await emptyHome();
     put(target, "agent/auth.json", "target-own-auth");
     put(target, "channel-secrets.json", "target-own-secrets");
-    const result = await applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down });
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down });
     expect(result.secrets_restored).toBe(0);
     expect(readFileSync(path.join(target, "agent/auth.json"), "utf8")).toBe("target-own-auth");
     expect(readFileSync(path.join(target, "channel-secrets.json"), "utf8")).toBe("target-own-secrets");
@@ -163,7 +164,7 @@ describe("restoring an sf archive", () => {
     const built = await buildArchive({ store: runsFor(store, home), homeDir: home });
     const target = await emptyHome();
     put(target, "agent/auth.json", "target-own-auth");
-    const result = await applyRestoreArchive({ archivePath: built.path, homeDir: target, probe: down });
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: built.path, homeDir: target, probe: down });
     expect(result.secrets_restored).toBe(0);
     const restored = readFileSync(path.join(target, "agent/models.json"), "utf8");
     expect(JSON.parse(restored)).toEqual({ providers: { openrouter: { baseUrl: "https://openrouter.ai/api/v1", openRouterRouting: { only: ["deepinfra"] } } } });
@@ -176,13 +177,13 @@ describe("restoring an sf archive", () => {
     const { archive } = await archiveOf({ secrets: true });
     const target = await emptyHome();
     put(target, "settings.json", "old-settings");
-    const skipped = await applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down, restoreCredentials: false });
+    const skipped = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down, restoreCredentials: false });
     expect(skipped.secrets_restored).toBe(0);
     expect(existsSync(path.join(target, "agent/auth.json"))).toBe(false);
 
     const second = await emptyHome();
     put(second, "settings.json", "old-settings");
-    const result = await applyRestoreArchive({ archivePath: archive, homeDir: second, probe: down });
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: second, probe: down });
     expect(result.secrets_restored).toBe(4);
     expect(readFileSync(path.join(second, "agent/auth.json"), "utf8")).toContain(CANARY);
     expect(statSync(path.join(second, "agent/auth.json")).mode & 0o777).toBe(0o600);
@@ -194,7 +195,7 @@ describe("restoring an sf archive", () => {
     const { archive } = await archiveOf();
     const { home: target, connection } = await makeHome();
     connection.exec("CREATE TABLE IF NOT EXISTS marker (id INTEGER)");
-    const result = await applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down }).catch((error: unknown) => error);
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down }).catch((error: unknown) => error);
     // The live store of `target` is open in this process, so the exclusive lock may refuse; either way the archive was not half applied.
     if (result instanceof RestoreError) expect(result.code).toBe("restore_store_busy");
     else expect(existsSync(path.join(target, `state.db.pre-restore-${(result as { pre_restore_stamp: string }).pre_restore_stamp}`))).toBe(true);
@@ -208,7 +209,7 @@ describe("restoring an sf archive", () => {
     });
     const target = await emptyHome();
     put(target, "settings.json", "keep-me");
-    await expect(applyRestoreArchive({ archivePath: tampered, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: tampered, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
     expect(readFileSync(path.join(target, "settings.json"), "utf8")).toBe("keep-me");
     expect(existsSync(path.join(target, "state.db"))).toBe(false);
   });
@@ -219,14 +220,14 @@ describe("restoring an sf archive", () => {
     const truncated = `${archive}.cut.tar.gz`;
     writeFileSync(truncated, bytes.subarray(0, Math.floor(bytes.length / 2)));
     const target = await emptyHome();
-    await expect(applyRestoreArchive({ archivePath: truncated, homeDir: target, probe: down })).rejects.toBeDefined();
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: truncated, homeDir: target, probe: down })).rejects.toBeDefined();
     expect(existsSync(path.join(target, "state.db"))).toBe(false);
 
     const missing = await rewrite(archive, (entries) => { entries.splice(entries.findIndex((entry) => entry.name === "settings.json"), 1); });
-    await expect(applyRestoreArchive({ archivePath: missing, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: missing, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
 
     const extra = await rewrite(archive, (entries) => { entries.splice(0, 0, { name: "settings.json.extra", kind: "file", data: Buffer.from("x"), linkName: "", mode: 0o644 }); });
-    await expect(applyRestoreArchive({ archivePath: extra, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: expect.stringMatching(/restore_(unsafe_member|verify_failed)/) });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: extra, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: expect.stringMatching(/restore_(unsafe_member|verify_failed)/) });
   });
 
   it("refuses an archive from a newer minor version even with force, and a major mismatch without force", async () => {
@@ -241,16 +242,16 @@ describe("restoring an sf archive", () => {
       marker.data = Buffer.from(JSON.stringify({ archive_version: manifest.archive_version, stageflow_version: version }));
     });
     const newer = await withVersion(`${major}.${minor + 1}.0`);
-    await expect(applyRestoreArchive({ archivePath: newer, homeDir: await emptyHome(), probe: down, force: true })).rejects.toMatchObject({ code: "restore_schema_too_new" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: newer, homeDir: await emptyHome(), probe: down, force: true })).rejects.toMatchObject({ code: "restore_schema_too_new" });
     const newerMajor = await withVersion(`${major + 1}.0.0`);
-    await expect(applyRestoreArchive({ archivePath: newerMajor, homeDir: await emptyHome(), probe: down, force: true })).rejects.toMatchObject({ code: "restore_schema_too_new" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: newerMajor, homeDir: await emptyHome(), probe: down, force: true })).rejects.toMatchObject({ code: "restore_schema_too_new" });
     const older = await withVersion(`${Math.max(0, major - 1)}.${minor + 5}.0`);
     if (major > 0) {
-      await expect(applyRestoreArchive({ archivePath: older, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_version_mismatch" });
-      await expect(applyRestoreArchive({ archivePath: older, homeDir: await emptyHome(), probe: down, force: true })).resolves.toMatchObject({ kind: "archive" });
+      await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: older, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_version_mismatch" });
+      await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: older, homeDir: await emptyHome(), probe: down, force: true })).resolves.toMatchObject({ kind: "archive" });
     }
     const samePatch = await withVersion(`${major}.${minor}.99`);
-    await expect(applyRestoreArchive({ archivePath: samePatch, homeDir: await emptyHome(), probe: down })).resolves.toMatchObject({ kind: "archive" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: samePatch, homeDir: await emptyHome(), probe: down })).resolves.toMatchObject({ kind: "archive" });
     const badVersion = await rewrite(archive, (entries) => {
       const entry = entries.find((item) => item.name === "manifest.json")!;
       const manifest = JSON.parse(entry.data.toString("utf8")) as ArchiveManifest;
@@ -258,7 +259,7 @@ describe("restoring an sf archive", () => {
       entry.data = Buffer.from(JSON.stringify(manifest));
       entries.find((item) => item.name === ".stageflow-archive")!.data = Buffer.from(JSON.stringify({ archive_version: 2, stageflow_version: manifest.stageflow_version }));
     });
-    await expect(applyRestoreArchive({ archivePath: badVersion, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: badVersion, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
   });
 
   it("refuses members that are not part of an archive: traversal, lock files, disposable folders, links out of a run", async () => {
@@ -266,7 +267,7 @@ describe("restoring an sf archive", () => {
     for (const [name, kind] of [["../evil", "file"], ["/etc/passwd", "file"], ["host.lock", "file"], ["eval-engine/x", "file"], ["worktrees/r/f", "file"], ["runs/run-1/.pi-agent/auth.json", "file"], ["unknown/thing", "file"]] as const) {
       const bad = await rewrite(archive, (entries) => { entries.splice(0, 0, { name, kind, data: Buffer.from("x"), linkName: "", mode: 0o644 }); });
       const target = await emptyHome();
-      await expect(applyRestoreArchive({ archivePath: bad, homeDir: target, probe: down }), name).rejects.toMatchObject({ code: "restore_unsafe_member" });
+      await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: bad, homeDir: target, probe: down }), name).rejects.toMatchObject({ code: "restore_unsafe_member" });
       expect(existsSync(path.join(target, "state.db")), name).toBe(false);
     }
   });
@@ -278,7 +279,7 @@ describe("restoring an sf archive", () => {
     symlinkSync("/etc/hosts", path.join(home, "workspace", "outside-link"));
     const result = await buildArchive({ store: runsFor(store, home), homeDir: home });
     const target = await emptyHome();
-    const applied = await applyRestoreArchive({ archivePath: result.path, homeDir: target, probe: down });
+    const applied = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: result.path, homeDir: target, probe: down });
     expect(lstatSync(path.join(target, "workspace", "inside-link")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(path.join(target, "workspace", "inside-link"))).toBe("stageflow.yaml");
     expect(existsSync(path.join(target, "workspace", "outside-link"))).toBe(false);
@@ -291,7 +292,7 @@ describe("restoring an sf archive", () => {
     const outside = await mkdtemp(path.join(tmpdir(), "sf-restore-out-"));
     cleanups.push(async () => rm(outside, { recursive: true, force: true }));
     symlinkSync(outside, path.join(target, "workspace"));
-    await expect(applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_unsafe_member" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_unsafe_member" });
     expect(readdirSync(outside)).toEqual([]);
   });
 
@@ -319,7 +320,7 @@ describe("restoring an sf archive", () => {
     plant(home);
     const backup = await createBackup({ store, homeDir: home, outPath: path.join(home, "backups", "plain.tar.gz"), noCredentials: true });
     const target = await emptyHome();
-    const result = await applyRestoreArchive({ archivePath: backup.path, homeDir: target, probe: down });
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path, homeDir: target, probe: down });
     expect(result.kind).toBeUndefined();
     expect(existsSync(path.join(target, "state.db"))).toBe(true);
     expect(existsSync(path.join(target, "workspace"))).toBe(false);
@@ -331,7 +332,7 @@ describe("restoring an sf archive", () => {
     const staged = await stageRestoreForBoot({ archivePath: archive, homeDir: target, graceMs: 0 });
     expect(existsSync(staged.stagedPath)).toBe(true);
     expect(existsSync(restoreMarkerPath(target))).toBe(true);
-    const outcome = await applyPendingRestoreAtBoot(target);
+    const outcome = await applyPendingRestoreAtBoot(target, LOCAL_OWNER);
     expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: "applied" });
     expect(existsSync(path.join(target, "workspace", "stageflow.yaml"))).toBe(true);
     expect(existsSync(path.join(target, "state.db"))).toBe(true);
@@ -356,7 +357,7 @@ describe("staging a plain backup for the next boot", () => {
     const target = await emptyHome();
     const staged = await stageRestoreForBoot({ archivePath: backup.path, homeDir: target, graceMs: 0 });
     expect(staged.stagedPath.endsWith(".tar.gz")).toBe(true);
-    const outcome = await applyPendingRestoreAtBoot(target);
+    const outcome = await applyPendingRestoreAtBoot(target, LOCAL_OWNER);
     expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: "applied" });
   });
 });
@@ -443,7 +444,7 @@ describe("a restore that fails leaves the data directory as it was", () => {
     cleanups.push(async () => rm(outside, { recursive: true, force: true }));
     rmSync(path.join(target, "memories"), { recursive: true });
     symlinkSync(outside, path.join(target, "memories"));
-    await expect(applyRestoreArchive({ archivePath: archive, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_unsafe_member" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: archive, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_unsafe_member" });
     expect(keepsRow(target)).toBe(42);
     expect(readdirSync(target).filter((name) => name.includes(".pre-restore-"))).toEqual([]);
     expect(readdirSync(outside)).toEqual([]);
@@ -457,14 +458,14 @@ describe("the archive is checked as a whole", () => {
     symlinkSync("stageflow.yaml", path.join(home, "workspace", "real-link"));
     const built = await buildArchive({ store: runsFor(store, home), homeDir: home });
     const extraLink = await rewrite(built.path, (entries) => { entries.push({ name: "workspace/sneaky", kind: "symlink", data: Buffer.alloc(0), linkName: "stageflow.yaml", mode: 0o777 }); });
-    await expect(applyRestoreArchive({ archivePath: extraLink, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: extraLink, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
     const extraDir = await rewrite(built.path, (entries) => { entries.push({ name: "workspace/sneaky-dir", kind: "directory", data: Buffer.alloc(0), linkName: "", mode: 0o755 }); });
-    await expect(applyRestoreArchive({ archivePath: extraDir, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: extraDir, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
     const moved = await rewrite(built.path, (entries) => { entries.find((entry) => entry.name === "workspace/real-link")!.linkName = "../settings.json"; });
     const target = await emptyHome();
-    await expect(applyRestoreArchive({ archivePath: moved, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: moved, homeDir: target, probe: down })).rejects.toMatchObject({ code: "restore_verify_failed" });
     expect(existsSync(path.join(target, "state.db"))).toBe(false);
-    await expect(applyRestoreArchive({ archivePath: built.path, homeDir: await emptyHome(), probe: down })).resolves.toMatchObject({ links_restored: 1 });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: built.path, homeDir: await emptyHome(), probe: down })).resolves.toMatchObject({ links_restored: 1 });
   });
 
   it("refuses an archive from a newer version from its first member, before unpacking anything", async () => {
@@ -474,7 +475,7 @@ describe("the archive is checked as a whole", () => {
       entries.find((entry) => entry.name === ".stageflow-archive")!.data = Buffer.from(JSON.stringify({ archive_version: 1, stageflow_version: `${major}.${minor + 1}.0` }));
       entries.find((entry) => entry.name === "settings.json")!.data = Buffer.from("tampered after the marker");
     });
-    await expect(applyRestoreArchive({ archivePath: newer, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_schema_too_new" });
+    await expect(applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: newer, homeDir: await emptyHome(), probe: down })).rejects.toMatchObject({ code: "restore_schema_too_new" });
     await expect(stageRestoreForBoot({ archivePath: newer, homeDir: await emptyHome() })).rejects.toMatchObject({ code: "restore_schema_too_new" });
   });
 

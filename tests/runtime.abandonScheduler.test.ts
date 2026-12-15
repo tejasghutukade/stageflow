@@ -99,6 +99,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
       stageId === "improve-a" || stageId === "improve-b" ? "hang" : "succeed",
     );
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,
@@ -151,6 +152,7 @@ describe("abandoning one stage of a scheduler-driven run", () => {
       return "succeed";
     });
     const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
       store,
       cwd: root,

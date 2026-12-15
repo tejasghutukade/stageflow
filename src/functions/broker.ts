@@ -1,8 +1,9 @@
+import { getRequestOwner } from "../owner/context.js";
 import { readFileSync } from "node:fs";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { isForeverDeniedSecret, isProviderOrCloudName } from "../runtime/stageEnvironment.js";
 import { loadSecretRegistry, type SecretRegistry } from "../runtime/stageSecrets.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { SANDBOX_MOUNT_PATH } from "../runtime/sandboxContainer.js";
 import { createContainerToolExecutor } from "../toolExecutor/container.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
@@ -48,6 +49,8 @@ export type FunctionBrokerInvoke = {
   projectRoot?: string;
   containerName?: string;
   containerDockerBin?: string;
+  /** The run's owner when the call runs in that run's container. */
+  owner?: OwnerScope;
   grants?: FunctionGrants;
   env?: NodeJS.ProcessEnv;
   lookup?: FunctionLookup;
@@ -74,6 +77,7 @@ type ActiveCall = {
   projectRoot?: string;
   containerName?: string;
   containerDockerBin?: string;
+  owner?: OwnerScope;
   env: NodeJS.ProcessEnv;
   lookup?: FunctionLookup;
   dial?: FunctionDial;
@@ -89,7 +93,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 function runnerExecutor(input: FunctionBrokerInvoke): ToolExecutor | undefined {
   if (input.kind !== "tool" || input.containerName === undefined) return undefined;
   return createContainerToolExecutor({
-    workspace: { owner: LOCAL_OWNER, id: input.invocationId, root: SANDBOX_MOUNT_PATH },
+    workspace: { owner: input.owner ?? getRequestOwner(), id: input.invocationId, root: SANDBOX_MOUNT_PATH },
     containerName: input.containerName,
     ...(input.containerDockerBin !== undefined ? { dockerBin: input.containerDockerBin } : {}),
   });
@@ -137,6 +141,7 @@ export class FunctionBroker {
       projectRoot: input.projectRoot,
       containerName: input.containerName,
       containerDockerBin: input.containerDockerBin,
+      owner: input.owner,
       env: envSource,
       lookup: input.lookup,
       dial: input.dial,
@@ -214,6 +219,7 @@ export class FunctionBroker {
               stageflowHome: this.stageflowHome,
               containerName: call.containerName,
               containerDockerBin: call.containerDockerBin,
+              owner: call.owner,
               containerFiles: this.options.containerFiles,
               signal,
               beforeCommit: this.options.beforeFileCommit,

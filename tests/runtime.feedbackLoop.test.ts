@@ -83,6 +83,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -156,6 +157,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -191,6 +193,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent,
         cwd: fixtures,
@@ -378,6 +381,7 @@ describe("runtime feedback-loop scheduler", () => {
 
     const runPromise = runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         ...prepared,
         agent: gated,
         cwd: fixtures,

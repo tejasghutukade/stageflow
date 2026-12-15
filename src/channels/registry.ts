@@ -7,7 +7,7 @@ import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import type {
@@ -42,7 +42,7 @@ export function defaultSecretSource(): SecretSource {
   });
 }
 
-export function defaultSecretStore(owner: OwnerScope = LOCAL_OWNER): ChannelSecretStore {
+export function defaultSecretStore(owner: OwnerScope): ChannelSecretStore {
   return new ChannelSecretStore(defaultSecretSource(), owner);
 }
 

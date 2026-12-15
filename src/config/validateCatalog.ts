@@ -40,7 +40,8 @@ import { validateStageChannels } from "../channels/stageChannels.js";
 import type { AnyChannelProvider } from "../channels/types.js";
 import { inspectMemorySync, memoryHome } from "../memory/host.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { asAgentBackendId } from "../agent/agentBackend.js";
 import { resolveStageBackend } from "../agent/resolveStagePort.js";
 import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
@@ -581,12 +582,13 @@ function findingsForStageChannels(
   loaded: LoadedPipeline,
   projectRoot: string,
   providers: readonly AnyChannelProvider[] | undefined,
+  owner?: OwnerScope,
 ): ValidationFinding[] {
   const users = loaded.stages.filter((stage) => (stage.channels?.length ?? 0) > 0);
   if (users.length === 0) return [];
   let registry: ChannelRegistry;
   try {
-    registry = new ChannelRegistry({ cwd: projectRoot, owner: LOCAL_OWNER, providers });
+    registry = new ChannelRegistry({ cwd: projectRoot, owner: owner ?? getRequestOwner(), providers });
   } catch (error) {
     const code = error instanceof ChannelError ? error.code : "CHANNEL_INVALID_INPUT";
     const field = error instanceof ChannelError && error.detail?.connectionId
@@ -904,6 +906,7 @@ async function runPipelineValidation(
     projectRoot?: string;
     validateStages: boolean;
     channelProviders?: readonly AnyChannelProvider[];
+    owner?: OwnerScope;
   },
 ): Promise<PipelineValidationCoreResult> {
   const { cwd, validateStages } = options;
@@ -947,7 +950,7 @@ async function runPipelineValidation(
   findings.push(...(await findingsForHostCapabilities(cwd, pipelinePath, outcome.value, projectRoot)));
   findings.push(...findingsForStageSecrets(cwd, pipelinePath, outcome.value));
   findings.push(
-    ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders),
+    ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner),
   );
   findings.push(...findingsForMemories(cwd, pipelinePath, outcome.value));
   findings.push(...findingsForStageflowHomeAbsolutePaths(cwd, outcome.value));
@@ -977,6 +980,8 @@ export type ValidatePipelineOptions = {
   validateStages?: boolean;
   strict?: boolean;
   channelProviders?: readonly AnyChannelProvider[];
+  /** Whose connection secrets validation reads. Defaults to the request owner. */
+  owner?: OwnerScope;
 };
 
 export async function validatePipeline(
@@ -992,6 +997,7 @@ export async function validatePipeline(
     projectRoot,
     validateStages,
     channelProviders: options.channelProviders,
+    owner: options.owner,
   });
   return buildValidationResult("pipeline", core.findings, strict);
 }
@@ -1007,6 +1013,7 @@ export async function loadPipelineValidated(
     projectRoot?: string;
     validateStages?: boolean;
     channelProviders?: readonly AnyChannelProvider[];
+    owner?: OwnerScope;
   } = {},
 ): Promise<LoadPipelineValidatedResult> {
   const cwd = options.cwd ?? process.cwd();
@@ -1017,6 +1024,7 @@ export async function loadPipelineValidated(
     projectRoot,
     validateStages,
     channelProviders: options.channelProviders,
+    owner: options.owner,
   });
   if (core.ok) {
     return { ok: true, loaded: core.loaded, findings: core.findings };
@@ -1205,7 +1213,7 @@ async function validateManifestAll(
   }
 
   for (const entry of await loadEvalCatalog(manifest, {
-    catalog: new ModelCatalog({ cwd: projectRoot }),
+    catalog: new ModelCatalog({ cwd: projectRoot, owner: getRequestOwner() }),
   })) {
     findings.push(...entry.findings);
   }

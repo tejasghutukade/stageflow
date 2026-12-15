@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it } from "vitest";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -176,8 +177,7 @@ describe("stage binding env (U6)", () => {
       },
     });
 
-    const result = await launcher.launch({
-      runId: "r-env",
+    const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "r-env",
       stageId: "echo",
       rootDir,
       env: bindingEnv,
@@ -234,8 +234,7 @@ describe("stage binding env (U6)", () => {
       },
     });
 
-    const result = await launcher.launch({
-      runId: "r-path",
+    const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "r-path",
       stageId: "echo",
       rootDir,
       env: bindingEnv,
@@ -286,8 +285,7 @@ describe("stage binding env (U6)", () => {
           ].join(","),
         },
       });
-      const result = await launcher.launch({
-        runId: "r-deny",
+      const result = await launcher.launch({ owner: LOCAL_OWNER, runId: "r-deny",
         stageId: "echo",
         rootDir,
       });

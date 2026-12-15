@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { PRESENT_UI_TOOL_NAME, toolPartsReplayText as guideMessageReplayText } from "../src/genui/index.js";
 import { UI_PART_KIND_CARD, UI_PART_SCHEMA_VERSION } from "../src/artifacts/uiPart.js";
 import { createGuideChat } from "../src/guide/chat.js";

@@ -2,6 +2,7 @@ import {
   type InlineExtension,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -128,6 +129,7 @@ describe("sealed skill inject", () => {
     const runWs = await mkdtemp(path.join(tmpdir(), "sf-skill-miss-"));
     const adapter = new PiAgentAdapter();
     const result = await adapter.runStage({
+      owner: LOCAL_OWNER,
       roots: buildStageRoots(runWs, "clarify"),
       stage: {
         id: "clarify",

@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { Effect } from "effect";
 import { ModelCatalog } from "../models/catalog.js";
@@ -174,7 +175,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
             buildModelsResponse({
               store,
               cwd,
-              catalog: deps.modelCatalog ?? new ModelCatalog({ cwd }),
+              catalog: deps.modelCatalog ?? new ModelCatalog({ cwd, owner: getRequestOwner() }),
               projectRootFilter: project_root,
             }),
           );
@@ -255,7 +256,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ runId, view, status, since, pipeline, caller_id }) => {
       if (runId === undefined) {
-        const filter: ListRunsFilter = {};
+        const filter: ListRunsFilter = { owner: getRequestOwner() };
         if (status !== undefined) filter.status = status as RunStatus;
         if (since !== undefined) {
           if (!Number.isFinite(Date.parse(since))) {
@@ -266,7 +267,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
         if (pipeline !== undefined) filter.pipeline = pipeline;
         if (caller_id !== undefined) filter.caller_id = caller_id;
         const runs = await catalogDep(() =>
-          store.listRuns(Object.keys(filter).length > 0 ? filter : undefined),
+          store.listRuns(filter),
         );
         return textResult({ runs });
       }
@@ -299,7 +300,7 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
       if (!parsed.success) {
         return textResult({ error: parsed.error.issues[0]?.message ?? "Invalid arguments", status: 400 }, true);
       }
-      const result = await catalogDep(() => collectRunStats(store, parsed.data));
+      const result = await catalogDep(() => collectRunStats(store, parsed.data, new Date(), getRequestOwner()));
       if (!result.ok) return textResult({ error: result.message, status: 400 }, true);
       return textResult(result.value);
     },

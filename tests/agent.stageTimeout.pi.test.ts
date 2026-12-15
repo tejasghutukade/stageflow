@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PiAgentAdapter } from "../src/agent/piAdapter.js";
 import type { StageRunInput } from "../src/agent/port.js";
 import { STAGE_TIMEOUT_REASON_PREFIX } from "../src/agent/stageTimeout.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
 
 const piSdkMocks = vi.hoisted(() => ({ createAgentSession: vi.fn() }));
@@ -49,6 +50,7 @@ async function stageInput(timeoutMs?: number): Promise<StageRunInput> {
   const runWs = await mkdtemp(path.join(tmpdir(), "sf-pi-timeout-"));
   tempDirs.push(runWs);
   return {
+    owner: LOCAL_OWNER,
     roots: buildStageRoots(runWs, "work"),
     stage: { id: "work", system_prompt: "x", model: "anthropic/claude-sonnet-4-5" },
     task: { id: "t", goal: "g" },

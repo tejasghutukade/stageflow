@@ -26,6 +26,7 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import { createHostFunctionRuntime, hostFunctionRuntimeFor, type HostFunctionRuntime } from "./hostExecutor.js";
 import { agentProjectKey } from "../agents/store.js";
 import type { FunctionStorePort } from "./storePort.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { FunctionService } from "./service.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
 import type { FunctionInvokeResult, JsonObject, JsonValue } from "./protocol.js";
@@ -107,18 +108,33 @@ export class FunctionInvoker {
   private readonly lookup: FunctionLookup | undefined;
   private readonly dial: FunctionDial | undefined;
 
+  private readonly options: FunctionInvokerOptions;
+  private readonly hostRuntime: HostFunctionRuntime | undefined;
+
   constructor(options: FunctionInvokerOptions) {
+    this.options = options;
     this.store = options.store;
     this.service = options.service ?? new FunctionService({ store: options.store, ...(options.now ? { now: options.now } : {}) });
     this.env = options.env ?? process.env;
     this.lookup = options.lookup;
     this.dial = options.dial;
     const hostRuntime = options.launchRunner ? undefined : (options.hostRuntime ?? hostFunctionRuntimeFor(options.store) ?? createHostFunctionRuntime());
+    this.hostRuntime = hostRuntime;
     this.broker = new FunctionBroker({
       env: this.env,
       ...(options.stageflowHome ? { stageflowHome: options.stageflowHome } : {}),
       ...(options.launchRunner ? { launchRunner: options.launchRunner } : {}),
       ...(hostRuntime ? { hostRuntime } : {}),
+    });
+  }
+
+  /** This invoker, acting for `owner` whatever request or run the call serves. Shares the Host runtime. */
+  forOwner(owner: OwnerScope): FunctionInvoker {
+    const { service: _service, ...rest } = this.options;
+    return new FunctionInvoker({
+      ...rest,
+      service: new FunctionService({ store: this.store, owner, ...(this.options.now ? { now: this.options.now } : {}) }),
+      ...(this.hostRuntime ? { hostRuntime: this.hostRuntime } : {}),
     });
   }
 

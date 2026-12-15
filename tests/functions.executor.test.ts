@@ -3,7 +3,8 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { FunctionExecutor } from "../src/functions/executor.js";
 import { createFunctionRunnerLauncher } from "../src/functions/runnerLauncher.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -499,7 +500,7 @@ describe("function executor", () => {
       },
     };
     const executor = new FunctionExecutor({
-      launchRunner: (target) => createFunctionRunnerLauncher()(target ?? spy),
+      launchRunner: (target) => createFunctionRunnerLauncher({ owner: LOCAL_OWNER })(target ?? spy),
     });
     const result = await executor.invoke({
       invocationId: invocationId("env"),
@@ -901,7 +902,7 @@ describe("function executor", () => {
             }),
           );
         }
-        return createFunctionRunnerLauncher()(target);
+        return createFunctionRunnerLauncher({ owner: LOCAL_OWNER })(target);
       },
     });
 
@@ -952,7 +953,8 @@ describe("function executor", () => {
         "-e",
         `
           import { FunctionExecutor } from "./dist/functions/executor.js";
-          const executor = new FunctionExecutor();
+          import { LOCAL_OWNER } from "./dist/owner/ownerScope.js";
+          const executor = new FunctionExecutor({ owner: LOCAL_OWNER });
           const result = await executor.invoke({
             invocationId: "built-smoke",
             source: "export default function execute(){ return 1 + 1; }",

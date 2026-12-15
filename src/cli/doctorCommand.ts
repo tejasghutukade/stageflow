@@ -1,4 +1,5 @@
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -499,7 +500,7 @@ export async function runDoctorChecks(options?: {
       store as { connection?: Database.Database }
     ).connection;
     if (sqliteConnection !== undefined && typeof sqliteConnection.prepare === "function") {
-      const artifact = await doctorCall(() => publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnection), home));
+      const artifact = await doctorCall(() => publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnection), LOCAL_OWNER, home));
       checks.push({
         id: artifact.id,
         status: artifact.status,
@@ -507,7 +508,7 @@ export async function runDoctorChecks(options?: {
         ...(artifact.code !== undefined ? { code: artifact.code } : {}),
         ...(artifact.issues !== undefined ? { issues: artifact.issues } : {}),
       });
-      const search = await artifactSearchDoctorCheck(sqliteArtifactStore(sqliteConnection));
+      const search = await artifactSearchDoctorCheck(sqliteArtifactStore(sqliteConnection), LOCAL_OWNER);
       checks.push({
         id: search.id,
         status: search.status,

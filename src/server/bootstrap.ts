@@ -84,8 +84,8 @@ import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
-import { localOwnerResolver, type OwnerResolver } from "../owner/resolve.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
+import { localOwnerResolver, resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import type { TriggerFireEvent } from "../runtime/triggerPort.js";
 import {
@@ -232,6 +232,8 @@ export type StageflowHostOptions = {
   agentAuthorChat?: AgentAuthorChat;
   guideChat?: GuideChat;
   workshopPin?: WorkshopPinCoordinator;
+  /** Who owns each request and trigger. Default: every request belongs to the local owner. */
+  ownerResolver?: OwnerResolver;
 };
 
 export type StageflowHostBootstrap = {
@@ -313,8 +315,10 @@ export type StageflowHostBootstrap = {
   telemetry: TelemetryEmitter;
   /** Background update checks and cached status. */
   updateService?: UpdateService;
-  /** Resolves the request owner for REST/MCP. */
+  /** Resolves the owner of each REST, MCP and trigger request. */
   ownerResolver: OwnerResolver;
+  /** Owner of Host-level work no request starts: the resolver's answer for `surface: "system"`. */
+  hostOwner: OwnerScope;
   /** Console OAuth login sessions for provider routes. */
   oauthSessions: OAuthLoginSessionManager;
   /** The one way this Host opens a Pi model runtime. */
@@ -390,6 +394,8 @@ export async function bootstrapStageflowHost(
 ): Promise<StageflowHostBootstrap> {
   process.env.PI_MCP_ADAPTER_DISABLE_AUTH_CACHE = "1";
   const env = options.env ?? process.env;
+  const ownerResolver = options.ownerResolver ?? localOwnerResolver;
+  const hostOwner = await resolveOwnerOrThrow(ownerResolver, { surface: "system", callerId: null });
   const invocationCwd = options.cwd ?? process.cwd();
   const ctx = await hostBootCall(() => resolveStageflowContext(invocationCwd));
   const cwd = ctx.invocationCwd;
@@ -418,7 +424,7 @@ export async function bootstrapStageflowHost(
   const modelAccess = options.modelAccess ?? createHostModelAccess();
   const providerAuthContext: ProviderAuthContext | undefined =
     options.providerAuthContext ??
-    { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess) };
+    { ...defaultProviderAuthContext, createRuntime: createProviderAuthRuntime(modelAccess, hostOwner) };
   const providerBoot = options.skipHostConfig
     ? undefined
     : await hostBootCall(() =>
@@ -439,7 +445,7 @@ export async function bootstrapStageflowHost(
   const workspaceCatalogState = createWorkspaceCatalogState();
   const starters = createStarterInstalls();
   const cardRate = createCardRateLimiter();
-  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd, modelAccess });
+  const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd, modelAccess, owner: hostOwner });
   const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
   const guideChat = options.guideChat ?? createGuideChat();
   const workshopPin = options.workshopPin ?? createWorkshopPinCoordinator();
@@ -489,7 +495,7 @@ export async function bootstrapStageflowHost(
   let serveBlocked: { code: string; reason: string } | undefined;
   let restoreOutcome: BootRestoreOutcome = { status: "none" };
   if (!options.store) {
-    restoreOutcome = await hostBootCall(() => applyPendingRestoreAtBoot(ctx.globalHome));
+    restoreOutcome = await hostBootCall(() => applyPendingRestoreAtBoot(ctx.globalHome, hostOwner));
     if (restoreOutcome.status === "blocked") {
       serveBlocked = {
         code: "restore_failed",
@@ -594,7 +600,8 @@ export async function bootstrapStageflowHost(
       serveBlocked,
       telemetry,
       updateService,
-      ownerResolver: localOwnerResolver,
+      ownerResolver,
+      hostOwner,
       oauthSessions,
       modelAccess,
       modelCatalog,
@@ -688,7 +695,7 @@ export async function bootstrapStageflowHost(
   const store = wrapRunStoreWithChangeBus(rawStore, runChangeBus);
   const hostRuntime = createHostRuntime({ telemetry, store });
   startup.add(() => hostRuntime.dispose());
-  const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, LOCAL_OWNER));
+  const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, hostOwner));
   const functionRuntime = createHostFunctionRuntime();
   bindHostFunctionRuntime(rawStore.functions, functionRuntime);
   const functionService = new FunctionService({ store: rawStore.functions });
@@ -697,7 +704,7 @@ export async function bootstrapStageflowHost(
   if (sqliteConnection !== undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
-      await artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection);
+      await artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection, hostOwner);
       await hostBootCall(() =>
         repairArtifactSearchOnHostStart(sqliteConnection, (runId) =>
           store.getWorkspaceDir(runId),
@@ -719,9 +726,10 @@ export async function bootstrapStageflowHost(
       workspaceCatalog.reason ?? "unknown",
     );
   }
-  const channelSecrets = new ChannelSecretStore(secretSource);
+  const channelSecrets = new ChannelSecretStore(secretSource, hostOwner);
   const launcherSlot: { current?: StageProcessLauncher } = {};
   const channels = startChannelService(cwd, {
+    owner: hostOwner,
     secrets: channelSecrets,
     onReload: () => launcherSlot.current?.reloadChannelHosts(),
     onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
@@ -762,7 +770,7 @@ export async function bootstrapStageflowHost(
     operatorCatalog: { cwd, agentDir },
     a2aStore,
     browser: stageBrowser,
-    entryOwner: LOCAL_OWNER,
+    entryOwner: hostOwner,
     artifacts,
     emailHost,
     channelHost: () => channels.host(),
@@ -788,7 +796,7 @@ export async function bootstrapStageflowHost(
   const operatorHostSlot: { current?: OperatorAgentHost } = {};
   const evalAgentRunner = createAgentCaseRunner({
     host: () => agentHost,
-    loadPrices: createJudgePriceLoader(modelAccess),
+    loadPrices: createJudgePriceLoader(modelAccess, hostOwner),
   });
   const evalInternalRunner = createInternalAgentCaseRunner({ host: () => operatorHostSlot.current });
   const evalRunner = createEvalCaseRunner({ stage: evalStageRunner, agent: evalAgentRunner, internalAgent: evalInternalRunner });
@@ -810,7 +818,7 @@ export async function bootstrapStageflowHost(
               tokens: evalTokens,
               callbackUrl: () => `${evalCallbackBase}/api/evals/internal/run-case`,
               home: ctx.globalHome,
-              loadJudgePrices: createJudgePriceLoader(modelAccess),
+              loadJudgePrices: createJudgePriceLoader(modelAccess, hostOwner),
               ...(engineOptions as Record<string, unknown> | undefined),
             }
           : engineOptions,
@@ -857,19 +865,24 @@ export async function bootstrapStageflowHost(
     cwd,
     intervalMs: triggerTickIntervalMsFromEnv(env),
     timers: timerStore,
-    owner: LOCAL_OWNER,
+    owner: hostOwner,
     poke: pokeTimers,
     logError: (message) => bootLog.error("trigger.schedule_source_failed", message),
   });
   const onTriggerFire = async (event: TriggerFireEvent) => {
     try {
+      const owner = await resolveOwnerOrThrow(ownerResolver, {
+        surface: "trigger",
+        callerId: null,
+        triggerId: event.triggerId,
+      });
       const result = await fireTrigger(event.triggerId, store, manager, {
         cwd,
         task: event.task,
         ...(event.project_root !== undefined
           ? { project_root: event.project_root }
           : {}),
-        owner: LOCAL_OWNER,
+        owner,
       });
       if (!result.ok) {
         bootLog.error(
@@ -892,13 +905,13 @@ export async function bootstrapStageflowHost(
   };
   startup.add(() => stopScheduleSource());
 
-  const triggerSecrets = new ChannelSecretStore(secretSource);
+  const triggerSecrets = new ChannelSecretStore(secretSource, hostOwner);
   const githubPollSource = new GithubPollSource({
     store,
     cwd,
     intervalMs: githubPollIntervalMsFromEnv(env),
     timers: timerStore,
-    owner: LOCAL_OWNER,
+    owner: hostOwner,
     poke: pokeTimers,
     secrets: triggerSecrets,
     logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
@@ -945,6 +958,7 @@ export async function bootstrapStageflowHost(
   const inboundEmail = isCapabilityEnabled("inbound_email", env);
   if (inboundEmail) await hostBootCall(() => emailSource.start(onTriggerFire));
   const emailTriggers = new EmailTriggers({
+    ownerResolver,
     cwd: rootDir,
     accounts: emailHost.accounts,
     mailbox: emailHost.mailbox,
@@ -979,6 +993,7 @@ export async function bootstrapStageflowHost(
   const consumerIdentity = options.consumerAuthorization
     ? undefined
     : new ConsumerIdentityRuntime({
+        owner: hostOwner,
         homeDir: ctx.globalHome,
         secretSource,
         ...((options.env ?? process.env).STAGEFLOW_WORKSPACE_ID ? { workspaceId: (options.env ?? process.env).STAGEFLOW_WORKSPACE_ID! } : {}),
@@ -989,6 +1004,7 @@ export async function bootstrapStageflowHost(
   const agentHost =
     sqliteConnection !== undefined
       ? await createAgentHostContext({
+          hostOwner,
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),
@@ -1083,7 +1099,7 @@ export async function bootstrapStageflowHost(
     },
     { mcpStateless },
   );
-  const a2aSecrets = new ChannelSecretStore(secretSource);
+  const a2aSecrets = new ChannelSecretStore(secretSource, hostOwner);
   const a2a = await hostBootCall(() =>
     createA2aHost(
       {
@@ -1092,6 +1108,7 @@ export async function bootstrapStageflowHost(
         rootDir: storeRootDir,
         connection: sqliteConnection,
         a2aStore,
+        ownerResolver,
       },
       resolveA2aConfigPath(rootDir),
       process.env,
@@ -1137,7 +1154,7 @@ export async function bootstrapStageflowHost(
     inboundEvents,
     browserProfiles: createHostProfileCatalog({
       support: stageBrowser,
-      scope: LOCAL_OWNER.id,
+      scope: hostOwner.id,
       isRunLive: createRunLiveness(store),
       pinnedByConfig: new Set(Object.keys(hostConfig?.browserProfileHosts ?? {})),
     }),
@@ -1153,7 +1170,8 @@ export async function bootstrapStageflowHost(
     ...(boundPort !== undefined ? { boundPort } : {}),
     telemetry,
     updateService,
-    ownerResolver: localOwnerResolver,
+    ownerResolver,
+    hostOwner,
     oauthSessions,
     modelAccess,
     modelCatalog,

@@ -180,6 +180,7 @@ async function prepareCloneChainSequentialRun(root: string, agent: StagePort) {
   });
   return {
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },

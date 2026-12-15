@@ -89,7 +89,8 @@ describe("schedule triggers on durable timers", () => {
     try {
       const timers = new MemoryTimerStore();
       const time = clock(T0);
-      const source = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: 3_600_000, now: time.now });
+      const source = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: 3_600_000, now: time.now });
       const onFire = vi.fn(async (_e: TriggerFireEvent) => {});
       const handlers = { "trigger.reconcile": () => source.reconcile(), "trigger.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
       await source.start(onFire);
@@ -121,7 +122,8 @@ describe("schedule triggers on durable timers", () => {
       try {
         const timers = new MemoryTimerStore();
         const time = clock(T0);
-        const source = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS, now: time.now });
+        const source = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS, now: time.now });
         const onFire = vi.fn(async (_e: TriggerFireEvent) => {});
         const handlers = { "trigger.reconcile": () => source.reconcile(), "trigger.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
         await source.start(onFire);
@@ -151,7 +153,8 @@ describe("schedule triggers on durable timers", () => {
       const timers = new MemoryTimerStore();
       const time = clock(T0);
       const storeId = triggerStoreId(env.wireRoot, "schedule-every-minute");
-      const on = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS, now: time.now });
+      const on = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS, now: time.now });
       await on.start(async () => {});
       await runDueTimers({
         timers,
@@ -162,7 +165,8 @@ describe("schedule triggers on durable timers", () => {
       expect(await timers.nextDueAt()).toBeDefined();
       await on.stop();
 
-      const off = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: 0, now: time.now });
+      const off = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: 0, now: time.now });
       await off.start(async () => {});
       expect(await timers.nextDueAt(), `no timer left for ${storeId}`).toBeUndefined();
     } finally {
@@ -181,7 +185,8 @@ describe("schedule triggers on durable timers", () => {
     const storeId = triggerStoreId(env.wireRoot, "yearly");
     try {
       // The previous run: seeded, with a timer, then the Host went away.
-      const before = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS });
+      const before = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS });
       await before.start(async () => {});
       await runDueTimers({
         timers,
@@ -202,7 +207,8 @@ describe("schedule triggers on durable timers", () => {
 
       // Restart: a new source and a real driver on the real clock.
       const restartedAt = Date.now();
-      const after = new ScheduleSource({ store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS });
+      const after = new ScheduleSource({
+  owner: LOCAL_OWNER, store: env.store, cwd: env.root, timers, intervalMs: RECONCILE_MS });
       const driver = createLocalTimerDriver({
         store: timers,
         runStore: env.store,
@@ -239,6 +245,7 @@ describe("GitHub poll triggers on durable timers", () => {
     const listPulls = vi.fn(async () => ({ status: 304, items: [] }));
     const client: GithubPollClient = { listPulls };
     const source = new GithubPollSource({
+      owner: LOCAL_OWNER,
       store: env.store,
       cwd: env.root,
       timers,
@@ -339,7 +346,8 @@ describe("agent schedules on durable timers", () => {
     );
     await service.setEnabled(project, "digest", true, { source: "console" });
     const timers = new MemoryTimerStore();
-    const source = new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 100 * 24 * 3_600_000, now: () => time.now });
+    const source = new AgentScheduleSource({
+  owner: LOCAL_OWNER, service, projectRoot: project, timers, intervalMs: 100 * 24 * 3_600_000, now: () => time.now });
     const onFire = vi.fn(async () => undefined);
     const handlers = { "trigger.reconcile": () => source.reconcile(), "agent.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
     const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
@@ -370,7 +378,8 @@ describe("agent schedules on durable timers", () => {
     await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
     await service.setEnabled(project, "digest", true, { source: "console" });
     const timers = new MemoryTimerStore();
-    const source = new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 100 * 24 * 3_600_000, now: () => time.now });
+    const source = new AgentScheduleSource({
+  owner: LOCAL_OWNER, service, projectRoot: project, timers, intervalMs: 100 * 24 * 3_600_000, now: () => time.now });
     let finish!: () => void;
     const turn = new Promise<void>((resolve) => {
       finish = resolve;
@@ -408,7 +417,8 @@ describe("agent schedules on durable timers", () => {
     await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
     await service.setEnabled(project, "digest", true, { source: "console" });
     const timers = new MemoryTimerStore();
-    const source = new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 60_000, now: () => time.now });
+    const source = new AgentScheduleSource({
+  owner: LOCAL_OWNER, service, projectRoot: project, timers, intervalMs: 60_000, now: () => time.now });
     const handlers = { "trigger.reconcile": () => source.reconcile(), "agent.schedule": (t: Parameters<typeof source.fire>[0]) => source.fire(t) };
     const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
     await source.start(async () => undefined);
@@ -434,7 +444,8 @@ describe("agent schedules on durable timers", () => {
     await service.create(project, agentInput("digest", { schedule: { cron: "* * * * *" } }), { source: "console" });
     await service.setEnabled(project, "digest", true, { source: "console" });
     const timers = new MemoryTimerStore();
-    await new AgentScheduleSource({ service, projectRoot: project, timers, intervalMs: 0, now: () => time.now }).start(async () => undefined);
+    await new AgentScheduleSource({
+  owner: LOCAL_OWNER, service, projectRoot: project, timers, intervalMs: 0, now: () => time.now }).start(async () => undefined);
     expect(await timers.nextDueAt()).toBeUndefined();
   });
 });

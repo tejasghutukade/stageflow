@@ -5,7 +5,7 @@ import { getCursorHostStatus } from "../agent/cursorProvider.js";
 import { globalModelFromManifest } from "../config/resolveModel.js";
 import { runEffect } from "../effect/runEffect.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
-import { LOCAL_OWNER } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { resolveCredentialBinding } from "../runtime/credentialBinding.js";
 import { createHostModelAccess } from "./localModelAccess.js";
 import type { ModelAccess } from "./modelAccess.js";
@@ -69,6 +69,8 @@ export type CursorModelSource = () => { connected: boolean; modelIds: string[] }
 
 export type ModelCatalogOptions = {
   cwd: string;
+  /** Whose provider credentials this catalog reads. */
+  owner: OwnerScope;
   createRuntime?: (authPath: string) => Promise<CatalogRuntime>;
   /** Opens Pi's runtime when `createRuntime` is not given. Defaults to the local implementation. */
   modelAccess?: ModelAccess;
@@ -91,13 +93,13 @@ const NOTHING_CONNECTED: CatalogRuntime = {
 };
 
 // Listing models must not create auth.json, so no file means nothing connected.
-export function createCatalogRuntime(access: ModelAccess): (authPath: string) => Promise<CatalogRuntime> {
+export function createCatalogRuntime(access: ModelAccess, owner: OwnerScope): (authPath: string) => Promise<CatalogRuntime> {
   return async () => {
     const runtime = await runEffect(
       Effect.gen(function* () {
         const models = yield* ModelAccessService;
         return yield* models.openModelRuntime({
-          owner: LOCAL_OWNER,
+          owner,
           purpose: "catalog",
           refreshOnCreate: false,
           ifExists: true,
@@ -109,9 +111,9 @@ export function createCatalogRuntime(access: ModelAccess): (authPath: string) =>
 }
 
 /** Cursor models come from the extension's cached list; they only count once Cursor is connected. */
-function defaultCursorSource(authPath: string): CursorModelSource {
+function defaultCursorSource(authPath: string, owner: OwnerScope): CursorModelSource {
   return () => {
-    const status = getCursorHostStatus();
+    const status = getCursorHostStatus(process.env, owner);
     const connected = status.cursorApiKeyConfigured && status.cursorSdkReady;
     if (!connected) return { connected, modelIds: [] };
     const file = path.join(path.dirname(authPath), "cursor-sdk-model-list.json");
@@ -226,7 +228,7 @@ export class ModelCatalog {
 
   private async build(force: boolean): Promise<ModelCatalogSnapshot> {
     const authPath = resolveCredentialBinding(this.options.cwd).authPath;
-    const runtime = await (this.options.createRuntime ?? createCatalogRuntime(this.modelAccess))(authPath);
+    const runtime = await (this.options.createRuntime ?? createCatalogRuntime(this.modelAccess, this.options.owner))(authPath);
     const credentials = new Set((await runtime.listCredentials().catch(() => [])).map((entry) => entry.providerId));
     const connected = runtime
       .getProviders()
@@ -268,7 +270,7 @@ export class ModelCatalog {
       };
     });
 
-    const cursor = (this.options.cursor ?? defaultCursorSource(authPath))();
+    const cursor = (this.options.cursor ?? defaultCursorSource(authPath, this.options.owner))();
     if (cursor.connected && cursor.modelIds.length > 0) {
       providers.push({
         id: "cursor",

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -205,7 +206,7 @@ describe("sf run operator catalog", () => {
     await launcher.launch({
       runId: "r1",
       stageId: "clarify",
-      rootDir: storeRoot,
+      rootDir: storeRoot, owner: LOCAL_OWNER,
       operatorCatalog: {
         cwd: "/catalog-root",
         agentDir: "/agent-root",

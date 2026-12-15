@@ -1,4 +1,5 @@
-import { describe, expect, it, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
+import { describe, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import * as piIsolatedMcp from "../src/agent/piIsolatedMcp.js";
 import * as resolveStageMcpServers from "../src/config/resolveStageMcpServers.js";

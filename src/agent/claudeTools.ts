@@ -207,6 +207,7 @@ const sandboxBashShape = {
 type SandboxExecFn = typeof defaultExecInSandboxContainer;
 
 export type SandboxBashOptions = {
+  owner: import("../owner/ownerScope.js").OwnerScope;
   containerName: string;
   dockerBin?: string;
   readonlyDir?: string;

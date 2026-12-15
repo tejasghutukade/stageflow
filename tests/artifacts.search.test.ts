@@ -1,5 +1,5 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { tmpdir } from "node:os";
@@ -38,7 +38,6 @@ import type { RunStore } from "../src/runstore/port.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
 import { attemptArtifactsDir } from "../src/runstore/workspaceLayout.js";
 import Database from "better-sqlite3";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 const previousHome = process.env.STAGEFLOW_HOME;
@@ -75,7 +74,7 @@ async function openStore(): Promise<{ store: RunStore; db: Database.Database; pr
 }
 
 async function titles(db: Database.Database, q: string, extra: Parameters<typeof listArtifacts>[2] = { limit: 20 }): Promise<string[]> {
-  return (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { ...extra, q }, [])).artifacts.map((row) => row.title);
+  return (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { ...extra, q }, [])).artifacts.map((row) => row.title);
 }
 
 function put(
@@ -226,6 +225,7 @@ describe("artifact search", () => {
     expect(await titles(db, "imagebodytoken")).toEqual([]);
 
     await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: project,
       id: "fields",
@@ -262,7 +262,7 @@ describe("artifact search", () => {
     const hostile = ["\"", "'", "(", ")", "NEAR", "AND", "OR", "NOT", "*", ":", "title:x", "a'", "revenue AND secret", "\"weekly"];
     for (const q of hostile) {
       try {
-        const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q }, []));
+        const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q }, []));
         expect(Array.isArray(page.artifacts)).toBe(true);
       } catch (error) {
         expect(error).toBeInstanceOf(ArtifactQueryError);
@@ -276,6 +276,7 @@ describe("artifact search", () => {
     const opened = await openStore();
     const roots = opened.roots;
     const published = await publishArtifact(sqlitePublishStores(opened.db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "weekly",
@@ -287,6 +288,7 @@ describe("artifact search", () => {
     });
     expect(published.version).toBe(1);
     const next = await publishArtifact(sqlitePublishStores(opened.db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "weekly",
@@ -304,11 +306,11 @@ describe("artifact search", () => {
       throw new Error("after unindex");
     });
     await expect(
-      deletePublishedArtifact(sqliteArtifactStore(opened.db), "stage:sales:summarize", "weekly", opened.project, roots),
+      deletePublishedArtifact(sqliteArtifactStore(opened.db), LOCAL_OWNER, "stage:sales:summarize", "weekly", opened.project, roots),
     ).rejects.toThrow(/after unindex/);
     expect(await titles(opened.db, "newbodytoken")).toEqual(["Weekly"]);
     resetArtifactSearchForTests();
-    await deletePublishedArtifact(sqliteArtifactStore(opened.db), "stage:sales:summarize", "weekly", opened.project, roots);
+    await deletePublishedArtifact(sqliteArtifactStore(opened.db), LOCAL_OWNER, "stage:sales:summarize", "weekly", opened.project, roots);
     expect(await titles(opened.db, "newbodytoken")).toEqual([]);
 
     const stageId = "summarize";
@@ -337,12 +339,12 @@ describe("artifact search", () => {
     setArtifactSearchAfterUnindexForTests(() => {
       throw new Error("after unindex");
     });
-    await expect(expireIndexedRun(sqliteArtifactStore(opened.db), HOST_ARTIFACT_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z")).rejects.toThrow(/after unindex/);
+    await expect(expireIndexedRun(sqliteArtifactStore(opened.db), LOCAL_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z")).rejects.toThrow(/after unindex/);
     expect(await titles(opened.db, "expirebodytoken")).toEqual(["expire.md"]);
     const still = opened.db.prepare(`SELECT status FROM artifacts WHERE title = 'expire.md'`).get() as { status: string };
     expect(still.status).toBe("available");
     resetArtifactSearchForTests();
-    await expireIndexedRun(sqliteArtifactStore(opened.db), HOST_ARTIFACT_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z");
+    await expireIndexedRun(sqliteArtifactStore(opened.db), LOCAL_OWNER, created.runId, "run_deleted", "2026-04-01T00:00:00.000Z");
     expect(await titles(opened.db, "expirebodytoken")).toEqual([]);
 
     const hiddenKey = put(opened.db, { id: "secret", title: "hiddentitle", project: opened.project });
@@ -361,6 +363,7 @@ describe("artifact search", () => {
     const opened = await openStore();
     setArtifactSearchWriteFailureForTests(true);
     await publishArtifact(sqlitePublishStores(opened.db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "dirty",
@@ -412,7 +415,7 @@ describe("artifact search", () => {
     const seen: string[] = [];
     let cursor: string | undefined;
     for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
-      const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 2, q: "pagehit", cursor }, []));
+      const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 2, q: "pagehit", cursor }, []));
       seen.push(...page.artifacts.map((row) => row.id));
       if (page.next_cursor == null) break;
       cursor = page.next_cursor;
@@ -420,13 +423,13 @@ describe("artifact search", () => {
     }
     expect(seen.sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
     expect(new Set(seen).size).toBe(5);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", projectRoot: "alpha" }, [])).artifacts).toHaveLength(3);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", kind: "static.text" }, [])).artifacts.map((row) => row.id)).toEqual(["p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "pagehit", projectRoot: "alpha" }, [])).artifacts).toHaveLength(3);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "pagehit", kind: "static.text" }, [])).artifacts.map((row) => row.id)).toEqual(["p4"]);
     put(db, { id: "gone", title: "pagehit expired", status: "expired", body: "expiredbodytoken" });
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "expiredbodytoken", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit", status: "available" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 10, q: "pagehit" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["gone", "p0", "p1", "p2", "p3", "p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "pagehit", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "expiredbodytoken", status: "expired" }, [])).artifacts.map((row) => row.id)).toEqual(["gone"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "pagehit", status: "available" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["p0", "p1", "p2", "p3", "p4"]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 10, q: "pagehit" }, [])).artifacts.map((row) => row.id).sort()).toEqual(["gone", "p0", "p1", "p2", "p3", "p4"]);
   });
 
   it("searches 1,000 artifacts within the CI bound", async () => {
@@ -463,7 +466,7 @@ describe("artifact search", () => {
       }
     })();
     const started = performance.now();
-    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 20, q: "commonword" }, []));
+    const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 20, q: "commonword" }, []));
     const elapsed = performance.now() - started;
     expect(page.match_count).toBe(1000);
     expect(page.artifacts).toHaveLength(20);
@@ -487,6 +490,7 @@ describe("artifact search", () => {
   it("recreates a dropped FTS table, marks every row dirty, and restores body search", async () => {
     const opened = await openStore();
     await publishArtifact(sqlitePublishStores(opened.db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "sales", stage: "summarize" },
       projectRoot: opened.project,
       id: "rebuilt",

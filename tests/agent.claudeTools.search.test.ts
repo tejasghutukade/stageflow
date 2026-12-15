@@ -1,6 +1,7 @@
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { describe, expect, it, vi } from "vitest";
 
 type MockToolDef = {
@@ -113,6 +114,7 @@ describe("Claude search tools", () => {
     const server = buildStageflowMcpServer({
       ...baseServerOptions(),
       sandboxBash: {
+        owner: LOCAL_OWNER,
         containerName: "my-container",
         readonlyDir: "/sandbox/inputs",
         execute,

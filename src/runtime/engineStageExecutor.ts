@@ -43,6 +43,7 @@ export type EngineStageExecutorDeps = {
   hitl?: StageHitlController;
   operatorCatalog?: OperatorCatalog;
   browser?: StageBrowserSupport;
+  entryOwner: import("../owner/ownerScope.js").OwnerScope;
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
   skipGates?: boolean;
@@ -92,7 +93,7 @@ async function runCaptured(
     states,
     activeCount,
     resolveLaunchAttempt: async () => attempt,
-    browserOf: () => deps.browser ?? defaultStageBrowserSupport(storedBrowserOwners(deps.store)),
+    browserOf: () => deps.browser ?? defaultStageBrowserSupport(storedBrowserOwners(deps.store, deps.entryOwner)),
     store: deps.store,
     run: { runId: deps.runId, workspaceDir: deps.workspaceDir },
     executionMode: deps.executionMode,
@@ -300,6 +301,7 @@ async function resumeProcess(
   if (launcher === undefined) return { status: "failed", reason: "stage process launcher is not configured" };
   const launchResult = await launcher.launch({
     runId: deps.runId,
+    owner: deps.entryOwner,
     stageId: input.stageInstanceId,
     rootDir: deps.factoryCwd,
     factoryCwd: deps.factoryCwd,

@@ -317,6 +317,7 @@ export class NextEngineHost {
       hitl: ctx.hitl,
       operatorCatalog: ctx.operatorCatalog,
       browser: ctx.browser,
+      entryOwner: ctx.owner,
       artifacts: ctx.artifacts,
       channelHost: ctx.channelHost,
       skipGates: ctx.skipGates,

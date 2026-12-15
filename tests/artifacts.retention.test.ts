@@ -1,12 +1,12 @@
 import { sqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { existsSync } from "node:fs";
 import { CURRENT_SCHEMA_VERSION } from "../src/runstore/sqlite/migrations/index.js";
 import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { A2aStore } from "../src/a2a/store.js";
 import { artifactIdFromRelative } from "../src/artifacts/keys.js";
@@ -25,7 +25,7 @@ import { runRetentionSweep } from "../src/runtime/runRetentionSweep.js";
 import { json } from "../src/server/createHttpHost.js";
 import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { handleArtifactRoutes } from "../src/server/artifactRoutes.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { runWithOwner } from "../src/owner/context.js";
 
 const temps: string[] = [];
 const savedEnv: Record<string, string | undefined> = {};
@@ -191,21 +191,34 @@ async function getRecord(store: RunStore, route: string): Promise<{ status: numb
       payload = body ?? "";
     },
   } as unknown as ServerResponse;
-  const handled = await handleArtifactRoutes(
-    {} as IncomingMessage,
-    "GET",
-    url.pathname,
-    url,
-    store,
-    res,
-    json,
-    createArtifactHostServices(),
+  const handled = await runWithOwner(LOCAL_OWNER, () =>
+    handleArtifactRoutes(
+      {} as IncomingMessage,
+      "GET",
+      url.pathname,
+      url,
+      store,
+      res,
+      json,
+      createArtifactHostServices(),
+    ),
   );
   expect(handled).toBe(true);
   return { status, body: payload ? JSON.parse(payload) : undefined };
 }
 
 describe("indexed artifacts follow run retention", () => {
+  it("repairs indexed artifacts for every run's owner without being given the Host's owner", async () => {
+    const project = await temp("sf-art-owner-proj-");
+    const { store, db, root } = await openStore();
+    const a2a = new A2aStore(root, db);
+    await indexFiles(store, { "small.txt": "tiny" }, project);
+    const repair = vi.spyOn(store, "repairMissingIndexedArtifacts");
+
+    await runRetentionSweep(store, a2a, { now: new Date("2026-06-01T00:00:00.000Z"), execute: true });
+    expect(repair.mock.calls.map(([owner]) => owner.id)).toEqual([LOCAL_OWNER.id]);
+  });
+
   it("expires only the files slim drops, leaves a published row, and keeps expired_at", async () => {
     const project = await temp("sf-art-slim-proj-");
     const { store, db, root } = await openStore();
@@ -243,7 +256,7 @@ describe("indexed artifacts follow run retention", () => {
     expect(stateFor(db, "linked-out").status).toBe("available");
     expect(existsSync(path.join(artifactsDir, "huge.bin"))).toBe(true);
 
-    const report = await runRetentionSweep(store, a2a, { now, execute: true });
+    const report = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(report.slimmed).toEqual([runId]);
     expect(stateFor(db, hugeId).expired_at).toBe(firstAt);
     expect(stateFor(db, smallId)).toMatchObject({ status: "available", expired_reason: null });
@@ -252,12 +265,12 @@ describe("indexed artifacts follow run retention", () => {
     expect(existsSync(path.join(artifactsDir, "huge.bin"))).toBe(false);
     expect(existsSync(path.join(artifactsDir, "small.txt"))).toBe(true);
 
-    const again = await runRetentionSweep(store, a2a, { now, execute: true });
+    const again = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(again.slimmed).toEqual([]);
     expect(stateFor(db, hugeId).expired_at).toBe(firstAt);
     expect(stateFor(db, "linked-out").expired_at).not.toBeNull();
     const escapeAt = stateFor(db, "linked-out").expired_at;
-    await store.repairMissingIndexedArtifacts(secondAt, 100);
+    await store.repairMissingIndexedArtifacts(LOCAL_OWNER, secondAt, 100);
     expect(stateFor(db, "linked-out").expired_at).toBe(escapeAt);
     await store.close();
   });
@@ -282,7 +295,7 @@ describe("indexed artifacts follow run retention", () => {
         return original(runId, reason, at);
       };
 
-    const report = await runRetentionSweep(store, a2a, { now, execute: true });
+    const report = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(report.purged).toContain(purgedId);
     expect(sawWorkspace).toBe(true);
     expect(existsSync(workspace)).toBe(false);
@@ -335,6 +348,7 @@ describe("indexed artifacts follow run retention", () => {
     const slimmed = await runRetentionSweep(store, a2a, {
       now,
       execute: true,
+      artifactOwner: LOCAL_OWNER,
       artifactRepairBatch: 0,
     });
     expect(slimmed.slimmed).toEqual([slimId]);
@@ -350,12 +364,13 @@ describe("indexed artifacts follow run retention", () => {
       if (runId === first) throw new Error(`Run not found: ${runId}`);
       return deleteRun(runId);
     };
-    const purged = await runRetentionSweep(store, a2a, { now, execute: true, artifactRepairBatch: 0 });
+    const purged = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
+      artifactRepairBatch: 0 });
     expect(purged.purged).toEqual(expect.arrayContaining([first, second]));
     expect(stateFor(db, artifactIdFromRelative("a.txt")).expired_reason).toBe("run_purged");
     await expect(store.readRun(second)).rejects.toThrow(/Run not found/);
     await expect(store.markIndexedArtifactsExpired("missing-run", "run_deleted", now.toISOString())).resolves.toBeUndefined();
-    await expect(store.repairMissingIndexedArtifacts(now.toISOString(), 10)).resolves.toBeUndefined();
+    await expect(store.repairMissingIndexedArtifacts(LOCAL_OWNER, now.toISOString(), 10)).resolves.toBeUndefined();
 
     const doomed = await indexFiles(store, { "c.txt": "c" }, project);
     finish(db, doomed, new Date(now.getTime() - 40 * DAY_MS).toISOString());
@@ -364,7 +379,8 @@ describe("indexed artifacts follow run retention", () => {
         throw new Error("index down");
       };
     (store as { deleteRun: RunStore["deleteRun"] }).deleteRun = deleteRun;
-    const still = await runRetentionSweep(store, a2a, { now, execute: true, artifactRepairBatch: 0 });
+    const still = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
+      artifactRepairBatch: 0 });
     expect(still.purged).toContain(doomed);
     await expect(store.readRun(doomed)).rejects.toThrow(/Run not found/);
     expect(stateFor(db, artifactIdFromRelative("c.txt")).status).toBe("available");
@@ -386,17 +402,20 @@ describe("indexed artifacts follow run retention", () => {
     const running = await indexFiles(store, { "live.txt": "live" }, project);
     await unlink(path.join(attemptArtifactsDir(store.getWorkspaceDir(running), "summarize", 1), "live.txt"));
 
-    const once = await runRetentionSweep(store, a2a, { now, execute: true, artifactRepairBatch: 1 });
+    const once = await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
+      artifactRepairBatch: 1 });
     expect(once.slimmed).toEqual([]);
     expect(once.purged).toEqual([]);
     const expired = () => states(db).filter((row) => row.expired_reason === "file_missing");
     expect(expired()).toHaveLength(1);
     expect(stateFor(db, artifactIdFromRelative("live.txt")).status).toBe("available");
     const firstAt = expired()[0]!.expired_at;
-    await runRetentionSweep(store, a2a, { now, execute: true, artifactRepairBatch: 1 });
+    await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
+      artifactRepairBatch: 1 });
     expect(expired()).toHaveLength(2);
     expect(expired().find((row) => row.expired_at === firstAt)?.expired_at).toBe(firstAt);
-    await runRetentionSweep(store, a2a, { now, execute: true, artifactRepairBatch: 1 });
+    await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER,
+      artifactRepairBatch: 1 });
     expect(expired()).toHaveLength(3);
     expect(stateFor(db, artifactIdFromRelative("live.txt")).status).toBe("available");
     expect(ids).toHaveLength(3);
@@ -459,12 +478,12 @@ describe("indexed artifacts follow run retention", () => {
       relative: "gone.txt",
     });
 
-    await runRetentionSweep(store, a2a, { now, execute: true });
+    await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(stateFor(db, "p0100").status).toBe("available");
     expect(stateFor(db, "p0101").status).toBe("available");
     expect(stateFor(db, "run-gone").status).toBe("available");
 
-    await runRetentionSweep(store, a2a, { now, execute: true });
+    await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(stateFor(db, "p0100")).toMatchObject({ status: "expired", expired_reason: "file_missing" });
     expect(stateFor(db, "p0101")).toMatchObject({ status: "expired", expired_reason: "file_missing" });
     expect(stateFor(db, "run-gone")).toMatchObject({ status: "expired", expired_reason: "run_deleted" });
@@ -473,10 +492,10 @@ describe("indexed artifacts follow run retention", () => {
     const goneAt = stateFor(db, "run-gone").expired_at;
     expect(missingAt).not.toBeNull();
 
-    await runRetentionSweep(store, a2a, { now, execute: true });
+    await runRetentionSweep(store, a2a, { now, execute: true, artifactOwner: LOCAL_OWNER });
     expect(stateFor(db, "p0100").expired_at).toBe(missingAt);
     expect(stateFor(db, "run-gone").expired_at).toBe(goneAt);
-    await store.repairMissingIndexedArtifacts(now.toISOString(), 100);
+    await store.repairMissingIndexedArtifacts(LOCAL_OWNER, now.toISOString(), 100);
     expect(stateFor(db, "p0100").expired_at).toBe(missingAt);
     expect(stateFor(db, "run-gone").expired_at).toBe(goneAt);
     await store.close();
@@ -497,6 +516,7 @@ describe("indexed artifacts follow run retention", () => {
     const report = await runRetentionSweep(store, a2a, {
       now,
       execute: true,
+      artifactOwner: LOCAL_OWNER,
       slimWorkspace: async () => {
         markedBeforeRemove = stateFor(db, keptId).status === "expired";
         await unlink(path.join(dir, "huge-a.bin"));
@@ -573,9 +593,9 @@ describe("indexed artifacts follow run retention", () => {
       expired_reason: "run_deleted",
     });
 
-    const page = (await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, status: "expired" }, []));
+    const page = (await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, status: "expired" }, []));
     expect(page.artifacts.map((row) => row.id)).toEqual([id]);
-    expect((await listArtifacts(sqliteArtifactStore(db), HOST_ARTIFACT_OWNER, { limit: 50, status: "available" }, [])).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, { limit: 50, status: "available" }, [])).artifacts).toEqual([]);
     expect(parseArtifactStatus(null)).toBeUndefined();
     expect(parseArtifactStatus("")).toBeUndefined();
     expect(() => parseArtifactStatus("stale")).toThrow(ArtifactQueryError);

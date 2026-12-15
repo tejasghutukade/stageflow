@@ -4,6 +4,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { defaultSecretStore } from "../channels/registry.js";
+import { getRequestOwner } from "../owner/context.js";
 import { STORE_NAME_PATTERN, type SecretReader } from "../channels/secretStore.js";
 import { loadPipeline } from "../config/loadPipeline.js";
 import { compilePayloadSchema, isPayloadSchemaSubset } from "../envelope/payloadSchema.js";
@@ -291,7 +292,7 @@ export async function isA2aConfigTurnedOff(configPath: string): Promise<boolean>
 export async function loadPublicationRegistry(
   configPath: string,
   env: NodeJS.ProcessEnv = process.env,
-  secrets: SecretReader = { get: (name) => defaultSecretStore().get(name) },
+  secrets: SecretReader = { get: (name) => defaultSecretStore(getRequestOwner()).get(name) },
 ): Promise<PublicationRegistry> {
   const absolute = await realpath(configPath);
   const raw: unknown = parse(await readFile(absolute, "utf8"));

@@ -93,6 +93,7 @@ async function prepareCloneChainRun(
   });
   return {
     prepared: {
+      entryOwner: LOCAL_OWNER,
       task,
       loaded,
       run: { runId: run.runId, workspaceDir: run.workspaceDir },

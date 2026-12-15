@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
@@ -20,7 +21,12 @@ import { prepareInprocessResumeEnv, stageCapabilityFailure } from "./inprocessSt
 import { secretUnavailableMessage } from "./resumeAttemptPrep.js";
 import { defaultStageBrowserSupport } from "../browser/stageBrowserEnv.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { storedBrowserOwners } from "./browserOwners.js";
+
+function resumeEntryOwner(owner: OwnerScope | undefined): OwnerScope {
+  return owner ?? getRequestOwner();
+}
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
 import { StageHitlController } from "../hitl/controller.js";
@@ -48,6 +54,7 @@ export type PreparedResumeContext = {
   artifacts?: ArtifactHostServices;
   channelHost?: ChannelHost;
   browser?: StageBrowserSupport;
+  entryOwner?: OwnerScope;
 };
 
 export type LoadedRunContext = {
@@ -203,7 +210,7 @@ export async function reconstructAndContinue(
           task,
           stage,
           dag,
-          browser: (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store))),
+          browser: (ctx.browser ??= defaultStageBrowserSupport(storedBrowserOwners(store, resumeEntryOwner(ctx.entryOwner)))),
         });
       } catch (err) {
         const reason = secretUnavailableMessage(err);
@@ -316,6 +323,8 @@ export async function reconstructAndContinue(
         checkoutRoot,
         hitl: ctx.hitl,
         operatorCatalog: ctx.operatorCatalog,
+        ...(ctx.browser !== undefined ? { browser: ctx.browser } : {}),
+        ...(ctx.entryOwner !== undefined ? { entryOwner: ctx.entryOwner } : {}),
       },
       maxActiveStagesPerRun: ctx.maxActiveStagesPerRun,
       resumeFromStageId: stageId,

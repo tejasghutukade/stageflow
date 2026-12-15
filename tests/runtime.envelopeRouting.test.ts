@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
+import { it } from "./helpers/localOwnerIt.js";
 import { pipelinePath, catalogLocators, LINEAR_EXPLICIT_PIPELINE } from "./helpers/fixturePaths.js";
 import { access, mkdtemp, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -499,6 +500,7 @@ describe("resolvePriorEnvelope generic fan-in (U2)", () => {
     });
     const result = await runPipelineDag({
       prepared: {
+        entryOwner: LOCAL_OWNER,
         task,
         loaded,
         run: { runId: run.runId, workspaceDir: run.workspaceDir },

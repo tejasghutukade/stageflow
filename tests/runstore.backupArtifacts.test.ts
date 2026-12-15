@@ -1,5 +1,5 @@
 import { sqliteArtifactStore, sqlitePublishStores } from "../src/runstore/sqlite/artifactStore.js";
-import { HOST_ARTIFACT_OWNER } from "../src/artifacts/store.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { createHash } from "node:crypto";
 import { createGunzip, gzipSync } from "node:zlib";
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -158,7 +158,7 @@ describe("backup and restore published artifacts", () => {
       for (let v = 1; v <= 3; v += 1) {
         const body = `artifact-${a}-v${v}\n`;
         const { key } = insertPublishedArtifact(db, projectId, `art-${a}`, v, body);
-        await writeStoredVersion({
+        await writeStoredVersion(LOCAL_OWNER, {
           storageKey: key,
           version: v,
           fileName: "body.md",
@@ -183,9 +183,9 @@ describe("backup and restore published artifacts", () => {
     resetGlobalStageflowHomeForTests();
     mkdirSync(path.join(restoreRoot, "backups"), { recursive: true });
     cleanups.push(async () => rm(restoreRoot, { recursive: true, force: true }));
-    const result = await applyRestoreArchive({
-      archivePath: backup.path,
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: restoreRoot,
+      artifactOwner: LOCAL_OWNER,
       probe: async () => "unreachable",
     });
     expect(result.published_artifact_integrity ?? []).toEqual([]);
@@ -210,6 +210,7 @@ describe("backup and restore published artifacts", () => {
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
     await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -231,13 +232,13 @@ describe("backup and restore published artifacts", () => {
     resetGlobalStageflowHomeForTests();
     mkdirSync(path.join(restoreRoot, "backups"), { recursive: true });
     cleanups.push(async () => rm(restoreRoot, { recursive: true, force: true }));
-    await applyRestoreArchive({
-      archivePath: backup.path,
+    await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: restoreRoot,
+      artifactOwner: LOCAL_OWNER,
       probe: async () => "unreachable",
     });
     const restored = new Database(path.join(restoreRoot, "state.db"));
-    const page = (await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots));
+    const page = (await listArtifacts(sqliteArtifactStore(restored), LOCAL_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots));
     expect(page.artifacts.map((row) => row.id)).toEqual(["note"]);
     restored.close();
   });
@@ -249,6 +250,7 @@ describe("backup and restore published artifacts", () => {
       { project_root: projectId, path: project, kind: "registered", read_only: false },
     ];
     await publishArtifact(sqlitePublishStores(db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "note",
@@ -275,15 +277,15 @@ describe("backup and restore published artifacts", () => {
     resetGlobalStageflowHomeForTests();
     mkdirSync(path.join(restoreRoot, "backups"), { recursive: true });
     cleanups.push(async () => rm(restoreRoot, { recursive: true, force: true }));
-    await applyRestoreArchive({
-      archivePath: backup.path,
+    await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: restoreRoot,
+      artifactOwner: LOCAL_OWNER,
       probe: async () => "unreachable",
     });
     const restored = new Database(path.join(restoreRoot, "state.db"));
     expect(restored.prepare(`SELECT name FROM sqlite_master WHERE name = 'artifact_fts'`).get()).toBeUndefined();
-    expect((await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "Visible" }, roots)).artifacts.map((row) => row.id)).toEqual(["note"]);
-    expect((await listArtifacts(sqliteArtifactStore(restored), HOST_ARTIFACT_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots)).artifacts).toEqual([]);
+    expect((await listArtifacts(sqliteArtifactStore(restored), LOCAL_OWNER, { limit: 10, q: "Visible" }, roots)).artifacts.map((row) => row.id)).toEqual(["note"]);
+    expect((await listArtifacts(sqliteArtifactStore(restored), LOCAL_OWNER, { limit: 10, q: "onlyinbodytoken" }, roots)).artifacts).toEqual([]);
     restored.close();
   });
 
@@ -292,7 +294,7 @@ describe("backup and restore published artifacts", () => {
     const projectId = await store.ensureProject(project);
     const body = "ok\n";
     const { key } = insertPublishedArtifact(db, projectId, "one", 1, body);
-    await writeStoredVersion({
+    await writeStoredVersion(LOCAL_OWNER, {
       storageKey: key,
       version: 1,
       fileName: "body.md",
@@ -301,7 +303,7 @@ describe("backup and restore published artifacts", () => {
     });
     insertPublishedArtifact(db, projectId, "missing", 1, "gone\n");
     const { key: tamperKey } = insertPublishedArtifact(db, projectId, "tamper", 1, "original\n");
-    await writeStoredVersion({
+    await writeStoredVersion(LOCAL_OWNER, {
       storageKey: tamperKey,
       version: 1,
       fileName: "body.md",
@@ -319,9 +321,9 @@ describe("backup and restore published artifacts", () => {
     process.env.STAGEFLOW_HOME = restoreRoot;
     resetGlobalStageflowHomeForTests();
     mkdirSync(path.join(restoreRoot, "backups"), { recursive: true });
-    const result = await applyRestoreArchive({
-      archivePath: backup.path,
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: restoreRoot,
+      artifactOwner: LOCAL_OWNER,
       probe: async () => "unreachable",
     });
     expect(result.published_artifact_integrity?.some((f) => f.code === "missing_content")).toBe(true);
@@ -329,7 +331,7 @@ describe("backup and restore published artifacts", () => {
     const restored = createRunStoreWithConnection({ rootDir: restoreRoot, openerMode: "migrate" });
     const tamperHashDir = path.join(restoreRoot, "artifacts", artifactKeyHash(tamperKey), "v1");
     writeFileSync(path.join(tamperHashDir, "body.md"), "changed\n");
-    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnectionFromStore(restored.store)!), restoreRoot);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(sqliteConnectionFromStore(restored.store)!), LOCAL_OWNER, restoreRoot);
     expect(doctor.status).toBe("warn");
     expect(doctor.code).toMatch(/artifact_/);
     await restored.store.close();
@@ -351,9 +353,9 @@ describe("backup and restore published artifacts", () => {
       noCredentials: true,
     });
     await close();
-    const result = await applyRestoreArchive({
-      archivePath: backup.path,
+    const result = await applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
       homeDir: home,
+      artifactOwner: LOCAL_OWNER,
       probe: async () => "unreachable",
     });
     expect(result.warnings?.map((warning) => warning.code)).toEqual(["artifacts_not_in_backup"]);
@@ -369,6 +371,7 @@ describe("backup and restore published artifacts", () => {
       { project_root: projectId, path: source.project, kind: "registered", read_only: false },
     ];
     await publishArtifact(sqlitePublishStores(source.db), {
+      ownerScope: LOCAL_OWNER,
       owner: { kind: "stage", pipeline: "pipe-a", stage: "stage-a" },
       projectRoot: projectId,
       id: "incoming",
@@ -406,9 +409,9 @@ describe("backup and restore published artifacts", () => {
       throw new Error("swap broke");
     });
     await expect(
-      applyRestoreArchive({
-        archivePath: backup.path,
+      applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
         homeDir: target.home,
+        artifactOwner: LOCAL_OWNER,
         probe: async () => "unreachable",
       }),
     ).rejects.toMatchObject({ code: "restore_failed" });
@@ -426,7 +429,7 @@ describe("backup and restore published artifacts", () => {
     const paths: string[] = [];
     for (let index = 0; index < 6; index += 1) {
       const { key } = insertPublishedArtifact(db, projectId, `bad-${index}`, 1, `original-${index}\n`);
-      await writeStoredVersion({
+      await writeStoredVersion(LOCAL_OWNER, {
         storageKey: key,
         version: 1,
         fileName: "body.md",
@@ -442,7 +445,7 @@ describe("backup and restore published artifacts", () => {
     mkdirSync(staging, { recursive: true });
     const old = new Date(Date.now() - 60 * 60 * 1000);
     utimesSync(staging, old, old);
-    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(db), home);
+    const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(db), LOCAL_OWNER, home);
     expect(doctor.status).toBe("warn");
     expect(doctor.issues?.map((issue) => issue.code)).toEqual([
       "artifact_hash_mismatch",
@@ -544,7 +547,7 @@ describe("backup and restore published artifacts", () => {
     const source = await withHome();
     const projectId = await source.store.ensureProject(source.project);
     const { key } = insertPublishedArtifact(source.db, projectId, "note", 1, "body\n");
-    await writeStoredVersion({
+    await writeStoredVersion(LOCAL_OWNER, {
       storageKey: key,
       version: 1,
       fileName: "body.md",
@@ -565,8 +568,7 @@ describe("backup and restore published artifacts", () => {
     lock.exec("BEGIN EXCLUSIVE");
     try {
       await expect(
-        applyRestoreArchive({
-          archivePath: backup.path,
+        applyRestoreArchive({ artifactOwner: LOCAL_OWNER, archivePath: backup.path,
           homeDir: target.home,
           probe: async () => "unreachable",
         }),

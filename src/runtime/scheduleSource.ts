@@ -9,7 +9,7 @@ import {
 import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
-import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
 import { TimerStoreService, timerStoreFromInstance } from "../timers/timerStoreEffect.js";
 import type { TriggerSchedule } from "../types/trigger.js";
@@ -52,7 +52,7 @@ export type ScheduleSourceOptions = {
   intervalMs?: number;
   /** Where the source keeps its timers. */
   timers: TimerStore;
-  owner?: OwnerScope;
+  owner: OwnerScope;
   /** Wake the timer driver after `start` writes the first reconcile timer. */
   poke?: () => void;
   /** Overrides the Effect clock for `tick()`; the timer handlers always use the Effect clock unless this is set. */
@@ -86,7 +86,7 @@ export class ScheduleSource implements TriggerSourcePort {
     this.cwd = options.cwd ?? process.cwd();
     this.intervalMs = options.intervalMs ?? DEFAULT_TRIGGER_TICK_INTERVAL_MS;
     this.timers = options.timers;
-    this.owner = options.owner ?? LOCAL_OWNER;
+    this.owner = options.owner;
     this.poke = options.poke ?? (() => {});
     this.nowOverride = options.now;
     this.logError =

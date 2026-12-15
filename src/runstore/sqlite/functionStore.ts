@@ -384,7 +384,7 @@ export class SqliteFunctionStore implements FunctionStorePort {
     return rows.map(toInvocation);
   }
 
-  async pruneInvocations(owner: OwnerScope, prune: FunctionInvocationPrune): Promise<number> {
+  async pruneInvocations(prune: FunctionInvocationPrune): Promise<number> {
     await this.ready();
     const table = this.db
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'function_invocations'`)
@@ -393,12 +393,12 @@ export class SqliteFunctionStore implements FunctionStorePort {
     const db = this.db;
     return db.transaction((): number => {
       const total = (
-        db.prepare(`SELECT COUNT(*) AS n FROM function_invocations WHERE owner_scope = ?`).get(owner.id) as { n: number }
+        db.prepare(`SELECT COUNT(*) AS n FROM function_invocations`).get() as { n: number }
       ).n;
       const older = (
         db
-          .prepare(`SELECT COUNT(*) AS n FROM function_invocations WHERE owner_scope = ? AND created_at < ?`)
-          .get(owner.id, prune.cutoff) as { n: number }
+          .prepare(`SELECT COUNT(*) AS n FROM function_invocations WHERE created_at < ?`)
+          .get(prune.cutoff) as { n: number }
       ).n;
       const over = Math.max(0, total - prune.maxRows);
       if (older === 0 && over === 0) return 0;
@@ -408,23 +408,22 @@ export class SqliteFunctionStore implements FunctionStorePort {
           .prepare(
             `DELETE FROM function_invocations WHERE id IN (
                SELECT id FROM function_invocations
-                WHERE owner_scope = ? AND created_at < ?
+                WHERE created_at < ?
                 ORDER BY created_at ASC, id ASC
                 LIMIT ?
              )`,
           )
-          .run(owner.id, prune.cutoff, deleting).changes;
+          .run(prune.cutoff, deleting).changes;
       }
       return db
         .prepare(
           `DELETE FROM function_invocations WHERE id IN (
              SELECT id FROM function_invocations
-              WHERE owner_scope = ?
               ORDER BY created_at ASC, id ASC
               LIMIT ?
            )`,
         )
-        .run(owner.id, deleting).changes;
+        .run(deleting).changes;
     })();
   }
 }

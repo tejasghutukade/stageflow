@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -49,7 +50,7 @@ describe("worker IPC", () => {
     const launcher = new StageProcessLauncher({ cliEntry: worker, env: {
       CHANNEL_TEST_INPUT: JSON.stringify({ text: "hello", operationKey: "k" }), MODEL_TEST_SECRET: "preserved",
     } });
-    expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
+    expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
     expect(provider.sent).toHaveLength(1);
     expect(provider.sent[0]).toMatchObject({ target: "#releases", message: { text: "hello" }, token: "super-secret-token-value" });
   });
@@ -60,7 +61,7 @@ describe("worker IPC", () => {
       CHANNEL_TEST_INPUT: JSON.stringify({ text: "hello", operationKey: "k" }), MODEL_TEST_SECRET: "preserved",
       CH_TEST_TOKEN: "super-secret-token-value", CH_TEST_TOKEN_FILE: "/x",
     } });
-    expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
+    expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-1", stage })).toEqual({ type: "succeeded" });
   });
 
   it("rejects an undeclared channel from the worker and sends nothing", async () => {
@@ -69,14 +70,14 @@ describe("worker IPC", () => {
       CHANNEL_TEST_INPUT: JSON.stringify({ channel: "forged", text: "hello", operationKey: "k" }),
       MODEL_TEST_SECRET: "preserved", CHANNEL_EXPECT_ERROR: "CHANNEL_UNAUTHORIZED",
     } });
-    expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-2", stage })).toEqual({ type: "succeeded" });
+    expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-2", stage })).toEqual({ type: "succeeded" });
     expect(provider.sent).toHaveLength(0);
   });
 
   it("does not trust a run or stage identity supplied by the worker", async () => {
     const root = await workspace();
     const env = { CHANNEL_TEST_INPUT: JSON.stringify({ text: "hello", operationKey: "k" }), MODEL_TEST_SECRET: "preserved" };
-    await new StageProcessLauncher({ cliEntry: worker, env }).launch({ rootDir: root, stageId: "notify", runId: "real-run", stage });
+    await new StageProcessLauncher({ cliEntry: worker, env }).launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "real-run", stage });
     expect(provider.sent[0]?.context).toMatchObject({ runId: "real-run", stageId: "notify" });
   });
 
@@ -84,7 +85,7 @@ describe("worker IPC", () => {
     const root = await workspace();
     const bad = { ...stage, channels: [{ connection: "ghost", to: "x", operations: ["send"] }] } as never;
     const launcher = new StageProcessLauncher({ cliEntry: worker, env: { CHANNEL_TEST_INPUT: "{}", MODEL_TEST_SECRET: "preserved" } });
-    expect(await launcher.launch({ rootDir: root, stageId: "notify", runId: "run-3", stage: bad })).toEqual({ type: "failed", reason: "CHANNEL_NOT_FOUND" });
+    expect(await launcher.launch({ owner: LOCAL_OWNER, rootDir: root, stageId: "notify", runId: "run-3", stage: bad })).toEqual({ type: "failed", reason: "CHANNEL_NOT_FOUND" });
     expect(provider.sent).toHaveLength(0);
   });
 
@@ -120,8 +121,7 @@ describe("worker IPC", () => {
 describe("Pi send_message registration", () => {
   async function open(config: StageConfig, withHost: boolean) {
     const root = await workspace();
-    const handle = new PiAgentAdapter().openStage({
-      roots: buildStageRoots(root, "notify"), stage: config as never,
+    const handle = new PiAgentAdapter().openStage({ owner: LOCAL_OWNER, roots: buildStageRoots(root, "notify"), stage: config as never,
       task: { id: "t", goal: "notify" }, priorEnvelope: null,
       ...(withHost ? { channels: { async send() { throw new Error("not called"); } } } : {}),
     });
@@ -146,9 +146,9 @@ describe("Pi send_message registration", () => {
 describe("host construction", () => {
   it("is shared per workspace and rejects an invalid file as an error, not a crash", async () => {
     const root = await workspace();
-    const host = createChannelHost(root);
-    expect(createChannelHost(root)).not.toBe(host);
+    const host = createChannelHost(root, { owner: LOCAL_OWNER });
+    expect(createChannelHost(root, { owner: LOCAL_OWNER })).not.toBe(host);
     await writeFile(path.join(root, "connections.yaml"), "version: [");
-    expect(() => createChannelHost(root)).toThrowError(expect.objectContaining({ code: "CHANNEL_INVALID_INPUT" }));
+    expect(() => createChannelHost(root, { owner: LOCAL_OWNER })).toThrowError(expect.objectContaining({ code: "CHANNEL_INVALID_INPUT" }));
   });
 });

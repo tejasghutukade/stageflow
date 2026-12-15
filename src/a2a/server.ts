@@ -27,6 +27,7 @@ import { A2aApplicationError } from "./contracts.js";
 import { scrubA2aPaths } from "./errorText.js";
 import { isA2aConfigTurnedOff, loadPublicationRegistry, type PublicationRegistry } from "./registry.js";
 import { createA2aInvocations, type A2aInvocations, type PublicTask } from "./service.js";
+import type { OwnerResolver } from "../owner/resolve.js";
 import type { A2aStore } from "./store.js";
 
 export const A2A_BODY_LIMIT = 1024 * 1024;
@@ -242,6 +243,8 @@ export type A2aRuntime = {
   connection?: Database.Database;
   /** Shared A2A store when the Host composition root already opened one for delete_run. */
   a2aStore?: A2aStore;
+  /** Resolves the owner of an A2A call (`surface: "a2a"`, `callerId` is the caller id). */
+  ownerResolver: OwnerResolver;
 };
 
 const RETENTION_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -320,6 +323,7 @@ export async function createA2aHost(
         runtime.manager,
         runtime.runStore,
         runtime.rootDir,
+        runtime.ownerResolver,
         runtime.connection,
         undefined,
         runtime.a2aStore,

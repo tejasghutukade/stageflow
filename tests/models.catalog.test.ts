@@ -1,3 +1,4 @@
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -54,7 +55,8 @@ describe("model catalog", () => {
   });
 
   const catalogFor = (runtime: CatalogRuntime, extra: Partial<ConstructorParameters<typeof ModelCatalog>[0]> = {}) =>
-    new ModelCatalog({ cwd: home, createRuntime: async () => runtime, cursor: () => ({ connected: false, modelIds: [] }), ...extra });
+    new ModelCatalog({
+  owner: LOCAL_OWNER, cwd: home, createRuntime: async () => runtime, cursor: () => ({ connected: false, modelIds: [] }), ...extra });
 
   it("lists only connected providers, grouped, ids as provider/model", async () => {
     const { runtime } = fakeRuntime({ connected: ["openrouter", "anthropic"], models: builtin });
@@ -196,6 +198,7 @@ describe("model catalog", () => {
     let now = 0;
     const { runtime } = fakeRuntime({ connected: ["anthropic"], models: builtin });
     const catalog = new ModelCatalog({
+      owner: LOCAL_OWNER,
       cwd: home,
       now: () => now,
       ttlMs: 1,

@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
@@ -62,6 +63,7 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
       key: surfaceKey("guide", threadId ?? "guide"),
       id: threadId ?? "guide",
       owner: { kind: "guide" },
+      ownerScope: getRequestOwner(),
       projectRoot,
       policy,
       artifacts,
