@@ -15,7 +15,6 @@ import {
   type CreateForkGenerationInput,
   type CreateRunInput,
   type CreatedRun,
-  type FeedbackLoopHistory,
   type FeedbackLoopPatch,
   type FunctionRouteRecord,
   type FeedbackLoopRecord,
@@ -48,7 +47,13 @@ import {
   type ConfigOriginRecord,
   type TriggerFireRecord,
 } from "../port.js";
-import { projectRunDetail, projectRunSummary, orderStageSnapshots } from "../runProjection.js";
+import {
+  projectFeedbackHistory,
+  projectRunDetail,
+  projectRunSummary,
+  orderStageSnapshots,
+  type FeedbackProjectionInput,
+} from "../runProjection.js";
 import { normalizeCatalogPath, normalizeProjectRoot } from "../normalizeCatalogPath.js";
 import { buildStageSnapshotFromStore } from "../stageSnapshot.js";
 import { parsePipelineDagSnapshot } from "../pipelineDagSnapshot.js";
@@ -1460,11 +1465,9 @@ export class SqliteRunStore implements RunStore {
     for (const row of rows) {
       const dagSnapshot = this.readPipelineDagSnapshotFromRow(row);
       const stages = await this.loadStageSnapshots(row.run_id, dagSnapshot?.stage_ids);
-      const { active } = await this.loadFeedbackLoopHistory(row.run_id);
+      const { active_feedback_loop } = await this.loadFeedbackLoopHistory(row.run_id);
       summaries.push(
-        projectRunSummary(this.runMetaFromRow(row), stages, {
-          active_feedback_loop: active,
-        }),
+        projectRunSummary(this.runMetaFromRow(row), stages, { active_feedback_loop }),
       );
     }
     return summaries;
@@ -1712,16 +1715,12 @@ export class SqliteRunStore implements RunStore {
     const row = this.getRunRow(runId);
     const dagSnapshot = this.readPipelineDagSnapshotFromRow(row);
     const stages = await this.loadStageSnapshots(runId, dagSnapshot?.stage_ids);
-    const { history, active } = await this.loadFeedbackLoopHistory(runId);
     return projectRunDetail(
       this.runMetaFromRow(row),
       stages,
       row.task_yaml,
       dagSnapshot,
-      {
-        feedback_loops: history,
-        active_feedback_loop: active,
-      },
+      await this.loadFeedbackLoopHistory(runId),
     );
   }
 
@@ -2158,49 +2157,22 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  private async loadFeedbackLoopHistory(runId: string): Promise<{
-    history: FeedbackLoopHistory[];
-    active?: FeedbackLoopRecord;
-  }> {
+  private async loadFeedbackLoopHistory(runId: string): Promise<FeedbackProjectionInput> {
     const loops = await this.listFeedbackLoops(runId);
-    const allForkGens = await this.listForkGenerations(runId);
-    const nullReplayGens = allForkGens.filter((g) => g.replay_id == null);
-    const history: FeedbackLoopHistory[] = [];
-    for (const loop of loops) {
-      const replays = await this.listFeedbackReplays(runId, loop.loop_id);
-      const replayEntries = [];
-      for (const replay of replays) {
-        const stage_passes = await this.listFeedbackReplayStagePasses(
-          runId,
-          replay.replay_id,
-        );
-        const fork_generations = allForkGens.filter(
-          (g) => g.replay_id === replay.replay_id,
-        );
-        replayEntries.push({ replay, stage_passes, fork_generations });
-      }
-      history.push({
-        loop,
-        replays: replayEntries,
-        fork_generations: nullReplayGens,
-      });
-    }
-
-    const activeCandidates = loops.filter(
-      (l) => l.state === "active" || l.state === "waiting_for_human",
-    );
-    let active: FeedbackLoopRecord | undefined;
-    if (activeCandidates.length > 0) {
-      active = [...activeCandidates].sort((a, b) => {
-        const byUpdated = b.updated_at.localeCompare(a.updated_at);
-        if (byUpdated !== 0) return byUpdated;
-        return b.created_at.localeCompare(a.created_at);
-      })[0];
-    }
-    return {
-      history,
-      ...(active !== undefined ? { active } : {}),
-    };
+    const replays = (
+      await Promise.all(loops.map((loop) => this.listFeedbackReplays(runId, loop.loop_id)))
+    ).flat();
+    const stagePasses = (
+      await Promise.all(
+        replays.map((replay) => this.listFeedbackReplayStagePasses(runId, replay.replay_id)),
+      )
+    ).flat();
+    return projectFeedbackHistory({
+      loops,
+      replays,
+      stagePasses,
+      forkGenerations: await this.listForkGenerations(runId),
+    });
   }
 
   private readPipelineDagSnapshotFromRow(row: RunRow) {

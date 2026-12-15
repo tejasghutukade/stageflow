@@ -5,6 +5,55 @@ import type { RunStore, StageExecution, StageLogEvent, StageSnapshot } from "./p
 import { stageStatusFromEvents } from "./port.js";
 import { listArtifactNames } from "./workspaceLayout.js";
 
+/**
+ * The rows one stage's snapshot is built from. A `RunStore` reads them however
+ * it stores them and passes them to `projectStageSnapshot`.
+ */
+export type StageSnapshotRows = {
+  stageId: string;
+  /** Every execution row of the stage (one per attempt), any order; empty when the stage has none. */
+  executions: StageExecution[];
+  /** Events of the latest attempt, oldest first; every event of the stage when it has no execution row. */
+  events: StageLogEvent[];
+  /** The latest attempt's envelope, or the stage's when it has no execution row; null when there is none. */
+  envelope: StageEnvelope | null;
+  /** Artifact paths of the latest attempt (attempt 1 when none), as `listArtifactNames` returns them. */
+  artifacts: string[];
+};
+
+/** Latest execution row by attempt number, or null. */
+export function latestStageExecution(executions: StageExecution[]): StageExecution | null {
+  let latest: StageExecution | null = null;
+  for (const e of executions) {
+    if (latest === null || e.attempt > latest.attempt) latest = e;
+  }
+  return latest;
+}
+
+/** Build a stage snapshot from its rows. Pure: the same rows give the same snapshot. */
+export function projectStageSnapshot(rows: StageSnapshotRows): StageSnapshot {
+  const { stageId, executions, events, envelope, artifacts } = rows;
+  const status = stageStatusFromEvents(events);
+  const hasExecutions = executions.length > 0;
+  const cost_usd = hasExecutions ? sumStageExecutionCost(executions) : undefined;
+  const usage = hasExecutions ? mergeStageExecutionUsage(executions) : undefined;
+  const last_at = events.length > 0 ? events[events.length - 1]?.at : undefined;
+  const closed = status === "failed" || status === "succeeded" || status === "skipped";
+  const pending = closed ? null : derivePendingPrompt(events);
+  return {
+    stage_id: stageId,
+    status,
+    events,
+    envelope,
+    artifacts,
+    last_at,
+    attempt_count: hasExecutions ? executions.length : 1,
+    ...(pending ? { pending_prompt: pending } : {}),
+    ...(cost_usd !== undefined ? { cost_usd } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+  };
+}
+
 async function tryReadEnvelope(
   store: RunStore,
   runId: string,
@@ -21,56 +70,33 @@ async function tryReadEnvelope(
   }
 }
 
+export type BuildStageSnapshotOptions = {
+  /** Lists the latest attempt's artifacts. Default: read them from `workspaceDir` on local disk. */
+  listArtifacts?: (stageId: string, attempt: number) => Promise<string[]>;
+};
+
+/**
+ * Build a stage snapshot through `RunStore` reads. A store whose rows are
+ * cheaper to read in bulk can call `projectStageSnapshot` directly instead.
+ */
 export async function buildStageSnapshotFromStore(
   store: RunStore,
   runId: string,
   stageId: string,
   workspaceDir: string,
+  options: BuildStageSnapshotOptions = {},
 ): Promise<StageSnapshot> {
-  const latest = await store.getLatestStageExecution(runId, stageId);
-
-  let events: StageLogEvent[];
-  let status: StageSnapshot["status"];
-  let envelope: StageEnvelope | null;
-  let attempt_count: number;
-  let cost_usd: number | undefined;
-  let usage: StageUsage | undefined;
-
-  if (latest !== null) {
-    events = await store.listStageEvents(runId, stageId, latest.attempt);
-    status = stageStatusFromEvents(events);
-    envelope = await tryReadEnvelope(store, runId, stageId, latest);
-    attempt_count = await store.countStageAttempts(runId, stageId);
-    const executions = await store.listStageExecutions(runId, stageId);
-    cost_usd = sumStageExecutionCost(executions);
-    usage = mergeStageExecutionUsage(executions);
-  } else {
-    events = await store.listStageEvents(runId, stageId);
-    status = stageStatusFromEvents(events);
-    envelope = await tryReadEnvelope(store, runId, stageId, null);
-    attempt_count = 1;
-  }
-
-  const artifacts = await listArtifactNames(
-    workspaceDir,
-    stageId,
-    latest?.attempt ?? 1,
-  );
-  const last_at = events.length > 0 ? events[events.length - 1]?.at : undefined;
-  const closed = status === "failed" || status === "succeeded" || status === "skipped";
-  const pending = closed ? null : derivePendingPrompt(events);
-  return {
-    stage_id: stageId,
-    status,
-    events,
-    envelope,
-    artifacts,
-    last_at,
-    attempt_count,
-    ...(pending ? { pending_prompt: pending } : {}),
-    ...(cost_usd !== undefined ? { cost_usd } : {}),
-    ...(usage !== undefined ? { usage } : {}),
-  };
+  const executions = await store.listStageExecutions(runId, stageId);
+  const latest = latestStageExecution(executions);
+  const events = latest !== null
+    ? await store.listStageEvents(runId, stageId, latest.attempt)
+    : await store.listStageEvents(runId, stageId);
+  const envelope = await tryReadEnvelope(store, runId, stageId, latest);
+  const attempt = latest?.attempt ?? 1;
+  const artifacts = options.listArtifacts
+    ? await options.listArtifacts(stageId, attempt)
+    : await listArtifactNames(workspaceDir, stageId, attempt);
+  return projectStageSnapshot({ stageId, executions, events, envelope, artifacts });
 }
 
 export function mergeStageExecutionUsage(
