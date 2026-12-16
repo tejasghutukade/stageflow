@@ -255,7 +255,10 @@ export function ownerSubstringText(row: OwnerColumns): string {
   return [columns.map((column) => row[column] ?? "").join(" "), ...words].join("").trim().toLowerCase();
 }
 
-/** Whether an owner substring filter matches a row, case-insensitively. `ownerSubstringSql` is this rule as SQL. */
+/**
+ * Whether an owner substring filter matches a row, case-insensitively. `ownerSubstringSql` is this rule
+ * as SQL. They agree for ASCII; for other letters this folds case and SQLite's `lower()` does not (#269).
+ */
 export function ownerSubstringMatches(row: OwnerColumns, value: string): boolean {
   return ownerSubstringText(row).includes(value.toLowerCase());
 }

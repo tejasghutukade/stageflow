@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking for other `ArtifactStorePort` implementations:** `listIndexedRepairBatch` returns available indexed rows of every run and no longer reads the run table. `IndexedRepairRow.joined_run_id` is gone, and `source_run_id` is empty for a row that has no run. The retention sweep reads each run's status from the `RunStore` (`readRunIdentity`), skips rows of runs still going, and expires rows whose run is gone, as before. `MemoryArtifactStoreOptions.runStatus` is gone.
 - `ArtifactStoreHarness.seed` and `markEvalSession` may return a promise, and `defineArtifactStoreConformance` awaits them, so a store whose writes are async can seed before the suite reads.
 - Internal: `MemoryArtifactStore` and the SQLite artifact store reconcile live snapshots with the same exported function; no behaviour change.
+- The SQLite run store keeps a separate indexed-artifact repair cursor for each owner. Before, one cursor was shared, so an owner with a short page reset it for every owner, and an owner whose first page held only rows that could not be repaired yet never got past that page.
 
 ## [0.73.38] - 2026-12-15
 

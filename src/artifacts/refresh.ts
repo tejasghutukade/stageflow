@@ -17,7 +17,7 @@ import { ownerFromRow } from "./owners.js";
 import type { ArtifactOwner } from "./record.js";
 import { isLiveKind } from "./kinds.js";
 import { storedProjectMatches } from "./projectIdentity.js";
-import { liveRefreshState, pairKey, successfulSnapshots } from "./liveSnapshots.js";
+import { pairKey } from "./liveSnapshots.js";
 import {
   effectiveTtlSeconds,
   REFRESH_RETRY_AFTER_SECONDS,
@@ -28,8 +28,6 @@ import { createRefreshShare, type RefreshShare, type RefreshShareOptions } from 
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
-
-export { liveRefreshState, pairKey, successfulSnapshots };
 
 export type ArtifactRefreshDeps = {
   owner: OwnerScope;

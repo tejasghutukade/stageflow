@@ -12,7 +12,10 @@ import { A2aStore } from "../src/a2a/store.js";
 import { artifactIdFromRelative } from "../src/artifacts/keys.js";
 import { ArtifactQueryError, listArtifacts, parseArtifactStatus } from "../src/artifacts/query.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
-import { indexedExpiresAt } from "../src/runstore/artifactRetention.js";
+import { indexedExpiresAt, repairMissingIndexed } from "../src/runstore/artifactRetention.js";
+import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
+import { SqliteArtifactStore } from "../src/runstore/sqlite/artifactStore.js";
+import { artifactRow, versionRow } from "../src/conformance/artifactStoreConformance.js";
 import { createRunStore, createRunStoreWithConnection, sqliteConnectionFromStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
 import { storeRootFor } from "../src/runstore/paths.js";
@@ -436,6 +439,67 @@ describe("indexed artifacts follow run retention", () => {
     expect(stateFor(db, artifactIdFromRelative("live.txt")).status).toBe("available");
     expect(ids).toHaveLength(3);
     await store.close();
+  });
+
+  it("keeps a separate repair cursor for each owner", async () => {
+    const project = await temp("sf-art-repair-owner-cursor-");
+    const { store } = await openStore();
+    // A run still going: its rows are skipped and stay available, so every pass pages over them.
+    await indexFiles(store, { "a.txt": "a", "b.txt": "b" }, project);
+    const batch = vi.spyOn(SqliteArtifactStore.prototype, "listIndexedRepairBatch");
+    const now = "2026-06-01T00:00:00.000Z";
+    const other = ownerScope("other");
+    try {
+      await store.repairMissingIndexedArtifacts(LOCAL_OWNER, now, 1);
+      const firstKey = (await batch.mock.results[0]!.value)[0].key as string;
+      // The other owner has nothing, so its page is short and its cursor wraps.
+      await store.repairMissingIndexedArtifacts(other, now, 1);
+      await store.repairMissingIndexedArtifacts(LOCAL_OWNER, now, 1);
+      const calls = batch.mock.calls.map(([owner, afterKey]) => [owner.id, afterKey]);
+      expect(calls[0]).toEqual(["local", ""]);
+      expect(calls.filter(([id]) => id === "other")[0]).toEqual(["other", ""]);
+      expect(calls.filter(([id]) => id === "local")[1]).toEqual(["local", firstKey]);
+    } finally {
+      batch.mockRestore();
+      await store.close();
+    }
+  });
+
+  it("looks up each run's status once per pass and expires a row with no run as run_deleted", async () => {
+    const workspace = await temp("sf-art-repair-status-");
+    const artifacts = new MemoryArtifactStore();
+    const indexed = (key: string, runId: string | null) =>
+      artifacts.seedArtifact(
+        LOCAL_OWNER,
+        artifactRow(key, key, { origin: "indexed", source_run_id: runId, source_stage_id: "summarize", source_attempt: 1 }),
+        [versionRow(key, 1, { relative_path: `${key}.txt` })],
+      );
+    indexed("a1", "run-done");
+    indexed("a2", "run-done");
+    indexed("b1", "run-going");
+    indexed("c1", "run-gone");
+    indexed("d1", null);
+    const statuses: Record<string, string> = { "run-done": "succeeded", "run-going": "running" };
+    const runStatus = vi.fn(async (runId: string) => statuses[runId]);
+    const now = "2026-06-01T00:00:00.000Z";
+    await repairMissingIndexed(
+      artifacts,
+      LOCAL_OWNER,
+      () => workspace,
+      now,
+      { recoverRefreshing: async () => undefined, repairSearch: async () => undefined, runStatus },
+      10,
+    );
+    expect(runStatus.mock.calls.map(([runId]) => runId).sort()).toEqual(["run-done", "run-going", "run-gone"]);
+    const state = async (key: string) => {
+      const [row] = await artifacts.findArtifacts(LOCAL_OWNER, { artifactOwner: { kind: "stage", pipeline: "sales", stage: "report" }, id: key });
+      return [row?.status, row?.expired_reason];
+    };
+    expect(await state("a1")).toEqual(["expired", "file_missing"]);
+    expect(await state("a2")).toEqual(["expired", "file_missing"]);
+    expect(await state("b1")).toEqual(["available", null]);
+    expect(await state("c1")).toEqual(["expired", "run_deleted"]);
+    expect(await state("d1")).toEqual(["expired", "run_deleted"]);
   });
 
   it("repairs missing files past the first batch and a row whose run is gone", async () => {

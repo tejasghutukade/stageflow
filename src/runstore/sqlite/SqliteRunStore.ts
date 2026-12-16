@@ -411,7 +411,8 @@ export class SqliteRunStore implements RunStore {
   readonly evals: EvalStorePort;
   readonly functions: FunctionStorePort;
   private migratePromise: Promise<void>;
-  private indexedRepairAfterKey = "";
+  /** Where each owner's indexed-artifact repair resumes, so one owner's short page never resets another's. */
+  private readonly indexedRepairAfterKey = new Map<string, string>();
   private onRunTerminal?: RunTerminalHook;
   private artifactRefresh?: import("../../artifacts/refresh.js").ArtifactRefresh;
 
@@ -876,7 +877,7 @@ export class SqliteRunStore implements RunStore {
   async repairMissingIndexedArtifacts(owner: OwnerScope, now: string, limit?: number): Promise<void> {
     await this.ready();
     const workspaceDirForRun = (runId: string) => this.getWorkspaceDir(runId);
-    this.indexedRepairAfterKey = await repairMissingIndexed(
+    const afterKey = await repairMissingIndexed(
       this.artifacts(),
       owner,
       workspaceDirForRun,
@@ -890,8 +891,10 @@ export class SqliteRunStore implements RunStore {
         runStatus: async (runId) => (await this.readRunIdentity(owner, runId))?.status,
       },
       limit,
-      this.indexedRepairAfterKey,
+      this.indexedRepairAfterKey.get(owner.id) ?? "",
     );
+    if (afterKey === "") this.indexedRepairAfterKey.delete(owner.id);
+    else this.indexedRepairAfterKey.set(owner.id, afterKey);
   }
 
   async deleteRun(owner: OwnerScope, runId: string): Promise<void> {
