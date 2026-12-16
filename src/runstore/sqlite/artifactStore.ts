@@ -53,8 +53,8 @@ import type {
   StoredVersionRow,
 } from "../../artifacts/storePort.js";
 import { loadStoredLiveBindings } from "../../artifacts/htmlManifest.js";
-import { argsHash, type LiveBinding } from "../../artifacts/manifest.js";
-import { liveRefreshState, pairKey, successfulSnapshots } from "../../artifacts/refresh.js";
+import type { LiveBinding } from "../../artifacts/manifest.js";
+import { liveRefreshState, pairKey, reconcileLiveSnapshots } from "../../artifacts/liveSnapshots.js";
 import { storedProjectMatches } from "../../artifacts/projectIdentity.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { SqliteAgentStore } from "./agentStore.js";
@@ -448,17 +448,13 @@ export class SqliteArtifactStore implements ArtifactStorePort {
   }
 
   async listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]> {
-    // The run join stays here until the run store has a read for it.
     return this.db
       .prepare(
-        `SELECT a.key, a.source_run_id, a.source_stage_id, a.source_attempt, v.relative_path,
-                r.run_id AS joined_run_id
+        `SELECT a.key, COALESCE(a.source_run_id, '') AS source_run_id, a.source_stage_id, a.source_attempt, v.relative_path
          FROM artifacts a
-         LEFT JOIN runs r ON r.run_id = a.source_run_id
          LEFT JOIN artifact_versions v
            ON v.key = a.key AND v.version = a.current_version AND v.owner_scope = a.owner_scope
          WHERE a.owner_scope = ? AND a.origin = 'indexed' AND a.status = 'available' AND a.deleted_at IS NULL
-           AND (r.run_id IS NULL OR r.status IN ('succeeded', 'failed', 'cancelled'))
            AND a.key > ?
          ORDER BY a.key ASC
          LIMIT ?`,
@@ -594,51 +590,27 @@ export class SqliteArtifactStore implements ArtifactStorePort {
 
   /** Drops snapshots the new version no longer asks for and resets the live status to match what is left. */
   private reconcileSnapshots(owner: OwnerScope, storageKey: string, bindings: readonly LiveBinding[] | null, version: number): void {
-    const resetStatus = () =>
-      this.db
-        .prepare(
-          `UPDATE artifacts SET live_status = NULL, last_error_code = NULL, last_refreshed_at = NULL
-           WHERE owner_scope = ? AND key = ?`,
-        )
-        .run(owner.id, storageKey);
-    if (bindings === null) {
-      this.db.prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = ? AND artifact_key = ?`).run(owner.id, storageKey);
-      resetStatus();
-      return;
-    }
-    const keep = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
     const previous =
       version > 1
         ? (this.db
             .prepare(`SELECT manifest_json FROM artifact_versions WHERE owner_scope = ? AND key = ? AND version = ?`)
             .get(owner.id, storageKey, version - 1) as { manifest_json: string | null } | undefined)
         : undefined;
-    const previousFunctions = new Map<string, string>();
-    for (const binding of loadStoredLiveBindings(previous?.manifest_json ?? null)?.bindings ?? []) {
-      previousFunctions.set(binding.id, binding.function);
-    }
-    for (const binding of bindings) {
-      const before = previousFunctions.get(binding.id);
-      if (before !== undefined && before !== binding.function) keep.delete(pairKey(binding.id, argsHash(binding.args)));
-    }
-    for (const row of this.snapshotMeta(owner, storageKey)) {
-      if (keep.has(pairKey(row.binding_id, row.args_hash))) continue;
+    const snapshots = this.snapshotMeta(owner, storageKey);
+    const { keep, live } = reconcileLiveSnapshots({ snapshots, bindings, previousManifestJson: previous?.manifest_json ?? null });
+    const kept = new Set(keep.map((row) => pairKey(row.binding_id, row.args_hash)));
+    for (const row of snapshots) {
+      if (kept.has(pairKey(row.binding_id, row.args_hash))) continue;
       this.db
         .prepare(`DELETE FROM artifact_snapshots WHERE owner_scope = ? AND artifact_key = ? AND binding_id = ? AND args_hash = ?`)
         .run(owner.id, storageKey, row.binding_id, row.args_hash);
     }
-    const rows = this.snapshotMeta(owner, storageKey);
-    if (successfulSnapshots(rows, bindings).length === 0) {
-      resetStatus();
-      return;
-    }
-    const state = liveRefreshState(rows, bindings);
     this.db
       .prepare(
-        `UPDATE artifacts SET live_status = @status, last_error_code = NULL, last_refreshed_at = @last_refreshed_at
+        `UPDATE artifacts SET live_status = @live_status, last_error_code = @last_error_code, last_refreshed_at = @last_refreshed_at
          WHERE owner_scope = @owner_scope AND key = @key`,
       )
-      .run({ owner_scope: owner.id, key: storageKey, status: state.status, last_refreshed_at: state.last_refreshed_at });
+      .run({ owner_scope: owner.id, key: storageKey, ...live });
   }
 
   async republishUnchanged(

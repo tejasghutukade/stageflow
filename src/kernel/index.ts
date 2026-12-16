@@ -153,6 +153,37 @@ export {
   type MemoryVersionInput,
   type MemoryArtifactStoreOptions,
 } from "../artifacts/memoryStore.js";
+// Artifact rules: what an artifact store decides about its own rows. MemoryArtifactStore and
+// SqliteArtifactStore use these same functions.
+export {
+  pairKey,
+  successfulSnapshots,
+  liveRefreshState,
+  reconcileLiveSnapshots,
+  type LiveSnapshotRow,
+  type LiveStatusColumns,
+} from "../artifacts/liveSnapshots.js";
+export { argsHash, type LiveBinding, type LiveBindingSet } from "../artifacts/manifest.js";
+export { loadStoredLiveBindings } from "../artifacts/htmlManifest.js";
+export { storedProjectMatches, type ProjectRef } from "../artifacts/projectIdentity.js";
+export {
+  artifactSearchTerms,
+  ARTIFACT_SEARCH_OPERATORS,
+  ARTIFACT_SEARCH_MAX_TERMS,
+  ARTIFACT_SEARCH_MAX_TERM_CHARS,
+} from "../artifacts/searchTerms.js";
+export {
+  artifactOwnerKey,
+  artifactOwnerMatches,
+  ownerColumns,
+  ownerFromRow,
+  ownerSearchText,
+  ownerSubstringMatches,
+  ownerSubstringText,
+  type ArtifactOwner,
+  type OwnerColumns,
+} from "../artifacts/owners.js";
+export type { ArtifactRow, ArtifactStatus, ArtifactExpiredReason } from "../artifacts/record.js";
 
 export type * from "../runstore/port.js";
 export { MemoryRunStore } from "../runstore/memoryRunStore.js";

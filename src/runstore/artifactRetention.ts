@@ -149,10 +149,15 @@ export async function restorePresentSlimmedIndexed(
   await store.restoreSlimmedIndexed(owner, present.map((row) => row.key), bodies);
 }
 
-/** Work the sweep still does on the database directly; it moves to the store with refresh and search. */
+/** Run statuses whose indexed artifacts the repair checks. Rows of runs in any other status wait. */
+const REPAIRABLE_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+
+/** What the sweep needs besides the artifact store. */
 export type IndexedRepairHooks = {
   recoverRefreshing(): Promise<unknown>;
   repairSearch(): Promise<unknown>;
+  /** The run's status from the run store (`RunStore.readRunIdentity`), or undefined when the run is gone. */
+  runStatus(runId: string): Promise<string | undefined>;
 };
 
 /**
@@ -181,11 +186,17 @@ export async function repairMissingIndexed(
   }
   const missing: string[] = [];
   const runGone: string[] = [];
+  const statuses = new Map<string, string | undefined>();
   for (const row of rows) {
-    if (row.joined_run_id == null) {
+    if (!statuses.has(row.source_run_id)) {
+      statuses.set(row.source_run_id, row.source_run_id === "" ? undefined : await hooks.runStatus(row.source_run_id));
+    }
+    const status = statuses.get(row.source_run_id);
+    if (status === undefined) {
       runGone.push(row.key);
       continue;
     }
+    if (!REPAIRABLE_RUN_STATUSES.has(status)) continue;
     let workspaceDir: string;
     try {
       workspaceDir = workspaceDirForRun(row.source_run_id);

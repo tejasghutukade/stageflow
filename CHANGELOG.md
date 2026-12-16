@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.39] - 2026-12-15
+
+### Added
+- `stageflow/kernel` exports the artifact rules, so an `ArtifactStorePort` outside Core can call them instead of copying Core code. Live snapshots: `reconcileLiveSnapshots` (which snapshots a new version keeps, and its live status), `liveRefreshState`, `successfulSnapshots`, `pairKey`, `argsHash` and `loadStoredLiveBindings`. Projects: `storedProjectMatches`. Owner rules, as functions rather than SQL: `artifactOwnerMatches`, `ownerSubstringMatches`, `ownerSubstringText`, `ownerSearchText`, `artifactOwnerKey`, `ownerFromRow` and `ownerColumns`. Search terms: `artifactSearchTerms` and its limits. The kernel also exports the `ArtifactRow`, `ArtifactOwner` and `LiveBinding` types. See [Kernel interfaces](docs/kernel-interfaces.md#build-an-artifact-store).
+- `ArtifactStorePort.search` documents its contract: which terms must match, in which fields, the last term as a prefix, and ranking left to the store. `defineArtifactStoreConformance` checks it, and also checks `listIndexedRepairBatch`.
+
+### Changed
+- **Breaking for other `ArtifactStorePort` implementations:** `listIndexedRepairBatch` returns available indexed rows of every run and no longer reads the run table. `IndexedRepairRow.joined_run_id` is gone, and `source_run_id` is empty for a row that has no run. The retention sweep reads each run's status from the `RunStore` (`readRunIdentity`), skips rows of runs still going, and expires rows whose run is gone, as before. `MemoryArtifactStoreOptions.runStatus` is gone.
+- `ArtifactStoreHarness.seed` and `markEvalSession` may return a promise, and `defineArtifactStoreConformance` awaits them, so a store whose writes are async can seed before the suite reads.
+- Internal: `MemoryArtifactStore` and the SQLite artifact store reconcile live snapshots with the same exported function; no behaviour change.
+- The SQLite run store keeps a separate indexed-artifact repair cursor for each owner. Before, one cursor was shared, so an owner with a short page reset it for every owner, and an owner whose first page held only rows that could not be repaired yet never got past that page.
+
 ## [0.73.38] - 2026-12-15
 
 ### Changed

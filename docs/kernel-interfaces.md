@@ -27,7 +27,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `ToolExecutor` | `createRefusingToolExecutor` (refuses every call) | `ToolWorkspace`, `ToolExecInput`, `ToolProcess`, `toolExecTimeoutError` |
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
-| `ArtifactStorePort` | `MemoryArtifactStore` | Artifact row and query types |
+| `ArtifactStorePort` | `MemoryArtifactStore` (takes `isEvalSession`, since it holds no agent sessions) | Artifact row and query types, and the [artifact rules](#build-an-artifact-store) a store applies to its own rows |
 | `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
 | `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
@@ -98,6 +98,29 @@ async function readRun(owner: OwnerScope, runId: string): Promise<RunDetail> {
 }
 ```
 
+## Build an artifact store
+
+`ArtifactStorePort` keeps artifact rows. The store also decides a few things about those rows: which live snapshots a new version keeps, the live status, whether a stored project or artifact owner matches, and how search text becomes terms. `stageflow/kernel` exports the functions Core's stores make those decisions with (since 0.73.39). `MemoryArtifactStore` and the SQLite store call the same functions. Another store calls them too, rather than copying them.
+
+| Function | Port methods that use it | Decides |
+|----------|--------------------------|---------|
+| `reconcileLiveSnapshots({ snapshots, bindings, previousManifestJson })` | `commitVersion` | Which snapshots the new version keeps (`keep`), and the live status columns to write (`live`) |
+| `liveRefreshState(rows, bindings, failed?)` | `storeRefresh`, `forceRefreshTerminal` | The live status and `last_refreshed_at` the snapshots add up to |
+| `successfulSnapshots`, `pairKey`, `argsHash` | | The `ok` snapshots of a binding's default arguments; the key of one snapshot |
+| `loadStoredLiveBindings(manifestJson)` | `forceRefreshTerminal` | The live bindings of a stored manifest |
+| `storedProjectMatches(stored, { id, path })` | `storeRefresh`, `storeVariantSnapshot` | Whether a stored project id still names the refresh's project. A row of another project reads as `missing` |
+| `artifactOwnerMatches(row, owner)` | `findArtifacts`, `locateContent`, `findSavedArtifact`, an `owner` filter | Whether a row belongs to an artifact owner |
+| `ownerSubstringMatches(row, value)` | A `substring` owner filter | Case-insensitive match against `ownerSubstringText(row)` |
+| `ownerSearchText(row)` | `search`, `writeIndexedAttempt` | The owner text a row is searched by |
+| `artifactSearchTerms(text)` | `search` | The terms of a query (see below) |
+
+Facts that belong to other stores come in as inputs; an artifact store never reads another store's tables:
+
+- **Run status.** `listIndexedRepairBatch` returns available indexed rows of every run, in key order. The retention sweep reads each run's status from the `RunStore` (`readRunIdentity`). It skips rows of runs still going and expires rows whose run is gone.
+- **Eval sessions.** Rows created in an eval session never appear in lists, search or `findArtifacts`. The store learns which sessions are eval sessions from whoever builds it: `MemoryArtifactStore` takes `isEvalSession(sessionId)`, and the conformance suite calls the harness's `markEvalSession`. Core's SQLite store is the one exception. It shares a database with the agent store and reads `agent_sessions` in the same query, so list and search paging stay in SQL.
+
+**Search.** `search` parses `text` with `artifactSearchTerms`: operators (`AND`, `OR`, `NOT`, `NEAR`) are dropped and at most 16 terms are kept. With no terms, the answer is `{ rows: [], total: 0 }`. A row matches only when every term matches it, case-insensitively. A term matches a whole word of the title, description, tags, summary or owner search text, and the last term also matches a word it begins (`rep` matches `report`). A store may match more than that. Core's in-memory store matches a term anywhere in those fields and in the id. Core's SQLite store does the same when its full-text index is unavailable, and its index also searches the body of text artifacts. Ranking is the store's own. It must stay stable from one page to the next, so pages neither repeat nor skip a row. `defineArtifactStoreConformance` checks what every store must match, and checks that rows matching no term are left out.
+
 ## Run a suite
 
 Install Vitest next to Stageflow. It is an optional peer dependency, used only by `stageflow/conformance`. The main `stageflow` entry and `stageflow/kernel` load without it.
@@ -121,7 +144,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | Function | Factory returns |
 |----------|-----------------|
 | `defineAgentStoreConformance` | `AgentStorePort` |
-| `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed` and `markEvalSession`, because artifact writes are not on the port yet |
+| `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed`, which puts rows in exactly as given, and `markEvalSession`, which tells the store a session is an eval session. Either may return a promise; the suite awaits it (since 0.73.39) |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |
 | `defineEvalStoreConformance` | `EvalStoreFixture`: the store plus an optional `dispose`. Covers run numbering, progress and finish, results with grades, reviews and tags, grader versions, labels and calibrations, failure suggestions, the delete cascade, owner isolation and the owner listing Host maintenance uses |
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on |

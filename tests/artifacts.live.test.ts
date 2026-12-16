@@ -1013,7 +1013,11 @@ describe("live artifact fix pass", () => {
       LOCAL_OWNER,
       () => project,
       "2026-11-24T00:00:00.000Z",
-      { recoverRefreshing: () => recoverRefreshingArtifacts(db, LOCAL_OWNER, "sweep"), repairSearch: () => repairDirtyArtifactSearch(db, () => project) },
+      {
+        recoverRefreshing: () => recoverRefreshingArtifacts(db, LOCAL_OWNER, "sweep"),
+        repairSearch: () => repairDirtyArtifactSearch(db, () => project),
+        runStatus: async () => "succeeded",
+      },
       10,
       "",
     );
