@@ -887,6 +887,7 @@ export class SqliteRunStore implements RunStore {
             ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, owner, "sweep")
             : recoverRefreshingArtifacts(this.db, owner, "sweep"),
         repairSearch: () => this.artifacts().reindexDirty(owner, { workspaceDirForRun }),
+        runStatus: async (runId) => (await this.readRunIdentity(owner, runId))?.status,
       },
       limit,
       this.indexedRepairAfterKey,

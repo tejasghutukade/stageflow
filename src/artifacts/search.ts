@@ -1,5 +1,8 @@
 import { open } from "node:fs/promises";
 import { ownerSearchText, type OwnerColumns } from "./owners.js";
+import { artifactSearchTerms } from "./searchTerms.js";
+
+export { artifactSearchTerms };
 
 /**
  * Search text rules that do not touch storage: term parsing, the match expression, body extraction.
@@ -26,24 +29,9 @@ export const ARTIFACT_SEARCH_BM25 =
   "bm25(artifact_fts, 10.0, 5.0, 10.0, 5.0, 2.0, 1.0)";
 
 const BODY_KINDS = new Set(["static.markdown", "static.text", "static.table"]);
-const OPERATORS = new Set(["AND", "OR", "NOT", "NEAR"]);
-const TERM_RE = /\p{L}[\p{L}\p{M}\p{N}_]*|\p{N}[\p{L}\p{M}\p{N}_]*/gu;
-const MAX_TERMS = 16;
-const MAX_TERM_CHARS = 64;
 
 export function artifactSearchBodyKind(kind: string): boolean {
   return BODY_KINDS.has(kind);
-}
-
-export function artifactSearchTerms(raw: string): string[] {
-  const terms: string[] = [];
-  for (const match of raw.matchAll(TERM_RE)) {
-    const term = match[0] ?? "";
-    if (term.length === 0 || OPERATORS.has(term.toUpperCase())) continue;
-    terms.push(term.length > MAX_TERM_CHARS ? term.slice(0, MAX_TERM_CHARS) : term);
-    if (terms.length >= MAX_TERMS) break;
-  }
-  return terms;
 }
 
 /** Quoted terms AND-ed together. The last term is a prefix. Null when nothing remains. */

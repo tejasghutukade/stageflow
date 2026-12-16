@@ -17,6 +17,7 @@ import { ownerFromRow } from "./owners.js";
 import type { ArtifactOwner } from "./record.js";
 import { isLiveKind } from "./kinds.js";
 import { storedProjectMatches } from "./projectIdentity.js";
+import { liveRefreshState, pairKey, successfulSnapshots } from "./liveSnapshots.js";
 import {
   effectiveTtlSeconds,
   REFRESH_RETRY_AFTER_SECONDS,
@@ -27,6 +28,8 @@ import { createRefreshShare, type RefreshShare, type RefreshShareOptions } from 
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+
+export { liveRefreshState, pairKey, successfulSnapshots };
 
 export type ArtifactRefreshDeps = {
   owner: OwnerScope;
@@ -372,39 +375,9 @@ async function snapshotRows(
   return rows.filter((row) => wanted.has(pairKey(row.binding_id, row.args_hash)));
 }
 
-export function pairKey(bindingId: string, hash: string): string {
-  return `${bindingId}\0${hash}`;
-}
-
 function currentSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): ArtifactSnapshotView[] {
   const wanted = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
   return rows.filter((row) => wanted.has(pairKey(row.binding_id, row.args_hash))).map(viewOf);
-}
-
-export function successfulSnapshots(rows: SnapshotRow[], bindings: readonly LiveBinding[]): SnapshotRow[] {
-  const wanted = new Set(bindings.map((binding) => pairKey(binding.id, argsHash(binding.args))));
-  return rows.filter((row) => row.status === "ok" && wanted.has(pairKey(row.binding_id, row.args_hash)));
-}
-
-function newestFetched(rows: readonly SnapshotRow[]): string | null {
-  let newest: string | null = null;
-  for (const row of rows) {
-    if (newest === null || row.fetched_at > newest) newest = row.fetched_at;
-  }
-  return newest;
-}
-
-export function liveRefreshState(
-  rows: readonly SnapshotRow[],
-  bindings: readonly LiveBinding[],
-  failed = false,
-): { status: "fresh" | "stale" | "error"; last_refreshed_at: string | null } {
-  const ok = successfulSnapshots([...rows], bindings);
-  if (!failed && bindings.length > 0 && ok.length === bindings.length) {
-    return { status: "fresh", last_refreshed_at: newestFetched(ok) };
-  }
-  if (ok.length > 0) return { status: "stale", last_refreshed_at: newestFetched(ok) };
-  return { status: "error", last_refreshed_at: null };
 }
 
 function assertLiveRow(row: ArtifactLiveRow | undefined, projectRoot: string, projectId?: string): ArtifactLiveRow {

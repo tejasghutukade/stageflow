@@ -87,6 +87,24 @@ describe("artifact store", () => {
     };
   });
 
+  // A store whose writes are async: rows land only after a later tick, so an unawaited seed would fail.
+  defineArtifactStoreConformance("memory, async seeding", (): ArtifactStoreHarness => {
+    const evalSessions = new Set<string>();
+    const store = new MemoryArtifactStore({ isEvalSession: (id) => evalSessions.has(id) });
+    const later = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
+    return {
+      store,
+      seed: async ({ owner, artifact, versions, snapshots, approvals }) => {
+        await later();
+        store.seedArtifact(owner, artifact, versions, { snapshots, approvals });
+      },
+      markEvalSession: async (id) => {
+        await later();
+        evalSessions.add(id);
+      },
+    };
+  });
+
   defineArtifactStoreConformance("sqlite", (): ArtifactStoreHarness => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-artifact-store-"));
     const { connection } = createRunStoreWithConnection({ rootDir: home, openerMode: "migrate" });

@@ -1,13 +1,17 @@
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
   ARTIFACT_OWNERS,
   artifactOwnerKey,
+  artifactOwnerMatches,
   ownerColumns,
   ownerFromRow,
   ownerMatchSql,
   ownerSearchText,
   ownerSearchTextSql,
+  ownerSubstringMatches,
   ownerSubstringSql,
+  ownerSubstringText,
   parseOwnerKey,
   type ArtifactOwner,
   type ArtifactOwnerKind,
@@ -68,5 +72,44 @@ describe("artifact owner registry", () => {
     expect(ownerSearchTextSql("a")).toBe(
       "CASE a.owner_kind WHEN 'agent' THEN 'agent:' || COALESCE(a.owner_agent, '') || ' ' || COALESCE(a.owner_agent, '') WHEN 'guide' THEN 'guide' ELSE 'stage:' || COALESCE(a.owner_pipeline, '') || ':' || COALESCE(a.owner_stage, '') || ' ' || COALESCE(a.owner_pipeline, '') || ' ' || COALESCE(a.owner_stage, '') END",
     );
+  });
+
+  it("decides owner matches as functions exactly as its SQL does", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(`CREATE TABLE a (owner_kind TEXT, owner_pipeline TEXT, owner_stage TEXT, owner_agent TEXT)`);
+      const rows = [
+        ownerColumns(SAMPLES.stage),
+        ownerColumns(SAMPLES.agent),
+        ownerColumns(SAMPLES.guide),
+        { owner_kind: "stage", owner_pipeline: "Sales", owner_stage: null, owner_agent: null },
+        { owner_kind: "agent", owner_pipeline: "sales", owner_stage: null, owner_agent: "helper" },
+        { owner_kind: "mystery", owner_pipeline: "sales", owner_stage: "summarize", owner_agent: null },
+      ];
+      const insert = db.prepare(`INSERT INTO a VALUES (@owner_kind, @owner_pipeline, @owner_stage, @owner_agent)`);
+      for (const row of rows) insert.run(row);
+      const stored = db.prepare(`SELECT rowid AS id, * FROM a ORDER BY rowid`).all() as Array<{ id: number } & (typeof rows)[number]>;
+
+      for (const owner of [...Object.values(SAMPLES), { kind: "stage", pipeline: "Sales", stage: "" } as const]) {
+        const match = ownerMatchSql(owner, { alias: "a" });
+        const sqlIds = (db.prepare(`SELECT rowid AS id FROM a WHERE ${match.sql} ORDER BY rowid`).all(match.params) as Array<{ id: number }>).map(
+          (row) => row.id,
+        );
+        expect(stored.filter((row) => artifactOwnerMatches(row, owner)).map((row) => row.id)).toEqual(sqlIds);
+      }
+
+      for (const value of ["sales", "help", "guide", "summarize", "", "sales summarize", "zzz"]) {
+        const sqlIds = (
+          db.prepare(`SELECT rowid AS id FROM a WHERE ${ownerSubstringSql("a", "owner_sub")} ORDER BY rowid`).all({ owner_sub: value }) as Array<{
+            id: number;
+          }>
+        ).map((row) => row.id);
+        expect(stored.filter((row) => ownerSubstringMatches(row, value)).map((row) => row.id), value).toEqual(sqlIds);
+      }
+      expect(ownerSubstringText(ownerColumns(SAMPLES.guide))).toBe("guide");
+      expect(ownerSubstringText(ownerColumns(SAMPLES.stage))).toBe("sales summarize");
+    } finally {
+      db.close();
+    }
   });
 });

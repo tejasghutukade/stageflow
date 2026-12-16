@@ -8,11 +8,18 @@ import type { ArtifactExpiredReason, ArtifactRow, ArtifactStatus } from "./recor
  * (An artifact also has an *artifact* owner, a stage, an agent or the Guide: those are
  * `ArtifactOwner` and appear as `artifactOwner`.)
  *
- * Only SQL lives behind the port. Validation, key rules, cursors, search term parsing and
- * retention decisions stay in `src/artifacts/` and call it.
+ * Only storage lives behind the port. Validation, key rules, cursors and retention decisions stay in
+ * `src/artifacts/` and call it. The rules a store applies to its own rows (which live snapshots a
+ * version keeps, the live status, project and owner matching, search terms) are pure functions
+ * exported from `stageflow/kernel`, so a store outside Core calls them rather than copying them.
  *
- * Reads and session scope are on the port today. The write paths (publish, attempt publish,
- * refresh, origin approval, inventory, retention) follow in the next change and add methods here.
+ * Facts that belong to other stores are inputs, never reads of another store's tables:
+ * - Run status: `listIndexedRepairBatch` returns rows of every run, and its caller reads run
+ *   status from the run store.
+ * - Eval-session membership: a store learns which sessions are eval sessions from whoever builds
+ *   it (`MemoryArtifactStore`'s `isEvalSession`; the conformance harness's `markEvalSession`).
+ *   Core's `SqliteArtifactStore` is the one exception: it shares a database with the agent store
+ *   and reads `agent_sessions.source` in SQL, so list and search paging stay in one query.
  */
 
 export type ArtifactListSort = "updated" | "title" | "size";
@@ -21,7 +28,10 @@ export type ArtifactListOrder = "asc" | "desc";
 /** A parsed `owner` filter: one artifact owner, or a case-insensitive substring of owner text. */
 export type ArtifactOwnerFilter = { mode: "owner"; owner: ArtifactOwner } | { mode: "substring"; value: string };
 
-/** What a list or a search narrows by. Deleted, hidden and eval-session rows are always excluded. */
+/**
+ * What a list or a search narrows by. Deleted and hidden rows are always excluded, and so are rows
+ * whose `source_session_id` is an eval session.
+ */
 export type ArtifactListFilter = {
   projectId?: string;
   status?: ArtifactStatus;
@@ -43,13 +53,13 @@ export type ArtifactPageQuery = ArtifactListFilter & {
 };
 
 export type ArtifactSearchQuery = ArtifactListFilter & {
-  /** Raw text. The store matches every term, the last as a prefix. */
+  /** Raw text, parsed into terms by `artifactSearchTerms`. See `ArtifactStorePort.search`. */
   text: string;
   limit: number;
   offset: number;
 };
 
-/** Hits in rank order, and how many rows matched in all. */
+/** Hits in the store's rank order, and how many rows matched in all (not just this page). */
 export type ArtifactSearchPage = { rows: ArtifactRow[]; total: number };
 
 /** A row of the version list, newest first. */
@@ -149,11 +159,8 @@ export type IndexedFileRow = {
 
 export type IndexedFileKindRow = IndexedFileRow & { kind: string };
 
-export type IndexedRepairRow = IndexedFileRow & {
-  source_run_id: string;
-  /** The run's id when the run still exists, else null. */
-  joined_run_id: string | null;
-};
+/** An available indexed row the repair sweep checks. `source_run_id` is empty when the row has none. */
+export type IndexedRepairRow = IndexedFileRow & { source_run_id: string };
 
 /** What a publish learns about the artifact it is about to replace. */
 export type PublishedHeadRow = {
@@ -295,8 +302,23 @@ export interface ArtifactStorePort {
   listPage(owner: OwnerScope, query: ArtifactPageQuery): Promise<ArtifactRow[]>;
 
   /**
-   * Text search. Matches, paging and the exclusion of deleted, hidden and eval rows are the contract.
-   * Ranking is the store's: SQLite ranks by full-text score, the in-memory store by recency.
+   * Text search.
+   *
+   * Terms: `artifactSearchTerms(query.text)`. Operators (`AND`, `OR`, `NOT`, `NEAR`) are dropped and
+   * at most 16 terms are kept. No terms at all gives `{ rows: [], total: 0 }`.
+   *
+   * Matching: a row matches when every term matches it (terms are AND-ed), case-insensitively. A
+   * term matches a whole word of the row's title, description, tags, summary or owner search text
+   * (`ownerSearchText`); the last term also matches a word it is a prefix of (`rep` matches
+   * `report`). A store may match more than that: Core's in-memory store, and the SQLite store when
+   * its full-text index is unavailable, match a term anywhere in those fields and in the id; Core's
+   * SQLite index also searches the body of text artifacts. The suite checks only what every store
+   * must match, and that rows matching no term are not returned.
+   *
+   * Filters are the same as `listPage`. `total` counts every match; `rows` is the page at `offset`.
+   *
+   * Ranking is the store's: SQLite ranks by full-text score, the in-memory store by recency. The
+   * order must be stable across pages, so that consecutive pages neither repeat nor skip a row.
    */
   search(owner: OwnerScope, query: ArtifactSearchQuery): Promise<ArtifactSearchPage>;
 
@@ -356,7 +378,11 @@ export interface ArtifactStorePort {
   /** Makes these slimmed rows available again and reindexes each with its search body, in one step. */
   restoreSlimmedIndexed(owner: OwnerScope, keys: readonly string[], bodies: ReadonlyMap<string, string>): Promise<void>;
 
-  /** A page of available indexed rows of finished or vanished runs, after a key. */
+  /**
+   * A page of available indexed rows, in key order after `afterKey`. Rows of every run, whatever its
+   * status: the caller reads each run's status from the run store (`RunStore.readRunIdentity`) and
+   * skips rows of runs still going. The store never reads the run table.
+   */
   listIndexedRepairBatch(owner: OwnerScope, afterKey: string, limit: number): Promise<IndexedRepairRow[]>;
 
   /** The head of one storage key as a publish sees it, or undefined for a new artifact. */

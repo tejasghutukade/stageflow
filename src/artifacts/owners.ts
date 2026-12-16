@@ -233,3 +233,29 @@ export function ownerMatchSql(
   }
   return { sql: parts.join(" AND "), params };
 }
+
+/**
+ * Whether a row belongs to this artifact owner: the same owner kind and the same value in each of
+ * the kind's owner columns. `ownerMatchSql` is this rule as SQL.
+ */
+export function artifactOwnerMatches(row: OwnerColumns, owner: ArtifactOwner): boolean {
+  if (row.owner_kind !== owner.kind) return false;
+  return ownerFields(owner).every(({ field, value }) => row[FIELD_COLUMN[field]] === value);
+}
+
+/**
+ * The text an owner substring filter searches: every owner column (empty when null), space-joined,
+ * then the filter word of the row's kind (` guide`), trimmed and lowercased.
+ */
+export function ownerSubstringText(row: OwnerColumns): string {
+  const columns = [...new Set(DESCRIPTORS.flatMap((descriptor) => descriptor.fields.map((field) => FIELD_COLUMN[field])))];
+  const words = DESCRIPTORS.filter((descriptor) => descriptor.filterWord !== undefined && row.owner_kind === descriptor.kind).map(
+    (descriptor) => ` ${descriptor.filterWord}`,
+  );
+  return [columns.map((column) => row[column] ?? "").join(" "), ...words].join("").trim().toLowerCase();
+}
+
+/** Whether an owner substring filter matches a row, case-insensitively. `ownerSubstringSql` is this rule as SQL. */
+export function ownerSubstringMatches(row: OwnerColumns, value: string): boolean {
+  return ownerSubstringText(row).includes(value.toLowerCase());
+}

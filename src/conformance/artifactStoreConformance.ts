@@ -17,12 +17,19 @@ export type ArtifactSeed = {
   approvals?: Record<string, string>;
 };
 
-/** What a store under test needs besides the port: a way to put rows in, since writes are not on the port yet. */
+/**
+ * What a store under test needs besides the port. `seed` puts rows in exactly as given (the port's
+ * writes derive their rows, so the suite cannot set up every state through them). Both may be
+ * async: the suite awaits them before it reads.
+ */
 export type ArtifactStoreHarness = {
   store: ArtifactStorePort;
-  seed(seed: ArtifactSeed): void;
-  /** Marks a session as an eval session: artifacts created in it stay hidden. */
-  markEvalSession(sessionId: string): void;
+  seed(seed: ArtifactSeed): void | Promise<void>;
+  /**
+   * Marks a session as an eval session: artifacts created in it stay hidden. This is how the store
+   * learns eval-session membership in the suite: an input, not a read of the agent store.
+   */
+  markEvalSession(sessionId: string): void | Promise<void>;
 };
 
 export function artifactRow(key: string, id: string, extra: Partial<MemoryArtifactInput> = {}): MemoryArtifactInput {
@@ -90,7 +97,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
   describe(`artifact store conformance: ${name}`, () => {
     it("keeps versions and orders them newest first", async () => {
       const { store, seed } = await create();
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("k1", "doc", { current_version: 3 }),
         versions: [
@@ -127,7 +134,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
         status: "ok",
         error_code: null,
       });
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("live1", "board", { kind: "live.html" }),
         versions: [versionRow("live1", 1)],
@@ -146,9 +153,9 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("leaves hidden and deleted rows out of every read", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("visible", "visible", { title: "needle visible" }), versions: [versionRow("visible", 1)] });
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("hid", "hid", { title: "needle hidden", hidden: 1 }), versions: [versionRow("hid", 1)] });
-      seed({
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("visible", "visible", { title: "needle visible" }), versions: [versionRow("visible", 1)] });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("hid", "hid", { title: "needle hidden", hidden: 1 }), versions: [versionRow("hid", 1)] });
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("gone", "gone", { title: "needle gone", deleted_at: NOW }),
         versions: [versionRow("gone", 1)],
@@ -167,9 +174,9 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("keeps eval-session artifacts hidden", async () => {
       const { store, seed, markEvalSession } = await create();
-      markEvalSession("eval-1");
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("e1", "evalnote", { title: "needle eval", source_session_id: "eval-1" }), versions: [versionRow("e1", 1)] });
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1", "prodnote", { title: "needle prod", source_session_id: "chat-1" }), versions: [versionRow("p1", 1)] });
+      await markEvalSession("eval-1");
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("e1", "evalnote", { title: "needle eval", source_session_id: "eval-1" }), versions: [versionRow("e1", 1)] });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1", "prodnote", { title: "needle prod", source_session_id: "chat-1" }), versions: [versionRow("p1", 1)] });
       expect(await listIds(store, LOCAL_OWNER)).toEqual(["prodnote"]);
       expect((await store.search(LOCAL_OWNER, { text: "needle", limit: 10, offset: 0 })).rows.map((row) => row.id)).toEqual(["prodnote"]);
       expect(await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "evalnote" })).toEqual([]);
@@ -177,13 +184,13 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("filters a list by project, status, kind, owner, tag, live and scope", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("a", "a", { tags_json: '["weekly"]', updated_at: "2026-10-15T12:00:03.000Z" }), versions: [versionRow("a", 1)] });
-      seed({
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("a", "a", { tags_json: '["weekly"]', updated_at: "2026-10-15T12:00:03.000Z" }), versions: [versionRow("a", 1)] });
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("b", "b", { kind: "live.declarative", project_root_id: "other-proj", updated_at: "2026-10-15T12:00:02.000Z" }),
         versions: [versionRow("b", 1)],
       });
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("c", "c", {
           owner_kind: "agent",
@@ -197,7 +204,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
         }),
         versions: [versionRow("c", 1)],
       });
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("s", "s", { scope: "session", expires_at: "2026-11-14T12:00:00.000Z", updated_at: "2026-10-15T12:00:00.000Z" }),
         versions: [versionRow("s", 1)],
@@ -228,7 +235,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
         ["k4", "delta", 20, "2026-10-15T12:00:03.000Z"],
       ] as const;
       for (const [key, title, size, updated] of rows) {
-        seed({
+        await seed({
           owner: LOCAL_OWNER,
           artifact: artifactRow(key, key, { title, updated_at: updated }),
           versions: [versionRow(key, 1, { size_bytes: size })],
@@ -246,8 +253,8 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("reads one artifact by owner and id across projects", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/doc", "doc", { project_root_id: "p2" }), versions: [versionRow("p2::stage:sales:report/doc", 1)] });
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/doc", "doc", { project_root_id: "p1" }), versions: [versionRow("p1::stage:sales:report/doc", 1)] });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/doc", "doc", { project_root_id: "p2" }), versions: [versionRow("p2::stage:sales:report/doc", 1)] });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/doc", "doc", { project_root_id: "p1" }), versions: [versionRow("p1::stage:sales:report/doc", 1)] });
       const both = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc" });
       expect(both.map((row) => row.project_root_id)).toEqual(["p1", "p2"]);
       const one = await store.findArtifacts(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "doc", projectId: "p2" });
@@ -258,7 +265,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
     it("searches by text with matches, paging and a total", async () => {
       const { store, seed } = await create();
       for (let index = 0; index < 5; index += 1) {
-        seed({
+        await seed({
           owner: LOCAL_OWNER,
           artifact: artifactRow(`h${index}`, `hit${index}`, {
             title: `pagehit ${index}`,
@@ -267,8 +274,8 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
           versions: [versionRow(`h${index}`, 1)],
         });
       }
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("miss", "miss", { title: "unrelated" }), versions: [versionRow("miss", 1)] });
-      seed({
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("miss", "miss", { title: "unrelated" }), versions: [versionRow("miss", 1)] });
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("gone", "gone", { title: "pagehit gone", status: "expired", expired_at: NOW, expired_reason: "run_slimmed" }),
         versions: [versionRow("gone", 1)],
@@ -289,6 +296,61 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect((await store.search(LOCAL_OWNER, { text: "pagehit", projectId: "elsewhere", limit: 10, offset: 0 })).rows).toEqual([]);
     });
 
+    it("matches every search term as a word, the last also as a prefix, in each searched field", async () => {
+      const { store, seed } = await create();
+      const rows: Array<[string, Partial<MemoryArtifactInput>]> = [
+        ["title", { title: "Quarterly revenue report" }],
+        ["description", { description: "covers churn analysis" }],
+        ["tags", { tags_json: '["finance","weekly"]' }],
+        ["summary", { summary: "monthly rollup" }],
+        ["owner", { owner_kind: "agent", owner_pipeline: null, owner_stage: null, owner_agent: "forecaster" }],
+        ["none", { title: "nothing relevant" }],
+      ];
+      for (const [id, extra] of rows) {
+        await seed({ owner: LOCAL_OWNER, artifact: artifactRow(id, id, { title: "plain", ...extra }), versions: [versionRow(id, 1)] });
+      }
+      const ids = async (text: string) => (await store.search(LOCAL_OWNER, { text, limit: 10, offset: 0 })).rows.map((row) => row.id).sort();
+      expect(await ids("revenue report")).toEqual(["title"]);
+      expect(await ids("REVENUE")).toEqual(["title"]);
+      expect(await ids("quarterly rep")).toEqual(["title"]);
+      expect(await ids("revenue churn")).toEqual([]);
+      expect(await ids("churn")).toEqual(["description"]);
+      expect(await ids("finance")).toEqual(["tags"]);
+      expect(await ids("rollup")).toEqual(["summary"]);
+      expect(await ids("forecaster")).toEqual(["owner"]);
+      expect(await ids("revenue AND OR")).toEqual(["title"]);
+      expect(await store.search(LOCAL_OWNER, { text: "!!! AND", limit: 10, offset: 0 })).toEqual({ rows: [], total: 0 });
+    });
+
+    it("lists available indexed rows for repair in key order, whatever their run", async () => {
+      const { store, seed } = await create();
+      const indexed = (key: string, extra: Partial<MemoryArtifactInput> = {}) =>
+        seed({
+          owner: LOCAL_OWNER,
+          artifact: artifactRow(key, key, { origin: "indexed", source_run_id: "run-1", source_stage_id: "write", source_attempt: 1, ...extra }),
+          versions: [versionRow(key, 1, { relative_path: `${key}.md` })],
+        });
+      await indexed("i3", { source_run_id: "run-gone" });
+      await indexed("i1");
+      await indexed("i2", { source_run_id: null });
+      await indexed("x-expired", { status: "expired", expired_at: NOW, expired_reason: "run_slimmed" });
+      await indexed("x-deleted", { deleted_at: NOW });
+      await indexed("x-published", { origin: "published" });
+      await indexed("i4", { source_run_id: "run-2" });
+      await seed({ owner: OTHER, artifact: artifactRow("i0", "i0", { origin: "indexed", source_run_id: "run-1" }), versions: [versionRow("i0", 1)] });
+
+      const batch = await store.listIndexedRepairBatch(LOCAL_OWNER, "", 10);
+      expect(batch.map((row) => [row.key, row.source_run_id])).toEqual([
+        ["i1", "run-1"],
+        ["i2", ""],
+        ["i3", "run-gone"],
+        ["i4", "run-2"],
+      ]);
+      expect(batch[0]).toMatchObject({ source_stage_id: "write", source_attempt: 1, relative_path: "i1.md" });
+      expect((await store.listIndexedRepairBatch(LOCAL_OWNER, "i1", 2)).map((row) => row.key)).toEqual(["i2", "i3"]);
+      expect(await store.listIndexedRepairBatch(LOCAL_OWNER, "i4", 10)).toEqual([]);
+    });
+
     it("counts, promotes, expires and purges session artifacts", async () => {
       const { store, seed } = await create();
       const session = (key: string, extra: Partial<MemoryArtifactInput> = {}) =>
@@ -297,10 +359,10 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
           artifact: artifactRow(key, key, { scope: "session", source_session_id: "sess-1", expires_at: "2026-11-14T12:00:00.000Z", ...extra }),
           versions: [versionRow(key, 1)],
         });
-      session("s1");
-      session("s2", { expires_at: "2026-10-01T00:00:00.000Z" });
-      session("s3", { status: "expired", expired_at: NOW, expired_reason: "session_expired" });
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("proj1", "proj1", { source_session_id: "sess-1" }), versions: [versionRow("proj1", 1)] });
+      await session("s1");
+      await session("s2", { expires_at: "2026-10-01T00:00:00.000Z" });
+      await session("s3", { status: "expired", expired_at: NOW, expired_reason: "session_expired" });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("proj1", "proj1", { source_session_id: "sess-1" }), versions: [versionRow("proj1", 1)] });
       expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-1")).toBe(2);
       expect(await store.countSessionArtifacts(LOCAL_OWNER, "sess-2")).toBe(0);
       expect((await store.listSessionArtifacts(LOCAL_OWNER, "sess-1", "s1")).map((row) => row.key)).toEqual(["s1"]);
@@ -328,7 +390,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("approves origins with a cap, lists newest first, and revokes", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("live1", "board", { kind: "live.html" }), versions: [versionRow("live1", 1)] });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("live1", "board", { kind: "live.html" }), versions: [versionRow("live1", 1)] });
       expect(await store.getArtifactHead(LOCAL_OWNER, "live1")).toEqual({
         hidden: 0,
         deleted_at: null,
@@ -405,7 +467,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("republishes identical content in place and prunes old versions", async () => {
       const { store, seed } = await create();
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("pub2", "doc", { current_version: 3, status: "expired", expired_at: NOW, expired_reason: "run_slimmed", title: "old" }),
         versions: [versionRow("pub2", 1), versionRow("pub2", 2, { pinned: true }), versionRow("pub2", 3)],
@@ -437,7 +499,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       const snapshot = (id: string, hash: string): ArtifactSnapshotRow => ({ binding_id: id, args_hash: hash, value_json: "1", fetched_at: NOW, duration_ms: 1, status: "ok", error_code: null });
       const { argsHash } = await import("../artifacts/manifest.js");
       const same = argsHash({});
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("live2", "board", { kind: "live.declarative", live_status: "fresh" }),
         versions: [versionRow("live2", 1, { manifest_json: JSON.stringify({ kind: "live.declarative", bindings: [binding("a", "f1"), binding("b", "f2")] }) })],
@@ -488,7 +550,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
           library: { name: "stageflow", version: "1.0.0" },
           bindings: [{ id: "rows", function: fn, args: {} }],
         });
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("live4", "board", { kind: "live.declarative", live_status: "fresh", last_refreshed_at: NOW }),
         versions: [versionRow("live4", 1, { manifest_json: liveManifest("revenue_by_week") })],
@@ -594,7 +656,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       const binding = { id: "rows", function: "revenue_by_week", args: {} };
       const hash = argsHash({});
       const project = { projectRoot: PROJECT, projectId: PROJECT };
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("live3", "board", { kind: "live.declarative", updated_at: "2026-10-01T00:00:00.000Z" }),
         versions: [
@@ -672,8 +734,8 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("finds a saved artifact in any state, preferring one not deleted", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/card", "card", { project_root_id: "p1", deleted_at: NOW }) });
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/card", "card", { project_root_id: "p2", hidden: 1 }) });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("p1::stage:sales:report/card", "card", { project_root_id: "p1", deleted_at: NOW }) });
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("p2::stage:sales:report/card", "card", { project_root_id: "p2", hidden: 1 }) });
       expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "card" })).toMatchObject({ project_root_id: "p2", deleted_at: null });
       expect(await store.findSavedArtifact(OTHER, { artifactOwner: STAGE_OWNER, id: "card" })).toBeUndefined();
       expect(await store.findSavedArtifact(LOCAL_OWNER, { artifactOwner: STAGE_OWNER, id: "none" })).toBeUndefined();
@@ -681,8 +743,8 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("lets two owners hold the same storage key", async () => {
       const { store, seed } = await create();
-      seed({ owner: LOCAL_OWNER, artifact: artifactRow("shared", "doc", { title: "mine sharedword" }), versions: [versionRow("shared", 1)] });
-      seed({
+      await seed({ owner: LOCAL_OWNER, artifact: artifactRow("shared", "doc", { title: "mine sharedword" }), versions: [versionRow("shared", 1)] });
+      await seed({
         owner: OTHER,
         artifact: artifactRow("shared", "doc", { title: "theirs sharedword" }),
         versions: [versionRow("shared", 1, { size_bytes: 99 })],
@@ -704,7 +766,7 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
 
     it("isolates one owner's rows from another on every method", async () => {
       const { store, seed } = await create();
-      seed({
+      await seed({
         owner: LOCAL_OWNER,
         artifact: artifactRow("mine", "mine", { title: "isolated needle", scope: "session", source_session_id: "sess-1", expires_at: "2026-10-01T00:00:00.000Z" }),
         versions: [versionRow("mine", 1)],
