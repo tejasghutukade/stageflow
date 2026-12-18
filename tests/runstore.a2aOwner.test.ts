@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryA2aStore } from "../src/a2a/memoryStore.js";
 import { parseObjectKey } from "../src/blobs/blobKey.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
+import type { BlobStore } from "../src/blobs/blobStore.js";
 import { A2aStorage, defaultA2aBlobStore } from "../src/a2a/storage.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { resolveStoreRoot } from "../src/runstore/paths.js";
@@ -76,6 +77,23 @@ describe("migration 046 (A2A owner and blob key)", () => {
     ).toThrow(/CHECK constraint/);
     db.close();
   });
+  it("creates the A2A tables for a store that never had them", async () => {
+    const db = new Database(":memory:");
+    applyPendingMigrations(db, { migrations: STORE_MIGRATIONS.filter((m) => m.version <= 45) });
+    db.exec("DROP TABLE a2a_contexts; DROP TABLE a2a_tasks; DROP TABLE a2a_messages; DROP TABLE a2a_artifacts;");
+    applyPendingMigrations(db);
+    const store = new SqliteA2aStore(db);
+    await store.createTask(OTHER, {
+      taskId: "t1", contextId: "c", callerId: "caller-a", publicationId: "p", publicationRevision: "r",
+      submissionKey: "s", runId: "run-1", kind: "standalone", resultStageId: "check", now: AT,
+    });
+    expect(await store.getTask(OTHER, "t1")).toMatchObject({ kind: "standalone", result_stage_id: "check" });
+    for (const table of ["a2a_contexts", "a2a_tasks", "a2a_messages", "a2a_artifacts"]) {
+      const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+      expect(columns, table).toContain("owner_scope");
+    }
+    db.close();
+  });
 });
 
 describe("A2A artifact content", () => {
@@ -137,5 +155,86 @@ describe("A2A artifact content", () => {
     const blobs = defaultA2aBlobStore(root);
     await blobs.put(LOCAL_OWNER, parseObjectKey("a2a-artifacts/t1/a1"), Buffer.from("x"));
     expect(existsSync(path.join(resolveStoreRoot(root), "a2a-artifacts", "t1", "a1"))).toBe(true);
+  });
+});
+
+function newTask(rows: MemoryA2aStore, owner = LOCAL_OWNER): Promise<unknown> {
+  return rows.createTask(owner, {
+    taskId: "t1", contextId: "c", callerId: "caller-a", publicationId: "p", publicationRevision: "r",
+    submissionKey: "s", runId: "run-1", now: AT,
+  });
+}
+
+async function storedKeys(blobs: BlobStore, owner = LOCAL_OWNER): Promise<string[]> {
+  return (await blobs.list(owner, parseObjectKey("a2a-artifacts/t1"))).keys;
+}
+
+describe("A2A artifact content failures", () => {
+  it("refuses to read a row whose blob is missing", async () => {
+    const blobs = new MemoryBlobStore();
+    const rows = new MemoryA2aStore();
+    const storage = new A2aStorage(rows, blobs);
+    await newTask(rows);
+    await storage.finish(LOCAL_OWNER, "t1", "completed", { summary: "done", artifacts: [{ name: "a.md", bytes: Buffer.from("x") }] });
+    const [row] = await rows.listArtifacts(LOCAL_OWNER, "t1");
+    await blobs.delete(LOCAL_OWNER, parseObjectKey(row!.blob_key!));
+    await expect(storage.readArtifact(LOCAL_OWNER, row!)).rejects.toThrow(/content is missing/);
+  });
+
+  it("removes content already written when a later artifact fails to store, and leaves the task open", async () => {
+    const blobs = new MemoryBlobStore();
+    const put = blobs.put.bind(blobs);
+    let puts = 0;
+    blobs.put = async (...args) => {
+      puts += 1;
+      if (puts === 2) throw new Error("disk full");
+      return put(...args);
+    };
+    const rows = new MemoryA2aStore();
+    const storage = new A2aStorage(rows, blobs);
+    await newTask(rows);
+    await expect(
+      storage.finish(LOCAL_OWNER, "t1", "completed", {
+        summary: "done",
+        artifacts: [{ name: "a.md", bytes: Buffer.from("a") }, { name: "b.md", bytes: Buffer.from("b") }],
+      }),
+    ).rejects.toThrow(/disk full/);
+    expect(await storedKeys(blobs)).toEqual([]);
+    expect(await rows.getTask(LOCAL_OWNER, "t1")).toMatchObject({ state: "submitted" });
+    expect(await rows.listArtifacts(LOCAL_OWNER, "t1")).toEqual([]);
+  });
+
+  it("removes content already written when the row write throws", async () => {
+    const blobs = new MemoryBlobStore();
+    const rows = new MemoryA2aStore();
+    rows.finishTask = async () => {
+      throw new Error("database is locked");
+    };
+    const storage = new A2aStorage(rows, blobs);
+    await newTask(rows);
+    await expect(
+      storage.finish(LOCAL_OWNER, "t1", "completed", { summary: "done", artifacts: [{ name: "a.md", bytes: Buffer.from("a") }] }),
+    ).rejects.toThrow(/database is locked/);
+    expect(await storedKeys(blobs)).toEqual([]);
+  });
+
+  it("deletes a run's rows even when its content cannot be removed, and logs the key", async () => {
+    const blobs = new MemoryBlobStore();
+    const rows = new MemoryA2aStore();
+    const storage = new A2aStorage(rows, blobs);
+    await newTask(rows);
+    await storage.finish(LOCAL_OWNER, "t1", "completed", { summary: "done", artifacts: [{ name: "a.md", bytes: Buffer.from("a") }] });
+    const [row] = await rows.listArtifacts(LOCAL_OWNER, "t1");
+    blobs.delete = async () => {
+      throw new Error("BLOB_IO: unreachable");
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await storage.deleteByRunId(LOCAL_OWNER, "run-1")).toEqual({ removedTasks: 1 });
+      expect(await rows.getTask(LOCAL_OWNER, "t1")).toBeUndefined();
+      expect(logged.mock.calls.map(([line]) => String(line))).toEqual([expect.stringContaining(row!.blob_key!)]);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

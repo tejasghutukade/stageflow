@@ -77,11 +77,14 @@ describe("A2aInvocations (direct interface)", () => {
     expect(listed.map((t) => t.id)).toContain(submitted.id);
   });
 
-  it("runs on a memory run store, keeping rows and artifact content under the caller's owner", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-memory-"));
+  it.each(["memory", "sqlite"] as const)("runs on a %s run store, keeping rows and artifact content under the caller's owner", async (kind) => {
+    const root = await mkdtemp(path.join(tmpdir(), `sf-a2a-${kind}-`));
     roots.push(root);
     const tenant = ownerScope("tenant");
-    const store = new MemoryRunStore({ workspaceRoot: path.join(root, "runs") });
+    const store =
+      kind === "memory"
+        ? new MemoryRunStore({ workspaceRoot: path.join(root, "runs") })
+        : createRunStoreWithConnection({ rootDir: root }).store;
     const blobs = new MemoryBlobStore();
     const manager = new RunManager({ entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
     const registry = await loadPublicationRegistry(supplierConfig, env);
@@ -116,6 +119,16 @@ describe("A2aInvocations (direct interface)", () => {
     expect(row!.blob_key).toBe(`a2a-artifacts/${submitted.id}/${listed!.id}`);
     expect(await blobs.head(tenant, parseObjectKey(row!.blob_key!))).toMatchObject({ size: listed!.size });
     expect(await blobs.head(LOCAL_OWNER, parseObjectKey(row!.blob_key!))).toBeUndefined();
+  });
+
+  it("reports no retained tasks for a caller id the owner resolver refuses", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-refused-"));
+    roots.push(root);
+    const store = new MemoryRunStore({ workspaceRoot: path.join(root, "runs") });
+    const manager = new RunManager({ entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
+    const registry = await loadPublicationRegistry(supplierConfig, env);
+    const invocations = createA2aInvocations(registry, manager, store, root, async () => undefined, undefined, new RateLimiter());
+    await expect(invocations.hasTasksForCaller("new-caller")).resolves.toBe(false);
   });
 
   it("rejects a fourth message once the admission cap and dedup rules are both exercised", async () => {
