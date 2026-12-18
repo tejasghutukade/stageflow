@@ -177,7 +177,7 @@ describe("findRestrictedImports", () => {
   it("detects the known import sites on this tree", () => {
     const cases = [
       ["src/cli.ts", "better-sqlite3"],
-      ["src/runtime/runManager.ts", "better-sqlite3"],
+      ["src/server/bootstrap.ts", "better-sqlite3"],
       ["src/runstore/sqlite/a2aStore.ts", "better-sqlite3"],
       ["src/config/validateCatalog.ts", "node:fs/promises"],
       ["src/a2a/legacyArtifactFile.ts", "node:fs/promises"],

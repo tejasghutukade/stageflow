@@ -1,5 +1,4 @@
 import { getRequestOwner, runWithOwner } from "../owner/context.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
 import { decideAdmission, type BusyCode } from "./admission.js";
@@ -41,7 +40,7 @@ import {
 import { newRunId } from "../runstore/paths.js";
 import { loadRunContext } from "./resumeReconstruct.js";
 import { NextEngineHost, type NextEngineRunContext } from "./nextEngineHost.js";
-import { runEventStoreFromStore } from "../runstore/createStore.js";
+import { hostArtifactStore, runEventStoreFromStore } from "../runstore/createStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
 import {
@@ -740,15 +739,11 @@ export class RunManager {
         return { ...base, disk: cached.disk, artifact_store: { computed_at: cached.computedAt, stale: false } };
       }
       let disk = await durableRootDiskBreakdown(home);
-      const connection = (
-        this.options.store as {
-          connection?: import("better-sqlite3").Database;
-        }
-      ).connection;
-      if (connection !== undefined) {
+      const artifacts = hostArtifactStore(this.options.store, this.options.artifacts);
+      if (artifacts !== undefined) {
         const { readPublishedArtifactStoreReport, enrichDiskBreakdownWithPublishedArtifactCounts } =
           await import("../artifacts/storeInventory.js");
-        const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(connection), this.options.entryOwner, home);
+        const report = await readPublishedArtifactStoreReport(artifacts, this.options.entryOwner, home);
         disk = enrichDiskBreakdownWithPublishedArtifactCounts(disk, report);
       }
       const computedAt = new Date().toISOString();
@@ -1764,8 +1759,10 @@ export class RunManager {
 
     let report: RetentionSweepReport;
     try {
+      const artifacts = hostArtifactStore(this.options.store, this.options.artifacts);
       report = await runRetentionSweep(this.options.store, this.a2aStore, {
         artifactOwner: this.options.entryOwner,
+        ...(artifacts !== undefined ? { artifacts } : {}),
         execute,
         now: options.now,
         windows: options.windows,

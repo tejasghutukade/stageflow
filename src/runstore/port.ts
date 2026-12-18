@@ -603,6 +603,11 @@ export interface RunStore {
   readonly a2a: A2aStorePort;
   /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
   setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
+  /**
+   * Gives the store the Host's artifact store, so run expiry, deletion and the indexed-artifact methods
+   * below write the same artifact rows the Host serves. Default: the store's own index, if it has one.
+   */
+  setArtifactStore?(artifacts: import("../artifacts/storePort.js").ArtifactStorePort | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */
   close(): Promise<void>;
   /**

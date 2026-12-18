@@ -30,8 +30,7 @@ import { readArtifactSnapshots, type ArtifactSnapshotView } from "../artifacts/r
 import { artifactOwnerKey, type ArtifactRecord } from "../artifacts/record.js";
 import { capUtf8 } from "../artifacts/search.js";
 import { artifactVersionKind, listArtifactVersions, readArtifactVersionRow } from "../artifacts/versions.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
+import { artifactPublishStores, hostArtifactStore } from "../runstore/createStore.js";
 import { getRequestOwner } from "../owner/context.js";
 import { decodeBase64 } from "../server/artifactRoutes.js";
 import { parseArtifactShowKey } from "../cli/artifactListFormat.js";
@@ -246,11 +245,11 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
     deps.artifacts ??
     createArtifactHostServices({ functions: deps.functionInvoker ?? createFunctionInvoker({ store: deps.store.functions }) });
   const open = () => {
-    const db = sqliteConnectionFromStore(deps.store);
-    if (db === undefined) {
+    const store = hostArtifactStore(deps.store, artifacts);
+    if (store === undefined) {
       throw new ArtifactQueryError(503, "artifact.store_unavailable", "Artifact index is unavailable");
     }
-    return db;
+    return store;
   };
 
   server.registerTool(
@@ -269,8 +268,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
       try {
         return textResult(
           await artifactDep(async () => {
-            const db = open();
-            const artifactStore = sqliteArtifactStore(db);
+            const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
             if (value.list === true) {
               const needle = value.q?.trim() ?? "";
@@ -361,9 +359,9 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
       try {
         return textResult(
           await artifactDep(async () => {
-            const db = open();
+            const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
-            const published = await publishArtifact(sqlitePublishStores(db), {
+            const published = await publishArtifact(artifactPublishStores(deps.store, artifactStore), {
               ownerScope: getRequestOwner(),
               owner: ownerFrom(value.owner),
               projectRoot: value.project_root,
@@ -422,8 +420,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             if (parts === undefined) {
               throw new ArtifactQueryError(400, "artifact.invalid_id", "Artifact key must be <ownerKey>/<id>");
             }
-            const db = open();
-            const artifactStore = sqliteArtifactStore(db);
+            const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
             const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
             if (!isLiveKind(artifact.kind)) {
@@ -431,7 +428,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             }
             const root = roots.find((item) => item.project_root === artifact.project.id);
             const result = await artifacts.refresh.refreshArtifact(
-              db,
+              artifactStore,
               { owner: getRequestOwner(), projectRoot: root?.path ?? artifact.project.id, projectId: artifact.project.id },
               storageKeyFor(artifact),
               {
@@ -473,10 +470,10 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             if (parts === undefined) {
               throw new ArtifactQueryError(400, "artifact.invalid_id", "Artifact key must be <ownerKey>/<id>");
             }
-            const db = open();
+            const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
             return deletePublishedArtifact(
-              sqliteArtifactStore(db),
+              artifactStore,
               getRequestOwner(),
               parts.ownerKey,
               parts.id,
@@ -516,8 +513,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
             if (parts === undefined) {
               throw new ArtifactQueryError(400, "artifact.invalid_id", "Artifact key must be <ownerKey>/<id>");
             }
-            const db = open();
-            const artifactStore = sqliteArtifactStore(db);
+            const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
             const artifact = await readArtifact(artifactStore, getRequestOwner(), parts.ownerKey, parts.id, value.project_root, roots);
             await promoteSessionArtifact(artifactStore, getRequestOwner(), storageKeyFor(artifact));

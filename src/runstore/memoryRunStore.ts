@@ -27,6 +27,9 @@ import {
   type FeedbackProjectionInput,
 } from "./runProjection.js";
 import { nextFinishedAt } from "./runStatusClock.js";
+import type { ArtifactExpiredReason } from "../artifacts/record.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
+import { expireIndexedRun, logArtifactIndexFailure, stampIndexedExpiresAt } from "./artifactRetention.js";
 import { buildStageSnapshotFromStore } from "./stageSnapshot.js";
 import { RunSubmissionExistsError, type RunSubmissionRecord } from "./submission.js";
 import type {
@@ -74,8 +77,10 @@ import type {
  * keeps and projects them with the same helpers. It writes nothing to disk:
  * `getWorkspaceDir` returns a path that is never created, so stages list no
  * artifacts. `ensureProject` reads the disk to check the folder exists, as
- * SQLite's does. Eval rows live in a `MemoryEvalStore` (`evals`), and the
- * artifact index methods do nothing because the store holds no artifact index.
+ * SQLite's does. Eval rows live in a `MemoryEvalStore` (`evals`). The store
+ * holds no artifact index: with an artifact store given (`setArtifactStore`),
+ * run expiry and `markIndexedArtifactsExpired` write to it; otherwise the
+ * artifact index methods do nothing.
  */
 
 type RunRecord = {
@@ -178,6 +183,7 @@ export class MemoryRunStore implements RunStore {
   private readonly triggers = new Map<string, TriggerRecord>();
   private readonly fires: TriggerFire[] = [];
   private readonly adapterState = new Map<string, { value: string; updated_at: string }>();
+  private artifactStore: ArtifactStorePort | undefined;
 
   constructor(options?: {
     workspaceRoot?: string;
@@ -312,25 +318,36 @@ export class MemoryRunStore implements RunStore {
     if (!this.ownsRun(owner, runId)) throw notFound("Run", runId);
   }
 
-  private applyStatus(run: RunRecord, status: RunStatus): void {
+  setArtifactStore(artifacts: ArtifactStorePort | undefined): void {
+    this.artifactStore = artifacts;
+  }
+
+  private async applyStatus(owner: OwnerScope, run: RunRecord, status: RunStatus): Promise<void> {
     const now = new Date().toISOString();
     const decision = nextFinishedAt({ nextStatus: status, currentFinishedAt: run.finished_at, now });
     run.status = status;
     run.updated_at = now;
-    if (decision.action === "stamp") run.finished_at = decision.finishedAt;
     if (decision.action === "clear") run.finished_at = null;
+    if (decision.action !== "stamp") return;
+    run.finished_at = decision.finishedAt;
+    if (this.artifactStore === undefined) return;
+    try {
+      await stampIndexedExpiresAt(this.artifactStore, owner, run.run_id, status, decision.finishedAt);
+    } catch (error) {
+      logArtifactIndexFailure(`updateRunStatus ${run.run_id}`, error);
+    }
   }
 
   async updateRunStatus(owner: OwnerScope, runId: string, status: RunStatus): Promise<void> {
     this.assertOwnsRun(owner, runId);
-    this.applyStatus(this.run(runId), status);
+    await this.applyStatus(owner, this.run(runId), status);
   }
 
   async tryUpdateRunStatus(owner: OwnerScope, runId: string, status: RunStatus, expectedStatus: RunStatus): Promise<boolean> {
     this.assertOwnsRun(owner, runId);
     const run = this.run(runId);
     if (run.status !== expectedStatus) return false;
-    this.applyStatus(run, status);
+    await this.applyStatus(owner, run, status);
     return true;
   }
 
@@ -392,7 +409,10 @@ export class MemoryRunStore implements RunStore {
     this.run(runId).slimmed_at = slimmedAt;
   }
 
-  async markIndexedArtifactsExpired(_owner: OwnerScope, _runId: string): Promise<void> {}
+  async markIndexedArtifactsExpired(owner: OwnerScope, runId: string, reason: ArtifactExpiredReason, now: string): Promise<void> {
+    if (this.artifactStore === undefined || !this.ownsRun(owner, runId)) return;
+    await expireIndexedRun(this.artifactStore, owner, runId, reason, now);
+  }
 
   async markSlimmedIndexedArtifacts(owner: OwnerScope, runId: string): Promise<string[]> {
     this.assertOwnsRun(owner, runId);

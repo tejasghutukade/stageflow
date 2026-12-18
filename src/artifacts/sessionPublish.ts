@@ -72,9 +72,9 @@ const WORKER_PUBLISH_IPC_OVERHEAD_CHARS = 64 * 1024;
 /** The run reads artifact code needs. */
 export type ArtifactRunLookup = Pick<RunStore, "readRunIdentity">;
 
-/** What an in-session publish reads and writes. */
+/** What an in-session publish reads and writes. `agents` is absent when the Host has no agent store. */
 export type SessionPublishStores = PublishStores & {
-  agents: Pick<AgentStorePort, "getDefinition" | "getSession">;
+  agents?: Pick<AgentStorePort, "getDefinition" | "getSession">;
   runs: ArtifactRunLookup;
 };
 
@@ -89,7 +89,9 @@ async function sessionPublishHidden(stores: SessionPublishStores, context: Sessi
     }
   }
   const sessionId = context.source.sessionId;
-  return sessionId ? agentSessionIsEval(stores.agents, context.ownerScope, sessionId) : false;
+  if (!sessionId) return false;
+  // No agent store cannot say the session is not an eval session: hide, as a failed lookup does.
+  return stores.agents === undefined ? true : agentSessionIsEval(stores.agents, context.ownerScope, sessionId);
 }
 
 /** True for an agent session an eval opened (its artifacts are hidden). Fails closed when the lookup fails. */

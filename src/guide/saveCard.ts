@@ -10,8 +10,7 @@ import { surfaceKey } from "../genui/surface.js";
 import { toOperatorTool } from "../genui/adapters/operator.js";
 import type { McpToolDeps } from "../mcp/deps.js";
 import { consoleUrl } from "../mcp/writeTarget.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
+import { artifactPublishStores, hostArtifactStore } from "../runstore/createStore.js";
 import { guideContextOf } from "../operatorAgent/profiles/guideConfirm.js";
 import type { OperatorAgentTool, OperatorAgentToolContext } from "../operatorAgent/types.js";
 import { guideSurfacePolicy } from "./presentUi.js";
@@ -45,10 +44,10 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
   const policy = guideSurfacePolicy();
   const projectRoot = defaultAgentProjectRoot(deps.projectRoot ?? deps.cwd);
   const artifacts = async () => {
-    const db = sqliteConnectionFromStore(deps.store);
-    if (!db) return undefined;
+    const artifactStore = hostArtifactStore(deps.store, deps.artifacts);
+    if (!artifactStore) return undefined;
     return {
-      stores: sqlitePublishStores(db),
+      stores: artifactPublishStores(deps.store, artifactStore),
       roots: await runEffect(
         Effect.tryPromise({
           try: () => catalogRootsForArtifacts(deps.store),

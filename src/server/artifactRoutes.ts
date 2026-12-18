@@ -2,8 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import type { RunStore } from "../runstore/port.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
+import { artifactPublishStores, hostArtifactStore } from "../runstore/createStore.js";
 import { getRequestOwner } from "../owner/context.js";
 import { ArtifactContentError, readArtifactContent, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
 import { isLiveHtmlKind, isLiveKind } from "../artifacts/kinds.js";
@@ -494,19 +493,18 @@ export async function handleArtifactRoutes(
     json(res, 405, { error: "Method not allowed", code: "artifact.invalid_shape" });
     return true;
   }
-  const db = sqliteConnectionFromStore(store);
-  if (db === undefined) {
+  const artifactStore = hostArtifactStore(store, services);
+  if (artifactStore === undefined) {
     json(res, 503, { error: "Artifact index is unavailable", code: "artifact.store_unavailable" });
     return true;
   }
-  const artifactStore = sqliteArtifactStore(db);
   const requestOwner = getRequestOwner();
   try {
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     if (list && method === "POST") {
       const request = publishRequestFromBody(await readLimitedJson(req), roots);
       const published = await artifactCall(() =>
-        publishArtifact(sqlitePublishStores(db), {
+        publishArtifact(artifactPublishStores(store, artifactStore), {
           ...request,
           ownerScope: requestOwner,
           catalog: services.catalog,
@@ -567,7 +565,7 @@ export async function handleArtifactRoutes(
     }
     if (record && method === "DELETE") {
       const deleted = await artifactCall(() =>
-        deletePublishedArtifact(sqliteArtifactStore(db), requestOwner, ownerKey, id, projectRoot, roots, services.refresh),
+        deletePublishedArtifact(artifactStore, requestOwner, ownerKey, id, projectRoot, roots, services.refresh),
       );
       json(res, 200, deleted);
       return true;
@@ -599,7 +597,7 @@ export async function handleArtifactRoutes(
         try {
           const result = await artifactCall(() =>
             services.queries.queryBinding(
-              db,
+              artifactStore,
               {
                 owner: requestOwner,
                 projectRoot: root?.path ?? artifact.project.id,
@@ -637,7 +635,7 @@ export async function handleArtifactRoutes(
       try {
         const result = await artifactCall(() =>
           services.refresh.refreshArtifact(
-            db,
+            artifactStore,
             {
               owner: requestOwner,
               projectRoot: root?.path ?? artifact.project.id,

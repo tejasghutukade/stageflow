@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type Database from "better-sqlite3";
 import { scrubSecrets, SECRET_KEY_RE } from "../compaction/scrub.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import type { FunctionDefinition } from "../config/loadFunction.js";
@@ -27,7 +26,6 @@ import {
 import { createRefreshShare, type RefreshShare, type RefreshShareOptions } from "./refreshShare.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 
 export type ArtifactRefreshDeps = {
   owner: OwnerScope;
@@ -201,13 +199,13 @@ export type ArtifactRefresh = {
   refreshLockHeld(key: string): boolean;
   withRefreshLock<T>(key: string, fn: () => Promise<T>, kind?: RefreshLockKind): Promise<T>;
   refreshArtifact(
-    db: Database.Database,
+    artifacts: ArtifactStorePort,
     deps: ArtifactRefreshDeps,
     key: string,
     options?: ArtifactRefreshOptions,
   ): Promise<ArtifactRefreshResult>;
   recoverRefreshingArtifacts(
-    db: Database.Database,
+    artifacts: ArtifactStorePort,
     owner: OwnerScope,
     scope?: RecoverRefreshingScope,
     nowMs?: number,
@@ -239,10 +237,10 @@ export function createArtifactRefresh(
       state.queues.size === 0,
     refreshLockHeld: (key) => refreshLockHeld(state, key),
     withRefreshLock: (key, fn, kind) => withRefreshLock(state, key, fn, kind),
-    refreshArtifact: (db, deps, key, options) =>
-      runRefreshArtifact(state, share, catalog, db, withHostFunctions(deps, functions), key, options),
-    recoverRefreshingArtifacts: (db, owner, scope, nowMs) =>
-      recoverRefreshingArtifacts(db, owner, scope, nowMs, heldRefreshKeys(state)),
+    refreshArtifact: (artifacts, deps, key, options) =>
+      runRefreshArtifact(state, share, catalog, artifacts, withHostFunctions(deps, functions), key, options),
+    recoverRefreshingArtifacts: (artifacts, owner, scope, nowMs) =>
+      recoverRefreshingArtifacts(artifacts, owner, scope, nowMs, heldRefreshKeys(state)),
   };
 }
 
@@ -351,11 +349,6 @@ function viewOf(row: SnapshotRow): ArtifactSnapshotView {
   };
 }
 
-/** Artifact rows go through the store; the handle stays for the functions tables a refresh runs. */
-function artifactsOf(db: Database.Database): ArtifactStorePort {
-  return sqliteArtifactStore(db);
-}
-
 function loadRow(artifacts: ArtifactStorePort, owner: OwnerScope, key: string): Promise<ArtifactLiveRow | undefined> {
   return artifacts.getLiveRow(owner, key);
 }
@@ -459,12 +452,12 @@ export async function loadPinnedFunction(
 export type ArtifactRefreshOptions = RefreshShareOptions;
 
 async function capacityRefreshResult(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
 ): Promise<ArtifactRefreshResult> {
-  const row = assertLiveRow(await loadRow(artifactsOf(db), deps.owner, key), deps.projectRoot, deps.projectId);
+  const row = assertLiveRow(await loadRow(artifacts, deps.owner, key), deps.projectRoot, deps.projectId);
   const manifest = loadStoredLiveBindings(row.manifest_json);
   const bindings = manifest?.bindings ?? [];
   const selected = manifest ? [...selectBindings(manifest, options.bindingIds, options.bindingIdsIssuePath ?? "bindingIds")] : [];
@@ -473,7 +466,7 @@ async function capacityRefreshResult(
     if (index >= 0) selected.splice(index, 1);
   }
   const bindingIds = selected.length > 0 ? selected : ["artifact"];
-  const snapshots = currentSnapshots(await snapshotRows(artifactsOf(db), deps.owner, key, bindings), bindings).map((snapshot) => ({
+  const snapshots = currentSnapshots(await snapshotRows(artifacts, deps.owner, key, bindings), bindings).map((snapshot) => ({
     ...snapshot,
     source: "cache" as const,
   }));
@@ -488,13 +481,13 @@ async function capacityRefreshResult(
 }
 
 async function freshIfStaleResult(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
 ): Promise<ArtifactRefreshResult | undefined> {
   if (options.ifStale !== true) return undefined;
-  const row = await loadRow(artifactsOf(db), deps.owner, key);
+  const row = await loadRow(artifacts, deps.owner, key);
   if (!row || row.deleted_at || !projectMatches(row.project_root_id, deps.projectRoot, deps.projectId)) return undefined;
   if (!isLiveKind(row.kind) || row.status === "expired") return undefined;
   const manifest = loadStoredLiveBindings(row.manifest_json);
@@ -506,7 +499,7 @@ async function freshIfStaleResult(
     return undefined;
   }
   for (const id of options.skipBindingIds ?? []) selected.delete(id);
-  const existingRows = await snapshotRows(artifactsOf(db), deps.owner, key, manifest.bindings);
+  const existingRows = await snapshotRows(artifacts, deps.owner, key, manifest.bindings);
   const nowIso = (deps.now ?? (() => new Date().toISOString()))();
   const ttl = effectiveTtlSeconds(manifest.refresh);
   const sources = new Map<string, ArtifactSnapshotSource>();
@@ -529,7 +522,7 @@ async function runRefreshArtifact(
   state: RefreshLockState,
   share: RefreshShare,
   catalog: BindingCatalog,
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions = {},
@@ -537,30 +530,30 @@ async function runRefreshArtifact(
   return share.coordinateRefresh(
     key,
     options,
-    () => withRefreshLock(state, key, () => refreshLocked(db, deps, key, options, catalog)),
-    (next) => runRefreshArtifact(state, share, catalog, db, deps, key, next),
+    () => withRefreshLock(state, key, () => refreshLocked(artifacts, deps, key, options, catalog)),
+    (next) => runRefreshArtifact(state, share, catalog, artifacts, deps, key, next),
     {
-      onCapacity: () => capacityRefreshResult(db, deps, key, options),
-      freshCache: () => freshIfStaleResult(db, deps, key, options),
+      onCapacity: () => capacityRefreshResult(artifacts, deps, key, options),
+      freshCache: () => freshIfStaleResult(artifacts, deps, key, options),
     },
   );
 }
 
-function forceTerminal(db: Database.Database, owner: OwnerScope, key: string): Promise<void> {
-  return artifactsOf(db).forceRefreshTerminal(owner, key);
+function forceTerminal(artifacts: ArtifactStorePort, owner: OwnerScope, key: string): Promise<void> {
+  return artifacts.forceRefreshTerminal(owner, key);
 }
 
 export type RecoverRefreshingScope = "startup" | "sweep";
 
 export function recoverRefreshingArtifacts(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   owner: OwnerScope,
   scope: RecoverRefreshingScope = "startup",
   nowMs: number = Date.now(),
   heldKeys: readonly string[] = [],
 ): Promise<number> {
-  if (scope === "startup") return artifactsOf(db).recoverRefreshing(owner, { scope: "startup" });
-  return artifactsOf(db).recoverRefreshing(owner, {
+  if (scope === "startup") return artifacts.recoverRefreshing(owner, { scope: "startup" });
+  return artifacts.recoverRefreshing(owner, {
     scope: "sweep",
     staleBefore: new Date(nowMs - REFRESH_RECOVERY_STALE_MS).toISOString(),
     heldKeys,
@@ -590,7 +583,7 @@ function finishRefreshResult(result: ArtifactRefreshResult): ArtifactRefreshResu
 }
 
 async function refreshLocked(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   options: ArtifactRefreshOptions,
@@ -598,7 +591,7 @@ async function refreshLocked(
 ): Promise<ArtifactRefreshResult> {
   let markedRefreshing = false;
   try {
-    const row = assertLiveRow(await loadRow(artifactsOf(db), deps.owner, key), deps.projectRoot, deps.projectId);
+    const row = assertLiveRow(await loadRow(artifacts, deps.owner, key), deps.projectRoot, deps.projectId);
     const manifest = loadStoredLiveBindings(row.manifest_json);
     if (!manifest) {
       throw new ArtifactPublishError(400, "artifact.invalid_shape", "Live artifact manifest is not valid", [
@@ -616,7 +609,7 @@ async function refreshLocked(
     const runnable = new Set<string>();
     const nowIso = now();
     const ttl = effectiveTtlSeconds(manifest.refresh);
-    const existingRows = await snapshotRows(artifactsOf(db), deps.owner, key, manifest.bindings);
+    const existingRows = await snapshotRows(artifacts, deps.owner, key, manifest.bindings);
     for (const binding of manifest.bindings) {
       if (!selected.has(binding.id)) continue;
       if (options.ifStale === true && !snapshotNeedsRefresh(snapshotFor(existingRows, binding), nowIso, ttl)) {
@@ -635,7 +628,7 @@ async function refreshLocked(
         errors: [],
       });
     }
-    await artifactsOf(db).markRefreshing(deps.owner, key, nowIso);
+    await artifacts.markRefreshing(deps.owner, key, nowIso);
     markedRefreshing = true;
 
     const errors: Array<{ binding_id: string; code: string }> = [];
@@ -655,7 +648,7 @@ async function refreshLocked(
     }
 
     const lastError = errors[0]?.code ?? null;
-    const written = await artifactsOf(db).storeRefresh(deps.owner, key, {
+    const written = await artifacts.storeRefresh(deps.owner, key, {
       project: { projectRoot: deps.projectRoot, ...(deps.projectId !== undefined ? { projectId: deps.projectId } : {}) },
       startedVersion,
       fetchedAt: now(),
@@ -676,7 +669,7 @@ async function refreshLocked(
             result: {
               status: written.status,
               snapshots: annotateSnapshots(
-                currentSnapshots(await snapshotRows(artifactsOf(db), deps.owner, key, manifest.bindings), manifest.bindings),
+                currentSnapshots(await snapshotRows(artifacts, deps.owner, key, manifest.bindings), manifest.bindings),
                 sources,
               ),
               last_refreshed_at: written.last_refreshed_at,
@@ -690,13 +683,13 @@ async function refreshLocked(
       throw new ArtifactQueryError(404, "artifact.not_found", "Artifact not found");
     }
     if (stored.kind === "superseded") {
-      return await readArtifactSnapshots(artifactsOf(db), deps.owner, key, deps.projectRoot, deps.projectId);
+      return await readArtifactSnapshots(artifacts, deps.owner, key, deps.projectRoot, deps.projectId);
     }
     return finishRefreshResult(stored.result);
   } finally {
     if (markedRefreshing) {
       try {
-        await forceTerminal(db, deps.owner, key);
+        await forceTerminal(artifacts, deps.owner, key);
       } catch {
         // The original failure is the one the caller sees.
       }

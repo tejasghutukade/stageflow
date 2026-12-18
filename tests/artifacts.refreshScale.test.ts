@@ -242,14 +242,14 @@ describe("refresh at scale", () => {
       return okView({ fn: input.functionId });
     };
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke, now };
-    const missing = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true });
+    const missing = await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key, { ifStale: true });
     expect(calls).toEqual(["revenue_by_week", "totals"]);
     expect(missing.snapshots.every((snapshot) => snapshot.source === "executed")).toBe(true);
     const stamped = db.prepare(`SELECT last_refreshed_at AS at FROM artifacts WHERE key = ?`).get(key) as { at: string };
     const invocations = () =>
       (db.prepare(`SELECT COUNT(*) AS c FROM function_invocations`).get() as { c: number }).c;
     expect(invocations()).toBe(0);
-    const fresh = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, now }, key, { ifStale: true });
+    const fresh = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, now }, key, { ifStale: true });
     expect(invocations()).toBe(0);
     expect(fresh.snapshots.every((snapshot) => snapshot.source === "cache")).toBe(true);
     expect(db.prepare(`SELECT last_refreshed_at AS at FROM artifacts WHERE key = ?`).get(key)).toEqual(stamped);
@@ -257,13 +257,13 @@ describe("refresh at scale", () => {
 
     nowMs += 30_000;
     calls.length = 0;
-    const exact = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true });
+    const exact = await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key, { ifStale: true });
     expect(calls).toEqual([]);
     expect(exact.snapshots.every((snapshot) => snapshot.source === "cache")).toBe(true);
 
     nowMs += 1_000;
     calls.length = 0;
-    const older = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["rows"] });
+    const older = await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key, { ifStale: true, bindingIds: ["rows"] });
     expect(calls).toEqual(["revenue_by_week"]);
     expect(older.snapshots.find((snapshot) => snapshot.binding_id === "rows")?.source).toBe("executed");
     expect(older.snapshots.find((snapshot) => snapshot.binding_id === "totals")?.source).toBeUndefined();
@@ -271,7 +271,7 @@ describe("refresh at scale", () => {
     db.prepare(`UPDATE artifact_snapshots SET status = 'error', error_code = 'exception' WHERE artifact_key = ? AND binding_id = 'totals'`).run(key);
     calls.length = 0;
     nowMs += 1_000;
-    const failed = await services.refresh.refreshArtifact(db, deps, key, { ifStale: true, bindingIds: ["totals"] });
+    const failed = await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key, { ifStale: true, bindingIds: ["totals"] });
     expect(calls).toEqual(["totals"]);
     expect(failed.snapshots.find((snapshot) => snapshot.binding_id === "totals")?.source).toBe("executed");
   });
@@ -287,12 +287,12 @@ describe("refresh at scale", () => {
       calls += 1;
       return okView();
     };
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key);
     nowMs += 300_000;
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key, { ifStale: true });
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key, { ifStale: true });
     expect(calls).toBe(1);
     nowMs += 1;
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key, { ifStale: true });
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke, now }, key, { ifStale: true });
     expect(calls).toBe(2);
   });
 
@@ -314,7 +314,7 @@ describe("refresh at scale", () => {
       return okView({ fn: input.functionId });
     };
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke };
-    const viewers = Promise.all(Array.from({ length: 12 }, () => services.refresh.refreshArtifact(db, deps, key, { ifStale: true })));
+    const viewers = Promise.all(Array.from({ length: 12 }, () => services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key, { ifStale: true })));
     const started = Date.now();
     while (calls.filter((id) => id === "revenue_by_week").length < 1) {
       if (Date.now() - started > 5000) break;
@@ -338,9 +338,9 @@ describe("refresh at scale", () => {
       if (input.functionId === "revenue_by_week") await rowsGate;
       return okView();
     };
-    const rowsOnly = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: second }, key, { bindingIds: ["rows"], ifStale: true });
+    const rowsOnly = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: second }, key, { bindingIds: ["rows"], ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const both = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: second }, key, { bindingIds: ["rows", "totals"], ifStale: true });
+    const both = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: second }, key, { bindingIds: ["rows", "totals"], ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(secondCalls.filter((id) => id === "revenue_by_week")).toHaveLength(1);
     releaseRows();
@@ -364,10 +364,10 @@ describe("refresh at scale", () => {
       await gate;
       return { ...okView(), ok: false, value: undefined, code: "exception", status: "failed" as const };
     };
-    const leader = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
-    const joined = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const leader = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
+    const joined = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     const aborted = new AbortController();
-    const quitting = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, {
+    const quitting = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, {
       ifStale: true,
       signal: aborted.signal,
     });
@@ -384,14 +384,14 @@ describe("refresh at scale", () => {
     const throwGate = new Promise<void>((resolve) => {
       releaseThrow = resolve;
     });
-    const failing = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project,
+    const failing = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
       invoke: async () => {
         await throwGate;
         db.prepare(`UPDATE artifacts SET deleted_at = '2026-11-24T00:00:00.000Z' WHERE key = ?`).run(key);
         return okView();
       },
     }, key, { ifStale: true });
-    const partner = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const partner = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
     releaseThrow();
     const outcomes = await Promise.allSettled([failing, partner]);
@@ -408,10 +408,10 @@ describe("refresh at scale", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
     for (let index = 0; index < 20; index += 1) {
-      await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, `${key}-missing-${index}`).catch((error) => error);
+      await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, `${key}-missing-${index}`).catch((error) => error);
     }
     await expect(
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, now: () => { throw new Error("clock"); }, invoke: async () => okView() }, key),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, now: () => { throw new Error("clock"); }, invoke: async () => okView() }, key),
     ).rejects.toThrow(/clock/);
     expect(services.refresh.refreshShareIdle()).toBe(true);
 
@@ -425,10 +425,10 @@ describe("refresh at scale", () => {
       await gate;
       return okView();
     };
-    const first = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
+    const first = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const waiting = Array.from({ length: 40 }, () =>
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => { calls += 1; return okView(); } }, key, { ifStale: true }),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => { calls += 1; return okView(); } }, key, { ifStale: true }),
     );
     release();
     const results = await Promise.all([first, ...waiting]);
@@ -448,14 +448,14 @@ describe("refresh at scale", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const slow = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project,
+    const slow = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
       invoke: async () => {
         await gate;
         return okView();
       },
     }, key, { bindingIds: ["rows"] });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const other = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { bindingIds: ["totals"] }).catch((error) => error);
+    const other = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { bindingIds: ["totals"] }).catch((error) => error);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const deleted = deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots, services.refresh);
     release();
@@ -469,14 +469,14 @@ describe("refresh at scale", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
     const limited = async () => ({ ...okView(), ok: false, value: undefined, code: "resource_limit", status: "failed" as const });
-    const empty = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: limited }, key);
+    const empty = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: limited }, key);
     expect(empty.status).toBe("error");
     expect(empty.last_error_code).toBe("artifact.resource_limit");
     expect(empty.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
     expect(empty.snapshots).toEqual([]);
     expect(refreshHttpStatus(empty)).toBe(503);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
-    const again = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: limited }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
+    const again = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: limited }, key);
     expect(again.status).toBe("stale");
     expect(again.last_error_code).toBe("artifact.resource_limit");
     expect(again.retry_after_seconds).toBe(30);
@@ -508,10 +508,10 @@ describe("refresh at scale", () => {
       calls += 1;
       return okView({ weeks: 9 });
     };
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     calls = 0;
     const cached = await Promise.all(
-      Array.from({ length: 100 }, () => services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true })),
+      Array.from({ length: 100 }, () => services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true })),
     );
     expect(calls).toBe(0);
     expect(cached.every((result) => result.snapshots[0]?.source === "cache" && result.snapshots[0]?.value)).toBe(true);
@@ -549,7 +549,7 @@ describe("refresh at scale", () => {
     const { store, project } = await setup();
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project, [{ id: "rows", function: "revenue_by_week" }]);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 4 }) }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 4 }) }, key);
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -560,10 +560,10 @@ describe("refresh at scale", () => {
       await gate;
       return okView({ weeks: 4 });
     };
-    const running = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const running = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     const started = Date.now();
     while (calls < 1 && Date.now() - started < 5000) await new Promise((resolve) => setTimeout(resolve, 10));
-    const flood = Array.from({ length: 100 }, () => services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key));
+    const flood = Array.from({ length: 100 }, () => services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key));
     const settled: Array<Awaited<ReturnType<typeof refreshArtifact>> | "pending"> = Array.from({ length: 100 }, () => "pending");
     flood.forEach((promise, index) => {
       void promise.then((result) => {
@@ -613,9 +613,9 @@ describe("refresh at scale", () => {
       await gate;
       return okView();
     };
-    const running = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const running = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 10));
-    const queued = Array.from({ length: 32 }, () => services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key));
+    const queued = Array.from({ length: 32 }, () => services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key));
     const pathName = refreshPath(project);
     setArtifactRouteRefreshInvokeForTests(invoke);
     const refused = await call(store, "POST", pathName, {});
@@ -643,18 +643,18 @@ describe("refresh at scale", () => {
       await gate;
       return okView({ weeks: 2 });
     };
-    const leader = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
+    const leader = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { ifStale: true });
     while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 10));
     const controllers = Array.from({ length: REFRESH_JOINERS_PER_FLIGHT }, () => new AbortController());
     const joiners = controllers.map((controller) =>
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true, signal: controller.signal }),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true, signal: controller.signal }),
     );
     const started = Date.now();
     while (services.refresh.share.refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - started < 5000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(services.refresh.share.refreshJoinerCount(key)).toBe(REFRESH_JOINERS_PER_FLIGHT);
-    const blocked = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const blocked = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     expect(blocked.status).toBe("error");
     expect(blocked.snapshots).toEqual([]);
     expect(blocked.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
@@ -662,7 +662,7 @@ describe("refresh at scale", () => {
     expect(refreshHttpStatus(blocked)).toBe(503);
     controllers[0]?.abort();
     await expect(joiners[0]).rejects.toMatchObject({ name: "AbortError" });
-    const admitted = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
+    const admitted = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { ifStale: true });
     const joinedAt = Date.now();
     while (services.refresh.share.refreshJoinerCount(key) < REFRESH_JOINERS_PER_FLIGHT && Date.now() - joinedAt < 5000) {
       await new Promise((resolve) => setTimeout(resolve, 10));

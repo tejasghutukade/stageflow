@@ -1,12 +1,12 @@
 import { getRequestOwner } from "../owner/context.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { isHtmlContentPath, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artifacts/content.js";
 import { artifactMediaType, classifyArtifactContent, readRunArtifact, readRunArtifactBytes } from "../runread/readArtifact.js";
 import { getRunDiff, listCheckoutChanges, readCheckoutFileBytes } from "../runread/checkout.js";
 import { readStageVerificationHistory } from "../runstore/verificationHistory.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { hostArtifactStore } from "../runstore/createStore.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import { buildRunExportPayload, runDetailWithRedactedManifest } from "../runstore/exportRunPayload.js";
 import { buildDebugBundle } from "../runstore/debugBundle.js";
 import { publishedArtifactsForRun } from "../artifacts/sessionPublish.js";
@@ -17,13 +17,13 @@ import { runsGetCall, type Json, decodePathSegment } from "./routeSupport.js";
 
 async function withPublishedStageArtifacts<T extends { stages?: Array<{ stage_id: string }> }>(
   store: RunStore,
+  artifacts: ArtifactStorePort | undefined,
   runId: string,
   detail: T,
 ): Promise<T> {
-  const db = sqliteConnectionFromStore(store);
-  if (!db || !Array.isArray(detail.stages)) return detail;
+  if (!artifacts || !Array.isArray(detail.stages)) return detail;
   try {
-    const grouped = await publishedArtifactsForRun({ artifacts: sqliteArtifactStore(db), runs: store }, getRequestOwner(), runId);
+    const grouped = await publishedArtifactsForRun({ artifacts, runs: store }, getRequestOwner(), runId);
     if (grouped.size === 0) return detail;
     return {
       ...detail,
@@ -49,7 +49,7 @@ export async function handleRunReadRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore },
+  deps: { store: RunStore; artifacts?: ArtifactStorePort },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -270,7 +270,7 @@ export async function handleRunReadRoutes(
     if (rest && !rest.includes("/")) {
       try {
         const detail = await runsGetCall(() => store.readRun(getRequestOwner(), decodePathSegment(rest)));
-        json(res, 200, await withPublishedStageArtifacts(store, decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
+        json(res, 200, await withPublishedStageArtifacts(store, deps.artifacts ?? hostArtifactStore(store), decodePathSegment(rest), runDetailWithRedactedManifest(detail)));
       } catch (err) {
         const mapped = mapStoreLookupError(err, { policy: "run" });
         json(res, 404, { error: mapped.error });

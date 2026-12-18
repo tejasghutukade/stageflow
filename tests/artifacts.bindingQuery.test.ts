@@ -245,36 +245,36 @@ describe("binding query", () => {
       const args = (input.input as { input?: { weeks?: number } }).input;
       return okView({ weeks: args?.weeks ?? 0 });
     });
-    const overridden = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
+    const overridden = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
       bindingId: "rows",
       args: { weeks: 4 },
     });
     expect(overridden.snapshot?.value).toEqual({ weeks: 4 });
     expect(overridden.snapshot?.source).toBe("executed");
     expect(overridden.args_hash).toBe(argsHash({ weeks: 4 }));
-    const open = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
+    const open = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
       bindingId: "open",
       args: { region: "us" },
     });
     expect(open.errors).toEqual([]);
     expect(seen.at(-1)).toMatchObject({ input: { weeks: 12, region: "us" } });
-    await expect(services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { "bad-key": 1 } })).rejects.toMatchObject({
+    await expect(services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { "bad-key": 1 } })).rejects.toMatchObject({
       code: "artifact.binding_args_invalid",
     });
     let deep: unknown = 1;
     for (let i = 0; i < 8; i += 1) deep = { n: deep };
-    await expect(services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: deep as Record<string, unknown> })).rejects.toMatchObject({
+    await expect(services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: deep as Record<string, unknown> })).rejects.toMatchObject({
       code: "artifact.binding_args_invalid",
     });
     const many: Record<string, unknown> = {};
     for (let i = 0; i < 17; i += 1) many[`k${i}`] = 1;
-    await expect(services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: many })).rejects.toMatchObject({
+    await expect(services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: many })).rejects.toMatchObject({
       code: "artifact.binding_args_invalid",
     });
     await expect(
-      services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { note: "x".repeat(9000) } }),
+      services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { note: "x".repeat(9000) } }),
     ).rejects.toMatchObject({ code: "artifact.binding_args_invalid" });
-    await expect(services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: "no" } as unknown as Record<string, unknown> })).rejects.toMatchObject({
+    await expect(services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: "no" } as unknown as Record<string, unknown> })).rejects.toMatchObject({
       code: "artifact.binding_args_invalid",
       issues: [expect.objectContaining({ path: expect.stringContaining("weeks") })],
     });
@@ -287,12 +287,12 @@ describe("binding query", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project);
     const invoke = vi.fn(async () => okView({ weeks: 4 }));
-    const variant = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
+    const variant = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(variant.errors).toEqual([]);
     expect(statusOf(db, key)).toEqual({ live_status: null, last_error_code: null, last_refreshed_at: null });
     const before = statusOf(db, key);
     invoke.mockResolvedValue(okView({ weeks: 12 }));
-    const defaults = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 12 } });
+    const defaults = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 12 } });
     expect(defaults.snapshot?.source).toBe("executed");
     expect(defaults.args_hash).toBe(argsHash({ weeks: 12 }));
     const after = statusOf(db, key);
@@ -300,7 +300,7 @@ describe("binding query", () => {
     expect(after.last_refreshed_at).toEqual(expect.any(String));
     expect(after.last_error_code).toBeNull();
     invoke.mockResolvedValue(okView({ weeks: 9 }));
-    await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 9 } });
+    await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 9 } });
     expect(statusOf(db, key)).toEqual(after);
     expect(before.last_refreshed_at).toBeNull();
     expect(db.prepare(`SELECT COUNT(*) AS c FROM runs`).get()).toEqual({ c: 0 });
@@ -317,18 +317,18 @@ describe("binding query", () => {
       return okView({ weeks });
     });
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke, now };
-    const first = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 4 } });
-    const second = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 4 } });
+    const first = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 4 } });
+    const second = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(second.snapshot?.source).toBe("cache");
     expect(second.snapshot?.fetched_at).toBe(first.snapshot?.fetched_at);
     expect(invoke).toHaveBeenCalledTimes(1);
-    const other = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 5 } });
+    const other = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 5 } });
     expect(other.snapshot?.source).toBe("executed");
     expect(other.args_hash).not.toBe(first.args_hash);
     expect(rowsOf(db, key)).toHaveLength(2);
     expect(invoke).toHaveBeenCalledTimes(2);
     clock += 31_000;
-    const stale = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 4 } });
+    const stale = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(stale.snapshot?.source).toBe("executed");
     expect(invoke).toHaveBeenCalledTimes(3);
     let release!: () => void;
@@ -340,7 +340,7 @@ describe("binding query", () => {
       return okView({ weeks: 7 });
     });
     const pending = Array.from({ length: 12 }, () =>
-      services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 7 } }),
+      services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 7 } }),
     );
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(4));
     release();
@@ -360,7 +360,7 @@ describe("binding query", () => {
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke, now };
     const hashes: string[] = [];
     for (let weeks = 40; weeks <= 40 + VARIANT_SNAPSHOTS_PER_BINDING; weeks += 1) {
-      const result = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks } });
+      const result = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks } });
       expect(result.errors).toEqual([]);
       hashes.push(result.args_hash);
     }
@@ -378,18 +378,18 @@ describe("binding query", () => {
          ) VALUES (?, 'rows', ?, '{"weeks":1}', ?, 1, 'ok', NULL)`,
       ).run(key, hash, tieAt);
     }
-    await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke, now: () => tieAt }, key, { bindingId: "rows", args: { weeks: 80 } });
+    await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke, now: () => tieAt }, key, { bindingId: "rows", args: { weeks: 80 } });
     const afterTie = rowsOf(db, key).map((row) => row.args_hash);
     expect(afterTie).not.toContain("00");
     expect(afterTie).toContain("01");
     expect(afterTie).toHaveLength(VARIANT_SNAPSHOTS_PER_BINDING);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) }, key, { bindingIds: ["rows"] });
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) }, key, { bindingIds: ["rows"] });
     expect(rowsOf(db, key).some((row) => row.args_hash === argsHash({ weeks: 12 }))).toBe(true);
     expect(rowsOf(db, key).length).toBeGreaterThan(1);
     await publish(store, project, { program: 'root = TextContent("next")\n' });
     const republished = rowsOf(db, key);
     expect(republished.map((row) => row.args_hash)).toEqual([argsHash({ weeks: 12 })]);
-    await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 3 } });
+    await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 3 } });
     expect(rowsOf(db, key)).toHaveLength(2);
     const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
     await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots);
@@ -402,7 +402,7 @@ describe("binding query", () => {
     const key = await publish(store, project);
     const invoke = vi.fn(async () => okView({ weeks: 1 }));
     for (let weeks = 40; weeks < 40 + VARIANT_EXECUTIONS_PER_MINUTE; weeks += 1) {
-      const result = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks } });
+      const result = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks } });
       expect(result.errors).toEqual([]);
     }
     setArtifactRouteRefreshInvokeForTests(invoke);
@@ -415,7 +415,7 @@ describe("binding query", () => {
     expect(invoke).toHaveBeenCalledTimes(VARIANT_EXECUTIONS_PER_MINUTE);
     services.queries = createBindingQuery(services.refresh);
     for (let weeks = 100; weeks < 100 + VARIANT_EXECUTIONS_PER_MINUTE; weeks += 1) {
-      await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks } });
+      await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks } });
     }
     const again = await call(store, "POST", queryPath(project), { binding_id: "rows", args: { weeks: 129 }, ifStale: false });
     expect(again.status).toBe(200);
@@ -433,10 +433,10 @@ describe("binding query", () => {
     });
     const callsBefore = held.mock.calls.length;
     const pending = Array.from({ length: VIEWER_EXECUTIONS_GLOBAL }, (_, index) =>
-      services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: held }, key, { bindingId: "rows", args: { weeks: 200 + index } }),
+      services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: held }, key, { bindingId: "rows", args: { weeks: 200 + index } }),
     );
     await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(callsBefore + VIEWER_EXECUTIONS_GLOBAL));
-    const overflow = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: held }, key, {
+    const overflow = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: held }, key, {
       bindingId: "rows",
       args: { weeks: 250 },
     });
@@ -452,12 +452,12 @@ describe("binding query", () => {
     expect(failed.status).toBe(503);
     expect(failed.body?.snapshot).toBeNull();
     expect(failed.body?.errors).toEqual([{ binding_id: "rows", code: "artifact.resource_limit" }]);
-    const stored = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 62 }) }, key, {
+    const stored = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 62 }) }, key, {
       bindingId: "rows",
       args: { weeks: 62 },
     });
     expect(stored.snapshot?.source).toBe("executed");
-    const full = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: queued }, key, {
+    const full = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: queued }, key, {
       bindingId: "rows",
       args: { weeks: 62 },
       ifStale: false,
@@ -474,7 +474,7 @@ describe("binding query", () => {
     const db = sqliteConnectionFromStore(store)!;
     const key = await publish(store, project);
     const invoke = vi.fn(async () => okView());
-    await expect(services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "missing" })).rejects.toMatchObject({
+    await expect(services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "missing" })).rejects.toMatchObject({
       code: "artifact.invalid_shape",
       status: 400,
     });
@@ -510,7 +510,7 @@ describe("binding query", () => {
     expect(refused.body?.errors).toEqual([{ binding_id: "rows", code: "artifact.binding_not_read_only" }]);
     expect(invoke).not.toHaveBeenCalled();
     await writeFile(functionFilePath(project, "revenue_by_week"), "");
-    const gone = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
+    const gone = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(gone.errors[0]?.code).toBe("artifact.binding_unknown_function");
     expect(invoke).not.toHaveBeenCalled();
     await writeFunction(project, "revenue_by_week", toolSource("{ network: [] }"));
@@ -523,7 +523,7 @@ stages:
       functions: []
 `,
     );
-    const ungranted = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
+    const ungranted = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(ungranted.errors[0]?.code).toBe("artifact.binding_not_granted");
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -538,7 +538,7 @@ stages:
       lookup: async () => ["203.0.113.10"],
     });
     const result = await services.queries.queryBinding(
-      db,
+      sqliteArtifactStore(db),
       {
         owner: LOCAL_OWNER,
         projectRoot: project,
@@ -569,7 +569,7 @@ stages:
     const logSpy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
       logs.push(args.map(String).join(" "));
     });
-    const scrubbed = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: (root, input) => invoker.call(root, input) }, key, {
+    const scrubbed = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: (root, input) => invoker.call(root, input) }, key, {
       bindingId: "rows",
       args: { weeks: 6 },
     });
@@ -599,7 +599,7 @@ stages:
       return okView({ weeks: 9 });
     });
     const pending = Array.from({ length: 20 }, () =>
-      services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 9 }, ifStale: false }),
+      services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 9 }, ifStale: false }),
     );
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -608,7 +608,7 @@ stages:
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(joined.every((result) => result === joined[0])).toBe(true);
     expect(joined[0]?.snapshot?.source).toBe("executed");
-    const again = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
+    const again = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, {
       bindingId: "rows",
       args: { weeks: 9 },
       ifStale: false,
@@ -635,17 +635,17 @@ stages:
     });
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke };
     const pending = Array.from({ length: VIEWER_EXECUTIONS_GLOBAL }, (_, index) =>
-      services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 400 + index } }),
+      services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 400 + index } }),
     );
     await vi.waitFor(() => expect(admitted).toHaveLength(VIEWER_EXECUTIONS_GLOBAL));
-    const refresh = services.refresh.refreshArtifact(db, deps, other, { bindingIds: ["rows"] });
+    const refresh = services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, other, { bindingIds: ["rows"] });
     await vi.waitFor(() => expect(admitted).toContain(12));
     expect(admitted.filter((weeks) => weeks === 12)).toEqual([12]);
-    const extra = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 499 } });
+    const extra = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 499 } });
     expect(extra.errors).toEqual([{ binding_id: "rows", code: "artifact.resource_limit" }]);
     expect(extra.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
     expect(admitted).not.toContain(499);
-    const forced = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", ifStale: false });
+    const forced = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", ifStale: false });
     expect(forced.errors).toEqual([{ binding_id: "rows", code: "artifact.resource_limit" }]);
     expect(admitted.filter((weeks) => weeks === 12)).toEqual([12]);
     release();
@@ -666,7 +666,7 @@ stages:
     const deps = { owner: LOCAL_OWNER, projectRoot: project, invoke, now };
     for (let artifact = 0; artifact < 4; artifact += 1) {
       for (let n = 0; n < VARIANT_EXECUTIONS_PER_MINUTE; n += 1) {
-        const result = await services.queries.queryBinding(db, deps, keys[artifact]!, {
+        const result = await services.queries.queryBinding(sqliteArtifactStore(db), deps, keys[artifact]!, {
           bindingId: "rows",
           args: { weeks: 1_000 + artifact * 100 + n },
         });
@@ -674,15 +674,15 @@ stages:
       }
     }
     expect(invoke).toHaveBeenCalledTimes(VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL);
-    const blocked = await services.queries.queryBinding(db, deps, keys[4]!, { bindingId: "rows", args: { weeks: 3 } });
+    const blocked = await services.queries.queryBinding(sqliteArtifactStore(db), deps, keys[4]!, { bindingId: "rows", args: { weeks: 3 } });
     expect(blocked.errors).toEqual([{ binding_id: "rows", code: "artifact.resource_limit" }]);
     expect(blocked.retry_after_seconds).toBe(REFRESH_RETRY_AFTER_SECONDS);
     expect(invoke).toHaveBeenCalledTimes(VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL);
-    const refreshed = await services.refresh.refreshArtifact(db, deps, keys[4]!, { bindingIds: ["rows"] });
+    const refreshed = await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, keys[4]!, { bindingIds: ["rows"] });
     expect(refreshed.errors).toEqual([]);
     expect(invoke).toHaveBeenCalledTimes(VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL + 1);
     clock += 61_000;
-    const later = await services.queries.queryBinding(db, deps, keys[4]!, { bindingId: "rows", args: { weeks: 4 } });
+    const later = await services.queries.queryBinding(sqliteArtifactStore(db), deps, keys[4]!, { bindingId: "rows", args: { weeks: 4 } });
     expect(later.errors).toEqual([]);
     expect(invoke).toHaveBeenCalledTimes(VIEWER_VARIANT_EXECUTIONS_PER_MINUTE_GLOBAL + 2);
   }, 60_000);
@@ -693,14 +693,14 @@ stages:
     const key = await publish(store, project);
     const invoke = vi.fn(async () => okView({ weeks: 1 }));
     services.queries.seedBudget(key, Date.now(), VARIANT_IN_FLIGHT_PER_ARTIFACT);
-    const blocked = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 70 } });
+    const blocked = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key, { bindingId: "rows", args: { weeks: 70 } });
     expect(blocked.errors).toEqual([{ binding_id: "rows", code: "artifact.resource_limit" }]);
     expect(invoke).not.toHaveBeenCalled();
     services.queries = createBindingQuery(services.refresh);
     const old = Date.parse("2026-01-01T00:00:00.000Z");
     for (let index = 0; index < 5_000; index += 1) services.queries.seedBudget(`synthetic-${index}`, old, 0);
     expect(services.queries.budgetSize()).toBe(5_000);
-    const ran = await services.queries.queryBinding(db, { owner: LOCAL_OWNER, projectRoot: project, invoke, now: () => "2026-01-01T00:02:00.000Z" }, key, {
+    const ran = await services.queries.queryBinding(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke, now: () => "2026-01-01T00:02:00.000Z" }, key, {
       bindingId: "rows",
       args: { weeks: 71 },
     });

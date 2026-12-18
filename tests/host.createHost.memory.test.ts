@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import type { StagePort } from "../src/agent/port.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
 import { createHost, CreateHostError, type HostStores, type StageflowHost } from "../src/host/index.js";
@@ -56,6 +57,7 @@ function memoryStores(workspaceRoot: string): Required<HostStores> {
     revisions: run.revisions,
     timers: new MemoryTimerStore(),
     inboundEvents: new MemoryInboundEventStore(),
+    artifacts: new MemoryArtifactStore(),
   };
 }
 

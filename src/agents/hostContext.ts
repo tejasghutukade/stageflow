@@ -16,10 +16,10 @@ import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
+import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { artifactPublishStores } from "../runstore/createStore.js";
 import { buildToolkit, type ToolkitTool } from "../toolkit/index.js";
 import { createPiAgentRuntime } from "./runtime/piRuntime.js";
 import { agentSessionCards } from "./sessionCards.js";
@@ -127,7 +127,7 @@ export async function createAgentHostContext(options: {
   modelCatalog?: ModelCatalog;
   /** Host-owned model access for agent turns and judge calls. */
   modelAccess?: ModelAccess;
-  /** Host-owned artifact refresh, query budgets, catalog, and program validation. */
+  /** Host-owned artifact refresh, query budgets, catalog, program validation and artifact store. Default store: the SQLite one on `connection`. */
   artifacts?: ArtifactHostServices;
   /** Host-owned session artifact rate limit. */
   sessionArtifacts?: SessionArtifactScope;
@@ -158,6 +158,7 @@ export async function createAgentHostContext(options: {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const functions = options.functions.forOwner(options.hostOwner);
   const agentStore = new SqliteAgentStore(options.connection);
+  const artifactStore = options.artifacts?.store ?? sqliteArtifactStore(options.connection);
   const service = new AgentService({
     owner: options.hostOwner,
     store: agentStore,
@@ -167,7 +168,7 @@ export async function createAgentHostContext(options: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         functions.service.pinSession(projectRoot, sessionId, functionIds),
     },
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(sqliteArtifactStore(options.connection), options.hostOwner, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(artifactStore, options.hostOwner, ids),
     environment:
       options.environment ??
       createAgentEnvironment({
@@ -183,7 +184,7 @@ export async function createAgentHostContext(options: {
     },
   });
   await service.recoverInterruptedTurns();
-  const artifacts = options.artifacts ?? createArtifactHostServices({ functions });
+  const artifacts = options.artifacts ?? createArtifactHostServices({ functions, store: artifactStore });
   const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
   let toolkit: ToolkitTool[] | undefined;
   let chatRef: AgentChatController | undefined;
@@ -211,11 +212,9 @@ export async function createAgentHostContext(options: {
                 ...(chatRef ? { agentChat: chatRef } : {}),
               })),
             publishAgentArtifact: async ({ agentId, sessionId, projectRoot, body }) => {
-              const db = sqliteConnectionFromStore(options.toolkitDeps!.store);
-              if (!db) throw new Error("artifact publish is not available");
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
-                { stores: sqlitePublishStores(db), roots, catalog: artifacts.catalog, programs: artifacts.programs },
+                { stores: { ...artifactPublishStores(options.toolkitDeps!.store, artifactStore), agents: agentStore }, roots, catalog: artifacts.catalog, programs: artifacts.programs },
                 { ownerScope: options.hostOwner, owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );
@@ -224,10 +223,8 @@ export async function createAgentHostContext(options: {
             sessionCards: ({ sessionId, projectRoot }) =>
               agentSessionCards(async () => (await service.getSession(projectRoot, sessionId)).messages),
             artifactStore: async () => {
-              const db = sqliteConnectionFromStore(options.toolkitDeps!.store);
-              if (!db) return undefined;
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
-              return { stores: sqlitePublishStores(db), roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
+              return { stores: { ...artifactPublishStores(options.toolkitDeps!.store, artifactStore), agents: agentStore }, roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
             },
           }
         : {}),
@@ -273,7 +270,7 @@ export async function createAgentHostContext(options: {
     chat,
     projectRoot: defaultAgentProjectRoot(options.cwd),
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
-    artifacts: { store: sqliteArtifactStore(options.connection), owner: options.hostOwner },
+    artifacts: { store: artifactStore, owner: options.hostOwner },
     allowedOrigins: (process.env.STAGEFLOW_PUBLIC_CHAT_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())
@@ -306,11 +303,11 @@ export async function createAgentHostContext(options: {
     chat,
     loadArtifact: async (projectRoot, key) => {
       const roots = options.toolkitDeps?.store ? await catalogRootsForArtifacts(options.toolkitDeps.store) : [];
-      return loadChatArtifact(sqliteArtifactStore(options.connection), options.hostOwner, roots, projectRoot, key);
+      return loadChatArtifact(artifactStore, options.hostOwner, roots, projectRoot, key);
     },
     query: (artifact, request) =>
       artifacts.queries.queryBinding(
-        options.connection,
+        artifactStore,
         { owner: options.hostOwner, projectRoot: artifact.projectRoot, projectId: artifact.projectId, functions },
         artifact.storageKey,
         request,

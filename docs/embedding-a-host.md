@@ -12,7 +12,7 @@ The option names on this page are semver-stable from 0.73.34.
 import { createHost } from "stageflow/host";
 
 const host = await createHost({
-  stores: { run, runEvents, revisions, timers, inboundEvents },
+  stores: { run, runEvents, revisions, timers, inboundEvents, artifacts },
   blobs,
   modelAccess,
   listen: { host: "127.0.0.1", port: 3847 },
@@ -34,6 +34,7 @@ await host.close();
 | `stores.revisions` | `RevisionStore`: pipeline and agent revisions that runs pin, and channels | The run store's `revisions` |
 | `stores.timers` | `TimerStore`: schedule triggers, GitHub polls, agent schedules | SQLite, or in memory when `stores.run` is given |
 | `stores.inboundEvents` | `InboundEventStore`: webhook and agent delivery dedupe | SQLite, or in memory when `stores.run` is given |
+| `stores.artifacts` | `ArtifactStorePort`: artifact rows behind every artifact path: publish, list, versions, content, delete, refresh and origin approvals over the API and `/mcp`, what stages and agents publish, and run expiry of indexed artifacts. Content goes to `blobs` (since 0.73.42) | SQLite when `stores.run` is SQLite; otherwise in memory, and the Host logs `artifact.store_memory` once at start because those artifacts do not survive a restart |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
@@ -84,6 +85,7 @@ An event store has to know which runs exist, as the SQLite one reads its `runs` 
 
 ```ts
 import {
+  MemoryArtifactStore,
   MemoryBlobStore,
   MemoryInboundEventStore,
   MemoryRunEventStore,
@@ -99,6 +101,7 @@ const host = await createHost({
     runEvents: new MemoryRunEventStore({ runs: run }),
     timers: new MemoryTimerStore(),
     inboundEvents: new MemoryInboundEventStore(),
+    artifacts: new MemoryArtifactStore(),
   },
   blobs: new MemoryBlobStore(),
   listen: { port: 0 },
@@ -146,7 +149,7 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 
-Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents and the artifact search index. Functions and A2A work on any run store: function definitions, revisions, pins and invocation history live in `stores.run.functions`, and A2A tasks, contexts, message tombstones and artifact rows in `stores.run.a2a`, with A2A artifact content in `blobs`.
+Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents and the artifact search index. Artifacts, functions and A2A work on any run store: artifact rows live in `stores.artifacts` with their content in `blobs`; function definitions, revisions, pins and invocation history live in `stores.run.functions`, and A2A tasks, contexts, message tombstones and artifact rows in `stores.run.a2a`, with A2A artifact content in `blobs`.
 
 ## Limits
 

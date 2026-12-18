@@ -21,11 +21,11 @@ import {
 import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
 import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
 import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { hostArtifactStore, sqliteConnectionFromStore } from "../runstore/createStore.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
 
 // Slot 6: $STAGEFLOW_HOME/cache is shared dependency state — never walk or
 // delete it from slim/purge; health reports it as disk.cache_bytes separately.
@@ -52,6 +52,8 @@ function sweepArtifactOwners(
 export type RunRetentionSweepOptions = {
   /** The Host's owner. Artifact repair and session expiry cover it and every owner that has a run. */
   artifactOwner?: OwnerScope;
+  /** The Host's artifact store, for session artifact expiry. Default: the run store's SQLite one. */
+  artifacts?: ArtifactStorePort;
   now?: Date;
   /** When false (default), compute candidates but skip mutating calls. */
   execute?: boolean;
@@ -467,11 +469,14 @@ export async function runRetentionSweep(
   if (execute) {
     try {
       await pruneFunctionInvocations(store.functions, now, env);
+      const artifacts = options.artifacts ?? hostArtifactStore(store);
+      if (artifacts) {
+        for (const owner of artifactOwners) {
+          await expireDueSessionArtifacts(artifacts, owner, now.toISOString());
+        }
+      }
       const db = sqliteConnectionFromStore(store);
       if (db) {
-        for (const owner of artifactOwners) {
-          await expireDueSessionArtifacts(sqliteArtifactStore(db), owner, now.toISOString());
-        }
         new SqliteInboundEventStore(db).pruneOlderThan(
           new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
         );

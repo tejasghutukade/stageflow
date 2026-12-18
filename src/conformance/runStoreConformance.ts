@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compilePipelineRevision } from "../catalog/revision.js";
 import { catalogPath } from "../config/catalogSource.js";
 import { createMemoryCatalogSource } from "../config/memoryCatalogSource.js";
+import { MemoryArtifactStore } from "../artifacts/memoryStore.js";
 import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../owner/ownerScope.js";
+import { artifactRow, versionRow } from "./artifactStoreConformance.js";
 import {
   latestStageExecution,
   orderStageSnapshots,
@@ -1180,6 +1182,26 @@ export function defineRunStoreConformance(
         expect(await store.findRunByDispatchKey?.(owner, "dk-r1")).toMatchObject({ runId: "r1" });
         expect((await store.readRunOwnerAllOwners("r1"))?.id).toBe(LOCAL_OWNER.id);
         expect(await store.readRunOwnerAllOwners("missing")).toBeUndefined();
+      });
+
+      it("expires a run's indexed artifacts in the artifact store it was given", async () => {
+        if (store.setArtifactStore === undefined) return;
+        await seedRun("r1");
+        const artifacts = new MemoryArtifactStore();
+        artifacts.seedArtifact(owner, artifactRow("k1", "note", { origin: "indexed", source_run_id: "r1", source_stage_id: "a", source_attempt: 1 }), [
+          versionRow("k1", 1),
+        ]);
+        artifacts.seedArtifact(owner, artifactRow("k2", "other", { origin: "indexed", source_run_id: "r2", source_stage_id: "a", source_attempt: 1 }), [
+          versionRow("k2", 1),
+        ]);
+        store.setArtifactStore(artifacts);
+        const status = async (id: string) => (await artifacts.findArtifacts(owner, { artifactOwner: { kind: "stage", pipeline: "sales", stage: "report" }, id }))[0];
+        await store.markIndexedArtifactsExpired(other, "r1", "run_deleted", "2026-01-01T00:00:00.000Z");
+        expect((await status("note"))?.status).toBe("available");
+        await store.markIndexedArtifactsExpired(owner, "r1", "run_deleted", "2026-01-01T00:00:00.000Z");
+        expect(await status("note")).toMatchObject({ status: "expired", expired_reason: "run_deleted" });
+        expect((await status("other"))?.status).toBe("available");
+        store.setArtifactStore(undefined);
       });
 
       it("lists only the caller's runs, and every owner's from the sweep methods", async () => {
