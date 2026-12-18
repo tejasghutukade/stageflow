@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { A2aStore } from "../src/a2a/store.js";
+import { SqliteA2aStore } from "../src/runstore/sqlite/a2aStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { bootstrapStageflowHost } from "../src/server/bootstrap.js";
 import { resolveStagePort } from "../src/agent/resolveStagePort.js";
@@ -244,7 +244,7 @@ INSERT INTO schema_migrations (version, name, applied_at, min_stageflow_version)
       rootDir: root,
       openerMode: "assert",
     });
-    expect(() => new A2aStore(root, connection)).not.toThrow();
+    await expect(new SqliteA2aStore(connection).hasTasksForCaller(LOCAL_OWNER, "caller")).resolves.toBe(false);
     boot.a2a?.close();
     } finally {
       if (prevHome === undefined) {

@@ -1,7 +1,6 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage as HttpIncomingMessage, ServerResponse } from "node:http";
-import type Database from "better-sqlite3";
 import {
   AgentCard,
   Role,
@@ -28,7 +27,7 @@ import { scrubA2aPaths } from "./errorText.js";
 import { isA2aConfigTurnedOff, loadPublicationRegistry, type PublicationRegistry } from "./registry.js";
 import { createA2aInvocations, type A2aInvocations, type PublicTask } from "./service.js";
 import type { OwnerResolver } from "../owner/resolve.js";
-import type { A2aStore } from "./store.js";
+import type { A2aStorage } from "./storage.js";
 
 export const A2A_BODY_LIMIT = 1024 * 1024;
 
@@ -239,10 +238,8 @@ export type A2aRuntime = {
   manager: RunManager;
   runStore: RunStore;
   rootDir: string;
-  /** The SqliteRunStore's own connection to `state.db`, when the caller constructed one via `createRunStoreWithConnection`. */
-  connection?: Database.Database;
-  /** Shared A2A store when the Host composition root already opened one for delete_run. */
-  a2aStore?: A2aStore;
+  /** A2A rows and artifact content. Default: `runStore.a2a` with content under `rootDir`'s `a2a-artifacts`. */
+  a2aStore?: A2aStorage;
   /** Resolves the owner of an A2A call (`surface: "a2a"`, `callerId` is the caller id). */
   ownerResolver: OwnerResolver;
 };
@@ -274,7 +271,7 @@ export type A2aHost = {
   /** The registry now in use, or undefined while A2A is not enabled. */
   registry(): PublicationRegistry | undefined;
   /** True when the store still holds tasks for this caller id (retained until retention removes them). */
-  callerHasTasks(callerId: string): boolean;
+  callerHasTasks(callerId: string): Promise<boolean>;
   /** Deletes expired terminal tasks/artifacts and message tombstones. A no-op when A2A is not enabled. */
   pruneExpired(now?: Date): Promise<{ removedTasks: number; removedMessages: number }>;
   abortWaits(): void;
@@ -324,8 +321,6 @@ export async function createA2aHost(
         runtime.runStore,
         runtime.rootDir,
         runtime.ownerResolver,
-        runtime.connection,
-        undefined,
         runtime.a2aStore,
       );
       sweep = setInterval(() => {
@@ -374,7 +369,7 @@ export async function createA2aHost(
       return run;
     },
     registry: () => registry,
-    callerHasTasks: (callerId) => invocations?.hasTasksForCaller(callerId) ?? false,
+    callerHasTasks: async (callerId) => (await invocations?.hasTasksForCaller(callerId)) ?? false,
     async pruneExpired(now) {
       return (await invocations?.pruneExpired(now)) ?? { removedTasks: 0, removedMessages: 0 };
     },

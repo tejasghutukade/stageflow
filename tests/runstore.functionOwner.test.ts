@@ -53,7 +53,7 @@ describe("migration 044 (function owner)", () => {
   it("keeps every function row as the local owner and keys them per owner", async () => {
     const db = storeAt43();
     applyPendingMigrations(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(45);
+    expect(db.pragma("user_version", { simple: true })).toBe(46);
     for (const table of TABLES) {
       expect(db.prepare(`SELECT DISTINCT owner_scope FROM ${table}`).all(), table).toEqual([{ owner_scope: "local" }]);
     }

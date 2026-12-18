@@ -178,9 +178,9 @@ describe("findRestrictedImports", () => {
     const cases = [
       ["src/cli.ts", "better-sqlite3"],
       ["src/runtime/runManager.ts", "better-sqlite3"],
-      ["src/a2a/store.ts", "better-sqlite3"],
+      ["src/runstore/sqlite/a2aStore.ts", "better-sqlite3"],
       ["src/config/validateCatalog.ts", "node:fs/promises"],
-      ["src/a2a/service.ts", "node:fs/promises"],
+      ["src/a2a/legacyArtifactFile.ts", "node:fs/promises"],
     ] as const;
     for (const [file, specifier] of cases) {
       const source = readFileSync(path.join(repoRoot, file), "utf8");

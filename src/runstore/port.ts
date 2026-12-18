@@ -15,6 +15,7 @@ import type { StageUsage } from "../types/usage.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
 import type { EvalStorePort } from "../evals/storePort.js";
 import type { FunctionStorePort } from "../functions/storePort.js";
+import type { A2aStorePort } from "../a2a/storePort.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
@@ -598,6 +599,8 @@ export interface RunStore {
   readonly evals: EvalStorePort;
   /** Function definitions, revisions, pins and invocation history. */
   readonly functions: FunctionStorePort;
+  /** A2A tasks, contexts, message tombstones and artifact rows. */
+  readonly a2a: A2aStorePort;
   /** Gives the store the Host's artifact refresh so it can sweep refreshing artifacts. Stores without artifacts ignore it. */
   setArtifactRefresh?(refresh: import("../artifacts/refresh.js").ArtifactRefresh | undefined): void;
   /** Checkpoint WAL (when applicable) and release the store connection. */

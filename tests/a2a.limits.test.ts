@@ -27,10 +27,10 @@ async function host(agent: StagePort = supplierAgent()) {
   const configPath = path.resolve("tests/fixtures/a2a/a2a.yaml");
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-limits-"));
   roots.push(root);
-  const { store, connection } = createRunStoreWithConnection({ rootDir: root });
+  const { store } = createRunStoreWithConnection({ rootDir: root });
   const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, store, cwd: root });
-  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, connection, ownerResolver: localOwnerResolver };
+  const runtime: A2aRuntime = { manager, runStore: store, rootDir: root, ownerResolver: localOwnerResolver };
   const a2a = await createA2aHost(runtime, configPath, env);
   const server = createServer(async (req, res) => {
     if (!(await a2a.handle(req, res, new URL(req.url!, "http://localhost").pathname))) {
@@ -123,9 +123,12 @@ describe("A2A admission and retention", () => {
     const completed = await waitForState(client, sent.id, [3, 4]);
     expect(completed.status.state).toBe(3);
     const artifact = completed.artifacts.find((entry) => entry.name === "assessment.md")!;
-    const contentPath = (
+    const { blob_key: blobKey } = (
       new Database(path.join(storeRootFor(root), "state.db"))
-    ).prepare("SELECT content_path FROM a2a_artifacts WHERE artifact_id = ?").get(artifact.artifactId) as { content_path: string };
+    ).prepare("SELECT blob_key FROM a2a_artifacts WHERE artifact_id = ?").get(artifact.artifactId) as { blob_key: string };
+    const contentPath = path.join(storeRootFor(root), blobKey);
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(contentPath)).toBe(true);
 
     const db = new Database(path.join(storeRootFor(root), "state.db"));
     const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
@@ -137,7 +140,6 @@ describe("A2A admission and retention", () => {
     expect(result.removedTasks).toBe(1);
 
     await expect(client.getTask({ tenant: "", id: sent.id, historyLength: undefined })).rejects.toThrow();
-    const { existsSync } = await import("node:fs");
-    expect(existsSync(contentPath.content_path)).toBe(false);
+    expect(existsSync(contentPath)).toBe(false);
   });
 });

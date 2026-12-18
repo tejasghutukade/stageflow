@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.40] - 2026-12-18
+
+### Changed
+- Internal: A2A storage behind an async, owner-scoped `A2aStorePort`; no behaviour change. **Breaking for other `RunStore` implementations:** `RunStore` gains `a2a`, the A2A tasks, contexts, message tombstones and artifact rows; every method takes the owner first. `stageflow/kernel` adds `A2aStorePort` and `MemoryA2aStore`; `stageflow/conformance` adds `defineA2aStoreConformance`. The Host resolves each A2A caller's owner and keeps its tasks under it.
+- **Breaking for `createHost({ blobs })` providers:** A2A artifact content is written through the Host's `BlobStore` too, under the `a2a-artifacts` namespace, and each artifact row keeps its blob key. A supplied `BlobStore` must accept `a2a-artifacts` keys as well as `artifacts`; one that refuses them fails every A2A task that returns an artifact. Without `createHost({ blobs })` the content stays in `$STAGEFLOW_HOME/a2a-artifacts`, where backups, archives and disk usage already look. Artifacts frozen before this release are read from the file their row names; nothing moves them. Deleting or expiring a task deletes its content, and content written for a task that then fails to finish is removed again.
+- A2A now works on any run store, so a Host embedded with a non-SQLite `stores.run` serves A2A too.
+- Migration 046 records `owner_scope` on the four `a2a_*` tables (existing rows are the local owner), keys contexts, tasks, submission keys and message ids per owner, and adds `a2a_artifacts.blob_key`. It also adds the run_stage task columns the A2A store used to add when it opened. Earlier releases cannot open a migrated store: if you may roll back, copy `$STAGEFLOW_HOME/state.db` (with its `-wal` and `-shm` files) before upgrading.
+
 ## [0.73.39] - 2026-12-15
 
 ### Added

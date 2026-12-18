@@ -165,8 +165,9 @@ describe("catalog surface parity", () => {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
-      await rm(projectRoot, { recursive: true, force: true });
-      await rm(storeRoot, { recursive: true, force: true });
+      // The runs started above can still be writing their attempt folders; retry while they settle.
+      await rm(projectRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(storeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 });

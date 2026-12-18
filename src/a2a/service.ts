@@ -8,8 +8,9 @@ import { waitRun } from "../runread/waitRun.js";
 import { readYamlObject } from "../config/readYamlObject.js";
 import { payloadInstanceMismatch } from "../envelope/payloadSchema.js";
 import { parseAskOperatorAnswer } from "../tools/askOperator.js";
-import { resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
+import { OwnerRequiredError, resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
 import { runWithOwner } from "../owner/context.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RunStore } from "../runstore/port.js";
 import type { RunManager } from "../runtime/runManager.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
@@ -31,8 +32,8 @@ import {
   type IncomingMessage,
   type RunStageCommand,
 } from "./contracts.js";
-import type Database from "better-sqlite3";
-import { A2aStore, type A2aTaskRow, type PinnedPublication, type TaskState } from "./store.js";
+import { A2aStorage, defaultA2aBlobStore } from "./storage.js";
+import { isTerminalTaskState, type A2aTaskRow, type PinnedPublication, type TaskState } from "./storePort.js";
 import { a2aAwait } from "./a2aEffect.js";
 import { MAX_NONTERMINAL_TASKS_PER_CALLER, RateLimiter } from "./limits.js";
 
@@ -77,7 +78,7 @@ export class A2aInvocations {
     private readonly runStore: RunStore,
     /** Base directory a `stage`/`pipeline` filesystem reference in a run_stage call resolves against. */
     private readonly rootDir: string,
-    private readonly store: A2aStore,
+    private readonly storage: A2aStorage,
     private readonly ownerResolver: OwnerResolver,
     private readonly rateLimiter: RateLimiter = new RateLimiter(),
   ) {}
@@ -88,7 +89,6 @@ export class A2aInvocations {
 
   close(): void {
     this.shutdown.abort();
-    this.store.close();
   }
 
   abortWaits(): void {
@@ -99,8 +99,20 @@ export class A2aInvocations {
     this.registry = registry;
   }
 
-  hasTasksForCaller(callerId: string): boolean {
-    return this.store.hasTasksForCaller(callerId);
+  private get store() {
+    return this.storage.rows;
+  }
+
+  /** False when the resolver refuses the caller id: no task can have been stored under an owner it never gave. */
+  async hasTasksForCaller(callerId: string): Promise<boolean> {
+    let owner: OwnerScope;
+    try {
+      owner = await this.ownerFor(callerId);
+    } catch (error) {
+      if (error instanceof OwnerRequiredError) return false;
+      throw error;
+    }
+    return this.store.hasTasksForCaller(owner, callerId);
   }
 
   /** What the task started under; rows from before pinning existed fall back to the live publication. */
@@ -117,7 +129,7 @@ export class A2aInvocations {
 
   /** Deletes terminal tasks and message tombstones past their retention window. Call periodically; the core logic takes an explicit clock so it stays deterministic to test. */
   pruneExpired(now: Date = new Date()): Promise<{ removedTasks: number; removedMessages: number }> {
-    return a2aAwait(() => this.store.pruneExpired(now));
+    return a2aAwait(() => this.storage.pruneExpired(now));
   }
 
   private checkRate(caller: Caller): void {
@@ -146,17 +158,18 @@ export class A2aInvocations {
   get(caller: Caller, taskId: string): Promise<PublicTask> {
     return a2aAwait(async () => {
       this.checkRate(caller);
-      return this.projectTask(caller, taskId);
+      return this.projectTask(caller, await this.ownerFor(caller.id), taskId);
     });
   }
 
   list(caller: Caller, contextId: string | undefined): Promise<PublicTask[]> {
     return a2aAwait(async () => {
       this.checkRate(caller);
-      const rows = this.store.listTasksForCaller(caller.id, contextId);
+      const owner = await this.ownerFor(caller.id);
+      const rows = await this.store.listTasksForCaller(owner, caller.id, contextId);
       const tasks: PublicTask[] = [];
       for (const row of rows) {
-        tasks.push(await this.projectTask(caller, row.task_id));
+        tasks.push(await this.projectTask(caller, owner, row.task_id));
       }
       return tasks;
     });
@@ -165,18 +178,18 @@ export class A2aInvocations {
   readArtifact(caller: Caller, taskId: string, artifactId: string): Promise<ArtifactRead> {
     return a2aAwait(async () => {
       this.checkRate(caller);
-      const row = this.requireOwnedTask(caller, taskId);
+      const owner = await this.ownerFor(caller.id);
+      const row = await this.requireOwnedTask(caller, owner, taskId);
       if (row.state !== "completed") throw new A2aApplicationError("not-found", "Artifact not found");
-      const artifact = this.store.getArtifact(taskId, artifactId);
+      const artifact = await this.store.getArtifact(owner, taskId, artifactId);
       if (!artifact) throw new A2aApplicationError("not-found", "Artifact not found");
-      const { readFile } = await import("node:fs/promises");
-      const bytes = await readFile(artifact.content_path);
+      const bytes = await this.storage.readArtifact(owner, artifact);
       return { bytes, name: artifact.name, mediaType: artifact.media_type ?? undefined };
     });
   }
 
-  private requireOwnedTask(caller: Caller, taskId: string): A2aTaskRow {
-    const row = this.store.getTask(taskId);
+  private async requireOwnedTask(caller: Caller, owner: OwnerScope, taskId: string): Promise<A2aTaskRow> {
+    const row = await this.store.getTask(owner, taskId);
     if (!row || row.caller_id !== caller.id) throw new A2aApplicationError("not-found", "Task not found");
     return row;
   }
@@ -188,13 +201,19 @@ export class A2aInvocations {
    * This stays off InboundEventStore. A duplicate has to return the earlier task, and the same id
    * with different content is a conflict. A dedupe row that only records "seen" cannot do either.
    */
-  private async replayOrThrow(caller: Caller, messageId: string, hash: string, conflictMessage: string): Promise<PublicTask | undefined> {
-    const existing = this.store.getMessage(caller.id, messageId);
+  private async replayOrThrow(
+    caller: Caller,
+    owner: OwnerScope,
+    messageId: string,
+    hash: string,
+    conflictMessage: string,
+  ): Promise<PublicTask | undefined> {
+    const existing = await this.store.getMessage(owner, caller.id, messageId);
     if (!existing) return undefined;
     if (existing.requestHash !== hash) {
       throw new A2aApplicationError("message-conflict", conflictMessage);
     }
-    return this.projectTask(caller, existing.taskId);
+    return this.projectTask(caller, owner, existing.taskId);
   }
 
   private async invoke(
@@ -228,15 +247,16 @@ export class A2aInvocations {
       contextId: contextId ?? null,
       input,
     });
-    const replay = await this.replayOrThrow(caller, messageId, hash, "Message ID was already used for different input");
+    const owner = await this.ownerFor(caller.id);
+    const replay = await this.replayOrThrow(caller, owner, messageId, hash, "Message ID was already used for different input");
     if (replay) return replay;
     const submissionKey = submissionKeyFor(caller.id, capability, hash);
-    const existingTask = this.store.getTaskBySubmissionKey(submissionKey);
-    if (!existingTask && this.store.countNonterminal(caller.id) >= MAX_NONTERMINAL_TASKS_PER_CALLER) {
+    const existingTask = await this.store.getTaskBySubmissionKey(owner, submissionKey);
+    if (!existingTask && (await this.store.countNonterminal(owner, caller.id)) >= MAX_NONTERMINAL_TASKS_PER_CALLER) {
       throw new A2aApplicationError("busy", "Too many active tasks for this caller; wait for one to finish");
     }
     const taskId = existingTask?.task_id ?? newTaskId();
-    const contextIdResolved = existingTask?.context_id ?? this.store.ensureContext(caller.id, contextId);
+    const contextIdResolved = existingTask?.context_id ?? (await this.store.ensureContext(owner, caller.id, contextId, new Date().toISOString()));
     const result = await this.manager.startRunOnce(
       {
         pipeline: publication.pipeline,
@@ -249,7 +269,7 @@ export class A2aInvocations {
             : {}),
           ...(publication.ref !== undefined ? { ref: publication.ref } : {}),
         },
-        owner: await this.ownerFor(caller.id),
+        owner,
         ...(publication.pipeline_revision !== undefined
           ? { revision: { hash: publication.pipeline_revision } }
           : publication.channel !== undefined
@@ -262,8 +282,9 @@ export class A2aInvocations {
       throw mapStartFailure(result);
     }
     if (!existingTask) {
-      this.store.createTask({
+      await this.store.createTask(owner, {
         taskId,
+        now: new Date().toISOString(),
         contextId: contextIdResolved,
         callerId: caller.id,
         publicationId: publication.id,
@@ -280,16 +301,16 @@ export class A2aInvocations {
       if (result.done) {
         void result.done
           .catch(() => undefined)
-          .then(() => {
-            const row = this.store.getTask(taskId);
+          .then(async () => {
+            const row = await this.store.getTask(owner, taskId);
             if (!row) return;
-            return this.maybeFinalize(row);
+            return this.maybeFinalize(row, owner);
           })
           .catch(() => undefined);
       }
     }
-    this.store.recordMessage({ callerId: caller.id, messageId, taskId, operation: "invoke", requestHash: hash, outcome: { ok: true } });
-    return this.projectTask(caller, taskId);
+    await this.store.recordMessage(owner, { callerId: caller.id, messageId, taskId, operation: "invoke", requestHash: hash, outcome: { ok: true }, now: new Date().toISOString() });
+    return this.projectTask(caller, owner, taskId);
   }
 
   /**
@@ -300,10 +321,11 @@ export class A2aInvocations {
    * and still rate-limited and admission-capped like any other task.
    */
   private async runStandalone(caller: Caller, cmd: RunStageCommand): Promise<PublicTask> {
+    const owner = await this.ownerFor(caller.id);
     let taskInput: string | TaskFile;
     if (cmd.envelope_ref) {
       try {
-        taskInput = await resolveEnvelopeRefsToTask(this.runStore, await this.ownerFor(caller.id), cmd.envelope_ref, cmd.checkout);
+        taskInput = await resolveEnvelopeRefsToTask(this.runStore, owner, cmd.envelope_ref, cmd.checkout);
       } catch (err) {
         if (err instanceof EnvelopeRefError) {
           throw new A2aApplicationError(
@@ -327,7 +349,7 @@ export class A2aInvocations {
         let absPath = "";
         try {
           const { wireRoot, roots } = await resolveCatalogStartInput(
-            { store: this.runStore, owner: await this.ownerFor(caller.id) },
+            { store: this.runStore, owner },
             cmd.project_root,
           );
           runProjectRoot = wireRoot.path;
@@ -383,20 +405,20 @@ export class A2aInvocations {
       checkout: cmd.checkout ?? null,
       model: cmd.model ?? null,
     });
-    const replay = await this.replayOrThrow(caller, cmd.messageId, hash, "Message ID was already used for different input");
+    const replay = await this.replayOrThrow(caller, owner, cmd.messageId, hash, "Message ID was already used for different input");
     if (replay) return replay;
     // Same at-most-once-per-content shape as invoke: a resend under a FRESH
     // messageId (e.g. the caller lost the first response) must still land on
     // the same task/run rather than starting a duplicate, so this is keyed
     // on content hash via submissionKey/getTaskBySubmissionKey, not messageId.
     const submissionKey = submissionKeyFor(caller.id, "__run_stage__", hash);
-    const existingTask = this.store.getTaskBySubmissionKey(submissionKey);
-    if (!existingTask && this.store.countNonterminal(caller.id) >= MAX_NONTERMINAL_TASKS_PER_CALLER) {
+    const existingTask = await this.store.getTaskBySubmissionKey(owner, submissionKey);
+    if (!existingTask && (await this.store.countNonterminal(owner, caller.id)) >= MAX_NONTERMINAL_TASKS_PER_CALLER) {
       throw new A2aApplicationError("busy", "Too many active tasks for this caller; wait for one to finish");
     }
 
     const taskId = existingTask?.task_id ?? newTaskId();
-    const contextIdResolved = existingTask?.context_id ?? this.store.ensureContext(caller.id, cmd.contextId);
+    const contextIdResolved = existingTask?.context_id ?? (await this.store.ensureContext(owner, caller.id, cmd.contextId, new Date().toISOString()));
 
     let result;
     try {
@@ -405,7 +427,7 @@ export class A2aInvocations {
           pipeline: pipelineArg,
           task: taskInput,
           ...(runProjectRoot !== undefined ? { projectRoot: runProjectRoot } : {}),
-          owner: await this.ownerFor(caller.id),
+          owner,
         },
         { key: submissionKey, requestHash: hash },
       );
@@ -423,8 +445,9 @@ export class A2aInvocations {
     }
 
     if (!existingTask) {
-      this.store.createTask({
+      await this.store.createTask(owner, {
         taskId,
+        now: new Date().toISOString(),
         contextId: contextIdResolved,
         callerId: caller.id,
         publicationId: "",
@@ -437,20 +460,20 @@ export class A2aInvocations {
       if (result.done) {
         void result.done
           .catch(() => undefined)
-          .then(() => {
-            const row = this.store.getTask(taskId);
+          .then(async () => {
+            const row = await this.store.getTask(owner, taskId);
             if (!row) return;
-            return this.maybeFinalize(row);
+            return this.maybeFinalize(row, owner);
           })
           .catch(() => undefined);
       }
     }
-    this.store.recordMessage({ callerId: caller.id, messageId: cmd.messageId, taskId, operation: "run_stage", requestHash: hash, outcome: { ok: true } });
+    await this.store.recordMessage(owner, { callerId: caller.id, messageId: cmd.messageId, taskId, operation: "run_stage", requestHash: hash, outcome: { ok: true }, now: new Date().toISOString() });
 
     if (cmd.blocking) {
-      await waitRun({ store: this.runStore, owner: await this.ownerFor(caller.id), runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any", signal: this.shutdown.signal }).catch(() => undefined);
+      await waitRun({ store: this.runStore, owner, runId: result.runId, timeoutMs: cmd.timeout_ms, until: "any", signal: this.shutdown.signal }).catch(() => undefined);
     }
-    return this.projectTask(caller, taskId);
+    return this.projectTask(caller, owner, taskId);
   }
 
   private async answer(
@@ -460,9 +483,10 @@ export class A2aInvocations {
     handle: string,
     answerPayload: { kind: "free_text"; text: string },
   ): Promise<PublicTask> {
-    const row = this.requireOwnedTask(caller, taskId);
+    const owner = await this.ownerFor(caller.id);
+    const row = await this.requireOwnedTask(caller, owner, taskId);
     const hash = contentHash({ operation: "answer", taskId, handle, answer: answerPayload });
-    const replay = await this.replayOrThrow(caller, messageId, hash, "Message ID was already used for a different answer");
+    const replay = await this.replayOrThrow(caller, owner, messageId, hash, "Message ID was already used for a different answer");
     if (replay) return replay;
     const decoded = decodePromptHandle(handle);
     if (!decoded || decoded.taskId !== taskId) {
@@ -485,7 +509,7 @@ export class A2aInvocations {
     if (!row.run_id) {
       throw new A2aApplicationError("stale-question", "Task has no active run to answer");
     }
-    const detail = await this.runStore.readRun(await this.ownerFor(row.caller_id), row.run_id);
+    const detail = await this.runStore.readRun(owner, row.run_id);
     const stage = detail.stages.find((candidate) => candidate.stage_id === decoded.stageId);
     if (
       !stage ||
@@ -502,21 +526,21 @@ export class A2aInvocations {
       throw new A2aApplicationError("invalid-input", err instanceof Error ? err.message : "Invalid answer");
     }
     const runId = row.run_id;
-    const delivered = await runWithOwner(await this.ownerFor(row.caller_id), () =>
+    const delivered = await runWithOwner(owner, () =>
       this.manager.deliverAnswer(runId, decoded.stageId, parsed),
     );
     if (!delivered.ok) {
       const category = delivered.status === 404 ? "not-found" : "stale-question";
       throw new A2aApplicationError(category, delivered.reason);
     }
-    this.store.recordMessage({ callerId: caller.id, messageId, taskId, operation: "answer", requestHash: hash, outcome: { ok: true } });
-    return this.projectTask(caller, taskId);
+    await this.store.recordMessage(owner, { callerId: caller.id, messageId, taskId, operation: "answer", requestHash: hash, outcome: { ok: true }, now: new Date().toISOString() });
+    return this.projectTask(caller, owner, taskId);
   }
 
-  private async maybeFinalize(row: A2aTaskRow): Promise<A2aTaskRow> {
-    if (row.state === "completed" || row.state === "failed" || row.state === "canceled") return row;
+  /** `owner` is the owner the row was read under. */
+  private async maybeFinalize(row: A2aTaskRow, owner: OwnerScope): Promise<A2aTaskRow> {
+    if (isTerminalTaskState(row.state)) return row;
     if (!row.run_id) return row;
-    const owner = await this.ownerFor(row.caller_id);
     let detail;
     try {
       detail = await this.runStore.readRun(owner, row.run_id);
@@ -524,14 +548,14 @@ export class A2aInvocations {
       return row;
     }
     if (detail.status === "cancelled") {
-      await this.store.freezeCanceled(row.task_id);
-      return this.store.getTask(row.task_id)!;
+      await this.storage.finish(owner, row.task_id, "canceled");
+      return (await this.store.getTask(owner, row.task_id))!;
     }
     if (detail.status !== "succeeded" && detail.status !== "failed") return row;
     if (row.kind === "standalone") {
       if (detail.status === "failed") {
-        await this.store.freezeFailed(row.task_id);
-        return this.store.getTask(row.task_id)!;
+        await this.storage.finish(owner, row.task_id, "failed");
+        return (await this.store.getTask(owner, row.task_id))!;
       }
       try {
         if (row.result_stage_id) {
@@ -547,7 +571,7 @@ export class A2aInvocations {
             const bytes = await readRunArtifactBytes(this.runStore, owner, row.run_id, match);
             artifacts.push({ name, mediaType: artifactMediaType(name), bytes });
           }
-          await this.store.freezeCompleted(row.task_id, {
+          await this.storage.finish(owner, row.task_id, "completed", {
             summary: stage.envelope.summary,
             payload: stage.envelope.payload,
             artifacts,
@@ -558,7 +582,7 @@ export class A2aInvocations {
           // not copied here; per ADR-0002 a caller chains into the next
           // standalone call via envelope_ref rather than downloading artifacts
           // from this summary.
-          await this.store.freezeCompleted(row.task_id, {
+          await this.storage.finish(owner, row.task_id, "completed", {
             summary: `Run ${detail.pipeline_id} completed`,
             payload: {
               stages: detail.stages.map((s) => ({
@@ -572,13 +596,13 @@ export class A2aInvocations {
           });
         }
       } catch {
-        await this.store.freezeFailed(row.task_id);
+        await this.storage.finish(owner, row.task_id, "failed");
       }
-      return this.store.getTask(row.task_id)!;
+      return (await this.store.getTask(owner, row.task_id))!;
     }
     const pinned = this.pinnedFor(row);
     if (detail.status === "failed" || !pinned) {
-      await this.store.freezeFailed(row.task_id);
+      await this.storage.finish(owner, row.task_id, "failed");
     } else {
       try {
         const stage = detail.stages.find((candidate) => candidate.stage_id === pinned.resultStage);
@@ -590,16 +614,16 @@ export class A2aInvocations {
           const bytes = await readRunArtifactBytes(this.runStore, owner, row.run_id, match);
           artifacts.push({ name, mediaType: artifactMediaType(name), bytes });
         }
-        await this.store.freezeCompleted(row.task_id, {
+        await this.storage.finish(owner, row.task_id, "completed", {
           summary: stage.envelope.summary,
           payload: pinned.includePayload ? stage.envelope.payload : undefined,
           artifacts,
         });
       } catch {
-        await this.store.freezeFailed(row.task_id);
+        await this.storage.finish(owner, row.task_id, "failed");
       }
     }
-    return this.store.getTask(row.task_id)!;
+    return (await this.store.getTask(owner, row.task_id))!;
   }
 
   /** The five PublicTask fields every projection shares; call sites layer in only what differs per state. */
@@ -615,9 +639,9 @@ export class A2aInvocations {
     };
   }
 
-  private async projectTask(caller: Caller, taskId: string): Promise<PublicTask> {
-    let row = this.requireOwnedTask(caller, taskId);
-    row = await this.maybeFinalize(row);
+  private async projectTask(caller: Caller, owner: OwnerScope, taskId: string): Promise<PublicTask> {
+    let row = await this.requireOwnedTask(caller, owner, taskId);
+    row = await this.maybeFinalize(row, owner);
     const runIdExtra = row.kind === "standalone" && row.run_id ? { runId: row.run_id } : {};
     if (row.state === "canceled") {
       return this.buildTask(row, runIdExtra);
@@ -626,9 +650,7 @@ export class A2aInvocations {
       const resultData = row.result_json
         ? (JSON.parse(row.result_json) as { summary: string; payload?: Record<string, unknown> })
         : undefined;
-      const artifacts: PublicArtifact[] = this.store
-        .listArtifacts(taskId)
-        .map((artifact) => ({ id: artifact.artifact_id, name: artifact.name, mediaType: artifact.media_type ?? undefined, size: artifact.size }));
+      const artifacts: PublicArtifact[] = (await this.store.listArtifacts(owner, taskId)).map((artifact) => ({ id: artifact.artifact_id, name: artifact.name, mediaType: artifact.media_type ?? undefined, size: artifact.size }));
       return this.buildTask(row, {
         ...runIdExtra,
         result: resultData ? { summary: resultData.summary, payload: resultData.payload, artifacts } : undefined,
@@ -637,7 +659,7 @@ export class A2aInvocations {
     if (!row.run_id) {
       return this.buildTask(row, { state: "submitted" });
     }
-    const detail = await this.runStore.readRun(await this.ownerFor(row.caller_id), row.run_id);
+    const detail = await this.runStore.readRun(owner, row.run_id);
     const waitingIds = detail.waiting_stage_ids ?? (detail.waiting_stage_id ? [detail.waiting_stage_id] : []);
     let answerableIds: string[];
     if (row.kind === "standalone") {
@@ -680,21 +702,15 @@ function mapStartFailure(result: { reason: string; status?: number; code?: strin
   return new A2aApplicationError("invalid-input", result.reason);
 }
 
+/** `storage` defaults to the run store's A2A rows with content in `defaultA2aBlobStore(rootDir)`. */
 export function createA2aInvocations(
   registry: PublicationRegistry,
   manager: RunManager,
   runStore: RunStore,
   rootDir: string,
   ownerResolver: OwnerResolver,
-  connection?: Database.Database,
+  storage: A2aStorage = new A2aStorage(runStore.a2a, defaultA2aBlobStore(rootDir)),
   rateLimiter?: RateLimiter,
-  a2aStore?: A2aStore,
 ): A2aInvocations {
-  const store =
-    a2aStore ??
-    (connection !== undefined ? new A2aStore(rootDir, connection) : undefined);
-  if (!store) {
-    throw new Error("A2A requires the Host SQLite connection");
-  }
-  return new A2aInvocations(registry, manager, runStore, rootDir, store, ownerResolver, rateLimiter);
+  return new A2aInvocations(registry, manager, runStore, rootDir, storage, ownerResolver, rateLimiter);
 }

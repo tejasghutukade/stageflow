@@ -14,7 +14,6 @@ import { A2aManagement } from "../src/a2a/management.js";
 import { A2A_CALLER_STORE_PREFIX, loadPublicationRegistry, tokenDigestHex } from "../src/a2a/registry.js";
 import { a2aWriteTargetPath, hostA2aConfigFile, resolveA2aConfigPath } from "../src/a2a/configDiscovery.js";
 import { createA2aHost, type A2aHost } from "../src/a2a/server.js";
-import { A2aStore } from "../src/a2a/store.js";
 import { ChannelSecretStore } from "../src/channels/secretStore.js";
 import { createFileSecretSource } from "../src/secrets/fileSecretSource.js";
 import { runA2aCommand } from "../src/cli/a2aCommand.js";
@@ -74,7 +73,7 @@ async function setup(options: { env?: NodeJS.ProcessEnv } = {}) {
   const secrets = new ChannelSecretStore(createFileSecretSource({ credentialRoot: path.join(base, "creds"), home: base }), LOCAL_OWNER);
   const env = { STAGEFLOW_PUBLIC_URL: "https://ws.stage-flow.dev", ...options.env };
   const configFile = path.join(base, "home", "a2a.yaml");
-  const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, connection, ownerResolver: localOwnerResolver }, undefined, env, secrets);
+  const host = await createA2aHost({ manager, runStore: store, rootDir: storeRoot, ownerResolver: localOwnerResolver }, undefined, env, secrets);
   const management = new A2aManagement({ host, secrets, store, owner: LOCAL_OWNER, env, configPath: () => configFile });
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url!, "http://localhost").pathname;
@@ -485,10 +484,10 @@ describe("A2A management API", () => {
     const { api, configFile, secrets, env, base } = await setup();
     await api("POST", "/api/a2a/enable", {});
     await api("POST", "/api/a2a/disable");
-    const { store, connection } = createRunStoreWithConnection({ rootDir: path.join(base, "again") });
+    const { store } = createRunStoreWithConnection({ rootDir: path.join(base, "again") });
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
-    const restarted = await createA2aHost({ manager, runStore: store, rootDir: path.join(base, "again"), connection, ownerResolver: localOwnerResolver }, configFile, env, secrets);
+    const restarted = await createA2aHost({ manager, runStore: store, rootDir: path.join(base, "again"), ownerResolver: localOwnerResolver }, configFile, env, secrets);
     expect(restarted.status.state).toBe("disabled");
     expect(restarted.status.configPath).toBe(await realpath(configFile));
     restarted.close();
@@ -563,10 +562,10 @@ describe("A2A live reload", () => {
   async function plainHost(configPath: string | undefined, env: NodeJS.ProcessEnv, secrets?: ChannelSecretStore) {
     const base = await mkdtemp(path.join(tmpdir(), "sf-a2a-reload-"));
     roots.push(base);
-    const { store, connection } = createRunStoreWithConnection({ rootDir: base });
+    const { store } = createRunStoreWithConnection({ rootDir: base });
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: base });
-    const host = await createA2aHost({ manager, runStore: store, rootDir: base, connection, ownerResolver: localOwnerResolver }, configPath, env, secrets);
+    const host = await createA2aHost({ manager, runStore: store, rootDir: base, ownerResolver: localOwnerResolver }, configPath, env, secrets);
     const server = createServer(async (req, res) => {
       if (!(await host.handle(req, res, new URL(req.url!, "http://localhost").pathname))) { res.writeHead(404); res.end(); }
     });
@@ -749,19 +748,6 @@ describe("A2A config location", () => {
     expect(resolveA2aConfigPath(project, { STAGEFLOW_HOME: empty })).toBeUndefined();
     expect(a2aWriteTargetPath(project, { STAGEFLOW_HOME: empty })).toBe(path.join(empty, "a2a.yaml"));
     expect(existsSync(path.join(empty, "a2a.yaml"))).toBe(false);
-  });
-});
-
-describe("A2A task table", () => {
-  it("adds the pinned settings column to an older table", async () => {
-    const base = await mkdtemp(path.join(tmpdir(), "sf-a2a-migrate-"));
-    roots.push(base);
-    const { connection } = createRunStoreWithConnection({ rootDir: base });
-    new A2aStore(base, connection);
-    connection.exec("ALTER TABLE a2a_tasks DROP COLUMN pinned_json");
-    new A2aStore(base, connection);
-    const columns = connection.prepare("PRAGMA table_info(a2a_tasks)").all() as Array<{ name: string }>;
-    expect(columns.some((column) => column.name === "pinned_json")).toBe(true);
   });
 });
 

@@ -69,6 +69,8 @@ import { SqliteEvalStore } from "./evalStore.js";
 import type { EvalStorePort } from "../../evals/storePort.js";
 import type { FunctionStorePort } from "../../functions/storePort.js";
 import { SqliteFunctionStore } from "./functionStore.js";
+import type { A2aStorePort } from "../../a2a/storePort.js";
+import { SqliteA2aStore } from "./a2aStore.js";
 import {
   applyPendingMigrations,
   assertSchemaVersion,
@@ -410,6 +412,7 @@ export class SqliteRunStore implements RunStore {
   readonly runEvents: RunEventStore;
   readonly evals: EvalStorePort;
   readonly functions: FunctionStorePort;
+  readonly a2a: A2aStorePort;
   private migratePromise: Promise<void>;
   /** Where each owner's indexed-artifact repair resumes, so one owner's short page never resets another's. */
   private readonly indexedRepairAfterKey = new Map<string, string>();
@@ -439,6 +442,7 @@ export class SqliteRunStore implements RunStore {
       this.runEvents = new SqliteRunEventStore(this.db);
       this.evals = new SqliteEvalStore(this.db, () => this.ready());
       this.functions = new SqliteFunctionStore(this.db, () => this.ready());
+      this.a2a = new SqliteA2aStore(this.db);
       this.migratePromise = Promise.resolve();
       return;
     }
@@ -449,6 +453,7 @@ export class SqliteRunStore implements RunStore {
     this.runEvents = new SqliteRunEventStore(this.db);
     this.evals = new SqliteEvalStore(this.db, () => this.ready());
     this.functions = new SqliteFunctionStore(this.db, () => this.ready());
+    this.a2a = new SqliteA2aStore(this.db);
     this.migratePromise = importDiskRunsIfEmpty(this.db, storeRoot).then(() => undefined);
   }
 

@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { Effect } from "effect";
-import type { A2aStore } from "../a2a/store.js";
+import type { A2aStorage } from "../a2a/storage.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import { runEffect } from "../effect/runEffect.js";
 import { logArtifactIndexFailure } from "../runstore/artifactRetention.js";
@@ -16,7 +16,7 @@ import type { OwnerScope } from "../owner/ownerScope.js";
 export async function deleteRunEverywhere(
   store: RunStore,
   owner: OwnerScope,
-  a2aStore: A2aStore,
+  a2aStore: A2aStorage,
   runId: string,
   reason: Extract<ArtifactExpiredReason, "run_purged" | "run_deleted"> = "run_deleted",
 ): Promise<void> {
@@ -27,7 +27,7 @@ export async function deleteRunEverywhere(
   }
 
   try {
-    await a2aStore.deleteByRunId(runId);
+    await a2aStore.deleteByRunId(owner, runId);
   } catch (err) {
     console.error(
       `deleteRunEverywhere: A2A cleanup failed for ${runId}: ${

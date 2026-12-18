@@ -2,6 +2,8 @@ import { statSync } from "node:fs";
 import { MemoryEvalStore } from "../evals/memoryStore.js";
 import type { EvalStorePort } from "../evals/storePort.js";
 import { MemoryFunctionStore } from "../functions/memoryStore.js";
+import { MemoryA2aStore } from "../a2a/memoryStore.js";
+import type { A2aStorePort } from "../a2a/storePort.js";
 import type { FunctionStorePort } from "../functions/storePort.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -158,6 +160,7 @@ export class MemoryRunStore implements RunStore {
   readonly revisions: RevisionStore;
   readonly evals: EvalStorePort;
   readonly functions: FunctionStorePort;
+  readonly a2a: A2aStorePort;
   private readonly workspaceRoot: string;
   private seq = 0;
   private readonly runs = new Map<string, RunRecord>();
@@ -181,12 +184,14 @@ export class MemoryRunStore implements RunStore {
     revisions?: RevisionStore;
     evals?: EvalStorePort;
     functions?: FunctionStorePort;
+    a2a?: A2aStorePort;
   }) {
     this.workspaceRoot =
       options?.workspaceRoot ?? path.join(tmpdir(), `stageflow-memory-runs-${randomBytes(4).toString("hex")}`);
     this.revisions = options?.revisions ?? new MemoryRevisionStore();
     this.evals = options?.evals ?? new MemoryEvalStore();
     this.functions = options?.functions ?? new MemoryFunctionStore();
+    this.a2a = options?.a2a ?? new MemoryA2aStore();
   }
 
   async close(): Promise<void> {}

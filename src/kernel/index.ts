@@ -243,3 +243,19 @@ export type {
 } from "../functions/storePort.js";
 export type { FunctionInvocationView, FunctionInvocationKind, FunctionInvocationStatus } from "../functions/history.js";
 export { MemoryFunctionStore } from "../functions/memoryStore.js";
+
+export type {
+  A2aStorePort,
+  A2aTaskRow,
+  A2aArtifactRow,
+  A2aCreateTask,
+  A2aFinishTask,
+  A2aRecordMessage,
+  A2aRemovedTask,
+  MessageRecord as A2aMessageRecord,
+  PinnedPublication as A2aPinnedPublication,
+  TaskKind as A2aTaskKind,
+  TaskState as A2aTaskState,
+  TerminalTaskState as A2aTerminalTaskState,
+} from "../a2a/storePort.js";
+export { MemoryA2aStore } from "../a2a/memoryStore.js";

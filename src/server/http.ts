@@ -141,6 +141,7 @@ export type UiServerOptions = {
   revisions?: StageflowHostOptions["revisions"];
   timerStore?: StageflowHostOptions["timerStore"];
   inboundEvents?: StageflowHostOptions["inboundEvents"];
+  blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
   env?: NodeJS.ProcessEnv;

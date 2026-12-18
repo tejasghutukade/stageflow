@@ -213,7 +213,7 @@ export class A2aManagement {
       if (config.callers.some((caller) => caller.id === id)) {
         throw new A2aManagementError("a2a_caller_exists", `Caller ${id} already exists`, 409);
       }
-      if (this.options.host.callerHasTasks(id)) {
+      if (await this.options.host.callerHasTasks(id)) {
         throw new A2aManagementError(
           "a2a_caller_id_retained",
           `Caller id ${id} still has retained tasks; use another id`,

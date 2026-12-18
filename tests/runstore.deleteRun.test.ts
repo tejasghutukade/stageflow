@@ -7,7 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { A2aStore } from "../src/a2a/store.js";
+import { A2aStorage, defaultA2aBlobStore } from "../src/a2a/storage.js";
 import {
   ensureBareCache,
   resetBareCacheStateForTests,
@@ -19,6 +19,7 @@ import {
   resetGlobalStageflowHomeForTests,
 } from "../src/project/globalHome.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
+import { resolveStoreRoot } from "../src/runstore/paths.js";
 import type { FeedbackLoopConfig } from "../src/types/pipeline.js";
 import type { StageEnvelope } from "../src/types/envelope.js";
 import { deleteRunEverywhere } from "../src/runtime/runDeletion.js";
@@ -139,7 +140,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u3-del-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const db = connection;
 
     const run = await store.createRun({
@@ -225,9 +226,10 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       ).run(repository, "main", sha, checkoutRoot, runBranch, runId);
     }
 
-    const contextId = a2aStore.ensureContext("caller-u3", undefined);
+    const now = new Date().toISOString();
+    const contextId = await a2aStore.rows.ensureContext(LOCAL_OWNER, "caller-u3", undefined, now);
     const taskId = randomUUID();
-    a2aStore.createTask({
+    await a2aStore.rows.createTask(LOCAL_OWNER, {
       taskId,
       contextId,
       callerId: "caller-u3",
@@ -235,16 +237,17 @@ describe("deleteRun store + deleteRunEverywhere", () => {
       publicationRevision: "1",
       submissionKey: `a2a-${runId}`,
       runId,
+      now,
     });
-    await a2aStore.freezeCompleted(taskId, {
+    await a2aStore.finish(LOCAL_OWNER, taskId, "completed", {
       summary: "done",
       artifacts: [
         { name: "report.txt", bytes: Buffer.from("artifact-bytes") },
       ],
     });
-    const artifacts = a2aStore.listArtifacts(taskId);
+    const artifacts = await a2aStore.rows.listArtifacts(LOCAL_OWNER, taskId);
     expect(artifacts).toHaveLength(1);
-    const artifactPath = artifacts[0]!.content_path;
+    const artifactPath = path.join(resolveStoreRoot(root), artifacts[0]!.blob_key!);
     expect(existsSync(artifactPath)).toBe(true);
 
     for (const table of RUN_SCOPED_TABLES) {
@@ -285,7 +288,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u3-missing-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
 
     const run = await store.createRun({
       owner: LOCAL_OWNER,
@@ -337,7 +340,7 @@ describe("deleteRun store + deleteRunEverywhere", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u3-force-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,
       agent: scriptedFakeAgent([]),
