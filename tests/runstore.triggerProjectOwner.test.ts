@@ -76,7 +76,7 @@ describe("migration 045 (trigger, project, submission and dispatch-key owner)", 
 
     const db = new Database(dbPath, { readonly: true });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(45);
+      expect(db.pragma("user_version", { simple: true })).toBe(46);
       const indexes = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('runs', 'trigger_fires')`).all() as Array<{ name: string }>).map((row) => row.name);
       expect(indexes).toContain("idx_runs_owner_dispatch_key");
       expect(indexes).toContain("trigger_fires_owner_trigger_fired");

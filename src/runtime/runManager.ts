@@ -195,7 +195,7 @@ import {
   type RetentionSweepReport,
   type RunRetentionSweepOptions,
 } from "./runRetentionSweep.js";
-import type { A2aStore } from "../a2a/store.js";
+import type { A2aStorage } from "../a2a/storage.js";
 import type { OperatorCatalog } from "./stageAttemptBootstrap.js";
 import {
   blocksGenericRetry,
@@ -466,7 +466,7 @@ export class RunManager {
   private readonly executionMode: StageExecutionMode;
   private readonly stageProcessLauncher: StageProcessLauncher | undefined;
   private ownedBrowser: StageBrowserSupport | undefined;
-  private a2aStore: A2aStore | undefined;
+  private a2aStore: A2aStorage | undefined;
   private readonly hitl: StageHitlController;
   private readonly nextEngine = new NextEngineHost(
     (owner, runId) => this.loadNextEngineContext(owner, runId),
@@ -539,7 +539,7 @@ export class RunManager {
       artifacts?: ArtifactHostServices;
       channelHost?: () => ChannelHost | undefined;
       emailHost?: EmailHost;
-      a2aStore?: A2aStore;
+      a2aStore?: A2aStorage;
       knownWritableProjectRoots?: () =>
         | Iterable<string>
         | Promise<Iterable<string>>;
@@ -1674,7 +1674,7 @@ export class RunManager {
     }
   }
 
-  setA2aStore(store: A2aStore): void {
+  setA2aStore(store: A2aStorage): void {
     this.a2aStore = store;
   }
 

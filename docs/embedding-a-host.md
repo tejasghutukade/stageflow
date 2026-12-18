@@ -34,7 +34,7 @@ await host.close();
 | `stores.revisions` | `RevisionStore`: pipeline and agent revisions that runs pin, and channels | The run store's `revisions` |
 | `stores.timers` | `TimerStore`: schedule triggers, GitHub polls, agent schedules | SQLite, or in memory when `stores.run` is given |
 | `stores.inboundEvents` | `InboundEventStore`: webhook and agent delivery dedupe | SQLite, or in memory when `stores.run` is given |
-| `blobs` | `BlobStore` that holds artifact content | Files under `$STAGEFLOW_HOME/artifacts` |
+| `blobs` | `BlobStore` that holds artifact content and A2A artifact content (namespace `a2a-artifacts`) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `modelAccess` | `ModelAccess`, how the Host opens model runtimes | The local implementation, with credentials under `$STAGEFLOW_HOME` |
 | `agent` | `StagePort` that runs stage attempts | The backend the project manifest selects, as `sf ui` does |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
@@ -126,7 +126,7 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 
-Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents, A2A and the artifact search index. Functions work on any run store: their definitions, revisions, pins and invocation history live in `stores.run.functions`.
+Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents and the artifact search index. Functions and A2A work on any run store: function definitions, revisions, pins and invocation history live in `stores.run.functions`, and A2A tasks, contexts, message tombstones and artifact rows in `stores.run.a2a`, with A2A artifact content in `blobs`.
 
 ## Limits
 

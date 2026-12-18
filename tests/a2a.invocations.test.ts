@@ -9,7 +9,11 @@ import { RateLimiter } from "../src/a2a/limits.js";
 import { createRunStoreWithConnection } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
 import { publishChannel } from "../src/runtime/publishChannel.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { A2aStorage } from "../src/a2a/storage.js";
+import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
+import { parseObjectKey } from "../src/blobs/blobKey.js";
+import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
 import { localOwnerResolver } from "../src/owner/resolve.js";
 import { supplierAgent, gatedAgent } from "./fixtures/a2a/agents.js";
 
@@ -21,11 +25,11 @@ afterEach(async () => {});
 async function setup(configPath: string, agent = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-invocations-"));
   roots.push(root);
-  const { store, connection } = createRunStoreWithConnection({ rootDir: root });
+  const { store } = createRunStoreWithConnection({ rootDir: root });
   const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, store, cwd: root });
   const registry = await loadPublicationRegistry(configPath, env);
-  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter());
+  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, undefined, new RateLimiter());
   return { invocations, manager };
 }
 
@@ -73,6 +77,47 @@ describe("A2aInvocations (direct interface)", () => {
     expect(listed.map((t) => t.id)).toContain(submitted.id);
   });
 
+  it("runs on a memory run store, keeping rows and artifact content under the caller's owner", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-memory-"));
+    roots.push(root);
+    const tenant = ownerScope("tenant");
+    const store = new MemoryRunStore({ workspaceRoot: path.join(root, "runs") });
+    const blobs = new MemoryBlobStore();
+    const manager = new RunManager({ entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
+    const registry = await loadPublicationRegistry(supplierConfig, env);
+    const invocations = createA2aInvocations(
+      registry,
+      manager,
+      store,
+      root,
+      async () => tenant,
+      new A2aStorage(store.a2a, blobs),
+      new RateLimiter(),
+    );
+    const submitted = await invocations.send(caller, invoke("supplier_assessment", { supplier: "Northstar" }, "m-1"));
+    let task = submitted;
+    for (let i = 0; i < 25 && task.state !== "input-required"; i += 1) {
+      await pollPause();
+      task = await invocations.get(caller, submitted.id);
+    }
+    task = await invocations.send(caller, answer(submitted.id, "m-2", task.questions![0].handle, "Yes."));
+    for (let i = 0; i < 25 && task.state !== "completed"; i += 1) {
+      await pollPause();
+      task = await invocations.get(caller, submitted.id);
+    }
+    expect(task.state).toBe("completed");
+    const [listed] = task.result!.artifacts;
+    expect(listed).toMatchObject({ name: "assessment.md" });
+    const read = await invocations.readArtifact(caller, submitted.id, listed!.id);
+    expect(read.bytes.length).toBe(listed!.size);
+
+    expect(await store.a2a.getTask(LOCAL_OWNER, submitted.id)).toBeUndefined();
+    const [row] = await store.a2a.listArtifacts(tenant, submitted.id);
+    expect(row!.blob_key).toBe(`a2a-artifacts/${submitted.id}/${listed!.id}`);
+    expect(await blobs.head(tenant, parseObjectKey(row!.blob_key!))).toMatchObject({ size: listed!.size });
+    expect(await blobs.head(LOCAL_OWNER, parseObjectKey(row!.blob_key!))).toBeUndefined();
+  });
+
   it("rejects a fourth message once the admission cap and dedup rules are both exercised", async () => {
     const { invocations } = await setup(supplierConfig);
     const a = await invocations.send(caller, invoke("supplier_assessment", { supplier: "A" }, "m-a"));
@@ -115,7 +160,7 @@ describe("A2aInvocations (direct interface)", () => {
     config.publications[0].ref = "main";
     await writeFile(configPath, stringify(config));
 
-    const { store, connection } = createRunStoreWithConnection({ rootDir: root });
+    const { store } = createRunStoreWithConnection({ rootDir: root });
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
     const spy = vi.spyOn(manager, "startRunOnce").mockResolvedValue({
@@ -130,7 +175,7 @@ describe("A2aInvocations (direct interface)", () => {
       store,
       root,
       localOwnerResolver,
-      connection,
+      undefined,
       new RateLimiter(),
     );
     await expect(
@@ -159,12 +204,12 @@ describe("A2A publication on a channel", () => {
     const config = parse(await readFile(configPath, "utf8"));
     Object.assign(config.publications[0], field);
     await writeFile(configPath, stringify(config));
-    const { store, connection } = createRunStoreWithConnection({ rootDir: path.join(root, ".home") });
+    const { store } = createRunStoreWithConnection({ rootDir: path.join(root, ".home") });
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: root });
     const spy = vi.spyOn(manager, "startRunOnce");
     const registry = await loadPublicationRegistry(configPath, env);
-    const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter());
+    const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, undefined, new RateLimiter());
     return { root, store, spy, invocations };
   }
 

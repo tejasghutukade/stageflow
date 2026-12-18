@@ -30,7 +30,8 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `ArtifactStorePort` | `MemoryArtifactStore` (takes `isEvalSession`, since it holds no agent sessions) | Artifact row and query types, and the [artifact rules](#build-an-artifact-store) a store applies to its own rows |
 | `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
-| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`) and its function rows in a `MemoryFunctionStore` (`functions`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
+| `A2aStorePort` | `MemoryA2aStore` | A2A task, artifact and message types (`A2aTaskRow`, `A2aArtifactRow`, `A2aFinishTask`, `A2aRemovedTask`, …). Artifact rows carry the blob key their content was written under; a row written before 0.73.40 has none and names a file in `content_path` |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`), its function rows in a `MemoryFunctionStore` (`functions`) and its A2A rows in a `MemoryA2aStore` (`a2a`). `snapshotInto` throws, the artifact index methods do nothing, and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
 
 ## Owner scope
 
@@ -139,10 +140,11 @@ import { MyBlobStore } from "./myBlobStore.js";
 defineBlobStoreConformance("my store", () => new MyBlobStore());
 ```
 
-Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineEvalStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
+Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineA2aStoreConformance`, `defineEvalStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
 
 | Function | Factory returns |
 |----------|-----------------|
+| `defineA2aStoreConformance` | `A2aStoreFixture`: the store plus an optional `dispose`. Covers the task lifecycle and its terminal states (a task finishes once), context threading, message tombstones, artifact rows with a blob key, run deletion, retention and owner isolation |
 | `defineAgentStoreConformance` | `AgentStorePort` |
 | `defineArtifactStoreConformance` | `ArtifactStoreHarness`: the store plus `seed`, which puts rows in exactly as given, and `markEvalSession`, which tells the store a session is an eval session. Either may return a promise; the suite awaits it (since 0.73.39) |
 | `defineBlobStoreConformance` | `BlobStore` (optional third argument: the namespace to test, default `artifacts`) |

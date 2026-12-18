@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { A2aStore } from "../src/a2a/store.js";
+import { A2aStorage, defaultA2aBlobStore } from "../src/a2a/storage.js";
 import {
   ensureBareCache,
   resetBareCacheStateForTests,
@@ -322,7 +322,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-slim-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -421,7 +421,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-purge-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -453,7 +453,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-running-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -486,7 +486,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-idem-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -527,7 +527,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-dry-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -569,7 +569,7 @@ describe("runRetentionSweep (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-anti-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
     const windows: RetentionWindows = {
       succeeded: { slimMs: 0, purgeMs: 90 * DAY_MS },
@@ -599,7 +599,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-bare-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
     // failed: SLIM 30d / PURGE 90d — 10d-old stays unreclaimed so the worktree can stay live.
     const finishedAt = new Date(now.getTime() - 10 * DAY_MS).toISOString();
@@ -650,7 +650,7 @@ describe.skipIf(!gitAvailable)("bare-cache eviction (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u2-slim-after-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({
@@ -735,7 +735,7 @@ describe("runRetentionSweep guards (U6)", () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-u6-slim-fail-"));
     temps.push(root);
     const { store, connection } = createRunStoreWithConnection({ rootDir: root });
-    const a2aStore = new A2aStore(root, connection);
+    const a2aStore = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-09-22T12:00:00.000Z");
 
     const run = await store.createRun({

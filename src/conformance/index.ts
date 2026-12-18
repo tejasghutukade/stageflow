@@ -2,6 +2,7 @@
 // kernel implementations. Each `define*Conformance` registers vitest tests, so
 // call it at the top level of a test file. Needs the optional peer `vitest`.
 
+export { defineA2aStoreConformance, type A2aStoreFixture } from "./a2aStoreConformance.js";
 export { defineAgentStoreConformance } from "./agentStoreConformance.js";
 export {
   defineArtifactStoreConformance,

@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import type { A2aStore } from "../a2a/store.js";
+import type { A2aStorage } from "../a2a/storage.js";
 import { bareCachePath } from "../git/cache.js";
 import { globalStageflowHome } from "../project/globalHome.js";
 import { logArtifactIndexFailure } from "../runstore/artifactRetention.js";
@@ -370,7 +370,7 @@ async function evictBareCaches(options: {
  */
 export async function runRetentionSweep(
   store: RunStore,
-  a2aStore: A2aStore | undefined,
+  a2aStore: A2aStorage | undefined,
   options: RunRetentionSweepOptions = {},
 ): Promise<RetentionSweepReport> {
   const now = options.now ?? new Date();

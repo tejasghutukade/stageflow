@@ -44,7 +44,10 @@ export type HostStores = {
 
 export type CreateHostOptions = {
   stores?: HostStores;
-  /** Artifact content. Default: files under `$STAGEFLOW_HOME/artifacts`. Hosts running in one process must agree on it. */
+  /**
+   * Artifact and A2A artifact content. Default: files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts`.
+   * Hosts running in one process must agree on it.
+   */
   blobs?: BlobStore;
   /** How the Host opens model runtimes. Default: the local implementation and `$STAGEFLOW_HOME` credentials. */
   modelAccess?: ModelAccess;
@@ -133,6 +136,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.revisions !== undefined ? { revisions: stores.revisions } : {}),
       ...(stores.timers !== undefined ? { timerStore: stores.timers } : {}),
       ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
+      ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),

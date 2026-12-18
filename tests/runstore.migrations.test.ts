@@ -10,7 +10,6 @@ import {
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
 import { storeRootFor } from "../src/runstore/paths.js";
 import { PACKAGE_VERSION } from "../src/package-meta.js";
-import { A2aStore } from "../src/a2a/store.js";
 import {
   applyPendingMigrations,
   CURRENT_SCHEMA_VERSION,
@@ -496,8 +495,6 @@ CREATE TABLE runs (
       rootDir: root,
       kind: "sqlite",
     });
-    expect(connection.pragma("foreign_keys", { simple: true })).toBe(1);
-    new A2aStore(root, connection);
     expect(connection.pragma("foreign_keys", { simple: true })).toBe(1);
     await store.createRun({
       owner: LOCAL_OWNER,

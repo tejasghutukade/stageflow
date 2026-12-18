@@ -23,12 +23,12 @@ const REQUIRED_IO = {
 
 async function setup(configPath: string, agent = supplierAgent()) {
   const root = await mkdtemp(path.join(tmpdir(), "sf-a2a-run-stage-"));
-  const { store, connection } = createRunStoreWithConnection({ rootDir: root });
+  const { store } = createRunStoreWithConnection({ rootDir: root });
   const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent, store, cwd: root });
   const registry = await loadPublicationRegistry(configPath, env);
   // A roomy limiter: these tests poll task state and are not about rate limits (the default burst is 20).
-  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, connection, new RateLimiter(10_000, 600_000));
+  const invocations = createA2aInvocations(registry, manager, store, root, localOwnerResolver, undefined, new RateLimiter(10_000, 600_000));
   return { invocations, manager, store, root };
 }
 
@@ -349,7 +349,7 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     // Sanity: the decoy directory has no such file, so if resolution ever
     // used it by mistake, this would fail with ENOENT the same way the
     // original bug did against the real global home directory.
-    const { store, connection } = createRunStoreWithConnection({ rootDir: projectRoot });
+    const { store } = createRunStoreWithConnection({ rootDir: projectRoot });
     await store.ensureProject(LOCAL_OWNER, projectRoot);
     const manager = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store, cwd: projectRoot });
@@ -360,7 +360,7 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
       store,
       projectRoot,
       localOwnerResolver,
-      connection,
+      undefined,
       new RateLimiter(),
     );
 
@@ -377,12 +377,12 @@ describe("run_stage (A2A standalone stage/pipeline operation)", () => {
     // directory (mirroring the original bug's shape) must fail to find the
     // file — confirming resolution genuinely depends on the rootDir given,
     // not on cwd or some other ambient path.
-    const { store: store2, connection: connection2 } = createRunStoreWithConnection({
+    const { store: store2 } = createRunStoreWithConnection({
       rootDir: decoyHome,
     });
     const manager2 = new RunManager({
   entryOwner: LOCAL_OWNER, agent: supplierAgent(), store: store2, cwd: decoyHome });
-    const invocationsWithWrongRoot = createA2aInvocations(registry, manager2, store2, decoyHome, localOwnerResolver, connection2, new RateLimiter(),
+    const invocationsWithWrongRoot = createA2aInvocations(registry, manager2, store2, decoyHome, localOwnerResolver, undefined, new RateLimiter(),
     );
     await expect(
       invocationsWithWrongRoot.send(

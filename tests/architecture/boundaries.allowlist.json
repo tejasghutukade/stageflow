@@ -1,8 +1,5 @@
 {
   "sqlite": [
-    "src/a2a/server.ts",
-    "src/a2a/service.ts",
-    "src/a2a/store.ts",
     "src/archive/build.ts",
     "src/archive/restoreArchive.ts",
     "src/artifacts/bindingQuery.ts",
@@ -42,11 +39,10 @@
   "fs": [
     "src/a2a/configDiscovery.ts",
     "src/a2a/errorText.ts",
+    "src/a2a/legacyArtifactFile.ts",
     "src/a2a/management.ts",
     "src/a2a/registry.ts",
     "src/a2a/server.ts",
-    "src/a2a/service.ts",
-    "src/a2a/store.ts",
     "src/agent/adapterSpill.ts",
     "src/agent/checkoutContext.ts",
     "src/agent/claudeSession.ts",

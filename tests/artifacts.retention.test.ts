@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { A2aStore } from "../src/a2a/store.js";
+import { A2aStorage, defaultA2aBlobStore } from "../src/a2a/storage.js";
 import { artifactIdFromRelative } from "../src/artifacts/keys.js";
 import { ArtifactQueryError, listArtifacts, parseArtifactStatus } from "../src/artifacts/query.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
@@ -215,7 +215,7 @@ describe("indexed artifacts follow run retention", () => {
   it("repairs indexed artifacts for every run's owner without being given the Host's owner", async () => {
     const project = await temp("sf-art-owner-proj-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     await indexFiles(store, { "small.txt": "tiny" }, project);
     const repair = vi.spyOn(store, "repairMissingIndexedArtifacts");
 
@@ -226,7 +226,7 @@ describe("indexed artifacts follow run retention", () => {
   it("expires only the files slim drops, leaves a published row, and keeps expired_at", async () => {
     const project = await temp("sf-art-slim-proj-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const hugeBytes = 1024 * 1024 + 64;
     const runId = await indexFiles(
@@ -282,7 +282,7 @@ describe("indexed artifacts follow run retention", () => {
   it("expires every indexed artifact on purge and on delete, and still removes the run if the index update throws", async () => {
     const project = await temp("sf-art-purge-proj-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const purgedId = await indexFiles(store, { "one.txt": "a", "two.txt": "b" }, project);
     const projectId = (db.prepare(`SELECT project_root_id FROM artifacts LIMIT 1`).get() as { project_root_id: string }).project_root_id;
@@ -340,7 +340,7 @@ describe("indexed artifacts follow run retention", () => {
   it("does not abort a sweep when the artifact index update throws, and a missing run does not fail it", async () => {
     const project = await temp("sf-art-fail-proj-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const slimId = await indexFiles(store, { "huge.bin": Buffer.alloc(1024 * 1024 + 8, 3) }, project);
     finish(db, slimId, new Date(now.getTime() - 4 * DAY_MS).toISOString());
@@ -409,7 +409,7 @@ describe("indexed artifacts follow run retention", () => {
   it("repairs a bounded batch of missing files on terminal runs only", async () => {
     const project = await temp("sf-art-repair-proj-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const ids: string[] = [];
     for (const name of ["a.txt", "b.txt", "c.txt"]) {
@@ -505,7 +505,7 @@ describe("indexed artifacts follow run retention", () => {
   it("repairs missing files past the first batch and a row whose run is gone", async () => {
     const project = await temp("sf-art-repair-rotate-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const runId = await indexFiles(store, { "seed.txt": "seed" }, project);
     await store.updateRunStatus(LOCAL_OWNER, runId, "succeeded");
@@ -584,7 +584,7 @@ describe("indexed artifacts follow run retention", () => {
   it("restores run_slimmed rows whose files remain when slim fails", async () => {
     const project = await temp("sf-art-slim-fail-");
     const { store, db, root } = await openStore();
-    const a2a = new A2aStore(root, db);
+    const a2a = new A2aStorage(store.a2a, defaultA2aBlobStore(root));
     const now = new Date("2026-06-01T00:00:00.000Z");
     const huge = Buffer.alloc(1024 * 1024 + 32, 7);
     const runId = await indexFiles(store, { "huge-a.bin": huge, "huge-b.bin": huge, "small.txt": "ok" }, project);

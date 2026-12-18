@@ -7,7 +7,8 @@ import path from "node:path";
 import { createA2aHost, type A2aHost } from "../a2a/server.js";
 import { A2aManagement } from "../a2a/management.js";
 import { ChannelSecretStore } from "../channels/secretStore.js";
-import { A2aStore } from "../a2a/store.js";
+import { A2aStorage, defaultA2aBlobStore } from "../a2a/storage.js";
+import type { BlobStore } from "../blobs/blobStore.js";
 import type { StagePort } from "../agent/port.js";
 import {
   createProviderAuthRuntime,
@@ -193,6 +194,8 @@ export type StageflowHostOptions = {
   timerStore?: TimerStore;
   /** Webhook and agent delivery dedupe. Default: SQLite, or memory without it. */
   inboundEvents?: InboundEventStore;
+  /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
+  blobs?: BlobStore;
   maxConcurrent?: number;
   providerAuthContext?: ProviderAuthContext;
   /** Test seam: inject fake model access. Production builds the local implementation. */
@@ -674,10 +677,7 @@ export async function bootstrapStageflowHost(
       },
     });
   }
-  const a2aStore =
-    sqliteConnection !== undefined
-      ? new A2aStore(storeRootDir, sqliteConnection)
-      : undefined;
+  const a2aStore = new A2aStorage(rawStore.a2a, options.blobs ?? defaultA2aBlobStore(storeRootDir));
   const boundBus = isRunStoreWrapped(rawStore)
     ? getRunChangeBusFromWrappedStore(rawStore)
     : undefined;
@@ -1108,7 +1108,6 @@ export async function bootstrapStageflowHost(
         manager,
         runStore: store,
         rootDir: storeRootDir,
-        connection: sqliteConnection,
         a2aStore,
         ownerResolver,
       },
