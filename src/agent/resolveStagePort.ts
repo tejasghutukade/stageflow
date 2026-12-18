@@ -8,6 +8,7 @@ import { PiAgentAdapter } from "./piAdapter.js";
 import { ClaudeAgentAdapter } from "./claudeAdapter.js";
 import { loadStageflowManifestOutcome } from "../config/loadStageflowManifest.js";
 import type { LoadedManifest } from "../types/stageflowManifest.js";
+import type { ModelAccess } from "../models/modelAccess.js";
 
 export type AgentSelection = {
   /** stageflow.yaml top-level `agent`. */
@@ -26,16 +27,22 @@ export function resolveStageBackend(selection: AgentSelection = {}): AgentBacken
   return selection.pipeline ?? selection.global ?? "pi";
 }
 
-/** Existing Pi StagePort. Hosted runs pass this into createHostedRuntime. */
-export function createPiStagePort(): StagePort {
-  return new PiAgentAdapter();
+export type PiStagePortOptions = {
+  /** How stages open model runtimes, including when a waiting stage is answered. Default: the local credentials. */
+  modelAccess?: ModelAccess;
+};
+
+/** The Pi StagePort. Hosted runs pass this into createHostedRuntime. */
+export function createPiStagePort(options: PiStagePortOptions = {}): StagePort {
+  return new PiAgentAdapter(...(options.modelAccess !== undefined ? [options.modelAccess] : []));
 }
 
-export function resolveStagePort(selection: AgentSelection = {}): StagePort {
+/** `options` reaches the Pi port only: the Claude adapter runs in the stage worker, on local credentials. */
+export function resolveStagePort(selection: AgentSelection = {}, options: PiStagePortOptions = {}): StagePort {
   const backend = resolveStageBackend(selection);
   switch (backend) {
     case "pi":
-      return createPiStagePort();
+      return createPiStagePort(options);
     case "claude":
       return new ClaudeAgentAdapter();
   }

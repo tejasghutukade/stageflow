@@ -14,7 +14,6 @@ import {
   createSealedResourceLoader,
   createStageSessionManager,
   PiAgentAdapter,
-  reconstructStageSessionForAnswer,
   resolveStageToolNames,
   STAGEFLOW_PATH_DENY_EXTENSION_NAME,
   StageSessionReconstructError,
@@ -778,7 +777,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     }));
 
     await expect(
-      reconstructStageSessionForAnswer(
+      new PiAgentAdapter().reconstructForAnswer(
         wiringInput(runWs, {
           roots,
           resolvedMcpServers: { github: { url: "https://mcp.example.invalid/mcp" } },

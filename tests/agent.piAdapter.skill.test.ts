@@ -12,7 +12,6 @@ import {
   createSealedResourceLoader,
   createStageSessionManager,
   PiAgentAdapter,
-  reconstructStageSessionForAnswer,
   StageSessionReconstructError,
 } from "../src/agent/piAdapter.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
@@ -181,7 +180,7 @@ describe("sealed skill inject", () => {
     });
 
     await expect(
-      reconstructStageSessionForAnswer(
+      new PiAgentAdapter().reconstructForAnswer(
         {
           owner: LOCAL_OWNER,
           roots,

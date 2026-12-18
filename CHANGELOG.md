@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.41] - 2026-12-18
+
+### Fixed
+- `createHost({ modelAccess })`: Pi stages make their model calls through the injected `ModelAccess` too, including a stage that waited for an answer and then continues. Before, the default stage port opened the local credentials, so a stage on a provider with no local key failed with `No API key for <model>`.
+
+### Added
+- `stageflow/host` exports `createPiStagePort`, which takes an optional `{ modelAccess }`, for embedders that pass their own `agent`.
+
+### Changed
+- **Breaking for embedders on the stage worker:** a Host given any injected store, `blobs` or `modelAccess` no longer runs stages in the stage worker, which opens the local SQLite store and credentials. `createHost` throws `CreateHostError` when `STAGEFLOW_STAGE_EXECUTION=process` is set, and while such a Host runs, `agent_backend:claude` and `model_provider:cursor` are reported unavailable (`not_configured`), so Claude and Cursor stages fail validation and launch with `stage.capability_unavailable`. See [Embedding a Host](docs/embedding-a-host.md#the-stage-worker).
+- `reconstructStageSessionForAnswer` takes its `ModelAccess` as a required argument; `PiAgentAdapter.reconstructForAnswer` uses the adapter's own.
+
 ## [0.73.40] - 2026-12-18
 
 ### Changed

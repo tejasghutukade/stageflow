@@ -155,6 +155,9 @@
   "src/server/artifactRoutes.ts": {
     "refreshInvokeForTests": "test-only"
   },
+  "src/server/hostCapabilities.ts": {
+    "stageWorkerBlockers": "host-constant"
+  },
   "src/server/hostLock.ts": {
     "exitHookInstalled": "host-constant",
     "held": "host-constant"
