@@ -6,7 +6,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
-import { createHost, CreateHostError, type HostStores, type StageflowHost } from "../src/host/index.js";
+import {
+  createHost,
+  CreateHostError,
+  createPiStagePort,
+  type HostStores,
+  type StageflowHost,
+} from "../src/host/index.js";
 import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
 import type { ModelAccess, OpenModelRuntimeInput } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
@@ -32,8 +38,9 @@ async function scratch(prefix: string): Promise<string> {
 }
 
 /** A project with one pipeline of one stage on the fake provider, which no local credential knows. */
-async function project(pipelineExtra = ""): Promise<string> {
+async function project(pipelineExtra = "", manifest?: string): Promise<string> {
   const root = await scratch("sf-host-model-access-");
+  if (manifest !== undefined) await writeFile(path.join(root, "stageflow.yaml"), manifest);
   await mkdir(path.join(root, "pipelines"));
   await mkdir(path.join(root, "stages"));
   await mkdir(path.join(root, "tasks"));
@@ -210,6 +217,39 @@ describe("createHost with injected stores or model access keeps stages out of th
     });
   });
 
+  it("fails at createHost when options.env sets STAGEFLOW_STAGE_EXECUTION=process", async () => {
+    const rootDir = await project();
+    await expect(
+      startHost(rootDir, {
+        modelAccess: spyModelAccess().modelAccess,
+        env: { ...process.env, STAGEFLOW_STAGE_EXECUTION: "process" },
+      }),
+    ).rejects.toBeInstanceOf(CreateHostError);
+    expect(resolveHostCapabilities().find((c) => c.id === "agent_backend:claude")?.available).toBe(true);
+  });
+
+  it("keeps Claude and Cursor on offer for a Host with nothing injected", async () => {
+    await startHost(await project(), {});
+    for (const id of ["agent_backend:claude", "model_provider:cursor"]) {
+      expect(resolveHostCapabilities().find((c) => c.id === id)?.available).toBe(true);
+    }
+  });
+
+  it("releases the claim when the Host fails to start", async () => {
+    const rootDir = await project();
+    const first = await startHost(rootDir, {});
+    await expect(
+      createHost({
+        rootDir,
+        cwd: rootDir,
+        listen: { port: first.port },
+        uiDistDir: path.join(rootDir, "no-ui"),
+        modelAccess: spyModelAccess().modelAccess,
+      }),
+    ).rejects.toThrow();
+    expect(resolveHostCapabilities().find((c) => c.id === "agent_backend:claude")?.available).toBe(true);
+  });
+
   it("refuses a Claude stage with stage.capability_unavailable and offers the worker again once closed", async () => {
     const rootDir = await project("agent: claude\n");
     const stores = memoryStores(await scratch("sf-host-ws-"));
@@ -227,7 +267,46 @@ describe("createHost with injected stores or model access keeps stages out of th
     );
     expect(reason).toContain("stage.capability_unavailable");
     expect(reason).toContain("agent_backend:claude");
+    expect(reason).toContain("stage worker");
     await host.close();
     expect(resolveHostCapabilities().find((c) => c.id === "agent_backend:claude")?.available).toBe(true);
   });
 });
+
+describe("createHost({ modelAccess }) beyond the default port", () => {
+  async function runToEnd(host: StageflowHost, stores: Required<HostStores>, rootDir: string) {
+    const started = await startRun(host, rootDir);
+    if (!started.ok) throw new Error(`start failed: ${started.reason}`);
+    await poll(async () => TERMINAL.has((await stores.run.readRun(LOCAL_OWNER, started.runId)).status), "run ends");
+    return stores.run.readRun(LOCAL_OWNER, started.runId);
+  }
+
+  it("runs a pipeline's `agent: pi` stages on the injected ModelAccess under a manifest `agent: claude`", async () => {
+    const rootDir = await project("agent: pi\n", "version: 1\nagent: claude\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n");
+    const spy = spyModelAccess();
+    spy.faux.setResponses([emit()]);
+    const stores = memoryStores(await scratch("sf-host-ws-"));
+    const host = await startHost(rootDir, { stores, blobs: new MemoryBlobStore(), modelAccess: spy.modelAccess });
+    const run = await runToEnd(host, stores, rootDir);
+    expect(run.status, JSON.stringify(run.stages)).toBe("succeeded");
+    expect(spy.stageOpens()).toBeGreaterThan(0);
+    expect(spy.faux.state.callCount).toBe(1);
+  });
+
+  it("runs stages on a caller's createPiStagePort({ modelAccess }) from stageflow/host", async () => {
+    const rootDir = await project();
+    const spy = spyModelAccess();
+    spy.faux.setResponses([emit()]);
+    const stores = memoryStores(await scratch("sf-host-ws-"));
+    const host = await startHost(rootDir, {
+      stores,
+      blobs: new MemoryBlobStore(),
+      modelAccess: spy.modelAccess,
+      agent: createPiStagePort({ modelAccess: spy.modelAccess }),
+    });
+    const run = await runToEnd(host, stores, rootDir);
+    expect(run.status, JSON.stringify(run.stages)).toBe("succeeded");
+    expect(spy.faux.state.callCount).toBe(1);
+  });
+});
+

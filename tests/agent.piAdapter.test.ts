@@ -12,8 +12,10 @@ import * as piIsolatedMcp from "../src/agent/piIsolatedMcp.js";
 import * as piIsolatedMcpProbe from "../src/agent/piIsolatedMcpProbe.js";
 import {
   createSealedResourceLoader,
+  createStageModelAccess,
   createStageSessionManager,
   PiAgentAdapter,
+  reconstructStageSessionForAnswer,
   resolveStageToolNames,
   STAGEFLOW_PATH_DENY_EXTENSION_NAME,
   StageSessionReconstructError,
@@ -777,12 +779,13 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
     }));
 
     await expect(
-      new PiAgentAdapter().reconstructForAnswer(
+      reconstructStageSessionForAnswer(
         wiringInput(runWs, {
           roots,
           resolvedMcpServers: { github: { url: "https://mcp.example.invalid/mcp" } },
         }),
         { text: "approved" },
+        createStageModelAccess(),
       ),
     ).rejects.toSatisfy(
       (err) =>

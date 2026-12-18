@@ -1784,11 +1784,6 @@ export function createStageModelAccess(): ModelAccess {
 export class PiAgentAdapter implements StagePort {
   constructor(private readonly modelAccess: ModelAccess = createStageModelAccess()) {}
 
-  /** `reconstructStageSessionForAnswer` on this port's own model access, never a fresh local one. */
-  reconstructForAnswer(input: StageRunInput, answer: OpaqueAnswer): Promise<ReconstructedStageSession> {
-    return reconstructStageSessionForAnswer(input, answer, this.modelAccess);
-  }
-
   openStage(input: StageRunInput): StageHandle {
     const timeoutMs = input.timeoutMs;
     const independence = stageIndependencePolicy(input.stage.independence);

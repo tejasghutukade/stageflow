@@ -87,6 +87,11 @@ export function claimStageWorkerUnavailable(): () => void {
   };
 }
 
+/** True while a Host on injected stores or model access holds the stage worker claim. */
+export function stageWorkerBlocked(): boolean {
+  return stageWorkerBlockers > 0;
+}
+
 /** The one source of truth for what this Host offers. Every capability check goes through here. */
 export function resolveHostCapabilities(
   env: NodeJS.ProcessEnv = process.env,
@@ -146,7 +151,10 @@ export function unavailableStageCapability(
 }
 
 export function capabilityUnavailableMessage(capability: HostCapabilityId, stageId: string): string {
-  return `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
+  const message = `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
+  return stageWorkerBlocked() && STAGE_WORKER_CAPABILITIES.includes(capability)
+    ? `${message}: it runs in the stage worker, which a Host on injected stores, blobs or modelAccess does not use`
+    : message;
 }
 
 /** A `.mcp.json` entry that starts a local process (`stdio` transport) rather than calling a URL. */

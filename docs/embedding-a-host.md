@@ -36,7 +36,7 @@ await host.close();
 | `stores.inboundEvents` | `InboundEventStore`: webhook and agent delivery dedupe | SQLite, or in memory when `stores.run` is given |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
-| `agent` | `StagePort` that runs stage attempts | The backend the project manifest selects, as `sf ui` does, on `modelAccess` |
+| `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
 | `cwd` | Where the Host resolves its Stageflow context | `process.cwd()` |
@@ -67,7 +67,8 @@ const host = await createHost({ modelAccess, agent: createPiStagePort({ modelAcc
 Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store, `blobs` or `modelAccess` (since 0.73.41):
 
 - `createHost` throws `CreateHostError` if `STAGEFLOW_STAGE_EXECUTION=process` is set, in `process.env` or in `env`.
-- The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. Once every such Host in the process is closed, they are offered again.
+- The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. A pipeline that sets `agent: pi` under a manifest `agent: claude` runs its stages on the Pi port, on your model access.
+- This is per process, not per Host: while any such Host runs, every Host in the process refuses Claude and Cursor stages, including one started with nothing injected. They are offered again once every such Host in the process is closed.
 
 ## Stopping and restarting
 
@@ -150,4 +151,5 @@ Features that need the SQLite connection are off when `stores.run` is not SQLite
 ## Limits
 
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
+- A Host on injected stores, blobs or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

@@ -10,8 +10,10 @@ import { describe, expect, it } from "vitest";
 import {
   composeStageUserPrompt,
   createSealedResourceLoader,
+  createStageModelAccess,
   createStageSessionManager,
   PiAgentAdapter,
+  reconstructStageSessionForAnswer,
   StageSessionReconstructError,
 } from "../src/agent/piAdapter.js";
 import { buildStageRoots } from "../src/runtime/stageRoots.js";
@@ -180,7 +182,7 @@ describe("sealed skill inject", () => {
     });
 
     await expect(
-      new PiAgentAdapter().reconstructForAnswer(
+      reconstructStageSessionForAnswer(
         {
           owner: LOCAL_OWNER,
           roots,
@@ -194,6 +196,7 @@ describe("sealed skill inject", () => {
           priorEnvelope: null,
         },
         { text: "approved" },
+        createStageModelAccess(),
       ),
     ).rejects.toSatisfy(
       (err) =>

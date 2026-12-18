@@ -37,7 +37,7 @@ export function createPiStagePort(options: PiStagePortOptions = {}): StagePort {
   return new PiAgentAdapter(...(options.modelAccess !== undefined ? [options.modelAccess] : []));
 }
 
-/** `options` reaches the Pi port only: the Claude adapter runs in the stage worker, on local credentials. */
+/** `options` reaches the Pi port only: the Claude adapter takes no model access and opens its own credentials. */
 export function resolveStagePort(selection: AgentSelection = {}, options: PiStagePortOptions = {}): StagePort {
   const backend = resolveStageBackend(selection);
   switch (backend) {

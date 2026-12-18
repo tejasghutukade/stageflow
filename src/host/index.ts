@@ -7,7 +7,7 @@
  * Option names here are semver-stable. See docs/embedding-a-host.md.
  */
 import type { StagePort } from "../agent/port.js";
-import { globalStageBackendFromManifest, resolveStagePort } from "../agent/resolveStagePort.js";
+import { createPiStagePort } from "../agent/resolveStagePort.js";
 import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
@@ -15,7 +15,6 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import type { OwnerResolver } from "../owner/resolve.js";
-import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { runEventStoreFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
 import { engineFromEnv } from "../runtime/engineChoice.js";
@@ -57,7 +56,10 @@ export type CreateHostOptions = {
    * under `$STAGEFLOW_CREDENTIAL_HOME`. With `agent` given, build it with `createPiStagePort({ modelAccess })`.
    */
   modelAccess?: ModelAccess;
-  /** Runs stage attempts. Default: the backend the manifest selects, as `sf ui` uses, on `modelAccess`. */
+  /**
+   * Runs the stage attempts whose loop runs in the Host. Default: the Pi stage port on `modelAccess`. Claude stages
+   * and `cursor/...` models never use it: they run in the stage worker.
+   */
   agent?: StagePort;
   /** Address to listen on. Default `127.0.0.1` and port 3847; port 0 picks a free port. */
   listen?: { host?: string; port?: number };
@@ -128,12 +130,10 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     );
   }
   const cwd = options.cwd ?? process.cwd();
+  // Only Pi stages run their loop in the Host: a Claude or Cursor stage goes to the stage worker whatever the manifest
+  // selects, so the Host's own port is always Pi, even under a global `agent: claude` that a pipeline overrides.
   const agent =
-    options.agent ??
-    resolveStagePort(
-      { global: globalStageBackendFromManifest((await resolveStageflowContext(cwd)).manifest) },
-      options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {},
-    );
+    options.agent ?? createPiStagePort(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {});
   let uninstallBlobs: () => void;
   try {
     uninstallBlobs = claimArtifactBlobStore(options.blobs);
