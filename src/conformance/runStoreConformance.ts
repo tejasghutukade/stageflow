@@ -1184,7 +1184,7 @@ export function defineRunStoreConformance(
         expect(await store.readRunOwnerAllOwners("missing")).toBeUndefined();
       });
 
-      it("expires a run's indexed artifacts in the artifact store it was given", async () => {
+      it("stamps and expires a run's indexed artifacts in the artifact store it was given", async () => {
         if (store.setArtifactStore === undefined) return;
         await seedRun("r1");
         const artifacts = new MemoryArtifactStore();
@@ -1196,6 +1196,9 @@ export function defineRunStoreConformance(
         ]);
         store.setArtifactStore(artifacts);
         const status = async (id: string) => (await artifacts.findArtifacts(owner, { artifactOwner: { kind: "stage", pipeline: "sales", stage: "report" }, id }))[0];
+        await store.updateRunStatus(owner, "r1", "succeeded");
+        expect((await status("note"))?.expires_at).not.toBeNull();
+        expect((await status("other"))?.expires_at).toBeNull();
         await store.markIndexedArtifactsExpired(other, "r1", "run_deleted", "2026-01-01T00:00:00.000Z");
         expect((await status("note"))?.status).toBe("available");
         await store.markIndexedArtifactsExpired(owner, "r1", "run_deleted", "2026-01-01T00:00:00.000Z");

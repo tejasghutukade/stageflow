@@ -6,7 +6,12 @@ import { describe, expect, it } from "vitest";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Host code gets its artifact store from `ArtifactHostServices.store` or `hostArtifactStore` (`src/runstore/createStore.ts`). */
-const SCANNED_DIRS = ["src/server", "src/mcp", "src/runtime", "src/guide", "src/host"];
+const SCANNED_DIRS = ["src/server", "src/mcp", "src/runtime", "src/guide", "src/host", "src/agents"];
+
+/** The one default left: the SQLite agent host, given no Host store, uses the store on its own connection. */
+const ALLOWED: Record<string, string> = {
+  "src/agents/hostContext.ts": "const artifactStore = options.artifacts?.store ?? sqliteArtifactStore(options.connection);",
+};
 
 const SQLITE_ARTIFACT_CALL = /\b(sqliteArtifactStore|sqlitePublishStores)\s*\(/;
 
@@ -35,12 +40,14 @@ describe("architecture: one artifact store per Host", () => {
     expect(sqliteArtifactCalls("publishArtifact(sqlitePublishStores (db), input);")).toHaveLength(1);
   });
 
-  it("server, MCP and runtime code never build the SQLite artifact store themselves", () => {
+  it("server, MCP, runtime and agent code never build the SQLite artifact store themselves", () => {
     const offenders: string[] = [];
     for (const dir of SCANNED_DIRS) {
       for (const abs of walk(path.join(repoRoot, dir))) {
+        const rel = path.relative(repoRoot, abs).split(path.sep).join("/");
         for (const line of sqliteArtifactCalls(readFileSync(abs, "utf8"))) {
-          offenders.push(`${path.relative(repoRoot, abs)}: ${line}`);
+          if (ALLOWED[rel] === line) continue;
+          offenders.push(`${rel}: ${line}`);
         }
       }
     }
