@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   composeStageUserPrompt,
   createSealedResourceLoader,
+  createStageModelAccess,
   createStageSessionManager,
   PiAgentAdapter,
   reconstructStageSessionForAnswer,
@@ -195,6 +196,7 @@ describe("sealed skill inject", () => {
           priorEnvelope: null,
         },
         { text: "approved" },
+        createStageModelAccess(),
       ),
     ).rejects.toSatisfy(
       (err) =>

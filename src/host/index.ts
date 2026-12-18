@@ -7,7 +7,7 @@
  * Option names here are semver-stable. See docs/embedding-a-host.md.
  */
 import type { StagePort } from "../agent/port.js";
-import { globalStageBackendFromManifest, resolveStagePort } from "../agent/resolveStagePort.js";
+import { createPiStagePort } from "../agent/resolveStagePort.js";
 import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
@@ -15,18 +15,20 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import type { OwnerResolver } from "../owner/resolve.js";
-import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { runEventStoreFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
 import { engineFromEnv } from "../runtime/engineChoice.js";
+import { STAGE_EXECUTION_ENV } from "../runtime/stageConcurrency.js";
 import type { RunManager } from "../runtime/runManager.js";
 import type { AllowedHosts } from "../server/allowedHosts.js";
 import type { ControlTokens } from "../server/controlToken.js";
 import { DEFAULT_PORT } from "../server/createHttpHost.js";
+import { claimStageWorkerUnavailable } from "../server/hostCapabilities.js";
 import { startUiServer, type UiServerHandle } from "../server/http.js";
 import type { TimerStore } from "../timers/timerStore.js";
 
 export type { OwnerResolveInput, OwnerResolver } from "../owner/resolve.js";
+export { createPiStagePort, type PiStagePortOptions } from "../agent/resolveStagePort.js";
 
 /** The kernel stores a Host runs on. Each one left out is the local implementation. */
 export type HostStores = {
@@ -49,9 +51,15 @@ export type CreateHostOptions = {
    * Hosts running in one process must agree on it.
    */
   blobs?: BlobStore;
-  /** How the Host opens model runtimes. Default: the local implementation and `$STAGEFLOW_HOME` credentials. */
+  /**
+   * How the Host and its Pi stages open model runtimes. Default: the local implementation and the credentials
+   * under `$STAGEFLOW_CREDENTIAL_HOME`. With `agent` given, build it with `createPiStagePort({ modelAccess })`.
+   */
   modelAccess?: ModelAccess;
-  /** Runs stage attempts. Default: the backend the manifest selects, as `sf ui` uses. */
+  /**
+   * Runs the stage attempts whose loop runs in the Host. Default: the Pi stage port on `modelAccess`. Claude stages
+   * and `cursor/...` models never use it: they run in the stage worker.
+   */
   agent?: StagePort;
   /** Address to listen on. Default `127.0.0.1` and port 3847; port 0 picks a free port. */
   listen?: { host?: string; port?: number };
@@ -111,10 +119,21 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       "SF_ENGINE=next needs stores.runEvents: the injected run store keeps no run event log",
     );
   }
+  // The stage worker opens SQLite under the global home and local credentials, whatever the Host was given.
+  const workerBlocked =
+    options.modelAccess !== undefined ||
+    options.blobs !== undefined ||
+    Object.values(stores).some((store) => store !== undefined);
+  if (workerBlocked && (process.env[STAGE_EXECUTION_ENV] === "process" || env[STAGE_EXECUTION_ENV] === "process")) {
+    throw new CreateHostError(
+      `${STAGE_EXECUTION_ENV}=process runs every stage in the stage worker, which opens local stores and credentials; it cannot be used with injected stores, blobs or modelAccess`,
+    );
+  }
   const cwd = options.cwd ?? process.cwd();
+  // Only Pi stages run their loop in the Host: a Claude or Cursor stage goes to the stage worker whatever the manifest
+  // selects, so the Host's own port is always Pi, even under a global `agent: claude` that a pipeline overrides.
   const agent =
-    options.agent ??
-    resolveStagePort({ global: globalStageBackendFromManifest((await resolveStageflowContext(cwd)).manifest) });
+    options.agent ?? createPiStagePort(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {});
   let uninstallBlobs: () => void;
   try {
     uninstallBlobs = claimArtifactBlobStore(options.blobs);
@@ -122,6 +141,11 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
     if (error instanceof Error && error.message === ARTIFACT_BLOBS_CONFLICT) throw new CreateHostError(error.message);
     throw error;
   }
+  const releaseWorker = workerBlocked ? claimStageWorkerUnavailable() : () => {};
+  const uninstall = () => {
+    releaseWorker();
+    uninstallBlobs();
+  };
   let started: UiServerHandle;
   try {
     started = await startUiServer({
@@ -144,14 +168,14 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),
     });
   } catch (error) {
-    uninstallBlobs();
+    uninstall();
     throw error;
   }
   const { boot, manager, store } = started;
   if (manager === undefined || store === undefined) {
     const reason = boot.serveBlocked?.reason ?? "the Host started without a run store";
     await closeHandle(started);
-    uninstallBlobs();
+    uninstall();
     throw new CreateHostError(`Host cannot serve: ${reason}`);
   }
   let closing: Promise<void> | undefined;
@@ -170,7 +194,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
           // A store the Host opened itself is the Host's to close; injected stores belong to the caller.
           if (stores.run === undefined) await store.close();
         } finally {
-          uninstallBlobs();
+          uninstall();
         }
       })()),
   };

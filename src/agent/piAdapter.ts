@@ -1711,7 +1711,7 @@ function isStageRunResult(
 export async function reconstructStageSessionForAnswer(
   input: StageRunInput,
   answer: OpaqueAnswer,
-  modelAccess: ModelAccess = createStageModelAccess(),
+  modelAccess: ModelAccess,
 ): Promise<ReconstructedStageSession> {
   const sessionManager = await openStageSessionManager(
     input.roots,

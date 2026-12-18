@@ -68,6 +68,30 @@ export function parseDisabledCapabilities(raw: string | undefined): Set<HostCapa
   return disabled;
 }
 
+/** Capabilities whose stages run in the stage worker, a child process that opens local stores and credentials. */
+const STAGE_WORKER_CAPABILITIES: readonly HostCapabilityId[] = ["agent_backend:claude", "model_provider:cursor"];
+
+let stageWorkerBlockers = 0;
+
+/**
+ * Held while a Host runs on injected stores or model access: the stage worker would open the local ones instead,
+ * so stages that need it are reported unavailable (`not_configured`). Returns the release; call it once.
+ */
+export function claimStageWorkerUnavailable(): () => void {
+  stageWorkerBlockers += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    stageWorkerBlockers -= 1;
+  };
+}
+
+/** True while a Host on injected stores or model access holds the stage worker claim. */
+export function stageWorkerBlocked(): boolean {
+  return stageWorkerBlockers > 0;
+}
+
 /** The one source of truth for what this Host offers. Every capability check goes through here. */
 export function resolveHostCapabilities(
   env: NodeJS.ProcessEnv = process.env,
@@ -76,6 +100,9 @@ export function resolveHostCapabilities(
   const disabled = parseDisabledCapabilities(env[DISABLED_CAPABILITIES_ENV]);
   return HOST_CAPABILITY_IDS.map((id): HostCapability => {
     if (disabled.has(id)) return { id, available: false, reason: "disabled_by_host" };
+    if (stageWorkerBlockers > 0 && STAGE_WORKER_CAPABILITIES.includes(id)) {
+      return { id, available: false, reason: "not_configured" };
+    }
     if (id === "browser_sessions" && wiring.browserHost !== true) {
       return { id, available: false, reason: "not_configured" };
     }
@@ -86,7 +113,7 @@ export function resolveHostCapabilities(
   });
 }
 
-/** True unless the Host operator switched this capability off. Use for switchable ids. */
+/** True unless the Host operator switched this capability off or the Host cannot offer it. Use for switchable ids. */
 export function isCapabilityEnabled(
   id: HostCapabilityId,
   env: NodeJS.ProcessEnv = process.env,
@@ -124,7 +151,10 @@ export function unavailableStageCapability(
 }
 
 export function capabilityUnavailableMessage(capability: HostCapabilityId, stageId: string): string {
-  return `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
+  const message = `Stage "${stageId}" needs ${capability}, which this Host does not offer`;
+  return stageWorkerBlocked() && STAGE_WORKER_CAPABILITIES.includes(capability)
+    ? `${message}: it runs in the stage worker, which a Host on injected stores, blobs or modelAccess does not use`
+    : message;
 }
 
 /** A `.mcp.json` entry that starts a local process (`stdio` transport) rather than calling a URL. */

@@ -35,8 +35,8 @@ await host.close();
 | `stores.timers` | `TimerStore`: schedule triggers, GitHub polls, agent schedules | SQLite, or in memory when `stores.run` is given |
 | `stores.inboundEvents` | `InboundEventStore`: webhook and agent delivery dedupe | SQLite, or in memory when `stores.run` is given |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
-| `modelAccess` | `ModelAccess`, how the Host opens model runtimes | The local implementation, with credentials under `$STAGEFLOW_HOME` |
-| `agent` | `StagePort` that runs stage attempts | The backend the project manifest selects, as `sf ui` does |
+| `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
+| `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
 | `listen` | `{ host, port }` | `127.0.0.1` and port 3847. Port `0` picks a free port |
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
 | `cwd` | Where the Host resolves its Stageflow context | `process.cwd()` |
@@ -49,6 +49,26 @@ await host.close();
 The interfaces, their in-memory implementations and their conformance suites come from `stageflow/kernel` and `stageflow/conformance` ([Kernel interfaces](kernel-interfaces.md)). Test your own store against its suite before you pass it here.
 
 The handle `createHost` returns has `url`, `mcpUrl`, `port`, `store` (the run store the Host serves) and `manager`.
+
+## Model access
+
+Provider credentials are read from `$STAGEFLOW_CREDENTIAL_HOME` (default `~/.stageflow`), not from `$STAGEFLOW_HOME`. A `modelAccess` you pass replaces them everywhere: the model catalog, provider auth, judges, the operator agent, and every Pi stage, including a stage that waited for an answer and then continues (since 0.73.41). Each stage call opens its runtime with `purpose: "stage"` and the run's owner.
+
+If you pass your own `agent`, build it on the same model access, or its stages will use the local credentials:
+
+```ts
+import { createHost, createPiStagePort } from "stageflow/host";
+
+const host = await createHost({ modelAccess, agent: createPiStagePort({ modelAccess }) });
+```
+
+## The stage worker
+
+Claude stages (`agent: claude`), Cursor models (`cursor/...`) and every stage under the deprecated `STAGEFLOW_STAGE_EXECUTION=process` run in the stage worker, a child process that opens the SQLite store under `$STAGEFLOW_HOME` and the local credentials itself. It would not see your stores or your model access. So when you inject any store, `blobs` or `modelAccess` (since 0.73.41):
+
+- `createHost` throws `CreateHostError` if `STAGEFLOW_STAGE_EXECUTION=process` is set, in `process.env` or in `env`.
+- The Host reports `agent_backend:claude` and `model_provider:cursor` as unavailable (`reason: "not_configured"`), so a pipeline with a Claude or Cursor stage fails validation with `stage.capability_unavailable`, and a stage that reaches launch anyway fails with the same code. A pipeline that sets `agent: pi` under a manifest `agent: claude` runs its stages on the Pi port, on your model access.
+- This is per process, not per Host: while any such Host runs, every Host in the process refuses Claude and Cursor stages, including one started with nothing injected. They are offered again once every such Host in the process is closed.
 
 ## Stopping and restarting
 
@@ -113,7 +133,7 @@ A run keeps the owner that started it, and the scheduler, the next engine, timer
 
 Every owner shares the catalog the Host serves, settings, triggers and retention (`gc`).
 
-Credentials are not shared. Model access, channel connections, console MCP servers and the Cursor key are read as the owner of the run or request. The local implementations keep them under `$STAGEFLOW_HOME` for the local owner only and refuse any other owner (`MODEL_ACCESS_OWNER_UNSUPPORTED`, `SECRET_OWNER_UNSUPPORTED`). For another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Channels and console MCP servers are not available to other owners yet.
+Credentials are not shared. Model access, channel connections, console MCP servers and the Cursor key are read as the owner of the run or request. The local implementations keep them under `$STAGEFLOW_CREDENTIAL_HOME` for the local owner only and refuse any other owner (`MODEL_ACCESS_OWNER_UNSUPPORTED`, `SECRET_OWNER_UNSUPPORTED`). For another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Channels and console MCP servers are not available to other owners yet.
 
 How a platform authenticates a tenant and maps it to an owner is the resolver's job. The eval engine's callbacks skip the resolver: they carry their eval run's token, which names the owner.
 
@@ -122,7 +142,7 @@ How a platform authenticates a tenant and maps it to an owner is the resolver's 
 When every store is injected, the Host opens no SQLite database and writes nothing under `rootDir`. Some things still live outside the stores:
 
 - Run workspaces, where stages read and write files: the run store's `getWorkspaceDir`.
-- Host configuration, credentials, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
+- Host configuration, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`, and provider credentials under `$STAGEFLOW_CREDENTIAL_HOME` unless you pass `modelAccess`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
 
@@ -131,4 +151,5 @@ Features that need the SQLite connection are off when `stores.run` is not SQLite
 ## Limits
 
 - Hosts in one process share where artifact content lives. A `createHost` whose `blobs` differs from a running Host's, including one that leaves `blobs` out while another passed one, throws `CreateHostError` until the other Host is closed. Hosts given the same `BlobStore` run side by side.
+- A Host on injected stores, blobs or `modelAccess` turns off Claude and Cursor stages for every Host in the process. See [The stage worker](#the-stage-worker).
 - `createHost` installs the same `SIGTERM` and `SIGINT` handling as `sf ui`, and removes it on `close()`.

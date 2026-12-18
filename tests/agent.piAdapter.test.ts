@@ -12,6 +12,7 @@ import * as piIsolatedMcp from "../src/agent/piIsolatedMcp.js";
 import * as piIsolatedMcpProbe from "../src/agent/piIsolatedMcpProbe.js";
 import {
   createSealedResourceLoader,
+  createStageModelAccess,
   createStageSessionManager,
   PiAgentAdapter,
   reconstructStageSessionForAnswer,
@@ -784,6 +785,7 @@ describe("prepareStageSessionWiring MCP snapshot", () => {
           resolvedMcpServers: { github: { url: "https://mcp.example.invalid/mcp" } },
         }),
         { text: "approved" },
+        createStageModelAccess(),
       ),
     ).rejects.toSatisfy(
       (err) =>
