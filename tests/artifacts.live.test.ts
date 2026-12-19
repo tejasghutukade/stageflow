@@ -389,7 +389,7 @@ source: |
       expect(input.input).toEqual({ kind: "tool", input: { weeks: 12 }, envelope: null });
       return okView({ weeks: 12 });
     });
-    const result = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const result = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     expect(result.status).toBe("fresh");
     expect(result.errors).toEqual([]);
     expect(result.snapshots).toHaveLength(1);
@@ -399,7 +399,7 @@ source: |
     expect((db.prepare(`SELECT COUNT(*) AS c FROM artifact_versions WHERE key = ?`).get(key) as { c: number }).c).toBe(
       versionsBefore,
     );
-    const after = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const after = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     expect(after.snapshots).toHaveLength(1);
     expect((db.prepare(`SELECT COUNT(*) AS c FROM artifact_snapshots WHERE artifact_key = ?`).get(key) as { c: number }).c).toBe(1);
     expect((db.prepare(`SELECT COUNT(*) AS c FROM artifact_versions WHERE key = ?`).get(key) as { c: number }).c).toBe(
@@ -415,8 +415,8 @@ source: |
     const key = storageKey(project);
     db.prepare(`UPDATE artifacts SET project_root_id = 'workspace' WHERE key = ?`).run(key);
     const invoke = vi.fn(async () => okView({ weeks: 12 }));
-    await expect(services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key)).rejects.toMatchObject({ status: 404 });
-    const result = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, projectId: "workspace", invoke }, key);
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key)).rejects.toMatchObject({ status: 404 });
+    const result = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, projectId: "workspace", invoke }, key);
     expect(result.snapshots).toHaveLength(1);
     expect(invoke).toHaveBeenCalledTimes(1);
   });
@@ -430,18 +430,18 @@ source: |
     expect(db.prepare(`SELECT project_root_id FROM artifacts WHERE key = ?`).get(key)).toEqual({ project_root_id: "workspace" });
     const invoke = vi.fn(async () => okView({ weeks: 12 }));
     const deps = { owner: LOCAL_OWNER, projectRoot: project, projectId: "workspace", invoke };
-    expect((await services.refresh.refreshArtifact(db, deps, key)).snapshots).toHaveLength(1);
-    const variant = await services.queries.queryBinding(db, deps, key, { bindingId: "rows", args: { weeks: 4 } });
+    expect((await services.refresh.refreshArtifact(sqliteArtifactStore(db), deps, key)).snapshots).toHaveLength(1);
+    const variant = await services.queries.queryBinding(sqliteArtifactStore(db), deps, key, { bindingId: "rows", args: { weeks: 4 } });
     expect(variant.errors).toEqual([]);
     expect((await readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots)).project.id).toBe("workspace");
     const other = await mkdtemp(path.join(tmpdir(), "sf-live-other-"));
     cleanups.push(() => rm(other, { recursive: true, force: true }));
-    await expect(services.refresh.refreshArtifact(db, { ...deps, projectRoot: other, projectId: "other" }, key)).rejects.toMatchObject({
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { ...deps, projectRoot: other, projectId: "other" }, key)).rejects.toMatchObject({
       status: 404,
       code: "artifact.not_found",
     });
     await expect(
-      services.queries.queryBinding(db, { ...deps, projectRoot: other, projectId: "other" }, key, { bindingId: "rows" }),
+      services.queries.queryBinding(sqliteArtifactStore(db), { ...deps, projectRoot: other, projectId: "other" }, key, { bindingId: "rows" }),
     ).rejects.toMatchObject({ code: "artifact.not_found" });
     await expect(readArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", other, roots)).rejects.toMatchObject({
       code: "artifact.not_found",
@@ -460,7 +460,7 @@ source: |
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 1 }) }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 1 }) }, key);
     expect(db.prepare(`SELECT COUNT(*) AS c FROM artifact_snapshots WHERE artifact_key = ?`).get(key)).toEqual({ c: 1 });
     await publishLive(store, project, { manifest: manifest("costs_by_week") });
     expect(db.prepare(`SELECT COUNT(*) AS c FROM artifact_snapshots WHERE artifact_key = ?`).get(key)).toEqual({ c: 0 });
@@ -473,15 +473,15 @@ source: |
     const key = storageKey(project);
     const invoke = vi.fn<(_root: string, input: FunctionCallInput) => Promise<FunctionRunView>>();
     invoke.mockResolvedValueOnce({ ...okView(), ok: false, value: undefined, code: "timeout", status: "failed" });
-    const first = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const first = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     expect(first.status).toBe("error");
     expect(first.last_error_code).toBe("timeout");
     expect(first.snapshots).toEqual([]);
     invoke.mockResolvedValueOnce(okView({ weeks: 12 }));
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     const stored = db.prepare(`SELECT value_json FROM artifact_snapshots WHERE artifact_key = ?`).get(key) as { value_json: string };
     invoke.mockResolvedValueOnce({ ...okView(), ok: false, value: undefined, code: "exception", status: "failed" });
-    const failed = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const failed = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     expect(failed.status).toBe("stale");
     expect(failed.last_error_code).toBe("exception");
     expect(db.prepare(`SELECT value_json FROM artifact_snapshots WHERE artifact_key = ?`).get(key)).toEqual(stored);
@@ -497,12 +497,12 @@ source: |
       "revenue_by_week",
       toolSource('{ network: [{ origin: "https://hooks.test", effect: "action", methods: ["POST"], path: "/" }] }'),
     );
-    const result = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project));
+    const result = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project));
     expect(invoke).not.toHaveBeenCalled();
     expect(result.status).toBe("error");
     expect(result.errors[0]?.code).toBe("artifact.binding_not_read_only");
     await writeFile(functionFilePath(project, "revenue_by_week"), "");
-    const gone = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project));
+    const gone = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project));
     expect(invoke).not.toHaveBeenCalled();
     expect(gone.errors[0]?.code).toBe("artifact.binding_unknown_function");
   });
@@ -513,7 +513,7 @@ source: |
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
     const limited = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async () => ({ ...okView(), ok: false, value: undefined, code: "resource_limit", status: "failed" }),
       },
       key,
@@ -521,7 +521,7 @@ source: |
     expect(limited.status).toBe("error");
     expect(limited.last_error_code).toBe("artifact.resource_limit");
     const huge = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async () => okView({ blob: "a".repeat(LIVE_SNAPSHOT_MAX_BYTES) }),
       },
       key,
@@ -570,7 +570,7 @@ source: |
         }),
     });
     const result = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project, invoke: (root, input) => invoker.call(root, input) },
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: (root, input) => invoker.call(root, input) },
       storageKey(project),
     );
     errorSpy.mockRestore();
@@ -606,8 +606,8 @@ source: |
       return okView();
     };
     await Promise.all([
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project)),
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project)),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project)),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, storageKey(project)),
     ]);
     expect(max).toBe(1);
   });
@@ -849,7 +849,7 @@ describe("live artifact fix pass", () => {
       lookup: async () => ["203.0.113.10"],
     });
     const result = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async (root, input) => {
           expect(input.revision).toBeGreaterThan(0);
           await writeFunction(
@@ -882,12 +882,12 @@ describe("live artifact fix pass", () => {
     await publishLive(store, project, { manifest: both });
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
-    await expect(services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { bindingIds: [] })).rejects.toMatchObject({
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key, { bindingIds: [] })).rejects.toMatchObject({
       code: "artifact.invalid_shape",
       status: 400,
     });
     const subset = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) },
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) },
       key,
       { bindingIds: ["rows"] },
     );
@@ -896,7 +896,7 @@ describe("live artifact fix pass", () => {
     expect(subset.errors).toEqual([]);
     expect(subset.snapshots.map((row) => row.binding_id)).toEqual(["rows"]);
     const partial = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async (_root, input) => {
           const args = (input.input as { input?: { weeks?: number } }).input;
           if (args?.weeks === 4) return { ...okView(), ok: false, value: undefined, code: "timeout", status: "failed" };
@@ -916,13 +916,13 @@ describe("live artifact fix pass", () => {
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
     db.prepare(
       `INSERT INTO artifact_snapshots (
          artifact_key, binding_id, args_hash, value_json, fetched_at, duration_ms, status
        ) VALUES (?, 'rows', 'old-hash', '{"n":1}', '2020-01-01T00:00:00.000Z', 1, 'ok')`,
     ).run(key);
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 3 }) }, key);
     expect(db.prepare(`SELECT COUNT(*) AS c FROM artifact_snapshots WHERE artifact_key = ?`).get(key)).toEqual({ c: 2 });
     expect(db.prepare(`SELECT args_hash FROM artifact_snapshots WHERE artifact_key = ? AND args_hash = 'old-hash'`).get(key)).toEqual({
       args_hash: "old-hash",
@@ -951,7 +951,7 @@ describe("live artifact fix pass", () => {
     const key = storageKey(project);
     await expect(
       services.refresh.refreshArtifact(
-        db, { owner: LOCAL_OWNER, projectRoot: project,
+        sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
           invoke: async () => {
             await deletePublishedArtifact(sqliteArtifactStore(db), LOCAL_OWNER, "stage:sales:summarize", "weekly", project, roots, services.refresh);
             return okView({ weeks: 99 });
@@ -967,7 +967,7 @@ describe("live artifact fix pass", () => {
 
     await publishLive(store, project);
     const replaced = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async () => {
           await publishLive(store, project, { bytes: Buffer.from('root = TextContent("next")\n') });
           return okView({ stale: true });
@@ -996,14 +996,14 @@ describe("live artifact fix pass", () => {
       }
       return realPrepare(sql);
     }) as typeof db.prepare);
-    await expect(services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key)).rejects.toThrow(/db down/);
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key)).rejects.toThrow(/db down/);
     spy.mockRestore();
     expect(db.prepare(`SELECT live_status, last_error_code FROM artifacts WHERE key = ?`).get(key)).toEqual({
       live_status: "error",
       last_error_code: "artifact.refresh_failed",
     });
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', last_error_code = NULL WHERE key = ?`).run(key);
-    expect(await services.refresh.recoverRefreshingArtifacts(db, LOCAL_OWNER)).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(sqliteArtifactStore(db), LOCAL_OWNER)).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     db.prepare(
       `UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`,
@@ -1014,7 +1014,7 @@ describe("live artifact fix pass", () => {
       () => project,
       "2026-11-24T00:00:00.000Z",
       {
-        recoverRefreshing: () => recoverRefreshingArtifacts(db, LOCAL_OWNER, "sweep"),
+        recoverRefreshing: () => recoverRefreshingArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, "sweep"),
         repairSearch: () => repairDirtyArtifactSearch(db, () => project),
         runStatus: async () => "succeeded",
       },
@@ -1023,7 +1023,7 @@ describe("live artifact fix pass", () => {
     );
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     const deep = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project,
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
         invoke: async () => {
           let value: unknown = { ok: true };
           for (let index = 0; index < 5000; index += 1) value = { child: value };
@@ -1035,7 +1035,7 @@ describe("live artifact fix pass", () => {
     expect(deep.last_error_code).toBe("artifact.refresh_failed");
     expect(deep.status).not.toBe("refreshing");
     const wide = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ items: new Array(1_000_000).fill(1) }) },
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ items: new Array(1_000_000).fill(1) }) },
       key,
     );
     expect(wide.last_error_code).toBe("artifact.snapshot_too_large");
@@ -1089,14 +1089,14 @@ describe("live artifact fix pass", () => {
     await publishLive(store, project);
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
-    const good = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) }, key);
+    const good = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: 12 }) }, key);
     expect(good.status).toBe("fresh");
-    const bad = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: "no" }) }, key);
+    const bad = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ weeks: "no" }) }, key);
     expect(bad.status).toBe("stale");
     expect(bad.last_error_code).toBe("invalid_output");
     expect(bad.snapshots[0]?.value).toEqual({ weeks: 12 });
     await writeFunction(project, "revenue_by_week", toolSource("{ network: [] }"));
-    const open = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ extra: true }) }, key);
+    const open = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView({ extra: true }) }, key);
     expect(open.status).toBe("fresh");
     await writeFunction(
       project,
@@ -1115,11 +1115,11 @@ stages:
 `,
     );
     const narrowed = vi.fn(async () => okView());
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: narrowed }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: narrowed }, key);
     expect(narrowed.mock.calls[0]?.[1].grants).toEqual([]);
     await writeStage(project, ["revenue_by_week"], { revenue_by_week: "api_allowed_test" });
     const granted = vi.fn(async () => okView());
-    await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: granted }, key);
+    await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: granted }, key);
     expect(granted.mock.calls[0]?.[1].grants).toEqual([{ id: "api_allowed_test" }]);
   });
 
@@ -1335,10 +1335,10 @@ stages:
       await gate;
       return okView();
     };
-    const first = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
+    const first = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke }, key);
     await entered;
-    const waiting = Array.from({ length: 32 }, () => services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key));
-    const refused = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
+    const waiting = Array.from({ length: 32 }, () => services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key));
+    const refused = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
     expect(refused).toMatchObject({
       status: "error",
       last_error_code: "artifact.resource_limit",
@@ -1386,14 +1386,14 @@ stages:
     const db = sqliteConnectionFromStore(store)!;
     const key = storageKey(project);
     db.prepare(`UPDATE artifacts SET status = 'expired', expired_reason = 'file_missing' WHERE key = ?`).run(key);
-    await expect(services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key)).rejects.toMatchObject({
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key)).rejects.toMatchObject({
       status: 404,
       code: "artifact.content_unavailable",
     });
     db.prepare(`UPDATE artifacts SET status = 'available', expired_reason = NULL WHERE key = ?`).run(key);
     const other = await mkdtemp(path.join(tmpdir(), "sf-live-other-"));
     cleanups.push(() => rm(other, { recursive: true, force: true }));
-    await expect(services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: other, invoke: async () => okView() }, key)).rejects.toMatchObject({
+    await expect(services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: other, invoke: async () => okView() }, key)).rejects.toMatchObject({
       code: "artifact.not_found",
     });
   });
@@ -1417,12 +1417,12 @@ stages:
       await gate;
       return okView();
     };
-    const slow = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: slowInvoke }, key);
+    const slow = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: slowInvoke }, key);
     await entered;
     const waiting = Array.from({ length: 32 }, () =>
-      services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key).catch((error) => error),
+      services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key).catch((error) => error),
     );
-    const refused = await services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
+    const refused = await services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView() }, key);
     expect(refused.last_error_code).toBe("artifact.resource_limit");
     expect(refused.retry_after_seconds).toBe(30);
     const publishUnderLoad = publishLive(store, project, { title: "Under load" });
@@ -1450,7 +1450,7 @@ stages:
     const marked = scrubCalls.n;
     const started = Date.now();
     const result = await services.refresh.refreshArtifact(
-      db, { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView(huge) },
+      sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project, invoke: async () => okView(huge) },
       key,
     );
     expect(scrubCalls.n).toBe(marked);
@@ -1471,7 +1471,7 @@ stages:
     const entered = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const slow = services.refresh.refreshArtifact(db, { owner: LOCAL_OWNER, projectRoot: project,
+    const slow = services.refresh.refreshArtifact(sqliteArtifactStore(db), { owner: LOCAL_OWNER, projectRoot: project,
       invoke: async () => {
         started();
         await gate;
@@ -1480,16 +1480,16 @@ stages:
     }, key);
     await entered;
     db.prepare(`UPDATE artifacts SET updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(await services.refresh.recoverRefreshingArtifacts(db, LOCAL_OWNER, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(0);
+    expect(await services.refresh.recoverRefreshingArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(0);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "refreshing" });
     release();
     await slow;
     db.prepare(`DELETE FROM artifact_snapshots WHERE artifact_key = ?`).run(key);
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(await services.refresh.recoverRefreshingArtifacts(db, LOCAL_OWNER, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(sqliteArtifactStore(db), LOCAL_OWNER, "sweep", Date.parse("2026-11-24T00:00:00.000Z"))).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
     db.prepare(`UPDATE artifacts SET live_status = 'refreshing', updated_at = '2020-01-01T00:00:00.000Z' WHERE key = ?`).run(key);
-    expect(await services.refresh.recoverRefreshingArtifacts(db, LOCAL_OWNER)).toBe(1);
+    expect(await services.refresh.recoverRefreshingArtifacts(sqliteArtifactStore(db), LOCAL_OWNER)).toBe(1);
     expect(db.prepare(`SELECT live_status FROM artifacts WHERE key = ?`).get(key)).toEqual({ live_status: "error" });
   });
 });

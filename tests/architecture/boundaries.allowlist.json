@@ -2,8 +2,6 @@
   "sqlite": [
     "src/archive/build.ts",
     "src/archive/restoreArchive.ts",
-    "src/artifacts/bindingQuery.ts",
-    "src/artifacts/refresh.ts",
     "src/cli.ts",
     "src/cli/doctorCommand.ts",
     "src/email/triggers.ts",
@@ -12,7 +10,6 @@
     "src/runstore/createStore.ts",
     "src/runstore/paths.ts",
     "src/runstore/restore.ts",
-    "src/runtime/runManager.ts",
     "src/server/bootstrap.ts"
   ],
   "child_process": [

@@ -19,7 +19,14 @@ import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
-import { createRunStoreWithConnection, sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
+import {
+  artifactStoreFromStore,
+  createRunStoreWithConnection,
+  sqliteConnectionFromStore,
+  type RunStoreKind,
+} from "../runstore/createStore.js";
+import { MemoryArtifactStore } from "../artifacts/memoryStore.js";
+import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { RunTerminalHook } from "../runstore/port.js";
 import { noteRunTerminal } from "../telemetry/productEvents.js";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
@@ -169,6 +176,15 @@ function withRevisionStore(store: RunStore, revisions: RevisionStore | undefined
   });
 }
 
+/** An injected run store with no artifact index and no injected artifact store: keep artifacts in memory, and say so once. */
+function memoryArtifactStore(log: { warn(event: string, message: string): void }): ArtifactStorePort {
+  log.warn(
+    "artifact.store_memory",
+    "artifacts are kept in memory and will not survive a restart: the injected run store has no artifact index and no artifact store was given",
+  );
+  return new MemoryArtifactStore();
+}
+
 function hostBootCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
@@ -194,6 +210,8 @@ export type StageflowHostOptions = {
   timerStore?: TimerStore;
   /** Webhook and agent delivery dedupe. Default: SQLite, or memory without it. */
   inboundEvents?: InboundEventStore;
+  /** Artifact rows for every artifact path. Default: SQLite, or memory without it (logged once at boot). */
+  artifactStore?: ArtifactStorePort;
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -700,11 +718,21 @@ export async function bootstrapStageflowHost(
   bindHostFunctionRuntime(rawStore.functions, functionRuntime);
   const functionService = new FunctionService({ store: rawStore.functions });
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
-  const artifacts = createArtifactHostServices({ functions: functionInvoker });
-  if (sqliteConnection !== undefined) {
+  const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
+  const artifacts = createArtifactHostServices({ functions: functionInvoker, store: artifactStore });
+  rawStore.setArtifactStore?.(artifactStore);
+  try {
+    await artifacts.refresh.recoverRefreshingArtifacts(artifactStore, hostOwner);
+  } catch (error) {
+    bootLog.error(
+      "artifact.refresh_recover",
+      `artifact refresh recovery failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  // The search index and its repair are the SQLite artifact store's; an injected artifact store keeps its own.
+  if (sqliteConnection !== undefined && options.artifactStore === undefined) {
     try {
       ensureArtifactSearchIndex(sqliteConnection);
-      await artifacts.refresh.recoverRefreshingArtifacts(sqliteConnection, hostOwner);
       await hostBootCall(() =>
         repairArtifactSearchOnHostStart(sqliteConnection, (runId) =>
           store.getWorkspaceDir(runId),

@@ -20,6 +20,7 @@ import {
 } from "../src/artifacts/sessionPublish.js";
 import { withPublishedArtifacts } from "../src/cli/runOutput.js";
 import { publishArtifact } from "../src/artifacts/publish.js";
+import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { resetGlobalStageflowHomeForTests } from "../src/project/globalHome.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { loadStageOutcome } from "../src/config/loadStage.js";
@@ -484,6 +485,28 @@ describe("session publish adapter", () => {
       .prepare(`SELECT source_run_id, source_stage_id, source_attempt FROM artifact_versions WHERE version = 1`)
       .get() as { source_run_id: string; source_stage_id: string; source_attempt: number };
     expect(version).toEqual({ source_run_id: "run-1", source_stage_id: "publish-note", source_attempt: 2 });
+  });
+});
+
+describe("session publish without an agent store", () => {
+  it("hides a session-sourced publish and keeps a stage publish visible", async () => {
+    const { store, project } = await openStore();
+    const roots = await catalogRootsForArtifacts(store, LOCAL_OWNER);
+    const artifacts = new MemoryArtifactStore();
+    const stores = { artifacts, runs: { readRunIdentity: async () => undefined } };
+    await publishSessionArtifact(
+      { stores, roots },
+      { ownerScope: LOCAL_OWNER, owner: { kind: "stage", pipeline: "publish-note", stage: "publish-note" }, projectRoot: project, source: { runId: "run-1", stageId: "publish-note", attempt: 1 } },
+      { id: "stage-note", kind: "static.markdown", title: "Stage", bytes: Buffer.from("# Stage\n") },
+    );
+    await publishSessionArtifact(
+      { stores, roots },
+      { ownerScope: LOCAL_OWNER, owner: { kind: "agent", agent: "helper" }, projectRoot: project, source: { sessionId: "session-1" } },
+      { id: "session-note", kind: "static.markdown", title: "Session", bytes: Buffer.from("# Session\n") },
+    );
+    const listed = await artifacts.listPage(LOCAL_OWNER, { sort: "updated", order: "desc", limit: 10, scope: "project" });
+    const sessions = await artifacts.listPage(LOCAL_OWNER, { sort: "updated", order: "desc", limit: 10, scope: "session" });
+    expect([...listed, ...sessions].map((row) => row.id)).toEqual(["stage-note"]);
   });
 });
 

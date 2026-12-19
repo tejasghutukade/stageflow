@@ -1,4 +1,3 @@
-import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import * as childProcess from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
@@ -70,7 +69,7 @@ import {
   type ArtifactWorkerPublishInput,
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
-import { createRunStore, sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { artifactPublishStores, createRunStore, hostArtifactStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
 
 export type StageLaunchInput = {
@@ -1045,8 +1044,10 @@ export class StageProcessLauncher {
                 throw new SessionPublishError("artifact.invalid_shape", "pipeline id is not available");
               }
               const store = this.artifactHostStore();
-              const db = sqliteConnectionFromStore(store);
-              if (!db) throw new SessionPublishError("artifact.invalid_shape", "artifact publish is not available");
+              const artifacts = this.artifactHostServices();
+              const artifactStore = hostArtifactStore(store, artifacts);
+              if (!artifactStore) throw new SessionPublishError("artifact.invalid_shape", "artifact publish is not available");
+              const stores = artifactPublishStores(store, artifactStore);
               const context: SessionPublishContext = {
                 owner: { kind: "stage", pipeline: input.pipelineId, stage: stage.id },
                 ownerScope: input.owner,
@@ -1059,7 +1060,7 @@ export class StageProcessLauncher {
               };
               if (request.type === "artifact.expect") {
                 response = {
-                  ids: await listPublishedIdsForAttempt(sqlitePublishStores(db), input.owner, {
+                  ids: await listPublishedIdsForAttempt(stores, input.owner, {
                     runId: input.runId,
                     stageId: input.stageId,
                     attempt: input.attempt ?? 1,
@@ -1068,9 +1069,8 @@ export class StageProcessLauncher {
               } else {
                 assertWorkerPublishInput(request.input);
                 const wire = request.input as ArtifactWorkerPublishInput;
-                const artifacts = this.artifactHostServices();
                 const result = await publishSessionArtifact(
-                  { stores: sqlitePublishStores(db), roots: await catalogRootsForArtifacts(store, input.owner), catalog: artifacts.catalog, programs: artifacts.programs },
+                  { stores, roots: await catalogRootsForArtifacts(store, input.owner), catalog: artifacts.catalog, programs: artifacts.programs },
                   context,
                   {
                     id: wire.id,

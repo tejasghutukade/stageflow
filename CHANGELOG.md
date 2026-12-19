@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.42] - 2026-12-18
+
+### Added
+- `createHost({ stores: { artifacts } })`: an `ArtifactStorePort` for the Host's artifact rows. The Host builds one artifact store at start and every artifact path uses it: the artifact API (list, publish, versions, content, delete, refresh, query, origin approvals), the MCP artifact tools, run detail, the agent host, the Guide's saved cards, stage publishing and indexing, session artifact expiry and the store health report. Content still goes to `blobs`. See [Embedding a Host](docs/embedding-a-host.md#options).
+- `RunStore.setArtifactStore` (optional): the Host gives the run store its artifact store, so run expiry and `markIndexedArtifactsExpired` reach the artifact rows the Host serves. `MemoryRunStore` implements it; without it its artifact index methods still do nothing. `defineRunStoreConformance` checks it for stores that implement it.
+
+### Fixed
+- A Host with an injected `stores.run` that is not SQLite no longer answers every artifact request with `artifact.store_unavailable`. With no `stores.artifacts` it keeps artifacts in memory and logs `artifact.store_memory` once at start, because they do not survive a restart.
+
+### Changed
+- **Breaking for callers of the artifact refresh and query services:** `ArtifactRefresh.refreshArtifact`, `ArtifactRefresh.recoverRefreshingArtifacts`, `BindingQuery.queryBinding` and `recoverRefreshingArtifacts` take an `ArtifactStorePort` as their first argument instead of a SQLite handle. `ArtifactHostServices` gains an optional `store`, and `createArtifactHostServices` takes one.
+
 ## [0.73.41] - 2026-12-18
 
 ### Fixed

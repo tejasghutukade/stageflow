@@ -847,7 +847,7 @@ async function runRefreshSubcommand(
     const root = roots.find((item) => item.project_root === record.project.id);
     const artifacts = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
     const result = await artifactCall(() => artifacts.refresh.refreshArtifact(
-      db,
+      artifactStore,
       { owner: LOCAL_OWNER, projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
       {
@@ -907,7 +907,7 @@ async function runQuerySubcommand(
     const args = parseQueryArgsJson(parsed.args);
     const artifacts = createArtifactHostServices({ functions: createFunctionInvoker({ store: store.functions }) });
     const result = await artifactCall(() => artifacts.queries.queryBinding(
-      db,
+      artifactStore,
       { owner: LOCAL_OWNER, projectRoot: root?.path ?? record.project.id, projectId: record.project.id },
       storageKeyFor(record),
       {

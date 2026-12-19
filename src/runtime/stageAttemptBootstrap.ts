@@ -1,4 +1,3 @@
-import { sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import { Cause, Effect, Exit } from "effect";
 import { ownerScope } from "../owner/ownerScope.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
@@ -11,7 +10,7 @@ import {
   workerPublishedIds,
   type SessionPublishContext,
 } from "../artifacts/sessionPublish.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
+import { artifactPublishStores, hostArtifactStore } from "../runstore/createStore.js";
 import { createEmailHost, stageEmail, workerStageEmail, validateStageEmailAccounts, type EmailHost } from "../email/host.js";
 import { ChannelError } from "../channels/errors.js";
 import { createChannelHost, stageChannels, validateStageChannelConnections, workerStageChannels, type ChannelHost } from "../channels/host.js";
@@ -829,24 +828,25 @@ export async function openStageAttempt(
       publishArtifact = workerPublishArtifact;
       publishedArtifactIds = workerPublishedIds;
     } else {
-      const db = sqliteConnectionFromStore(input.store);
-      const roots = db ? await catalogRootsForArtifacts(input.store, input.owner) : [];
       const artifacts = input.artifacts ?? createArtifactHostServices();
+      const artifactStore = hostArtifactStore(input.store, artifacts);
+      const stores = artifactStore ? artifactPublishStores(input.store, artifactStore) : undefined;
+      const roots = stores ? await catalogRootsForArtifacts(input.store, input.owner) : [];
       publishArtifact = (body) => {
-        if (!db) {
+        if (!stores) {
           return Promise.reject(new SessionPublishError("artifact.invalid_shape", "artifact publish is not available"));
         }
         return publishSessionArtifact(
-          { stores: sqlitePublishStores(db), roots, catalog: artifacts.catalog, programs: artifacts.programs },
+          { stores, roots, catalog: artifacts.catalog, programs: artifacts.programs },
           publishContext,
           body,
         );
       };
       publishedArtifactIds = async () => {
-        if (!db) {
+        if (!stores) {
           throw new SessionPublishError("artifact.invalid_shape", "published artifacts cannot be verified");
         }
-        return listPublishedIdsForAttempt(sqlitePublishStores(db), publishContext.ownerScope, { runId: input.runId, stageId, attempt });
+        return listPublishedIdsForAttempt(stores, publishContext.ownerScope, { runId: input.runId, stageId, attempt });
       };
     }
   }

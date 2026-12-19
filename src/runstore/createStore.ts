@@ -6,6 +6,8 @@ import {
   globalStageflowHome,
 } from "../project/globalHome.js";
 import type { EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
+import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
+import type { SessionPublishStores } from "../artifacts/sessionPublish.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { RunStore, RunTerminalHook } from "./port.js";
@@ -15,6 +17,7 @@ import {
   migrateLegacyStoreRoot,
   resolveStoreRoot,
 } from "./paths.js";
+import { SqliteAgentStore } from "./sqlite/agentStore.js";
 import { sqliteArtifactStore } from "./sqlite/artifactStore.js";
 import { SqliteRunStore } from "./sqlite/SqliteRunStore.js";
 import { CURRENT_SCHEMA_VERSION } from "./sqlite/migrations/index.js";
@@ -165,4 +168,22 @@ export function runEventStoreFromStore(store: RunStore): RunEventStore | undefin
 export function artifactStoreFromStore(store: RunStore): ArtifactStorePort | undefined {
   const connection = sqliteConnectionFromStore(store);
   return connection === undefined ? undefined : sqliteArtifactStore(connection);
+}
+
+/**
+ * The artifact store a caller uses: the Host's one (`services.store`), else the run store's SQLite one.
+ * Undefined outside a Host on a run store with no artifact index.
+ */
+export function hostArtifactStore(store: RunStore, services?: Pick<ArtifactHostServices, "store">): ArtifactStorePort | undefined {
+  return services?.store ?? artifactStoreFromStore(store);
+}
+
+/** What a publish reads and writes: the given artifact store, the run store's run identity, and the SQLite agent store when there is one. */
+export function artifactPublishStores(store: RunStore, artifacts: ArtifactStorePort): SessionPublishStores {
+  const connection = sqliteConnectionFromStore(store);
+  return {
+    artifacts,
+    runs: { readRunIdentity: (owner, runId) => store.readRunIdentity(owner, runId) },
+    ...(connection !== undefined ? { agents: new SqliteAgentStore(connection) } : {}),
+  };
 }

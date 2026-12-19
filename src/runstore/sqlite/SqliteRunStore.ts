@@ -86,6 +86,7 @@ import { recoverRefreshingArtifacts } from "../../artifacts/refresh.js";
 import { ownerScope, type OwnerScope } from "../../owner/ownerScope.js";
 import { runNotFoundMessage } from "../../owner/runOwner.js";
 import { sqliteArtifactStore } from "./artifactStore.js";
+import type { ArtifactStorePort } from "../../artifacts/storePort.js";
 import { readRunIdentityRow } from "./runIdentity.js";
 import {
   expireIndexedRun,
@@ -418,6 +419,7 @@ export class SqliteRunStore implements RunStore {
   private readonly indexedRepairAfterKey = new Map<string, string>();
   private onRunTerminal?: RunTerminalHook;
   private artifactRefresh?: import("../../artifacts/refresh.js").ArtifactRefresh;
+  private artifactStore: ArtifactStorePort | undefined;
 
   constructor(
     private readonly storeRoot: string,
@@ -463,6 +465,10 @@ export class SqliteRunStore implements RunStore {
 
   setArtifactRefresh(refresh: import("../../artifacts/refresh.js").ArtifactRefresh | undefined): void {
     this.artifactRefresh = refresh;
+  }
+
+  setArtifactStore(artifacts: ArtifactStorePort | undefined): void {
+    this.artifactStore = artifacts;
   }
 
   /** Await one-shot disk import before catalog reads (create paths also wait). */
@@ -610,8 +616,8 @@ export class SqliteRunStore implements RunStore {
     return this.readSubmission(owner, key);
   }
 
-  private artifacts(): ReturnType<typeof sqliteArtifactStore> {
-    return sqliteArtifactStore(this.db);
+  private artifacts(): ArtifactStorePort {
+    return this.artifactStore ?? sqliteArtifactStore(this.db);
   }
 
   private async applyRunStatusUpdate(
@@ -890,8 +896,8 @@ export class SqliteRunStore implements RunStore {
       {
         recoverRefreshing: () =>
           this.artifactRefresh
-            ? this.artifactRefresh.recoverRefreshingArtifacts(this.db, owner, "sweep")
-            : recoverRefreshingArtifacts(this.db, owner, "sweep"),
+            ? this.artifactRefresh.recoverRefreshingArtifacts(this.artifacts(), owner, "sweep")
+            : recoverRefreshingArtifacts(this.artifacts(), owner, "sweep"),
         repairSearch: () => this.artifacts().reindexDirty(owner, { workspaceDirForRun }),
         runStatus: async (runId) => (await this.readRunIdentity(owner, runId))?.status,
       },

@@ -1,7 +1,5 @@
-import type Database from "better-sqlite3";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import type { LiveArtifactRow } from "./storePort.js";
-import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
+import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
 
 type ArtifactLiveRow = LiveArtifactRow;
 import type { FunctionDefinition } from "../config/loadFunction.js";
@@ -100,7 +98,7 @@ type BindingQueryState = {
 
 export type BindingQuery = {
   queryBinding(
-    db: Database.Database,
+    artifacts: ArtifactStorePort,
     deps: ArtifactRefreshDeps,
     storageKey: string,
     request: BindingQueryRequest,
@@ -118,8 +116,8 @@ export function createBindingQuery(refresh: ArtifactRefresh): BindingQuery {
     refresh,
   };
   return {
-    queryBinding: (db, deps, storageKey, request) =>
-      queryBinding(state, db, withHostFunctions(deps, refresh.functions), storageKey, request),
+    queryBinding: (artifacts, deps, storageKey, request) =>
+      queryBinding(state, artifacts, withHostFunctions(deps, refresh.functions), storageKey, request),
     budgetSize: () => state.budgets.size,
     seedBudget(key, startedAtMs, inFlight = 0) {
       state.budgets.set(key, { inFlight, startedAt: [startedAtMs] });
@@ -133,18 +131,22 @@ export type ArtifactHostServices = {
   queries: BindingQuery;
   catalog: BindingCatalog;
   programs: ProgramValidationGate;
+  /** The Host's one artifact store. Absent outside a Host: callers then use the run store's own (`hostArtifactStore`). */
+  store?: ArtifactStorePort;
 };
 
 export function createArtifactHostServices(options?: {
   readFile?: (file: string) => Promise<string>;
   /** The Host's function invoker, for live bindings. */
   functions?: FunctionInvoker;
+  /** The Host's artifact store, shared by every artifact path. */
+  store?: ArtifactStorePort;
 }): ArtifactHostServices {
   const catalog = createBindingCatalog(options?.readFile ? { readFile: options.readFile } : undefined);
   const refresh = createArtifactRefresh(catalog, options?.functions);
   const queries = createBindingQuery(refresh);
   const programs = createProgramValidation();
-  return { refresh, queries, catalog, programs };
+  return { refresh, queries, catalog, programs, ...(options?.store !== undefined ? { store: options.store } : {}) };
 }
 
 function variantExecutionIdle(state: BindingQueryState): boolean {
@@ -165,11 +167,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-
-
-/** Artifact rows go through the store; the handle stays for the functions tables a query runs. */
-function loadRow(db: Database.Database, owner: OwnerScope, key: string): Promise<ArtifactLiveRow | undefined> {
-  return sqliteArtifactStore(db).getLiveRow(owner, key);
+function loadRow(artifacts: ArtifactStorePort, owner: OwnerScope, key: string): Promise<ArtifactLiveRow | undefined> {
+  return artifacts.getLiveRow(owner, key);
 }
 
 function assertLiveRow(row: ArtifactLiveRow | undefined, projectRoot: string, projectId?: string): ArtifactLiveRow {
@@ -186,13 +185,13 @@ function assertLiveRow(row: ArtifactLiveRow | undefined, projectRoot: string, pr
 }
 
 function snapshotRow(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   owner: OwnerScope,
   key: string,
   bindingId: string,
   hash: string,
 ): Promise<SnapshotRow | undefined> {
-  return sqliteArtifactStore(db).getSnapshot(owner, key, bindingId, hash);
+  return artifacts.getSnapshot(owner, key, bindingId, hash);
 }
 
 function snapshotView(row: SnapshotRow, source: ArtifactSnapshotSource): BindingQuerySnapshot {
@@ -280,13 +279,13 @@ function mergeArgs(defaults: Record<string, unknown>, viewer: Record<string, unk
 
 
 async function capacityResult(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   bindingId: string,
   hash: string,
 ): Promise<BindingQueryResult> {
-  const row = await snapshotRow(db, deps.owner, key, bindingId, hash);
+  const row = await snapshotRow(artifacts, deps.owner, key, bindingId, hash);
   return finish({
     binding_id: bindingId,
     args_hash: hash,
@@ -402,7 +401,7 @@ function variantFlightKey(storageKey: string, bindingId: string, hash: string): 
 }
 
 function storeVariant(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   key: string,
   bindingId: string,
@@ -413,7 +412,7 @@ function storeVariant(
   startedVersion: number,
 ): Promise<"stored" | "missing" | "superseded"> {
   const now = deps.now ?? (() => new Date().toISOString());
-  return sqliteArtifactStore(db).storeVariantSnapshot(deps.owner, key, {
+  return artifacts.storeVariantSnapshot(deps.owner, key, {
     project: { projectRoot: deps.projectRoot, ...(deps.projectId !== undefined ? { projectId: deps.projectId } : {}) },
     startedVersion,
     bindingId,
@@ -428,12 +427,12 @@ function storeVariant(
 
 async function queryBinding(
   state: BindingQueryState,
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   storageKey: string,
   request: BindingQueryRequest,
 ): Promise<BindingQueryResult> {
-  const row = assertLiveRow(await loadRow(db, deps.owner, storageKey), deps.projectRoot, deps.projectId);
+  const row = assertLiveRow(await loadRow(artifacts, deps.owner, storageKey), deps.projectRoot, deps.projectId);
   const manifest = loadStoredLiveBindings(row.manifest_json);
   if (!manifest) {
     throw new ArtifactPublishError(400, "artifact.invalid_shape", "Live artifact manifest is not valid", [
@@ -470,9 +469,9 @@ async function queryBinding(
     const parsedNow = Date.parse(nowIso);
     const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
     const forced = !ifStale;
-    if (forced && !tryAcquireForcedViewer(state, nowMs)) return capacityResult(db, deps, storageKey, binding.id, hash);
+    if (forced && !tryAcquireForcedViewer(state, nowMs)) return capacityResult(artifacts, deps, storageKey, binding.id, hash);
     try {
-      const refreshed = await state.refresh.refreshArtifact(db, deps, storageKey, {
+      const refreshed = await state.refresh.refreshArtifact(artifacts, deps, storageKey, {
         bindingIds: [binding.id],
         ...(ifStale ? { ifStale: true } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
@@ -482,12 +481,12 @@ async function queryBinding(
       if (forced) releaseForcedViewer(state);
     }
   }
-  return runVariant(state, db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, request.signal, pinned);
+  return runVariant(state, artifacts, deps, storageKey, manifest, binding, index, merged, hash, ifStale, request.signal, pinned);
 }
 
 async function runVariant(
   state: BindingQueryState,
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   storageKey: string,
   manifest: LiveBindingSet,
@@ -511,16 +510,16 @@ async function runVariant(
   return state.refresh.share.coordinateRefresh(
     variantFlightKey(storageKey, binding.id, hash),
     share,
-    () => executeVariant(state, db, deps, storageKey, executed, index, hash, argsHash(binding.args), ifStale, ttl, now, pinned),
-    () => runVariant(state, db, deps, storageKey, manifest, binding, index, merged, hash, ifStale, signal, pinned),
+    () => executeVariant(state, artifacts, deps, storageKey, executed, index, hash, argsHash(binding.args), ifStale, ttl, now, pinned),
+    () => runVariant(state, artifacts, deps, storageKey, manifest, binding, index, merged, hash, ifStale, signal, pinned),
     {
-      onCapacity: () => capacityResult(db, deps, storageKey, binding.id, hash),
+      onCapacity: () => capacityResult(artifacts, deps, storageKey, binding.id, hash),
       freshCache: async () => {
         if (!ifStale) return undefined;
-        const live = await loadRow(db, deps.owner, storageKey);
+        const live = await loadRow(artifacts, deps.owner, storageKey);
         if (!live || live.deleted_at || !projectMatches(live.project_root_id, deps.projectRoot, deps.projectId)) return undefined;
         if (!isLiveKind(live.kind) || live.status === "expired") return undefined;
-        const stored = await snapshotRow(db, deps.owner, storageKey, binding.id, hash);
+        const stored = await snapshotRow(artifacts, deps.owner, storageKey, binding.id, hash);
         if (!stored || snapshotNeedsRefresh(stored, now(), ttl)) return undefined;
         return cacheResult(binding.id, hash, stored);
       },
@@ -530,7 +529,7 @@ async function runVariant(
 
 async function executeVariant(
   state: BindingQueryState,
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   storageKey: string,
   binding: LiveBinding,
@@ -542,16 +541,16 @@ async function executeVariant(
   now: () => string,
   pinned: { definition: FunctionDefinition; revision: number } | undefined,
 ): Promise<BindingQueryResult> {
-  const row = assertLiveRow(await loadRow(db, deps.owner, storageKey), deps.projectRoot, deps.projectId);
+  const row = assertLiveRow(await loadRow(artifacts, deps.owner, storageKey), deps.projectRoot, deps.projectId);
   const startedVersion = row.current_version;
   const nowIso = now();
   if (ifStale) {
-    const stored = await snapshotRow(db, deps.owner, storageKey, binding.id, hash);
+    const stored = await snapshotRow(artifacts, deps.owner, storageKey, binding.id, hash);
     if (stored && !snapshotNeedsRefresh(stored, nowIso, ttl)) return cacheResult(binding.id, hash, stored);
   }
   const nowMs = Date.parse(nowIso);
   if (!tryAcquireVariant(state, storageKey, Number.isFinite(nowMs) ? nowMs : Date.now())) {
-    return capacityResult(db, deps, storageKey, binding.id, hash);
+    return capacityResult(artifacts, deps, storageKey, binding.id, hash);
   }
   try {
     // Invocation history has no generic detail column (kind, code, and ids only).
@@ -566,14 +565,14 @@ async function executeVariant(
       state.refresh.catalog,
       pinned,
     );
-    return settleVariant(db, deps, storageKey, binding, hash, defaultHash, startedVersion, outcome);
+    return settleVariant(artifacts, deps, storageKey, binding, hash, defaultHash, startedVersion, outcome);
   } finally {
     releaseVariant(state, storageKey);
   }
 }
 
 async function settleVariant(
-  db: Database.Database,
+  artifacts: ArtifactStorePort,
   deps: ArtifactRefreshDeps,
   storageKey: string,
   binding: LiveBinding,
@@ -583,7 +582,7 @@ async function settleVariant(
   outcome: { code?: string; valueJson?: string; duration?: number },
 ): Promise<BindingQueryResult> {
   if (outcome.code || outcome.valueJson === undefined) {
-    const previous = await snapshotRow(db, deps.owner, storageKey, binding.id, hash);
+    const previous = await snapshotRow(artifacts, deps.owner, storageKey, binding.id, hash);
     return finish({
       binding_id: binding.id,
       args_hash: hash,
@@ -592,7 +591,7 @@ async function settleVariant(
     });
   }
   const stored = await storeVariant(
-    db,
+    artifacts,
     deps,
     storageKey,
     binding.id,
@@ -613,7 +612,7 @@ async function settleVariant(
       errors: [{ binding_id: binding.id, code: "artifact.refresh_failed" }],
     });
   }
-  const row = await snapshotRow(db, deps.owner, storageKey, binding.id, hash);
+  const row = await snapshotRow(artifacts, deps.owner, storageKey, binding.id, hash);
   if (!row) {
     return finish({
       binding_id: binding.id,

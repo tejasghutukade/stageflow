@@ -13,6 +13,8 @@ import {
   lastFailedReason,
   stageTimeoutReason,
 } from "../src/agent/stageTimeout.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
+import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { attemptSessionPath } from "../src/runstore/workspaceLayout.js";
 import { assertResumableStage } from "../src/runtime/resumeTimedOut.js";
@@ -175,6 +177,58 @@ describe("timeout resume", () => {
     expect(clarify?.events.some((e) => e.event === "resumed")).toBe(true);
     expect(agent.openCounts.get("clarify")).toBe(2);
     expect(agent.sessionModes).toEqual(["fresh", "timeout_resume"]);
+  });
+
+  it("publishes from the resumed attempt into the Host's artifact store", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-timeout-resume-publish-"));
+    const store = createRunStore({ rootDir: root });
+    await store.ensureProject(LOCAL_OWNER, fixtures);
+    const artifacts = new MemoryArtifactStore();
+    let opens = 0;
+    const agent: StagePort = {
+      openStage(input) {
+        opens += 1;
+        if (opens === 1) return scriptedFakeAgent([{ type: "throw", message: stageTimeoutReason(60_000) }]).openStage(input);
+        const handle = scriptedFakeAgent([{ type: "emit", envelope: okEnvelope(input.stage.id) }]).openStage(input);
+        return {
+          stageId: handle.stageId,
+          async next() {
+            await input.publishArtifact!({ id: "weekly-note", kind: "static.markdown", title: "Weekly note", bytes: Buffer.from("# resumed") });
+            return handle.next();
+          },
+          deliverAnswer: (answer) => handle.deliverAnswer(answer),
+          close: (options) => handle.close(options),
+        };
+      },
+    };
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      store,
+      cwd: fixtures,
+      artifacts: createArtifactHostServices({ store: artifacts }),
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: path.join(fixtures, "pipelines", "publish-note.pipeline.yaml"),
+      projectRoot: fixtures,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () =>
+      (await store.readRun(LOCAL_OWNER, started.runId)).stages.find((s) => s.stage_id === "publish-note")?.status === "failed",
+    );
+    await seedSessionFile(store, started.runId, "publish-note");
+
+    const resumed = await manager.resumeTimedOutStage(started.runId, "publish-note");
+    expect(resumed.ok).toBe(true);
+    await waitFor(async () => ["succeeded", "failed"].includes((await store.readRunMeta(LOCAL_OWNER, started.runId)).status));
+    expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).status).toBe("succeeded");
+
+    const rows = await artifacts.listPage(LOCAL_OWNER, { sort: "updated", order: "desc", limit: 10 });
+    expect(rows.map((row) => [row.id, row.source_run_id])).toEqual([["weekly-note", started.runId]]);
+    await store.close();
   });
 
   it.each([

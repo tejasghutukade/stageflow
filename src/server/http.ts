@@ -141,6 +141,7 @@ export type UiServerOptions = {
   revisions?: StageflowHostOptions["revisions"];
   timerStore?: StageflowHostOptions["timerStore"];
   inboundEvents?: StageflowHostOptions["inboundEvents"];
+  artifactStore?: StageflowHostOptions["artifactStore"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -707,7 +708,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           await runsGetCall(() => handleEmailRoutes(req, res, pathname, email.accounts, email.mailbox, email.triggers));
           return true;
         }
-        if (await handleRunReadRoutes(method, pathname, url, { store }, res, json)) return true;
+        if (await handleRunReadRoutes(method, pathname, url, { store, ...(boot.artifacts.store !== undefined ? { artifacts: boot.artifacts.store } : {}) }, res, json)) return true;
         if (await handleHostDataRoutes(req, method, pathname, url, { store, archiveSlot, getShutdown: deps.getShutdown, auditLog }, res, json)) return true;
         const backupGetMatch = pathname.match(/^\/api\/backup\/([^/]+)$/);
         if (method === "GET" && backupGetMatch) {

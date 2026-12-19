@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
 import {
@@ -114,6 +115,7 @@ function memoryStores(workspaceRoot: string): Required<HostStores> {
     revisions: run.revisions,
     timers: new MemoryTimerStore(),
     inboundEvents: new MemoryInboundEventStore(),
+    artifacts: new MemoryArtifactStore(),
   };
 }
 
