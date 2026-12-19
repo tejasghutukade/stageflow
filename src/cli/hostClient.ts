@@ -18,7 +18,8 @@ import type { RetentionSweepReport } from "../runtime/runRetentionSweep.js";
 import type { DeliverAnswerResult } from "../hitl/controller.js";
 import type { RetryStageResult } from "../runtime/runRetryCoordinator.js";
 import { resolveStoreRoot, runWorkspaceDir } from "../runstore/paths.js";
-import type { RunDetail, RunStore } from "../runstore/port.js";
+import type { ListRunsFilter, RunDetail, RunStore, RunSummary } from "../runstore/port.js";
+import type { StageVerificationHistory } from "../runstore/verificationHistory.js";
 import { isTerminalProjection } from "../runread/waitRun.js";
 import { clientAuthorizationHeaders, describeClientTokenSource } from "../server/controlToken.js";
 import { STAGEFLOW_CLIENT_HEADER, STAGEFLOW_CLI_CLIENT } from "../telemetry/client.js";
@@ -109,7 +110,7 @@ export async function httpRequestJson(
   } catch (err) {
     if (err instanceof Error && err.name === "TimeoutError") {
       throw new Error(
-        `request to global Stageflow service timed out after ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`}; the change may or may not have been applied`,
+        `request to global Stageflow service timed out after ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`}${method.toUpperCase() === "GET" ? "" : "; the change may or may not have been applied"}`,
       );
     }
     throw err;
@@ -730,6 +731,69 @@ export function httpListDatasets(base: string, projectRoot?: string) {
     base,
     `/api/datasets${evalQuery({ project_root: projectRoot })}`,
   );
+}
+
+/** A failed Host read as an Error; a refused token says so, so the CLI never mistakes it for an empty answer. */
+function hostReadError(status: number, body: unknown): Error {
+  const message = extractError(body, status);
+  if (status === 401 || status === 403) {
+    return new Error(`The running Stageflow Host refused the request (status ${status}): ${message}`);
+  }
+  return new Error(message);
+}
+
+/** A bounded GET: a Host that accepts the connection and then stalls fails the read instead of hanging it. */
+async function getHostJson(base: string, urlPath: string): Promise<unknown> {
+  const { status, body } = await httpRequestJson(base, "GET", urlPath);
+  if (status !== 200) throw hostReadError(status, body);
+  return body;
+}
+
+export async function httpListRuns(base: string, filter?: ListRunsFilter): Promise<RunSummary[]> {
+  const params = new URLSearchParams();
+  if (filter?.status !== undefined) params.set("status", filter.status);
+  if (filter?.since !== undefined) params.set("since", filter.since);
+  if (filter?.pipeline !== undefined) params.set("pipeline", filter.pipeline);
+  const query = params.toString();
+  const body = await getHostJson(base, `/api/runs${query ? `?${query}` : ""}`);
+  return (body as { runs: RunSummary[] }).runs;
+}
+
+export async function httpListWaiting(
+  base: string,
+  runId?: string,
+): Promise<Array<Record<string, unknown>>> {
+  const query = runId !== undefined ? `?run=${enc(runId)}` : "";
+  const body = await getHostJson(base, `/api/waiting${query}`);
+  return (body as { waiting: Array<Record<string, unknown>> }).waiting;
+}
+
+export async function httpStageVerification(
+  base: string,
+  runId: string,
+  stageId: string,
+): Promise<StageVerificationHistory> {
+  return (await getHostJson(
+    base,
+    `/api/runs/${enc(runId)}/stages/${enc(stageId)}/verification`,
+  )) as StageVerificationHistory;
+}
+
+/** RunStore-shaped reader over the running Host, for read helpers (`waitRun`, run output) that only list and read runs. */
+export function httpRunReader(base: string): Pick<RunStore, "readRun" | "listRuns"> {
+  return {
+    readRun: async (_owner: OwnerScope, runId: string) =>
+      (await getHostJson(base, `/api/runs/${enc(runId)}`)) as RunDetail,
+    listRuns: (_owner: OwnerScope, filter?: ListRunsFilter) => httpListRuns(base, filter),
+  };
+}
+
+/** `POST /api/artifacts`; the caller reports a non-200 body, which has the same shape as a local publish error. */
+export function httpPublishArtifact(
+  base: string,
+  body: Record<string, unknown>,
+): Promise<{ status: number; body: unknown }> {
+  return postJson(base, "/api/artifacts", body);
 }
 
 export function resolveAbsolute(cwd: string, maybeRelative: string): string {
