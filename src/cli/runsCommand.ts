@@ -21,7 +21,9 @@ import { readStageVerificationHistory } from "../runstore/verificationHistory.js
 import {
   ensureGlobalService,
   hostBaseUrl,
+  probeGlobalServiceDetailed,
   type EnsureGlobalServiceResult,
+  type ServiceProbeResult,
 } from "../server/ensureGlobalService.js";
 import { mapRetryStageFailure } from "../server/operatorResults.js";
 import { ackHitlAnswer, collectHitlAnswer, readTTYLine } from "./hitlPrompt.js";
@@ -33,11 +35,15 @@ import {
   httpDeleteRun,
   httpDeliverAnswer,
   httpGcRuns,
+  httpListRuns,
+  httpListWaiting,
   httpReadRun,
   httpRecoverManualStageUntilStop,
   httpRerun,
   httpResumeTimedOutStage,
   httpRetryStageUntilStop,
+  httpRunReader,
+  httpStageVerification,
   httpStopManualRecovery,
 } from "./hostClient.js";
 import {
@@ -417,6 +423,8 @@ export async function runRunsCommand(
     env?: NodeJS.ProcessEnv;
     hostBaseUrl?: string;
     ensureService?: () => Promise<EnsureGlobalServiceResult>;
+    /** Test hook: whether a Host answers; defaults to probing the configured port. */
+    probeHost?: () => Promise<ServiceProbeResult>;
   } = {},
 ): Promise<number> {
   const cwd = options.cwd ?? process.cwd();
@@ -466,11 +474,19 @@ export async function runRunsCommand(
     }
   }
 
+  // Reads go through a running Host, so they see the stores it runs on; with no Host, the local store.
+  let hostReads = false;
   if (
     READ_ONLY_SUBCOMMANDS.has(parsed.subcommand) &&
     resolvedStore === undefined
   ) {
-    if (storeNeedsHostMigration(globalStageflowHome())) {
+    const probeHost = options.probeHost ?? probeGlobalServiceDetailed;
+    const probed = await runsCall(() => probeHost());
+    if (
+      probed === "up" ||
+      probed === "starting" ||
+      storeNeedsHostMigration(globalStageflowHome())
+    ) {
       const ensured = await runsCall(() => ensureService());
       if (!ensured.ok) {
         if (parsed.json) {
@@ -480,8 +496,11 @@ export async function runRunsCommand(
         }
         return 1;
       }
+      hostReads = true;
     }
   }
+  const reader = (): Pick<RunStore, "readRun" | "listRuns"> =>
+    hostReads ? httpRunReader(base) : getStore();
 
   switch (parsed.subcommand) {
     case "list": {
@@ -505,12 +524,22 @@ export async function runRunsCommand(
       if (parsed.status !== undefined) filter.status = parsed.status;
       if (parsed.since !== undefined) filter.since = parsed.since;
       if (parsed.pipeline !== undefined) filter.pipeline = parsed.pipeline;
-      const runs = await runsCall(() =>
-        getStore().listRuns(
-          LOCAL_OWNER,
-          Object.keys(filter).length > 0 ? filter : undefined,
-        ),
-      );
+      let runs: Awaited<ReturnType<RunStore["listRuns"]>>;
+      try {
+        runs = await runsCall(() =>
+          hostReads
+            ? httpListRuns(base, filter)
+            : getStore().listRuns(
+                LOCAL_OWNER,
+                Object.keys(filter).length > 0 ? filter : undefined,
+              ),
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (parsed.json) printJson(out, { error: message });
+        else out.error(message);
+        return 1;
+      }
       if (parsed.json) {
         printJson(out, { runs });
       } else if (runs.length === 0) {
@@ -534,12 +563,17 @@ export async function runRunsCommand(
         return usageError(out, "Missing --run (or --from <sf-run.json>)");
       }
       try {
-        const detail = await runsCall(() => getStore().readRun(LOCAL_OWNER, runId));
+        const detail = await runsCall(() => reader().readRun(LOCAL_OWNER, runId));
         const projection = projectRun(detail);
         if (parsed.json) {
           printJson(out, {
             ...projection,
-            stages: await withPublishedArtifacts(getStore(), runId, projection.stages),
+            stages: await withPublishedArtifacts(
+              hostReads ? undefined : getStore(),
+              runId,
+              projection.stages,
+              detail,
+            ),
           });
         } else {
           out.log(
@@ -572,12 +606,14 @@ export async function runRunsCommand(
       const verifyStageId = parsed.stageId;
       try {
         const history = await runsCall(() =>
-          readStageVerificationHistory(
-            getStore(),
-            LOCAL_OWNER,
-            verifyRunId,
-            verifyStageId,
-          ),
+          hostReads
+            ? httpStageVerification(base, verifyRunId, verifyStageId)
+            : readStageVerificationHistory(
+                getStore(),
+                LOCAL_OWNER,
+                verifyRunId,
+                verifyStageId,
+              ),
         );
         if (parsed.json) {
           printJson(out, history);
@@ -598,11 +634,21 @@ export async function runRunsCommand(
     }
 
     case "waiting": {
-      const waiting = await runsCall(() =>
-        projectWaitingGates(getStore(), LOCAL_OWNER, {
-          runId: parsed.runId,
-        }),
-      );
+      let waiting: Array<Record<string, unknown>>;
+      try {
+        waiting = await runsCall(() =>
+          hostReads
+            ? httpListWaiting(base, parsed.runId)
+            : projectWaitingGates(getStore(), LOCAL_OWNER, {
+                runId: parsed.runId,
+              }),
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (parsed.json) printJson(out, { error: message });
+        else out.error(message);
+        return 1;
+      }
       if (parsed.json) {
         printJson(out, { waiting });
       } else if (waiting.length === 0) {
@@ -645,7 +691,7 @@ export async function runRunsCommand(
       try {
         const result = await runsCall(() =>
           waitRun({
-            store: getStore(),
+            store: reader() as RunStore,
             owner: LOCAL_OWNER,
             runId,
             timeoutMs: parsed.timeoutMs,
@@ -684,7 +730,7 @@ export async function runRunsCommand(
                   : "The run finished.";
           try {
             const detail = await runsCall(() =>
-              getStore().readRun(LOCAL_OWNER, result.run.run_id),
+              reader().readRun(LOCAL_OWNER, result.run.run_id),
             );
             out.log(
               `${headline}\n\n${formatRunShow(detail, {

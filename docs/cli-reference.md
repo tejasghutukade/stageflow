@@ -229,10 +229,10 @@ sf runs rerun --run <runId> [--json]
 
 | Kind | Verbs | Path |
 |------|-------|------|
-| Read | `list`, `show`, `verify`, `waiting`, `wait` | Open the global run store in assert mode (no schema changes in the CLI). If `state.db` is missing or behind this binary, start the Host first so it can migrate, then reopen |
+| Read | `list`, `show`, `verify`, `waiting`, `wait` | Through the running Host's HTTP API when a Host answers on the configured port, so they see whatever stores it runs on. With no Host, open the global run store in assert mode (no schema changes in the CLI); if `state.db` is missing or behind this binary, start the Host first and read through it |
 | Mutate | `answer`, `feedback-decide`, `retry`, `resume`, `recover`, `abandon`, `cancel`, `delete`, `gc`, `start_run` with `from_run` | Sent over HTTP to the global service |
 
-Read verbs that open the store themselves (`list`, `show`, `verify`, `waiting`, `wait`) and the related `sf artifact` / `sf envelope` / `sf export-run` commands do not apply migrations in the CLI process. When the database is missing or its schema version is behind, they start the Host the same way mutating verbs do, then open again in assert mode. Autostart may append to `$STAGEFLOW_HOME/service.log`.
+A Host that refuses a read (for example no or a wrong control token) is an error with exit `1`; the CLI does not fall back to the local store. Read verbs that open the store themselves (`list`, `show`, `verify`, `waiting`, `wait`, when no Host is running) and the related `sf artifact` / `sf envelope` / `sf export-run` commands do not apply migrations in the CLI process. When the database is missing or its schema version is behind, they start the Host the same way mutating verbs do, then open again in assert mode. Autostart may append to `$STAGEFLOW_HOME/service.log`.
 
 Mutating verbs require the global service and do not write the store themselves. They probe `GET http://127.0.0.1:3847/livez` (1500 ms) and, when nothing answers, spawn a detached `sf mcp` on that port and poll until it is healthy (default 10 s, `STAGEFLOW_AUTOSTART_TIMEOUT_MS`). Exit `1` when the port is held by a non-Stageflow process, the spawn fails, or the wait times out. `sf run` starts runs the same way.
 
@@ -816,6 +816,8 @@ sf artifact publish --owner <pipeline:stage|agent:id> --id <id> --kind <kind> --
 ```
 
 `--owner` is `pipeline:stage` (or `stage:<pipeline>:<stage>`) or `agent:<id>`. Pass exactly one of `--file` or `--stdin`. `--tag` may be repeated. The recorded source is `console`. `--kind live.declarative` stores the program from `--file` or `--stdin` and the JSON object in `--manifest` (`format`, `library`, `bindings`, optional `refresh`). `--kind live.html` stores the HTML document from `--file` or `--stdin` and the JSON object in `--manifest` (`format` `html`, `csp`, `bindings`, optional `refresh`). `--manifest` is required for both live kinds. A document that references an origin the manifest does not declare exits 1 with `artifact.html_csp_violation`.
+
+When a Host answers on the configured port, the CLI publishes through it (`POST /api/artifacts`, with the control token), so the artifact lands in the Host's stores. With no Host it publishes into the local store. A Host that refuses the request exits 1 with code `artifact.host_refused` and does not fall back to local files.
 
 Human output is `Published <key> version <N>` or `Unchanged <key> version <N>`. `--json` prints `{ "key", "version", "project_root", "url", "unchanged" }`.
 

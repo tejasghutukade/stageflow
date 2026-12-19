@@ -33,7 +33,13 @@ import { globalStageflowHome } from "../project/globalHome.js";
 import { createRunStoreAfterHostEnsure, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import { sqliteArtifactStore, sqlitePublishStores } from "../runstore/sqlite/artifactStore.js";
 import type { RunStore } from "../runstore/port.js";
-import { ensureGlobalService } from "../server/ensureGlobalService.js";
+import {
+  ensureGlobalService,
+  hostBaseUrl,
+  probeGlobalServiceDetailed,
+  type ServiceProbeResult,
+} from "../server/ensureGlobalService.js";
+import { httpPublishArtifact } from "./hostClient.js";
 import {
   formatArtifactListTable,
   formatArtifactQuery,
@@ -752,6 +758,95 @@ function promptYes(question: string): Promise<boolean> {
   });
 }
 
+type PublishInputs = { bytes: Buffer; manifest?: unknown };
+
+async function readPublishInputs(
+  parsed: ParsedPublishArgs,
+  cwd: string,
+  out: ArtifactCommandIo,
+  readStdin: () => Promise<Buffer>,
+): Promise<PublishInputs | number> {
+  let bytes: Buffer;
+  if (parsed.file) {
+    const file = parsed.file;
+    bytes = await artifactCall(() => readFile(path.resolve(cwd, file)));
+  } else {
+    bytes = await artifactCall(() => readStdin());
+  }
+  if (!parsed.manifest) return { bytes };
+  const manifestPath = parsed.manifest;
+  const raw = await artifactCall(() => readFile(path.resolve(cwd, manifestPath), "utf8"));
+  try {
+    return { bytes, manifest: JSON.parse(raw) as unknown };
+  } catch {
+    return reportCommandError("manifest is not JSON", "artifact.invalid_shape", parsed.json, out);
+  }
+}
+
+function reportPublished(
+  result: { key: string; version: number; unchanged?: boolean },
+  json: boolean,
+  out: ArtifactCommandIo,
+): number {
+  if (json) out.log(JSON.stringify(result));
+  else out.log(`${result.unchanged ? "Unchanged" : "Published"} ${result.key} version ${result.version}`);
+  return 0;
+}
+
+/** Publish into the running Host's stores through `POST /api/artifacts`. */
+async function runHostPublishSubcommand(
+  parsed: ParsedPublishArgs,
+  base: string,
+  cwd: string,
+  out: ArtifactCommandIo,
+  readStdin: () => Promise<Buffer>,
+): Promise<number> {
+  try {
+    const owner = parsePublishOwner(parsed.owner ?? "");
+    const inputs = await readPublishInputs(parsed, cwd, out, readStdin);
+    if (typeof inputs === "number") return inputs;
+    const { status, body } = await artifactCall(() =>
+      httpPublishArtifact(base, {
+        owner,
+        ...(parsed.projectRoot !== undefined ? { project_root: parsed.projectRoot } : {}),
+        id: parsed.id ?? "",
+        kind: parsed.kind ?? "",
+        title: parsed.title ?? "",
+        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+        ...(parsed.tags.length > 0 ? { tags: parsed.tags } : {}),
+        ...(parsed.summary !== undefined ? { summary: parsed.summary } : {}),
+        content_base64: inputs.bytes.toString("base64"),
+        ...(inputs.manifest !== undefined ? { manifest: inputs.manifest } : {}),
+        source: "console",
+      }),
+    );
+    if (status === 200) {
+      return reportPublished(body as { key: string; version: number; unchanged?: boolean }, parsed.json, out);
+    }
+    const payload: Record<string, unknown> =
+      body && typeof body === "object" ? { ...(body as Record<string, unknown>) } : {};
+    const serverMessage = typeof payload.error === "string" ? payload.error : `request failed (status ${status})`;
+    if (status === 401 || status === 403) {
+      payload.error = `The running Stageflow Host refused the publish (status ${status}): ${serverMessage}`;
+      payload.code ??= "artifact.host_refused";
+    } else {
+      payload.error = serverMessage;
+      payload.code ??= "artifact.publish_failed";
+    }
+    if (parsed.json) {
+      out.log(JSON.stringify(payload));
+    } else {
+      let message = payload.error as string;
+      if (Array.isArray(payload.project_roots)) message += `\nProject roots: ${payload.project_roots.join(", ")}`;
+      out.error(message);
+    }
+    return 1;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return reportCommandError(message, "artifact.invalid_shape", parsed.json, out);
+  }
+}
+
 async function runPublishSubcommand(
   parsed: ParsedPublishArgs,
   store: RunStore,
@@ -767,25 +862,10 @@ async function runPublishSubcommand(
       out,
     );
   }
-  const artifactStore = sqliteArtifactStore(db);
   try {
-    let bytes: Buffer;
-    if (parsed.file) {
-      const file = parsed.file;
-      bytes = await artifactCall(() => readFile(path.resolve(cwd, file)));
-    } else {
-      bytes = await artifactCall(() => readStdin());
-    }
-    let manifest: unknown;
-    if (parsed.manifest) {
-      const manifestPath = parsed.manifest;
-      const raw = await artifactCall(() => readFile(path.resolve(cwd, manifestPath), "utf8"));
-      try {
-        manifest = JSON.parse(raw) as unknown;
-      } catch {
-        return reportCommandError("manifest is not JSON", "artifact.invalid_shape", parsed.json, out);
-      }
-    }
+    const inputs = await readPublishInputs(parsed, cwd, out, readStdin);
+    if (typeof inputs === "number") return inputs;
+    const { bytes, manifest } = inputs;
     const artifacts = createArtifactHostServices();
     const roots = await artifactCall(() => catalogRootsForArtifacts(store));
     const result = await artifactCall(() =>
@@ -807,9 +887,7 @@ async function runPublishSubcommand(
         programs: artifacts.programs,
       }),
     );
-    if (parsed.json) out.log(JSON.stringify(result));
-    else out.log(`${result.unchanged ? "Unchanged" : "Published"} ${result.key} version ${result.version}`);
-    return 0;
+    return reportPublished(result, parsed.json, out);
   } catch (error) {
     if (error instanceof ArtifactPublishError) return reportPublishError(error, parsed.json, out);
     if (error instanceof ArtifactQueryError) return reportQueryError(error, parsed.json, out);
@@ -1096,6 +1174,9 @@ export async function runArtifactCommand(
     readStdin?: () => Promise<Buffer>;
     stdinIsTTY?: boolean;
     confirm?: (prompt: string) => Promise<boolean>;
+    hostBaseUrl?: string;
+    /** Test hook: whether a Host answers; defaults to probing the configured port. */
+    probeHost?: () => Promise<ServiceProbeResult>;
   } = {},
 ): Promise<number> {
   const cwd = options.cwd ?? process.cwd();
@@ -1126,6 +1207,24 @@ export async function runArtifactCommand(
   if (parsed.help) {
     out.error(ARTIFACT_USAGE);
     return 0;
+  }
+
+  if (parsed.subcommand === "publish") {
+    const probeHost = options.probeHost ?? probeGlobalServiceDetailed;
+    const probed = await artifactCall(() => probeHost());
+    if (probed === "up" || probed === "starting") {
+      const ensured = await artifactCall(() => ensureService());
+      if (!ensured.ok) {
+        return reportCommandError(ensured.message, "artifact.store_unavailable", parsed.json, out);
+      }
+      return runHostPublishSubcommand(
+        parsed,
+        options.hostBaseUrl ?? hostBaseUrl(),
+        cwd,
+        out,
+        options.readStdin ?? readStdinBytes,
+      );
+    }
   }
 
   const opened = await artifactCall(() => createRunStoreAfterHostEnsure(

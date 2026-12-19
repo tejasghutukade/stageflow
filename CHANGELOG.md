@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.44] - 2026-12-19
+
+### Fixed
+- `sf runs list`, `show`, `verify`, `waiting` and `wait` read through the running Host's API when one answers on the configured port, so they work against a Host on injected stores instead of failing with `store_schema_migration_required: database file is missing`. With no Host they still read `state.db` as before.
+- `sf artifact publish` publishes through the running Host (`POST /api/artifacts`) when one answers, so the artifact lands in the Host's stores, not in a local `state.db`. With no Host it still publishes locally.
+- `sf run --json --include stages` and `sf runs show --json` keep each stage's `published_artifacts` when the run was read from the Host.
+- A Host that refuses the CLI's request (for example a missing or wrong control token) is reported as an error, with exit `1`; the CLI does not fall back to local files. `sf artifact publish --json` gives code `artifact.host_refused`.
+
+### Added
+- `GET /api/waiting` (`?run=<runId>`, `?project_root=`): the waiting gates on the caller's runs, the same list as MCP `list_waiting` and `sf runs waiting`.
+
 ## [0.73.43] - 2026-12-18
 
 ### Fixed
