@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { StageActivityEvent } from "../src/agent/activity.js";
 import {
   createStageSessionManager,
+  HOST_RESTART_TOOL_RESULT,
   PiAgentAdapter,
   StageSessionReconstructError,
 } from "../src/agent/piAdapter.js";
@@ -29,7 +30,7 @@ async function roots(): Promise<StageRoots> {
   return buildStageRoots(dir, "hello");
 }
 
-type Seen = { roles: string[]; userTexts: string[] };
+type Seen = { roles: string[]; userTexts: string[]; toolResults: Array<{ text: string; isError: unknown }> };
 
 /** A scripted model that records the conversation of every call it gets. */
 function fakeModel(responses: FauxResponseStep[]) {
@@ -41,6 +42,9 @@ function fakeModel(responses: FauxResponseStep[]) {
       seen.push({
         roles: messages.map((message) => message.role),
         userTexts: messages.filter((message) => message.role === "user").map((message) => textOf(message.content)),
+        toolResults: messages
+          .filter((message) => message.role === "toolResult")
+          .map((message) => ({ text: textOf(message.content), isError: (message as { isError?: unknown }).isError })),
       });
       return typeof step === "function" ? step(context, options, state, model) : step;
     }),
@@ -171,6 +175,55 @@ describe("Pi adapter: an attempt reopened after the Host stopped mid model turn"
 
     expect(done).toMatchObject({ status: "completed", result: { ok: true } });
     expect(model.seen[0]?.roles.slice(0, 3)).toEqual(["user", "assistant", "toolResult"]);
+    expect(retried(activity)).toEqual([]);
+  });
+
+  it("closes a tool call the stop left open and goes on with the turn", async () => {
+    const stageRoots = await roots();
+    const prior = await createStageSessionManager(stageRoots, "hello");
+    prior.appendMessage({ role: "user", content: "Begin this stage.", timestamp: Date.now() });
+    prior.appendMessage(
+      fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 600" }, { id: "call-bash" }), { stopReason: "toolUse" }),
+    );
+
+    const model = fakeModel([emit()]);
+    const activity: StageActivityEvent[] = [];
+    const handle = open(stageRoots, model.modelAccess, activity);
+    const done = await handle.next();
+    await handle.close();
+
+    expect(done).toMatchObject({ status: "completed", result: { ok: true } });
+    expect(model.seen).toHaveLength(1);
+    expect(model.seen[0]?.toolResults).toEqual([{ text: HOST_RESTART_TOOL_RESULT, isError: true }]);
+    expect(retried(activity)).toEqual([{ event: "turn_retried_after_restart", from: "tool_call" }]);
+  });
+
+  it("closes other open calls but keeps an open ask_operator for its answer", async () => {
+    const stageRoots = await roots();
+    const prior = await createStageSessionManager(stageRoots, "hello");
+    prior.appendMessage({ role: "user", content: "Begin this stage.", timestamp: Date.now() });
+    prior.appendMessage(
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", { command: "sleep 600" }, { id: "call-bash" }),
+          fauxToolCall(ASK_OPERATOR_TOOL_NAME, { kind: "free_text", id: "prompt-1", message: "Which module?" }, { id: "call-ask" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+    );
+
+    const model = fakeModel([emit()]);
+    const activity: StageActivityEvent[] = [];
+    const handle = open(stageRoots, model.modelAccess, activity);
+    handle.deliverAnswer({ promptId: "prompt-1", kind: "free_text", text: "payments" });
+    const done = await handle.next();
+    await handle.close();
+
+    expect(done).toMatchObject({ status: "completed", result: { ok: true } });
+    expect(model.seen[0]?.toolResults.map((result) => result.text)).toEqual([
+      HOST_RESTART_TOOL_RESULT,
+      JSON.stringify({ promptId: "prompt-1", kind: "free_text", text: "payments" }),
+    ]);
     expect(retried(activity)).toEqual([]);
   });
 

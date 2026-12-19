@@ -91,7 +91,9 @@ export function formatActivityLabel(event: StageLogEvent): string {
     case "context_compacted":
       return "Context compacted";
     case "turn_retried_after_restart":
-      return event.from === "start" ? "Attempt restarted after Host restart" : "Turn retried after Host restart";
+      if (event.from === "start") return "Attempt restarted after Host restart";
+      if (event.from === "tool_call") return "Open tool call closed after Host restart";
+      return "Turn retried after Host restart";
     case "operator_prompt":
       return "Operator prompt";
     case "operator_answer":

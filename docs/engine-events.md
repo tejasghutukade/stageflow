@@ -82,7 +82,13 @@ Code: `src/engine/decide.ts`, `support.ts`, `engineLoop.ts`, `operatorActions.ts
 
 ### Opting in
 
-Set `SF_ENGINE=next` in the Host environment before starting a run. Stageflow stores the choice on the run (`runs.engine`) and never changes it later. A Host restart continues a running `next` run from its event log. An attempt the Host stopped while it was running runs again with the same attempt number. A Pi stage stopped in a tool call resumes that call. A Pi stage stopped mid model turn retries that turn from the last complete message in its session, or starts the attempt over when the session holds no messages, and its stage events record `turn_retried_after_restart` (`from`: `last_message` or `start`). A session file that is missing, corrupt or unreadable still fails the stage. The current engine marks such a stage `interrupted` at the next boot and waits for `POST /api/runs/<id>/stages/<stage>/resume`; that difference is listed until #167. Unset, or any value other than `next`, uses the current engine.
+Set `SF_ENGINE=next` in the Host environment before starting a run. Stageflow stores the choice on the run (`runs.engine`) and never changes it later. A Host restart continues a running `next` run from its event log. An attempt the Host stopped while it was running runs again with the same attempt number. For a Pi stage:
+
+- Stopped mid model turn: the turn is retried from the last complete message in its session, or the attempt starts over when the session holds no messages.
+- Stopped in a tool call: the call did not finish, so it gets an error result that says so (`HOST_RESTART_TOOL_RESULT`), and the turn goes on from there. The model decides whether to run it again. The tool is not re-run for it.
+- Stopped in an `ask_operator` call: the call stays open for the operator's answer, as before. Its gate is normally already open. If the Host stopped before the gate was recorded, the attempt waits for an answer no gate asks for; cancel or abandon the stage.
+
+The stage events record `turn_retried_after_restart` (`from`: `last_message`, `tool_call` or `start`). A session file that is missing, corrupt or unreadable still fails the stage. The current engine marks such a stage `interrupted` at the next boot and waits for `POST /api/runs/<id>/stages/<stage>/resume`; that difference is listed until #167. Unset, or any value other than `next`, uses the current engine.
 
 A pipeline `unsupportedEngineFeatures` refuses (today only `fork`, from a run stored before `fork:` was rejected) starts on the current engine even when `SF_ENGINE=next`, and the Host logs one line.
 

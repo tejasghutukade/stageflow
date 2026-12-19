@@ -136,6 +136,17 @@ async function poll(check: () => Promise<boolean>, label: string): Promise<void>
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 
+async function startOne(host: StageflowHost, rootDir: string) {
+  const started = await host.manager.startRun({
+    owner: LOCAL_OWNER,
+    pipeline: path.join(rootDir, "pipelines", "one.pipeline.yaml"),
+    task: path.join(rootDir, "tasks", "sample.task.yaml"),
+    projectRoot: rootDir,
+  });
+  if (!started.ok) throw new Error(`start failed: ${started.reason}`);
+  return started;
+}
+
 describe("next engine: a stage stopped mid model turn after a Host restart", () => {
   it("retries the interrupted turn on the new Host and the run succeeds", async () => {
     await withEnv({ SF_ENGINE: "next" }, async () => {
@@ -162,6 +173,33 @@ describe("next engine: a stage stopped mid model turn after a Host restart", () 
       expect(second.faux.state.callCount).toBe(1);
       const events = await stores.run.listStageEvents(LOCAL_OWNER, started.runId, "hello", 1);
       expect(events.map((event) => event.event)).toContain("turn_retried_after_restart");
+    });
+  });
+
+  it("closes a tool call the stop left open and the run succeeds", async () => {
+    await withEnv({ SF_ENGINE: "next" }, async () => {
+      const rootDir = await project();
+      const stores = memoryStores(await scratch("sf-restart-ws-"));
+      // The first Host is stopped while its bash call runs; that process would be gone.
+      const first = fakeModelAccess([
+        fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30" }), { stopReason: "toolUse" }),
+        stalled(),
+      ]);
+      const hostA = await startHost(rootDir, stores, first.modelAccess);
+      const started = await startOne(hostA, rootDir);
+      await poll(async () => {
+        const events = await stores.run.listStageEvents(LOCAL_OWNER, started.runId, "hello", 1);
+        return events.some((event) => event.event === "tool_start");
+      }, "bash call starts");
+      await hostA.close();
+
+      const second = fakeModelAccess([emit()]);
+      await startHost(rootDir, stores, second.modelAccess);
+      await poll(async () => TERMINAL.has((await stores.run.readRun(LOCAL_OWNER, started.runId)).status), "run ends");
+      const run = await stores.run.readRun(LOCAL_OWNER, started.runId);
+      expect(run.status, JSON.stringify(run.stages)).toBe("succeeded");
+      const events = await stores.run.listStageEvents(LOCAL_OWNER, started.runId, "hello", 1);
+      expect(events).toContainEqual(expect.objectContaining({ event: "turn_retried_after_restart", from: "tool_call" }));
     });
   });
 });
