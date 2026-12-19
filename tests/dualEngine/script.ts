@@ -22,6 +22,11 @@ export type ScriptedAttempt =
     }
   /** Stays running until the stage is abandoned. */
   | { status: "hold"; delayMs?: number }
+  /**
+   * The Host stops while the attempt is in a model turn (a `restart` step). `then` is what the
+   * same attempt does once a new Host picks it up.
+   */
+  | { status: "interrupted"; then: ScriptedAttempt; delayMs?: number }
   | {
       status: "waiting";
       gates: ScriptedGate[];
@@ -36,6 +41,8 @@ export type ScenarioStep =
   | { op: "resume"; stageId: string }
   | { op: "abandon"; stageId: string }
   | { op: "recover"; stageId: string; action: "retry" | "stop"; guidance?: string }
+  /** The Host stops while the stage's `interrupted` attempt is in its model turn, and a new Host starts on the same stores. */
+  | { op: "restart"; stageId: string }
   /** The operator's decision for a loop parked by `wait_for_human`. */
   | { op: "feedback-decide"; stageId: string; decision: "extend" | "continue" | "abandon"; reason?: string };
 
@@ -56,7 +63,7 @@ export function scriptHasHold(script: DualEngineScript): boolean {
 
 function hasStatus(attempt: ScriptedAttempt, status: ScriptedAttempt["status"]): boolean {
   if (attempt.status === status) return true;
-  if (attempt.status === "waiting") return hasStatus(attempt.then, status);
+  if (attempt.status === "waiting" || attempt.status === "interrupted") return hasStatus(attempt.then, status);
   if (attempt.status === "failed" && attempt.onResume !== undefined) return hasStatus(attempt.onResume, status);
   return false;
 }

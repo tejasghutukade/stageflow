@@ -1104,6 +1104,71 @@ function opaqueAnswerToText(answer: OpaqueAnswer): string {
 
 type OpenToolCall = { toolCallId: string; toolName: string };
 
+/**
+ * The messages a turn retried after a Host restart starts from: the session's messages up to its
+ * last complete one. A trailing `aborted` or `error` assistant reply is an incomplete turn; Pi's
+ * providers skip such replies too.
+ */
+function messagesBeforeIncompleteTurn<T>(messages: readonly T[]): T[] {
+  let end = messages.length;
+  while (end > 0) {
+    const message = messages[end - 1] as { role?: unknown; stopReason?: unknown };
+    if (message.role !== "assistant" || (message.stopReason !== "aborted" && message.stopReason !== "error")) break;
+    end -= 1;
+  }
+  return messages.slice(0, end);
+}
+
+function lastMessageRole(messages: readonly unknown[]): string | undefined {
+  const last = messages[messages.length - 1] as { role?: unknown } | undefined;
+  return typeof last?.role === "string" ? last.role : undefined;
+}
+
+/** What an open tool call gets when a Host restart reopens its attempt: the call stopped with the Host. */
+export const HOST_RESTART_TOOL_RESULT =
+  "The Host restarted while this tool call was running, so it did not finish and its result is lost. Check what it changed before you run it again.";
+
+/** Every tool call in the session that has no result yet, oldest first. */
+function openToolCalls(sessionManager: SessionManager): OpenToolCall[] {
+  const answered = new Set<string>();
+  const calls: OpenToolCall[] = [];
+  for (const entry of sessionManager.buildContextEntries()) {
+    if (entry.type !== "message") continue;
+    const message = entry.message as { role?: string; toolCallId?: string; content?: unknown };
+    if (message.role === "toolResult" && typeof message.toolCallId === "string") {
+      answered.add(message.toolCallId);
+      continue;
+    }
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      const call = block as { type?: string; id?: unknown; name?: unknown } | null;
+      if (call?.type === "toolCall" && typeof call.id === "string" && typeof call.name === "string") {
+        calls.push({ toolCallId: call.id, toolName: call.name });
+      }
+    }
+  }
+  return calls.filter((call) => !answered.has(call.toolCallId));
+}
+
+/**
+ * Close the open tool calls no operator answer can complete (every one but `ask_operator`).
+ * Returns how many it closed.
+ */
+function closeUnanswerableToolCalls(sessionManager: SessionManager): number {
+  const unanswerable = openToolCalls(sessionManager).filter((call) => call.toolName !== ASK_OPERATOR_TOOL_NAME);
+  for (const call of unanswerable) {
+    sessionManager.appendMessage({
+      role: "toolResult",
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      content: [{ type: "text", text: HOST_RESTART_TOOL_RESULT }],
+      isError: true,
+      timestamp: Date.now(),
+    });
+  }
+  return unanswerable.length;
+}
+
 function findOpenToolCall(sessionManager: SessionManager): OpenToolCall | undefined {
   const entries = sessionManager.buildContextEntries();
   const answered = new Set<string>();
@@ -1796,6 +1861,8 @@ export class PiAgentAdapter implements StagePort {
     let feedbackResume = false;
     let timeoutResume = false;
     let forceNewSession = sessionMode === "new_session";
+    /** Set when a Host restart left this attempt's session with no open tool call. */
+    let restartRetry: "last_message" | "tool_call" | "start" | undefined;
 
     if (sessionMode === "feedback_resume") {
       if (input.feedbackLoopContext === undefined) {
@@ -1873,13 +1940,24 @@ export class PiAgentAdapter implements StagePort {
             );
           }
           ensureStageSessionFlushed(sessionManager, runtimeStageId(input));
-          if (!findOpenToolCall(sessionManager)) {
+          // Only an ask_operator call can still get an answer; a reopened attempt closes the rest.
+          const closed = sessionMode === "waiting_resume" ? 0 : closeUnanswerableToolCalls(sessionManager);
+          if (findOpenToolCall(sessionManager)) {
+            resumeWaiting = true;
+          } else if (sessionMode === "waiting_resume") {
             throw new StageSessionReconstructError(
               `stage session has no open tool call for resume: ${sessionFile}`,
               { stageId: runtimeStageId(input), sessionFile },
             );
+          } else if (closed > 0) {
+            restartRetry = "tool_call";
+          } else if (messagesBeforeIncompleteTurn(sessionManager.buildSessionContext().messages).length > 0) {
+            // The Host stopped mid model turn: retry that turn from the last complete message.
+            restartRetry = "last_message";
+          } else {
+            restartRetry = "start";
+            forceNewSession = true;
           }
-          resumeWaiting = true;
         } else {
           throw new StageSessionReconstructError(
             `stage session file missing for resume: ${sessionFile}`,
@@ -2009,6 +2087,18 @@ export class PiAgentAdapter implements StagePort {
               syncAgentMessagesFromSession(session!, sessionManager!);
             }
             await session!.prompt(composeTimeoutResumePrompt());
+            return;
+          }
+          if (restartRetry !== undefined) {
+            input.onActivity?.({ event: "turn_retried_after_restart", from: restartRetry });
+          }
+          if (restartRetry === "last_message" || restartRetry === "tool_call") {
+            const messages = messagesBeforeIncompleteTurn(sessionManager!.buildSessionContext().messages);
+            session!.agent.state.messages = messages;
+            // A complete assistant reply needs no new turn: the emit reminders take it from there.
+            if (lastMessageRole(messages) !== "assistant") {
+              await session!.agent.continue();
+            }
             return;
           }
           await session!.prompt(composeStagePiKickoffPrompt(input));

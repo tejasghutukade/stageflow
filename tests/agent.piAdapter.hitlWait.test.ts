@@ -293,7 +293,7 @@ describe("Pi HITL ask_operator wait channel ↔ StageHandle (U1)", () => {
     await handle.close();
   });
 
-  it("openStage fails closed when session file exists without open tool call", async () => {
+  it("waiting_resume fails closed when the session file has no open tool call", async () => {
     const runWs = await makeTempDir();
     const roots = buildStageRoots(runWs, "clarify");
     const sm = await createStageSessionManager(roots, "clarify");
@@ -315,6 +315,7 @@ describe("Pi HITL ask_operator wait channel ↔ StageHandle (U1)", () => {
         },
         task: { id: "t1", goal: "goal" },
         priorEnvelope: null,
+        sessionMode: "waiting_resume",
       }),
     ).toThrow(StageSessionReconstructError);
   });

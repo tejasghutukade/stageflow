@@ -17,6 +17,7 @@ import { instancesOfDefinition } from "../../src/runstore/pipelineDagSnapshot.js
 import { answerGate, openGates } from "../../src/engine/gates.js";
 import { abandonStage, decideFeedbackLoop, decideRecovery, resumeStage, retryStage } from "../../src/engine/operatorActions.js";
 import {
+  NEXT_ENGINE_PROCESS_DROP,
   runEngine,
   type AttemptOutcome,
   type RouteFunctionPort,
@@ -71,21 +72,59 @@ async function untilDeadline(label: string, poll: () => Promise<boolean>): Promi
   }
 }
 
+/** Stages whose `interrupted` attempt reached its model turn, where a `restart` step stops the Host. */
+class Stalls {
+  private readonly reached = new Set<string>();
+
+  mark(stageId: string): void {
+    this.reached.add(stageId);
+  }
+
+  has(stageId: string): boolean {
+    return this.reached.has(stageId);
+  }
+
+  until(stageId: string): Promise<void> {
+    return untilDeadline(`${stageId} never reached its interrupted model turn`, async () => this.reached.has(stageId));
+  }
+}
+
+/** The Host's process is gone, so the stalled model turn never answers. */
+const neverSettles = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
 /** Makes each stage attempt's `next()` settle after its scripted `delayMs`. Done here, not in FakeAgentBehavior. */
 function withScriptedDelays(
   inner: StagePort,
   script: DualEngineScript,
   holdTarget: { store?: RunStore; runId?: string },
   markerStages: ReadonlySet<string>,
+  stalls: Stalls,
 ): StagePort {
   const opened = new Map<string, number>();
+  const relaunched = new Set<string>();
   const port: StagePort = {
     openStage(input: StageRunInput) {
       const handle = inner.openStage(input);
       const instanceId = input.stageId ?? input.stage.id;
+      // A new Host picking up the stalled attempt opens it again; the fake agent's next behavior is its `then`.
+      if (stalls.has(instanceId) && !relaunched.has(instanceId)) {
+        relaunched.add(instanceId);
+        return handle;
+      }
       const attempt = (opened.get(instanceId) ?? 0) + 1;
       opened.set(instanceId, attempt);
       const scripted = script[instanceId]?.[attempt - 1];
+      if (scripted?.status === "interrupted") {
+        return {
+          stageId: handle.stageId,
+          next() {
+            stalls.mark(instanceId);
+            return neverSettles();
+          },
+          deliverAnswer: (answer) => handle.deliverAnswer(answer),
+          close: (options) => handle.close(options),
+        };
+      }
       const delayMs = scripted?.delayMs ?? 0;
       const needsMarker = markerStages.has(input.stage.id);
       if (scripted?.status !== "hold" && delayMs <= 0 && !needsMarker) return handle;
@@ -145,6 +184,10 @@ function waitingSteps(start: ScriptedAttempt): { steps: WaitingAttempt[]; termin
 }
 
 function behaviorsFor(attempt: ScriptedAttempt): FakeAgentBehavior[] {
+  if (attempt.status === "interrupted") {
+    // The first open stalls before the fake agent runs; a relaunch after the restart takes `then`.
+    return [{ type: "throw", message: "interrupted" }, ...behaviorsFor(attempt.then)];
+  }
   if (attempt.status === "failed" && attempt.onResume !== undefined) {
     return [{ type: "throw", message: attempt.reason }, ...behaviorsFor(attempt.onResume)];
   }
@@ -158,6 +201,7 @@ function behaviorFor(attempt: ScriptedAttempt): FakeAgentBehavior {
   if (attempt.status === "failed" || attempt.status === "hold") {
     return { type: "throw", message: attempt.status === "hold" ? "held" : attempt.reason };
   }
+  if (attempt.status === "interrupted") return behaviorFor(attempt.then);
   const { steps, terminal } = waitingSteps(attempt);
   const waitRequests: unknown[] = [];
   const expectedAnswers: unknown[] = [];
@@ -243,6 +287,7 @@ async function settle(node: ScriptedAttempt): Promise<AttemptOutcome> {
     };
   }
   if (node.status === "hold") return { status: "failed", reason: STAGE_ABANDONED_REASON };
+  if (node.status === "interrupted") return settle(node.then);
   return {
     status: "failed",
     reason: node.reason,
@@ -548,7 +593,8 @@ async function runOnCurrentEngineWith(
       .map((node) => node.id),
   );
   const keyed = stageKeyedAgent(behaviors, { stageKey: (input) => input.stageId ?? input.stage.id });
-  const agent = withScriptedDelays(keyed, script, holdTarget, markerStages);
+  const stalls = new Stalls();
+  const agent = withScriptedDelays(keyed, script, holdTarget, markerStages, stalls);
   const root = await mkdtemp(path.join(tmpdir(), "sf-dual-"));
   try {
     const createdStore = createRunStore({ rootDir: root });
@@ -622,7 +668,7 @@ async function runOnCurrentEngineWith(
       runId = result.runId;
       reason = result.reason;
     } else if (nextEngine || scriptHasWait(script) || scriptHasHold(script) || steps.length > 0) {
-      const manager = new RunManager({
+      const managerOptions: ConstructorParameters<typeof RunManager>[0] = {
         entryOwner: LOCAL_OWNER,
         agent,
         store,
@@ -631,7 +677,8 @@ async function runOnCurrentEngineWith(
         maxActiveStagesPerRun: maxActiveStages,
         ...(nextEngine ? { functionRouteInvoker: currentRouteInvoker(routes), engine: "next" as const } : {}),
         ...(browser !== undefined ? { browser } : {}),
-      });
+      };
+      const manager = new RunManager(managerOptions);
       const started = await manager.startRun({
         owner: LOCAL_OWNER,
         pipeline: pipelinePath(fixture),
@@ -652,10 +699,23 @@ async function runOnCurrentEngineWith(
             if (!result.ok) throw new Error(result.reason);
           }
         })();
-        const [kinds] = await Promise.all([answering, abandoning, started.done]);
+        const restarts = steps.filter((step) => step.op === "restart");
+        // The first Host's run never ends: its process is gone. The new Host boots as `bootstrap.ts` does.
+        const restarting = (async () => {
+          for (const step of restarts) {
+            await stalls.until(step.stageId);
+            manager.stopAcceptingWork();
+            manager.dropNextEngineLoops();
+            const restarted = new RunManager(managerOptions);
+            await restarted.reconcileOrphanedStages();
+            await restarted.resumeNextEngineRuns();
+            if (nextEngine) await untilTerminal(store, runId);
+          }
+        })();
+        const [kinds] = await Promise.all([answering, abandoning, restarts.length > 0 ? restarting : started.done]);
         gates = countsOf(kinds);
         for (const step of steps) {
-          if (step.op === "abandon") continue;
+          if (step.op === "abandon" || step.op === "restart") continue;
           if (step.op === "feedback-decide") {
             const before = stageStamp(await store.readRun(LOCAL_OWNER, runId));
             const result = await manager.decideFeedbackLoop(runId, step.stageId, {
@@ -826,10 +886,17 @@ export async function newEngineLog(
   );
   const { store, runId } = newRunStore();
   const sessionModes: Record<string, Array<string | undefined>> = {};
+  const restarts = steps.filter((step) => step.op === "restart");
+  if (restarts.length > 1) throw new Error("the harness runs at most one restart step");
+  const stalls = new Stalls();
   const executor: StageExecutorPort = {
     async runAttempt({ stageInstanceId, attempt, signal, carry }) {
       (sessionModes[stageInstanceId] ??= []).push(carry?.sessionMode);
       const node = scriptedAttempt(script, stageInstanceId, attempt);
+      if (node.status === "interrupted" && !stalls.has(stageInstanceId)) {
+        stalls.mark(stageInstanceId);
+        return neverSettles();
+      }
       if (node.status === "hold") {
         await untilDeadline(`hold timed out for ${stageInstanceId}`, async () => {
           if (signal.aborted) return true;
@@ -863,7 +930,9 @@ export async function newEngineLog(
     answerFailure = error;
   });
   try {
-    const engineInput = {
+    let host = new AbortController();
+    const routePort = newRoutePort(routes);
+    const engineInput = () => ({
       owner: LOCAL_OWNER,
       runId,
       pipeline,
@@ -871,13 +940,13 @@ export async function newEngineLog(
       revision: null,
       store: store as RunEventStore,
       executor,
-      routes: newRoutePort(routes),
+      routes: routePort,
       clock,
       maxActiveStages,
-      signal: new AbortController().signal,
-    };
+      signal: host.signal,
+    });
     const drive = async () => {
-      let outcome = await runEngine(engineInput);
+      let outcome = await runEngine(engineInput());
       while (outcome.status === "waiting") {
         if (answerFailure !== undefined) throw answerFailure;
         const seen = await store.read(LOCAL_OWNER, runId);
@@ -886,7 +955,7 @@ export async function newEngineLog(
         }
         await until(async () => answerFailure !== undefined || openGates(await store.read(LOCAL_OWNER, runId)).length === 0);
         if (answerFailure !== undefined) throw answerFailure;
-        outcome = await runEngine(engineInput);
+        outcome = await runEngine(engineInput());
       }
       return outcome;
     };
@@ -908,10 +977,20 @@ export async function newEngineLog(
         });
       }
     })();
-    let outcome = (await Promise.all([drive(), abandoning]))[0];
+    const restarting = (async () => {
+      for (const step of restarts) {
+        await stalls.until(step.stageId);
+        host.abort(NEXT_ENGINE_PROCESS_DROP);
+      }
+    })();
+    let outcome = (await Promise.all([drive(), abandoning, restarting]))[0];
+    if (restarts.length > 0) {
+      host = new AbortController();
+      outcome = await drive();
+    }
     if (answerFailure !== undefined) throw answerFailure;
     for (const step of steps) {
-      if (step.op === "abandon") continue;
+      if (step.op === "abandon" || step.op === "restart") continue;
       const at = clock();
       const action = {
         store,

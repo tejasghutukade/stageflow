@@ -259,6 +259,11 @@ export const FIXTURE_SCENARIOS: Record<string, Scenario[]> = {
       },
       steps: [{ op: "resume", stageId: "clarify" }],
     },
+    {
+      name: "Host restarts mid clarify model turn",
+      script: { clarify: [{ status: "interrupted", then: succeeded("clarify") }] },
+      steps: [{ op: "restart", stageId: "clarify" }],
+    },
   ],
   "plan-review-proving": [
     {

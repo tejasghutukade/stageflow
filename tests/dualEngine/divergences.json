@@ -115,5 +115,21 @@
     "reason": "Intentional, decided in #162, stays until the current engine is retired. When a replay mints a new cohort, the current engine marks every instance of the old cohort skipped, including the ones that succeeded. The new engine keeps a succeeded instance as it was and skips only the others with superseded; the Join waits on the new cohort.",
     "issue": 162,
     "allowAgree": true
+  },
+  "linear-explicit/Host restarts mid clarify model turn": {
+    "fields": [
+      "happensBefore",
+      "stages.clarify.envelope",
+      "stages.clarify.final",
+      "stages.design-doc.attempts",
+      "stages.design-doc.envelope",
+      "stages.design-doc.final",
+      "stages.implementation-plan.attempts",
+      "stages.implementation-plan.envelope",
+      "stages.implementation-plan.final",
+      "status"
+    ],
+    "reason": "Known difference until #167. When the Host stops mid model turn, the current engine marks the stage `interrupted` at the next boot and waits for an operator resume (`POST /api/runs/<id>/stages/<stage>/resume`), so with no operator action the run does not finish. The new engine runs the attempt again from its log, retries the turn, and the run succeeds (#275).",
+    "issue": 167
   }
 }
