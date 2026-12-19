@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sf artifact publish` publishes through the running Host (`POST /api/artifacts`) when one answers, so the artifact lands in the Host's stores, not in a local `state.db`. With no Host it still publishes locally.
 - `sf run --json --include stages` and `sf runs show --json` keep each stage's `published_artifacts` when the run was read from the Host.
 - A Host that refuses the CLI's request (for example a missing or wrong control token) is reported as an error, with exit `1`; the CLI does not fall back to local files. `sf artifact publish --json` gives code `artifact.host_refused`.
+- Those commands treat what answers on the Host port the way `sf run` does: a Host of another home, an older Host or another process is refused with exit `1`, and only an empty port means the local store. Their Host reads time out after 30 seconds instead of waiting on a stalled Host. A relative `sf runs list --pipeline` path is resolved against the current directory before it is sent to the Host.
 
 ### Added
 - `GET /api/waiting` (`?run=<runId>`, `?project_root=`): the waiting gates on the caller's runs, the same list as MCP `list_waiting` and `sf runs waiting`.

@@ -389,6 +389,10 @@ async function resolveShowWaitRunId(
   return parsed.runId;
 }
 
+function looksLikePipelinePath(value: string): boolean {
+  return value.includes("/") || value.includes(path.sep) || /\.ya?ml$/i.test(value);
+}
+
 const MUTATING_SUBCOMMANDS = new Set([
   "answer",
   "feedback-decide",
@@ -474,7 +478,9 @@ export async function runRunsCommand(
     }
   }
 
-  // Reads go through a running Host, so they see the stores it runs on; with no Host, the local store.
+  // Reads go through whatever answers on the Host port, so they see the stores it runs on. Only when
+  // nothing is listening do they read the local store; a Host of another home, an older Host or another
+  // process on the port is refused the same way `sf run` refuses it.
   let hostReads = false;
   if (
     READ_ONLY_SUBCOMMANDS.has(parsed.subcommand) &&
@@ -482,11 +488,7 @@ export async function runRunsCommand(
   ) {
     const probeHost = options.probeHost ?? probeGlobalServiceDetailed;
     const probed = await runsCall(() => probeHost());
-    if (
-      probed === "up" ||
-      probed === "starting" ||
-      storeNeedsHostMigration(globalStageflowHome())
-    ) {
+    if (probed !== "unreachable" || storeNeedsHostMigration(globalStageflowHome())) {
       const ensured = await runsCall(() => ensureService());
       if (!ensured.ok) {
         if (parsed.json) {
@@ -523,7 +525,13 @@ export async function runRunsCommand(
       const filter: ListRunsFilter = {};
       if (parsed.status !== undefined) filter.status = parsed.status;
       if (parsed.since !== undefined) filter.since = parsed.since;
-      if (parsed.pipeline !== undefined) filter.pipeline = parsed.pipeline;
+      if (parsed.pipeline !== undefined) {
+        // The Host resolves a path against its own cwd; resolve it against the user's before sending it.
+        filter.pipeline =
+          hostReads && looksLikePipelinePath(parsed.pipeline)
+            ? path.resolve(cwd, parsed.pipeline)
+            : parsed.pipeline;
+      }
       let runs: Awaited<ReturnType<RunStore["listRuns"]>>;
       try {
         runs = await runsCall(() =>
@@ -691,7 +699,7 @@ export async function runRunsCommand(
       try {
         const result = await runsCall(() =>
           waitRun({
-            store: reader() as RunStore,
+            store: reader(),
             owner: LOCAL_OWNER,
             runId,
             timeoutMs: parsed.timeoutMs,

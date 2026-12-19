@@ -110,7 +110,7 @@ export async function httpRequestJson(
   } catch (err) {
     if (err instanceof Error && err.name === "TimeoutError") {
       throw new Error(
-        `request to global Stageflow service timed out after ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`}; the change may or may not have been applied`,
+        `request to global Stageflow service timed out after ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`}${method.toUpperCase() === "GET" ? "" : "; the change may or may not have been applied"}`,
       );
     }
     throw err;
@@ -742,8 +742,9 @@ function hostReadError(status: number, body: unknown): Error {
   return new Error(message);
 }
 
+/** A bounded GET: a Host that accepts the connection and then stalls fails the read instead of hanging it. */
 async function getHostJson(base: string, urlPath: string): Promise<unknown> {
-  const { status, body } = await getJson(base, urlPath);
+  const { status, body } = await httpRequestJson(base, "GET", urlPath);
   if (status !== 200) throw hostReadError(status, body);
   return body;
 }
@@ -781,11 +782,8 @@ export async function httpStageVerification(
 /** RunStore-shaped reader over the running Host, for read helpers (`waitRun`, run output) that only list and read runs. */
 export function httpRunReader(base: string): Pick<RunStore, "readRun" | "listRuns"> {
   return {
-    readRun: async (_owner: OwnerScope, runId: string) => {
-      const { status, body } = await getJson(base, `/api/runs/${enc(runId)}`);
-      if (status !== 200) throw hostReadError(status, body);
-      return body as RunDetail;
-    },
+    readRun: async (_owner: OwnerScope, runId: string) =>
+      (await getHostJson(base, `/api/runs/${enc(runId)}`)) as RunDetail,
     listRuns: (_owner: OwnerScope, filter?: ListRunsFilter) => httpListRuns(base, filter),
   };
 }

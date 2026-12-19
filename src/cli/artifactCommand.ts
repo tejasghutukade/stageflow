@@ -1212,7 +1212,7 @@ export async function runArtifactCommand(
   if (parsed.subcommand === "publish") {
     const probeHost = options.probeHost ?? probeGlobalServiceDetailed;
     const probed = await artifactCall(() => probeHost());
-    if (probed === "up" || probed === "starting") {
+    if (probed !== "unreachable") {
       const ensured = await artifactCall(() => ensureService());
       if (!ensured.ok) {
         return reportCommandError(ensured.message, "artifact.store_unavailable", parsed.json, out);

@@ -14,6 +14,10 @@ import { globalStageflowHome } from "../src/project/globalHome.js";
 import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import type { AskOperatorPrompt } from "../src/tools/askOperator.js";
+import type { StagePort } from "../src/agent/port.js";
+import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { createRunStore } from "../src/runstore/createStore.js";
+import type { EnsureGlobalServiceResult } from "../src/server/ensureGlobalService.js";
 import { okEnvelope } from "./helpers/envelopes.js";
 import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
 import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
@@ -183,9 +187,12 @@ describe("sf runs and sf artifact publish against a Host on injected stores", ()
     cleanups.push(refusing.close);
     const cliOptions = { hostBaseUrl: refusing.url, ensureService: alreadyUp, probeHost: hostUp };
 
-    const waiting = capture();
-    expect(await runRunsCommand(["waiting", "--json"], { ...cliOptions, io: waiting.io })).toBe(1);
-    expect(JSON.parse(waiting.logs.join("\n")).error).toMatch(/refused the request \(status 401\)/);
+    for (const args of [["waiting"], ["list"], ["show", "--run", "r1"], ["verify", "--run", "r1", "--stage", "s"], ["wait", "--run", "r1"]]) {
+      const refused = capture();
+      expect(await runRunsCommand([...args, "--json"], { ...cliOptions, io: refused.io }), args.join(" ")).toBe(1);
+      // verify reports errors as text on stderr, with or without --json; the others print a JSON error.
+      expect([...refused.logs, ...refused.errors].join("\n"), args.join(" ")).toMatch(/refused the request \(status 401\)/);
+    }
 
     const rootDir = await project();
     const note = path.join(rootDir, "note.md");
@@ -199,5 +206,136 @@ describe("sf runs and sf artifact publish against a Host on injected stores", ()
     ).toBe(1);
     expect(JSON.parse(published.logs.join("\n"))).toMatchObject({ code: "artifact.host_refused" });
     expect(await sqliteFiles(globalStageflowHome())).toEqual([]);
+  });
+
+  it("verifies, waits, lists by a relative pipeline path and shows published artifacts through the Host", async () => {
+    await withEnv({ SF_ENGINE: "next" }, async () => {
+      const rootDir = await project();
+      const run = new MemoryRunStore({ workspaceRoot: await scratch("sf-cli-host-ws-") });
+      const stores: HostStores = {
+        run,
+        runEvents: new MemoryRunEventStore({ runs: run }),
+        revisions: run.revisions,
+        timers: new MemoryTimerStore(),
+        inboundEvents: new MemoryInboundEventStore(),
+        artifacts: new MemoryArtifactStore(),
+      };
+      const agent: StagePort = {
+        openStage(input) {
+          const handle = scriptedFakeAgent([{ type: "emit", envelope: okEnvelope(input.stage.id) }]).openStage(input);
+          return {
+            stageId: handle.stageId,
+            async next() {
+              await input.publishArtifact!({
+                id: "weekly-note",
+                kind: "static.markdown",
+                title: "Weekly note",
+                bytes: Buffer.from("# from the stage"),
+              });
+              return handle.next();
+            },
+            deliverAnswer: (answer) => handle.deliverAnswer(answer),
+            close: (options) => handle.close(options),
+          };
+        },
+      };
+      const host = await createHost({
+        stores,
+        blobs: new MemoryBlobStore(),
+        agent,
+        rootDir,
+        cwd: rootDir,
+        listen: { port: 0 },
+        uiDistDir: path.join(rootDir, "no-ui"),
+      });
+      cleanups.push(() => host.close());
+      await run.ensureProject(LOCAL_OWNER, rootDir);
+      const started = await host.manager.startRun({
+        owner: LOCAL_OWNER,
+        pipeline: path.join(rootDir, "pipelines", "publish-note.pipeline.yaml"),
+        task: path.join(rootDir, "tasks", "sample.task.yaml"),
+        projectRoot: rootDir,
+      });
+      if (!started.ok) throw new Error(`start failed: ${started.reason}`);
+      const runId = started.runId;
+      await poll(async () => (await run.readRun(LOCAL_OWNER, runId)).status === "succeeded", "publish run");
+
+      const cliOptions = { hostBaseUrl: host.url, ensureService: alreadyUp, probeHost: hostUp, cwd: rootDir };
+
+      const shown = capture();
+      expect(await runRunsCommand(["show", "--run", runId, "--json"], { ...cliOptions, io: shown.io })).toBe(0);
+      const stage = JSON.parse(shown.logs.join("\n")).stages.find((item: { stage_id: string }) => item.stage_id === "publish-note");
+      expect(stage.published_artifacts).toEqual([expect.objectContaining({ kind: "static.markdown", title: "Weekly note", version: 1 })]);
+
+      const verified = capture();
+      expect(
+        await runRunsCommand(["verify", "--run", runId, "--stage", "publish-note", "--json"], { ...cliOptions, io: verified.io }),
+      ).toBe(0);
+      expect(JSON.parse(verified.logs.join("\n")).attempts.length).toBeGreaterThan(0);
+
+      const waited = capture();
+      expect(
+        await runRunsCommand(["wait", "--run", runId, "--until", "terminal", "--json"], { ...cliOptions, io: waited.io }),
+      ).toBe(0);
+      expect(JSON.parse(waited.logs.join("\n"))).toMatchObject({ ok: true, reason: "already", run: { run_id: runId } });
+
+      const listed = capture();
+      expect(
+        await runRunsCommand(["list", "--pipeline", "pipelines/publish-note.pipeline.yaml", "--json"], { ...cliOptions, io: listed.io }),
+      ).toBe(0);
+      expect(JSON.parse(listed.logs.join("\n")).runs.map((item: { run_id: string }) => item.run_id)).toEqual([runId]);
+    });
+  });
+
+  it("refuses a Host of another home like sf run, instead of reading or publishing locally", async () => {
+    const ensureCalls: number[] = [];
+    const refuse = async (): Promise<EnsureGlobalServiceResult> => {
+      ensureCalls.push(1);
+      return { ok: false, reason: "port_occupied", message: "Another Stageflow Host with a different data directory is on port 1." };
+    };
+    const cliOptions = { hostBaseUrl: "http://127.0.0.1:9", ensureService: refuse, probeHost: async () => "other_home" as const };
+
+    const waiting = capture();
+    expect(await runRunsCommand(["waiting", "--json"], { ...cliOptions, io: waiting.io })).toBe(1);
+    expect(JSON.parse(waiting.logs.join("\n"))).toMatchObject({ reason: "port_occupied" });
+
+    const rootDir = await project();
+    const note = path.join(rootDir, "note.md");
+    await writeFile(note, "# other home");
+    const published = capture();
+    expect(
+      await runArtifactCommand(
+        ["publish", "--owner", "sales:summarize", "--id", "n", "--kind", "static.markdown", "--title", "N", "--file", note, "--json"],
+        { ...cliOptions, cwd: rootDir, io: published.io },
+      ),
+    ).toBe(1);
+    expect(JSON.parse(published.logs.join("\n"))).toMatchObject({ code: "artifact.store_unavailable" });
+    expect(ensureCalls).toHaveLength(2);
+    expect(await sqliteFiles(globalStageflowHome())).toEqual([]);
+  });
+
+  it("reads the local store when nothing listens on the Host port", async () => {
+    const local = createRunStore({ rootDir: globalStageflowHome() });
+    cleanups.push(async () => {
+      await local.close();
+      for (const file of await sqliteFiles(globalStageflowHome())) {
+        await rm(path.join(globalStageflowHome(), file), { force: true });
+      }
+    });
+    const ensureCalls: number[] = [];
+    const listed = capture();
+    expect(
+      await runRunsCommand(["list", "--json"], {
+        hostBaseUrl: "http://127.0.0.1:9",
+        ensureService: async () => {
+          ensureCalls.push(1);
+          return { ok: true, alreadyRunning: true };
+        },
+        probeHost: async () => "unreachable",
+        io: listed.io,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(listed.logs.join("\n"))).toEqual({ runs: [] });
+    expect(ensureCalls).toEqual([]);
   });
 });
