@@ -695,7 +695,9 @@ describe("detached updater", () => {
     expect(await exited(child)).toBe(0);
     expect(existsSync(path.join(fixture.updateDir, "host-stopped"))).toBe(true);
     await waitFor("succeeded", () => journalOf(fixture)?.step === "succeeded");
-    expect(readFileSync(path.join(fixture.updateDir, "update.log"), "utf8")).toContain("step succeeded");
+    // The journal step is written before the log line, so wait for the line too.
+    const logPath = path.join(fixture.updateDir, "update.log");
+    await waitFor("update log", () => existsSync(logPath) && readFileSync(logPath, "utf8").includes("step succeeded"), 5_000);
   }, 20_000);
 
   it("loads native modules without opening the store", async () => {
