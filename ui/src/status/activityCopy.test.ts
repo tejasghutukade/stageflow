@@ -8,6 +8,15 @@ describe("formatActivityLabel", () => {
     expect(formatActivityLabel({ event: "started" })).toBe("Stage started");
   });
 
+  it("labels a turn retried after a Host restart", () => {
+    expect(formatActivityLabel({ event: "turn_retried_after_restart", from: "last_message" })).toBe(
+      "Turn retried after Host restart",
+    );
+    expect(formatActivityLabel({ event: "turn_retried_after_restart", from: "start" })).toBe(
+      "Attempt restarted after Host restart",
+    );
+  });
+
   it("describes context compaction", () => {
     const event = {
       event: "context_compacted",

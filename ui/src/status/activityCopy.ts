@@ -90,6 +90,8 @@ export function formatActivityLabel(event: StageLogEvent): string {
       return `Context ${typeof event.percent === "number" ? `${event.percent}%` : ""}`.trim();
     case "context_compacted":
       return "Context compacted";
+    case "turn_retried_after_restart":
+      return event.from === "start" ? "Attempt restarted after Host restart" : "Turn retried after Host restart";
     case "operator_prompt":
       return "Operator prompt";
     case "operator_answer":

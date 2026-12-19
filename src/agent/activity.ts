@@ -113,6 +113,12 @@ export type StageActivityEvent =
       aborted: boolean;
       error?: string;
     }
+  /**
+   * The Host stopped while this attempt was in a model turn, and a new Host picked it up.
+   * `last_message`: the turn is retried from the session's last complete message.
+   * `start`: the session held no messages, so the attempt starts again.
+   */
+  | { event: "turn_retried_after_restart"; from: "last_message" | "start" }
   | {
       event: "operator_prompt";
       prompt: AskOperatorPrompt;

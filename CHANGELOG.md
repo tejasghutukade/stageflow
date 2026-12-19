@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.43] - 2026-12-18
+
+### Fixed
+- `SF_ENGINE=next`: a Pi stage whose Host stopped while the stage was in a model turn no longer fails with `stage session has no open tool call for resume` when a new Host picks the run up. The same attempt retries the interrupted turn from the last complete message in its session, or starts again when the session holds no messages, and the run continues with no operator action. A stage stopped in a tool call still resumes that call, and a missing, corrupt or unreadable session file still fails the stage. The current engine still marks such a stage `interrupted` and waits for a resume. See [Engine events: Opting in](docs/engine-events.md#opting-in).
+
+### Added
+- Stage event `turn_retried_after_restart` (`from`: `last_message` or `start`), so the run history shows the retry. The console labels it.
+
 ## [0.73.42] - 2026-12-18
 
 ### Added
