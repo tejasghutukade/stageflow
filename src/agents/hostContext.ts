@@ -132,7 +132,7 @@ export async function createAgentHostContext(options: {
   otlpSink?: OtlpSink | undefined;
   /** Host-owned model catalog; agents and the editor share it. */
   modelCatalog?: ModelCatalog;
-  /** Host-owned model access for agent turns and judge calls. */
+  /** Model access a Host injected, for agent turns and judge calls. Absent: the local one, which needs auth.json. */
   modelAccess?: ModelAccess;
   /** Host-owned artifact refresh, query budgets, catalog, program validation and artifact store. Default store: the SQLite one on `connection`. */
   artifacts?: ArtifactHostServices;

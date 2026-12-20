@@ -283,6 +283,14 @@ describe("runSessionStep", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("sends the first call to modelRef, not the runtime's first model, with no onResolvedModel", async () => {
+    const { faux, base } = await scripted();
+    faux.setResponses([fauxAssistantMessage("from the requested model")]);
+    const out = await runSessionStep({ ...base({ modelRef: `${PROVIDER}/${OTHER_MODEL}` }), run: { prompt: "hi" } });
+    if (!out.ok) throw new Error(out.failure.message);
+    expect(out.messages.at(-1)).toMatchObject({ role: "assistant", model: OTHER_MODEL });
+  });
+
   it("selectModel switches the session to another model of the same runtime", async () => {
     const { faux, base } = await scripted();
     faux.setResponses([fauxAssistantMessage("from the other model")]);
