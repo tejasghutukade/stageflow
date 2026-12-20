@@ -6,7 +6,7 @@ import path from "node:path";
 import { TOOL_OUTPUT_ARTIFACT_DIR } from "../agent/toolOutputSpill.js";
 import { WORKSPACE_CATALOG_ID } from "../project/workspaceCatalog.js";
 import { acceptArtifactListedPath } from "../runtime/artifactPath.js";
-import { indexedExpiresAt } from "../runstore/artifactRetention.js";
+import { indexedExpiresAt } from "../runstore/indexedExpiry.js";
 import type { RunStore } from "../runstore/port.js";
 import { attemptArtifactsDir } from "../runstore/workspaceLayout.js";
 import {

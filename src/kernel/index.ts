@@ -221,6 +221,15 @@ export {
   type RunClockStatus,
   type RunClockTerminalStatus,
 } from "../runstore/runStatusClock.js";
+// Indexed artifact expiry: the date a RunStore stamps when a run finishes.
+// MemoryRunStore and SqliteRunStore use these same functions.
+export { indexedExpiresAt, stampIndexedExpiresAt } from "../runstore/indexedExpiry.js";
+export {
+  retentionWindowsFromEnv,
+  DEFAULT_RETENTION_WINDOWS,
+  type RetentionWindows,
+  type StatusRetentionWindow,
+} from "../runstore/retention.js";
 export { parsePipelineDagSnapshot, linearCompatDagSnapshot } from "../runstore/pipelineDagSnapshot.js";
 export { normalizeCatalogPath, normalizeProjectRoot } from "../runstore/normalizeCatalogPath.js";
 export { newRunId } from "../runstore/runId.js";

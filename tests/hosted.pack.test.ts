@@ -82,8 +82,54 @@ describe("packed stageflow package", () => {
           if (typeof MemoryBlobStore !== "function") process.exit(1);
           if (ownerScope("local").id !== LOCAL_OWNER.id) process.exit(2);
           if (parseBlobKey("artifacts/a.txt") !== "artifacts/a.txt") process.exit(3);
+          const { indexedExpiresAt, stampIndexedExpiresAt, retentionWindowsFromEnv, DEFAULT_RETENTION_WINDOWS } = await import("stageflow/kernel");
+          if (typeof stampIndexedExpiresAt !== "function") process.exit(4);
+          const purge = retentionWindowsFromEnv({}).succeeded.purgeMs;
+          if (purge !== DEFAULT_RETENTION_WINDOWS.succeeded.purgeMs) process.exit(5);
+          if (indexedExpiresAt("succeeded", "2026-01-01T00:00:00.000Z", {}) !== new Date(Date.parse("2026-01-01T00:00:00.000Z") + purge).toISOString()) process.exit(6);
         `;
       await execFileAsync("node", ["--input-type=module", "-e", kernelScript], { cwd: consumer });
+      await writeFile(
+        path.join(consumer, "kernel-types.ts"),
+        `import {
+  DEFAULT_RETENTION_WINDOWS,
+  indexedExpiresAt,
+  retentionWindowsFromEnv,
+  stampIndexedExpiresAt,
+  type ArtifactStorePort,
+  type OwnerScope,
+  type RetentionWindows,
+} from "stageflow/kernel";
+const windows: RetentionWindows = retentionWindowsFromEnv({});
+const purge: number = DEFAULT_RETENTION_WINDOWS.failed.purgeMs + windows.failed.purgeMs;
+const expires: string | null = indexedExpiresAt("failed", "2026-01-01T00:00:00.000Z", {});
+export async function stamp(store: ArtifactStorePort, owner: OwnerScope): Promise<void> {
+  await stampIndexedExpiresAt(store, owner, "r1", "failed", "2026-01-01T00:00:00.000Z", {});
+}
+export { purge, expires };
+`,
+      );
+      await execFileAsync(
+        "node",
+        [
+          path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"),
+          "--noEmit",
+          "--strict",
+          "--skipLibCheck",
+          "--module",
+          "nodenext",
+          "--moduleResolution",
+          "nodenext",
+          "--target",
+          "es2022",
+          "--types",
+          "node",
+          "--typeRoots",
+          path.join(repoRoot, "node_modules", "@types"),
+          "kernel-types.ts",
+        ],
+        { cwd: consumer },
+      );
       const hostScript = `
           import { createHost, CreateHostError } from "stageflow/host";
           if (typeof createHost !== "function") process.exit(1);

@@ -94,8 +94,8 @@ import {
   logArtifactIndexFailure,
   repairMissingIndexed,
   restorePresentSlimmedIndexed,
-  stampIndexedExpiresAt,
 } from "../artifactRetention.js";
+import { stampIndexedExpiresAt } from "../indexedExpiry.js";
 
 import { SqliteRevisionStore } from "./revisionStore.js";
 import { SqliteRunEventStore } from "./runEventStore.js";
