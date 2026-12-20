@@ -1056,7 +1056,8 @@ export async function bootstrapStageflowHost(
           revisions: store.revisions,
           inboundEvents,
           modelCatalog,
-          modelAccess,
+          // Only injected model access: without it the agent runtime opens the local one and requires auth.json.
+          ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
           artifacts,
           sessionArtifacts,
           cardRate,

@@ -171,6 +171,7 @@ This tells the agent who it is talking to. It is not access control: a channel a
 
 - **Idle release.** The Host drops a session's Pi session and its isolated MCP processes after **30 idle minutes** (`STAGEFLOW_AGENT_SESSION_IDLE_MINUTES`; `0` keeps them). Sessions are also released when a turn is stopped, when the agent is archived, and on shutdown. The next message reopens the session from the stored transcript.
 - **Stall watchdog.** If the model sends nothing for **180 seconds** (`STAGEFLOW_AGENT_STALL_SECONDS`; `0` turns it off) the turn fails with `agent.model_timeout` (504). Time spent waiting for an approval, a running tool or a sub-agent is not counted.
+- **Failed model calls.** If the last model call of a turn ends in an error (the provider or the Host's model access refused it, or it failed after Pi's retries), the turn fails with `agent.backend_unavailable` and the reason in `message`. A `model.id` the Host's models do not resolve fails the session the same way, with an issue `{ path: "model.id", code: "model_not_found" }`.
 - **Pi session files** are kept under `$STAGEFLOW_HOME/agents/pi-sessions`; the stored transcript is the source of truth.
 
 ## Restarts

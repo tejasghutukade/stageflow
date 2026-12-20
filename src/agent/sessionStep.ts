@@ -337,7 +337,9 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       return fail({ kind: "model_not_found", message: resolved.message });
     }
     try {
-      await input.onResolvedModel?.(await applyModel(resolved));
+      // Apply first: `onResolvedModel?.(await applyModel(...))` would skip the switch for callers with no callback.
+      const applied = await applyModel(resolved);
+      await input.onResolvedModel?.(applied);
     } catch (error) {
       await cleanup();
       return fail({ kind: "set_model_failed", message: errorText(error) });

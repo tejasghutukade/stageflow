@@ -67,7 +67,10 @@ export type PiRuntimeOptions = {
   owner: OwnerScope;
   /** Host-owned catalog; when absent, a fresh catalog is created for this runtime. */
   modelCatalog?: ModelCatalog;
-  /** Host-owned model access. When absent, the local implementation is created for this runtime. */
+  /**
+   * Model access a Host injected; it owns credentials, so no auth.json is needed. When absent, the local
+   * implementation is created for this runtime and a session needs a usable auth.json (or a provider extension).
+   */
   modelAccess?: ModelAccess;
   sandbox?: SandboxRunner;
   /** Whether chat readers can reach the HTML card sandbox: live.html cards are taught and accepted only while true. */
@@ -203,8 +206,8 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
     );
   }
   const provider = findProviderSupport(modelId);
-  const authPath = resolveCredentialBinding(options.cwd).authPath;
-  if (!provider && !isUsableAuthFile(authPath)) {
+  // Injected model access owns its credentials; only the local default reads auth.json.
+  if (!provider && options.modelAccess === undefined && !isUsableAuthFile(resolveCredentialBinding(options.cwd).authPath)) {
     throw new AgentError("agent.backend_unavailable", "Provider auth is not configured. Add credentials in Providers, then retry.");
   }
   const preparedProvider = prepareProviderForSession(provider, modelId);
@@ -408,6 +411,11 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       }
       if (failure.kind === "extension_load_failed") {
         throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${failure.detail}`);
+      }
+      if (failure.kind === "model_not_found") {
+        throw new AgentError("agent.backend_unavailable", failure.message, [
+          { path: "model.id", code: "model_not_found", message: failure.message },
+        ]);
       }
       throw new AgentError("agent.backend_unavailable", failure.message);
     }
@@ -653,6 +661,8 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       const toolOutputs: string[] = [];
       let text = "";
       let presentRaw = "";
+      /** Set while the latest assistant message ended in a model error; a later reply (Pi's retry) clears it. */
+      let modelError: string | undefined;
       const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
       let inflight: { inputTokens: number; outputTokens: number; costUsd: number } | undefined;
       const statsBefore = session.getSessionStats?.();
@@ -697,7 +707,14 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         const e = event as Record<string, unknown> & {
           type?: string;
           assistantMessageEvent?: { type?: string; delta?: string; partial?: { usage?: { input?: number; output?: number; cost?: { total?: number } } } };
-          message?: { role?: string; model?: string; content?: unknown; usage?: { input: number; output: number; cost?: { total?: number } } };
+          message?: {
+            role?: string;
+            model?: string;
+            content?: unknown;
+            usage?: { input: number; output: number; cost?: { total?: number } };
+            stopReason?: string;
+            errorMessage?: string;
+          };
           toolCallId?: string;
           toolName?: string;
           args?: Record<string, unknown>;
@@ -744,6 +761,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           trackHook(input.hooks.modelFinished({ startedAt, endedAt: new Date(), ...info, ...(e.message.model ? { model: e.message.model } : {}) }));
           const final = textOf(e.message.content);
           if (final && !text) text = final;
+          modelError = e.message.stopReason === "error" ? (e.message.errorMessage?.trim() || "The model call failed.") : undefined;
         } else if (e.type === "tool_execution_start" && e.toolCallId && e.toolName) {
           if (e.toolName === PRESENT_UI_TOOL_NAME) {
             presentRaw = JSON.stringify(e.args ?? {});
@@ -825,6 +843,10 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           "agent.model_timeout",
           `The model stopped responding for ${Math.round(stallMs / 1000)} seconds. Try again, or pick a faster model or a lower thinking level.`,
         );
+      }
+      // A refused or failed model call ends Pi's prompt normally; the turn must fail with the reason, as a stage does.
+      if (modelError !== undefined && !input.signal.aborted) {
+        throw new AgentError("agent.backend_unavailable", `The model call failed: ${modelError}`);
       }
       return { text, toolOutputs, usage };
     },
