@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.47] - 2026-12-20
+
 ### Fixed
 - Agent sessions, the operator agent, Workshop and Guide use the model they ask for again. Since 0.73.28 a session opened without an `onResolvedModel` callback (every caller except stages) kept Pi's default model for the provider, so the first model call could go to a model the agent never named. A model id that does not resolve fails the session with `model_not_found` instead, and a model whose provider has no credentials fails it with `No API key for <provider>/<model>` rather than answering from another provider's model.
 - A Host started with injected model access (`createHost({ modelAccess })`) runs agent turns without an `auth.json` under `$STAGEFLOW_CREDENTIAL_HOME`; the Host's `modelAccess` owns credentials. A Host on the local model access still requires it. See [Embedding a Host: Project agents](docs/embedding-a-host.md#project-agents).
