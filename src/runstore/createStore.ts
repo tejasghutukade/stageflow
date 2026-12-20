@@ -6,6 +6,7 @@ import {
   globalStageflowHome,
 } from "../project/globalHome.js";
 import type { EnsureGlobalServiceResult } from "../server/ensureGlobalService.js";
+import type { AgentStorePort } from "../agents/storePort.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { SessionPublishStores } from "../artifacts/sessionPublish.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
@@ -178,12 +179,26 @@ export function hostArtifactStore(store: RunStore, services?: Pick<ArtifactHostS
   return services?.store ?? artifactStoreFromStore(store);
 }
 
-/** What a publish reads and writes: the given artifact store, the run store's run identity, and the SQLite agent store when there is one. */
-export function artifactPublishStores(store: RunStore, artifacts: ArtifactStorePort): SessionPublishStores {
+/** The agent store a caller uses: the Host's one (`services.agents`), else the run store's SQLite one. */
+export function hostAgentStore(store: RunStore, services?: Pick<ArtifactHostServices, "agents">): AgentStorePort | undefined {
+  if (services?.agents !== undefined) return services.agents;
   const connection = sqliteConnectionFromStore(store);
+  return connection === undefined ? undefined : new SqliteAgentStore(connection);
+}
+
+/**
+ * What a publish reads and writes: the given artifact store, the run store's run identity, and the agent store
+ * (`hostAgentStore`) when there is one.
+ */
+export function artifactPublishStores(
+  store: RunStore,
+  artifacts: ArtifactStorePort,
+  services?: Pick<ArtifactHostServices, "agents">,
+): SessionPublishStores {
+  const agents = hostAgentStore(store, services);
   return {
     artifacts,
     runs: { readRunIdentity: (owner, runId) => store.readRunIdentity(owner, runId) },
-    ...(connection !== undefined ? { agents: new SqliteAgentStore(connection) } : {}),
+    ...(agents !== undefined ? { agents } : {}),
   };
 }

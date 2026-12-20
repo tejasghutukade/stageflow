@@ -12,7 +12,7 @@ The option names on this page are semver-stable from 0.73.34.
 import { createHost } from "stageflow/host";
 
 const host = await createHost({
-  stores: { run, runEvents, revisions, timers, inboundEvents, artifacts },
+  stores: { run, runEvents, revisions, timers, inboundEvents, artifacts, agents },
   blobs,
   modelAccess,
   listen: { host: "127.0.0.1", port: 3847 },
@@ -35,6 +35,7 @@ await host.close();
 | `stores.timers` | `TimerStore`: schedule triggers, GitHub polls, agent schedules | SQLite, or in memory when `stores.run` is given |
 | `stores.inboundEvents` | `InboundEventStore`: webhook and agent delivery dedupe | SQLite, or in memory when `stores.run` is given |
 | `stores.artifacts` | `ArtifactStorePort`: artifact rows behind every artifact path: publish, list, versions, content, delete, refresh and origin approvals over the API and `/mcp`, what stages and agents publish, and run expiry of indexed artifacts. Content goes to `blobs` (since 0.73.42) | SQLite when `stores.run` is SQLite; otherwise in memory, and the Host logs `artifact.store_memory` once at start because those artifacts do not survive a restart |
+| `stores.agents` | `AgentStorePort`: project agents. Definitions, revisions, sessions, messages, turns, approvals, deliveries, spans and eval scores behind every `/api/agents` route, agent chat and public web chat, agent schedules and inbound agent messages (`/api/agent-inbound/<id>`). See [Project agents](#project-agents) | SQLite when `stores.run` is SQLite; otherwise the Host has no agents, and those routes answer `503 agent.store_unavailable` |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
@@ -85,28 +86,57 @@ An event store has to know which runs exist, as the SQLite one reads its `runs` 
 
 ```ts
 import {
+  MemoryAgentStore,
   MemoryArtifactStore,
   MemoryBlobStore,
   MemoryInboundEventStore,
+  MemoryRevisionStore,
   MemoryRunEventStore,
   MemoryRunStore,
   MemoryTimerStore,
 } from "stageflow/kernel";
 import { createHost } from "stageflow/host";
 
-const run = new MemoryRunStore({ workspaceRoot: "/tmp/stageflow-runs" });
+const agents = new MemoryAgentStore();
+// A channel can point at an agent revision; the memory revision store asks the agent store whether it exists.
+const revisions = new MemoryRevisionStore(
+  async (owner, projectKey, agentId, revision) =>
+    (await agents.getRevision(owner, projectKey, agentId, revision)) !== undefined,
+);
+const run = new MemoryRunStore({ workspaceRoot: "/tmp/stageflow-runs", revisions });
 const host = await createHost({
   stores: {
     run,
     runEvents: new MemoryRunEventStore({ runs: run }),
+    revisions,
     timers: new MemoryTimerStore(),
     inboundEvents: new MemoryInboundEventStore(),
     artifacts: new MemoryArtifactStore(),
+    agents,
   },
   blobs: new MemoryBlobStore(),
   listen: { port: 0 },
 });
 ```
+
+## Project agents
+
+Agents run on `stores.agents`. Give it any `AgentStorePort` that passes `defineAgentStoreConformance` from `stageflow/conformance`. With it, the Host serves agents whether or not `stores.run` is SQLite, and nothing about agents falls back to SQLite:
+
+- agent state (definitions, revisions, sessions, messages, turns, approvals, deliveries, spans, eval scores) is read and written through `stores.agents`, always with the owner of the request, run or timer;
+- agent schedules run on `stores.timers`, the same driver that runs schedule triggers and GitHub polls;
+- inbound agent messages and reply deliveries are deduplicated in `stores.inboundEvents`;
+- agent channels resolve through `stores.revisions`, and what agents publish goes to `stores.artifacts` and `blobs`. Publishing a channel for an agent (`/api/channels`, MCP `publish_channel`) and publishing an artifact owned by an agent check the agent in `stores.agents`;
+- agent turns open their model runtime through `modelAccess`;
+- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request. Work no request started (startup recovery, agent schedules, channel listeners) runs as the Host owner (`resolveOwner` with `surface: "system"`), so agent schedules and channel listeners serve only the Host owner's agents: an agent another owner creates does not run on its schedule yet.
+
+So for agents, agent schedules and web chat on an embedded Host, pass `stores.agents` together with `stores.run`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts`, `blobs` and `modelAccess`. Agent definition files are part of the catalog, in the project's `agents/` folder, as they are for `sf ui`.
+
+A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
+
+An artifact store hides the artifacts of eval sessions, and it learns which sessions those are from whoever builds it (see [Kernel interfaces](kernel-interfaces.md)). When you pass both, build your artifact store so it knows the eval sessions your agent store holds; `MemoryArtifactStore` takes `isEvalSession(sessionId)`.
+
+Without `stores.agents` and with a `stores.run` that is not SQLite, the Host has no agents: every `/api/agents` route and `POST /api/agent-inbound/<id>` answers `503 { code: "agent.store_unavailable" }`, and no agent schedule or web chat starts.
 
 ## Several owners
 
@@ -132,7 +162,7 @@ The Host calls it:
 - for every schedule and GitHub poll trigger fire, with `surface: "trigger"` and the `triggerId`;
 - once at start, with `surface: "system"`, for Host-level work no request starts (startup recovery, retention sweeps, the Host's own timers). The Host does not start if this returns `undefined`.
 
-A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores, and so are function revisions, pins and invocation history. Function files themselves are part of the shared catalog.
+A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores, and so are function revisions, pins and invocation history, and agent definitions, revisions and sessions. Function files themselves are part of the shared catalog.
 
 Every owner shares the catalog the Host serves, settings, triggers and retention (`gc`).
 
@@ -148,8 +178,10 @@ When every store is injected, the Host opens no SQLite database and writes nothi
 - Host configuration, the control token, telemetry consent and the data directory lock under `$STAGEFLOW_HOME`, and provider credentials under `$STAGEFLOW_CREDENTIAL_HOME` unless you pass `modelAccess`. With an injected `stores.run` the Host takes no data directory lock, so you must not start two Hosts on the same stores.
 - Browser sessions and profile locks, which are shared by every Host on the machine. A Host with an injected `stores.run` does not reclaim profile locks or close leftover browser sessions at start: it cannot see another Host's runs, so it would take a local Host's live session for an orphan. Only a Host on the local run store does that cleanup.
 - Email trigger rules, which are kept in memory when `stores.run` is not SQLite, so they do not survive a restart.
+- Agents' Pi session files under `$STAGEFLOW_HOME/agents/pi-sessions`. An agent whose model provider Stageflow does not know also needs a usable `auth.json` under `$STAGEFLOW_CREDENTIAL_HOME`, even with `modelAccess`.
+- Consumer identity keeps its settings under `$STAGEFLOW_HOME/identity`.
 
-Features that need the SQLite connection are off when `stores.run` is not SQLite: project agents and the artifact search index. Artifacts, functions and A2A work on any run store: artifact rows live in `stores.artifacts` with their content in `blobs`; function definitions, revisions, pins and invocation history live in `stores.run.functions`, and A2A tasks, contexts, message tombstones and artifact rows in `stores.run.a2a`, with A2A artifact content in `blobs`.
+The artifact search index needs the SQLite connection and is off when `stores.run` is not SQLite. Project agents need `stores.agents` in that case ([Project agents](#project-agents)). Artifacts, functions and A2A work on any run store: artifact rows live in `stores.artifacts` with their content in `blobs`; function definitions, revisions, pins and invocation history live in `stores.run.functions`, and A2A tasks, contexts, message tombstones and artifact rows in `stores.run.a2a`, with A2A artifact content in `blobs`.
 
 ## Limits
 

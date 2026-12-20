@@ -18,8 +18,7 @@ import { fireTrigger } from "../runtime/triggerRunner.js";
 import { publishChannel } from "../runtime/publishChannel.js";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
 import { getRequestOwner } from "../owner/context.js";
-import { sqliteConnectionFromStore } from "../runstore/createStore.js";
-import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
+import { hostAgentStore } from "../runstore/createStore.js";
 import { mapStartFailure } from "../server/operatorResults.js";
 import {
   callerIdFromRequestAuth,
@@ -118,12 +117,12 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       if ((kind !== "pipeline" && kind !== "agent") || value.length === 0) {
         return schemaError('target must be "pipeline:<path>" or "agent:<id>"');
       }
-      const connection = sqliteConnectionFromStore(store);
+      const agents = hostAgentStore(store, deps.artifacts);
       const result = await triggerDep(() =>
         publishChannel(
           {
             store,
-            ...(connection ? { agents: new SqliteAgentStore(connection) } : {}),
+            ...(agents ? { agents } : {}),
             ...(deps.agentService
               ? { syncAgent: async (root: string, agentId: string) => { await deps.agentService!.get(root, agentId); } }
               : {}),

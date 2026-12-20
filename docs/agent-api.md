@@ -22,7 +22,7 @@ For the YAML an agent is written in see [Agents](agents.md) and [YAML catalog â€
 }
 ```
 
-Clients branch on `code`, never on `message`. Other statuses: `405 agent.method_not_allowed` for a known path with the wrong method, `400 agent.invalid` for a malformed percent-encoded path, `503 agent.store_unavailable` when the Host runs without the agent store.
+Clients branch on `code`, never on `message`. Other statuses: `405 agent.method_not_allowed` for a known path with the wrong method, `400 agent.invalid` for a malformed percent-encoded path, `503 agent.store_unavailable` when the Host runs without the agent store (an embedded Host whose run store is not SQLite and that was given no `stores.agents`; see [Embedding a Host](embedding-a-host.md#project-agents)).
 
 | Code | HTTP | Meaning |
 |------|------|---------|
@@ -162,7 +162,7 @@ A stream that ends with neither `done` nor `error` was cut off (the CLI reports 
 | `401` | | Signature does not verify |
 | `404` | | No such connection, it has no `inboundSecret`, or it is not a Slack or Telegram connection |
 | `413` | | Body over 1 MiB |
-| `503` | `{ "code": "agent.store_unavailable" }` | The Host runs without the agent store |
+| `503` | `{ "code": "agent.store_unavailable" }` | The Host runs without the agent store (an embedded Host given no `stores.agents`) |
 
 ## Public web chat API
 

@@ -28,7 +28,6 @@ import type { EvalRunManager } from "../evals/manager.js";
 import type { MemoryHost } from "../memory/host.js";
 import { handleTriggerRoutes } from "./triggerRoutes.js";
 import { handleCatalogChannelRoutes } from "./catalogChannelRoutes.js";
-import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import { guideWriteRoot } from "../guide/writeRoot.js";
 import { handleEvalRoutes } from "./evalRoutes.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -142,6 +141,7 @@ export type UiServerOptions = {
   timerStore?: StageflowHostOptions["timerStore"];
   inboundEvents?: StageflowHostOptions["inboundEvents"];
   artifactStore?: StageflowHostOptions["artifactStore"];
+  agentStore?: StageflowHostOptions["agentStore"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -332,9 +332,6 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
     evalServices,
   } = deps;
   const agentConnection = injectedHost ? undefined : sqliteConnectionFromStore(store);
-  const storeConnection = sqliteConnectionFromStore(store);
-  /** Agent revisions read by channel publishing; the same database the agent host uses. */
-  const channelAgentStore = storeConnection ? new SqliteAgentStore(storeConnection) : undefined;
   const agentHost =
     injectedHost ??
     (agentConnection
@@ -349,6 +346,8 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           ...(agentConversationBackend ? { backend: agentConversationBackend } : {}),
         })
       : undefined);
+  /** Agent revisions read by channel publishing: the agent host's own store. */
+  const channelAgentStore = agentHost?.store;
   const ownTimers: HostTimers | undefined =
     agentHost && !deps.timers ? { store: new MemoryTimerStore(), poke: () => {}, agentSchedule: {} } : undefined;
   const hostTimers = deps.timers ?? ownTimers;

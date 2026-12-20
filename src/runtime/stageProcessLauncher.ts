@@ -1047,7 +1047,7 @@ export class StageProcessLauncher {
               const artifacts = this.artifactHostServices();
               const artifactStore = hostArtifactStore(store, artifacts);
               if (!artifactStore) throw new SessionPublishError("artifact.invalid_shape", "artifact publish is not available");
-              const stores = artifactPublishStores(store, artifactStore);
+              const stores = artifactPublishStores(store, artifactStore, artifacts);
               const context: SessionPublishContext = {
                 owner: { kind: "stage", pipeline: input.pipelineId, stage: stage.id },
                 ownerScope: input.owner,

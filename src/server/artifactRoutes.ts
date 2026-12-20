@@ -504,7 +504,7 @@ export async function handleArtifactRoutes(
     if (list && method === "POST") {
       const request = publishRequestFromBody(await readLimitedJson(req), roots);
       const published = await artifactCall(() =>
-        publishArtifact(artifactPublishStores(store, artifactStore), {
+        publishArtifact(artifactPublishStores(store, artifactStore, services), {
           ...request,
           ownerScope: requestOwner,
           catalog: services.catalog,
