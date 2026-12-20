@@ -29,6 +29,8 @@ describe("kernel artifact expiry", () => {
   it("has no expiry until the run is terminal and finished", () => {
     expect(indexedExpiresAt("running", FINISHED, {})).toBeNull();
     expect(indexedExpiresAt("succeeded", null, {})).toBeNull();
+    expect(indexedExpiresAt("succeeded", "", {})).toBeNull();
+    expect(indexedExpiresAt("succeeded", "not a date", {})).toBeNull();
   });
 
   it("stamps the date through the artifact store", async () => {
