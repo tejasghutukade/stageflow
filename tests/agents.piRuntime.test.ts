@@ -196,6 +196,48 @@ describe("Pi agent runtime", () => {
     expect(fake.opened[0]!.systemPrompt).toMatch(/Help\.[\s\S]*## Sender\nTheir phone number: \+14155550123/);
   });
 
+  describe("a model call that ends in an error", () => {
+    const failedEnd = (errorMessage?: string) => ({
+      type: "message_end",
+      message: { role: "assistant", model: "m", content: [], usage: { input: 0, output: 0 }, stopReason: "error", ...(errorMessage !== undefined ? { errorMessage } : {}) },
+    });
+    const run = (script: Parameters<typeof fakeOpen>[0], signal = new AbortController().signal) =>
+      createPiAgentRuntime({ owner: LOCAL_OWNER, cwd: "/p", agentDir: "/a", openSession: fakeOpen(script).open }).complete({
+        sessionId: "s", projectRoot: "/p", definition: definition(), messages: [{ role: "user", text: "go" }],
+        signal, onDelta: () => undefined, hooks: hooks(),
+      });
+
+    it("fails the turn with the model's reason", async () => {
+      await expect(run(async (emit) => emit(failedEnd("model x is not allowed")))).rejects.toMatchObject({
+        code: "agent.backend_unavailable",
+        message: "The model call failed: model x is not allowed",
+      });
+    });
+
+    it("names a generic reason when the error has none", async () => {
+      await expect(run(async (emit) => emit(failedEnd("  ")))).rejects.toMatchObject({
+        message: "The model call failed: The model call failed.",
+      });
+    });
+
+    it("succeeds when a later reply in the turn succeeds, as after Pi's retry", async () => {
+      const result = await run(async (emit) => {
+        emit(failedEnd("rate limited"));
+        emit(assistantEnd);
+      });
+      expect(result.text).toBe("hi");
+    });
+
+    it("does not fail a stopped turn", async () => {
+      const controller = new AbortController();
+      const result = await run(async (emit) => {
+        controller.abort();
+        emit(failedEnd("Request was aborted"));
+      }, controller.signal);
+      expect(result.text).toBe("");
+    });
+  });
+
   it("maps Pi events to text, usage, tool hooks and tool outputs", async () => {
     const h = hooks();
     const fake = fakeOpen(async (emit) => {
