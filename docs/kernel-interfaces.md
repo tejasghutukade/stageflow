@@ -31,7 +31,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
 | `A2aStorePort` | `MemoryA2aStore` | A2A task, artifact and message types (`A2aTaskRow`, `A2aArtifactRow`, `A2aFinishTask`, `A2aRemovedTask`, …). Artifact rows carry the blob key their content was written under; a row written before 0.73.40 has none and names a file in `content_path` |
-| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`), its function rows in a `MemoryFunctionStore` (`functions`) and its A2A rows in a `MemoryA2aStore` (`a2a`). `snapshotInto` throws, the artifact index methods do nothing unless `setArtifactStore` gave it an artifact store (then run expiry and `markIndexedArtifactsExpired` write to that store), and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
+| `RunStore` | `MemoryRunStore`: keeps run state in memory, with its eval rows in a `MemoryEvalStore` (`evals`), its function rows in a `MemoryFunctionStore` (`functions`) and its A2A rows in a `MemoryA2aStore` (`a2a`). `snapshotInto` throws, the artifact index methods do nothing unless `setArtifactStore` gave it an artifact store (then run expiry and `markIndexedArtifactsExpired` write to that store), and `ensureProject` checks the folder exists, as the SQLite store does | Run, stage, attempt, feedback-loop and trigger row types in `RunStore` (`RunMeta`, `StageExecution`, `StageLogEvent`, `FeedbackLoopRecord`, …), the [run projection](#build-run-detail-and-run-summary) and the other helpers a store needs: `nextFinishedAt`, the [indexed artifact expiry](#stamp-indexed-artifact-expiry) rule, `newRunId`, `parsePipelineDagSnapshot`, `normalizeCatalogPath`, `normalizeProjectRoot`. `RunSubmissionExistsError` (with `RunSubmission`, `RunSubmissionRecord`): what `createRun` throws for a submission key already used |
 
 ## Owner scope
 
@@ -98,6 +98,33 @@ async function readRun(owner: OwnerScope, runId: string): Promise<RunDetail> {
   return projectRunDetail(meta, stages, await taskYaml(runId), meta.pipeline_dag ?? null, feedback);
 }
 ```
+
+## Stamp indexed artifact expiry
+
+When a run finishes, its indexed artifacts get an `expires_at`: the run's `finished_at` plus the purge window for its status (30 days for `succeeded`, 90 for `failed` and `cancelled`; `STAGEFLOW_PURGE_<STATUS>_MS` overrides each). `stageflow/kernel` exports the rule Core's stores use (added in 0.73.45), so another store stamps the same date without copying it.
+
+| Export | Takes | Returns |
+|--------|-------|---------|
+| `indexedExpiresAt` | The run status, its `finished_at` and an optional env (default `process.env`) | The ISO expiry, or `null` when the status is not terminal or there is no `finished_at` |
+| `stampIndexedExpiresAt` | An `ArtifactStorePort`, the owner, run id, status, `finished_at` and an optional env | Calls the artifact store's `stampIndexedExpiry` with that date; rows that already have one keep it |
+| `retentionWindowsFromEnv` | An optional env | `RetentionWindows`: the slim and purge windows per terminal status, defaults plus env overrides |
+| `DEFAULT_RETENTION_WINDOWS` | | The default `RetentionWindows` |
+
+A `RunStore` that implements `setArtifactStore` must stamp the expiry when `updateRunStatus` (or `tryUpdateRunStatus`) sets a terminal status, that is when `nextFinishedAt` returns `stamp`. A stamp failure is logged and does not fail the status update, as `MemoryRunStore` and the SQLite store do:
+
+```ts
+const decision = nextFinishedAt({ nextStatus: status, currentFinishedAt: meta.finished_at, now: new Date().toISOString() });
+// ... write the status and finished_at ...
+if (decision.action === "stamp" && artifacts !== undefined) {
+  try {
+    await stampIndexedExpiresAt(artifacts, owner, runId, status, decision.finishedAt);
+  } catch (error) {
+    console.error(`updateRunStatus ${runId}: artifact index update failed`, error);
+  }
+}
+```
+
+A store that prefers to stamp in its own transaction calls `indexedExpiresAt` and writes the date with its artifact store's `stampIndexedExpiry`. `defineRunStoreConformance` checks the stamp for a store that implements `setArtifactStore`; a store that leaves it out skips that case, and its finished runs' artifacts never expire.
 
 ## Build an artifact store
 

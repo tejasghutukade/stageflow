@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.45] - 2026-12-19
+
+### Added
+- `stageflow/kernel` exports the indexed artifact expiry rule: `indexedExpiresAt`, `stampIndexedExpiresAt`, `retentionWindowsFromEnv`, `DEFAULT_RETENTION_WINDOWS` and the `RetentionWindows` and `StatusRetentionWindow` types, so a `RunStore` built outside Core stamps the same `expires_at` on a finished run's indexed artifacts. `MemoryRunStore` and the SQLite store use the same functions; no behaviour change. See [Kernel interfaces: Stamp indexed artifact expiry](docs/kernel-interfaces.md#stamp-indexed-artifact-expiry).
+
 ## [0.73.44] - 2026-12-19
 
 ### Fixed

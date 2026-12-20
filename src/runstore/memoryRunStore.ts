@@ -29,7 +29,8 @@ import {
 import { nextFinishedAt } from "./runStatusClock.js";
 import type { ArtifactExpiredReason } from "../artifacts/record.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
-import { expireIndexedRun, logArtifactIndexFailure, stampIndexedExpiresAt } from "./artifactRetention.js";
+import { expireIndexedRun, logArtifactIndexFailure } from "./artifactRetention.js";
+import { stampIndexedExpiresAt } from "./indexedExpiry.js";
 import { buildStageSnapshotFromStore } from "./stageSnapshot.js";
 import { RunSubmissionExistsError, type RunSubmissionRecord } from "./submission.js";
 import type {
