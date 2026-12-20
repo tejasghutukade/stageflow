@@ -830,7 +830,7 @@ export async function openStageAttempt(
     } else {
       const artifacts = input.artifacts ?? createArtifactHostServices();
       const artifactStore = hostArtifactStore(input.store, artifacts);
-      const stores = artifactStore ? artifactPublishStores(input.store, artifactStore) : undefined;
+      const stores = artifactStore ? artifactPublishStores(input.store, artifactStore, artifacts) : undefined;
       const roots = stores ? await catalogRootsForArtifacts(input.store, input.owner) : [];
       publishArtifact = (body) => {
         if (!stores) {

@@ -135,6 +135,8 @@ import { describeInternalAgents, internalAgentsVisible } from "../operatorAgent/
 import type { OperatorAgentHost } from "../operatorAgent/types.js";
 import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
+import type { AgentStorePort } from "../agents/storePort.js";
+import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
 import { acquireHostLock, installHostLockExitHook } from "./hostLock.js";
@@ -212,6 +214,8 @@ export type StageflowHostOptions = {
   inboundEvents?: InboundEventStore;
   /** Artifact rows for every artifact path. Default: SQLite, or memory without it (logged once at boot). */
   artifactStore?: ArtifactStorePort;
+  /** Agent definitions, revisions, sessions and turns. Default: SQLite; without SQLite and without it the Host has no agents. */
+  agentStore?: AgentStorePort;
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -719,7 +723,14 @@ export async function bootstrapStageflowHost(
   const functionService = new FunctionService({ store: rawStore.functions });
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
-  const artifacts = createArtifactHostServices({ functions: functionInvoker, store: artifactStore });
+  // An injected agent store wins; with neither it nor SQLite the Host has no agents (routes answer 503).
+  const agentStore =
+    options.agentStore ?? (sqliteConnection !== undefined ? new SqliteAgentStore(sqliteConnection) : undefined);
+  const artifacts = createArtifactHostServices({
+    functions: functionInvoker,
+    store: artifactStore,
+    ...(agentStore !== undefined ? { agents: agentStore } : {}),
+  });
   rawStore.setArtifactStore?.(artifactStore);
   try {
     await artifacts.refresh.recoverRefreshingArtifacts(artifactStore, hostOwner);
@@ -1031,7 +1042,7 @@ export async function bootstrapStageflowHost(
   consumerIdentity?.init();
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
   const agentHost =
-    sqliteConnection !== undefined
+    agentStore !== undefined
       ? await createAgentHostContext({
           hostOwner,
           sandboxAdvertised,
@@ -1039,7 +1050,7 @@ export async function bootstrapStageflowHost(
           ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),
           cwd,
           agentDir,
-          connection: sqliteConnection,
+          agentStore,
           functions: functionInvoker,
           channels,
           revisions: store.revisions,

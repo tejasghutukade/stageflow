@@ -47,7 +47,7 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
     const artifactStore = hostArtifactStore(deps.store, deps.artifacts);
     if (!artifactStore) return undefined;
     return {
-      stores: artifactPublishStores(deps.store, artifactStore),
+      stores: artifactPublishStores(deps.store, artifactStore, deps.artifacts),
       roots: await runEffect(
         Effect.tryPromise({
           try: () => catalogRootsForArtifacts(deps.store),

@@ -361,7 +361,7 @@ export function registerArtifactTools(server: McpServer, deps: McpToolDeps): voi
           await artifactDep(async () => {
             const artifactStore = open();
             const roots = await catalogRootsForArtifacts(deps.store);
-            const published = await publishArtifact(artifactPublishStores(deps.store, artifactStore), {
+            const published = await publishArtifact(artifactPublishStores(deps.store, artifactStore, artifacts), {
               ownerScope: getRequestOwner(),
               owner: ownerFrom(value.owner),
               projectRoot: value.project_root,

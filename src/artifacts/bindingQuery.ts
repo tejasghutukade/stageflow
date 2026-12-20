@@ -1,3 +1,4 @@
+import type { AgentStorePort } from "../agents/storePort.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { ArtifactStorePort, LiveArtifactRow } from "./storePort.js";
 
@@ -133,6 +134,8 @@ export type ArtifactHostServices = {
   programs: ProgramValidationGate;
   /** The Host's one artifact store. Absent outside a Host: callers then use the run store's own (`hostArtifactStore`). */
   store?: ArtifactStorePort;
+  /** The Host's agent store, for the agent checks a publish makes. Absent outside a Host or when the Host has none. */
+  agents?: AgentStorePort;
 };
 
 export function createArtifactHostServices(options?: {
@@ -141,12 +144,21 @@ export function createArtifactHostServices(options?: {
   functions?: FunctionInvoker;
   /** The Host's artifact store, shared by every artifact path. */
   store?: ArtifactStorePort;
+  /** The Host's agent store. */
+  agents?: AgentStorePort;
 }): ArtifactHostServices {
   const catalog = createBindingCatalog(options?.readFile ? { readFile: options.readFile } : undefined);
   const refresh = createArtifactRefresh(catalog, options?.functions);
   const queries = createBindingQuery(refresh);
   const programs = createProgramValidation();
-  return { refresh, queries, catalog, programs, ...(options?.store !== undefined ? { store: options.store } : {}) };
+  return {
+    refresh,
+    queries,
+    catalog,
+    programs,
+    ...(options?.store !== undefined ? { store: options.store } : {}),
+    ...(options?.agents !== undefined ? { agents: options.agents } : {}),
+  };
 }
 
 function variantExecutionIdle(state: BindingQueryState): boolean {

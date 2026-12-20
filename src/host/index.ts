@@ -7,6 +7,7 @@
  * Option names here are semver-stable. See docs/embedding-a-host.md.
  */
 import type { StagePort } from "../agent/port.js";
+import type { AgentStorePort } from "../agents/storePort.js";
 import { createPiStagePort } from "../agent/resolveStagePort.js";
 import { ARTIFACT_BLOBS_CONFLICT, claimArtifactBlobStore } from "../artifacts/store.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
@@ -49,6 +50,12 @@ export type HostStores = {
    * survive a restart).
    */
   artifacts?: ArtifactStorePort;
+  /**
+   * Agent definitions, revisions, sessions, messages, turns, approvals, deliveries, spans and eval scores: every
+   * `/api/agents` route, agent chat, public web chat, agent schedules and inbound agent messages. Default: SQLite;
+   * with an injected run store and none given the Host has no agents (`503 agent.store_unavailable`).
+   */
+  agents?: AgentStorePort;
 };
 
 export type CreateHostOptions = {
@@ -168,6 +175,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.timers !== undefined ? { timerStore: stores.timers } : {}),
       ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
       ...(stores.artifacts !== undefined ? { artifactStore: stores.artifacts } : {}),
+      ...(stores.agents !== undefined ? { agentStore: stores.agents } : {}),
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),

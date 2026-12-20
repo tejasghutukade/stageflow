@@ -35,9 +35,12 @@ import type { FunctionInvoker } from "../functions/invoke.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { SqliteRevisionStore } from "../runstore/sqlite/revisionStore.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
+import type { AgentStorePort } from "./storePort.js";
 
 export type AgentHostContext = {
   service: AgentService;
+  /** The agent store the service reads and writes: the injected one, or the SQLite one on the Host's connection. */
+  store: AgentStorePort;
   inbound: AgentInboundRouter;
   publicChat: PublicWebChat;
   chat: AgentChatController;
@@ -101,9 +104,9 @@ export function createAgentEnvironment(options: {
 }
 
 /**
- * Agent runtime for one Host. Agent state shares the Host's SQLite connection
- * (migration 013). Turns left running by a previous process are failed here,
- * since nothing can resume them.
+ * Agent runtime for one Host. Agent state lives in `agentStore` when given (an embedded Host), else in the Host's
+ * SQLite connection (migration 013). Without a connection, every store must be given: nothing falls back to SQLite.
+ * Turns left running by a previous process are failed here, since nothing can resume them.
  */
 export async function createAgentHostContext(options: {
   hostOwner: OwnerScope;
@@ -112,7 +115,10 @@ export async function createAgentHostContext(options: {
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
   cwd: string;
   agentDir: string;
-  connection: ConstructorParameters<typeof SqliteAgentStore>[0];
+  /** The Host's SQLite connection: the default for every store below that is not given. */
+  connection?: ConstructorParameters<typeof SqliteAgentStore>[0];
+  /** The Host's agent store. Default: the SQLite one on `connection`. */
+  agentStore?: AgentStorePort;
   /** The Host's function invoker and service. */
   functions: FunctionInvoker;
   channels?: Pick<ChannelService, "list" | "host">;
@@ -157,13 +163,19 @@ export async function createAgentHostContext(options: {
 }): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const functions = options.functions.forOwner(options.hostOwner);
-  const agentStore = new SqliteAgentStore(options.connection);
-  const artifactStore = options.artifacts?.store ?? sqliteArtifactStore(options.connection);
+  const connection = options.connection;
+  const required = <T>(given: T | undefined, sqlite: (db: NonNullable<typeof connection>) => T, name: string): T => {
+    if (given !== undefined) return given;
+    if (connection === undefined) throw new Error(`agent host needs ${name}: there is no SQLite connection to default to`);
+    return sqlite(connection);
+  };
+  const agentStore = required(options.agentStore, (db) => new SqliteAgentStore(db), "an agent store");
+  const artifactStore = required(options.artifacts?.store, sqliteArtifactStore, "an artifact store");
   const service = new AgentService({
     owner: options.hostOwner,
     store: agentStore,
-    inboundEvents: options.inboundEvents ?? new SqliteInboundEventStore(options.connection),
-    channels: options.revisions ?? new SqliteRevisionStore(options.connection),
+    inboundEvents: required(options.inboundEvents, (db) => new SqliteInboundEventStore(db), "an inbound event store"),
+    channels: required(options.revisions, (db) => new SqliteRevisionStore(db), "a revision store"),
     functions: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         functions.service.pinSession(projectRoot, sessionId, functionIds),
@@ -214,7 +226,7 @@ export async function createAgentHostContext(options: {
             publishAgentArtifact: async ({ agentId, sessionId, projectRoot, body }) => {
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
-                { stores: { ...artifactPublishStores(options.toolkitDeps!.store, artifactStore), agents: agentStore }, roots, catalog: artifacts.catalog, programs: artifacts.programs },
+                { stores: artifactPublishStores(options.toolkitDeps!.store, artifactStore, { agents: agentStore }), roots, catalog: artifacts.catalog, programs: artifacts.programs },
                 { ownerScope: options.hostOwner, owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );
@@ -224,7 +236,7 @@ export async function createAgentHostContext(options: {
               agentSessionCards(async () => (await service.getSession(projectRoot, sessionId)).messages),
             artifactStore: async () => {
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
-              return { stores: { ...artifactPublishStores(options.toolkitDeps!.store, artifactStore), agents: agentStore }, roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
+              return { stores: artifactPublishStores(options.toolkitDeps!.store, artifactStore, { agents: agentStore }), roots, consoleUrl: (hashPath: string) => consoleUrl({ ...options.toolkitDeps!, cwd: options.cwd }, hashPath) };
             },
           }
         : {}),
@@ -317,7 +329,7 @@ export async function createAgentHostContext(options: {
   channelListeners?.start();
   if (options.listenOnChannels) await delivery.start();
   if (options.listenOnChannels) void inbound.resumeInterrupted().catch((error) => console.error(`agent resume failed: ${String(error)}`));
-  return { service, chat, uiEvents, evalGates, evalConsumers, backend, inbound, publicChat, channelContact, ...(channelListeners ? { channelListeners } : {}), delivery, stop: async () => {
+  return { service, store: agentStore, chat, uiEvents, evalGates, evalConsumers, backend, inbound, publicChat, channelContact, ...(channelListeners ? { channelListeners } : {}), delivery, stop: async () => {
       delivery.stop();
       await channelListeners?.stop();
       // The Host owns every runtime session's lifetime: nothing outlives it.
