@@ -188,13 +188,40 @@ async function formatRunCompletionJsonWithCost(
   });
 }
 
+type PublishedArtifactRef = { key: string; version: number; kind: string; title: string };
+
+/** The `published_artifacts` a Host's `GET /api/runs/<id>` already put on each stage. */
+function publishedFromDetail(detail: unknown): Map<string, PublishedArtifactRef[]> {
+  const grouped = new Map<string, PublishedArtifactRef[]>();
+  const stages = (detail as { stages?: unknown } | undefined)?.stages;
+  if (!Array.isArray(stages)) return grouped;
+  for (const stage of stages as Array<{ stage_id?: unknown; published_artifacts?: unknown }>) {
+    if (typeof stage.stage_id === "string" && Array.isArray(stage.published_artifacts)) {
+      grouped.set(stage.stage_id, stage.published_artifacts as PublishedArtifactRef[]);
+    }
+  }
+  return grouped;
+}
+
+/**
+ * Adds each stage's published artifacts: from the local SQLite store when the CLI opened one,
+ * otherwise from `detail` as the running Host returned it.
+ */
 export async function withPublishedArtifacts<T extends { stage_id: string }>(
   store: Pick<RunStore, "readRun"> | undefined,
   runId: string,
   stages: T[],
-): Promise<Array<T & { published_artifacts?: { key: string; version: number; kind: string; title: string }[] }>> {
+  detail?: unknown,
+): Promise<Array<T & { published_artifacts?: PublishedArtifactRef[] }>> {
   const db = store ? sqliteConnectionFromStore(store as RunStore) : undefined;
-  if (!db) return stages;
+  if (!db) {
+    if (detail === undefined) return stages;
+    const fromHost = publishedFromDetail(detail);
+    return stages.map((stage) => {
+      const published = fromHost.get(stage.stage_id);
+      return published && published.length > 0 ? { ...stage, published_artifacts: published } : stage;
+    });
+  }
   let grouped: Awaited<ReturnType<typeof publishedArtifactsForRun>>;
   try {
     grouped = await publishedArtifactsForRun(sqlitePublishStores(db), LOCAL_OWNER, runId);
@@ -218,7 +245,7 @@ async function formatRunCompletionJsonWithStages(
   return stringify({
     ...baseRunCompletionPayload(result),
     ...(detail.total_cost_usd !== undefined ? { total_cost_usd: detail.total_cost_usd } : {}),
-    stages: await withPublishedArtifacts(store, result.runId, projection.stages),
+    stages: await withPublishedArtifacts(store, result.runId, projection.stages, detail),
   });
 }
 

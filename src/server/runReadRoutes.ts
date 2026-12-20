@@ -5,6 +5,7 @@ import { isHtmlContentPath, STATIC_HTML_CONTENT_SECURITY_POLICY } from "../artif
 import { artifactMediaType, classifyArtifactContent, readRunArtifact, readRunArtifactBytes } from "../runread/readArtifact.js";
 import { getRunDiff, listCheckoutChanges, readCheckoutFileBytes } from "../runread/checkout.js";
 import { readStageVerificationHistory } from "../runstore/verificationHistory.js";
+import { projectWaitingGates } from "../runread/waitingGates.js";
 import { hostArtifactStore } from "../runstore/createStore.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import { buildRunExportPayload, runDetailWithRedactedManifest } from "../runstore/exportRunPayload.js";
@@ -69,6 +70,17 @@ export async function handleRunReadRoutes(
     json(res, 200, {
       runs: await runsGetCall(() =>
         store.listRuns(getRequestOwner(), filter),
+      ),
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/waiting") {
+    const runId = url.searchParams.get("run") ?? undefined;
+    const projectRoot = url.searchParams.get("project_root") ?? undefined;
+    json(res, 200, {
+      waiting: await runsGetCall(() =>
+        projectWaitingGates(store, getRequestOwner(), { runId, projectRoot }),
       ),
     });
     return true;
