@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `stageflow/host`: `createHost({ stores: { agents } })` takes an `AgentStorePort`. A Host started with injected stores serves project agents from it whether or not `stores.run` is SQLite: every `/api/agents` route, agent chat, public web chat and `POST /api/agent-inbound/<id>`. Agent schedules run on `stores.timers`, inbound agent messages and deliveries are deduplicated in `stores.inboundEvents`, and channel publishing and agent-owned artifact publishes check the agent in the same store. Without it, an injected Host whose run store is not SQLite still has no agents (`503 agent.store_unavailable`). `sf ui` is unchanged. See [Embedding a Host: Project agents](docs/embedding-a-host.md#project-agents).
+- `stageflow/host`: `createHost({ stores: { agents } })` takes an `AgentStorePort`. A Host started with injected stores serves project agents from it whether or not `stores.run` is SQLite: every `/api/agents` route, agent chat, public web chat and `POST /api/agent-inbound/<id>`. Agent schedules run on `stores.timers`, inbound agent messages and deliveries are deduplicated in `stores.inboundEvents`, and channel publishing and agent-owned artifact publishes check the agent in the same store. Without it, an injected Host whose run store is not SQLite still has no agents (`503 agent.store_unavailable`). `sf ui` is unchanged.
+
+### Fixed
+- On a Host with `resolveOwner`, an agent's `publish_artifact`, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges now belong to the request's owner, not the Host owner. Before, another owner's agent could not publish (`Agent was not found in this project`), or published into the Host owner's artifacts. See [Embedding a Host: Project agents](docs/embedding-a-host.md#project-agents).
 
 ## [0.73.45] - 2026-12-19
 

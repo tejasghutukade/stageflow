@@ -1,21 +1,27 @@
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { createAgentHostContext } from "../src/agents/hostContext.js";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { agentProjectKey } from "../src/agents/store.js";
+import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
+import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
 import { createHost, type HostStores, type OwnerResolver, type StageflowHost } from "../src/host/index.js";
+import { createFunctionInvoker } from "../src/functions/invoke.js";
 import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
 import type { ModelAccess } from "../src/models/modelAccess.js";
 import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
+import { createRunStoreWithConnection, hostAgentStore } from "../src/runstore/createStore.js";
 import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
+import { SqliteAgentStore } from "../src/runstore/sqlite/agentStore.js";
 import { sfOwnedAuthPath } from "../src/runtime/credentialBinding.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import type { TimerRecord } from "../src/timers/timerStore.js";
@@ -36,10 +42,12 @@ async function scratch(prefix: string): Promise<string> {
   return dir;
 }
 
-/** Model access whose only provider is a scripted fake: every reply is "hello back". */
-function fakeModelAccess(): { modelAccess: ModelAccess; calls: () => number } {
+/** Model access whose only provider is a scripted fake: the given replies, then "hello back" for every other call. */
+function fakeModelAccess(
+  first: ReturnType<typeof fauxAssistantMessage>[] = [],
+): { modelAccess: ModelAccess; calls: () => number } {
   const faux = createFauxCore({ models: [{ id: MODEL, contextWindow: 100_000, maxTokens: 1000 }] });
-  faux.setResponses(Array.from({ length: 20 }, () => fauxAssistantMessage("hello back")));
+  faux.setResponses([...first, ...Array.from({ length: 20 }, () => fauxAssistantMessage("hello back"))]);
   const modelAccess: ModelAccess = {
     async openModelRuntime() {
       const runtime = await ModelRuntime.create({ refreshOnCreate: false });
@@ -81,7 +89,11 @@ class DueNowTimerStore extends MemoryTimerStore {
 }
 
 function memoryStores(workspaceRoot: string, agents?: MemoryAgentStore): HostStores {
-  const run = new MemoryRunStore({ workspaceRoot });
+  // Channels point at agent revisions, which the memory revision store asks the agent store about.
+  const revisions = new MemoryRevisionStore(async (owner, projectKey, agentId, revision) =>
+    (await agents?.getRevision(owner, projectKey, agentId, revision)) !== undefined,
+  );
+  const run = new MemoryRunStore({ workspaceRoot, revisions });
   return {
     run,
     runEvents: new MemoryRunEventStore({ runs: run }),
@@ -99,9 +111,12 @@ beforeAll(async () => {
   await writeFile(sfOwnedAuthPath(), JSON.stringify({ faux: { type: "api_key", key: "x" } }));
 });
 
-/** A writable project with an `agents/` folder. */
+/**
+ * A writable project with an `agents/` folder. Its real path: artifact publishes resolve symlinks (macOS `/var`)
+ * and agent project keys do not, so a symlinked root would not match.
+ */
 async function project(): Promise<string> {
-  const root = await scratch("sf-host-agents-");
+  const root = await realpath(await scratch("sf-host-agents-"));
   await mkdir(path.join(root, "agents"));
   return root;
 }
@@ -268,11 +283,113 @@ describe("createHost({ stores: { agents } })", () => {
     }
   });
 
+  it("publishes an agent's save_artifact under the request owner with resolveOwner", async () => {
+    const root = await project();
+    const alice = ownerScope("alice");
+    const bob = ownerScope("bob");
+    const resolveOwner: OwnerResolver = ({ surface, request }) => {
+      if (surface === "system") return ownerScope("host");
+      const id = request?.headers[OWNER_HEADER];
+      return typeof id === "string" ? ownerScope(id) : undefined;
+    };
+    const stores = memoryStores(await scratch("sf-host-agents-ws-"), new MemoryAgentStore());
+    const host = await startHost(root, {
+      stores,
+      modelAccess: fakeModelAccess([
+        fauxAssistantMessage(
+          fauxToolCall("publish_artifact", { id: "weekly", kind: "static.markdown", title: "Weekly", content: "# Weekly\n" }),
+        ),
+        fauxAssistantMessage("published"),
+      ]).modelAccess,
+      resolveOwner,
+    });
+    const asAlice = caller(host, alice);
+    // Registered projects are per owner: alice registers the project her agents publish into.
+    expect((await asAlice("POST", "/api/projects", { project_root: root })).status).toBe(200);
+    const created = await asAlice("POST", "/api/agents", {
+      definition: definition({ tools: { stageflow: { groups: ["artifacts.write"] } } }),
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    await asAlice("POST", "/api/agents/helper/enable");
+    const chat = await asAlice("POST", "/api/agents/helper/chat", { message: "publish the weekly note" });
+    expect(chat.status, JSON.stringify(chat.body)).toBe(200);
+    expect(chat.body.messages.at(-1).text).toBe("published");
+
+    const owned = (owner: OwnerScope) =>
+      stores.artifacts!.listPage(owner, { sort: "updated", order: "desc", limit: 10 }).then((rows) => rows.map((row) => row.id));
+    expect(await owned(alice)).toEqual(["weekly"]);
+    expect(await owned(ownerScope("host"))).toEqual([]);
+    expect(await owned(bob)).toEqual([]);
+  });
+
+  it("checks agent channel and agent-owned artifact publishes against the injected agent store", async () => {
+    const root = await project();
+    const host = await startHost(root, {
+      stores: memoryStores(await scratch("sf-host-agents-ws-"), new MemoryAgentStore()),
+      modelAccess: fakeModelAccess().modelAccess,
+    });
+    const call = caller(host);
+    expect((await call("POST", "/api/projects", { project_root: root })).status).toBe(200);
+    expect((await call("POST", "/api/agents", { definition: definition() })).status).toBe(201);
+
+    const channel = await call("POST", "/api/channels", { target: "agent:helper", channel: "stable" });
+    expect(channel.status, JSON.stringify(channel.body)).toBe(200);
+    const listed = await call("GET", `/api/channels?target=${encodeURIComponent("agent:helper")}`);
+    expect(listed.body.channels).toEqual([expect.objectContaining({ channel: "stable" })]);
+
+    const artifact = (agent: string) =>
+      call("POST", "/api/artifacts", {
+        id: `note-${agent}`,
+        kind: "static.markdown",
+        title: "Note",
+        content: "# Note\n",
+        owner: { kind: "agent", agent },
+        project_root: root,
+      });
+    const known = await artifact("helper");
+    expect(known.status, JSON.stringify(known.body)).toBe(200);
+    expect(known.body.agent_unverified).toBeUndefined();
+    const unknown = await artifact("ghost");
+    expect(unknown.status).toBe(400);
+    expect(unknown.body).toMatchObject({ code: "artifact.invalid_shape" });
+  });
+
   it("answers 503 agent.store_unavailable on injected stores with no agent store", async () => {
     const root = await project();
     const host = await startHost(root, { stores: memoryStores(await scratch("sf-host-agents-ws-")) });
     const call = caller(host);
     expect(await call("GET", "/api/agents")).toEqual({ status: 503, body: { code: "agent.store_unavailable" } });
     expect((await call("POST", "/api/agent-inbound/conn-1", {})).body).toEqual({ code: "agent.store_unavailable" });
+  });
+});
+
+describe("hostAgentStore", () => {
+  it("prefers the Host's agent store, else the run store's SQLite one, else none", async () => {
+    const injected = new MemoryAgentStore();
+    const memory = new MemoryRunStore();
+    expect(hostAgentStore(memory, { agents: injected })).toBe(injected);
+    expect(hostAgentStore(memory)).toBeUndefined();
+    const { store: sqlite } = createRunStoreWithConnection({ rootDir: await scratch("sf-host-agents-sqlite-"), openerMode: "migrate" });
+    cleanups.push(() => sqlite.close());
+    expect(hostAgentStore(sqlite, { agents: injected })).toBe(injected);
+    expect(hostAgentStore(sqlite)).toBeInstanceOf(SqliteAgentStore);
+  });
+});
+
+describe("createAgentHostContext without a SQLite connection", () => {
+  it("refuses a missing store instead of falling back to SQLite", async () => {
+    const root = await project();
+    const run = new MemoryRunStore();
+    await expect(
+      createAgentHostContext({
+        hostOwner: LOCAL_OWNER,
+        cwd: root,
+        agentDir: path.join(root, ".agent"),
+        agentStore: new MemoryAgentStore(),
+        functions: createFunctionInvoker({ store: run.functions }),
+        revisions: run.revisions,
+        artifacts: { ...createArtifactHostServices(), store: new MemoryArtifactStore() },
+      }),
+    ).rejects.toThrow(/agent host needs an inbound event store/);
   });
 });

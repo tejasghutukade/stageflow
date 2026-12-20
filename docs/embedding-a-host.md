@@ -90,21 +90,29 @@ import {
   MemoryArtifactStore,
   MemoryBlobStore,
   MemoryInboundEventStore,
+  MemoryRevisionStore,
   MemoryRunEventStore,
   MemoryRunStore,
   MemoryTimerStore,
 } from "stageflow/kernel";
 import { createHost } from "stageflow/host";
 
-const run = new MemoryRunStore({ workspaceRoot: "/tmp/stageflow-runs" });
+const agents = new MemoryAgentStore();
+// A channel can point at an agent revision; the memory revision store asks the agent store whether it exists.
+const revisions = new MemoryRevisionStore(
+  async (owner, projectKey, agentId, revision) =>
+    (await agents.getRevision(owner, projectKey, agentId, revision)) !== undefined,
+);
+const run = new MemoryRunStore({ workspaceRoot: "/tmp/stageflow-runs", revisions });
 const host = await createHost({
   stores: {
     run,
     runEvents: new MemoryRunEventStore({ runs: run }),
+    revisions,
     timers: new MemoryTimerStore(),
     inboundEvents: new MemoryInboundEventStore(),
     artifacts: new MemoryArtifactStore(),
-    agents: new MemoryAgentStore(),
+    agents,
   },
   blobs: new MemoryBlobStore(),
   listen: { port: 0 },
@@ -119,9 +127,12 @@ Agents run on `stores.agents`. Give it any `AgentStorePort` that passes `defineA
 - agent schedules run on `stores.timers`, the same driver that runs schedule triggers and GitHub polls;
 - inbound agent messages and reply deliveries are deduplicated in `stores.inboundEvents`;
 - agent channels resolve through `stores.revisions`, and what agents publish goes to `stores.artifacts` and `blobs`. Publishing a channel for an agent (`/api/channels`, MCP `publish_channel`) and publishing an artifact owned by an agent check the agent in `stores.agents`;
-- agent turns open their model runtime through `modelAccess`.
+- agent turns open their model runtime through `modelAccess`;
+- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request. Work no request started (startup recovery, agent schedules, channel listeners) runs as the Host owner (`resolveOwner` with `surface: "system"`), so agent schedules and channel listeners serve only the Host owner's agents: an agent another owner creates does not run on its schedule yet.
 
 So for agents, agent schedules and web chat on an embedded Host, pass `stores.agents` together with `stores.run`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts`, `blobs` and `modelAccess`. Agent definition files are part of the catalog, in the project's `agents/` folder, as they are for `sf ui`.
+
+A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
 
 An artifact store hides the artifacts of eval sessions, and it learns which sessions those are from whoever builds it (see [Kernel interfaces](kernel-interfaces.md)). When you pass both, build your artifact store so it knows the eval sessions your agent store holds; `MemoryArtifactStore` takes `isEvalSession(sessionId)`.
 

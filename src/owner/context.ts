@@ -14,3 +14,8 @@ export function getRequestOwner(): OwnerScope {
   }
   return owner;
 }
+
+/** The request's owner, or `fallback` for work no request started (boot recovery, timers, listeners). */
+export function requestOwnerOr(fallback: OwnerScope): OwnerScope {
+  return storage.getStore() ?? fallback;
+}

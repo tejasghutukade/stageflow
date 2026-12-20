@@ -10,8 +10,8 @@ import {
 import { Type } from "typebox";
 import { createHostModelAccess } from "../../models/localModelAccess.js";
 import type { ModelAccess } from "../../models/modelAccess.js";
-import { getRequestOwner } from "../../owner/context.js";
-import { OwnerScopeError, type OwnerScope } from "../../owner/ownerScope.js";
+import { requestOwnerOr } from "../../owner/context.js";
+import type { OwnerScope } from "../../owner/ownerScope.js";
 import { collectMcpExtensionToolNames } from "../../agent/piAdapter.js";
 import { prepareProviderForSession } from "../../agent/piSessionAssembly.js";
 import { openSessionStep } from "../../agent/sessionStep.js";
@@ -183,17 +183,9 @@ function replayPrompt(prior: Array<{ role: string; text: string; parts?: Paramet
   ].join("\n");
 }
 
-function sessionOwner(fallback: OwnerScope): OwnerScope {
-  try {
-    return getRequestOwner();
-  } catch (err) {
-    if (err instanceof OwnerScopeError && err.code === "OWNER_SCOPE_MISSING") return fallback;
-    throw err;
-  }
-}
 
 async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput): Promise<OpenedSession> {
-  const owner = sessionOwner(options.owner);
+  const owner = requestOwnerOr(options.owner);
   const { definition, projectRoot } = input;
   const modelId =
     definition.model.id ??
@@ -547,7 +539,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         return tool;
       });
     const budget = new TurnBudget();
-    const surfaceOwner = sessionOwner(options.owner);
+    const surfaceOwner = requestOwnerOr(options.owner);
     const surface: Surface = {
       key: surfaceKey("agent", input.sessionId),
       id: input.sessionId,

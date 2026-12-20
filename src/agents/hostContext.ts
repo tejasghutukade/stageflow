@@ -36,6 +36,7 @@ import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js
 import { SqliteRevisionStore } from "../runstore/sqlite/revisionStore.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import type { AgentStorePort } from "./storePort.js";
+import { requestOwnerOr } from "../owner/context.js";
 
 export type AgentHostContext = {
   service: AgentService;
@@ -163,6 +164,9 @@ export async function createAgentHostContext(options: {
 }): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   const functions = options.functions.forOwner(options.hostOwner);
+  // Artifacts belong to the request's owner; work no request started (recovery, timers, listeners) uses the Host owner.
+  // Functions stay pinned to the Host owner, as AGENTS.md documents for the agent host.
+  const currentOwner = () => requestOwnerOr(options.hostOwner);
   const connection = options.connection;
   const required = <T>(given: T | undefined, sqlite: (db: NonNullable<typeof connection>) => T, name: string): T => {
     if (given !== undefined) return given;
@@ -180,7 +184,7 @@ export async function createAgentHostContext(options: {
       pinSession: (projectRoot, sessionId, functionIds) =>
         functions.service.pinSession(projectRoot, sessionId, functionIds),
     },
-    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(artifactStore, options.hostOwner, ids),
+    purgeSessionArtifacts: (ids) => purgeSessionArtifacts(artifactStore, currentOwner(), ids),
     environment:
       options.environment ??
       createAgentEnvironment({
@@ -227,7 +231,7 @@ export async function createAgentHostContext(options: {
               const roots = await catalogRootsForArtifacts(options.toolkitDeps!.store);
               return publishSessionArtifact(
                 { stores: artifactPublishStores(options.toolkitDeps!.store, artifactStore, { agents: agentStore }), roots, catalog: artifacts.catalog, programs: artifacts.programs },
-                { ownerScope: options.hostOwner, owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
+                { ownerScope: currentOwner(), owner: { kind: "agent", agent: agentId }, projectRoot, source: { sessionId } },
                 body,
               );
             },
@@ -282,7 +286,8 @@ export async function createAgentHostContext(options: {
     chat,
     projectRoot: defaultAgentProjectRoot(options.cwd),
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
-    artifacts: { store: artifactStore, owner: options.hostOwner },
+    // A getter: each visitor request reads its own owner's artifacts.
+    artifacts: { store: artifactStore, get owner() { return currentOwner(); } },
     allowedOrigins: (process.env.STAGEFLOW_PUBLIC_CHAT_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())
@@ -315,12 +320,12 @@ export async function createAgentHostContext(options: {
     chat,
     loadArtifact: async (projectRoot, key) => {
       const roots = options.toolkitDeps?.store ? await catalogRootsForArtifacts(options.toolkitDeps.store) : [];
-      return loadChatArtifact(artifactStore, options.hostOwner, roots, projectRoot, key);
+      return loadChatArtifact(artifactStore, currentOwner(), roots, projectRoot, key);
     },
     query: (artifact, request) =>
       artifacts.queries.queryBinding(
         artifactStore,
-        { owner: options.hostOwner, projectRoot: artifact.projectRoot, projectId: artifact.projectId, functions },
+        { owner: currentOwner(), projectRoot: artifact.projectRoot, projectId: artifact.projectId, functions },
         artifact.storageKey,
         request,
       ),
