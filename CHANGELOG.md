@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.46] - 2026-12-20
+
 ### Added
 - `stageflow/host`: `createHost({ stores: { agents } })` takes an `AgentStorePort`. A Host started with injected stores serves project agents from it whether or not `stores.run` is SQLite: every `/api/agents` route, agent chat, public web chat and `POST /api/agent-inbound/<id>`. Agent schedules run on `stores.timers`, inbound agent messages and deliveries are deduplicated in `stores.inboundEvents`, and channel publishing and agent-owned artifact publishes check the agent in the same store. Without it, an injected Host whose run store is not SQLite still has no agents (`503 agent.store_unavailable`). `sf ui` is unchanged.
 
