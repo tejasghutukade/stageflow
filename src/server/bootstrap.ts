@@ -234,6 +234,8 @@ export type StageflowHostOptions = {
   defaultProjectRoot?: DefaultProjectRootFor;
   /** Public web chat: `generatedSlugsOnly` refuses links an author or a file chooses (`STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`). */
   webChat?: { generatedSlugsOnly?: boolean };
+  /** Agent Author sessions and drafts (`createHost({ stores: { authorSessions } })`). Default: files under `$STAGEFLOW_HOME`. */
+  authorSessions?: import("../agents/authorSessionStore.js").AuthorSessionStorePort;
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
   agentDefinitions?: "files" | "store";
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
@@ -498,7 +500,13 @@ export async function bootstrapStageflowHost(
   const starters = createStarterInstalls();
   const cardRate = createCardRateLimiter();
   const modelCatalog = options.modelCatalog ?? new ModelCatalog({ cwd, modelAccess, owner: hostOwner });
-  const agentAuthorChat = options.agentAuthorChat ?? createAgentAuthorChat();
+  // Agent Author sessions are kept per owner: in the injected store, else in files under $STAGEFLOW_HOME.
+  const agentAuthorChat =
+    options.agentAuthorChat ??
+    createAgentAuthorChat({
+      ...(options.authorSessions ? { store: options.authorSessions } : {}),
+      owner: () => requestOwnerOr(hostOwner),
+    });
   const guideChat = options.guideChat ?? createGuideChat();
   const workshopPin = options.workshopPin ?? createWorkshopPinCoordinator();
   const isGitProject =
@@ -1123,6 +1131,8 @@ export async function bootstrapStageflowHost(
           ownerRoots,
           generatedSlugsOnly: options.webChat?.generatedSlugsOnly === true || env.STAGEFLOW_WEB_CHAT_GENERATED_SLUGS === "1",
           ...(options.agentDefinitions ? { agentDefinitions: options.agentDefinitions } : {}),
+          // An injected agent store holds every conversation: no transcript file is kept on the Host's disk.
+          ...(options.agentStore !== undefined ? { piSessionFiles: false } : {}),
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: (owner: OwnerScope) => consumerIdentity.current(owner) } : {}),

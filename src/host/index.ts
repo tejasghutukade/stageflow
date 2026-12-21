@@ -6,6 +6,7 @@
  * `$STAGEFLOW_HOME`, artifact content on disk), so a caller can swap one store at a time.
  * Option names here are semver-stable. See docs/embedding-a-host.md.
  */
+import type { AuthorSessionStorePort } from "../agents/authorSessionStore.js";
 import type { StagePort } from "../agent/port.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { createPiStagePort } from "../agent/resolveStagePort.js";
@@ -57,6 +58,12 @@ export type HostStores = {
    * with an injected run store and none given the Host has no agents (`503 agent.store_unavailable`).
    */
   agents?: AgentStorePort;
+  /**
+   * Agent Author sessions and their unsaved drafts, per owner. Default: files under `$STAGEFLOW_HOME` (another
+   * owner's under `owners/<digest>/`). `MemoryAuthorSessionStore` keeps them in memory; any implementation must pass
+   * `defineAuthorSessionStoreConformance`.
+   */
+  authorSessions?: AuthorSessionStorePort;
 };
 
 export type CreateHostOptions = {
@@ -206,6 +213,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.inboundEvents !== undefined ? { inboundEvents: stores.inboundEvents } : {}),
       ...(stores.artifacts !== undefined ? { artifactStore: stores.artifacts } : {}),
       ...(stores.agents !== undefined ? { agentStore: stores.agents } : {}),
+      ...(stores.authorSessions !== undefined ? { authorSessions: stores.authorSessions } : {}),
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),

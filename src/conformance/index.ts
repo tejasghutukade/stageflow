@@ -11,6 +11,7 @@ export {
   type ArtifactSeed,
   type ArtifactStoreHarness,
 } from "./artifactStoreConformance.js";
+export { defineAuthorSessionStoreConformance, type AuthorSessionStoreFixture } from "./authorSessionStoreConformance.js";
 export { defineBlobStoreConformance } from "./blobStoreConformance.js";
 export { defineEvalStoreConformance, type EvalStoreFixture } from "./evalStoreConformance.js";
 export { defineFunctionStoreConformance, type FunctionStoreFixture } from "./functionStoreConformance.js";
