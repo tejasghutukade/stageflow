@@ -536,6 +536,8 @@ export class RunManager {
       /** Owner of the entry point that created this manager; used when no run is involved. */
       entryOwner: OwnerScope;
       artifacts?: ArtifactHostServices;
+      /** The Host's inbound event store, pruned by retention whatever store it is. */
+      inboundEvents?: () => import("../inbound/inboundEventStore.js").InboundEventStore | undefined;
       /** The channel connections of a run's owner. */
       channelHost?: (owner: OwnerScope) => ChannelHost | undefined;
       emailHost?: EmailHost;
@@ -1761,8 +1763,10 @@ export class RunManager {
     let report: RetentionSweepReport;
     try {
       const artifacts = hostArtifactStore(this.options.store, this.options.artifacts);
+      const inboundEvents = this.options.inboundEvents?.();
       report = await runRetentionSweep(this.options.store, this.a2aStore, {
         artifactOwner: this.options.entryOwner,
+        ...(inboundEvents !== undefined ? { inboundEvents } : {}),
         ...(artifacts !== undefined ? { artifacts } : {}),
         execute,
         now: options.now,

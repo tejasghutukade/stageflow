@@ -808,6 +808,9 @@ export async function bootstrapStageflowHost(
       workspaceCatalog.reason ?? "unknown",
     );
   }
+  const inboundEvents: InboundEventStore =
+    options.inboundEvents ??
+    (sqliteConnection ? new SqliteInboundEventStore(sqliteConnection) : new MemoryInboundEventStore());
   const launcherSlot: { current?: StageProcessLauncher } = {};
   // Each owner has its own connections and secrets; the Host owner keeps today's file and environment.
   const channels = new OwnerChannelServices({
@@ -857,6 +860,7 @@ export async function bootstrapStageflowHost(
     artifacts,
     emailHost,
     channelHost: (owner) => channels.hostFor(owner),
+    inboundEvents: () => inboundEvents,
   });
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
@@ -937,9 +941,6 @@ export async function bootstrapStageflowHost(
 
   const timerStore =
     options.timerStore ?? (sqliteConnection ? new SqliteTimerStore(sqliteConnection) : new MemoryTimerStore());
-  const inboundEvents: InboundEventStore =
-    options.inboundEvents ??
-    (sqliteConnection ? new SqliteInboundEventStore(sqliteConnection) : new MemoryInboundEventStore());
   let timerDriver: ReturnType<typeof createLocalTimerDriver> | undefined;
   const pokeTimers = (): void => timerDriver?.poke();
   const hostTimers: HostTimers = { store: timerStore, poke: pokeTimers, agentSchedule: {} };

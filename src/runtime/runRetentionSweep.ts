@@ -22,7 +22,7 @@ import { deleteRunEverywhere } from "./runDeletion.js";
 import { expireDueSessionArtifacts } from "../artifacts/sessionScope.js";
 import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { pruneFunctionInvocations } from "../functions/history.js";
-import { INBOUND_EVENT_RETENTION_MS } from "../inbound/inboundEventStore.js";
+import { INBOUND_EVENT_RETENTION_MS, type InboundEventStore } from "../inbound/inboundEventStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { hostArtifactStore, sqliteConnectionFromStore } from "../runstore/createStore.js";
 import type { ArtifactStorePort } from "../artifacts/storePort.js";
@@ -50,6 +50,11 @@ function sweepArtifactOwners(
 }
 
 export type RunRetentionSweepOptions = {
+  /**
+   * The Host's inbound event store (webhook and agent delivery dedupe). Events older than the retention window are
+   * pruned for every owner that has a run or a registered project. Default: the run store's SQLite one, if any.
+   */
+  inboundEvents?: InboundEventStore;
   /** The Host's owner. Artifact repair and session expiry cover it and every owner that has a run. */
   artifactOwner?: OwnerScope;
   /** The Host's artifact store, for session artifact expiry. Default: the run store's SQLite one. */
@@ -475,11 +480,15 @@ export async function runRetentionSweep(
           await expireDueSessionArtifacts(artifacts, owner, now.toISOString());
         }
       }
-      const db = sqliteConnectionFromStore(store);
-      if (db) {
-        new SqliteInboundEventStore(db).pruneOlderThan(
-          new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString(),
-        );
+      const cutoff = new Date(now.getTime() - INBOUND_EVENT_RETENTION_MS).toISOString();
+      if (options.inboundEvents !== undefined) {
+        // Any store: each owner that can have inbound events (a run, or a root its triggers and agents are in).
+        const owners = new Map(artifactOwners.map((owner) => [owner.id, owner]));
+        for (const { owner } of await store.listRegisteredProjectsAllOwners()) if (!owners.has(owner.id)) owners.set(owner.id, owner);
+        for (const owner of owners.values()) await options.inboundEvents.prune(owner, cutoff);
+      } else {
+        const db = sqliteConnectionFromStore(store);
+        if (db) new SqliteInboundEventStore(db).pruneOlderThan(cutoff);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
