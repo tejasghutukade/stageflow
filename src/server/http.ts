@@ -668,7 +668,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         if (pathname === "/api/identity" || pathname.startsWith("/api/identity/")) {
           // The request owner's consumer identity. A `consumerAuthorization` given to the Host is the Host owner's only.
           const identityOwner = getRequestOwner();
-          const identityRuntime = deps.consumerIdentity?.forOwner(identityOwner);
+          const identityRuntime = deps.consumerIdentity ? await deps.consumerIdentity.ready(identityOwner) : undefined;
           const identityAuthorization = deps.consumerAuthorization
             ? sameOwner(identityOwner, deps.hostOwner) ? deps.consumerAuthorization : undefined
             : identityRuntime?.current();

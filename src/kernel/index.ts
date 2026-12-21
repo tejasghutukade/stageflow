@@ -145,6 +145,21 @@ export type {
   SessionStats,
 } from "../agents/store.js";
 export { MemoryAgentStore } from "../agents/memoryStore.js";
+export {
+  MemoryAuthorSessionStore,
+  createFileAuthorSessionStore,
+  type AuthorSessionStorePort,
+  type AuthorSessionRecord,
+  type AuthorSessionMessage,
+} from "../agents/authorSessionStore.js";
+export type { IdentityStorePort, IdentityAccess } from "../identity/storePort.js";
+export { MemoryIdentityStore } from "../identity/memoryStore.js";
+export {
+  MemoryIdentitySettingsStore,
+  parseIdentitySettings,
+  type IdentitySettings,
+  type IdentitySettingsStore,
+} from "../identity/runtime.js";
 
 export type * from "../artifacts/storePort.js";
 export {

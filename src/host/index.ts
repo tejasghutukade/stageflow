@@ -6,6 +6,8 @@
  * `$STAGEFLOW_HOME`, artifact content on disk), so a caller can swap one store at a time.
  * Option names here are semver-stable. See docs/embedding-a-host.md.
  */
+import type { IdentityStorePort } from "../identity/storePort.js";
+import type { IdentitySettingsStore } from "../identity/runtime.js";
 import type { AuthorSessionStorePort } from "../agents/authorSessionStore.js";
 import type { StagePort } from "../agent/port.js";
 import type { AgentStorePort } from "../agents/storePort.js";
@@ -64,6 +66,13 @@ export type HostStores = {
    * `defineAuthorSessionStoreConformance`.
    */
   authorSessions?: AuthorSessionStorePort;
+  /**
+   * Managed consumer identity, for every owner: its database (`IdentityStorePort`, checked by
+   * `defineIdentityStoreConformance`) and its settings (`IdentitySettingsStore`, checked by
+   * `defineIdentitySettingsStoreConformance`). Default: per owner, a SQLite database and `settings.json` under
+   * `$STAGEFLOW_HOME`. Its order API credential and signing key stay in the Host's secret files.
+   */
+  identity?: { store: IdentityStorePort; settings: IdentitySettingsStore };
 };
 
 export type CreateHostOptions = {
@@ -214,6 +223,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.artifacts !== undefined ? { artifactStore: stores.artifacts } : {}),
       ...(stores.agents !== undefined ? { agentStore: stores.agents } : {}),
       ...(stores.authorSessions !== undefined ? { authorSessions: stores.authorSessions } : {}),
+      ...(stores.identity !== undefined ? { identityStores: stores.identity } : {}),
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),

@@ -16,6 +16,7 @@ export { defineBlobStoreConformance } from "./blobStoreConformance.js";
 export { defineEvalStoreConformance, type EvalStoreFixture } from "./evalStoreConformance.js";
 export { defineFunctionStoreConformance, type FunctionStoreFixture } from "./functionStoreConformance.js";
 export { defineIdentityStoreConformance } from "./identityStoreConformance.js";
+export { defineIdentitySettingsStoreConformance } from "./identitySettingsStoreConformance.js";
 export { defineInboundEventStoreConformance } from "./inboundEventStoreConformance.js";
 export { defineRevisionStoreConformance, type RevisionStoreFixture } from "./revisionStoreConformance.js";
 export { defineRunEventStoreConformance, type RunEventStoreFixture } from "./runEventStoreConformance.js";

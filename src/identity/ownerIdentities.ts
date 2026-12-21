@@ -3,7 +3,8 @@ import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import type { ConsumerAuthorization } from "./authorization.js";
-import { ConsumerIdentityRuntime } from "./runtime.js";
+import { ConsumerIdentityRuntime, type IdentitySettingsStore } from "./runtime.js";
+import type { IdentityStorePort } from "./storePort.js";
 
 export type OwnerConsumerIdentitiesOptions = {
   hostOwner: OwnerScope;
@@ -12,6 +13,11 @@ export type OwnerConsumerIdentitiesOptions = {
   secretSource: SecretSource;
   workspaceId?: string;
   allowLoopback?: boolean;
+  /**
+   * An embedding Host's identity database and settings, for every owner. Without them each owner's are files under
+   * `homeDir`. With them nothing of identity but its secrets is on the Host's disk.
+   */
+  stores?: { store: IdentityStorePort; settings: IdentitySettingsStore };
 };
 
 /** Where `owner`'s managed consumer identity keeps its settings and database. */
@@ -27,6 +33,8 @@ export function ownerIdentityHome(homeDir: string, owner: OwnerScope, hostOwner:
 export class OwnerConsumerIdentities {
   private readonly options: OwnerConsumerIdentitiesOptions;
   private readonly runtimes = new Map<string, ConsumerIdentityRuntime>();
+  /** Settings being read from the settings store, per owner. */
+  private readonly loading = new Map<string, Promise<void>>();
 
   constructor(options: OwnerConsumerIdentitiesOptions) {
     this.options = options;
@@ -42,9 +50,27 @@ export class OwnerConsumerIdentities {
       secretSource: this.options.secretSource,
       ...(this.options.workspaceId ? { workspaceId: this.options.workspaceId } : {}),
       allowLoopback: this.options.allowLoopback === true,
+      ...(this.options.stores ? { store: this.options.stores.store, settingsStore: this.options.stores.settings } : {}),
     });
-    runtime.init();
     this.runtimes.set(owner.id, runtime);
+    const stores = this.options.stores;
+    if (stores === undefined) {
+      runtime.init();
+    } else {
+      // Off until its saved settings are read: `ready` waits for them, and the Host reads every owner's at start.
+      const loaded = stores.settings.get(owner).then(
+        (saved) => runtime.init(saved),
+        () => undefined,
+      );
+      this.loading.set(owner.id, loaded);
+    }
+    return runtime;
+  }
+
+  /** Resolves once `owner`'s saved settings are in effect. */
+  async ready(owner: OwnerScope): Promise<ConsumerIdentityRuntime> {
+    const runtime = this.forOwner(owner);
+    await this.loading.get(owner.id);
     return runtime;
   }
 
@@ -56,6 +82,11 @@ export class OwnerConsumerIdentities {
   /** Open the Host owner's runtime at start, as before. */
   init(): void {
     this.forOwner(this.options.hostOwner);
+  }
+
+  /** Read the saved settings of every listed owner, so their identity is on from the first request. */
+  async load(owners: OwnerScope[]): Promise<void> {
+    await Promise.all([this.options.hostOwner, ...owners].map((owner) => this.ready(owner)));
   }
 
   close(): void {
