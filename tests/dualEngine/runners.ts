@@ -311,8 +311,11 @@ async function answerUntilSettled(
   const kinds: Record<string, string[]> = {};
   const deadline = Date.now() + 20_000;
   for (;;) {
+    // Only the durable status ends the loop: a stage row that just failed, with its repair attempt not yet recorded,
+    // makes the derived one read `failed` while the run goes on to ask for more answers.
+    const meta = await store.readRunMeta(LOCAL_OWNER, runId);
+    if (meta.status === "succeeded" || meta.status === "failed" || meta.status === "cancelled") return kinds;
     const detail = await store.readRun(LOCAL_OWNER, runId);
-    if (detail.status === "succeeded" || detail.status === "failed" || detail.status === "cancelled") return kinds;
     const waiting = detail.stages
       .filter((stage) => stage.status === "waiting_for_input" && stage.pending_prompt !== undefined)
       .sort((a, b) => (order.get(a.stage_id) ?? 0) - (order.get(b.stage_id) ?? 0));
@@ -814,7 +817,8 @@ async function runOnCurrentEngineWith(
       ...(shadow !== undefined ? { shadow } : {}),
     };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    // A run's last writes (browser session teardown, stage logs) can land just after it reports done: retry on ENOTEMPTY.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
