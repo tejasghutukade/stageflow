@@ -50,6 +50,7 @@ await host.close();
 | `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
 | `defaultProjectRoot` | `(owner) => string \| undefined`: the project root an owner other than the Host owner gets for agents, functions and channels when a request names no `project_root`. It is created if missing and registered for that owner on first use. See [Agents of several owners](#agents-of-several-owners) | Only the Host owner has a default root; another owner must name one, or is refused with `400 project_root_required` |
+| `functionDefinitions` | `"files"` or `"store"`: where function definitions live ([Where function definitions live](#where-function-definitions-live)). With `"store"`, the current revision in `stores.run.functions` is each function's definition, and the Host writes the `functions/` files from it | `"files"`: `functions/<id>.function.*` in its project root |
 | `agentDefinitions` | `"files"` or `"store"`: where agent definitions live ([Where agent definitions live](#where-agent-definitions-live)). With `"store"`, the current revision in `stores.agents` is each agent's definition and no file is written or needed | `"files"`: `agents/<id>.agent.yaml` in its project root |
 | `webChat` | `{ generatedSlugsOnly?: boolean }`. With `generatedSlugsOnly`, the Host mints every public web chat link: a `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`), and `slug: ""` still rotates it. `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1` does the same | Authors may choose a link, as long as no other agent holds it |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
@@ -149,7 +150,16 @@ With `createHost({ agentDefinitions: "store" })` the current revision in `stores
 - a file for an agent id the store has never had is imported once, as when it is added on a local Host; after that the file is ignored;
 - an agent's artifact bindings, and the check that a function is still in use before it is deleted, read the stored definition.
 
-Function definitions are still files in the project's `functions/` folder in both modes.
+### Where function definitions live
+
+By default (`functionDefinitions: "files"`) a function's definition is its file in the project's `functions/` folder: saves write the file, a hand edit becomes a new revision, and a file that is gone deletes its function.
+
+With `createHost({ functionDefinitions: "store" })` the current revision in `stores.run.functions` is each function's definition, and the `functions/` files of every root an owner owns are a copy the Host writes from it:
+
+- at start, when a root is registered, and on every function sync, each stored function's file is written from its current revision: a missing file is restored, a hand edit or a second file in another format is replaced, and a deleted function's file is removed. So a Host that starts on a fresh disk gets every function back, and everything that reads `functions/` (stage and agent function tools, pipeline validation, evals, artifact programs) sees the store;
+- a file for a function id the store has never had is imported once, as on a local Host;
+- the project root must be writable; it need not survive restarts. A file that cannot be written is logged and the store keeps the function;
+- a shared catalog root (several owners registered it) is read as it is: its files are catalog content, not written from anyone's store.
 
 A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
 

@@ -81,6 +81,8 @@ import {
 import { EmailSource } from "../runtime/emailSource.js";
 import { OwnerTriggerSources } from "../runtime/ownerTriggerSources.js";
 import { OwnerChannelServices } from "../channels/ownerChannels.js";
+import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { runWithOwner } from "../owner/context.js";
 import { OwnerConsumerIdentities } from "../identity/ownerIdentities.js";
 import { OwnerA2aEndpoints } from "../a2a/ownerEndpoints.js";
 import { withDeclaredArtifactIndex } from "../artifacts/indexDeclared.js";
@@ -242,6 +244,8 @@ export type StageflowHostOptions = {
   };
   /** Agent Author sessions and drafts (`createHost({ stores: { authorSessions } })`). Default: files under `$STAGEFLOW_HOME`. */
   authorSessions?: import("../agents/authorSessionStore.js").AuthorSessionStorePort;
+  /** Where function definitions live: `files` (default) or `store` (`createHost({ functionDefinitions })`). */
+  functionDefinitions?: "files" | "store";
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
   agentDefinitions?: "files" | "store";
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
@@ -773,7 +777,19 @@ export async function bootstrapStageflowHost(
     store,
     ...(options.defaultProjectRoot ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
   });
-  const functionService = new FunctionService({ store: rawStore.functions, rootAccess: (owner, root) => ownerRoots.access(owner, root) });
+  const functionService = new FunctionService({
+    store: rawStore.functions,
+    rootAccess: (owner, root) => ownerRoots.access(owner, root),
+    ...(options.functionDefinitions ? { definitionSource: options.functionDefinitions } : {}),
+  });
+  // With functions kept in the store, every owner's own roots get their functions/ files back at start (a fresh disk).
+  if (functionService.definitionSource === "store") {
+    const roots: Array<{ owner: OwnerScope; root: string }> = [{ owner: hostOwner, root: defaultAgentProjectRoot(cwd) }];
+    for (const { owner, row } of await hostBootCall(() => store.listRegisteredProjectsAllOwners())) roots.push({ owner, root: row });
+    for (const { owner, root } of roots) {
+      await runWithOwner(owner, () => functionService.list(root)).catch(() => undefined);
+    }
+  }
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
   declaredArtifactStore = artifactStore;
