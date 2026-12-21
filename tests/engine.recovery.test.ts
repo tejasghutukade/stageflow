@@ -273,6 +273,65 @@ describe("verify, recovery, retry, resume and abandon", () => {
     ).toBe("ENGINE_RUN_FINISHED");
   });
 
+  it("stops an abandoned attempt's session and records no outcome for it after the abandon (#287)", async () => {
+    const pipeline = await loadEnginePipeline("linear-explicit");
+    let finish: (outcome: AttemptOutcome) => void = () => undefined;
+    let attemptSignal: AbortSignal | undefined;
+    const executor: StageExecutorPort = {
+      async runAttempt({ stageInstanceId, signal }) {
+        if (stageInstanceId !== "clarify") return { status: "succeeded", envelope: okEnvelope(stageInstanceId) };
+        attemptSignal = signal;
+        return new Promise<AttemptOutcome>((resolve) => {
+          finish = resolve;
+        });
+      },
+      async resumeAttempt() {
+        return { status: "failed", reason: "not resumed" };
+      },
+    };
+    const { store, runId } = newRunStore();
+    const listeners = new Set<() => void>();
+    const engine = runEngine({
+      owner: LOCAL_OWNER,
+      runId,
+      pipeline,
+      pipelineId: "linear-explicit",
+      revision: null,
+      store,
+      executor,
+      clock: fixedClock(),
+      maxActiveStages: 4,
+      signal: new AbortController().signal,
+      nudge: {
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    });
+    const started = Date.now();
+    while (Date.now() - started < 5_000 && attemptSignal === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(attemptSignal?.aborted).toBe(false);
+    await abandonStage({ store, owner: LOCAL_OWNER, runId, stageInstanceId: "clarify", at: AT });
+    for (const listener of [...listeners]) listener();
+    // The session is told to stop, as a cancel tells it.
+    const waited = Date.now();
+    while (Date.now() - waited < 5_000 && attemptSignal?.aborted !== true) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(attemptSignal?.aborted).toBe(true);
+    // An outcome that still arrives is dropped: nothing after StageAbandoned says the attempt succeeded.
+    finish({ status: "succeeded", envelope: okEnvelope("too late") });
+    expect(await engine).toEqual({ status: "failed" });
+    const stored = await store.read(LOCAL_OWNER, runId);
+    const events = stored.map((entry) => entry.event);
+    const abandonedAt = events.findIndex((event) => event.type === "StageAbandoned");
+    expect(abandonedAt).toBeGreaterThan(-1);
+    const later = events.slice(abandonedAt + 1).filter(
+      (event) => (event.type === "AttemptSucceeded" || event.type === "AttemptFailed") && event.stageInstanceId === "clarify",
+    );
+    expect(later).toEqual([]);
+    assertPure(pipeline, stored);
+  });
+
   it("does not let a late success overwrite an abandon", async () => {
     const pipeline = await loadEnginePipeline("linear-explicit");
     let finish: (outcome: AttemptOutcome) => void = () => undefined;

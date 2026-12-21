@@ -229,3 +229,32 @@ async function prepareOne(input: {
     bodyIncomplete,
   };
 }
+
+/**
+ * `store` with the artifacts each success envelope declares indexed as it is written, for a run store that does not
+ * index them itself (any store but the SQLite one, which calls `indexDeclaredDeliverables` in `writeEnvelope`). The
+ * Host wraps an injected run store with it, so every store gets the run's deliverables in the Artifacts list.
+ */
+export function withDeclaredArtifactIndex(store: RunStore, artifacts: () => ArtifactStorePort | undefined): RunStore {
+  return new Proxy(store, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (prop !== "writeEnvelope" || typeof value !== "function") {
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      }
+      const writeEnvelope = value as RunStore["writeEnvelope"];
+      return async (...args: Parameters<RunStore["writeEnvelope"]>): Promise<void> => {
+        await writeEnvelope.apply(target, args);
+        const index = artifacts();
+        if (index === undefined) return;
+        const [owner, runId, stageId, envelope, options] = args;
+        try {
+          await indexDeclaredDeliverables({ owner, artifacts: index, store: target, runId, stageId, attempt: options?.attempt ?? 1, envelope });
+        } catch (error) {
+          // As on SQLite: a deliverable that cannot be indexed never fails the stage.
+          console.error(`Artifact index failed for ${runId}/${stageId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
+    },
+  });
+}

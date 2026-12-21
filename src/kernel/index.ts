@@ -145,6 +145,7 @@ export type {
   SessionStats,
 } from "../agents/store.js";
 export { MemoryAgentStore } from "../agents/memoryStore.js";
+export { indexDeclaredDeliverables, withDeclaredArtifactIndex } from "../artifacts/indexDeclared.js";
 export {
   MemoryAuthorSessionStore,
   createFileAuthorSessionStore,

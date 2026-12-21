@@ -6,6 +6,7 @@ import {
   decide,
   effectiveDag,
   foldRunState,
+  STAGE_ABANDONED_REASON,
   type AttemptCarry,
   type EnginePipeline,
   type GateAnswer,
@@ -20,6 +21,13 @@ import { unsupportedEngineFeatures } from "./support.js";
 
 /** Abort reason that drops an in-memory loop without writing a cancel event. */
 export const NEXT_ENGINE_PROCESS_DROP = "stageflow-next-engine-drop";
+
+/**
+ * Why a running attempt's signal was aborted when its session must stop: the run was cancelled, or the stage was
+ * abandoned (`STAGE_ABANDONED_REASON`). Any other abort (the loop ending, the process dropping its loops) leaves the
+ * session alone: a waiting session keeps its gate, and a dropped Host's sessions are the next Host's to resume.
+ */
+export const RUN_CANCELLED_REASON = "run cancelled";
 
 export type OpenedGate = GateRef;
 
@@ -127,6 +135,12 @@ export type EngineRunInput = {
   skipGates?: boolean;
   /** Releases the workspace while the run waits. Without it the engine never touches the workspace. */
   snapshots?: WorkspaceSnapshotsPort;
+  /**
+   * Wakes the loop to read the log again while attempts run, for an operator action appended meanwhile (an abandon
+   * stops its stage's running attempt only once the loop reads it). Without it the loop reads the log when an attempt
+   * finishes.
+   */
+  nudge?: { subscribe(listener: () => void): () => void };
 };
 
 function outcomeEvents(
@@ -238,17 +252,34 @@ export async function runEngine(
     }
   };
 
+  /** Each running attempt's own stop: the run's, and its stage's abandon. */
+  const attemptStops = new Map<string, AbortController>();
+  const attemptSignal = (key: string): AbortSignal => {
+    const stop = new AbortController();
+    if (attempts.signal.aborted) stop.abort(attempts.signal.reason);
+    else attempts.signal.addEventListener("abort", () => stop.abort(attempts.signal.reason), { once: true });
+    attemptStops.set(key, stop);
+    return stop.signal;
+  };
+
+  /** True when the stage was abandoned while this attempt ran: its outcome is not recorded. */
+  const abandonedDuring = async (stageInstanceId: string, attempt: number): Promise<boolean> => {
+    const instance = foldRunState(await engineAwait(() => store.read(owner, runId))).instances.get(stageInstanceId);
+    return instance?.abandoned === true && instance.attempt === attempt;
+  };
+
   const settle = (
     stageInstanceId: string,
     attempt: number,
-    run: () => Promise<AttemptOutcome>,
+    run: (signal: AbortSignal) => Promise<AttemptOutcome>,
   ): void => {
     const key = `${stageInstanceId}#${attempt}`;
     if (inFlight.has(key)) return;
+    const signal = attemptSignal(key);
     const task = (async () => {
       let recorded: RunEvent[];
       try {
-        recorded = outcomeEvents(stageInstanceId, attempt, await run(), skipGates);
+        recorded = outcomeEvents(stageInstanceId, attempt, await run(signal), skipGates);
       } catch {
         recorded = [
           {
@@ -261,6 +292,8 @@ export async function runEngine(
         ];
       }
       if (abandoned || recorded.length === 0) return;
+      // An attempt whose stage was abandoned while it ran finished after the abandon: its outcome is dropped.
+      if (await abandonedDuring(stageInstanceId, attempt)) return;
       await appendAtTail(recorded);
     })()
       .catch((error) => {
@@ -268,6 +301,7 @@ export async function runEngine(
       })
       .finally(() => {
         inFlight.delete(key);
+        attemptStops.delete(key);
       });
     inFlight.set(key, task);
   };
@@ -321,12 +355,12 @@ export async function runEngine(
   };
 
   const launch = (stageInstanceId: string, attempt: number, carry?: AttemptCarry): void => {
-    settle(stageInstanceId, attempt, () =>
+    settle(stageInstanceId, attempt, (signal) =>
       executor.runAttempt({
         runId,
         stageInstanceId,
         attempt,
-        signal: attempts.signal,
+        signal,
         ...(carry !== undefined ? { carry } : {}),
       }),
     );
@@ -338,14 +372,14 @@ export async function runEngine(
     mode: "answers" | "continue",
     answers: GateAnswer[],
   ): void => {
-    settle(stageInstanceId, attempt, () =>
+    settle(stageInstanceId, attempt, (signal) =>
       executor.resumeAttempt({
         runId,
         stageInstanceId,
         attempt,
         mode,
         answers,
-        signal: attempts.signal,
+        signal,
       }),
     );
   };
@@ -389,10 +423,16 @@ export async function runEngine(
       }
       if (signal.aborted && !folded.cancelled) {
         await appendAtTail([{ type: "RunCancelled" }]);
-        attempts.abort();
+        attempts.abort(RUN_CANCELLED_REASON);
         continue;
       }
-      if (folded.cancelled) attempts.abort();
+      if (folded.cancelled) attempts.abort(RUN_CANCELLED_REASON);
+      // An abandoned stage's running attempt is stopped, as a cancel stops it: its session makes no more calls.
+      for (const [id, instance] of folded.instances) {
+        if (instance.abandoned !== true) continue;
+        const stop = attemptStops.get(`${id}#${instance.attempt}`);
+        if (stop && !stop.signal.aborted) stop.abort(STAGE_ABANDONED_REASON);
+      }
 
       const orphans = [...folded.instances].filter(
         ([id, inst]) =>
@@ -558,7 +598,21 @@ export async function runEngine(
         }
         throw new EngineError("ENGINE_STALLED", [runId]);
       }
-      await Promise.race(signal.aborted ? [...inFlight.values()] : [...inFlight.values(), aborted]);
+      let unsubscribe: () => void = () => undefined;
+      const nudged = input.nudge
+        ? new Promise<void>((resolve) => {
+            unsubscribe = input.nudge!.subscribe(resolve);
+          })
+        : undefined;
+      try {
+        await Promise.race([
+          ...inFlight.values(),
+          ...(signal.aborted ? [] : [aborted]),
+          ...(nudged !== undefined ? [nudged] : []),
+        ]);
+      } finally {
+        unsubscribe();
+      }
     }
   } catch (error) {
     abandoned = true;
