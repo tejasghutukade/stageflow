@@ -148,6 +148,7 @@ export type UiServerOptions = {
   agentRoots?: StageflowHostOptions["agentRoots"];
   defaultProjectRoot?: StageflowHostOptions["defaultProjectRoot"];
   webChat?: StageflowHostOptions["webChat"];
+  agentDefinitions?: StageflowHostOptions["agentDefinitions"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];

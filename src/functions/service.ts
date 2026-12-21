@@ -135,6 +135,8 @@ export class FunctionService {
    */
   readonly rootAccess: ((owner: OwnerScope, projectRoot: string) => Promise<"owner" | "reader" | "none">) | undefined;
   private readonly ownerSource: (() => OwnerScope) | undefined;
+  /** Agents that use a function, when agent definitions are kept in a store rather than in files. */
+  private agentUsages: ((projectRoot: string, functionId: string) => Promise<FunctionUsage[]>) | undefined;
 
   constructor(options: {
     store: FunctionStorePort;
@@ -481,6 +483,11 @@ export class FunctionService {
     return this.get(projectRoot, input.id);
   }
 
+  /** Also count the agents `lookup` names as using a function, for a Host whose agent definitions are in its store. */
+  useAgentUsages(lookup: (projectRoot: string, functionId: string) => Promise<FunctionUsage[]>): void {
+    this.agentUsages = lookup;
+  }
+
   async delete(projectRoot: string, functionId: string): Promise<{ deleted: true }> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
@@ -489,8 +496,12 @@ export class FunctionService {
       if (!row || row.deleted) throw new FunctionError("function.not_found");
       const usages = await findFunctionUsages(projectRoot, functionId);
       if (!usages.ok) throw new FunctionError("function.catalog_unreadable", usages.message);
-      if (usages.usages.length > 0) {
-        throw new FunctionError("function.in_use", "The function is still referenced", { usages: usages.usages });
+      const found = [...usages.usages];
+      for (const usage of (await this.agentUsages?.(projectRoot, functionId)) ?? []) {
+        if (!found.some((known) => known.path === usage.path)) found.push(usage);
+      }
+      if (found.length > 0) {
+        throw new FunctionError("function.in_use", "The function is still referenced", { usages: found });
       }
       await this.removeFunctionFiles(projectRoot, functionId);
       await this.store.updateDefinitionState(this.owner, agentProjectKey(projectRoot), functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());

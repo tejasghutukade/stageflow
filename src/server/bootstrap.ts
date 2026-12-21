@@ -234,6 +234,8 @@ export type StageflowHostOptions = {
   defaultProjectRoot?: DefaultProjectRootFor;
   /** Public web chat: `generatedSlugsOnly` refuses links an author or a file chooses (`STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`). */
   webChat?: { generatedSlugsOnly?: boolean };
+  /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
+  agentDefinitions?: "files" | "store";
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -1120,6 +1122,7 @@ export async function bootstrapStageflowHost(
           agentRoots,
           ownerRoots,
           generatedSlugsOnly: options.webChat?.generatedSlugsOnly === true || env.STAGEFLOW_WEB_CHAT_GENERATED_SLUGS === "1",
+          ...(options.agentDefinitions ? { agentDefinitions: options.agentDefinitions } : {}),
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: (owner: OwnerScope) => consumerIdentity.current(owner) } : {}),

@@ -1,3 +1,4 @@
+import { agentProjectKey } from "./store.js";
 import type { ChannelService } from "../channels/service.js";
 import { listSkills } from "../config/listSkills.js";
 import { listProjectMcpCatalog } from "../config/resolveStageMcpServers.js";
@@ -112,6 +113,8 @@ export async function createAgentHostContext(options: {
   ownerRoots?: OwnerRoots;
   /** The Host mints every web chat link; supplied ones are refused (`AgentService` `generatedSlugsOnly`). */
   generatedSlugsOnly?: boolean;
+  /** Where agent definitions live (`AgentService` `definitionSource`). Default `files`. */
+  agentDefinitions?: import("./service.js").AgentDefinitionSource;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /**
    * The consumer identity of an owner, looked up on every request (for the request's owner), so identity can be
@@ -194,6 +197,7 @@ export async function createAgentHostContext(options: {
   const service = new AgentService({
     owner: options.hostOwner,
     ...(options.generatedSlugsOnly ? { generatedSlugsOnly: true } : {}),
+    ...(options.agentDefinitions ? { definitionSource: options.agentDefinitions } : {}),
     ...(options.ownerRoots ? { ownsRoot: (owner: OwnerScope, root: string) => options.ownerRoots!.owns(owner, root) } : {}),
     store: agentStore,
     inboundEvents: required(options.inboundEvents, (db) => new SqliteInboundEventStore(db), "an inbound event store"),
@@ -219,6 +223,24 @@ export async function createAgentHostContext(options: {
   });
   await service.recoverInterruptedTurns();
   const artifacts = options.artifacts ?? createArtifactHostServices({ functions, store: artifactStore });
+  // With the store as the truth, an agent's artifact bindings are checked against its stored definition, not a file.
+  if (service.definitionSource === "store") {
+    artifacts.catalog.useAgentDefinitions?.(async (projectRoot, agentId) => (await service.get(projectRoot, agentId)).definition ?? undefined);
+    // A function an agent's stored definition attaches is in use, though no agent file names it.
+    options.functions.service?.useAgentUsages(async (projectRoot, functionId) => {
+      const owner = currentOwner();
+      const projectKey = agentProjectKey(projectRoot);
+      const usages: Array<{ kind: "agent"; path: string }> = [];
+      for (const row of await agentStore.listDefinitions(owner, projectKey)) {
+        if (row.archived || row.currentRevision === 0) continue;
+        const revision = await agentStore.getRevision(owner, projectKey, row.agentId, row.currentRevision);
+        if (revision?.definition.tools.functions?.some((attachment) => attachment.id === functionId)) {
+          usages.push({ kind: "agent", path: `agents/${row.agentId}.agent.yaml` });
+        }
+      }
+      return usages;
+    });
+  }
   const sessionArtifacts = options.sessionArtifacts ?? createSessionArtifactScope();
   let toolkit: ToolkitTool[] | undefined;
   let chatRef: AgentChatController | undefined;

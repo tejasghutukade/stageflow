@@ -48,6 +48,7 @@ await host.close();
 | `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
 | `defaultProjectRoot` | `(owner) => string \| undefined`: the project root an owner other than the Host owner gets for agents, functions and channels when a request names no `project_root`. It is created if missing and registered for that owner on first use. See [Agents of several owners](#agents-of-several-owners) | Only the Host owner has a default root; another owner must name one, or is refused with `400 project_root_required` |
+| `agentDefinitions` | `"files"` or `"store"`: where agent definitions live ([Where agent definitions live](#where-agent-definitions-live)). With `"store"`, the current revision in `stores.agents` is each agent's definition and no file is written or needed | `"files"`: `agents/<id>.agent.yaml` in its project root |
 | `webChat` | `{ generatedSlugsOnly?: boolean }`. With `generatedSlugsOnly`, the Host mints every public web chat link: a `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`), and `slug: ""` still rotates it. `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1` does the same | Authors may choose a link, as long as no other agent holds it |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
 
@@ -131,9 +132,22 @@ Agents run on `stores.agents`. Give it any `AgentStorePort` that passes `defineA
 - inbound agent messages and reply deliveries are deduplicated in `stores.inboundEvents`;
 - agent channels resolve through `stores.revisions`, and what agents publish goes to `stores.artifacts` and `blobs`. Publishing a channel for an agent (`/api/channels`, MCP `publish_channel`) and publishing an artifact owned by an agent check the agent in `stores.agents`;
 - agent turns open their model runtime through `modelAccess`, with no `auth.json`. Every model call of a turn asks for the agent's `model.id`, resolved in the runtime `modelAccess` returns; an id it does not resolve fails the turn with `agent.backend_unavailable` and an issue `{ path: "model.id", code: "model_not_found" }`, and no call is made. A model call the runtime refuses or fails fails the turn (`agent.backend_unavailable`, with the reason in `message`), as it fails a stage;
-- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request, or for a schedule fire or a public web chat request the owner of the agent. Other work no request started (startup recovery, channel listeners) runs as the Host owner (`resolveOwner` with `surface: "system"`), so channel listeners serve only the Host owner's agents.
+- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request, or for a schedule fire or a public web chat request the owner of the agent. Other work no request started (startup recovery) runs as the Host owner (`resolveOwner` with `surface: "system"`); channel listeners and reply delivery run as the owner of their agents ([Channels of several owners](#channels-of-several-owners)).
 
-So for agents, agent schedules and web chat on an embedded Host, pass `stores.agents` together with `stores.run`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts`, `blobs` and `modelAccess`. Agent definition files are part of the catalog, in the project's `agents/` folder, as they are for `sf ui`.
+So for agents, agent schedules and web chat on an embedded Host, pass `stores.agents` together with `stores.run`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts`, `blobs` and `modelAccess`.
+
+### Where agent definitions live
+
+By default (`agentDefinitions: "files"`) an agent's definition is its file, `agents/<id>.agent.yaml` in its project root, as for `sf ui`: saves write the file, a file edited by hand becomes a new revision, and a file that is gone archives its agent. A project root must then be writable and survive restarts: a Host that starts on a fresh disk archives every agent on its next sync.
+
+With `createHost({ agentDefinitions: "store" })` the current revision in `stores.agents` is each agent's definition:
+
+- creating, saving, enabling, restoring and archiving an agent writes only the store; no file is written or deleted, and the project root can be read-only or empty;
+- a file that is missing, removed or edited changes nothing, so a Host that starts again on a fresh disk keeps every agent as it was;
+- a file for an agent id the store has never had is imported once, as when it is added on a local Host; after that the file is ignored;
+- an agent's artifact bindings, and the check that a function is still in use before it is deleted, read the stored definition.
+
+Function definitions are still files in the project's `functions/` folder in both modes.
 
 A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
 

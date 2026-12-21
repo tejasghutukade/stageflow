@@ -1,3 +1,4 @@
+import type { AgentDefinition } from "../config/loadAgent.js";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -41,10 +42,14 @@ function fsCode(error: unknown): string | undefined {
 
 type ReadText = { ok: true; text: string } | { ok: false; missing: boolean; message: string };
 
+/** An agent's current definition, for a Host that keeps definitions in its store instead of files. */
+export type AgentDefinitionLookup = (projectRoot: string, agentId: string) => Promise<AgentDefinition | undefined>;
+
 type CatalogState = {
   memos: Map<string, CatalogMemo>;
   inflight: Map<string, Promise<CatalogSnapshot>>;
   readFile?: (file: string) => Promise<string>;
+  agentDefinition?: AgentDefinitionLookup;
 };
 
 async function readUtf8(state: CatalogState, file: string): Promise<string> {
@@ -195,17 +200,22 @@ async function agentFunctionAccess(
   agentId: string,
   functionId: string,
 ): Promise<OwnerFunctionAccess> {
-  const read = await readTextRetry(state, path.join(projectRoot, "agents", `${agentId}.agent.yaml`));
-  if (!read.ok) {
-    if (!read.missing) return catalogUnavailable(read.message);
+  let definition: AgentDefinition | undefined;
+  if (state.agentDefinition) {
+    definition = await state.agentDefinition(projectRoot, agentId).catch(() => undefined);
+  } else {
+    const read = await readTextRetry(state, path.join(projectRoot, "agents", `${agentId}.agent.yaml`));
+    if (!read.ok) {
+      if (!read.missing) return catalogUnavailable(read.message);
+      return { ok: false, message: `Agent ${agentId} was not found` };
+    }
+    const parsed = parseAgentYaml(read.text);
+    if (parsed.ok && parsed.value.id === agentId) definition = parsed.value;
+  }
+  if (!definition) {
     return { ok: false, message: `Agent ${agentId} was not found` };
   }
-  const text = read.text;
-  const parsed = parseAgentYaml(text);
-  if (!parsed.ok || parsed.value.id !== agentId) {
-    return { ok: false, message: `Agent ${agentId} was not found` };
-  }
-  const attachment = (parsed.value.tools.functions ?? []).find((item) => item.id === functionId);
+  const attachment = (definition.tools.functions ?? []).find((item) => item.id === functionId);
   if (!attachment) {
     return { ok: false, message: `Agent ${agentId} does not attach function ${functionId}` };
   }
@@ -610,6 +620,8 @@ export type BindingCatalog = {
     definition?: FunctionDefinition,
   ): Promise<BindingCheck>;
   assertBindingsAtPublish(projectRoot: string, owner: ArtifactOwner, bindings: readonly LiveBinding[]): Promise<void>;
+  /** Read agents' definitions from `lookup` instead of their files: a Host whose store holds the definitions. */
+  useAgentDefinitions?(lookup: AgentDefinitionLookup): void;
 };
 
 export type BindingCatalogOptions = {
@@ -628,5 +640,8 @@ export function createBindingCatalog(options: BindingCatalogOptions = {}): Bindi
     checkBinding: (projectRoot, owner, binding, index, definition) =>
       checkBinding(state, projectRoot, owner, binding, index, definition),
     assertBindingsAtPublish: (projectRoot, owner, bindings) => assertBindingsAtPublish(state, projectRoot, owner, bindings),
+    useAgentDefinitions: (lookup) => {
+      state.agentDefinition = lookup;
+    },
   };
 }
