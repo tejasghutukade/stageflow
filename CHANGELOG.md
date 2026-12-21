@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A Host serving several owners runs agent schedules and answers public web chat for every owner's registered project roots, not only the Host owner's default agent root. Each (owner, root) gets its own reconcile timer and agent timers in that owner's scope, and a schedule fire opens its `source: schedule` session in the agent's owner and root. Roots registered after start are picked up on the next reconcile tick. A public web chat slug is looked up across every owner's roots through a slug index rebuilt at most once a second (and after the Host saves an agent definition), and the request runs in the owner scope and root of the agent the slug names; `/api/public/chat/` no longer calls `resolveOwner`. A slug two roots both carry answers `404 web_chat.unavailable`, and an agent keeps its link while switched off or archived, so another owner's copy cannot take it over. A root that cannot be read keeps its last links; one never read blocks other owners' links until it is read. A root list that cannot be read serves the last index. A separate Host-owner timer (`trigger.reconcile:agent_schedule_roots`) re-reads the root list every tick, so a list empty at start, or a root whose timers could not be set, is picked up later. Owners serving the same directory each sync it. A plain local Host with one root is unchanged. See [Embedding a Host: Agents of several owners](docs/embedding-a-host.md#agents-of-several-owners).
+
+### Added
+- `stageflow/host`: `createHost({ agentRoots })` gives the (owner, project root) list agent schedules and public web chat serve, in place of the default (the Host owner's default agent root, then every owner's registered projects).
+- `RunStore.listRegisteredProjectsAllOwners()`: every owner's registered project roots as `OwnedRow<string>`. This is a new required method, a breaking change for `RunStore` implementations outside Core; `defineRunStoreConformance` checks it. `MemoryRunStore` and the SQLite store implement it.
+
 ## [0.73.47] - 2026-12-20
 
 ### Fixed

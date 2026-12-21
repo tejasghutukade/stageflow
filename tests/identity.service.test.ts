@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AgentConversation } from "../src/agents/sessions.js";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { PublicWebChat } from "../src/agents/webChat/publicChat.js";
+import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { ConsumerAuthorization } from "../src/identity/authorization.js";
 import { createScopeAuthorizationEngine } from "../src/identity/scope.js";
 import { ConsumerIdentityStore } from "../src/identity/store.js";
@@ -58,7 +59,7 @@ async function fixture() {
   const definition = (await agents.service.get(agents.project, "support")).definition!;
   const conversation = new AgentConversation({ service: agents.service, backend, consumerAuthorization: auth });
   const chat = new PublicWebChat({ service: agents.service, chat: new AgentChatController({ service: agents.service, backend, consumerAuthorization: auth }),
-    projectRoot: agents.project, consumerAuthorization: auth });
+    roots: async () => [{ owner: LOCAL_OWNER, projectRoot: agents.project }], consumerAuthorization: auth });
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     void chat.handle(req, res, req.method ?? "GET", url.pathname);

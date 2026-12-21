@@ -1645,6 +1645,14 @@ export class SqliteRunStore implements RunStore {
     return rows.map((row) => row.project_root);
   }
 
+  async listRegisteredProjectsAllOwners(): Promise<OwnedRow<string>[]> {
+    await this.ready();
+    const rows = this.db
+      .prepare(`SELECT owner_scope, project_root FROM projects ORDER BY owner_scope, project_root`)
+      .all() as { owner_scope: string; project_root: string }[];
+    return rows.map((row) => ({ owner: ownerScope(row.owner_scope), row: row.project_root }));
+  }
+
   async upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord> {
     await this.ready();
     const now = new Date().toISOString();

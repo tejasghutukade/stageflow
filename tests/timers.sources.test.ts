@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentScheduleSource } from "../src/agents/scheduleSource.js";
+import { AgentScheduleSet, AgentScheduleSource, agentScheduleReconcileTimerId } from "../src/agents/scheduleSource.js";
+import type { AgentRoot } from "../src/agents/projectRoot.js";
+import { runWithOwner } from "../src/owner/context.js";
 import { triggerStoreId } from "../src/config/triggerCatalog.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import type { RunStore } from "../src/runstore/port.js";
@@ -361,7 +363,7 @@ describe("agent schedules on durable timers", () => {
     time.advance(3 * 24 * 60 * 60 * 1000); // the Host was "down" for three missed runs
     await run();
     expect(onFire).toHaveBeenCalledOnce();
-    expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest" });
+    expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest", owner: LOCAL_OWNER, projectRoot: project });
     expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-19T09:00:00.000Z");
     expect(await timers.nextDueAt()).toBe("2026-10-19T09:00:00.000Z");
 
@@ -369,6 +371,107 @@ describe("agent schedules on durable timers", () => {
     time.advance(24 * 60 * 60 * 1000);
     await run();
     expect(onFire, "a disabled agent never fires again").toHaveBeenCalledOnce();
+  });
+
+  it("picks up a root listed after start when none was served, and retries a root whose timers could not be set", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC", message: "Post the digest" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    let roots: AgentRoot[] = [];
+    let failReconcileSets = 1;
+    class FlakyTimers extends MemoryTimerStore {
+      override async set(timer: Parameters<MemoryTimerStore["set"]>[0]): Promise<void> {
+        if (timer.timerId === agentScheduleReconcileTimerId(project) && failReconcileSets > 0) {
+          failReconcileSets -= 1;
+          throw new Error("timer store unavailable");
+        }
+        return super.set(timer);
+      }
+    }
+    const timers = new FlakyTimers();
+    const logError = vi.fn();
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => roots, service, timers, intervalMs: 3_600_000, now: () => time.now, logError });
+    const onFire = vi.fn(async () => undefined);
+    const handlers = { "trigger.reconcile": (t: Parameters<typeof set.fire>[0]) => set.reconcile(t), "agent.schedule": (t: Parameters<typeof set.fire>[0]) => set.fire(t) };
+    const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
+
+    await set.start(onFire);
+    expect(await set.nextFireAt()).toBeNull();
+    roots = [{ owner: LOCAL_OWNER, projectRoot: project }];
+    time.advance(3_600_000);
+    await run(); // the root list timer reads the new root; its first reconcile timer cannot be set
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining("agent schedule start failed"));
+    time.advance(3_600_000);
+    await run(); // the next tick starts that root again
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+    time.advance(24 * 60 * 60 * 1000);
+    await run();
+    expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest", owner: LOCAL_OWNER, projectRoot: project });
+  });
+
+  it("keeps the next fire across roots for a tick, until the roots or a definition change", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => [{ owner: LOCAL_OWNER, projectRoot: project }], service, timers: new MemoryTimerStore(), intervalMs: 3_600_000, now: () => time.now });
+    await set.start(async () => undefined);
+    const reads = vi.spyOn(service, "scheduledAgents");
+    expect(await set.nextFireAt()).toBe("2026-10-16T09:00:00.000Z");
+    expect(await set.nextFireAt()).toBe("2026-10-16T09:00:00.000Z");
+    expect(reads).toHaveBeenCalledTimes(1);
+    await service.setEnabled(project, "digest", false, { source: "console" });
+    expect(await set.nextFireAt()).toBeNull();
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs one source per (owner, root), routes fires by the timer's owner and root, and retires a root no longer listed", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    const bob = ownerScope("bob");
+    const other = await mkdtemp(path.join(tmpdir(), "sf-agents-project-b-"));
+    await mkdir(path.join(other, "agents"));
+    const schedule = { schedule: { cron: "0 9 * * *", timezone: "UTC", message: "Post the digest" } };
+    await service.create(project, agentInput("digest", schedule), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    await runWithOwner(bob, async () => {
+      await service.create(other, agentInput("digest", schedule), { source: "console" });
+      await service.setEnabled(other, "digest", true, { source: "console" });
+    });
+    let roots: AgentRoot[] = [{ owner: LOCAL_OWNER, projectRoot: project }, { owner: bob, projectRoot: other }];
+    const timers = new MemoryTimerStore();
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => roots, service, timers, intervalMs: 3_600_000, now: () => time.now });
+    const cancel = vi.spyOn(timers, "cancel");
+    const onFire = vi.fn(async () => undefined);
+    const handlers = { "trigger.reconcile": (t: Parameters<typeof set.fire>[0]) => set.reconcile(t), "agent.schedule": (t: Parameters<typeof set.fire>[0]) => set.fire(t) };
+    const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
+    try {
+      await set.start(onFire);
+      await run();
+      expect(await runWithOwner(bob, () => service.schedules.nextRun(other, "digest"))).toBe("2026-10-16T09:00:00.000Z");
+      expect(await service.schedules.nextRun(other, "digest"), "bob's next run is kept in bob's scope").toBeUndefined();
+
+      time.advance(24 * 60 * 60 * 1000);
+      await run();
+      expect(onFire).toHaveBeenCalledTimes(2);
+      expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest", owner: LOCAL_OWNER, projectRoot: project });
+      expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest", owner: bob, projectRoot: other });
+
+      roots = [{ owner: LOCAL_OWNER, projectRoot: project }];
+      time.advance(2 * 3_600_000);
+      await run();
+      expect(cancel).toHaveBeenCalledWith(bob, agentScheduleReconcileTimerId(other));
+      time.advance(24 * 60 * 60 * 1000);
+      await run();
+      expect(onFire.mock.calls.filter(([event]) => (event as { owner: { id: string } }).owner.id === "bob")).toHaveLength(1);
+      expect(onFire.mock.calls.filter(([event]) => (event as { owner: { id: string } }).owner.id === "local")).toHaveLength(2);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   it("does not hold the driver while a scheduled turn runs, and does not start a second turn on top of it", async () => {

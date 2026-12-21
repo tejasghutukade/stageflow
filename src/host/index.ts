@@ -16,6 +16,7 @@ import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import type { OwnerResolver } from "../owner/resolve.js";
 import { runEventStoreFromStore } from "../runstore/createStore.js";
 import type { RunStore } from "../runstore/port.js";
@@ -88,11 +89,19 @@ export type CreateHostOptions = {
   /** Built console assets. Default: the package's `dist/ui`. */
   uiDistDir?: string;
   /**
-   * Who owns each request: called for every API and `/mcp` request, every trigger fire, and once at start for
-   * Host-level work (`surface: "system"`). Return undefined to refuse a request (`401 owner_required`).
+   * Who owns each request: called for every API and `/mcp` request except public web chat (`/api/public/chat/`,
+   * which runs as the owner of the agent its slug names), every trigger fire, and once at start for Host-level work
+   * (`surface: "system"`). Return undefined to refuse a request (`401 owner_required`).
    * Default: every request belongs to the local owner.
    */
   resolveOwner?: OwnerResolver;
+  /**
+   * The project roots whose agents run on schedules and answer public web chat, with the owner each belongs to.
+   * Called at start, on agent schedule reconcile ticks and when the public chat slug index is rebuilt (at most once a
+   * second while visitors arrive). Default: the Host owner's default agent root, then every owner's registered
+   * projects (`POST /api/projects`). Given, it replaces the default list.
+   */
+  agentRoots?: () => Promise<Array<{ owner: OwnerScope; projectRoot: string }>>;
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -179,6 +188,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
+      ...(options.agentRoots !== undefined ? { agentRoots: options.agentRoots } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

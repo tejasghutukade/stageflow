@@ -20,7 +20,7 @@ function exchange(headers: Record<string, string>, method = "OPTIONS") {
   return { req: req as unknown as IncomingMessage, res: res as unknown as ServerResponse & { status?: number }, set };
 }
 
-const chat = new PublicWebChat({ service: {} as never, chat: {} as never, projectRoot: "/p", allowedOrigins: ["https://site.example"] });
+const chat = new PublicWebChat({ service: {} as never, chat: {} as never, roots: async () => [], allowedOrigins: ["https://site.example"] });
 
 describe("public chat CORS", () => {
   it.each(["null", "not a url", "://broken", "http://"])("does not throw on Origin %s and sets no CORS headers", async (origin) => {

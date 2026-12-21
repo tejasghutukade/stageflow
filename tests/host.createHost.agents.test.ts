@@ -383,6 +383,7 @@ describe("createAgentHostContext without a SQLite connection", () => {
     await expect(
       createAgentHostContext({
         hostOwner: LOCAL_OWNER,
+        agentRoots: async () => [{ owner: LOCAL_OWNER, projectRoot: root }],
         cwd: root,
         agentDir: path.join(root, ".agent"),
         agentStore: new MemoryAgentStore(),

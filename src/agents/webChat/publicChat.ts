@@ -16,7 +16,10 @@ import type { StepUpOutcome } from "../../identity/stepUp.js";
 import type { UiPartArtifactRef } from "../../artifacts/uiPart.js";
 import { UI_PART_KIND_ARTIFACT_REF } from "../../artifacts/uiPart.js";
 import type { ArtifactStorePort } from "../../artifacts/storePort.js";
+import { runWithOwner } from "../../owner/context.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
+import { agentRootKey, type AgentRootsSource } from "../projectRoot.js";
+import { agentProjectKey } from "../store.js";
 import { readVisitorArtifact, sessionArtifactVisible, type VisitorArtifactView } from "./visitorArtifacts.js";
 
 const SOURCE = "web_public";
@@ -30,7 +33,14 @@ export type PublicChatOptions = {
   consumerAuthorization?: ConsumerAuthorization;
   service: AgentService;
   chat: AgentChatController;
-  projectRoot: string;
+  /**
+   * Every (owner, project root) whose web chat agents this surface serves. A slug resolves to exactly one of them, and
+   * everything that request does (the turn, session reads, artifacts, rate limits) runs in that agent's owner scope
+   * and root. A slug two roots claim is unavailable.
+   */
+  roots: AgentRootsSource;
+  /** The owner whose consumer identity `consumerAuthorization` keeps. Authenticated web chat of another owner's agent is refused. */
+  identityOwner?: OwnerScope;
   /** Extra origins allowed to call the API from a browser (a page hosted elsewhere). Same-origin always works. */
   allowedOrigins?: string[];
   /** Advertised sandbox origins when the listener is up (for HTML cards and live HTML artifacts). */
@@ -44,7 +54,22 @@ export type PublicChatOptions = {
   logError?: (message: string) => void;
 };
 
-type Resolved = { agentId: string; definition: AgentDefinition };
+/** The agent a slug names, with the owner and root it belongs to. */
+type Resolved = { agentId: string; definition: AgentDefinition; projectRoot: string; owner: OwnerScope };
+
+/** One root's links: each slug with the agent it serves, or null for a link its agent holds but does not serve now. */
+type RootClaims = { owner: OwnerScope; slugs: Map<string, Resolved | null> };
+
+type SlugIndex = {
+  at: number;
+  changes: number;
+  /** Slug to agent; null for a link that is held but not served, or that more than one root claims. */
+  slugs: Map<string, Resolved | null>;
+  /** Each root's claims as last read, carried into the next build when that root cannot be read. */
+  roots: Map<string, RootClaims>;
+  /** Owners with a root never read successfully: their links are unknown, so another owner's slug might be theirs. */
+  unreadOwners: Set<string>;
+};
 
 const FRIENDLY: Record<string, { status: number; message: string }> = {
   "identity.verification_required": { status: 401, message: "Sign in to continue." },
@@ -112,7 +137,10 @@ function toWebChatError(error: unknown): WebChatError {
 
 export class PublicWebChat {
   private readonly limiter = new SlidingWindowLimiter();
-  private readonly resolved = new Map<string, { at: number; value: Resolved | null }>();
+  private index: SlugIndex | undefined;
+  private building: Promise<SlugIndex> | undefined;
+  /** When the root list last failed with no index to fall back to, so a failing list is not read on every request. */
+  private rootsFailedAt: number | undefined;
   private readonly now: () => number;
 
   constructor(private readonly options: PublicChatOptions) {
@@ -139,38 +167,42 @@ export class PublicWebChat {
       if (parts.length === 2 && threads === "admission" && method === "POST") {
         this.assertOrigin(req);
         const target = await this.resolve(slug);
-        if (target.definition.web_chat.access !== "authenticated" || !this.options.consumerAuthorization) throw new ConsumerAccessError("identity.setup_required");
-        const body = await readJson(req);
-        if (Object.keys(body).some((key) => key !== "connectionId" && key !== "assertion")
-          || typeof body.connectionId !== "string" || typeof body.assertion !== "string") throw new WebChatError("web_chat.invalid");
-        this.throttle(slug, req.socket.remoteAddress ?? "unknown", req, target, "thread");
-        const admitted = await this.options.consumerAuthorization.admit(body.connectionId, target.agentId, body.assertion);
-        const stepUp = readStepUpCookie(req);
-        if (stepUp) await this.options.consumerAuthorization.completeStepUpFromWebSession(stepUp, admitted.sessionId, target.agentId);
-        return this.json(res, 201, { token: admitted.token, tokenType: "Bearer", expiresIn: Math.max(0, Math.floor((admitted.expiresAt - this.now()) / 1000)) });
+        return await this.as(target, async () => {
+          if (target.definition.web_chat.access !== "authenticated" || !this.options.consumerAuthorization) throw new ConsumerAccessError("identity.setup_required");
+          const body = await readJson(req);
+          if (Object.keys(body).some((key) => key !== "connectionId" && key !== "assertion")
+            || typeof body.connectionId !== "string" || typeof body.assertion !== "string") throw new WebChatError("web_chat.invalid");
+          this.throttle(req.socket.remoteAddress ?? "unknown", req, target, "thread");
+          const admitted = await this.options.consumerAuthorization.admit(body.connectionId, target.agentId, body.assertion);
+          const stepUp = readStepUpCookie(req);
+          if (stepUp) await this.options.consumerAuthorization.completeStepUpFromWebSession(stepUp, admitted.sessionId, target.agentId);
+          return this.json(res, 201, { token: admitted.token, tokenType: "Bearer", expiresIn: Math.max(0, Math.floor((admitted.expiresAt - this.now()) / 1000)) });
+        });
       }
       if (parts.length === 3 && threads === "oidc" && (threadId === "start" || threadId === "callback")) {
         const target = await this.resolve(slug);
-        if (target.definition.web_chat.access !== "authenticated" || !this.options.consumerAuthorization) throw new ConsumerAccessError("identity.setup_required");
-        if (threadId === "start") {
-          this.assertOrigin(req);
-          if (method !== "POST") throw new WebChatError("web_chat.invalid");
-          const body = await readJson(req);
-          if (Object.keys(body).some((key) => key !== "connectionId") || typeof body.connectionId !== "string") throw new WebChatError("web_chat.invalid");
-          this.throttle(slug, req.socket.remoteAddress ?? "unknown", req, target, "thread");
-          const started = await this.options.consumerAuthorization.startOidc(body.connectionId, target.agentId);
-          res.setHeader("Set-Cookie", oidcCookie(slug, started.state, 600));
-          return this.json(res, 200, { authorizationUrl: started.authorizationUrl });
-        }
-        if (method !== "GET") throw new WebChatError("web_chat.invalid");
-        const stepUpToken = readStepUpCookie(req);
-        if (stepUpToken) return await this.completeStepUp(req, res, slug, target, stepUpToken);
-        const currentUrl = this.options.consumerAuthorization.requestUrl(typeof req.headers.host === "string" ? req.headers.host : undefined, req.url ?? "/");
-        const state = currentUrl.searchParams.get("state") ?? "";
-        if (readCookie(req, "sf_oidc") !== state) throw new ConsumerAccessError("identity.verification_required");
-        const admitted = await this.options.consumerAuthorization.completeOidc(target.agentId, currentUrl);
-        res.setHeader("Set-Cookie", oidcCookie(slug, "", 0));
-        return this.json(res, 201, { token: admitted.token, tokenType: "Bearer", expiresIn: Math.max(0, Math.floor((admitted.expiresAt - this.now()) / 1000)) });
+        return await this.as(target, async () => {
+          if (target.definition.web_chat.access !== "authenticated" || !this.options.consumerAuthorization) throw new ConsumerAccessError("identity.setup_required");
+          if (threadId === "start") {
+            this.assertOrigin(req);
+            if (method !== "POST") throw new WebChatError("web_chat.invalid");
+            const body = await readJson(req);
+            if (Object.keys(body).some((key) => key !== "connectionId") || typeof body.connectionId !== "string") throw new WebChatError("web_chat.invalid");
+            this.throttle(req.socket.remoteAddress ?? "unknown", req, target, "thread");
+            const started = await this.options.consumerAuthorization.startOidc(body.connectionId, target.agentId);
+            res.setHeader("Set-Cookie", oidcCookie(slug, started.state, 600));
+            return this.json(res, 200, { authorizationUrl: started.authorizationUrl });
+          }
+          if (method !== "GET") throw new WebChatError("web_chat.invalid");
+          const stepUpToken = readStepUpCookie(req);
+          if (stepUpToken) return await this.completeStepUp(req, res, slug, target, stepUpToken);
+          const currentUrl = this.options.consumerAuthorization.requestUrl(typeof req.headers.host === "string" ? req.headers.host : undefined, req.url ?? "/");
+          const state = currentUrl.searchParams.get("state") ?? "";
+          if (readCookie(req, "sf_oidc") !== state) throw new ConsumerAccessError("identity.verification_required");
+          const admitted = await this.options.consumerAuthorization.completeOidc(target.agentId, currentUrl);
+          res.setHeader("Set-Cookie", oidcCookie(slug, "", 0));
+          return this.json(res, 201, { token: admitted.token, tokenType: "Bearer", expiresIn: Math.max(0, Math.floor((admitted.expiresAt - this.now()) / 1000)) });
+        });
       }
       const artifactRoute = threads === "threads" && parts.length >= 5 && parts[3] === "artifacts";
       const shapeOk =
@@ -179,45 +211,46 @@ export class PublicWebChat {
         (threads === "threads" && (parts.length === 2 || parts.length === 3 || (parts.length === 4 && messages === "messages")));
       if (!shapeOk) throw new WebChatError("web_chat.unavailable");
       const target = await this.resolve(slug);
-
-      if (parts.length === 1) {
-        if (method !== "GET") throw new WebChatError("web_chat.invalid");
-        const sandboxOrigins = this.sandboxOriginsForAgent(target.definition, req);
-        return this.json(res, 200, {
-          agent: {
-            name: target.definition.name,
-            greeting: target.definition.greeting ?? null,
-            ...(sandboxOrigins ? { sandboxOrigins } : {}),
-          },
-        });
-      }
-      if (method === "POST") this.assertOrigin(req);
-      const protectedChat = target.definition.web_chat.access === "authenticated";
-      const visitor = protectedChat ? await this.consumerSession(req, target) : this.visitorOf(req);
-      if (parts.length === 2) return await this.collection(req, res, method, target, visitor);
-      const session = await this.ownedSession(target, visitor, decodeURIComponent(threadId!));
-      if (protectedChat) await this.validateProtectedSession(target, visitor, session);
-      if (artifactRoute) {
-        if (method !== "GET") throw new WebChatError("web_chat.invalid");
-        let ref = "";
-        try {
-          ref = decodeURIComponent(parts.slice(4).join("/"));
-        } catch {
-          throw new WebChatError("web_chat.unavailable");
+      return await this.as(target, async () => {
+        if (parts.length === 1) {
+          if (method !== "GET") throw new WebChatError("web_chat.invalid");
+          const sandboxOrigins = this.sandboxOriginsForAgent(target.definition, req);
+          return this.json(res, 200, {
+            agent: {
+              name: target.definition.name,
+              greeting: target.definition.greeting ?? null,
+              ...(sandboxOrigins ? { sandboxOrigins } : {}),
+            },
+          });
         }
-        return await this.artifact(req, res, target, session, ref);
-      }
-      if (parts.length === 4) {
-        if (method !== "POST") throw new WebChatError("web_chat.invalid");
-        return await this.send(req, res, target, visitor, session);
-      }
-      if (method !== "GET") throw new WebChatError("web_chat.invalid");
-      const detail = await this.options.service.getSession(this.options.projectRoot, session.id);
-      if (protectedChat) await this.validateProtectedSession(target, visitor, detail.session);
-      return this.json(res, 200, {
-        thread: this.threadView(detail.session),
-        status: detail.session.status === "running" || detail.session.status === "waiting" ? detail.session.status : "open",
-        messages: await Promise.all(detail.messages.map((message) => this.messageView(message, session, target))),
+        if (method === "POST") this.assertOrigin(req);
+        const protectedChat = target.definition.web_chat.access === "authenticated";
+        const visitor = protectedChat ? await this.consumerSession(req, target) : this.visitorOf(req);
+        if (parts.length === 2) return await this.collection(req, res, method, target, visitor);
+        const session = await this.ownedSession(target, visitor, decodeURIComponent(threadId!));
+        if (protectedChat) await this.validateProtectedSession(target, visitor, session);
+        if (artifactRoute) {
+          if (method !== "GET") throw new WebChatError("web_chat.invalid");
+          let ref = "";
+          try {
+            ref = decodeURIComponent(parts.slice(4).join("/"));
+          } catch {
+            throw new WebChatError("web_chat.unavailable");
+          }
+          return await this.artifact(req, res, target, session, ref);
+        }
+        if (parts.length === 4) {
+          if (method !== "POST") throw new WebChatError("web_chat.invalid");
+          return await this.send(req, res, target, visitor, session);
+        }
+        if (method !== "GET") throw new WebChatError("web_chat.invalid");
+        const detail = await this.options.service.getSession(target.projectRoot, session.id);
+        if (protectedChat) await this.validateProtectedSession(target, visitor, detail.session);
+        return this.json(res, 200, {
+          thread: this.threadView(detail.session),
+          status: detail.session.status === "running" || detail.session.status === "waiting" ? detail.session.status : "open",
+          messages: await Promise.all(detail.messages.map((message) => this.messageView(message, session, target))),
+        });
       });
     } catch (error) {
       const failure = toWebChatError(error);
@@ -244,29 +277,31 @@ export class PublicWebChat {
     } catch {
       return page(res, 404, STEP_UP_PAGES.unavailable);
     }
-    try {
-      this.throttle(slug, req.socket.remoteAddress ?? "unknown", req, target, "thread");
-    } catch {
-      return page(res, 429, STEP_UP_PAGES.busy);
-    }
-    if (!auth || token.length < 16 || await auth.stepUpAgent(token) !== target.agentId) return page(res, 401, STEP_UP_PAGES.expired);
-    const signIn = await auth.stepUpSignIn(target.agentId);
-    if (!signIn || signIn.slug !== slug) return page(res, 503, STEP_UP_PAGES.unavailable);
-    let started: { authorizationUrl: string; state: string };
-    try {
-      started = await auth.startOidc(signIn.connectionId, target.agentId);
-    } catch (error) {
-      this.options.logError?.(`step-up sign-in could not start: ${error instanceof Error ? error.message : String(error)}`);
-      return page(res, 503, STEP_UP_PAGES.busy);
-    }
-    res.writeHead(302, {
-      Location: started.authorizationUrl,
-      "Set-Cookie": [stepUpCookie(slug, token, 600), oidcCookie(slug, started.state, 600)],
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+    return await this.as(target, async () => {
+      try {
+        this.throttle(req.socket.remoteAddress ?? "unknown", req, target, "thread");
+      } catch {
+        return page(res, 429, STEP_UP_PAGES.busy);
+      }
+      if (!auth || token.length < 16 || await auth.stepUpAgent(token) !== target.agentId) return page(res, 401, STEP_UP_PAGES.expired);
+      const signIn = await auth.stepUpSignIn(target.agentId);
+      if (!signIn || signIn.slug !== slug) return page(res, 503, STEP_UP_PAGES.unavailable);
+      let started: { authorizationUrl: string; state: string };
+      try {
+        started = await auth.startOidc(signIn.connectionId, target.agentId);
+      } catch (error) {
+        this.options.logError?.(`step-up sign-in could not start: ${error instanceof Error ? error.message : String(error)}`);
+        return page(res, 503, STEP_UP_PAGES.busy);
+      }
+      res.writeHead(302, {
+        Location: started.authorizationUrl,
+        "Set-Cookie": [stepUpCookie(slug, token, 600), oidcCookie(slug, started.state, 600)],
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      });
+      res.end();
+      return true;
     });
-    res.end();
-    return true;
   }
 
   /** The provider's callback for a step-up sign-in: raises the channel conversation, never hands out a chat bearer. */
@@ -288,7 +323,8 @@ export class PublicWebChat {
   }
 
   private async collection(req: IncomingMessage, res: ServerResponse, method: string, target: Resolved, visitor: string): Promise<boolean> {
-    const { service, projectRoot } = this.options;
+    const { service } = this.options;
+    const { projectRoot } = target;
     if (method === "GET") {
       const sessions = await service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
       if (target.definition.web_chat.access === "authenticated") {
@@ -297,7 +333,7 @@ export class PublicWebChat {
       return this.json(res, 200, { threads: sessions.map((session) => this.threadView(session)) });
     }
     if (method !== "POST") throw new WebChatError("web_chat.invalid");
-    this.throttle(target.definition.web_chat.slug ?? "", visitor, req, target, "thread");
+    this.throttle(visitor, req, target, "thread");
     const existing = await service.listSessionsForRef(projectRoot, target.agentId, this.source(target), visitor, MAX_THREADS);
     if (existing.length >= MAX_THREADS) {
       throw new WebChatError("web_chat.limit_reached", undefined, "You have too many conversations. Please reuse an earlier one.");
@@ -372,7 +408,7 @@ export class PublicWebChat {
   }
 
   private async ownedSession(target: Resolved, visitor: string, threadId: string): Promise<AgentSession> {
-    const found = (await this.options.service.listSessionsForRef(this.options.projectRoot, target.agentId, this.source(target), visitor, 500)).find((session) => session.id === threadId);
+    const found = (await this.options.service.listSessionsForRef(target.projectRoot, target.agentId, this.source(target), visitor, 500)).find((session) => session.id === threadId);
     if (!found) throw new WebChatError("web_chat.unavailable");
     return found;
   }
@@ -380,9 +416,9 @@ export class PublicWebChat {
   /* ---------- sending ---------- */
 
   private async send(req: IncomingMessage, res: ServerResponse, target: Resolved, visitor: string, session: AgentSession): Promise<boolean> {
-    const { service, chat, projectRoot } = this.options;
-    const slug = target.definition.web_chat.slug ?? "";
-    this.throttle(slug, visitor, req, target, "message");
+    const { service, chat } = this.options;
+    const { projectRoot } = target;
+    this.throttle(visitor, req, target, "message");
     const body = await readJson(req);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (text.length === 0) throw new WebChatError("web_chat.invalid");
@@ -466,9 +502,9 @@ export class PublicWebChat {
   }
 
   private async validateProtectedSession(target: Resolved, visitor: string, session: AgentSession): Promise<void> {
-    const live = await this.options.service.get(this.options.projectRoot, target.agentId);
+    const live = await this.options.service.get(target.projectRoot, target.agentId);
     const expected = await this.options.service
-      .entryRevision(this.options.projectRoot, target.agentId, "web_chat")
+      .entryRevision(target.projectRoot, target.agentId, "web_chat")
       .catch(() => Number.NaN);
     if (!live.definition?.enabled || !consumerSessionCurrent(session, live.agent.revision, expected)) {
       throw new ConsumerAccessError("identity.not_available");
@@ -495,27 +531,114 @@ export class PublicWebChat {
     if (!same && !(this.options.allowedOrigins ?? []).includes(origin)) throw new WebChatError("web_chat.forbidden_origin");
   }
 
+  /** Runs a request's work in the owner scope of the agent its slug names. */
+  private as<T>(target: { owner: OwnerScope }, work: () => Promise<T>): Promise<T> {
+    return runWithOwner(target.owner, work);
+  }
+
+  /**
+   * The agent a slug names. Lookups go through a slug index of every served root, rebuilt at most once per
+   * `RESOLVE_TTL_MS` unless this Host wrote an agent definition since (one rebuild at a time), so a burst of
+   * requests, or of unknown slugs, reads the agent roots once.
+   * An authenticated agent is read again from its own root on every request.
+   */
   private async resolve(slug: string): Promise<Resolved> {
-    const now = this.now();
-    const cached = this.resolved.get(slug);
-    if (cached && cached.value?.definition.web_chat.access !== "authenticated" && now - cached.at < RESOLVE_TTL_MS) {
-      if (!cached.value) throw new WebChatError("web_chat.unavailable");
-      await this.assertPublication(cached.value);
-      return cached.value;
+    if (!/^[a-z0-9]{16,32}$/.test(slug)) throw new WebChatError("web_chat.unavailable");
+    const index = await this.slugIndex();
+    const entry = index.slugs.get(slug);
+    if (!entry) throw new WebChatError("web_chat.unavailable");
+    // A root that could not be read may hold this very link: serve it only when that root has the same owner.
+    for (const owner of index.unreadOwners) if (owner !== entry.owner.id) throw new WebChatError("web_chat.unavailable");
+    let value = entry;
+    if (entry.definition.web_chat.access === "authenticated") {
+      const fresh = await this.as(entry, () => this.options.service.findWebChatAgent(entry.projectRoot, slug));
+      if (!fresh || fresh.agentId !== entry.agentId) throw new WebChatError("web_chat.unavailable");
+      value = { ...entry, definition: fresh.definition };
+      const identityOwner = this.options.identityOwner;
+      if (identityOwner && value.owner.id !== identityOwner.id) throw new ConsumerAccessError("identity.setup_required");
     }
-    const value = /^[a-z0-9]{16,32}$/.test(slug) ? await this.options.service.findWebChatAgent(this.options.projectRoot, slug) : null;
-    this.resolved.set(slug, { at: now, value });
-    if (this.resolved.size > 500) this.resolved.clear();
-    if (!value) throw new WebChatError("web_chat.unavailable");
-    await this.assertPublication(value);
+    await this.as(value, () => this.assertPublication(value));
     return value;
+  }
+
+  private async slugIndex(): Promise<SlugIndex> {
+    const index = this.index;
+    // Reused for a second, unless this Host changed an agent definition since: edits on disk show within the second.
+    if (index && this.now() - index.at < RESOLVE_TTL_MS && index.changes === this.definitionChanges()) return index;
+    if (!index && this.rootsFailedAt !== undefined && this.now() - this.rootsFailedAt < RESOLVE_TTL_MS) {
+      throw new WebChatError("web_chat.failed");
+    }
+    this.building ??= this.buildIndex().finally(() => {
+      this.building = undefined;
+    });
+    return await this.building;
+  }
+
+  private definitionChanges(): number {
+    return this.options.service.definitionChangeCount();
+  }
+
+  private async buildIndex(): Promise<SlugIndex> {
+    const at = this.now();
+    const changes = this.definitionChanges();
+    const previous = this.index;
+    let roots: Awaited<ReturnType<AgentRootsSource>>;
+    try {
+      roots = await this.options.roots();
+    } catch (error) {
+      this.options.logError?.(`public web chat could not list agent roots: ${error instanceof Error ? error.message : String(error)}`);
+      // Keep serving the last index for another second rather than take every link down.
+      if (previous) return (this.index = { ...previous, at });
+      this.rootsFailedAt = at;
+      throw new WebChatError("web_chat.failed");
+    }
+    this.rootsFailedAt = undefined;
+    const rootClaims = new Map<string, RootClaims>();
+    const unreadOwners = new Set<string>();
+    for (const root of roots) {
+      const rootKey = agentRootKey(root);
+      if (rootClaims.has(rootKey)) continue;
+      try {
+        rootClaims.set(rootKey, await this.readRoot(root));
+      } catch (error) {
+        this.options.logError?.(`public web chat could not read an agent root: ${error instanceof Error ? error.message : String(error)}`);
+        // Never publish an index without that root's links: reuse what it held last time, or treat its owner as unknown.
+        const last = previous?.roots.get(rootKey);
+        if (last) rootClaims.set(rootKey, last);
+        else unreadOwners.add(root.owner.id);
+      }
+    }
+    const slugs = new Map<string, Resolved | null>();
+    for (const claims of rootClaims.values()) {
+      for (const [slug, target] of claims.slugs) {
+        // Across roots a shared slug names no one: a visitor must never reach an agent its link was not made for.
+        slugs.set(slug, slugs.has(slug) ? null : target);
+      }
+    }
+    this.index = { at, changes, slugs, roots: rootClaims, unreadOwners };
+    return this.index;
+  }
+
+  private async readRoot(root: { owner: OwnerScope; projectRoot: string }): Promise<RootClaims> {
+    const claims = await this.as(root, () => this.options.service.webChatSlugClaims(root.projectRoot));
+    const slugs = new Map<string, Resolved | null>();
+    for (const claim of claims) {
+      const slug = claim.definition.web_chat.slug!;
+      const target = claim.servable
+        ? { agentId: claim.agentId, definition: claim.definition, projectRoot: root.projectRoot, owner: root.owner }
+        : null;
+      // Within one root the first agent serving a link keeps it, as before; a switched-off or archived agent still
+      // holds its link, so no other root can take it over.
+      if (!slugs.has(slug) || (slugs.get(slug) === null && target)) slugs.set(slug, target);
+    }
+    return { owner: root.owner, slugs };
   }
 
   private async assertPublication(target: Resolved): Promise<void> {
     await assertConsumerWebChatPublication(target.definition, {
       hasConsumerAuthorization: Boolean(this.options.consumerAuthorization),
       loadSubAgent: async (id) => {
-        try { return (await this.options.service.get(this.options.projectRoot, id)).definition; } catch { return null; }
+        try { return (await this.options.service.get(target.projectRoot, id)).definition; } catch { return null; }
       },
     });
   }
@@ -541,13 +664,15 @@ export class PublicWebChat {
   }
 
   /** Messages and new conversations have their own budgets (`kind`); thread creation gets twice the message limit. */
-  private throttle(slug: string, visitor: string, req: IncomingMessage, target: Resolved, kind: "message" | "thread"): void {
+  private throttle(visitor: string, req: IncomingMessage, target: Resolved, kind: "message" | "thread"): void {
     const limit = target.definition.web_chat.rate_limit_per_minute * (kind === "thread" ? 2 : 1);
     const now = this.now();
-    const perVisitor = this.limiter.take(`${kind}:v:${slug}:${visitor}`, limit, now);
+    // Budgets belong to the agent: its owner, root, id and link.
+    const agent = `${target.owner?.id ?? ""}:${agentProjectKey(target.projectRoot)}:${target.agentId}:${target.definition.web_chat.slug ?? ""}`;
+    const perVisitor = this.limiter.take(`${kind}:v:${agent}:${visitor}`, limit, now);
     if (!perVisitor.ok) throw new WebChatError("web_chat.rate_limited", perVisitor.retryAfterSec);
     const address = req.socket.remoteAddress ?? "unknown";
-    const perAddress = this.limiter.take(`${kind}:ip:${slug}:${address}`, limit * 3, now);
+    const perAddress = this.limiter.take(`${kind}:ip:${agent}:${address}`, limit * 3, now);
     if (!perAddress.ok) throw new WebChatError("web_chat.rate_limited", perAddress.retryAfterSec);
   }
 

@@ -1131,6 +1131,16 @@ export class MemoryRunStore implements RunStore {
     return [...this.projects].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).sort();
   }
 
+  async listRegisteredProjectsAllOwners(): Promise<OwnedRow<string>[]> {
+    return [...this.projects]
+      .map((key) => {
+        const separator = key.indexOf("\0");
+        return { ownerId: key.slice(0, separator), root: key.slice(separator + 1) };
+      })
+      .sort((a, b) => (a.ownerId === b.ownerId ? a.root.localeCompare(b.root) : a.ownerId.localeCompare(b.ownerId)))
+      .map(({ ownerId, root }) => ({ owner: ownerScope(ownerId), row: root }));
+  }
+
   async upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord> {
     const now = new Date().toISOString();
     const key = ownerKey(owner, input.id);
