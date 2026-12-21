@@ -42,7 +42,11 @@ Every `RunStore` call that reads or writes an owner's rows takes that owner firs
 - Ids are unique within an owner, not across owners: two owners may each have a trigger with the same id, a run with the same dispatch key, a submission with the same key and the same registered project path, and neither sees or changes the other's. A trigger's fires and adapter state belong to the owner that wrote them.
 - Host sweeps that need every owner call methods whose names say so, so a database store can run them under a separate, narrower role: `listRunsAllOwners(filter?)`, `listInterruptedStageExecutionsAllOwners()` and `listRegisteredProjectsAllOwners()` (every owner's registered project roots, for agent schedules and public web chat) return `OwnedRow<T>` items (`{ owner, row }`), and `readRunOwnerAllOwners(runId)` returns the owner of a run the Host knows only by id (browser session and profile-lock sweeps, and the HTTP and MCP guard that answers another owner's run as not found before a route's own checks).
 
+A store still accepts the same registered project path for two owners. The Host does not: `POST /api/projects` refuses a root another owner registered (`409 project_root_taken`), because a root's agent, function and channel files belong to the one owner that registered it ([Embedding a Host: Agents of several owners](embedding-a-host.md#agents-of-several-owners)).
+
 `defineRunStoreConformance` checks every call that takes a run id under the wrong owner, and the lists and sweeps.
+
+`AgentStorePort` is owner first too, except for public web chat link claims, which are Host-wide: `claimWebChatSlug(claim)` keeps the first claim on a slug across every owner and project and returns the claim that holds it (atomic: two concurrent claims never both win), `getWebChatSlugClaim(slug)` reads it, and `releaseWebChatSlug(owner, projectKey, agentId, slug)` gives it up only for the agent that holds it. `defineAgentStoreConformance` checks all three.
 
 ## Build run detail and run summary
 

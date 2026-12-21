@@ -2,6 +2,7 @@
   "src/blobs/localBlobStore.ts": "local adapter: the local owner's content is the namespace directory itself; other owners live under owners/<id>/",
   "src/identity/store.ts": "local adapter: the deprecated ConsumerIdentityStore binds the local identity database, which belongs to the local owner",
   "src/kernel/index.ts": "public export of stageflow/kernel under its own name",
+  "src/memory/host.ts": "local adapter: the local owner's memories are $STAGEFLOW_HOME/memories itself; other owners live under memories/.owners/<id>/, and a call with no request or run owner (the CLI) is the local owner's",
   "src/models/localModelAccess.ts": "local adapter: one Pi auth.json under $STAGEFLOW_HOME; other owners get MODEL_ACCESS_OWNER_UNSUPPORTED",
   "src/secrets/fileSecretSource.ts": "local adapter: credential files under $STAGEFLOW_HOME are the local owner's; other owners get SECRET_OWNER_UNSUPPORTED"
 }

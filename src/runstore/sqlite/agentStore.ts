@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { parseUiPart, type UiPart } from "../../artifacts/uiPart.js";
 import { agentDefinitionSchema, type AgentDefinition, type AgentIssue } from "../../config/loadAgent.js";
-import type { OwnerScope } from "../../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../../owner/ownerScope.js";
 import type {
   AgentApproval,
   AgentDefinitionRow,
@@ -36,6 +36,7 @@ import type {
   StartedTurn,
   StartTurnInput,
   TurnFinishPatch,
+  WebChatSlugClaim,
 } from "../../agents/storePort.js";
 
 const HIDE_EVAL = "source <> 'eval'";
@@ -542,6 +543,36 @@ export class SqliteAgentStore implements AgentStorePort {
 
   async setScheduleNextRun(owner: OwnerScope, projectKey: string, agentId: string, nextRunAt: string): Promise<void> {
     this.setScheduleNextRunSync(owner, projectKey, agentId, nextRunAt);
+  }
+
+  async claimWebChatSlug(claim: WebChatSlugClaim): Promise<WebChatSlugClaim> {
+    this.db
+      .prepare(
+        `INSERT INTO agent_web_chat_slugs (slug, owner_scope, project_key, agent_id, claimed_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (slug) DO NOTHING`,
+      )
+      .run(claim.slug, claim.owner.id, claim.projectKey, claim.agentId, claim.claimedAt);
+    const held = this.getWebChatSlugClaimSync(claim.slug);
+    if (!held) throw new Error("web chat slug claim missing");
+    return held;
+  }
+
+  async getWebChatSlugClaim(slug: string): Promise<WebChatSlugClaim | undefined> {
+    return this.getWebChatSlugClaimSync(slug);
+  }
+
+  async releaseWebChatSlug(owner: OwnerScope, projectKey: string, agentId: string, slug: string): Promise<void> {
+    this.db
+      .prepare(`DELETE FROM agent_web_chat_slugs WHERE slug = ? AND owner_scope = ? AND project_key = ? AND agent_id = ?`)
+      .run(slug, owner.id, projectKey, agentId);
+  }
+
+  private getWebChatSlugClaimSync(slug: string): WebChatSlugClaim | undefined {
+    const row = this.db
+      .prepare(`SELECT slug, owner_scope, project_key, agent_id, claimed_at FROM agent_web_chat_slugs WHERE slug = ?`)
+      .get(slug) as Row | undefined;
+    if (!row) return undefined;
+    return { slug: str(row.slug), owner: ownerScope(str(row.owner_scope)), projectKey: str(row.project_key), agentId: str(row.agent_id), claimedAt: str(row.claimed_at) };
   }
 
   async startTurn(owner: OwnerScope, input: StartTurnInput): Promise<StartedTurn> {

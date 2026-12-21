@@ -14,6 +14,8 @@ import {
   memoryCardFileName,
 } from "./ids.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { requestOwnerOr } from "../owner/context.js";
+import { LOCAL_OWNER, type OwnerScope } from "../owner/ownerScope.js";
 
 const MEMORY_SEARCH_MAX = 20;
 const CARD_FILE = /^[0-9a-f]{64}$/;
@@ -93,8 +95,26 @@ export function memoryHome(env: NodeJS.ProcessEnv = process.env): string {
   return globalStageflowHome();
 }
 
-export function memoryDir(home: string, id: string): string {
-  return path.join(home, "memories", id);
+/** Other owners' memories live here, under the memories folder, so the bash guard on that folder covers them too. */
+const OWNERS_DIR = ".owners";
+
+/**
+ * The folder holding one owner's memories. The local owner's are `$STAGEFLOW_HOME/memories/<id>`, as before;
+ * any other owner's are `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>` (an owner id is a safe path segment,
+ * and `.owners` is never a memory id).
+ */
+export function ownerMemoriesDir(home: string, owner: OwnerScope): string {
+  const root = path.join(home, "memories");
+  return owner.id === LOCAL_OWNER.id ? root : path.join(root, OWNERS_DIR, owner.id);
+}
+
+/** The owner a memory call acts for when none is given: the request's or run's owner, else the local owner (the CLI). */
+export function currentMemoryOwner(): OwnerScope {
+  return requestOwnerOr(LOCAL_OWNER);
+}
+
+function memoryDirIn(root: string, id: string): string {
+  return path.join(root, id);
 }
 
 function checkId(id: string): void {
@@ -122,9 +142,14 @@ function checkKey(key: string): string {
 
 type InspectResult = { ok: true; meta: MemoryMeta } | { ok: false; code: MemoryErrorCode };
 
-export function inspectMemorySync(home: string, id: string): InspectResult {
+/** Whether `owner`'s memory `id` exists and is readable. `owner` defaults to `currentMemoryOwner()`. */
+export function inspectMemorySync(home: string, id: string, owner: OwnerScope = currentMemoryOwner()): InspectResult {
+  return inspectMemoryIn(ownerMemoriesDir(home, owner), id);
+}
+
+function inspectMemoryIn(root: string, id: string): InspectResult {
   if (!isMemoryId(id)) return { ok: false, code: "MEMORY_INVALID_ID" };
-  const file = path.join(memoryDir(home, id), "memory.yaml");
+  const file = path.join(memoryDirIn(root, id), "memory.yaml");
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -155,10 +180,10 @@ function inspectYaml(id: string, text: string): InspectResult {
   return { ok: true, meta: { id, description: doc.description.trim() } };
 }
 
-function readMetaAt(home: string, id: string): Promise<MemoryMeta> {
+function readMetaAt(root: string, id: string): Promise<MemoryMeta> {
   return memoryAwait(async () => {
     checkId(id);
-    const file = path.join(memoryDir(home, id), "memory.yaml");
+    const file = path.join(memoryDirIn(root, id), "memory.yaml");
     let text: string;
     try {
       text = await readFile(file, "utf8");
@@ -298,14 +323,20 @@ function snippetFor(key: string, body: string, query: string): string {
   return source.slice(start, end);
 }
 
-export function createMemoryHost(home: string): MemoryHost {
+/**
+ * Memories under `home`, each call in the folder of the owner it acts for (`owner()`, default the request's or run's
+ * owner, else the local owner). One owner never lists, reads, attaches or overwrites another owner's memories.
+ */
+export function createMemoryHost(home: string, owner: () => OwnerScope = currentMemoryOwner): MemoryHost {
+  const rootOf = () => ownerMemoriesDir(home, owner());
   return {
     create(input) {
       return memoryAwait(async () => {
+        const root = rootOf();
         checkId(input.id);
         const description = checkDescription(input.description);
-        const dir = memoryDir(home, input.id);
-        await mkdir(path.join(home, "memories"), { recursive: true });
+        const dir = memoryDirIn(root, input.id);
+        await mkdir(root, { recursive: true });
         try {
           await mkdir(dir);
         } catch (error) {
@@ -329,18 +360,19 @@ export function createMemoryHost(home: string): MemoryHost {
 
     list() {
       return memoryAwait(async () => {
+        const root = rootOf();
         let names: string[];
         try {
-          names = await readdir(path.join(home, "memories"));
+          names = await readdir(root);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
           throw error;
         }
         const metas: MemoryListItem[] = [];
         for (const name of names) {
-          const inspected = inspectMemorySync(home, name);
+          const inspected = inspectMemoryIn(root, name);
           if (!inspected.ok) continue;
-          const cards = await currentCards(memoryDir(home, name));
+          const cards = await currentCards(memoryDirIn(root, name));
           metas.push({ id: inspected.meta.id, description: inspected.meta.description, cardCount: cards.length });
         }
         metas.sort((a, b) => a.id.localeCompare(b.id));
@@ -350,9 +382,10 @@ export function createMemoryHost(home: string): MemoryHost {
 
     read(id) {
       return memoryAwait(async () => {
-        await readMetaAt(home, id);
+        const root = rootOf();
+        await readMetaAt(root, id);
         try {
-          return await readFile(path.join(memoryDir(home, id), "body.md"), "utf8");
+          return await readFile(path.join(memoryDirIn(root, id), "body.md"), "utf8");
         } catch {
           throw new MemoryError("MEMORY_UNREADABLE");
         }
@@ -360,22 +393,24 @@ export function createMemoryHost(home: string): MemoryHost {
     },
 
     readMeta(id) {
-      return readMetaAt(home, id);
+      return readMetaAt(rootOf(), id);
     },
 
     replace(id, body) {
       return memoryAwait(async () => {
-        await readMetaAt(home, id);
+        const root = rootOf();
+        await readMetaAt(root, id);
         checkBody(body);
-        const dir = memoryDir(home, id);
+        const dir = memoryDirIn(root, id);
         await commitReplacing(dir, "body.md", COVER_PREVIOUS, body);
       });
     },
 
     readPreviousCover(id) {
       return memoryAwait(async () => {
-        await readMetaAt(home, id);
-        const text = await readKept(path.join(memoryDir(home, id), COVER_PREVIOUS));
+        const root = rootOf();
+        await readMetaAt(root, id);
+        const text = await readKept(path.join(memoryDirIn(root, id), COVER_PREVIOUS));
         if (text === null) throw new MemoryError("MEMORY_NO_PREVIOUS");
         return text;
       });
@@ -383,8 +418,9 @@ export function createMemoryHost(home: string): MemoryHost {
 
     addCard(id, key, body) {
       return memoryAwait(async () => {
-        const dir = memoryDir(home, id);
-        await readMetaAt(home, id);
+        const root = rootOf();
+        const dir = memoryDirIn(root, id);
+        await readMetaAt(root, id);
         const trimmed = checkKey(key);
         checkBody(body);
         const paths = cardPaths(dir, trimmed);
@@ -396,8 +432,9 @@ export function createMemoryHost(home: string): MemoryHost {
 
     updateCard(id, key, body) {
       return memoryAwait(async () => {
-        const dir = memoryDir(home, id);
-        await readMetaAt(home, id);
+        const root = rootOf();
+        const dir = memoryDirIn(root, id);
+        await readMetaAt(root, id);
         const trimmed = checkKey(key);
         checkBody(body);
         const paths = cardPaths(dir, trimmed);
@@ -408,9 +445,10 @@ export function createMemoryHost(home: string): MemoryHost {
 
     readCard(id, key) {
       return memoryAwait(async () => {
-        await readMetaAt(home, id);
+        const root = rootOf();
+        await readMetaAt(root, id);
         const trimmed = checkKey(key);
-        const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).current);
+        const card = await readCardFile(cardPaths(memoryDirIn(root, id), trimmed).current);
         if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
         return card.body;
       });
@@ -418,9 +456,10 @@ export function createMemoryHost(home: string): MemoryHost {
 
     readPreviousCard(id, key) {
       return memoryAwait(async () => {
-        await readMetaAt(home, id);
+        const root = rootOf();
+        await readMetaAt(root, id);
         const trimmed = checkKey(key);
-        const card = await readCardFile(cardPaths(memoryDir(home, id), trimmed).previous);
+        const card = await readCardFile(cardPaths(memoryDirIn(root, id), trimmed).previous);
         if (!card) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
         return card.body;
       });
@@ -428,8 +467,9 @@ export function createMemoryHost(home: string): MemoryHost {
 
     listCards(id) {
       return memoryAwait(async () => {
-        const dir = memoryDir(home, id);
-        await readMetaAt(home, id);
+        const root = rootOf();
+        const dir = memoryDirIn(root, id);
+        await readMetaAt(root, id);
         const keys = (await currentCards(dir)).map((card) => card.key);
         keys.sort((a, b) => a.localeCompare(b));
         return keys;
@@ -438,8 +478,9 @@ export function createMemoryHost(home: string): MemoryHost {
 
     searchCards(id, query) {
       return memoryAwait(async () => {
-        const dir = memoryDir(home, id);
-        await readMetaAt(home, id);
+        const root = rootOf();
+        const dir = memoryDirIn(root, id);
+        await readMetaAt(root, id);
         if (typeof query !== "string" || query.length === 0) return [];
         const needle = query.toLowerCase();
         const hits: MemoryCardHit[] = [];
@@ -454,8 +495,9 @@ export function createMemoryHost(home: string): MemoryHost {
 
     deleteCard(id, key) {
       return memoryAwait(async () => {
-        const dir = memoryDir(home, id);
-        await readMetaAt(home, id);
+        const root = rootOf();
+        const dir = memoryDirIn(root, id);
+        await readMetaAt(root, id);
         const trimmed = checkKey(key);
         const paths = cardPaths(dir, trimmed);
         if (!(await readCardFile(paths.current))) throw new MemoryError("MEMORY_CARD_NOT_FOUND");
@@ -470,6 +512,6 @@ export function createMemoryHost(home: string): MemoryHost {
   };
 }
 
-export function memoryHostFor(env: NodeJS.ProcessEnv = process.env): MemoryHost {
-  return createMemoryHost(memoryHome(env));
+export function memoryHostFor(env: NodeJS.ProcessEnv = process.env, owner?: () => OwnerScope): MemoryHost {
+  return createMemoryHost(memoryHome(env), owner);
 }

@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 import { z } from "zod";
 import type { McpToolDeps } from "../mcp/deps.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerDefaultRoot } from "../agents/requestRoot.js";
 import { checkAgentCaller, type ToolCaller } from "./guard.js";
 import { isOperatorOnlyTool, stageflowGrantId, TOOL_GROUPS, TOOL_META, TOOLSETS, toolsInToolset, type ToolMeta } from "./meta.js";
 import { recordMcpTools } from "./record.js";
@@ -55,7 +55,7 @@ export function buildToolkit(deps: McpToolDeps): ToolkitTool[] {
   const recorded = recordMcpTools(deps);
   const missing = recorded.filter((tool) => !(tool.name in TOOL_META)).map((tool) => tool.name);
   if (missing.length > 0) throw new Error(`Toolkit metadata missing for: ${missing.join(", ")}`);
-  const root = () => defaultAgentProjectRoot(deps.cwd);
+  const root = () => callerDefaultRoot(deps);
   return recorded.map((tool) => {
     const meta = TOOL_META[tool.name]!;
     return {
@@ -67,7 +67,9 @@ export function buildToolkit(deps: McpToolDeps): ToolkitTool[] {
       async run(args, ctx) {
         const raw = args as Record<string, unknown>;
         if (ctx.caller) {
-          const refused = await checkAgentCaller(tool.name, raw, ctx.caller, deps.agentService, root());
+          // An owner with no default root still reaches tools that take no root; those that need one refuse with project_root_required.
+          const callerRoot = await root().catch(() => undefined);
+          const refused = callerRoot === undefined ? null : await checkAgentCaller(tool.name, raw, ctx.caller, deps.agentService, callerRoot);
           if (refused) return { ok: false, text: JSON.stringify({ error: refused.message }) };
         }
         const parsed = tool.inputSchema ? tool.inputSchema.safeParse(args) : { success: true as const, data: args };

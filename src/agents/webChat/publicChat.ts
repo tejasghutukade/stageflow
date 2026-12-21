@@ -57,14 +57,19 @@ export type PublicChatOptions = {
 /** The agent a slug names, with the owner and root it belongs to. */
 type Resolved = { agentId: string; definition: AgentDefinition; projectRoot: string; owner: OwnerScope };
 
-/** One root's links: each slug with the agent it serves, or null for a link its agent holds but does not serve now. */
-type RootClaims = { owner: OwnerScope; slugs: Map<string, Resolved | null> };
+/** One root's link: the agent it serves (null while that agent does not serve it), and whether that agent holds its Host-wide claim. */
+type RootLink = { agentId: string; target: Resolved | null; held: boolean };
+
+/** One root's links, by slug. */
+type RootClaims = { owner: OwnerScope; projectRoot: string; slugs: Map<string, RootLink> };
 
 type SlugIndex = {
   at: number;
   changes: number;
-  /** Slug to agent; null for a link that is held but not served, or that more than one root claims. */
+  /** Slug to agent; null for a link that is held but not served, or that more than one root carries unclaimed. */
   slugs: Map<string, Resolved | null>;
+  /** Slugs whose agent holds the Host-wide claim: no unread root can hold them too. */
+  held: Set<string>;
   /** Each root's claims as last read, carried into the next build when that root cannot be read. */
   roots: Map<string, RootClaims>;
   /** Owners with a root never read successfully: their links are unknown, so another owner's slug might be theirs. */
@@ -547,8 +552,11 @@ export class PublicWebChat {
     const index = await this.slugIndex();
     const entry = index.slugs.get(slug);
     if (!entry) throw new WebChatError("web_chat.unavailable");
-    // A root that could not be read may hold this very link: serve it only when that root has the same owner.
-    for (const owner of index.unreadOwners) if (owner !== entry.owner.id) throw new WebChatError("web_chat.unavailable");
+    // A root that could not be read may carry this very link unclaimed: serve it only when that root has the same
+    // owner. A link its agent holds Host-wide is that agent's whatever an unread root carries.
+    if (!index.held.has(slug)) {
+      for (const owner of index.unreadOwners) if (owner !== entry.owner.id) throw new WebChatError("web_chat.unavailable");
+    }
     let value = entry;
     if (entry.definition.web_chat.access === "authenticated") {
       const fresh = await this.as(entry, () => this.options.service.findWebChatAgent(entry.projectRoot, slug));
@@ -608,30 +616,54 @@ export class PublicWebChat {
         else unreadOwners.add(root.owner.id);
       }
     }
-    const slugs = new Map<string, Resolved | null>();
+    const carriers = new Map<string, Array<{ root: RootClaims; link: RootLink }>>();
     for (const claims of rootClaims.values()) {
-      for (const [slug, target] of claims.slugs) {
-        // Across roots a shared slug names no one: a visitor must never reach an agent its link was not made for.
-        slugs.set(slug, slugs.has(slug) ? null : target);
+      for (const [slug, link] of claims.slugs) {
+        const list = carriers.get(slug) ?? [];
+        list.push({ root: claims, link });
+        carriers.set(slug, list);
       }
     }
-    this.index = { at, changes, slugs, roots: rootClaims, unreadOwners };
+    const slugs = new Map<string, Resolved | null>();
+    const held = new Set<string>();
+    for (const [slug, list] of carriers) {
+      // The agent holding the Host-wide claim serves the link: the first to claim it.
+      const holder = list.find((carrier) => carrier.link.held);
+      if (holder) {
+        slugs.set(slug, holder.link.target);
+        held.add(slug);
+        continue;
+      }
+      // A link from before claims were stored: claimed now when one agent alone carries it. Carried by agents in
+      // several roots it names no one, so a visitor never reaches an agent its link was not made for.
+      if (list.length === 1) {
+        const { root, link } = list[0]!;
+        const adopted = await this.as(root, () => this.options.service.adoptWebChatSlug(root.projectRoot, link.agentId, slug)).catch(() => false);
+        slugs.set(slug, adopted ? link.target : null);
+        if (adopted) held.add(slug);
+        continue;
+      }
+      slugs.set(slug, null);
+    }
+    this.index = { at, changes, slugs, held, roots: rootClaims, unreadOwners };
     return this.index;
   }
 
   private async readRoot(root: { owner: OwnerScope; projectRoot: string }): Promise<RootClaims> {
     const claims = await this.as(root, () => this.options.service.webChatSlugClaims(root.projectRoot));
-    const slugs = new Map<string, Resolved | null>();
+    const slugs = new Map<string, RootLink>();
     for (const claim of claims) {
       const slug = claim.definition.web_chat.slug!;
       const target = claim.servable
         ? { agentId: claim.agentId, definition: claim.definition, projectRoot: root.projectRoot, owner: root.owner }
         : null;
-      // Within one root the first agent serving a link keeps it, as before; a switched-off or archived agent still
-      // holds its link, so no other root can take it over.
-      if (!slugs.has(slug) || (slugs.get(slug) === null && target)) slugs.set(slug, target);
+      const link = { agentId: claim.agentId, target, held: claim.held };
+      // The holder of the claim keeps the link. Unclaimed, the first agent serving it keeps it, as before; a
+      // switched-off or archived agent still holds its link, so no other agent can take it over.
+      const existing = slugs.get(slug);
+      if (!existing || link.held || (!existing.held && existing.target === null && target)) slugs.set(slug, link);
     }
-    return { owner: root.owner, slugs };
+    return { owner: root.owner, projectRoot: root.projectRoot, slugs };
   }
 
   private async assertPublication(target: Resolved): Promise<void> {

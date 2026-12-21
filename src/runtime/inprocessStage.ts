@@ -60,7 +60,7 @@ export async function workerFallbackReason(
 /** Why this stage may not start on this Host (a local MCP server, its model or its agent backend is switched off), or undefined. */
 export async function stageCapabilityFailure(input: {
   stageId: string;
-  stage: Pick<LoadedStageConfig, "model" | "agent" | "mcp">;
+  stage: Pick<LoadedStageConfig, "model" | "agent" | "mcp" | "browser">;
   pipelineAgent: string | undefined;
   projectRoot: string;
 }): Promise<string | undefined> {
@@ -75,7 +75,7 @@ export async function stageCapabilityFailure(input: {
     pipeline: asAgentBackendId(input.pipelineAgent),
     stage: asAgentBackendId(input.stage.agent),
   });
-  const capability = unavailableStageCapability({ model: input.stage.model, backend });
+  const capability = unavailableStageCapability({ model: input.stage.model, backend, browser: input.stage.browser });
   return capability === undefined
     ? undefined
     : `${CAPABILITY_UNAVAILABLE_FINDING}: ${capabilityUnavailableMessage(capability, input.stageId)}`;

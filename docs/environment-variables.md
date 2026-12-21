@@ -59,7 +59,8 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_STAGE_ENV_ALLOW`, `STAGEFLOW_STAGE_ENV_PASSTHROUGH` | Extend the curated stage environment. See [Stage environment](migration-stage-environment.md) |
 | `STAGEFLOW_SECRET_REGISTRY` | Comma list of Host env names stages may declare under `secrets:` |
 | `STAGEFLOW_REQUIRE_PROVIDERS` | Providers that must be configured at boot |
-| `STAGEFLOW_DISABLED_CAPABILITIES` | Comma list of capabilities this Host does not offer: `provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `inbound_email`, `local_tool_servers`. An unknown id stops the Host at start (`config_invalid`). Unset keeps everything on. See [Host capabilities](host-capabilities.md) |
+| `STAGEFLOW_DISABLED_CAPABILITIES` | Comma list of capabilities this Host does not offer: `provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `browser_sessions`, `inbound_email`, `local_tool_servers`. An unknown id stops the Host at start (`config_invalid`). Unset keeps everything on. See [Host capabilities](host-capabilities.md) |
+| `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS` | `1`: the Host mints every public web chat link itself. A `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`); `slug: ""` still rotates it. Same as `createHost({ webChat: { generatedSlugsOnly: true } })`. See [Embedding a Host](embedding-a-host.md#agents-of-several-owners) |
 | `STAGEFLOW_PROVIDER_<NAME>_…` | Provider credentials. See [Providers](providers.md) |
 | `STAGEFLOW_AUTO_RESUME_INTERRUPTED`, `STAGEFLOW_MAX_AUTO_RESUMES` | Boot auto-resume of interrupted stages (off by default; cap 3) |
 | `STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS` | How long a retry waits for the root run to settle |

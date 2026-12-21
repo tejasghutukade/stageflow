@@ -586,7 +586,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
     let memory: StageMemory | undefined;
     if (definition.memories?.length) {
       try {
-        memory = await bindStageMemory(memoryHostFor(), definition.memories);
+        memory = await bindStageMemory(memoryHostFor(process.env, () => requestOwnerOr(options.owner)), definition.memories);
       } catch (error) {
         const code = error instanceof MemoryError ? error.code : "MEMORY_UNREADABLE";
         throw new AgentError("agent.invalid", `Memory could not be opened (${code})`);

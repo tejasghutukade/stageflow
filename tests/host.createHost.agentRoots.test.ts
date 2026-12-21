@@ -1,80 +1,29 @@
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
 import { AGENT_SCHEDULE_ROOTS_TIMER_ID, agentScheduleReconcileTimerId } from "../src/agents/scheduleSource.js";
 import { agentProjectKey } from "../src/agents/store.js";
-import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
-import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
-import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
-import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
-import { createHost, type CreateHostOptions, type HostStores, type OwnerResolver, type StageflowHost } from "../src/host/index.js";
-import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
-import type { ModelAccess } from "../src/models/modelAccess.js";
-import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
-import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
+import { LOCAL_OWNER, type OwnerScope } from "../src/owner/ownerScope.js";
 import { MemoryTimerStore } from "../src/timers/memoryTimerStore.js";
 import type { TimerRecord } from "../src/timers/timerStore.js";
+import {
+  ALICE,
+  BOB,
+  HOST_OWNER,
+  MODEL,
+  PROVIDER,
+  VISITOR,
+  caller,
+  ownerAgent,
+  poll,
+  project,
+  resolveOwner,
+  runCleanups,
+  startHost,
+  visitor,
+} from "./helpers/multiOwnerHost.js";
 import { withEnv } from "./helpers/withEnv.js";
 
-const PROVIDER = "faux-embedded";
-const MODEL = "agent-model";
-const OWNER_HEADER = "x-test-owner";
-const VISITOR = "visitor_aaaaaaaaaaaa";
-const HOST_OWNER = ownerScope("host");
-const ALICE = ownerScope("alice");
-const BOB = ownerScope("bob");
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-async function scratch(prefix: string): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), prefix));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-/** A writable project with an `agents/` folder, by its real path (registered roots are stored resolved). */
-async function project(prefix: string): Promise<string> {
-  const root = await realpath(await scratch(prefix));
-  await mkdir(path.join(root, "agents"));
-  return root;
-}
-
-/** Model access an embedding Host might give, served by a scripted fake: every call answers "hello back". */
-function stubModelAccess(): ModelAccess {
-  const faux = createFauxCore({ models: [{ id: MODEL, contextWindow: 100_000, maxTokens: 1000 }] });
-  faux.setResponses(Array.from({ length: 40 }, () => fauxAssistantMessage("hello back")));
-  return {
-    async openModelRuntime() {
-      const runtime = await ModelRuntime.create({ refreshOnCreate: false });
-      runtime.registerProvider(PROVIDER, {
-        api: faux.api,
-        streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
-        baseUrl: "http://localhost:0",
-        apiKey: "test",
-        models: [
-          {
-            id: MODEL,
-            name: MODEL,
-            contextWindow: 100_000,
-            maxTokens: 1000,
-            input: ["text" as const],
-            reasoning: false,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          },
-        ],
-      });
-      return runtime;
-    },
-  };
-}
+afterEach(runCleanups);
 
 /** Records every timer set and brings each agent schedule forward to now once, so a daily cron fires in the test. */
 class DueNowTimerStore extends MemoryTimerStore {
@@ -88,106 +37,6 @@ class DueNowTimerStore extends MemoryTimerStore {
       return super.set({ ...timer, dueAt: new Date().toISOString() });
     }
     return super.set(timer);
-  }
-}
-
-function memoryStores(workspaceRoot: string, agents: MemoryAgentStore, timers: MemoryTimerStore): HostStores {
-  const revisions = new MemoryRevisionStore(async (owner, projectKey, agentId, revision) =>
-    (await agents.getRevision(owner, projectKey, agentId, revision)) !== undefined,
-  );
-  const run = new MemoryRunStore({ workspaceRoot, revisions });
-  return {
-    run,
-    runEvents: new MemoryRunEventStore({ runs: run }),
-    revisions: run.revisions,
-    timers,
-    inboundEvents: new MemoryInboundEventStore(),
-    artifacts: new MemoryArtifactStore(),
-    agents,
-  };
-}
-
-/** A strict resolver: Host work is the "host" owner, a request names its owner or is refused. */
-const resolveOwner: OwnerResolver = ({ surface, request }) => {
-  if (surface === "system") return HOST_OWNER;
-  const id = request?.headers[OWNER_HEADER];
-  return typeof id === "string" ? ownerScope(id) : undefined;
-};
-
-async function startHost(
-  rootDir: string,
-  agents: MemoryAgentStore,
-  timers: MemoryTimerStore,
-  options: Partial<CreateHostOptions> = {},
-): Promise<StageflowHost> {
-  const host = await createHost({
-    rootDir,
-    cwd: rootDir,
-    listen: { port: 0 },
-    uiDistDir: path.join(rootDir, "no-ui"),
-    agent: scriptedFakeAgent([]),
-    blobs: new MemoryBlobStore(),
-    stores: memoryStores(await scratch("sf-agent-roots-ws-"), agents, timers),
-    modelAccess: stubModelAccess(),
-    ...options,
-  });
-  cleanups.push(() => host.close());
-  return host;
-}
-
-function caller(host: StageflowHost, owner?: OwnerScope) {
-  return async (method: string, route: string, body?: unknown) => {
-    const response = await fetch(`${host.url}${route}`, {
-      method,
-      headers: { "content-type": "application/json", ...(owner !== undefined ? { [OWNER_HEADER]: owner.id } : {}) },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    const text = await response.text();
-    return { status: response.status, body: (text.length > 0 ? JSON.parse(text) : {}) as Record<string, any> };
-  };
-}
-
-/** A visitor of the public chat: no owner header, no token. The slug is the credential. */
-function visitor(host: StageflowHost) {
-  return async (slug: string, suffix: string, init: { method?: string; body?: unknown } = {}) => {
-    const response = await fetch(`${host.url}/api/public/chat/${slug}${suffix}`, {
-      method: init.method ?? "GET",
-      headers: { "content-type": "application/json", "x-visitor-id": VISITOR },
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-    });
-    return { status: response.status, text: await response.text() };
-  };
-}
-
-/** Registers `root` for `owner` and creates an enabled agent there; returns its web chat slug. */
-async function ownerAgent(
-  host: StageflowHost,
-  owner: OwnerScope | undefined,
-  root: string,
-  overrides: Record<string, unknown> = {},
-): Promise<string> {
-  const call = caller(host, owner);
-  expect((await call("POST", "/api/projects", { project_root: root })).status).toBe(200);
-  const query = `?project_root=${encodeURIComponent(root)}`;
-  const created = await call("POST", `/api/agents${query}`, {
-    definition: {
-      id: "helper",
-      name: `Helper of ${owner?.id ?? "local"}`,
-      instructions: "Answer briefly.",
-      model: { id: `${PROVIDER}/${MODEL}` },
-      ...overrides,
-    },
-  });
-  expect(created.status, JSON.stringify(created.body)).toBe(201);
-  expect((await call("POST", `/api/agents/helper/enable${query}`)).status).toBe(200);
-  return created.body.definition.web_chat.slug as string;
-}
-
-async function poll(check: () => Promise<boolean>, label: string): Promise<void> {
-  const deadline = Date.now() + 20_000;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
@@ -277,7 +126,7 @@ describe("an embedded Host serving several owners, each with its own agent root"
     expect(JSON.parse((await pub(slugB, "/threads")).text).threads.map((t: { id: string }) => t.id)).toEqual([threads.bob]);
   });
 
-  it("refuses a slug that two owners' agents both claim rather than pick one", async () => {
+  it("keeps a slug with the owner that claimed it first and refuses it to the other", async () => {
     const agents = new MemoryAgentStore();
     const host = await startHost(await project("sf-agent-roots-host-"), agents, new MemoryTimerStore(), { resolveOwner });
     const slugA = await ownerAgent(host, ALICE, await project("sf-agent-roots-a-"));
@@ -285,10 +134,16 @@ describe("an embedded Host serving several owners, each with its own agent root"
     expect((await pub(slugA, "")).status).toBe(200);
 
     const rootB = await project("sf-agent-roots-b-");
-    await ownerAgent(host, BOB, rootB, { web_chat: { enabled: true, slug: slugA } });
-    const claimed = await pub(slugA, "/threads", { method: "POST" });
-    expect(claimed.status).toBe(404);
-    expect(JSON.parse(claimed.text)).toMatchObject({ code: "web_chat.unavailable" });
+    const asBob = caller(host, BOB);
+    expect((await asBob("POST", "/api/projects", { project_root: rootB })).status).toBe(200);
+    const refused = await asBob("POST", `/api/agents?project_root=${encodeURIComponent(rootB)}`, {
+      definition: { id: "helper", name: "Copy", instructions: "Hi.", model: { id: `${PROVIDER}/${MODEL}` }, web_chat: { enabled: true, slug: slugA } },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.issues).toEqual([expect.objectContaining({ path: "web_chat.slug", code: "web_chat.slug_taken" })]);
+    const made = await pub(slugA, "/threads", { method: "POST" });
+    expect(made.status, made.text).toBe(201);
+    expect(await agents.getSession(ALICE, JSON.parse(made.text).thread.id)).toBeDefined();
     expect((await agents.listSessions(BOB, agentProjectKey(rootB), "helper", { limit: 10 })).sessions).toEqual([]);
   });
 

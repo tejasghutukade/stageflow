@@ -973,7 +973,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new MemoryError("MEMORY_NOT_ATTACHED");
-              response = await runMemoryRequest(memoryHostFor(), stage.memories ?? [], memoryVerb, request.input);
+              response = await runMemoryRequest(memoryHostFor(process.env, () => input.owner), stage.memories ?? [], memoryVerb, request.input);
             } catch (error) {
               const code = error instanceof MemoryError ? error.code : "MEMORY_UNREADABLE";
               response = { error: { code } };

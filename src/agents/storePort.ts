@@ -94,6 +94,9 @@ export type CommitApprovalDecisionInput = {
   markExecuted: boolean;
 };
 
+/** Which agent holds a web chat link. Claims are Host-wide: one slug, one agent, across every owner and root. */
+export type WebChatSlugClaim = { slug: string; owner: OwnerScope; projectKey: string; agentId: string; claimedAt: string };
+
 /**
  * Agent tables. Every method is async and scoped to one owner. Multi-step writes that must
  * succeed or fail together are their own methods; there is no generic transaction callback.
@@ -169,6 +172,16 @@ export interface AgentStorePort {
   claimOutbound(owner: OwnerScope, sessionId: string, operationKey: string, now: string): Promise<"claimed" | OutboundSendState>;
   getScheduleNextRun(owner: OwnerScope, projectKey: string, agentId: string): Promise<string | undefined>;
   setScheduleNextRun(owner: OwnerScope, projectKey: string, agentId: string, nextRunAt: string): Promise<void>;
+  /**
+   * Claims a web chat slug for an agent, Host-wide. The first claim wins: when another agent (of any owner or root)
+   * already holds the slug, nothing changes and that claim is returned. Claiming a slug the agent holds is a no-op.
+   * Returns the claim that holds the slug afterwards. Atomic: two concurrent claims never both win.
+   */
+  claimWebChatSlug(claim: WebChatSlugClaim): Promise<WebChatSlugClaim>;
+  /** The claim on a slug, of any owner, or undefined. */
+  getWebChatSlugClaim(slug: string): Promise<WebChatSlugClaim | undefined>;
+  /** Gives up a slug, only when this owner's agent in this project holds it (a rotated link). */
+  releaseWebChatSlug(owner: OwnerScope, projectKey: string, agentId: string, slug: string): Promise<void>;
 
   /** Resume a running turn or open a new one, with its user message, in one transaction. */
   startTurn(owner: OwnerScope, input: StartTurnInput): Promise<StartedTurn>;

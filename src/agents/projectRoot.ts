@@ -1,4 +1,4 @@
-import { accessSync, constants, realpathSync } from "node:fs";
+import { accessSync, constants, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
@@ -55,4 +55,19 @@ export function catalogAgentRoots(input: {
     }
     return roots;
   };
+}
+
+/** A root's real path, so the same directory reached by two spellings compares equal. A missing root keys by its resolved path. */
+export function realProjectRoot(projectRoot: string): string {
+  const resolved = path.resolve(projectRoot);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/** Creates a project root an embedding Host named for an owner, so it can be registered. */
+export function ensureProjectRootDirectory(projectRoot: string): void {
+  mkdirSync(projectRoot, { recursive: true });
 }

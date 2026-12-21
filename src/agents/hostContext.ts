@@ -30,6 +30,7 @@ import type { ModelAccess } from "../models/modelAccess.js";
 import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
 import { defaultAgentProjectRoot, type AgentRootsSource } from "./projectRoot.js";
+import type { OwnerRoots } from "./ownerRoots.js";
 import { PublicWebChat } from "./webChat/publicChat.js";
 import type { FunctionInvoker } from "../functions/invoke.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
@@ -113,6 +114,10 @@ export async function createAgentHostContext(options: {
   /** The agent roots public web chat looks slugs up in (`catalogAgentRoots` unless an embedding Host gives its own). */
   agentRoots: AgentRootsSource;
   hostOwner: OwnerScope;
+  /** Which owner each project root's agent files belong to. Absent: every root is open to every owner. */
+  ownerRoots?: OwnerRoots;
+  /** The Host mints every web chat link; supplied ones are refused (`AgentService` `generatedSlugsOnly`). */
+  generatedSlugsOnly?: boolean;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
   consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
@@ -151,6 +156,7 @@ export async function createAgentHostContext(options: {
     McpToolDeps,
     | "manager"
     | "store"
+    | "ownerRoots"
     | "agentDir"
     | "providerAuthContext"
     | "projectRoot"
@@ -165,10 +171,10 @@ export async function createAgentHostContext(options: {
   >;
 }): Promise<AgentHostContext> {
   const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
-  const functions = options.functions.forOwner(options.hostOwner);
-  // Artifacts belong to the request's owner; work no request started (recovery, timers, listeners) uses the Host owner.
-  // Functions stay pinned to the Host owner, as AGENTS.md documents for the agent host.
+  // Artifacts and functions belong to the request's owner (for a schedule fire or public web chat, the agent's owner);
+  // work no request started (recovery, timers, listeners) uses the Host owner.
   const currentOwner = () => requestOwnerOr(options.hostOwner);
+  const functions = options.functions.forOwner(currentOwner);
   const connection = options.connection;
   const required = <T>(given: T | undefined, sqlite: (db: NonNullable<typeof connection>) => T, name: string): T => {
     if (given !== undefined) return given;
@@ -179,6 +185,8 @@ export async function createAgentHostContext(options: {
   const artifactStore = required(options.artifacts?.store, sqliteArtifactStore, "an artifact store");
   const service = new AgentService({
     owner: options.hostOwner,
+    ...(options.generatedSlugsOnly ? { generatedSlugsOnly: true } : {}),
+    ...(options.ownerRoots ? { ownsRoot: (owner: OwnerScope, root: string) => options.ownerRoots!.owns(owner, root) } : {}),
     store: agentStore,
     inboundEvents: required(options.inboundEvents, (db) => new SqliteInboundEventStore(db), "an inbound event store"),
     channels: required(options.revisions, (db) => new SqliteRevisionStore(db), "a revision store"),

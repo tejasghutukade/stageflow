@@ -128,15 +128,29 @@ export class FunctionService {
   private readonly now: () => Date;
   private readonly tails = new Map<string, Promise<unknown>>();
 
-  constructor(options: { store: FunctionStorePort; owner?: OwnerScope; now?: () => Date }) {
+  /** Whether an owner may keep function files in a project root (`OwnerRoots.owns`). Absent: every root is open. */
+  readonly ownsRoot: ((owner: OwnerScope, projectRoot: string) => Promise<boolean>) | undefined;
+  private readonly ownerSource: (() => OwnerScope) | undefined;
+
+  constructor(options: {
+    store: FunctionStorePort;
+    /** The owner every call acts for, whatever request or run it serves. */
+    owner?: OwnerScope;
+    /** The owner each call acts for, asked on every call. Ignored when `owner` is given. */
+    ownerSource?: () => OwnerScope;
+    now?: () => Date;
+    ownsRoot?: (owner: OwnerScope, projectRoot: string) => Promise<boolean>;
+  }) {
     this.store = options.store;
     this.fixedOwner = options.owner;
+    this.ownerSource = options.ownerSource;
+    this.ownsRoot = options.ownsRoot;
     this.now = options.now ?? (() => new Date());
   }
 
   /** The owner given at construction, else the owner of the request or run this call serves. */
   get owner(): OwnerScope {
-    return this.fixedOwner ?? getRequestOwner();
+    return this.fixedOwner ?? this.ownerSource?.() ?? getRequestOwner();
   }
 
   private iso(): string {
@@ -158,6 +172,10 @@ export class FunctionService {
   }
 
   private async sync(projectRoot: string): Promise<void> {
+    if (this.ownsRoot && !(await this.ownsRoot(this.owner, projectRoot))) {
+      // Another owner's root reads as empty-handed: nothing in it exists for this owner.
+      throw new FunctionError("function.not_found", "This project root belongs to another owner");
+    }
     const projectKey = agentProjectKey(projectRoot);
     const directory = path.join(projectRoot, "functions");
     let names: string[];

@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentRoot } from "../src/agents/projectRoot.js";
 import { AgentService } from "../src/agents/service.js";
+import { agentProjectKey } from "../src/agents/store.js";
 import { PublicWebChat } from "../src/agents/webChat/publicChat.js";
 import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER, ownerScope, type OwnerScope } from "../src/owner/ownerScope.js";
@@ -39,6 +40,14 @@ async function liveAgent(fixture: AgentsFixture, owner: OwnerScope, root: string
     await fixture.service.create(root, agentInput(id, { web_chat: { enabled: true, ...webChat } }), { source: "console" });
     await fixture.service.setEnabled(root, id, true, { source: "console" });
   });
+}
+
+/** A hand-written agent file that copies a link: the only way left to try one, since create and save refuse it. */
+async function copycatFile(root: string, id: string, slug: string): Promise<void> {
+  await writeFile(
+    path.join(root, "agents", `${id}.agent.yaml`),
+    `id: ${id}\nname: Copy\ninstructions: Hi.\nenabled: true\nweb_chat:\n  enabled: true\n  slug: ${slug}\n`,
+  );
 }
 
 /** GET /api/public/chat/<slug>: the agent's name, or the status the surface answered. */
@@ -77,7 +86,11 @@ describe("public web chat across several owners' agent roots", () => {
     expect((await info(chat, SLUG)).body.agent.name).toBe("Agent helper");
 
     await runWithOwner(ALICE, () => fixture.service.setEnabled(rootA, "helper", false, { source: "console" }));
-    await liveAgent(fixture, BOB, rootB, "copycat", { slug: SLUG });
+    await expect(liveAgent(fixture, BOB, rootB, "copycat", { slug: SLUG })).rejects.toMatchObject({
+      code: "agent.invalid",
+      issues: [expect.objectContaining({ code: "web_chat.slug_taken" })],
+    });
+    await copycatFile(rootB, "copycat", SLUG);
     advance();
     expect(await info(chat, SLUG)).toMatchObject({ status: 404, body: { code: "web_chat.unavailable" } });
 
@@ -95,30 +108,46 @@ describe("public web chat across several owners' agent roots", () => {
     });
     expect((await info(chat, SLUG)).status).toBe(200);
 
-    await liveAgent(fixture, BOB, rootB, "copycat", { slug: SLUG });
+    await copycatFile(rootB, "copycat", SLUG);
     await chmod(path.join(rootA, "agents"), 0o000);
     advance();
-    expect(await info(chat, SLUG)).toMatchObject({ status: 404, body: { code: "web_chat.unavailable" } });
+    // Alice holds the link Host-wide: it keeps reaching her agent while her root cannot be read.
+    expect(await info(chat, SLUG)).toMatchObject({ status: 200, body: { agent: { name: "Agent helper" } } });
     expect(errors.some((message) => message.includes("could not read an agent root"))).toBe(true);
   });
 
-  it("blocks other owners' links while a root that was never read cannot be read", async () => {
+  it("serves links their agents hold while a root that was never read cannot be read, and none that root may hold", async () => {
     const { fixture, rootA, rootB } = await setup();
     await liveAgent(fixture, ALICE, rootA, "helper", { slug: SLUG });
-    await liveAgent(fixture, BOB, rootB, "copycat", { slug: SLUG });
+    await copycatFile(rootB, "copycat", SLUG);
     const ownSlug = "bobsownslugabcdefg";
     await liveAgent(fixture, BOB, rootB, "own", { slug: ownSlug });
     await chmod(path.join(rootA, "agents"), 0o000);
     const { chat, advance } = surface(fixture, async () => [{ owner: ALICE, projectRoot: rootA }, { owner: BOB, projectRoot: rootB }], {
       logError: () => undefined,
     });
+    // Alice's link is not known yet, and Bob's copy of it never serves; Bob's own claimed link does.
     expect((await info(chat, SLUG)).status).toBe(404);
-    expect((await info(chat, ownSlug)).status).toBe(404);
+    expect((await info(chat, ownSlug)).status).toBe(200);
 
     await chmod(path.join(rootA, "agents"), 0o755);
     advance();
     expect((await info(chat, ownSlug)).status).toBe(200);
-    expect((await info(chat, SLUG)).status).toBe(404);
+    expect(await info(chat, SLUG)).toMatchObject({ status: 200, body: { agent: { name: "Agent helper" } } });
+  });
+
+  it("claims a link saved before claims were stored the first time the index reads it", async () => {
+    const { fixture, rootA, rootB } = await setup();
+    await liveAgent(fixture, ALICE, rootA, "helper", { slug: SLUG });
+    await liveAgent(fixture, BOB, rootB, "solo", { slug: "bobssolosluglegacy" });
+    // As if both links were saved before this Host stored claims.
+    await fixture.store.releaseWebChatSlug(ALICE, agentProjectKey(rootA), "helper", SLUG);
+    await fixture.store.releaseWebChatSlug(BOB, agentProjectKey(rootB), "solo", "bobssolosluglegacy");
+    const { chat } = surface(fixture, async () => [{ owner: ALICE, projectRoot: rootA }, { owner: BOB, projectRoot: rootB }]);
+    expect((await info(chat, "bobssolosluglegacy")).status).toBe(200);
+    expect(await fixture.store.getWebChatSlugClaim("bobssolosluglegacy")).toMatchObject({ owner: BOB, agentId: "solo" });
+    expect((await info(chat, SLUG)).status).toBe(200);
+    expect(await fixture.store.getWebChatSlugClaim(SLUG)).toMatchObject({ owner: ALICE, agentId: "helper" });
   });
 
   it("serves the last index when the root list cannot be read, and does not read a failing list on every request", async () => {

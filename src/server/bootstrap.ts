@@ -1,4 +1,4 @@
-import { isCapabilityEnabled } from "./hostCapabilities.js";
+import { isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import "../telemetry/installEnvSnapshot.js";
@@ -57,7 +57,7 @@ import {
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { consoleStageBrowserSupport } from "../browser/stageBrowserEnv.js";
 import { storedBrowserOwners } from "../runtime/browserOwners.js";
-import { createHostProfileCatalog, type ProfileCatalog } from "../browser/profileCatalog.js";
+import { createHostProfileCatalog, createOwnerProfileCatalog, type ProfileCatalog } from "../browser/profileCatalog.js";
 import { createRunLiveness } from "../browser/runLiveness.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { SessionArtifactScope } from "../artifacts/sessionScope.js";
@@ -134,7 +134,9 @@ import { createInternalAgentCaseRunner } from "../evals/runner/internalAgentCase
 import { describeInternalAgents, internalAgentsVisible } from "../operatorAgent/internalAgents.js";
 import type { OperatorAgentHost } from "../operatorAgent/types.js";
 import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
+import { requestOwnerOr } from "../owner/context.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
+import { OwnerRoots, type DefaultProjectRootFor } from "../agents/ownerRoots.js";
 import type { AgentStorePort } from "../agents/storePort.js";
 import { catalogAgentRoots, type AgentRootsSource } from "../agents/projectRoot.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
@@ -222,6 +224,13 @@ export type StageflowHostOptions = {
    * owner's default agent root, then every owner's registered projects (`catalogAgentRoots`).
    */
   agentRoots?: AgentRootsSource;
+  /**
+   * The project root an owner other than the Host owner gets when it names none, for agents, functions and channels.
+   * Default: none, and such a request is refused with `project_root_required`.
+   */
+  defaultProjectRoot?: DefaultProjectRootFor;
+  /** Public web chat: `generatedSlugsOnly` refuses links an author or a file chooses (`STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`). */
+  webChat?: { generatedSlugsOnly?: boolean };
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -322,6 +331,8 @@ export type StageflowHostBootstrap = {
   agentHost?: AgentHostContext;
   /** The agent roots schedules and public web chat serve. Absent when the Host cannot serve. */
   agentRoots?: AgentRootsSource;
+  /** Which owner each project root's agent, function and channel files belong to. */
+  ownerRoots?: OwnerRoots;
   /** Shared function catalog for HTTP and MCP. */
   functionService?: import("../functions/service.js").FunctionService;
   /** Shared function executor for HTTP and MCP. */
@@ -728,7 +739,15 @@ export async function bootstrapStageflowHost(
   const stageBrowser = options.browser ?? consoleStageBrowserSupport(storedBrowserOwners(store, hostOwner));
   const functionRuntime = createHostFunctionRuntime();
   bindHostFunctionRuntime(rawStore.functions, functionRuntime);
-  const functionService = new FunctionService({ store: rawStore.functions });
+  // Each memory call acts for the request's or run's owner; Host work no request started acts for the Host owner.
+  const hostMemories = memoryHostFor(process.env, () => requestOwnerOr(hostOwner));
+  const ownerRoots = new OwnerRoots({
+    hostOwner,
+    cwd,
+    store,
+    ...(options.defaultProjectRoot ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
+  });
+  const functionService = new FunctionService({ store: rawStore.functions, ownsRoot: (owner, root) => ownerRoots.owns(owner, root) });
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
   // An injected agent store wins; with neither it nor SQLite the Host has no agents (routes answer 503).
@@ -1049,14 +1068,18 @@ export async function bootstrapStageflowHost(
       });
   consumerIdentity?.init();
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
-  const agentRoots =
+  // Only roots their owner owns are served: another owner's root, or a root two owners registered, is left out.
+  const agentRoots = ownerRoots.ownedRoots(
     options.agentRoots ??
-    catalogAgentRoots({ hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() });
+      catalogAgentRoots({ hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() }),
+  );
   const agentHost =
     agentStore !== undefined
       ? await createAgentHostContext({
           hostOwner,
           agentRoots,
+          ownerRoots,
+          generatedSlugsOnly: options.webChat?.generatedSlugsOnly === true || env.STAGEFLOW_WEB_CHAT_GENERATED_SLUGS === "1",
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),
@@ -1078,10 +1101,11 @@ export async function bootstrapStageflowHost(
           toolkitDeps: {
             manager,
             store,
+            ownerRoots,
             agentDir,
             projectRoot: rootDir,
             channels,
-            memories: memoryHostFor(),
+            memories: hostMemories,
             evalRunManager,
             ...(providerAuthContext ? { providerAuthContext } : {}),
             ...(providerBoot !== undefined ? { providerBoot } : {}),
@@ -1133,10 +1157,11 @@ export async function bootstrapStageflowHost(
       agentDir,
       runChangeBus,
       providerAuthContext,
+      ownerRoots,
       projectRoot: rootDir,
       evalRunManager,
       channels,
-      memories: memoryHostFor(),
+      memories: hostMemories,
       modelCatalog,
       ...(agentHost
         ? {
@@ -1206,17 +1231,27 @@ export async function bootstrapStageflowHost(
     secretSource,
     secrets: channelSecrets,
     inboundEvents,
-    browserProfiles: createHostProfileCatalog({
-      support: stageBrowser,
-      scope: hostOwner.id,
-      isRunLive: createRunLiveness(store),
-      pinnedByConfig: new Set(Object.keys(hostConfig?.browserProfileHosts ?? {})),
-    }),
-    memories: memoryHostFor(),
+    // Saved logins of the request's owner (the scope its runs' stages use); none when the operator switched browser sessions off.
+    ...(isCapabilityDisabledByHost("browser_sessions")
+      ? {}
+      : {
+          browserProfiles: createOwnerProfileCatalog(
+            (scope) =>
+              createHostProfileCatalog({
+                support: stageBrowser,
+                scope,
+                isRunLive: createRunLiveness(store),
+                pinnedByConfig: new Set(Object.keys(hostConfig?.browserProfileHosts ?? {})),
+              }),
+            () => requestOwnerOr(hostOwner).id,
+          ),
+        }),
+    memories: hostMemories,
     storeFilesystem,
     workspaceCatalog,
     ...(agentHost ? { agentHost } : {}),
     agentRoots,
+    ownerRoots,
     ...(functionService ? { functionService } : {}),
     ...(functionInvoker ? { functionInvoker } : {}),
     ...(consumerIdentity ? { consumerIdentity } : {}),

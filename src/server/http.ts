@@ -38,7 +38,7 @@ import { WorkshopChatSessionRegistry } from "../workshop/chatTurn.js";
 import { resolveWorkshopSessionStoreRoot, InvalidWorkshopSessionIdError } from "../workshop/sessionStore.js";
 import { resolveWorkshopBuildStoreRoot, InvalidWorkshopBuildIdError } from "../workshop/buildStore.js";
 import { resolveAgentPort, type AgentPort } from "../operatorAgent/index.js";
-import { catalogPathErrorBody, CatalogPathError, resolveCatalogStartInput, resolveWritableCatalogRoot } from "../config/catalogRelativePath.js";
+import { catalogPathErrorBody, CatalogPathError } from "../config/catalogRelativePath.js";
 import { sqliteConnectionFromStore, type RunStoreKind } from "../runstore/createStore.js";
 import { BackupError, resolveBackupDownloadPath } from "../runstore/backup.js";
 import { globalStageflowHome } from "../project/globalHome.js";
@@ -47,7 +47,8 @@ import type { RunManager } from "../runtime/runManager.js";
 import type { RunChangeBus } from "../runtime/runChangeBus.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import { handleEmailRoutes } from "./emailRoutes.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { OwnerRoots } from "../agents/ownerRoots.js";
+import { resolveOwnerFileRoot } from "../agents/requestRoot.js";
 import { PublicWebChat } from "../agents/webChat/publicChat.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
@@ -68,7 +69,7 @@ import { handleIdentitySetupRoutes } from "./identitySetupRoutes.js";
 import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
-import { capabilityDisabledBody, isCapabilityEnabled } from "./hostCapabilities.js";
+import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
 import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
@@ -144,6 +145,8 @@ export type UiServerOptions = {
   artifactStore?: StageflowHostOptions["artifactStore"];
   agentStore?: StageflowHostOptions["agentStore"];
   agentRoots?: StageflowHostOptions["agentRoots"];
+  defaultProjectRoot?: StageflowHostOptions["defaultProjectRoot"];
+  webChat?: StageflowHostOptions["webChat"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -234,6 +237,8 @@ export type OperatorRouteDeps = {
   hostOwner: OwnerScope;
   /** Agent roots schedules and public web chat serve (`StageflowHostBootstrap.agentRoots`). Default: `catalogAgentRoots`. */
   agentRoots?: AgentRootsSource;
+  /** Which owner each project root belongs to (`StageflowHostBootstrap.ownerRoots`). Default: one on `store`, `hostOwner` and `cwd`. */
+  ownerRoots?: OwnerRoots;
   manager: RunManager;
   store: RunStore;
   cwd: string;
@@ -336,9 +341,21 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
     evalServices,
   } = deps;
   const agentConnection = injectedHost ? undefined : sqliteConnectionFromStore(store);
-  const agentRoots =
+  const ownerRoots = deps.ownerRoots ?? new OwnerRoots({ hostOwner: deps.hostOwner, cwd, store });
+  const agentRoots = ownerRoots.ownedRoots(
     deps.agentRoots ??
-    catalogAgentRoots({ hostOwner: deps.hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() });
+      catalogAgentRoots({ hostOwner: deps.hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() }),
+  );
+  /** The root an /api/agents or /api/functions request acts on: `?project_root=`, else the request owner's default. */
+  const requestFileRoot = (url: URL, method: string): Promise<string> =>
+    resolveOwnerFileRoot({
+      ownerRoots,
+      store,
+      cwd,
+      owner: getRequestOwner(),
+      requested: url.searchParams.get("project_root") ?? undefined,
+      write: method !== "GET",
+    });
   const agentHost =
     injectedHost ??
     (agentConnection
@@ -417,6 +434,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
       guideDeps: {
         manager,
         store,
+        ownerRoots,
         cwd,
         agentDir,
         projectRoot: guideWriteRoot(rootDir, deps.workspaceCatalogState),
@@ -590,14 +608,8 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
                 ...(channelAgentStore ? { agents: channelAgentStore } : {}),
                 json,
                 readJsonBody,
-                resolveProjectRoot: async (requested, write) => {
-                  const fallback = defaultAgentProjectRoot(cwd);
-                  if (requested === undefined || path.resolve(requested) === path.resolve(fallback)) return fallback;
-                  const resolved = write
-                    ? await resolveWritableCatalogRoot({ store, bootCwd: cwd }, requested)
-                    : await resolveCatalogStartInput({ store, bootCwd: cwd }, requested);
-                  return resolved.wireRoot.path;
-                },
+                resolveProjectRoot: (requested, write) =>
+                  resolveOwnerFileRoot({ ownerRoots, store, cwd, owner: getRequestOwner(), requested, write }),
                 ...(agentHost
                   ? { syncAgent: async (projectRoot: string, agentId: string) => { await agentHost.service.get(projectRoot, agentId); } }
                   : {}),
@@ -614,47 +626,32 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         }
         if (pathname === "/api/agents" || pathname.startsWith("/api/agents/")) {
           if (!agentHost) { json(res, 503, { code: "agent.store_unavailable" }); return true; }
-          // Default: the Host's own project. An explicit project_root must be a known catalog root
-          // (writable for writes); its filesystem path, not its wire id, is where agents/ lives.
-          let agentProjectRoot = defaultAgentProjectRoot(cwd);
-          const requestedRoot = url.searchParams.get("project_root");
-          if (requestedRoot !== null && path.resolve(requestedRoot) !== path.resolve(agentProjectRoot)) {
-            try {
-              const resolved = await runsGetCall(() =>
-                method === "GET"
-                  ? resolveCatalogStartInput({ store, bootCwd: cwd }, requestedRoot)
-                  : resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedRoot),
-              );
-              agentProjectRoot = resolved.wireRoot.path;
-            } catch (err) {
-              if (err instanceof CatalogPathError) {
-                json(res, 400, catalogPathErrorBody(err));
-                return true;
-              }
-              throw err;
+          // Default: the owner's default root (the Host's own project for the Host owner). An explicit project_root
+          // must be a known catalog root of this owner (writable for writes); its filesystem path, not its wire id,
+          // is where agents/ lives.
+          let agentProjectRoot: string;
+          try {
+            agentProjectRoot = await runsGetCall(() => requestFileRoot(url, method));
+          } catch (err) {
+            if (err instanceof CatalogPathError) {
+              json(res, 400, catalogPathErrorBody(err));
+              return true;
             }
+            throw err;
           }
           if (await runsGetCall(() => handleAgentRoutes(req, method, pathname, agentHost, agentProjectRoot, res, json))) return true;
         }
         if (pathname === "/api/functions" || pathname.startsWith("/api/functions/")) {
           if (!deps.functionService) { json(res, 503, { code: "function.store_unavailable" }); return true; }
-          let functionProjectRoot = defaultAgentProjectRoot(cwd);
-          const requestedFunctionRoot = url.searchParams.get("project_root");
-          if (requestedFunctionRoot !== null && path.resolve(requestedFunctionRoot) !== path.resolve(functionProjectRoot)) {
-            try {
-              const resolved = await runsGetCall(() =>
-                method === "GET"
-                  ? resolveCatalogStartInput({ store, bootCwd: cwd }, requestedFunctionRoot)
-                  : resolveWritableCatalogRoot({ store, bootCwd: cwd }, requestedFunctionRoot),
-              );
-              functionProjectRoot = resolved.wireRoot.path;
-            } catch (err) {
-              if (err instanceof CatalogPathError) {
-                json(res, 400, catalogPathErrorBody(err));
-                return true;
-              }
-              throw err;
+          let functionProjectRoot: string;
+          try {
+            functionProjectRoot = await runsGetCall(() => requestFileRoot(url, method));
+          } catch (err) {
+            if (err instanceof CatalogPathError) {
+              json(res, 400, catalogPathErrorBody(err));
+              return true;
             }
+            throw err;
           }
           if (await runsGetCall(() => handleFunctionRoutes(req, method, pathname, deps.functionService!, functionProjectRoot, res, json, deps.functionInvoker))) return true;
         }
@@ -706,6 +703,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         }
         if (pathname === "/api/browser/profiles" || pathname.startsWith("/api/browser/profiles/")) {
           if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
+          if (isCapabilityDisabledByHost("browser_sessions")) { json(res, 403, capabilityDisabledBody("browser_sessions")); return true; }
           if (!boot.browserProfiles) { json(res, 503, { code: "browser_profiles_unavailable" }); return true; }
           if (await runsGetCall(() => handleBrowserProfileRoutes(method, pathname, boot.browserProfiles!, res, json))) return true;
         }
@@ -748,7 +746,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           return true;
         }
 
-        if (await handleProjectRoutes(req, method, pathname, { store }, res, json)) return true;
+        if (await handleProjectRoutes(req, method, pathname, { store, ownerRoots }, res, json)) return true;
         if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog }, res, json)) return true;
         if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState }, res, json)) return true;
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
@@ -954,6 +952,7 @@ async function launchUiServer(
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
           hostOwner: boot.hostOwner,
           ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
+          ...(boot.ownerRoots ? { ownerRoots: boot.ownerRoots } : {}),
           modelAccess: boot.modelAccess,
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,

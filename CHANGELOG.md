@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- On an embedded Host serving several owners, the Host owner's default agent root was shared by every owner: another owner could list and read the agents in it, instructions included, and archiving one deleted its file. A project root's agent, function and catalog channel files now belong to one owner. The Host owner's default root and the workspace catalog belong to the Host owner. A registered root belongs to the owner that registered it, and `POST /api/projects` refuses a root another owner holds, or the Host owner's default root, with `409 project_root_taken`. A request of another owner that names no `project_root` (`/api/agents`, `/api/functions`, `/api/channels`, the MCP agent, function, `publish_channel` and `validate` tools, the agent toolkit and the Guide) is refused with `400 project_root_required`; naming another owner's root or the workspace is `400 project_root_not_owned`. The agent and function services refuse such a root themselves (`agent.not_found`, `function.not_found`), so its files are never read into, written for or deleted by another owner. Agent schedules and public web chat leave out roots their owner does not own, including roots `createHost({ agentRoots })` lists. A root two owners registered before this change belongs to neither of them. A plain local Host is unchanged. See [Embedding a Host: Agents of several owners](docs/embedding-a-host.md#agents-of-several-owners).
+- Web chat links are claimed across the Host, and the first claim wins. Before, an owner could take another owner's public chat link down by giving an agent the same slug. Creating or saving an agent with a link another agent holds is `422 agent.invalid` with the issue `web_chat.slug_taken`, which never says who holds it. An agent file that names such a link is kept with the issue, its link is not served, and the rest of its root syncs. A link stays claimed while its agent is switched off or archived, and rotating it gives it up. SQLite migration 047 claims every existing link for the agent that carried it first.
+- Memories were shared by every owner (#285). Each owner now has its own: the local owner's stay under `$STAGEFLOW_HOME/memories/<id>`, any other owner's are under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. Memory routes, MCP tools, stage memory and agent memory attach act for the owner of the request or run. On an embedded Host whose Host owner is not the local owner, memories made before this change stay with the local owner.
+- Saved browser logins (`/api/browser/profiles`) were the Host owner's for every request (#286). They are now the request owner's, the scope its stages already use.
+
+### Fixed
+- An owner's agents pin and call that owner's functions. The agent host acted for the Host owner, so another owner's agent with function tools pinned the Host owner's functions or failed to open a session.
+
+### Added
+- `browser_sessions` can be switched off with `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` (#286): it is reported `disabled_by_host`, `/api/browser/profiles` answers `403 capability_disabled`, and a stage with `browser:` fails validation and launch with `stage.capability_unavailable`.
+- `stageflow/host`: `createHost({ defaultProjectRoot })` names the project root an owner other than the Host owner gets when a request names none. It is created if missing and registered for that owner on first use.
+- `stageflow/host`: `createHost({ webChat: { generatedSlugsOnly: true } })`, or `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`, makes the Host mint every web chat link: a chosen `web_chat.slug` that is not the agent's current link is refused with `web_chat.slug_not_generated`, and `slug: ""` still rotates it.
+- `AgentStorePort.claimWebChatSlug(claim)`, `getWebChatSlugClaim(slug)` and `releaseWebChatSlug(owner, projectKey, agentId, slug)`: Host-wide web chat link claims. These are new required methods, a breaking change for `AgentStorePort` implementations outside Core; `defineAgentStoreConformance` checks them. `MemoryAgentStore` and the SQLite store implement them. A store without stored claims for existing links gets them claimed lazily by the public chat index, for a link one agent alone carries.
+
 ## [0.73.48] - 2026-12-20
 
 ### Fixed

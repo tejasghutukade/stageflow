@@ -7,12 +7,13 @@ import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffec
 import { isTrustedLocalHttpRequest } from "./allowedHosts.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 import { getRequestOwner } from "../owner/context.js";
+import { isOwnerRootError, type OwnerRoots } from "../agents/ownerRoots.js";
 
 export async function handleProjectRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { store: RunStore },
+  deps: { store: RunStore; ownerRoots?: OwnerRoots },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -52,14 +53,21 @@ export async function handleProjectRoutes(
       return true;
     }
     try {
-      const registered = await runEffect(
-      Effect.gen(function* () {
-        const runStore = yield* RunStoreService;
-        return yield* runStore.ensureProject(getRequestOwner(), projectRoot);
-      }).pipe(Effect.provide(runStoreFromInstance(store))),
-    );
+      const ownerRoots = deps.ownerRoots;
+      const registered = ownerRoots
+        ? await runsGetCall(() => ownerRoots.register(getRequestOwner(), projectRoot))
+        : await runEffect(
+            Effect.gen(function* () {
+              const runStore = yield* RunStoreService;
+              return yield* runStore.ensureProject(getRequestOwner(), projectRoot);
+            }).pipe(Effect.provide(runStoreFromInstance(store))),
+          );
       json(res, 200, { project_root: registered });
     } catch (err) {
+      if (isOwnerRootError(err)) {
+        json(res, 409, { error: err.message, code: err.code });
+        return true;
+      }
       const message = err instanceof Error ? err.message : String(err);
       json(res, 400, {
         error: message,

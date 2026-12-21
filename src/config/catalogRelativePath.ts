@@ -8,7 +8,9 @@ export type CatalogPathErrorCode =
   | "absolute_path_not_allowed"
   | "path_outside_project_root"
   | "unknown_project_root"
-  | "catalog_root_read_only";
+  | "catalog_root_read_only"
+  | "project_root_required"
+  | "project_root_not_owned";
 
 export class CatalogPathError extends Error {
   declare readonly _tag: "CatalogPathError";

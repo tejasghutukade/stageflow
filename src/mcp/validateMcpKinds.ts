@@ -5,7 +5,7 @@ import { runEffect } from "../effect/runEffect.js";
 import { CatalogSourceError } from "../config/catalogSource.js";
 import { PipelineValidationError } from "../runtime/pipelineValidationError.js";
 import { PipelinePreflightError } from "../runtime/pipelineRunner.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerDefaultRoot } from "../agents/requestRoot.js";
 import type { AgentService } from "../agents/service.js";
 import type { ChannelService } from "../channels/service.js";
 import {
@@ -238,7 +238,13 @@ async function runValidateDraft(deps: McpToolDeps, input: ValidateInput) {
 async function runValidateAgent(deps: McpToolDeps, input: ValidateInput) {
   const service = deps.agentService as AgentService | undefined;
   if (!service) return textResult({ error: "agentService unavailable", status: 503 }, true);
-  const root = defaultAgentProjectRoot(deps.cwd);
+  let root: string;
+  try {
+    root = await validateDep(() => callerDefaultRoot(deps));
+  } catch (error) {
+    if (error instanceof CatalogPathError) return textResult(catalogPathErrorBody(error), true);
+    throw error;
+  }
   return textResult(await validateDep(() => service.validate(root, input.definition!)));
 }
 

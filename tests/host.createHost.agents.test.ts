@@ -270,16 +270,25 @@ describe("createHost({ stores: { agents } })", () => {
         modelAccess: fakeModelAccess().modelAccess,
         resolveOwner,
       });
-      expect((await caller(host, alice)("POST", "/api/agents", { definition: definition() })).status).toBe(201);
-      await caller(host, alice)("POST", "/api/agents/helper/enable");
-      const chat = await caller(host, alice)("POST", "/api/agents/helper/chat", { message: "hi" });
+      // Alice keeps her agents in a root of her own: the Host's default root is the Host owner's.
+      const aliceRoot = await project();
+      expect((await caller(host, alice)("POST", "/api/projects", { project_root: aliceRoot })).status).toBe(200);
+      const at = `?project_root=${encodeURIComponent(aliceRoot)}`;
+      expect((await caller(host, alice)("POST", "/api/agents", { definition: definition() })).status).toBe(400);
+      expect((await caller(host, alice)("POST", `/api/agents${at}`, { definition: definition() })).status).toBe(201);
+      await caller(host, alice)("POST", `/api/agents/helper/enable${at}`);
+      const chat = await caller(host, alice)("POST", `/api/agents/helper/chat${at}`, { message: "hi" });
       expect(chat.status, JSON.stringify(chat.body)).toBe(200);
       const sessionId = chat.body.session.id as string;
 
       expect(await agents.getSession(alice, sessionId)).toBeDefined();
       expect(await agents.getSession(bob, sessionId)).toBeUndefined();
-      expect((await caller(host, bob)("GET", `/api/agents/helper/sessions/${sessionId}`)).status).toBe(404);
-      expect((await caller(host, bob)("GET", "/api/agents/sessions?limit=10")).body.sessions).toEqual([]);
+      expect((await caller(host, bob)("GET", `/api/agents/helper/sessions/${sessionId}`)).body.code).toBe("project_root_required");
+      const bobRoot = await project();
+      expect((await caller(host, bob)("POST", "/api/projects", { project_root: bobRoot })).status).toBe(200);
+      const bobAt = `?project_root=${encodeURIComponent(bobRoot)}`;
+      expect((await caller(host, bob)("GET", `/api/agents/helper/sessions/${sessionId}${bobAt}`)).status).toBe(404);
+      expect((await caller(host, bob)("GET", `/api/agents/sessions${bobAt}&limit=10`)).body.sessions).toEqual([]);
     }
   });
 
@@ -304,14 +313,16 @@ describe("createHost({ stores: { agents } })", () => {
       resolveOwner,
     });
     const asAlice = caller(host, alice);
-    // Registered projects are per owner: alice registers the project her agents publish into.
-    expect((await asAlice("POST", "/api/projects", { project_root: root })).status).toBe(200);
-    const created = await asAlice("POST", "/api/agents", {
+    // Registered projects are per owner: alice registers the project her agents live in and publish into.
+    const aliceRoot = await project();
+    expect((await asAlice("POST", "/api/projects", { project_root: aliceRoot })).status).toBe(200);
+    const at = `?project_root=${encodeURIComponent(aliceRoot)}`;
+    const created = await asAlice("POST", `/api/agents${at}`, {
       definition: definition({ tools: { stageflow: { groups: ["artifacts.write"] } } }),
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    await asAlice("POST", "/api/agents/helper/enable");
-    const chat = await asAlice("POST", "/api/agents/helper/chat", { message: "publish the weekly note" });
+    await asAlice("POST", `/api/agents/helper/enable${at}`);
+    const chat = await asAlice("POST", `/api/agents/helper/chat${at}`, { message: "publish the weekly note" });
     expect(chat.status, JSON.stringify(chat.body)).toBe(200);
     expect(chat.body.messages.at(-1).text).toBe("published");
 

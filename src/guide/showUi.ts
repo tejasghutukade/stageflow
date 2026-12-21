@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { z } from "zod";
 import { isAgentError } from "../agents/errors.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerDefaultRoot } from "../agents/requestRoot.js";
 import { loadDraftPackage, loadTaskArtifact, validateDraftPackage, type DraftPackage } from "../config/draftPackage.js";
 import { stageFilenameStem } from "../config/stageFilenameStem.js";
 import { listTasksMultiProject } from "../config/multiProjectCatalog.js";
@@ -230,7 +230,7 @@ type ResourceUi = Extract<GuideUi, { component: "resource" }>;
 
 async function agentResource(deps: McpToolDeps, id: string): Promise<Omit<ResourceUi, "component" | "title">> {
   if (!deps.agentService) throw new GuideUiError("guide.ui_unavailable");
-  const { agent } = await deps.agentService.get(defaultAgentProjectRoot(deps.cwd), id);
+  const { agent } = await deps.agentService.get(await callerDefaultRoot(deps), id);
   return {
     kind: "agent",
     fields: fields([

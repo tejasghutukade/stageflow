@@ -18,11 +18,11 @@ export function operatorToolResult(result: GenUiToolResult): OperatorToolResult 
   return { ok: false, content, error: result.code };
 }
 
-export function toOperatorTool<C>(spec: GenUiToolSpec, surfaceFor: (ctx: C) => Surface): GenUiOperatorTool<C> {
+export function toOperatorTool<C>(spec: GenUiToolSpec, surfaceFor: (ctx: C) => Surface | Promise<Surface>): GenUiOperatorTool<C> {
   return {
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,
-    handler: async (args, ctx) => operatorToolResult(await spec.handler(args, surfaceFor(ctx))),
+    handler: async (args, ctx) => operatorToolResult(await spec.handler(args, await surfaceFor(ctx))),
   };
 }

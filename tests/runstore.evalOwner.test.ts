@@ -128,7 +128,7 @@ describe("migration 043 (eval owner)", () => {
   it("gives every existing eval row the local owner and keeps numbering, versions and vocabulary", async () => {
     const db = storeAt42();
     applyPendingMigrations(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(46);
+    expect(db.pragma("user_version", { simple: true })).toBe(47);
     for (const table of [
       "eval_runs",
       "eval_run_counters",

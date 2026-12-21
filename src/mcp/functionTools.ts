@@ -2,12 +2,10 @@ import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerFileRoot } from "../agents/requestRoot.js";
 import {
   CatalogPathError,
   catalogPathErrorBody,
-  resolveCatalogStartInput,
-  resolveWritableCatalogRoot,
 } from "../config/catalogRelativePath.js";
 import type { FunctionInvoker } from "../functions/invoke.js";
 import { isFunctionError } from "../functions/service.js";
@@ -74,14 +72,10 @@ function schemaError(message: string) {
 
 export function registerFunctionTools(server: McpServer, deps: McpToolDeps): void {
   const service = () => required(deps);
-  const roots = { store: deps.store, bootCwd: deps.cwd };
   const catalogRoot =
     (writable: boolean) =>
     async (wire: string | undefined): Promise<string> => {
-      if (wire === undefined) return defaultAgentProjectRoot(deps.cwd);
-      const resolve = writable ? resolveWritableCatalogRoot : resolveCatalogStartInput;
-      const { wireRoot } = await functionDep(() => resolve(roots, wire));
-      return wireRoot.path;
+      return functionDep(() => callerFileRoot(deps, wire, writable));
     };
   const readRoot = catalogRoot(false);
   const writeRoot = catalogRoot(true);
