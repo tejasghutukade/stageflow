@@ -69,6 +69,8 @@ type Live = {
   events: RunEventStore;
   tail: Promise<void>;
   executor?: StageExecutorPort;
+  /** Loops waiting on running attempts, woken when an operator action is appended. */
+  nudged: Set<() => void>;
 };
 
 /**
@@ -155,6 +157,8 @@ export class NextEngineHost {
       abandonStage({ store: events, owner: live.ctx.owner, runId, stageInstanceId: stageId, at: now() }),
     );
     if (failed) return failed;
+    // The loop running the stage reads the abandon now and stops the stage's session.
+    for (const wake of [...live.nudged]) wake();
     await this.follow(runId, false);
     return { ok: true, runId, stageId };
   }
@@ -247,6 +251,7 @@ export class NextEngineHost {
       controller: new AbortController(),
       events: this.openStore(ctx),
       tail: Promise.resolve(),
+      nudged: new Set(),
     };
     this.live.set(ctx.runId, created);
     return created;
@@ -361,6 +366,12 @@ export class NextEngineHost {
         clock: now,
         maxActiveStages: Number.isInteger(ctx.maxActiveStages) && ctx.maxActiveStages >= 1 ? ctx.maxActiveStages : 1,
         signal: live.controller.signal,
+        nudge: {
+          subscribe: (listener) => {
+            live.nudged.add(listener);
+            return () => live.nudged.delete(listener);
+          },
+        },
         skipGates: ctx.skipGates === true,
       });
       status = result.status;

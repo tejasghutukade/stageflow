@@ -83,6 +83,7 @@ import { OwnerTriggerSources } from "../runtime/ownerTriggerSources.js";
 import { OwnerChannelServices } from "../channels/ownerChannels.js";
 import { OwnerConsumerIdentities } from "../identity/ownerIdentities.js";
 import { OwnerA2aEndpoints } from "../a2a/ownerEndpoints.js";
+import { withDeclaredArtifactIndex } from "../artifacts/indexDeclared.js";
 import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { MemoryInboundEventStore, type InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -692,6 +693,8 @@ export async function bootstrapStageflowHost(
   let stopEmailSource: () => void = () => {};
   try {
   let rawStore: RunStore;
+  /** The artifact store an injected run store's declared deliverables go to, once it is known below. */
+  let declaredArtifactStore: ArtifactStorePort | undefined;
   let sqliteConnection: Database.Database | undefined;
   const storeRootDir = options.store
     ? (options.rootDir ?? ctx.globalHome)
@@ -702,6 +705,8 @@ export async function bootstrapStageflowHost(
   if (options.store) {
     rawStore = withRevisionStore(options.store, options.revisions);
     sqliteConnection = sqliteConnectionFromStore(rawStore);
+    // The SQLite store indexes declared deliverables in writeEnvelope; any other store gets them indexed here.
+    if (sqliteConnection === undefined) rawStore = withDeclaredArtifactIndex(rawStore, () => declaredArtifactStore);
     const hookable = rawStore as RunStore & {
       setOnRunTerminal?: (hook: RunTerminalHook) => void;
     };
@@ -771,6 +776,7 @@ export async function bootstrapStageflowHost(
   const functionService = new FunctionService({ store: rawStore.functions, rootAccess: (owner, root) => ownerRoots.access(owner, root) });
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
+  declaredArtifactStore = artifactStore;
   // An injected agent store wins; with neither it nor SQLite the Host has no agents (routes answer 503).
   const agentStore =
     options.agentStore ?? (sqliteConnection !== undefined ? new SqliteAgentStore(sqliteConnection) : undefined);

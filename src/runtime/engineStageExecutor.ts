@@ -1,3 +1,6 @@
+import type { SchedulingHalt } from "./workGate.js";
+import { RUN_CANCELLED_REASON } from "../engine/engineLoop.js";
+import { STAGE_ABANDONED_REASON } from "../engine/decide.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
 import { STAGE_TIMEOUT_REASON_PREFIX } from "../agent/stageTimeout.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
@@ -90,6 +93,17 @@ async function runCaptured(
   const states = new Map<string, "pending" | "active" | "waiting" | "succeeded" | "failed" | "skipped">();
   const activeCount: StageAttemptActiveCount = { n: 1 };
   let captured: Captured | undefined;
+  // The attempt's stop (the run cancelled, or its stage abandoned) stops the session it opened: a stage run in the
+  // Host through the abort the launch registers, one in a worker process through the launcher.
+  const halt: SchedulingHalt = { halted: false, hostShutdown: false };
+  const stopSession = (): void => {
+    if (signal.reason !== RUN_CANCELLED_REASON && signal.reason !== STAGE_ABANDONED_REASON) return;
+    halt.halted = true;
+    for (const abort of halt.stageAborts?.values() ?? []) abort.abort(signal.reason);
+    void deps.stageProcessLauncher?.cancelStage(deps.runId, stageId).catch(() => undefined);
+  };
+  if (!signal.aborted) signal.addEventListener("abort", stopSession, { once: true });
+  try {
   await launchStageAttempt({
     stageId,
     dag,
@@ -116,7 +130,7 @@ async function runCaptured(
     checkoutRoot: deps.checkoutRoot,
     hitl: deps.hitl,
     feedbackSchedule: scheduleFor(stageId, attempt, carry),
-    schedulingHalt: signal.aborted ? { halted: true, hostShutdown: true } : undefined,
+    schedulingHalt: signal.aborted ? { halted: true, hostShutdown: true } : halt,
     stageProcessLauncher: deps.stageProcessLauncher,
     functionRouteInvoker: deps.functionRouteInvoker,
     workerMode: deps.executionMode !== "process",
@@ -137,6 +151,9 @@ async function runCaptured(
     retryBlockedStage: async () => false,
     notifyRetryRootTerminal: () => undefined,
   });
+  } finally {
+    signal.removeEventListener("abort", stopSession);
+  }
   if (signal.aborted) return { status: "failed", reason: "run cancelled", code: "CANCELLED" };
   if (states.get(stageId) === "waiting") {
     return { status: "waiting", gates: await openGates(deps, stageId, attempt) };
