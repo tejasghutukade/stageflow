@@ -31,6 +31,7 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "a2a.yaml", kind: "copy", reason: "A2A configuration (never a token)" },
   { path: "mcp/.mcp.json", kind: "copy", reason: "MCP servers added in Settings (references, never token values)" },
   { path: "agents/pi-sessions/", kind: "copy", reason: "agent conversation transcripts" },
+  { path: "agents/author-sessions/", kind: "copy", reason: "Agent Author sessions and unsaved drafts" },
   { path: "workshop/builds/", kind: "copy", reason: "Workshop drafts" },
   { path: "workshop/sessions/", kind: "copy", reason: "Workshop chats" },
   { path: ".stageflow/channel-sends.json", kind: "copy", reason: "channel send ledger" },

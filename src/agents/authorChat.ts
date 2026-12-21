@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { resolveWorkshopModel } from "../workshop/modelSettings.js";
 import {
-  createAuthorSession,
-  readAuthorSession,
-  saveAuthorSession,
+  createFileAuthorSessionStore,
+  currentAuthorOwner,
+  startAuthorSession,
+  storeAuthorSession,
   type AuthorSessionRecord,
+  type AuthorSessionStorePort,
 } from "./authorSessionStore.js";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { describeChanges, type SummaryLine } from "./definitionSummary.js";
 import {
   AGENT_AUTHOR_PROFILE_ID,
@@ -26,6 +29,10 @@ export type AgentAuthorTurnResult = {
 };
 
 export type AgentAuthorChat = {
+  /** Where sessions and drafts are kept, per owner. */
+  readonly store: AuthorSessionStorePort;
+  /** The owner a call acts for: the request's. */
+  owner(): OwnerScope;
   /** Agent Author turns running now; the Host reports it so a hosted VM is not put to sleep mid-turn. */
   turnsInFlight(): number;
   forgetSession(sessionId: string): void;
@@ -38,7 +45,7 @@ export type AgentAuthorChat = {
     /** Composer override. Blank uses the same default as Workshop chat. */
     model?: string | null;
   }): Promise<AgentAuthorTurnResult>;
-  undoTurn(sessionId: string): AgentAuthorDraft;
+  undoTurn(sessionId: string): Promise<AgentAuthorDraft>;
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -83,28 +90,39 @@ function mergeTurnDraft(start: AgentAuthorDraft, end: AgentAuthorDraft, disk: Ag
   return next;
 }
 
-export function createAgentAuthorChat(): AgentAuthorChat {
+export function createAgentAuthorChat(
+  options: { store?: AuthorSessionStorePort; owner?: () => OwnerScope } = {},
+): AgentAuthorChat {
+  const store = options.store ?? createFileAuthorSessionStore();
+  const ownerOf = options.owner ?? currentAuthorOwner;
+  // Open sessions are kept per owner, so one owner never reaches another's by its id.
   const sessions = new Map<string, OperatorAgentSession>();
+  const keyOf = (sessionId: string) => `${ownerOf().id}\0${sessionId}`;
+  const readAuthorSession = async (sessionId: string) => (await store.get(ownerOf(), sessionId)) ?? null;
+  const saveAuthorSession = (record: AuthorSessionRecord) => storeAuthorSession(store, ownerOf(), record);
   let authorTurnsInFlight = 0;
 
   return {
+    store,
+    owner: ownerOf,
     turnsInFlight() {
       return authorTurnsInFlight;
     },
 
     forgetSession(sessionId: string) {
-      const session = sessions.get(sessionId);
+      const key = keyOf(sessionId);
+      const session = sessions.get(key);
       if (!session) return;
       session.close();
-      sessions.delete(sessionId);
+      sessions.delete(key);
     },
 
     async runTurn(input) {
       const message = input.message.trim();
       if (!message) throw new Error("agent.invalid");
       let sessionId = input.sessionId?.trim();
-      let record = sessionId ? readAuthorSession(sessionId) : null;
-      let session = sessionId ? sessions.get(sessionId) : undefined;
+      let record = sessionId ? await readAuthorSession(sessionId) : null;
+      let session = sessionId ? sessions.get(keyOf(sessionId)) : undefined;
       if (sessionId && !session && !record) throw new Error("agent.session_not_found");
       const posted = createAgentAuthorContext({
         projectRoot: input.projectRoot,
@@ -113,11 +131,11 @@ export function createAgentAuthorChat(): AgentAuthorChat {
       if (!record) {
         const draft = readAgentAuthorDraft(posted);
         if (!sessionId) {
-          record = createAuthorSession({ draft, model: input.model ?? undefined });
+          record = await startAuthorSession(store, ownerOf(), { draft, ...(input.model ? { model: input.model } : {}) });
           sessionId = record.id;
         } else {
           const now = new Date().toISOString();
-          record = saveAuthorSession({
+          record = await saveAuthorSession({
             version: 1,
             id: sessionId,
             createdAt: now,
@@ -134,7 +152,7 @@ export function createAgentAuthorChat(): AgentAuthorChat {
           profileId: AGENT_AUTHOR_PROFILE_ID,
           context: posted,
         });
-        sessions.set(sessionId, session);
+        sessions.set(keyOf(sessionId), session);
         if (record.transcript.length > 0) {
           await session.prepareRestart?.(
             record.transcript.map((entry) => ({ role: entry.role, text: entry.text })),
@@ -159,11 +177,11 @@ export function createAgentAuthorChat(): AgentAuthorChat {
       const error = events.find((event) => event.type === "error");
       const draft = readAgentAuthorDraft(session.getContext());
       const summaryLines = describeChanges(before, draft);
-      const latest = readAuthorSession(sessionId);
+      const latest = await readAuthorSession(sessionId);
       if (!latest) throw new Error("agent.session_not_found");
       const merged = mergeTurnDraft(before, draft, latest.draft);
       const now = new Date().toISOString();
-      const saved = saveAuthorSession({
+      const saved = await saveAuthorSession({
         ...latest,
         draft: merged,
         ...(input.model?.trim() ? { model: input.model.trim() } : {}),
@@ -187,23 +205,23 @@ export function createAgentAuthorChat(): AgentAuthorChat {
       };
     },
 
-    undoTurn(sessionId: string) {
-      const session = sessions.get(sessionId);
+    async undoTurn(sessionId: string) {
+      const session = sessions.get(keyOf(sessionId));
       if (!session) throw new Error("agent.session_not_found");
       const undone = session.undoMutation();
       if (!undone.ok) throw new Error(undone.reason === "conflict" ? "agent.conflict" : "agent.invalid");
       const context = session.getContext();
       if (!isAgentAuthorContext(context)) throw new Error("agent.invalid");
       const draft = readAgentAuthorDraft(context);
-      const record = readAuthorSession(sessionId);
-      if (record) saveAuthorSession({ ...record, draft });
+      const record = await readAuthorSession(sessionId);
+      if (record) await saveAuthorSession({ ...record, draft });
       return draft;
     },
   };
 }
 
-export function authorSessionForApi(sessionId: string): AuthorSessionRecord {
-  const record = readAuthorSession(sessionId);
+export async function authorSessionForApi(chat: Pick<AgentAuthorChat, "store" | "owner">, sessionId: string): Promise<AuthorSessionRecord> {
+  const record = await chat.store.get(chat.owner(), sessionId);
   if (!record) throw new Error("agent.session_not_found");
   return record;
 }

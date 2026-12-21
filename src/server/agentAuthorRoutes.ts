@@ -7,11 +7,9 @@ import {
   type AgentAuthorChat,
 } from "../agents/authorChat.js";
 import {
-  createAuthorSession,
-  deleteAuthorSession,
-  listAuthorDrafts,
-  readAuthorSession,
-  saveAuthorSession,
+  listOwnerAuthorDrafts,
+  startAuthorSession,
+  storeAuthorSession,
 } from "../agents/authorSessionStore.js";
 import { parseWorkshopModel } from "../workshop/modelSettings.js";
 import type { OperatorAgentHost } from "../operatorAgent/index.js";
@@ -70,26 +68,26 @@ export async function handleAgentAuthorRoutes(
       json(res, 400, { code: "agent.invalid" });
       return true;
     }
-    json(res, 200, createAuthorSession({
+    json(res, 200, await startAuthorSession(authorChat.store, authorChat.owner(), {
       draft: parseAgentAuthorDraft(body.draft),
-      ...(parseWorkshopModel(body.model) ? { model: parseWorkshopModel(body.model) } : {}),
+      ...(parseWorkshopModel(body.model) ? { model: parseWorkshopModel(body.model)! } : {}),
     }));
     return true;
   }
   if (sessions && method === "GET") {
-    json(res, 200, { drafts: listAuthorDrafts() });
+    json(res, 200, { drafts: await listOwnerAuthorDrafts(authorChat.store, authorChat.owner()) });
     return true;
   }
   if (sessionMatch && (method === "GET" || method === "PUT" || method === "DELETE")) {
     const sessionId = decodePathSegment(sessionMatch[1] ?? "");
     try {
       if (method === "GET") {
-        json(res, 200, authorSessionForApi(sessionId));
+        json(res, 200, await authorSessionForApi(authorChat, sessionId));
         return true;
       }
       if (method === "DELETE") {
         authorChat.forgetSession(sessionId);
-        if (!deleteAuthorSession(sessionId)) {
+        if (!(await authorChat.store.delete(authorChat.owner(), sessionId))) {
           json(res, 404, { code: "agent.session_not_found" });
           return true;
         }
@@ -101,12 +99,12 @@ export async function handleAgentAuthorRoutes(
         json(res, 400, { code: "agent.invalid" });
         return true;
       }
-      const current = readAuthorSession(sessionId);
+      const current = await authorChat.store.get(authorChat.owner(), sessionId);
       if (!current) {
         json(res, 404, { code: "agent.session_not_found" });
         return true;
       }
-      json(res, 200, saveAuthorSession({ ...current, draft: parseAgentAuthorDraft(body.draft) }));
+      json(res, 200, await storeAuthorSession(authorChat.store, authorChat.owner(), { ...current, draft: parseAgentAuthorDraft(body.draft) }));
     } catch (err) {
       const code = err instanceof Error ? err.message : "agent.internal";
       json(res, code === "agent.session_not_found" ? 404 : 400, { code: code.startsWith("agent.") ? code : "agent.internal" });
@@ -130,7 +128,7 @@ export async function handleAgentAuthorRoutes(
         json(res, 400, { code: "agent.invalid" });
         return true;
       }
-      json(res, 200, { draft: authorChat.undoTurn(sessionId) });
+      json(res, 200, { draft: await authorChat.undoTurn(sessionId) });
       return true;
     }
     const message = typeof body.message === "string" ? body.message : "";

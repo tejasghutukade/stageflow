@@ -62,6 +62,12 @@ import { resolveFunctionTools, type FunctionToolInvoker, type ResolvedFunctionTo
 
 export type PiRuntimeOptions = {
   cwd: string;
+  /**
+   * Keep a Pi session file per session under `$STAGEFLOW_HOME/agents/pi-sessions` (default true). The files are a
+   * transcript only: a session is rebuilt from the agent store's messages, never from them. A Host whose agent store
+   * is injected keeps none, so nothing of a conversation lives on its local disk.
+   */
+  sessionFiles?: boolean;
   agentDir: string;
   /** Owner of sessions opened outside a request. Inside a request, that request's owner is used. */
   owner: OwnerScope;
@@ -235,8 +241,8 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       skillPaths.push(skill.filePath);
     }
 
-    const sessionDir = path.join(globalStageflowHome(), "agents", "pi-sessions");
-    await mkdir(sessionDir, { recursive: true });
+    const sessionDir = options.sessionFiles === false ? undefined : path.join(globalStageflowHome(), "agents", "pi-sessions");
+    if (sessionDir !== undefined) await mkdir(sessionDir, { recursive: true });
     const tools = createAgentToolExecutor({
       owner,
       sessionId: input.sessionId ?? `${input.purpose}:${randomUUID()}`,
@@ -252,7 +258,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       modelRef: modelId,
       cwd: projectRoot,
       agentDir: options.agentDir,
-      sessionManager: SessionManager.create(projectRoot, sessionDir),
+      sessionManager: sessionDir === undefined ? SessionManager.inMemory(projectRoot) : SessionManager.create(projectRoot, sessionDir),
       systemPrompt: input.systemPrompt,
       context: { workingState: input.workingState !== false },
       leadingExtensions: (wiring) => [

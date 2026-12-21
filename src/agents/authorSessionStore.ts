@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { globalStageflowHome } from "../project/globalHome.js";
+import { requestOwnerOr } from "../owner/context.js";
+import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import type { SummaryLine } from "./definitionSummary.js";
 import type { AgentAuthorDraft } from "../operatorAgent/index.js";
 
@@ -181,6 +184,125 @@ export function listAuthorDrafts(storeRoot = globalStageflowHome()): AuthorDraft
       messages: record.transcript.length,
     });
   }
+  drafts.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  return drafts;
+}
+
+/**
+ * Where an Agent Author session and its draft are kept, per owner. A Host whose disk does not outlive it passes its
+ * own (`createHost({ stores: { authorSessions } })`); `defineAuthorSessionStoreConformance` checks one.
+ */
+export interface AuthorSessionStorePort {
+  /** `owner`'s session, or undefined when `owner` has none with this id. */
+  get(owner: OwnerScope, sessionId: string): Promise<AuthorSessionRecord | undefined>;
+  /** Saves `record` as `owner`'s, replacing the session with the same id. */
+  put(owner: OwnerScope, record: AuthorSessionRecord): Promise<void>;
+  /** Removes `owner`'s session; false when it had none. */
+  delete(owner: OwnerScope, sessionId: string): Promise<boolean>;
+  /** Every session of `owner`. */
+  list(owner: OwnerScope): Promise<AuthorSessionRecord[]>;
+}
+
+/** The owner Agent Author work runs for when none is given: the request's, else the local owner (the CLI). */
+export function currentAuthorOwner(): OwnerScope {
+  return requestOwnerOr(LOCAL_OWNER);
+}
+
+/** The data directory an owner's author sessions are kept under: `$STAGEFLOW_HOME`, or `owners/<digest>/` for another owner. */
+function ownerStoreRoot(home: string, owner: OwnerScope): string {
+  return sameOwner(owner, LOCAL_OWNER) ? home : path.join(home, "owners", ownerSecretsDirName(owner));
+}
+
+/**
+ * Author sessions as files: the local owner's under `$STAGEFLOW_HOME/agents/author-sessions/<id>/session.json`, as
+ * before, any other owner's under `$STAGEFLOW_HOME/owners/<digest>/agents/author-sessions/`.
+ */
+export function createFileAuthorSessionStore(home?: string): AuthorSessionStorePort {
+  const root = (owner: OwnerScope) => ownerStoreRoot(home ?? globalStageflowHome(), owner);
+  return {
+    async get(owner, sessionId) {
+      return readAuthorSession(sessionId, root(owner)) ?? undefined;
+    },
+    async put(owner, record) {
+      writeRecord(record, root(owner));
+    },
+    async delete(owner, sessionId) {
+      return deleteAuthorSession(sessionId, root(owner));
+    },
+    async list(owner) {
+      const dir = authorSessionsDir(root(owner));
+      if (!existsSync(dir)) return [];
+      const records: AuthorSessionRecord[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const record = readAuthorSession(entry.name, root(owner));
+        if (record) records.push(record);
+      }
+      return records;
+    },
+  };
+}
+
+/** Author sessions in memory, per owner: for tests and for a Host that keeps them elsewhere. */
+export class MemoryAuthorSessionStore implements AuthorSessionStorePort {
+  private readonly rows = new Map<string, Map<string, AuthorSessionRecord>>();
+
+  private of(owner: OwnerScope): Map<string, AuthorSessionRecord> {
+    let rows = this.rows.get(owner.id);
+    if (!rows) this.rows.set(owner.id, (rows = new Map()));
+    return rows;
+  }
+
+  async get(owner: OwnerScope, sessionId: string): Promise<AuthorSessionRecord | undefined> {
+    const found = this.of(owner).get(sessionId);
+    return found ? structuredClone(found) : undefined;
+  }
+
+  async put(owner: OwnerScope, record: AuthorSessionRecord): Promise<void> {
+    this.of(owner).set(record.id, structuredClone(record));
+  }
+
+  async delete(owner: OwnerScope, sessionId: string): Promise<boolean> {
+    return this.of(owner).delete(sessionId);
+  }
+
+  async list(owner: OwnerScope): Promise<AuthorSessionRecord[]> {
+    return [...this.of(owner).values()].map((record) => structuredClone(record));
+  }
+}
+
+/** A new, empty session of `owner`, saved to `store`. */
+export async function startAuthorSession(
+  store: AuthorSessionStorePort,
+  owner: OwnerScope,
+  input: { draft?: AgentAuthorDraft; model?: string } = {},
+): Promise<AuthorSessionRecord> {
+  const now = new Date().toISOString();
+  const record: AuthorSessionRecord = {
+    version: 1,
+    id: randomUUID(),
+    createdAt: now,
+    updatedAt: now,
+    draft: { ...(input.draft ?? {}) },
+    transcript: [],
+    ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+  };
+  await store.put(owner, record);
+  return record;
+}
+
+/** Saves `record` as `owner`'s with a fresh `updatedAt`. */
+export async function storeAuthorSession(store: AuthorSessionStorePort, owner: OwnerScope, record: AuthorSessionRecord): Promise<AuthorSessionRecord> {
+  const next = { ...record, updatedAt: new Date().toISOString() };
+  await store.put(owner, next);
+  return next;
+}
+
+/** `owner`'s unsaved author sessions, newest first. Empty shells with no name and no chat are left out. */
+export async function listOwnerAuthorDrafts(store: AuthorSessionStorePort, owner: OwnerScope): Promise<AuthorDraftSummary[]> {
+  const drafts = (await store.list(owner))
+    .filter(draftHasWork)
+    .map((record) => ({ id: record.id, name: draftTitle(record.draft), updatedAt: record.updatedAt, messages: record.transcript.length }));
   drafts.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
   return drafts;
 }

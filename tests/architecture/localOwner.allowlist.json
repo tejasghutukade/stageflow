@@ -1,4 +1,5 @@
 {
+  "src/agents/authorSessionStore.ts": "local adapter: the local owner's Agent Author sessions are $STAGEFLOW_HOME/agents/author-sessions itself; other owners live under owners/<digest>/, and a call with no request owner (the CLI) is the local owner's",
   "src/blobs/localBlobStore.ts": "local adapter: the local owner's content is the namespace directory itself; other owners live under owners/<id>/",
   "src/channels/registry.ts": "local adapter: the local owner's connections are the project's or $STAGEFLOW_HOME's connections.yaml, with env: references; other owners have $STAGEFLOW_HOME/owners/<digest>/connections.yaml and no env: references",
   "src/identity/store.ts": "local adapter: the deprecated ConsumerIdentityStore binds the local identity database, which belongs to the local owner",

@@ -113,6 +113,8 @@ export async function createAgentHostContext(options: {
   ownerRoots?: OwnerRoots;
   /** The Host mints every web chat link; supplied ones are refused (`AgentService` `generatedSlugsOnly`). */
   generatedSlugsOnly?: boolean;
+  /** Keep Pi session transcript files under `$STAGEFLOW_HOME` (`PiRuntimeOptions.sessionFiles`). Default true. */
+  piSessionFiles?: boolean;
   /** Where agent definitions live (`AgentService` `definitionSource`). Default `files`. */
   agentDefinitions?: import("./service.js").AgentDefinitionSource;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
@@ -249,6 +251,7 @@ export async function createAgentHostContext(options: {
     createPiAgentRuntime({
       owner: options.hostOwner,
       cwd: options.cwd,
+      ...(options.piSessionFiles === false ? { sessionFiles: false } : {}),
       agentDir: options.agentDir,
       ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       ...(options.modelAccess ? { modelAccess: options.modelAccess } : {}),
