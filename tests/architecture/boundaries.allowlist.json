@@ -38,6 +38,7 @@
     "src/a2a/errorText.ts",
     "src/a2a/legacyArtifactFile.ts",
     "src/a2a/management.ts",
+    "src/a2a/ownerEndpoints.ts",
     "src/a2a/registry.ts",
     "src/a2a/server.ts",
     "src/agent/adapterSpill.ts",

@@ -90,7 +90,7 @@ import { handleApiHealth, type HostActivity } from "./healthSurfaces.js";
 import { installShutdownController, makeDrainableHostFromOptional, type ShutdownController } from "./shutdown.js";
 import { logger as rootLogger } from "../logging/logger.js";
 import { getRequestOwner, runWithOwner } from "../owner/context.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { runHiddenFrom, runNotFoundMessage } from "../owner/runOwner.js";
 import { resolveRequestOwner } from "./requestOwner.js";
 import { agentInboundOwnerKey, matchAgentInboundPath } from "../agents/communications/inboundPath.js";
@@ -133,7 +133,7 @@ export type UiServerOptions = {
   workshopOperatorHost?: AgentPort;
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
-  consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
+  consumerIdentity?: import("../identity/ownerIdentities.js").OwnerConsumerIdentities;
   /** Delivery target for product telemetry. Tests pass a fake. */
   telemetrySink?: import("../telemetry/sink.js").TelemetrySink;
   /** Test seam: inject a fake model catalog into Host bootstrap. */
@@ -273,7 +273,7 @@ export type OperatorRouteDeps = {
   /** Injectable agent chat backend (tests). Defaults to Pi conversation host. */
   agentConversationBackend?: ConversationBackend;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
-  consumerIdentity?: import("../identity/runtime.js").ConsumerIdentityRuntime;
+  consumerIdentity?: import("../identity/ownerIdentities.js").OwnerConsumerIdentities;
   /** Shared with MCP when set by bootstrap. */
   agentHost?: AgentHostContext;
   /**
@@ -665,7 +665,12 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           if (await runsGetCall(() => handleFunctionRoutes(req, method, pathname, deps.functionService!, functionProjectRoot, res, json, deps.functionInvoker))) return true;
         }
         if (pathname === "/api/identity" || pathname.startsWith("/api/identity/")) {
-          const identityAuthorization = deps.consumerAuthorization ?? deps.consumerIdentity?.current();
+          // The request owner's consumer identity. A `consumerAuthorization` given to the Host is the Host owner's only.
+          const identityOwner = getRequestOwner();
+          const identityRuntime = deps.consumerIdentity?.forOwner(identityOwner);
+          const identityAuthorization = deps.consumerAuthorization
+            ? sameOwner(identityOwner, deps.hostOwner) ? deps.consumerAuthorization : undefined
+            : identityRuntime?.current();
           if (pathname === "/api/identity/setup" || pathname.startsWith("/api/identity/setup/")) {
             if (!assertAllowedHttpAccess({ entries: [] }, req, res, { requireOrigin: method !== "GET" })) return true;
             if (
@@ -674,7 +679,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
                   req,
                   method,
                   pathname,
-                  deps.consumerIdentity,
+                  identityRuntime,
                   Boolean(identityAuthorization),
                   res,
                   json,
@@ -695,8 +700,14 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           if (await runsGetCall(() => handleArtifactRoutes(req, method, pathname, url, store, res, json, boot.artifacts))) return true;
         }
         if (pathname.startsWith("/api/a2a/")) {
-          if (!boot.a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
-          if (await runsGetCall(() => handleA2aRoutes(req, method, pathname, boot.a2aManagement!, res, json))) return true;
+          // The request owner's endpoint: the Host owner's is the Host's own, another owner's is at /a2a-owners/<key>/.
+          const a2aManagement = !boot.a2aManagement
+            ? undefined
+            : boot.a2aEndpoints
+              ? await runsGetCall(() => boot.a2aEndpoints!.management(getRequestOwner()))
+              : sameOwner(getRequestOwner(), deps.hostOwner) ? boot.a2aManagement : undefined;
+          if (!a2aManagement) { json(res, 503, { code: "a2a_unavailable", error: "A2A management is unavailable" }); return true; }
+          if (await runsGetCall(() => handleA2aRoutes(req, method, pathname, a2aManagement, res, json))) return true;
         }
         if (pathname === "/api/telemetry" || pathname === "/api/telemetry/reset-id") {
           if (await runsGetCall(() => handleTelemetryRoutes(req, method, pathname, res, json))) return true;

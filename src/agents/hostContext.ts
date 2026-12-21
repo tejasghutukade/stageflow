@@ -113,8 +113,11 @@ export async function createAgentHostContext(options: {
   /** The Host mints every web chat link; supplied ones are refused (`AgentService` `generatedSlugsOnly`). */
   generatedSlugsOnly?: boolean;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
-  /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
-  consumerAuthorizationSource?: () => import("../identity/authorization.js").ConsumerAuthorization | undefined;
+  /**
+   * The consumer identity of an owner, looked up on every request (for the request's owner), so identity can be
+   * switched on or off without rebuilding the Host. `consumerAuthorization` given alone serves the Host owner only.
+   */
+  consumerAuthorizationSource?: (owner: OwnerScope) => import("../identity/authorization.js").ConsumerAuthorization | undefined;
   cwd: string;
   agentDir: string;
   /** The Host's SQLite connection: the default for every store below that is not given. */
@@ -167,10 +170,18 @@ export async function createAgentHostContext(options: {
     | "cardRate"
   >;
 }): Promise<AgentHostContext> {
-  const consumerAuthorization = () => options.consumerAuthorizationSource?.() ?? options.consumerAuthorization;
   // Artifacts and functions belong to the request's owner (for a schedule fire or public web chat, the agent's owner);
   // work no request started (recovery, timers, listeners) uses the Host owner.
   const currentOwner = () => requestOwnerOr(options.hostOwner);
+  const consumerAuthorizationFor = (owner: OwnerScope) =>
+    options.consumerAuthorizationSource
+      ? options.consumerAuthorizationSource(owner)
+      : sameOwner(owner, options.hostOwner)
+        ? options.consumerAuthorization
+        : undefined;
+  // Each owner's agents use that owner's consumer identity: the request's (for a channel message or a visitor, the
+  // agent's owner).
+  const consumerAuthorization = () => consumerAuthorizationFor(currentOwner());
   const functions = options.functions.forOwner(currentOwner);
   const connection = options.connection;
   const required = <T>(given: T | undefined, sqlite: (db: NonNullable<typeof connection>) => T, name: string): T => {
@@ -268,8 +279,7 @@ export async function createAgentHostContext(options: {
   service.onArchived((_agentId, sessionIds) => {
     for (const sessionId of sessionIds) void chat.release(sessionId);
   });
-  // Each owner's agents answer on that owner's connections, over the roots it owns; the Host owner's default root
-  // among them. Consumer identity is the Host owner's only, for now.
+  // Each owner's agents answer on that owner's connections, over the roots it owns, with that owner's consumer identity.
   const communications = new OwnerCommunications({
     roots: options.agentRoots,
     hostOwner: options.hostOwner,
@@ -278,7 +288,7 @@ export async function createAgentHostContext(options: {
     store: agentStore,
     channels: (owner) =>
       options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.host() : undefined,
-    consumerAuthorization: (owner) => (sameOwner(owner, options.hostOwner) ? consumerAuthorization() : undefined),
+    consumerAuthorization: consumerAuthorizationFor,
     listen: options.listenOnChannels === true,
     logError: (message) => console.error(message),
   });
@@ -287,8 +297,6 @@ export async function createAgentHostContext(options: {
     service,
     chat,
     roots: options.agentRoots,
-    // Consumer identity is kept in the Host owner's scope: only that owner's agents may use authenticated web chat.
-    identityOwner: options.hostOwner,
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
     // A getter: each visitor request runs in the owning agent's owner scope and reads that owner's artifacts.
     artifacts: { store: artifactStore, get owner() { return currentOwner(); } },

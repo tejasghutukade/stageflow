@@ -283,6 +283,8 @@ export async function createA2aHost(
   configPath?: string,
   env: NodeJS.ProcessEnv = process.env,
   secrets?: SecretReader,
+  /** Where this endpoint is served below the Host's origin; `handle` takes paths with it removed. */
+  basePath = "",
 ): Promise<A2aHost> {
   let registry: PublicationRegistry | undefined;
   let invocations: A2aInvocations | undefined;
@@ -311,7 +313,7 @@ export async function createA2aHost(
       for (const key of ["error", "publicUrl", "agentCardUrl", "callers", "publications"] as const) delete status[key];
       return;
     }
-    const loaded = await loadPublicationRegistry(target, env, secrets);
+    const loaded = await loadPublicationRegistry(target, env, secrets, basePath);
     if (invocations) {
       invocations.setRegistry(loaded);
     } else {

@@ -32,7 +32,6 @@ import { noteRunTerminal } from "../telemetry/productEvents.js";
 import { a2aWriteTargetPath, resolveA2aConfigPath } from "../a2a/configDiscovery.js";
 import { ensureProjectRootsFromEnv } from "../project/ensureProjectRootsFromEnv.js";
 import { ensureGlobalHome, globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
-import { ConsumerIdentityRuntime } from "../identity/runtime.js";
 import { createFileSecretSource } from "../secrets/fileSecretSource.js";
 import {
   createWorkspaceCatalogState,
@@ -82,6 +81,8 @@ import {
 import { EmailSource } from "../runtime/emailSource.js";
 import { OwnerTriggerSources } from "../runtime/ownerTriggerSources.js";
 import { OwnerChannelServices } from "../channels/ownerChannels.js";
+import { OwnerConsumerIdentities } from "../identity/ownerIdentities.js";
+import { OwnerA2aEndpoints } from "../a2a/ownerEndpoints.js";
 import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { MemoryInboundEventStore, type InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -280,7 +281,10 @@ export type StageflowHostOptions = {
 
 export type StageflowHostBootstrap = {
   a2a?: A2aHost;
+  /** The Host owner's A2A management. */
   a2aManagement?: A2aManagement;
+  /** Every owner's A2A endpoint and management: the Host owner's is `a2a` and `a2aManagement`. */
+  a2aEndpoints?: OwnerA2aEndpoints;
   cwd: string;
   agentDir: string;
   rootDir: string;
@@ -340,7 +344,7 @@ export type StageflowHostBootstrap = {
   /** Shared function executor for HTTP and MCP. */
   functionInvoker?: import("../functions/invoke.js").FunctionInvoker;
   /** Host-managed consumer identity; absent when an embedder supplied its own `consumerAuthorization`. */
-  consumerIdentity?: ConsumerIdentityRuntime;
+  consumerIdentity?: OwnerConsumerIdentities;
   /** Filled when the operator console host is created, so internal-agent evals can open a gated session. */
   operatorHostSlot?: { current?: OperatorAgentHost };
   /** Listen socket claimed before run-data mutation. The HTTP host adopts it. */
@@ -1092,10 +1096,11 @@ export async function bootstrapStageflowHost(
       bootLog.warn("workspace.starters_failed", String(error)),
     );
   }
+  // Managed consumer identity, one per owner. A `consumerAuthorization` given in its place serves the Host owner only.
   const consumerIdentity = options.consumerAuthorization
     ? undefined
-    : new ConsumerIdentityRuntime({
-        owner: hostOwner,
+    : new OwnerConsumerIdentities({
+        hostOwner,
         homeDir: ctx.globalHome,
         secretSource,
         ...((options.env ?? process.env).STAGEFLOW_WORKSPACE_ID ? { workspaceId: (options.env ?? process.env).STAGEFLOW_WORKSPACE_ID! } : {}),
@@ -1117,7 +1122,7 @@ export async function bootstrapStageflowHost(
           generatedSlugsOnly: options.webChat?.generatedSlugsOnly === true || env.STAGEFLOW_WEB_CHAT_GENERATED_SLUGS === "1",
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
-          ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),
+          ...(consumerIdentity ? { consumerAuthorizationSource: (owner: OwnerScope) => consumerIdentity.current(owner) } : {}),
           cwd,
           agentDir,
           agentStore,
@@ -1229,16 +1234,30 @@ export async function bootstrapStageflowHost(
       a2aSecrets,
     ),
   );
+  const a2aManagement = new A2aManagement({
+    host: a2a,
+    secrets: a2aSecrets,
+    store,
+    owner: hostOwner,
+    env: process.env,
+    configPath: () => a2aWriteTargetPath(rootDir),
+  });
+  // Every other owner serves its own A2A endpoint, at /a2a-owners/<key>/, from its own configuration and secrets.
+  const a2aEndpoints = new OwnerA2aEndpoints({
+    hostOwner,
+    hostEndpoint: { host: a2a, management: a2aManagement },
+    homeDir: ctx.globalHome,
+    runtime: { manager, runStore: store, rootDir: storeRootDir, ...(a2aStore ? { a2aStore } : {}) },
+    store,
+    secretSource,
+    env: process.env,
+    owners: () => ownerRoots.owners(),
+  });
+  await hostBootCall(() => a2aEndpoints.start());
   const started = {
     a2a,
-    a2aManagement: new A2aManagement({
-      host: a2a,
-      secrets: a2aSecrets,
-      store,
-      owner: hostOwner,
-      env: process.env,
-      configPath: () => a2aWriteTargetPath(rootDir),
-    }),
+    a2aManagement,
+    a2aEndpoints,
     cwd,
     agentDir,
     rootDir,
