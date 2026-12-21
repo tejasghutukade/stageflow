@@ -51,6 +51,24 @@ describe("OwnerRoots", () => {
     expect(await roots.access(HOST, cwd)).toBe("owner");
   });
 
+  it("names the one owner of each root, and lists every owner that owns one", async () => {
+    const { cwd, roots } = await setup();
+    const own = await dir("sf-owner-roots-of-");
+    const shared = await dir("sf-owner-roots-of-shared-");
+    const unregistered = await dir("sf-owner-roots-of-none-");
+    expect(await roots.owners()).toEqual([HOST]);
+    await roots.register(ALICE, own);
+    await roots.register(ALICE, shared);
+    await roots.register(BOB, shared);
+    await roots.register(BOB, cwd);
+    expect(await roots.ownerOf(own)).toEqual(ALICE);
+    expect(await roots.ownerOf(shared)).toBeUndefined();
+    expect(await roots.ownerOf(cwd)).toEqual(HOST);
+    expect(await roots.ownerOf(unregistered)).toEqual(HOST);
+    // Bob registered only a shared root and the Host owner's root: he owns none.
+    expect(await roots.owners()).toEqual([HOST, ALICE]);
+  });
+
   it("refuses a named default root another owner registered", async () => {
     const base = await dir("sf-owner-roots-named-");
     const { roots } = await setup((owner) => path.join(base, owner.id === BOB.id ? "alice" : owner.id));

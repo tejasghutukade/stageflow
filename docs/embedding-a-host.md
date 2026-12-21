@@ -195,16 +195,27 @@ const host = await createHost({ stores, resolveOwner });
 The Host calls it:
 
 - for every API and `/mcp` request, with `surface` (`rest` or `mcp`), the control token's `callerId` and the `request`. Returning `undefined` refuses the request with `401 owner_required`. Public web chat (`/api/public/chat/`) is the exception: it is unauthenticated and runs as the owner of the agent its slug names ([Agents of several owners](#agents-of-several-owners)), so a resolver cannot gate it;
-- for every schedule and GitHub poll trigger fire, with `surface: "trigger"` and the `triggerId`;
+- for a trigger fire whose source names no owner, with `surface: "trigger"` and the `triggerId`. The Host's own schedule, GitHub poll and email sources name the owner of the trigger's root, so they do not call it ([Triggers of several owners](#triggers-of-several-owners));
 - once at start, with `surface: "system"`, for Host-level work no request starts (startup recovery, retention sweeps, the Host's own timers). The Host does not start if this returns `undefined`.
 
 A run keeps the owner that started it, and the scheduler, the next engine, timers and stage attempts read it from the run. An owner sees only their own runs: run lists, waiting gates, run stats and the overview leave out other owners' runs, and every API route under `/api/runs/<id>` and every MCP tool that takes a run id answers "not found" for another owner's run, as if it did not exist. Published artifacts and evals are kept per owner in their stores, and so are function revisions, pins and invocation history, and agent definitions, revisions and sessions. Agent and function files belong to the owner of their root ([Agents of several owners](#agents-of-several-owners)).
 
-Every owner shares the pipeline catalog the Host serves, settings, triggers and retention (`gc`).
+Every owner shares the pipeline catalog the Host serves, settings and retention (`gc`). Triggers fire for the owner of their root ([Triggers of several owners](#triggers-of-several-owners)).
 
 Memories are kept per owner: the local owner's under `$STAGEFLOW_HOME/memories/<id>`, any other owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>/<id>`. An owner lists, reads, writes and attaches (from a pipeline or an agent) only its own; two owners may each have a memory with the same id. On an embedded Host whose Host owner is not the local owner, memories made before they were kept per owner stay with the local owner. Saved browser logins (`/api/browser/profiles`) are the request owner's, the same scope that owner's stages use. A Host that must not offer browser sessions sets `STAGEFLOW_DISABLED_CAPABILITIES=browser_sessions` ([Host capabilities](host-capabilities.md)).
 
-Credentials are not shared. Model access, channel connections, console MCP servers and the Cursor key are read as the owner of the run or request. The local implementations keep them under `$STAGEFLOW_CREDENTIAL_HOME` for the local owner only and refuse any other owner (`MODEL_ACCESS_OWNER_UNSUPPORTED`, `SECRET_OWNER_UNSUPPORTED`). For another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. Channels and console MCP servers are not available to other owners yet.
+Credentials are not shared. Model access, channel connections, trigger secrets, console MCP servers and the Cursor key are read as the owner of the run or request. The local model access serves the local owner only (`MODEL_ACCESS_OWNER_UNSUPPORTED`): for another owner's runs to call a model, give the Host a `modelAccess` that serves that owner. The local secret store keeps the local owner's channel and identity secrets in `$STAGEFLOW_CREDENTIAL_HOME`, and every other owner's in `$STAGEFLOW_CREDENTIAL_HOME/owners/<digest of the owner id>/`; it refuses console MCP secrets and the Cursor key for any other owner (`SECRET_OWNER_UNSUPPORTED`). Channels and console MCP servers are not available to other owners yet.
+
+### Triggers of several owners
+
+A trigger belongs to the owner of the project root its file is in, the same owner its root's agents and functions belong to ([Agents of several owners](#agents-of-several-owners)): the Host owner for its default root and the workspace catalog, the one owner that registered any other root, and nobody for a root several owners registered (a shared catalog).
+
+- **Schedule, GitHub poll and email triggers.** The Host runs one source of each kind per owner that owns a root, reading only the roots that owner owns. Its timers (`trigger.reconcile:schedule`, `trigger.schedule:<trigger>`, `trigger.reconcile:github_poll`, `trigger.github_poll:<trigger>`) and trigger state are in that owner's scope in `stores.timers` and `stores.run`, and a fire starts a run as that owner. Every reconcile tick (`STAGEFLOW_TRIGGER_TICK_INTERVAL_MS`, default 30 s) reads the owner list again, so an owner that registers its first root after start gets its sources within a tick.
+- **Webhooks.** `POST /api/triggers/<id>/webhook` fires as the owner of the trigger's root, whoever `resolveOwner` says sent the request, and checks the signature against that owner's secret. With `?project_root=` the trigger is looked up among that root owner's roots; without it, among the request owner's.
+- **Shared catalogs.** A trigger in a shared catalog root is nobody's: no source fires it and a webhook into it answers `404`. Each owner may still fire it by hand (`POST /api/triggers/<id>/fire`), as itself.
+- **Secrets.** A trigger secret set through `POST /api/triggers` or `PUT /api/triggers/<id>` is kept in the request owner's scope, so two owners' triggers with the same id keep two secrets. GitHub poll and email sources read the secrets of their owner.
+
+A plain local Host has one owner, so it runs one source of each kind, as before.
 
 How a platform authenticates a tenant and maps it to an owner is the resolver's job. The eval engine's callbacks skip the resolver: they carry their eval run's token, which names the owner.
 

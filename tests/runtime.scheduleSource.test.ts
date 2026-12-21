@@ -110,6 +110,7 @@ describe("ScheduleSource", () => {
       expect(onFire).toHaveBeenCalledWith({
         triggerId: "schedule-every-minute",
         project_root: wireRoot,
+        owner: LOCAL_OWNER,
       });
       const record = await store.getTrigger(LOCAL_OWNER, triggerStoreId(wireRoot, "schedule-every-minute"));
       expect(new Date(record!.next_run_at!).getTime()).toBeGreaterThan(clock.now().getTime());

@@ -3,7 +3,6 @@ import { Octokit } from "octokit";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import {
-  listCatalogTriggerMatches,
   triggerStoreId,
   type CatalogTriggerMatch,
 } from "../config/triggerCatalog.js";
@@ -16,7 +15,7 @@ import { TimerStoreService } from "../timers/timerStoreEffect.js";
 import type { TaskFile } from "../types/task.js";
 import type { TriggerFile } from "../types/trigger.js";
 import { matchesEventFilter } from "./triggerEventMatch.js";
-import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
+import { ownedTriggerMatches, type OwnsTriggerRoot, type TriggerFireEvent, type TriggerSourcePort } from "./triggerPort.js";
 
 export const DEFAULT_GITHUB_POLL_INTERVAL_MS = 60_000;
 /** A hung GitHub request must not hold the timer driver's fiber. */
@@ -270,6 +269,8 @@ export type GithubPollSourceOptions = {
   /** Where the source keeps its timers. */
   timers: TimerStore;
   owner: OwnerScope;
+  /** Leaves out roots that are not this source's owner's: their triggers fire for their own owner, or for nobody. */
+  ownsRoot?: OwnsTriggerRoot;
   /** Wake the timer driver after `start` writes the first reconcile timer. */
   poke?: () => void;
   logError?: (message: string) => void;
@@ -304,6 +305,7 @@ export class GithubPollSource implements TriggerSourcePort {
   private readonly createGithubClient: (token: string) => GithubPollClient;
   private readonly timers: TimerStore;
   private readonly owner: OwnerScope;
+  private readonly ownsRoot: OwnsTriggerRoot | undefined;
   private readonly poke: () => void;
   private onFire: ((event: TriggerFireEvent) => Promise<void>) | undefined;
   /** Timer ids this process has set, so a trigger that left the catalog gets cancelled. */
@@ -313,6 +315,7 @@ export class GithubPollSource implements TriggerSourcePort {
     this.store = options.store;
     this.timers = options.timers;
     this.owner = options.owner;
+    this.ownsRoot = options.ownsRoot;
     this.poke = options.poke ?? (() => {});
     this.cwd = options.cwd ?? process.cwd();
     this.intervalMs = options.intervalMs ?? DEFAULT_GITHUB_POLL_INTERVAL_MS;
@@ -350,7 +353,7 @@ export class GithubPollSource implements TriggerSourcePort {
   private async cancelAll(): Promise<void> {
     await this.timers.cancel(this.owner, GITHUB_POLL_RECONCILE_TIMER_ID);
     try {
-      const matches = await listCatalogTriggerMatches({ store: this.store, owner: this.owner, bootCwd: this.cwd, sourceRootsOnly: true });
+      const matches = await this.catalogMatches();
       for (const [, group] of this.discover(matches)) {
         for (const match of group) {
           await this.timers.cancel(
@@ -362,6 +365,10 @@ export class GithubPollSource implements TriggerSourcePort {
     } catch {
       // nothing more to cancel without a readable catalog
     }
+  }
+
+  private catalogMatches(): Promise<CatalogTriggerMatch[]> {
+    return ownedTriggerMatches({ store: this.store, owner: this.owner, bootCwd: this.cwd, ownsRoot: this.ownsRoot });
   }
 
   private timerFor(match: CatalogTriggerMatch, dueAtMs: number): TimerRecord {
@@ -395,7 +402,7 @@ export class GithubPollSource implements TriggerSourcePort {
         payload: { source: "github_poll" },
       });
       const catalogTriggers = yield* Effect.tryPromise(() =>
-        listCatalogTriggerMatches({ store: source.store, owner: source.owner, bootCwd: source.cwd, sourceRootsOnly: true }),
+        source.catalogMatches(),
       );
       const wanted = new Set<string>();
       for (const [, group] of source.discover(catalogTriggers)) {
@@ -428,7 +435,7 @@ export class GithubPollSource implements TriggerSourcePort {
       if (onFire === undefined || source.intervalMs <= 0) return;
       const payload = timer.payload as PollPayload;
       const catalogTriggers = yield* Effect.tryPromise(() =>
-        listCatalogTriggerMatches({ store: source.store, owner: source.owner, bootCwd: source.cwd, sourceRootsOnly: true }),
+        source.catalogMatches(),
       ).pipe(Effect.catch(() => Effect.succeed([] as CatalogTriggerMatch[])));
       let found: { repo: string; matches: CatalogTriggerMatch[] } | undefined;
       for (const [repo, matches] of source.discover(catalogTriggers)) {
@@ -456,12 +463,7 @@ export class GithubPollSource implements TriggerSourcePort {
    * one-off catch-up can drive it directly.
    */
   async tick(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
-    const catalogTriggers = await listCatalogTriggerMatches({
-      store: this.store,
-      owner: this.owner,
-      bootCwd: this.cwd,
-      sourceRootsOnly: true,
-    });
+    const catalogTriggers = await this.catalogMatches();
     const groups = this.discover(catalogTriggers);
     const storeOwner = this.owner;
 
@@ -655,7 +657,7 @@ export class GithubPollSource implements TriggerSourcePort {
     const definition = match.definition;
     try {
       if (definition.task !== undefined) {
-        await onFire({ triggerId: definition.id, project_root: match.project_root });
+        await onFire({ triggerId: definition.id, project_root: match.project_root, owner: this.owner });
         return;
       }
       const task: TaskFile = {
@@ -663,7 +665,7 @@ export class GithubPollSource implements TriggerSourcePort {
         goal: `Handle PR #${summary.number}: ${summary.title}`,
         input: summary as unknown as Record<string, unknown>,
       };
-      await onFire({ triggerId: definition.id, project_root: match.project_root, task });
+      await onFire({ triggerId: definition.id, project_root: match.project_root, task, owner: this.owner });
     } catch (err) {
       this.logError(
         `github poll: firing trigger "${definition.id}" failed: ${

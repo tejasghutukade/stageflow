@@ -3,7 +3,6 @@ import { ImapFlow } from "imapflow";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
 import {
-  listCatalogTriggerMatches,
   triggerStoreId,
   type CatalogTriggerMatch,
 } from "../config/triggerCatalog.js";
@@ -13,7 +12,7 @@ import type { RunStore } from "../runstore/port.js";
 import type { TaskFile } from "../types/task.js";
 import type { TriggerFile } from "../types/trigger.js";
 import { matchesEventFilter } from "./triggerEventMatch.js";
-import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
+import { ownedTriggerMatches, type OwnsTriggerRoot, type TriggerFireEvent, type TriggerSourcePort } from "./triggerPort.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 
 export const DEFAULT_EMAIL_RECONNECT_BASE_DELAY_MS = 1_000;
@@ -164,6 +163,8 @@ export type EmailSourceOptions = {
   store: RunStore;
   /** The owner whose triggers this source watches and records. */
   owner: OwnerScope;
+  /** Leaves out roots that are not this source's owner's: their triggers fire for their own owner, or for nobody. */
+  ownsRoot?: OwnsTriggerRoot;
   cwd?: string;
   logError?: (message: string) => void;
   env?: NodeJS.ProcessEnv;
@@ -186,6 +187,7 @@ export type EmailSourceOptions = {
 export class EmailSource implements TriggerSourcePort {
   private readonly store: RunStore;
   private readonly owner: OwnerScope;
+  private readonly ownsRoot: OwnsTriggerRoot | undefined;
   private readonly cwd: string;
   private readonly logError: (message: string) => void;
   private readonly env: NodeJS.ProcessEnv;
@@ -199,6 +201,7 @@ export class EmailSource implements TriggerSourcePort {
   constructor(options: EmailSourceOptions) {
     this.store = options.store;
     this.owner = options.owner;
+    this.ownsRoot = options.ownsRoot;
     this.cwd = options.cwd ?? process.cwd();
     this.logError =
       options.logError ??
@@ -215,11 +218,11 @@ export class EmailSource implements TriggerSourcePort {
   async start(onFire: (event: TriggerFireEvent) => Promise<void>): Promise<void> {
     const storeOwner = this.owner;
     this.stopped = false;
-    const catalogTriggers = await listCatalogTriggerMatches({
+    const catalogTriggers = await ownedTriggerMatches({
       store: this.store,
       owner: this.owner,
       bootCwd: this.cwd,
-      sourceRootsOnly: true,
+      ownsRoot: this.ownsRoot,
     });
     const groups = this.discover(catalogTriggers);
 
@@ -426,7 +429,7 @@ export class EmailSource implements TriggerSourcePort {
     const definition = match.definition;
     try {
       if (definition.task !== undefined) {
-        await onFire({ triggerId: definition.id, project_root: match.project_root });
+        await onFire({ triggerId: definition.id, project_root: match.project_root, owner: this.owner });
         return;
       }
       const task: TaskFile = {
@@ -434,7 +437,7 @@ export class EmailSource implements TriggerSourcePort {
         goal: `Handle email: ${message.subject}`,
         input: summary,
       };
-      await onFire({ triggerId: definition.id, project_root: match.project_root, task });
+      await onFire({ triggerId: definition.id, project_root: match.project_root, task, owner: this.owner });
     } catch (err) {
       this.logError(`email: firing trigger "${definition.id}" failed: ${errMsg(err)}`);
     }

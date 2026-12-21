@@ -1,7 +1,6 @@
 import { Cron } from "croner";
 import { Clock, Effect } from "effect";
 import {
-  listCatalogTriggerMatches,
   type CatalogTriggerMatch,
   readTriggerStoreRecord,
   triggerStoreId,
@@ -13,7 +12,7 @@ import type { OwnerScope } from "../owner/ownerScope.js";
 import type { TimerRecord, TimerStore } from "../timers/timerStore.js";
 import { TimerStoreService, timerStoreFromInstance } from "../timers/timerStoreEffect.js";
 import type { TriggerSchedule } from "../types/trigger.js";
-import type { TriggerFireEvent, TriggerSourcePort } from "./triggerPort.js";
+import { ownedTriggerMatches, type OwnsTriggerRoot, type TriggerFireEvent, type TriggerSourcePort } from "./triggerPort.js";
 
 export const DEFAULT_TRIGGER_TICK_INTERVAL_MS = 30_000;
 
@@ -53,6 +52,8 @@ export type ScheduleSourceOptions = {
   /** Where the source keeps its timers. */
   timers: TimerStore;
   owner: OwnerScope;
+  /** Leaves out roots that are not this source's owner's: their triggers fire for their own owner, or for nobody. */
+  ownsRoot?: OwnsTriggerRoot;
   /** Wake the timer driver after `start` writes the first reconcile timer. */
   poke?: () => void;
   /** Overrides the Effect clock for `tick()`; the timer handlers always use the Effect clock unless this is set. */
@@ -74,6 +75,7 @@ export class ScheduleSource implements TriggerSourcePort {
   private readonly intervalMs: number;
   private readonly timers: TimerStore;
   private readonly owner: OwnerScope;
+  private readonly ownsRoot: OwnsTriggerRoot | undefined;
   private readonly poke: () => void;
   private readonly nowOverride: (() => Date) | undefined;
   private readonly logError: (message: string) => void;
@@ -87,6 +89,7 @@ export class ScheduleSource implements TriggerSourcePort {
     this.intervalMs = options.intervalMs ?? DEFAULT_TRIGGER_TICK_INTERVAL_MS;
     this.timers = options.timers;
     this.owner = options.owner;
+    this.ownsRoot = options.ownsRoot;
     this.poke = options.poke ?? (() => {});
     this.nowOverride = options.now;
     this.logError =
@@ -139,11 +142,11 @@ export class ScheduleSource implements TriggerSourcePort {
   }
 
   private async scheduleMatches(): Promise<CatalogTriggerMatch[]> {
-    const catalogTriggers = await listCatalogTriggerMatches({
+    const catalogTriggers = await ownedTriggerMatches({
       store: this.store,
       owner: this.owner,
       bootCwd: this.cwd,
-      sourceRootsOnly: true,
+      ownsRoot: this.ownsRoot,
     });
     return catalogTriggers.filter(
       (m) => m.definition.kind === "schedule" && m.definition.enabled && m.definition.schedule !== undefined,
@@ -266,7 +269,7 @@ export class ScheduleSource implements TriggerSourcePort {
       }
       if (next) yield* timers.set(source.timerFor(match, next));
       yield* Effect.promise(() =>
-        onFire({ triggerId: match.definition.id, project_root: match.project_root }).catch((err: unknown) => {
+        onFire({ triggerId: match.definition.id, project_root: match.project_root, owner: source.owner }).catch((err: unknown) => {
           source.logError(
             `trigger schedule fire failed for "${match.definition.id}": ${err instanceof Error ? err.message : String(err)}`,
           );
@@ -300,7 +303,7 @@ export class ScheduleSource implements TriggerSourcePort {
           const dueAt = yield* source.seed(match, now);
           if (dueAt === undefined || !record?.next_run_at) continue;
           if (dueAt.getTime() > now.getTime()) continue;
-          yield* Effect.promise(() => onFire({ triggerId: match.definition.id, project_root: match.project_root }));
+          yield* Effect.promise(() => onFire({ triggerId: match.definition.id, project_root: match.project_root, owner: source.owner }));
           const next = computeNextRunAt(match.definition.schedule!, now);
           if (next) {
             yield* runStore.setTriggerNextRun(

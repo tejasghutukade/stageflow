@@ -137,20 +137,38 @@ export function defineSecretSourceConformance(name: string, makeSource: () => Se
       expect((await source.get(owner, NS, name))?.length).toBe(8192);
     });
 
-    it("refuses an owner it does not serve on every method", async () => {
+    it("keeps another owner's secrets apart, or refuses that owner on every method", async () => {
       const other = ownerScope("other");
-      await expectCode(source.get(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
-      await expectCode(source.has(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
-      await expectCode(source.list(other, NS), "SECRET_OWNER_UNSUPPORTED");
-      await expectCode(source.set(other, NS, "x", VALUE), "SECRET_OWNER_UNSUPPORTED");
-      await expectCode(source.delete(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
-      await expectCode(source.setMany(other, NS, [{ name: "x", value: VALUE }]), "SECRET_OWNER_UNSUPPORTED");
-      expect(await source.list(owner, NS)).toEqual([]);
+      const refused = await source.set(other, NS, "x", VALUE).then(
+        () => false,
+        (error: unknown) => {
+          expect(error).toBeInstanceOf(SecretSourceError);
+          expect((error as SecretSourceError).code).toBe("SECRET_OWNER_UNSUPPORTED");
+          return true;
+        },
+      );
+      if (refused) {
+        await expectCode(source.get(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
+        await expectCode(source.has(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
+        await expectCode(source.list(other, NS), "SECRET_OWNER_UNSUPPORTED");
+        await expectCode(source.delete(other, NS, "x"), "SECRET_OWNER_UNSUPPORTED");
+        await expectCode(source.setMany(other, NS, [{ name: "x", value: VALUE }]), "SECRET_OWNER_UNSUPPORTED");
+        expect(await source.list(owner, NS)).toEqual([]);
+        return;
+      }
+      await source.set(owner, NS, "mine", "m");
+      expect(await source.get(other, NS, "x")).toBe(VALUE);
+      expect(await source.list(other, NS)).toEqual(["x"]);
+      expect(await source.has(owner, NS, "x")).toBe(false);
+      expect(await source.list(owner, NS)).toEqual(["mine"]);
+      expect(await source.get(other, NS, "mine")).toBeUndefined();
+      await source.setMany(other, NS, [{ name: "x", value: null }]);
+      expect(await source.list(other, NS)).toEqual([]);
+      expect(await source.get(owner, NS, "mine")).toBe("m");
     });
 
     it("never puts a value in an error", async () => {
       const failures = [
-        await failure(source.set(ownerScope("other"), NS, "x", VALUE)),
         await failure(source.set(owner, NS, "bad name", VALUE)),
         await failure(source.set(owner, NS, "ok.name", `${VALUE}\n${VALUE}`)),
         await failure(source.setMany(owner, NS, [{ name: "bad name", value: VALUE }])),
