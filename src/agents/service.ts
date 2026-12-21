@@ -188,6 +188,9 @@ export type SessionFunctionPins = {
   pinSession(projectRoot: string, sessionId: string, functionIds: readonly string[]): Promise<unknown>;
 };
 
+/** Where an agent's definition lives: its YAML file, or the store's current revision. */
+export type AgentDefinitionSource = "files" | "store";
+
 export class AgentService {
   private readonly store: AgentStorePort;
   private readonly functions: SessionFunctionPins | undefined;
@@ -211,6 +214,8 @@ export class AgentService {
   private readonly boundOwner: OwnerScope;
   private readonly ownsRoot: ((owner: OwnerScope, projectRoot: string) => Promise<boolean>) | undefined;
   private readonly generatedSlugsOnly: boolean;
+  /** Where definitions live: `files` (each agent's YAML file is the truth) or `store` (the store's current revision is). */
+  readonly definitionSource: AgentDefinitionSource;
   /** Links `prepareWebChat` just minted, so `writeRevision` can tell them from supplied ones. */
   private readonly mintedSlugs = new Set<string>();
 
@@ -241,9 +246,16 @@ export class AgentService {
      * current one is refused (`web_chat.slug_not_generated`). Links can still be rotated (`slug: ""`).
      */
     generatedSlugsOnly?: boolean;
+    /**
+     * `store`: the store's current revision is each agent's definition. Saves write no file, an archive deletes none,
+     * and a file that is missing or edited changes nothing; a file for an agent the store has never had is imported
+     * once. Default `files`: `agents/<id>.agent.yaml` is the truth, as a local Host has always had it.
+     */
+    definitionSource?: AgentDefinitionSource;
   }) {
     this.ownsRoot = options.ownsRoot;
     this.generatedSlugsOnly = options.generatedSlugsOnly === true;
+    this.definitionSource = options.definitionSource ?? "files";
     this.channels = options.channels;
     this.store = options.store;
     this.functions = options.functions;
@@ -299,6 +311,10 @@ export class AgentService {
       ),
     );
     return run;
+  }
+
+  private get storeIsTruth(): boolean {
+    return this.definitionSource === "store";
   }
 
   private dir(projectRoot: string): string {
@@ -397,9 +413,13 @@ export class AgentService {
       const text = await readFile(path.join(this.dir(projectRoot), name), "utf8");
       const fileHash = sha256(text);
       const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
+      // With the store as the truth, a file only brings in an agent the store has never had.
+      if (this.storeIsTruth && row) continue;
       if (row && row.fileHash === fileHash && !row.archived) continue;
       await this.applyFile(projectKey, agentId, text, fileHash, row);
     }
+    // With the store as the truth, a file that is gone (a fresh disk, a deleted export) archives nothing.
+    if (this.storeIsTruth) return;
     for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
       if (!seen.has(row.agentId) && !row.archived) {
         this.definitionChanges += 1;
@@ -483,17 +503,20 @@ export class AgentService {
       await this.claimSlug(projectRoot, definition.id, slug);
     }
     const yaml = serializeAgentDefinition(definition);
-    await mkdir(this.dir(projectRoot), { recursive: true });
-    const target = this.file(projectRoot, definition.id);
-    const temporary = `${target}.${randomBytes(4).toString("hex")}.tmp`;
-    try {
-      await writeFile(temporary, yaml);
-      await rename(temporary, target);
-    } catch (error) {
-      if (slug !== undefined && slug !== previousSlug) await this.store.releaseWebChatSlug(this.owner(), agentProjectKey(projectRoot), definition.id, slug).catch(() => undefined);
-      throw error;
+    // With the store as the truth, the revision below is the whole write: no file is kept.
+    if (!this.storeIsTruth) {
+      await mkdir(this.dir(projectRoot), { recursive: true });
+      const target = this.file(projectRoot, definition.id);
+      const temporary = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+      try {
+        await writeFile(temporary, yaml);
+        await rename(temporary, target);
+      } catch (error) {
+        if (slug !== undefined && slug !== previousSlug) await this.store.releaseWebChatSlug(this.owner(), agentProjectKey(projectRoot), definition.id, slug).catch(() => undefined);
+        throw error;
+      }
+      this.forgetTree(projectRoot);
     }
-    this.forgetTree(projectRoot);
     if (previousSlug !== undefined && previousSlug !== slug) {
       await this.store.releaseWebChatSlug(this.owner(), agentProjectKey(projectRoot), definition.id, previousSlug);
     }
@@ -923,6 +946,7 @@ export class AgentService {
     const projectKey = agentProjectKey(projectRoot);
     const id = await generateAgentId(input.name, async (candidate) => {
       if (await this.store.getDefinition(this.owner(), projectKey, candidate)) return true;
+      if (this.storeIsTruth) return false;
       return access(this.file(projectRoot, candidate)).then(
         () => true,
         () => false,
@@ -1105,7 +1129,7 @@ export class AgentService {
         throw new AgentError("agent.invalid", "Agent definition is invalid", [...conflicts, ...missing, ...functions, ...channelConsumer]);
       }
       const existing = await this.store.getDefinition(this.owner(), agentProjectKey(projectRoot), definition.id);
-      const onDisk = await access(this.file(projectRoot, definition.id)).then(
+      const onDisk = this.storeIsTruth ? false : await access(this.file(projectRoot, definition.id)).then(
         () => true,
         (error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") return false;
@@ -1187,8 +1211,10 @@ export class AgentService {
       await this.sync(projectRoot);
       const row = await this.store.getDefinition(this.owner(), agentProjectKey(projectRoot), agentId);
       if (!row || row.archived) throw new AgentError("agent.not_found");
-      this.forgetTree(projectRoot);
-      await rm(this.file(projectRoot, agentId), { force: true });
+      if (!this.storeIsTruth) {
+        this.forgetTree(projectRoot);
+        await rm(this.file(projectRoot, agentId), { force: true });
+      }
       this.definitionChanges += 1;
       await this.store.updateDefinitionState(this.owner(), agentProjectKey(projectRoot), agentId, { archived: true, fileHash: null }, this.iso());
     });

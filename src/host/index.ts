@@ -116,6 +116,13 @@ export type CreateHostOptions = {
    * rotated (`slug: ""`) but never chosen. Also set by `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`. Default: off.
    */
   webChat?: { generatedSlugsOnly?: boolean };
+  /**
+   * Where agent definitions live. `files` (default): each agent is `agents/<id>.agent.yaml` in its project root, as on
+   * a local Host. `store`: the current revision in `stores.agents` is each agent's definition, and no file is written
+   * or needed, so a Host whose disk is replaced keeps every agent. A file for an agent the store has never had is
+   * imported once; after that the file is ignored.
+   */
+  agentDefinitions?: "files" | "store";
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -205,6 +212,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.agentRoots !== undefined ? { agentRoots: options.agentRoots } : {}),
       ...(options.defaultProjectRoot !== undefined ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
       ...(options.webChat !== undefined ? { webChat: options.webChat } : {}),
+      ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),
