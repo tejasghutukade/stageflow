@@ -1437,7 +1437,10 @@ async function prepareStageSessionWiring(
       purpose: "stage",
       modelAccess,
       // The run and stage attempt this model runtime serves, for model access that records usage.
-      attribution: { runId: input.runId, attemptId: `${runtimeStageId(input)}#${roots.attempt ?? 1}` },
+      attribution: {
+        ...(input.runId !== undefined ? { runId: input.runId } : {}),
+        attemptId: `${runtimeStageId(input)}#${roots.attempt ?? 1}`,
+      },
       ...(roots.authPath && input.execEnv === undefined
         ? { binding: { authPath: roots.authPath } }
         : {}),

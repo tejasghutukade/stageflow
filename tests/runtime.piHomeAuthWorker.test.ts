@@ -225,6 +225,7 @@ describe("stage worker opens the host-stamped auth file", () => {
         owner,
         purpose: "stage",
         binding: { authPath: hostAuth },
+        attribution: { attemptId: "clarify#1" },
       });
     });
   });
