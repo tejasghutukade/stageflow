@@ -1,12 +1,9 @@
 import type { ChannelService } from "../channels/service.js";
 import { listSkills } from "../config/listSkills.js";
 import { listProjectMcpCatalog } from "../config/resolveStageMcpServers.js";
-import { channelInboundConnections } from "./communications/channelConnections.js";
 import type { ChannelHost } from "../channels/host.js";
 import { channelIdentity } from "./communications/identity.js";
-import { AgentInboundRouter } from "./communications/inbound.js";
-import { ReplyDelivery } from "./communications/delivery.js";
-import { ChannelSupervisor } from "./communications/supervisor.js";
+import { OwnerCommunications } from "./communications/ownerCommunications.js";
 import { AgentChatController } from "./chatTurn.js";
 import { otlpSinkFromEnv, type OtlpSink } from "./otlpSink.js";
 import type { ContactInfo } from "../channels/types.js";
@@ -15,7 +12,7 @@ import { consoleUrl } from "../mcp/writeTarget.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { publishSessionArtifact } from "../artifacts/sessionPublish.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { sameOwner, type OwnerScope } from "../owner/ownerScope.js";
 import { sqliteArtifactStore } from "../runstore/sqlite/artifactStore.js";
 import { createSessionArtifactScope, purgeSessionArtifacts, type SessionArtifactScope } from "../artifacts/sessionScope.js";
 import { createUiEventHandler, loadChatArtifact, validateChatBindingArgs, type UiEventHandler } from "./uiEvents.js";
@@ -43,7 +40,8 @@ export type AgentHostContext = {
   service: AgentService;
   /** The agent store the service reads and writes: the injected one, or the SQLite one on the Host's connection. */
   store: AgentStorePort;
-  inbound: AgentInboundRouter;
+  /** Every owner's agent channels: inbound webhooks and listeners, reply delivery. */
+  communications: OwnerCommunications;
   publicChat: PublicWebChat;
   chat: AgentChatController;
   /** Chat artifact actions: read-only binding, user message, or a gated tool call. */
@@ -53,11 +51,7 @@ export type AgentHostContext = {
   /** Fixture consumer bindings for eval leakage runs. */
   evalConsumers: EvalConsumerRegistry;
   backend: ConversationBackend;
-  /** Streams held open to AgentMail and iMessage; absent unless the Host listens (not in tests). */
-  channelListeners?: ChannelSupervisor;
-  /** Replies to people on channels: retries, resend, mark delivered. */
-  delivery: ReplyDelivery;
-  /** How people reach a connection (the number to text), cached for a minute. */
+  /** How people reach a connection of the request's owner (the number to text), cached for a minute. */
   channelContact(connectionId: string): Promise<{ provider: string; contact: ContactInfo } | undefined>;
   /** Stop what the Host started for agents (listeners). */
   stop(): Promise<void>;
@@ -129,7 +123,10 @@ export async function createAgentHostContext(options: {
   agentStore?: AgentStorePort;
   /** The Host's function invoker and service. */
   functions: FunctionInvoker;
+  /** The request owner's channel service (connection ids and identities for the editor). */
   channels?: Pick<ChannelService, "list" | "host">;
+  /** The loaded channel host of an owner's connections, for its agents' webhooks, listeners and replies. Default: `channels.host()`. */
+  channelHostFor?: (owner: OwnerScope) => import("../channels/host.js").ChannelHost | undefined;
   /** The Host's revision store, for agent channels. Default: the SQLite one on `connection`. */
   revisions?: Pick<import("../catalog/revisionStore.js").RevisionStore, "getChannel">;
   /** The Host's webhook and delivery dedupe. Default: the SQLite one on `connection`. */
@@ -271,24 +268,19 @@ export async function createAgentHostContext(options: {
   service.onArchived((_agentId, sessionIds) => {
     for (const sessionId of sessionIds) void chat.release(sessionId);
   });
-  // The send ledger lives under the project root, so use the agents' writable root, not a read-only install dir.
-  const channelConnectionsForAgents = channelInboundConnections(() => options.channels?.host());
-  const projectRoot = defaultAgentProjectRoot(options.cwd);
-  const delivery = new ReplyDelivery({
-    service,
-    projectRoot,
-    get consumerAuthorization() { return consumerAuthorization(); },
-    reply: (connectionId, to, text, key) => channelConnectionsForAgents.reply(connectionId, to, text, key),
-    log: (message) => console.error(message),
-  });
-  const inbound = new AgentInboundRouter({
+  // Each owner's agents answer on that owner's connections, over the roots it owns; the Host owner's default root
+  // among them. Consumer identity is the Host owner's only, for now.
+  const communications = new OwnerCommunications({
+    roots: options.agentRoots,
+    hostOwner: options.hostOwner,
     service,
     chat,
-    connections: channelConnectionsForAgents,
-    projectRoot,
-    get consumerAuthorization() { return consumerAuthorization(); },
+    store: agentStore,
+    channels: (owner) =>
+      options.channelHostFor ? options.channelHostFor(owner) : sameOwner(owner, options.hostOwner) ? options.channels?.host() : undefined,
+    consumerAuthorization: (owner) => (sameOwner(owner, options.hostOwner) ? consumerAuthorization() : undefined),
+    listen: options.listenOnChannels === true,
     logError: (message) => console.error(message),
-    delivery,
   });
   const publicChat = new PublicWebChat({
     get consumerAuthorization() { return consumerAuthorization(); },
@@ -306,25 +298,15 @@ export async function createAgentHostContext(options: {
       .filter((origin) => origin.length > 0),
     logError: (message) => console.error(message),
   });
-  const connections = channelConnectionsForAgents;
-  const channelListeners = options.listenOnChannels
-    ? new ChannelSupervisor({
-        service,
-        projectRoot: defaultAgentProjectRoot(options.cwd),
-        resolve: (id) => connections.resolve?.(id),
-        deliver: (message) => inbound.deliver(message),
-        log: (message) => console.error(message),
-      })
-    : undefined;
   const contactCache = new Map<string, { at: number; value: { provider: string; contact: ContactInfo } | undefined }>();
   const channelContact = async (connectionId: string) => {
-    const cached = contactCache.get(connectionId);
+    const owner = currentOwner();
+    const key = `${owner.id}\0${connectionId}`;
+    const cached = contactCache.get(key);
     if (cached && Date.now() - cached.at < 60_000) return cached.value;
-    const provider = connections.resolve?.(connectionId)?.provider;
-    const contact = provider ? await connections.contact?.(connectionId) : undefined;
-    const value = provider && contact ? { provider, contact } : undefined;
+    const value = await communications.contact(owner, connectionId);
     // A failed lookup is retried on the next ask rather than remembered.
-    if (value?.contact.ok !== false) contactCache.set(connectionId, { at: Date.now(), value });
+    if (value?.contact.ok !== false) contactCache.set(key, { at: Date.now(), value });
     return value;
   };
   const uiEvents = createUiEventHandler({
@@ -343,12 +325,10 @@ export async function createAgentHostContext(options: {
       ),
     validateArgs: (projectRoot, functionId, args) => validateChatBindingArgs(functions.service, projectRoot, functionId, args),
   });
-  channelListeners?.start();
-  if (options.listenOnChannels) await delivery.start();
-  if (options.listenOnChannels) void inbound.resumeInterrupted().catch((error) => console.error(`agent resume failed: ${String(error)}`));
-  return { service, store: agentStore, chat, uiEvents, evalGates, evalConsumers, backend, inbound, publicChat, channelContact, ...(channelListeners ? { channelListeners } : {}), delivery, stop: async () => {
-      delivery.stop();
-      await channelListeners?.stop();
+  await communications.start();
+  if (options.listenOnChannels) void communications.resumeInterrupted().catch((error) => console.error(`agent resume failed: ${String(error)}`));
+  return { service, store: agentStore, chat, uiEvents, evalGates, evalConsumers, backend, communications, publicChat, channelContact, stop: async () => {
+      await communications.stop();
       // The Host owns every runtime session's lifetime: nothing outlives it.
       await backend.dispose?.().catch((error: unknown) => console.error(`agent runtime dispose failed: ${String(error)}`));
     } };

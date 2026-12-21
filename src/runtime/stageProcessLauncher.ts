@@ -137,7 +137,8 @@ export type StageProcessLauncherOptions = {
   /** Host-owned artifact services. Created for this launcher when omitted. */
   artifacts?: ArtifactHostServices;
   /** Host channel ledger for the project cwd. Other cwds get a host on this launcher. */
-  channelHost?: () => ChannelHost | undefined;
+  /** The channel connections of a stage's owner. */
+  channelHost?: (owner: OwnerScope) => ChannelHost | undefined;
 };
 
 function defaultStageCliEntry(): string {
@@ -418,7 +419,7 @@ export class StageProcessLauncher {
   private readonly injectedEmailHost: EmailHost | undefined;
   private readonly createEmailHostFn: (cwd: string) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
-  private readonly channelHostSource: (() => ChannelHost | undefined) | undefined;
+  private readonly channelHostSource: ((owner: OwnerScope) => ChannelHost | undefined) | undefined;
   private readonly channelHosts = new Map<string, ChannelHost>();
 
   private artifactHostStore(): RunStore {
@@ -482,8 +483,9 @@ export class StageProcessLauncher {
 
   private channelHostForCwd(cwd: string, owner: OwnerScope): ChannelHost {
     const root = path.resolve(cwd);
-    const shared = this.channelHostSource?.();
-    if (shared && path.resolve(shared.cwd) === root && shared.registry.owner.id === owner.id) return shared;
+    const shared = this.channelHostSource?.(owner);
+    // An owner-wide host (an owner other than the Host owner) serves every project of its owner.
+    if (shared && shared.registry.owner.id === owner.id && (shared.ownerWide || path.resolve(shared.cwd) === root)) return shared;
     const key = `${owner.id}\0${root}`;
     let host = this.channelHosts.get(key);
     if (!host) {

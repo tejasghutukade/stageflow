@@ -31,22 +31,30 @@ const sendSchema = z.object({
 }).strict();
 
 /** Registry options. `owner` chooses whose secrets this host reads. */
-export type ChannelHostOptions = Omit<ChannelRegistryOptions, "cwd">;
+export type ChannelHostOptions = Omit<ChannelRegistryOptions, "cwd"> & {
+  /**
+   * The host serves its owner's connections whatever project a run is in, instead of only runs in `cwd`. An owner
+   * other than the Host owner has one connections file for all its projects.
+   */
+  ownerWide?: boolean;
+};
 
 export class ChannelHost {
   registry: ChannelRegistry;
   readonly sends: ChannelSends;
   readonly cwd: string;
+  readonly ownerWide: boolean;
   private releasing: Promise<void> | undefined;
   constructor(cwd: string, private readonly options: ChannelHostOptions) {
     this.cwd = path.resolve(cwd);
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...options });
+    this.ownerWide = options.ownerWide === true;
+    this.registry = new ChannelRegistry({ cwd: this.cwd, ...registryOptions(options) });
     this.sends = new ChannelSends(this.registry.scope);
   }
 
   /** Re-reads connections.yaml after an edit. A file that no longer loads keeps the old registry. */
   reload(): void {
-    this.registry = new ChannelRegistry({ cwd: this.cwd, ...this.options });
+    this.registry = new ChannelRegistry({ cwd: this.cwd, ...registryOptions(this.options) });
   }
 
   /** Stops accepting sends and waits for the ones already in flight. */
@@ -57,6 +65,11 @@ export class ChannelHost {
     })();
     return this.releasing;
   }
+}
+
+function registryOptions(options: ChannelHostOptions): Omit<ChannelRegistryOptions, "cwd"> {
+  const { ownerWide: _ownerWide, ...rest } = options;
+  return rest;
 }
 
 /** A new host for `cwd`. Callers that must share a ledger pass the same instance. */

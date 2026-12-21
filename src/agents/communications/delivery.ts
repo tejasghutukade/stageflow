@@ -41,7 +41,8 @@ export class ReplyDelivery {
   constructor(
     private readonly options: {
       service: Pick<AgentService, "deliveries" | "settleInterruptedDeliveries" | "setReplyDelivered" | "clockMs" | "get" | "getSession" | "completeTurn">;
-      projectRoot: string;
+      /** The project root of a session's agent: one root, or a lookup for an owner whose agents are in several. */
+      projectRoot: string | ((sessionId: string) => Promise<string | undefined>);
       reply: Reply;
       consumerAuthorization?: ConsumerAuthorization | undefined;
       log?: (message: string) => void;
@@ -62,10 +63,19 @@ export class ReplyDelivery {
     return (await this.attempt(input.turnId, "first")).row;
   }
 
+  private async rootOf(sessionId: string): Promise<string> {
+    const root = this.options.projectRoot;
+    if (typeof root === "string") return root;
+    const found = await root(sessionId);
+    if (found === undefined) throw new AgentError("agent.session_not_found");
+    return found;
+  }
+
   private async assertAuthorized(turnId: string, sessionId: string): Promise<void> {
     const auth = this.options.consumerAuthorization;
-    const { session } = await this.options.service.getSession(this.options.projectRoot, sessionId);
-    const definition = (await this.options.service.get(this.options.projectRoot, session.agentId)).definition;
+    const projectRoot = await this.rootOf(sessionId);
+    const { session } = await this.options.service.getSession(projectRoot, sessionId);
+    const definition = (await this.options.service.get(projectRoot, session.agentId)).definition;
     if (!isAuthenticatedChannelSource(session.source, definition)) return;
     if (!auth) throw new ConsumerAccessError("identity.not_available");
     const binding = await auth.bindingFor(session.id);
@@ -82,7 +92,7 @@ export class ReplyDelivery {
       nextAttemptAt: null,
     }))!;
     await this.options.service.setReplyDelivered(turnId, false);
-    await this.options.service.completeTurn(this.options.projectRoot, turnId, {
+    await this.options.service.completeTurn(await this.rootOf(sessionId), turnId, {
       status: "failed",
       errorCode: "identity.not_available",
       assistantText: current.text,

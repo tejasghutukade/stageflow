@@ -536,7 +536,8 @@ export class RunManager {
       /** Owner of the entry point that created this manager; used when no run is involved. */
       entryOwner: OwnerScope;
       artifacts?: ArtifactHostServices;
-      channelHost?: () => ChannelHost | undefined;
+      /** The channel connections of a run's owner. */
+      channelHost?: (owner: OwnerScope) => ChannelHost | undefined;
       emailHost?: EmailHost;
       a2aStore?: A2aStorage;
       knownWritableProjectRoots?: () =>
@@ -970,7 +971,7 @@ export class RunManager {
       hitl: this.hitl,
       operatorCatalog: this.options.operatorCatalog,
       browser: this.browserSupport(),
-      ...this.hostStageFields(),
+      ...this.hostStageFields(owner),
       stageProcessLauncher: this.stageProcessLauncher,
       functionRouteInvoker: this.options.functionRouteInvoker,
       stageBinding: binding,
@@ -1331,8 +1332,8 @@ export class RunManager {
     };
   }
 
-  private hostStageFields(): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost; email?: EmailHost } {
-    const channelHost = this.options.channelHost?.();
+  private hostStageFields(owner: OwnerScope): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost; email?: EmailHost } {
+    const channelHost = this.options.channelHost?.(owner);
     return {
       ...(this.options.emailHost ? { email: this.options.emailHost } : {}),
       ...(this.options.artifacts ? { artifacts: this.options.artifacts } : {}),
@@ -2167,7 +2168,7 @@ export class RunManager {
               : {}),
             browser: this.browserSupport(),
             entryOwner: this.options.entryOwner,
-            ...this.hostStageFields(),
+            ...this.hostStageFields(owner),
           });
         },
         registerResumeUntrack: (id, done) => {
@@ -2759,7 +2760,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
-          ...this.hostStageFields(),
+          ...this.hostStageFields(owner),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         executionMode: this.executionMode,
@@ -2983,7 +2984,7 @@ export class RunManager {
               hitl: this.hitl,
               operatorCatalog: this.options.operatorCatalog,
               ...this.browserOption(),
-              ...this.hostStageFields(),
+              ...this.hostStageFields(owner),
             },
             retryRoots: new Map([[stageId, nextRepairAttempt]]),
             maxActiveStagesPerRun: this.maxActiveStagesPerRun,
@@ -3054,7 +3055,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
-          ...this.hostStageFields(),
+          ...this.hostStageFields(owner),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         resumeFromStageId: stageId,
@@ -3522,7 +3523,7 @@ export class RunManager {
         dispatchKey,
         submission,
         ...this.browserOption(),
-        ...this.hostStageFields(),
+        ...this.hostStageFields(owner),
         agent: this.options.agent,
         store: this.options.store,
         taskYaml,
@@ -4092,7 +4093,7 @@ export class RunManager {
       const started = await startPipeline({
         submission,
         ...this.browserOption(),
-        ...this.hostStageFields(),
+        ...this.hostStageFields(owner),
         agent: this.options.agent,
         store: this.options.store,
         taskYaml,
@@ -4231,7 +4232,7 @@ export class RunManager {
           hitl: this.hitl,
           operatorCatalog: this.options.operatorCatalog,
           ...this.browserOption(),
-          ...this.hostStageFields(),
+          ...this.hostStageFields(owner),
         },
         maxActiveStagesPerRun: this.maxActiveStagesPerRun,
         executionMode: this.executionMode,

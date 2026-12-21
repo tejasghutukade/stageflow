@@ -81,6 +81,7 @@ import {
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
 import { OwnerTriggerSources } from "../runtime/ownerTriggerSources.js";
+import { OwnerChannelServices } from "../channels/ownerChannels.js";
 import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { MemoryInboundEventStore, type InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -793,11 +794,12 @@ export async function bootstrapStageflowHost(
       workspaceCatalog.reason ?? "unknown",
     );
   }
-  const channelSecrets = new ChannelSecretStore(secretSource, hostOwner);
   const launcherSlot: { current?: StageProcessLauncher } = {};
-  const channels = startChannelService(cwd, {
-    owner: hostOwner,
-    secrets: channelSecrets,
+  // Each owner has its own connections and secrets; the Host owner keeps today's file and environment.
+  const channels = new OwnerChannelServices({
+    hostOwner,
+    cwd,
+    secretSource,
     onReload: () => launcherSlot.current?.reloadChannelHosts(),
     onStop: async () => { await launcherSlot.current?.stopChannelHosts(); },
   });
@@ -818,7 +820,7 @@ export async function bootstrapStageflowHost(
             emailHost,
             artifacts,
             ...(functionInvoker ? { functionInvoker } : {}),
-            channelHost: () => channels.host(),
+            channelHost: (owner) => channels.hostFor(owner),
           })),
         }),
     maxConcurrent:
@@ -840,7 +842,7 @@ export async function bootstrapStageflowHost(
     entryOwner: hostOwner,
     artifacts,
     emailHost,
-    channelHost: () => channels.host(),
+    channelHost: (owner) => channels.hostFor(owner),
   });
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
@@ -1121,6 +1123,7 @@ export async function bootstrapStageflowHost(
           agentStore,
           functions: functionInvoker,
           channels,
+          channelHostFor: (owner) => channels.hostFor(owner),
           revisions: store.revisions,
           inboundEvents,
           modelCatalog,

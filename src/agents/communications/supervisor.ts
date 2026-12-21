@@ -44,7 +44,8 @@ export class ChannelSupervisor {
   constructor(
     private readonly options: {
       service: Pick<AgentService, "list" | "onChange">;
-      projectRoot: string;
+      /** The roots whose agents this supervisor listens for: one owner's, so one connection is listened to once. */
+      projectRoot: string | (() => Promise<string[]>);
       resolve: (connectionId: string) => ListenerConnection | undefined;
       deliver: (message: AgentInboundMessage) => Promise<unknown>;
       log: (message: string) => void;
@@ -68,7 +69,12 @@ export class ChannelSupervisor {
 
   private async run(): Promise<void> {
     if (this.stopped) return;
-    const agents = await this.options.service.list(this.options.projectRoot);
+    const root = this.options.projectRoot;
+    const roots = typeof root === "string" ? [root] : await root();
+    // One root that cannot be read leaves the others' listeners alone.
+    const listed = await Promise.allSettled(roots.map((projectRoot) => this.options.service.list(projectRoot)));
+    if (roots.length > 0 && listed.every((entry) => entry.status === "rejected")) throw (listed[0] as PromiseRejectedResult).reason;
+    const agents = listed.flatMap((entry) => (entry.status === "fulfilled" ? entry.value : []));
     const wanted = new Set(agents.filter((agent) => agent.enabled && agent.channelConnection).map((agent) => agent.channelConnection!));
     for (const [id, entry] of [...this.running]) {
       const connection = wanted.has(id) ? this.options.resolve(id) : undefined;
