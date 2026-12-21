@@ -1138,6 +1138,7 @@ export class MemoryAgentStore implements AgentStorePort {
     if (!row) return;
     row.turn.status = patch.status;
     row.turn.errorCode = patch.errorCode;
+    row.turn.errorMessage = patch.errorMessage ?? null;
     row.turn.inputTokens = patch.inputTokens;
     row.turn.outputTokens = patch.outputTokens;
     row.turn.costUsd = patch.costUsd;

@@ -31,7 +31,7 @@ describe("migration 047 (web chat slug claims)", () => {
     ]);
     insertAgent(db, "dave", "pd", "nolink", [{ at: "2025-01-01T00:00:00.000Z" }]);
     applyPendingMigrations(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(47);
+    expect(db.pragma("user_version", { simple: true })).toBe(48);
 
     const store = new SqliteAgentStore(db);
     expect(await store.getWebChatSlugClaim("sharedslugabcdefgh")).toMatchObject({ owner: ownerScope("alice"), projectKey: "pa", agentId: "helper" });

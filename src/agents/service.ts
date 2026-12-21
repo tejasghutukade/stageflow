@@ -1614,6 +1614,8 @@ export class AgentService {
       assistantText?: string;
       assistantParts?: UiPart[];
       errorCode?: string | null;
+      /** Why the turn failed, kept on the turn beside its code (cut to 1,000 characters). */
+      errorMessage?: string | null;
       usage?: { inputTokens?: number; outputTokens?: number };
       costUsd?: number | null;
       evalScores?: Array<{ metric: string; score: number }>;
@@ -1628,6 +1630,7 @@ export class AgentService {
         await this.lifecycle.finish(turnId, {
           status: input.status,
           errorCode: input.errorCode ?? null,
+          ...(input.errorMessage ? { errorMessage: input.errorMessage.slice(0, 1000) } : {}),
           ...((input.assistantText && input.assistantText.length > 0) || (input.assistantParts?.length ?? 0) > 0
             ? {
                 assistant: {

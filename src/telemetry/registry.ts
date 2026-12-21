@@ -116,6 +116,7 @@ const AGENT_ERROR_CODES = [
   "agent.limit_reached",
   "agent.model_timeout",
   "agent.backend_unavailable",
+  "agent.model_not_found",
   "agent.approval_denied",
   "agent.stale_stageflow_tools",
 ] as const satisfies readonly AgentErrorCode[];

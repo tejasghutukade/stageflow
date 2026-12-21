@@ -13,7 +13,7 @@ import type { SessionContextWiring } from "../compaction/sessionWiring.js";
 import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { withDeadline } from "../effect/time.js";
-import type { ModelAccess, ModelPurpose } from "../models/modelAccess.js";
+import type { ModelAccess, ModelAttribution, ModelPurpose } from "../models/modelAccess.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { withExecEnv } from "../toolExecutor/execEnv.js";
 import type { ToolExecutor } from "../toolExecutor/types.js";
@@ -68,6 +68,8 @@ export type SessionStepInput = {
   modelAccess: ModelAccess;
   /** Only the stage worker passes one; see `OpenModelRuntimeInput.binding`. */
   binding?: { authPath: string };
+  /** Which run, session or attempt the step serves; passed to `openModelRuntime` as is. */
+  attribution?: ModelAttribution;
   modelRef: string;
   cwd: string;
   agentDir: string;
@@ -197,6 +199,7 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
     owner: input.owner,
     purpose: input.purpose,
     ...(input.binding !== undefined ? { binding: input.binding } : {}),
+    ...(input.attribution !== undefined ? { attribution: input.attribution } : {}),
   });
   if (modelRuntime === undefined) {
     return fail({ kind: "model_access_unavailable", message: "Model access is unavailable." });

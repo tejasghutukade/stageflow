@@ -255,6 +255,8 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       owner,
       purpose: input.purpose,
       modelAccess: options.modelAccess ?? createHostModelAccess(),
+      // The agent session this model runtime serves, for model access that records usage.
+      ...(input.sessionId !== undefined ? { attribution: { sessionId: input.sessionId } } : {}),
       modelRef: modelId,
       cwd: projectRoot,
       agentDir: options.agentDir,
@@ -419,7 +421,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
         throw new AgentError("agent.backend_unavailable", `Failed to load extension(s): ${failure.detail}`);
       }
       if (failure.kind === "model_not_found") {
-        throw new AgentError("agent.backend_unavailable", failure.message, [
+        throw new AgentError("agent.model_not_found", failure.message, [
           { path: "model.id", code: "model_not_found", message: failure.message },
         ]);
       }

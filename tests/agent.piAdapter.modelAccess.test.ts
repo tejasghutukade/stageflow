@@ -46,6 +46,11 @@ describe("a stage loop in the Host opens its model only through ModelAccess", ()
     expect(input.binding).toBeUndefined();
   });
 
+  it("attributes the model runtime to the run and stage attempt it serves (#272)", async () => {
+    const input = await openedWith({ runId: "run-42" });
+    expect(input.attribution).toEqual({ runId: "run-42", attemptId: "work#1" });
+  });
+
   it("the stage worker still passes its per-attempt binding", async () => {
     const input = await openedWith({});
     expect(input.binding?.authPath).toMatch(/auth\.json$/);

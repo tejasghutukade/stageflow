@@ -23,7 +23,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
 | `SecretSource` | none | `SecretNamespace`, `SecretSourceError` |
-| `ModelAccess` | none | `OpenModelRuntimeInput`, `ModelPurpose`, `ModelAccessError` |
+| `ModelAccess` | none | `OpenModelRuntimeInput` (with optional `attribution`), `ModelAttribution`, `ModelPurpose`, `ModelAccessError` |
 | `ToolExecutor` | `createRefusingToolExecutor` (refuses every call) | `ToolWorkspace`, `ToolExecInput`, `ToolProcess`, `toolExecTimeoutError` |
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |

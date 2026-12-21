@@ -98,6 +98,8 @@ export type AgentTurn = {
   traceId: string;
   status: TurnStatus;
   errorCode: string | null;
+  /** Why a failed turn failed, beside its code (for example the provider's refusal). Absent or null otherwise. */
+  errorMessage?: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
   costUsd: number | null;

@@ -197,7 +197,7 @@ describe("cursor runtime API key (no process.env write)", () => {
         onDelta: () => undefined,
         hooks: hooks(),
       });
-      expect(openModelRuntime).toHaveBeenLastCalledWith({ owner: LOCAL_OWNER, purpose: "agent" });
+      expect(openModelRuntime).toHaveBeenLastCalledWith({ owner: LOCAL_OWNER, purpose: "agent", attribution: { sessionId: "access-session" } });
       await runtime.judge!({ projectRoot: project, definition: def, prompt: "rate", signal: new AbortController().signal });
       expect(openModelRuntime).toHaveBeenLastCalledWith({ owner: LOCAL_OWNER, purpose: "agent-judge" });
       await runtime.release?.("access-session");

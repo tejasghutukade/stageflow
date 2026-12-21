@@ -408,6 +408,82 @@ describe("createPiOperatorAgentModel", () => {
     session.close();
   });
 
+  /** A Pi session whose prompt ends each assistant message as `messages` say. */
+  function scriptedHandle(messages: Array<{ stopReason?: string; errorMessage?: string; text?: string }>): PiOperatorSessionHandle {
+    const listeners = new Set<(event: unknown) => void>();
+    const handle: PiOperatorSessionHandle = {
+      session: {
+        prompt: vi.fn(async () => {
+          for (const message of messages) {
+            for (const listener of listeners) {
+              listener({
+                type: "message_end",
+                message: {
+                  role: "assistant",
+                  content: message.text ? [{ type: "text", text: message.text }] : [],
+                  ...(message.stopReason ? { stopReason: message.stopReason } : {}),
+                  ...(message.errorMessage ? { errorMessage: message.errorMessage } : {}),
+                },
+              });
+            }
+          }
+        }),
+        subscribe: vi.fn((listener: (event: unknown) => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        }),
+        dispose: vi.fn(),
+        bindExtensions: vi.fn(async () => undefined),
+        setModel: vi.fn(async () => undefined),
+        setThinkingLevel: vi.fn(),
+        agent: { state: { messages: [] } },
+      },
+      sessionManager: {
+        appendCustomMessageEntry: vi.fn(),
+        buildSessionContext: vi.fn(() => ({ messages: [] })),
+        getSessionId: vi.fn(() => "pi-scripted-session"),
+      },
+      piSessionId: "pi-scripted-session",
+      shutdown: vi.fn(async () => undefined),
+    };
+    tempHandles.push(handle);
+    return handle;
+  }
+
+  async function turnWith(messages: Parameters<typeof scriptedHandle>[0]) {
+    const handle = scriptedHandle(messages);
+    const host = createLiveWorkshopOperatorHost({
+      owner: LOCAL_OWNER,
+      cwd: process.cwd(),
+      openPiSession: async () => handle,
+      resolveModelId: () => "anthropic/claude-sonnet-4-5",
+    });
+    const session = host.openSession({
+      profileId: WORKSHOP_AUTHOR_PROFILE_ID,
+      context: createWorkshopDraftContext(emptyDraftPackage("demo")),
+    });
+    const events = await session.send("hello");
+    session.close();
+    return events;
+  }
+
+  it("fails the turn when the model call is refused, instead of passing an empty reply", async () => {
+    const events = await turnWith([{ stopReason: "error", errorMessage: "model openrouter/x is not allowed" }]);
+    expect(events).toContainEqual({ type: "error", message: "The model call failed: model openrouter/x is not allowed" });
+    expect(events.some((event) => event.type === "message")).toBe(false);
+  });
+
+  it("fails the turn with a plain reason when the failed call gives none", async () => {
+    const events = await turnWith([{ stopReason: "error" }]);
+    expect(events).toContainEqual({ type: "error", message: "The model call failed: The model call failed." });
+  });
+
+  it("keeps the turn when a later message succeeds after a failed call (a Pi retry)", async () => {
+    const events = await turnWith([{ stopReason: "error", errorMessage: "overloaded" }, { stopReason: "stop", text: "Recovered." }]);
+    expect(events.some((event) => event.type === "error")).toBe(false);
+    expect(events).toContainEqual({ type: "message", role: "assistant", text: "Recovered." });
+  });
+
   it("abort calls the Pi session abort while a prompt is in flight", async () => {
     let releasePrompt!: () => void;
     const promptGate = new Promise<void>((resolve) => {

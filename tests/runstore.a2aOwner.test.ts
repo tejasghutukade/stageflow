@@ -60,7 +60,7 @@ describe("migration 046 (A2A owner and blob key)", () => {
   it.each([true, false])("keeps every A2A row as the local owner (run_stage columns present: %s)", async (standaloneColumns) => {
     const { db } = await storeAt45(standaloneColumns);
     applyPendingMigrations(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(47);
+    expect(db.pragma("user_version", { simple: true })).toBe(48);
     for (const table of ["a2a_contexts", "a2a_tasks", "a2a_messages", "a2a_artifacts"]) {
       expect(db.prepare(`SELECT DISTINCT owner_scope FROM ${table}`).all(), table).toEqual([{ owner_scope: "local" }]);
     }
