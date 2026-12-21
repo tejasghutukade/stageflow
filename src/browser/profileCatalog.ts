@@ -250,3 +250,31 @@ export function createHostProfileCatalog(input: {
     },
   });
 }
+
+/**
+ * The Host's saved logins for the owner each call serves: one catalog per owner scope (`scope()`, the request's
+ * owner, else the Host owner), made on first use. An owner lists, checks, logs in to and deletes only its own
+ * profiles, the ones its runs' stages use.
+ */
+export function createOwnerProfileCatalog(make: (scope: string) => ProfileCatalog, scope: () => string): ProfileCatalog {
+  const catalogs = new Map<string, ProfileCatalog>();
+  const current = (): ProfileCatalog => {
+    const id = scope();
+    let catalog = catalogs.get(id);
+    if (!catalog) {
+      catalog = make(id);
+      catalogs.set(id, catalog);
+    }
+    return catalog;
+  };
+  return {
+    list: () => current().list(),
+    get: (name) => current().get(name),
+    remove: (name) => current().remove(name),
+    unpin: (name) => current().unpin(name),
+    checkNow: (name) => current().checkNow(name),
+    startLogin: (name) => current().startLogin(name),
+    finishLogin: (name) => current().finishLogin(name),
+    cancelLogin: (name) => current().cancelLogin(name),
+  };
+}

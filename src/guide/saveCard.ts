@@ -1,6 +1,7 @@
 import { getRequestOwner } from "../owner/context.js";
 import { Effect } from "effect";
 import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerDefaultRoot } from "../agents/requestRoot.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
 import { runEffect } from "../effect/runEffect.js";
 import { CardsUnavailableError, type CardSource, type FoundCard } from "../genui/cards.js";
@@ -42,7 +43,9 @@ export function guideThreadCards(threadId: string | undefined): CardSource {
 
 export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
   const policy = guideSurfacePolicy();
-  const projectRoot = defaultAgentProjectRoot(deps.projectRoot ?? deps.cwd);
+  // The owner's default root; a Host with one owner keeps the Guide's own project.
+  const projectRootFor = async (): Promise<string> =>
+    deps.ownerRoots ? callerDefaultRoot(deps) : defaultAgentProjectRoot(deps.projectRoot ?? deps.cwd);
   const artifacts = async () => {
     const artifactStore = hostArtifactStore(deps.store, deps.artifacts);
     if (!artifactStore) return undefined;
@@ -57,7 +60,8 @@ export function createGuideSaveCardTool(deps: McpToolDeps): OperatorAgentTool {
       consoleUrl: (hashPath: string) => consoleUrl(deps, hashPath),
     };
   };
-  return toOperatorTool<OperatorAgentToolContext>(saveCardSpec("guide"), (ctx) => {
+  return toOperatorTool<OperatorAgentToolContext>(saveCardSpec("guide"), async (ctx) => {
+    const projectRoot = await projectRootFor();
     const threadId = guideContextOf(ctx.getContext()).threadId?.trim() || undefined;
     return {
       key: surfaceKey("guide", threadId ?? "guide"),

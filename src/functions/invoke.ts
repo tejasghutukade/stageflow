@@ -128,12 +128,21 @@ export class FunctionInvoker {
     });
   }
 
-  /** This invoker, acting for `owner` whatever request or run the call serves. Shares the Host runtime. */
-  forOwner(owner: OwnerScope): FunctionInvoker {
+  /**
+   * This invoker, acting for `owner` whatever request or run the call serves, or for the owner `owner()` names on
+   * each call. Shares the Host runtime and the service's root ownership rule.
+   */
+  forOwner(owner: OwnerScope | (() => OwnerScope)): FunctionInvoker {
     const { service: _service, ...rest } = this.options;
+    const rootAccess = this.service.rootAccess;
     return new FunctionInvoker({
       ...rest,
-      service: new FunctionService({ store: this.store, owner, ...(this.options.now ? { now: this.options.now } : {}) }),
+      service: new FunctionService({
+        store: this.store,
+        ...(typeof owner === "function" ? { ownerSource: owner } : { owner }),
+        ...(this.options.now ? { now: this.options.now } : {}),
+        ...(rootAccess ? { rootAccess } : {}),
+      }),
       ...(this.hostRuntime ? { hostRuntime: this.hostRuntime } : {}),
     });
   }

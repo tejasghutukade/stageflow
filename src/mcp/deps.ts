@@ -3,6 +3,7 @@ import type { ProviderAuthContext } from "../agent/providerAuth.js";
 import type { AgentChatController } from "../agents/chatTurn.js";
 import type { ConversationBackend } from "../agents/sessions.js";
 import type { AgentService } from "../agents/service.js";
+import type { OwnerRoots } from "../agents/ownerRoots.js";
 import type { FunctionInvoker } from "../functions/invoke.js";
 import type { FunctionService } from "../functions/service.js";
 import type { RunStore } from "../runstore/port.js";
@@ -33,6 +34,8 @@ export type McpToolDeps = {
   projectRoot?: string;
   providerBoot?: BootProviderResult;
   agentService?: AgentService;
+  /** Which owner each project root belongs to. Absent: every call acts on the Host's default agent root, as on a one-owner Host. */
+  ownerRoots?: OwnerRoots;
   functionService?: FunctionService;
   functionInvoker?: FunctionInvoker;
   agentChat?: AgentChatController;

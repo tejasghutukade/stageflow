@@ -22,6 +22,7 @@ export const SWITCHABLE_CAPABILITY_IDS: readonly HostCapabilityId[] = [
   "provider_setup",
   "agent_backend:claude",
   "model_provider:cursor",
+  "browser_sessions",
   "inbound_email",
   "local_tool_servers",
 ];
@@ -136,11 +137,19 @@ export function capabilityDisabledBody(capability: HostCapabilityId): Capability
   };
 }
 
-/** The capability a stage's model or agent backend needs, when that one is switched off. */
+/** True when the Host operator switched `id` off (`STAGEFLOW_DISABLED_CAPABILITIES`), whatever the Host has wired. */
+export function isCapabilityDisabledByHost(id: HostCapabilityId, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseDisabledCapabilities(env[DISABLED_CAPABILITIES_ENV]).has(id);
+}
+
+/** The capability a stage's model, agent backend or browser needs, when that one is switched off. */
 export function unavailableStageCapability(
-  input: { model: string | undefined; backend: string | undefined },
+  input: { model: string | undefined; backend: string | undefined; browser?: unknown },
   env: NodeJS.ProcessEnv = process.env,
 ): HostCapabilityId | undefined {
+  if (input.browser !== undefined && isCapabilityDisabledByHost("browser_sessions", env)) {
+    return "browser_sessions";
+  }
   if (input.backend === "claude" && !isCapabilityEnabled("agent_backend:claude", env)) {
     return "agent_backend:claude";
   }

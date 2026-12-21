@@ -1,5 +1,5 @@
 import { agentDefinitionSchema, type AgentDefinition } from "../config/loadAgent.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
+import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import type {
   AgentApproval,
   AgentDefinitionRow,
@@ -29,6 +29,7 @@ import type {
   StartedTurn,
   StartTurnInput,
   TurnFinishPatch,
+  WebChatSlugClaim,
 } from "./storePort.js";
 
 type DefinitionRecord = { ownerId: string; projectKey: string; row: AgentDefinitionRow };
@@ -50,6 +51,8 @@ type OutboundRecord = {
 };
 type ScheduleRecord = { ownerId: string; projectKey: string; agentId: string; nextRunAt: string };
 
+type SlugClaimRecord = { slug: string; ownerId: string; projectKey: string; agentId: string; claimedAt: string };
+
 type State = {
   definitions: DefinitionRecord[];
   revisions: RevisionRecord[];
@@ -63,6 +66,7 @@ type State = {
   executed: ExecutedRecord[];
   outbound: OutboundRecord[];
   schedules: ScheduleRecord[];
+  slugClaims: SlugClaimRecord[];
 };
 
 const TERMINAL_TURN: ReadonlySet<TurnStatus> = new Set(["succeeded", "failed", "cancelled"]);
@@ -81,7 +85,12 @@ function emptyState(): State {
     executed: [],
     outbound: [],
     schedules: [],
+    slugClaims: [],
   };
+}
+
+function slugClaimOf(record: SlugClaimRecord): WebChatSlugClaim {
+  return { slug: record.slug, owner: ownerScope(record.ownerId), projectKey: record.projectKey, agentId: record.agentId, claimedAt: record.claimedAt };
 }
 
 function copy<T>(value: T): T {
@@ -824,6 +833,25 @@ export class MemoryAgentStore implements AgentStorePort {
       return;
     }
     this.state.schedules.push({ ownerId: owner.id, projectKey, agentId, nextRunAt });
+  }
+
+  async claimWebChatSlug(claim: WebChatSlugClaim): Promise<WebChatSlugClaim> {
+    const held = this.state.slugClaims.find((row) => row.slug === claim.slug);
+    if (held) return slugClaimOf(held);
+    const record: SlugClaimRecord = { slug: claim.slug, ownerId: claim.owner.id, projectKey: claim.projectKey, agentId: claim.agentId, claimedAt: claim.claimedAt };
+    this.state.slugClaims.push(record);
+    return slugClaimOf(record);
+  }
+
+  async getWebChatSlugClaim(slug: string): Promise<WebChatSlugClaim | undefined> {
+    const held = this.state.slugClaims.find((row) => row.slug === slug);
+    return held ? slugClaimOf(held) : undefined;
+  }
+
+  async releaseWebChatSlug(owner: OwnerScope, projectKey: string, agentId: string, slug: string): Promise<void> {
+    this.state.slugClaims = this.state.slugClaims.filter(
+      (row) => !(row.slug === slug && row.ownerId === owner.id && row.projectKey === projectKey && row.agentId === agentId),
+    );
   }
 
   async startTurn(owner: OwnerScope, input: StartTurnInput): Promise<StartedTurn> {

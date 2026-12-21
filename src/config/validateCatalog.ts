@@ -51,6 +51,7 @@ import {
   isCapabilityEnabled,
   isLocalToolServerEntry,
   unavailableStageCapability,
+  isCapabilityDisabledByHost,
 } from "../server/hostCapabilities.js";
 
 export type ValidationSeverity = "error" | "warning";
@@ -870,7 +871,7 @@ async function findingsForHostCapabilities(
   loaded: LoadedPipeline,
   projectRoot: string,
 ): Promise<ValidationFinding[]> {
-  if (isCapabilityEnabled("agent_backend:claude") && isCapabilityEnabled("model_provider:cursor")) return [];
+  if (isCapabilityEnabled("agent_backend:claude") && isCapabilityEnabled("model_provider:cursor") && !isCapabilityDisabledByHost("browser_sessions")) return [];
   const manifest = await loadStageflowManifestOutcome(projectRoot).catch(() => undefined);
   const global = manifest?.ok === true ? asAgentBackendId(manifest.value.manifest.agent) : undefined;
   const findings: ValidationFinding[] = [];
@@ -880,7 +881,7 @@ async function findingsForHostCapabilities(
       pipeline: asAgentBackendId(loaded.pipeline.agent),
       stage: asAgentBackendId(stage.agent),
     });
-    const capability = unavailableStageCapability({ model: stage.model, backend });
+    const capability = unavailableStageCapability({ model: stage.model, backend, browser: stage.browser });
     if (capability === undefined) continue;
     findings.push(
       findingStageError(

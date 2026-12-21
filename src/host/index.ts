@@ -102,6 +102,20 @@ export type CreateHostOptions = {
    * projects (`POST /api/projects`). Given, it replaces the default list.
    */
   agentRoots?: () => Promise<Array<{ owner: OwnerScope; projectRoot: string }>>;
+  /**
+   * The project root an owner other than the Host owner gets for agents, functions and channels when a request names
+   * no `project_root`. Return undefined for an owner with no default: its requests must name a root, or are refused
+   * with `400 project_root_required`. The root is created if missing and registered for that owner on first use; a
+   * root another owner registered is refused (`project_root_not_owned`). Default: no owner but the Host owner has a default.
+   * The Host owner's default is always its own project (`cwd`, or `$STAGEFLOW_HOME/workspace` when that is not writable).
+   */
+  defaultProjectRoot?: (owner: OwnerScope) => string | undefined | Promise<string | undefined>;
+  /**
+   * Public web chat. `generatedSlugsOnly`: the Host mints every link itself; a `web_chat.slug` an author or an agent
+   * file supplies that is not the agent's current link is refused (`web_chat.slug_not_generated`), so links can be
+   * rotated (`slug: ""`) but never chosen. Also set by `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`. Default: off.
+   */
+  webChat?: { generatedSlugsOnly?: boolean };
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -189,6 +203,8 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
       ...(options.agentRoots !== undefined ? { agentRoots: options.agentRoots } : {}),
+      ...(options.defaultProjectRoot !== undefined ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
+      ...(options.webChat !== undefined ? { webChat: options.webChat } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

@@ -153,6 +153,19 @@ export type ChangeActor = { source: RevisionSource; author?: string | null };
 
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Never says which owner or agent holds the link. */
+const SLUG_TAKEN: AgentIssue = {
+  path: "web_chat.slug",
+  code: "web_chat.slug_taken",
+  message: "This web chat link is already taken. Leave web_chat.slug out, or set it to \"\", to get a new link.",
+};
+
+const SLUG_NOT_GENERATED: AgentIssue = {
+  path: "web_chat.slug",
+  code: "web_chat.slug_not_generated",
+  message: "This Host mints web chat links itself. Leave web_chat.slug out to keep the current link, or set it to \"\" for a new one.",
+};
+
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -196,6 +209,10 @@ export class AgentService {
   readonly schedules: ScheduleLedger;
   private readonly inboundEvents: InboundEventStore;
   private readonly boundOwner: OwnerScope;
+  private readonly ownsRoot: ((owner: OwnerScope, projectRoot: string) => Promise<boolean>) | undefined;
+  private readonly generatedSlugsOnly: boolean;
+  /** Links `prepareWebChat` just minted, so `writeRevision` can tell them from supplied ones. */
+  private readonly mintedSlugs = new Set<string>();
 
   constructor(options: {
     store: AgentStorePort;
@@ -213,7 +230,20 @@ export class AgentService {
     channels?: Pick<RevisionStore, "getChannel">;
     /** Owner of work that is not inside a request (startup recovery, schedule fires). */
     owner: OwnerScope;
+    /**
+     * Whether an owner may keep agent files in a project root (`OwnerRoots.owns`). Without it every root is open to
+     * every owner, as on a Host with one owner. A refused root is `agent.not_found`: its files are
+     * never read into, or written for, that owner.
+     */
+    ownsRoot?: (owner: OwnerScope, projectRoot: string) => Promise<boolean>;
+    /**
+     * Web chat links are minted by the Host only: a link an author or a file supplies that is not the agent's
+     * current one is refused (`web_chat.slug_not_generated`). Links can still be rotated (`slug: ""`).
+     */
+    generatedSlugsOnly?: boolean;
   }) {
+    this.ownsRoot = options.ownsRoot;
+    this.generatedSlugsOnly = options.generatedSlugsOnly === true;
     this.channels = options.channels;
     this.store = options.store;
     this.functions = options.functions;
@@ -331,7 +361,16 @@ export class AgentService {
     for (const key of [...this.syncedTree.keys()]) if (key.endsWith(suffix)) this.syncedTree.delete(key);
   }
 
+  /** Refuses a root whose files belong to another owner, before anything is read from or written to it. */
+  private async guardRoot(projectRoot: string): Promise<void> {
+    if (this.ownsRoot && !(await this.ownsRoot(this.owner(), projectRoot))) {
+      // Another owner's root reads as empty-handed: nothing in it exists for this owner.
+      throw new AgentError("agent.not_found", "This project root belongs to another owner");
+    }
+  }
+
   private async sync(projectRoot: string): Promise<void> {
+    await this.guardRoot(projectRoot);
     const key = this.treeKey(projectRoot);
     const before = await this.treeStamp(projectRoot);
     if (before.trusted && this.syncedTree.get(key) === before.stamp) return;
@@ -382,7 +421,7 @@ export class AgentService {
       ? parsed.issues
       : parsed.value.id !== agentId
         ? [{ path: "id", code: "agent.id_mismatch", message: `id must match the file name (${agentId})` }]
-        : agentMemoryIssues(parsed.value.memories);
+        : agentMemoryIssues(parsed.value.memories, process.env, this.owner());
     if (!parsed.ok || issues.length > 0) {
       if (!row || row.currentRevision === 0) {
         this.definitionChanges += 1;
@@ -394,6 +433,20 @@ export class AgentService {
       return;
     }
     const current = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision) : undefined;
+    const slug = parsed.value.web_chat.slug;
+    const previousSlug = current?.definition.web_chat.slug;
+    if (slug !== undefined && slug !== previousSlug) {
+      // A link the file names that another agent holds (or, with Host-minted links only, any new link) is refused:
+      // the file stays, the agent shows the issue and keeps its current revision, and the rest of the root syncs.
+      const slugIssues = this.generatedSlugsOnly ? [SLUG_NOT_GENERATED] : await this.claimSlugByKey(projectKey, agentId, slug);
+      if (slugIssues.length > 0) {
+        this.definitionChanges += 1;
+        if (!row || row.currentRevision === 0) await this.store.recordInvalidNewDefinition(this.owner(), projectKey, agentId, fileHash, slugIssues, now);
+        else await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues: slugIssues, archived: false }, now);
+        return;
+      }
+    }
+    if (previousSlug !== undefined && previousSlug !== slug) await this.store.releaseWebChatSlug(this.owner(), projectKey, agentId, previousSlug);
     if (current && sameDefinition(current.definition, parsed.value)) {
       this.definitionChanges += 1;
       await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues: [], archived: false }, now);
@@ -418,13 +471,32 @@ export class AgentService {
     summary: string | null,
     restoredFrom: number | null = null,
   ): Promise<number> {
+    await this.guardRoot(projectRoot);
+    const previousSlug = await this.currentSlug(projectRoot, definition.id);
+    const slug = definition.web_chat.slug;
+    const minted = slug !== undefined && this.mintedSlugs.delete(slug);
+    if (slug !== undefined && slug !== previousSlug) {
+      const issues = this.generatedSlugsOnly && !minted && actor.source !== "restore" ? [SLUG_NOT_GENERATED] : await this.claimSlug(projectRoot, definition.id, slug);
+      if (issues.length > 0) throw new AgentError("agent.invalid", "Agent definition is invalid", issues);
+    } else if (slug !== undefined) {
+      // A link from before claims were stored is claimed the first time its agent is written; one another agent holds stays theirs.
+      await this.claimSlug(projectRoot, definition.id, slug);
+    }
     const yaml = serializeAgentDefinition(definition);
     await mkdir(this.dir(projectRoot), { recursive: true });
     const target = this.file(projectRoot, definition.id);
     const temporary = `${target}.${randomBytes(4).toString("hex")}.tmp`;
-    await writeFile(temporary, yaml);
-    await rename(temporary, target);
+    try {
+      await writeFile(temporary, yaml);
+      await rename(temporary, target);
+    } catch (error) {
+      if (slug !== undefined && slug !== previousSlug) await this.store.releaseWebChatSlug(this.owner(), agentProjectKey(projectRoot), definition.id, slug).catch(() => undefined);
+      throw error;
+    }
     this.forgetTree(projectRoot);
+    if (previousSlug !== undefined && previousSlug !== slug) {
+      await this.store.releaseWebChatSlug(this.owner(), agentProjectKey(projectRoot), definition.id, previousSlug);
+    }
     this.definitionChanges += 1;
     const revision = await this.store.appendRevision(this.owner(), agentProjectKey(projectRoot), {
       definition,
@@ -455,6 +527,36 @@ export class AgentService {
         // a listener must never break a save
       }
     }
+  }
+
+  /** The web chat link of an agent's current revision, if it has one. */
+  private async currentSlug(projectRoot: string, agentId: string): Promise<string | undefined> {
+    const projectKey = agentProjectKey(projectRoot);
+    const row = await this.store.getDefinition(this.owner(), projectKey, agentId);
+    if (!row || row.currentRevision === 0) return undefined;
+    return (await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision))?.definition.web_chat.slug;
+  }
+
+  /**
+   * Claims a web chat link for this owner's agent, Host-wide. `[]` when the agent holds it now; the
+   * `web_chat.slug_taken` issue when another agent (of any owner) holds it. The issue never says who.
+   */
+  private async claimSlug(projectRoot: string, agentId: string, slug: string): Promise<AgentIssue[]> {
+    return this.claimSlugByKey(agentProjectKey(projectRoot), agentId, slug);
+  }
+
+  private async claimSlugByKey(projectKey: string, agentId: string, slug: string): Promise<AgentIssue[]> {
+    const owner = this.owner();
+    const held = await this.store.claimWebChatSlug({ slug, owner, projectKey, agentId, claimedAt: this.iso() });
+    return held.owner.id === owner.id && held.projectKey === projectKey && held.agentId === agentId ? [] : [SLUG_TAKEN];
+  }
+
+  /**
+   * Claims a link the public chat index found carried by this agent alone and claimed by no one, which happens for
+   * links saved before claims were stored. True when this agent holds it afterwards.
+   */
+  async adoptWebChatSlug(projectRoot: string, agentId: string, slug: string): Promise<boolean> {
+    return (await this.claimSlug(projectRoot, agentId, slug)).length === 0;
   }
 
   private async currentRevision(projectRoot: string, agentId: string): Promise<{ row: AgentDefinitionRow; revision: AgentRevision }> {
@@ -769,7 +871,13 @@ export class AgentService {
     const webChat = { ...(block as Record<string, unknown>) };
     const wantsLink = webChat.enabled === true && (webChat.slug === undefined || webChat.slug === "");
     if (webChat.slug === "") delete webChat.slug;
-    if (wantsLink && mode !== "preview") webChat.slug = newWebChatSlug();
+    if (wantsLink && mode !== "preview") {
+      const minted = newWebChatSlug();
+      this.mintedSlugs.add(minted);
+      // A write that failed before using its link never consumes it; keep only the latest few.
+      if (this.mintedSlugs.size > 256) this.mintedSlugs.delete(this.mintedSlugs.values().next().value!);
+      webChat.slug = minted;
+    }
     return { ...input, web_chat: webChat };
   }
 
@@ -780,20 +888,27 @@ export class AgentService {
   }
 
   /**
-   * Every agent of the project whose current revision carries a web chat link, in definition order: enabled or not,
-   * web chat on or off, archived or not. `servable` is true for an enabled, unarchived agent with web chat on. A link
+   * Every agent of the project whose current revision carries a web chat link it holds or nobody holds, in
+   * definition order: enabled or not, web chat on or off, archived or not. `servable` is true for an enabled, unarchived agent with web chat on. A link
    * stays claimed by its agent while that agent is switched off or archived, so no other agent can take it over.
    */
-  async webChatSlugClaims(projectRoot: string): Promise<Array<{ agentId: string; definition: AgentDefinition; servable: boolean }>> {
+  async webChatSlugClaims(projectRoot: string): Promise<Array<{ agentId: string; definition: AgentDefinition; servable: boolean; held: boolean }>> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      const found: Array<{ agentId: string; definition: AgentDefinition; servable: boolean }> = [];
-      for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
+      const owner = this.owner();
+      const found: Array<{ agentId: string; definition: AgentDefinition; servable: boolean; held: boolean }> = [];
+      for (const row of await this.store.listDefinitions(owner, projectKey)) {
         if (row.currentRevision === 0) continue;
-        const definition = (await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision))?.definition;
-        if (!definition?.web_chat.slug) continue;
-        found.push({ agentId: row.agentId, definition, servable: !row.archived && definition.enabled && definition.web_chat.enabled });
+        const definition = (await this.store.getRevision(owner, projectKey, row.agentId, row.currentRevision))?.definition;
+        const slug = definition?.web_chat.slug;
+        if (!definition || !slug) continue;
+        // The Host-wide claim decides: a link another agent holds is not this agent's. Unclaimed links are from
+        // before claims were stored (`held: false`); the public chat index claims them when only one agent carries them.
+        const holder = await this.store.getWebChatSlugClaim(slug);
+        const held = holder !== undefined && holder.owner.id === owner.id && holder.projectKey === projectKey && holder.agentId === row.agentId;
+        if (holder !== undefined && !held) continue;
+        found.push({ agentId: row.agentId, definition, servable: !row.archived && definition.enabled && definition.web_chat.enabled, held });
       }
       return found;
     });
@@ -893,7 +1008,7 @@ export class AgentService {
     if ("issues" in accepted) return { definition: null, issues: accepted.issues, warnings: [], yaml: null };
     const parsed = { ok: true as const, value: accepted.definition };
     const conflicts = await this.channelConflicts(projectRoot, parsed.value);
-    const missing = agentMemoryIssues(parsed.value.memories);
+    const missing = agentMemoryIssues(parsed.value.memories, process.env, this.owner());
     const functions = await this.functionAttachmentIssues(projectRoot, parsed.value);
     const open = parsed.value.enabled ? openChannelIssues(parsed.value) : [];
     const channelConsumer = parsed.value.enabled ? await this.channelConsumerPublicationIssues(projectRoot, parsed.value) : [];
@@ -983,7 +1098,7 @@ export class AgentService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const conflicts = await this.channelConflicts(projectRoot, definition);
-      const missing = agentMemoryIssues(definition.memories);
+      const missing = agentMemoryIssues(definition.memories, process.env, this.owner());
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
       const channelConsumer = definition.enabled ? await this.channelConsumerPublicationIssues(projectRoot, definition) : [];
       if (conflicts.length > 0 || missing.length > 0 || functions.length > 0 || channelConsumer.length > 0) {
@@ -1031,7 +1146,7 @@ export class AgentService {
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
       const conflicts = await this.channelConflicts(projectRoot, definition);
-      const missing = agentMemoryIssues(definition.memories);
+      const missing = agentMemoryIssues(definition.memories, process.env, this.owner());
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
       const open = definition.enabled ? openChannelIssues(definition) : [];
       const channelConsumer = definition.enabled ? await this.channelConsumerPublicationIssues(projectRoot, definition) : [];
@@ -1049,7 +1164,7 @@ export class AgentService {
       await this.sync(projectRoot);
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       const channelConsumer = enabled ? await this.channelConsumerPublicationIssues(projectRoot, revision.definition) : [];
-      const missing = enabled ? [...agentMemoryIssues(revision.definition.memories), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
+      const missing = enabled ? [...agentMemoryIssues(revision.definition.memories, process.env, this.owner()), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
       if (enabled && (row.issues.length > 0 || missing.length > 0)) {
         throw new AgentError("agent.invalid", "Fix the agent file before enabling it", [...row.issues, ...missing]);
       }

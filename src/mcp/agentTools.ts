@@ -2,7 +2,8 @@ import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerDefaultRoot } from "../agents/requestRoot.js";
+import { CatalogPathError, catalogPathErrorBody } from "../config/catalogRelativePath.js";
 import { AGENT_ID_PATTERN } from "../config/loadAgent.js";
 import type { AgentChatController } from "../agents/chatTurn.js";
 import { AgentError, isAgentError } from "../agents/errors.js";
@@ -39,6 +40,7 @@ async function call(work: () => Promise<unknown>) {
   try {
     return textResult(await agentDep(work));
   } catch (error) {
+    if (error instanceof CatalogPathError) return textResult(catalogPathErrorBody(error), true);
     if (isAgentError(error)) {
       return textResult(
         { code: error.code, message: error.message, ...(error.issues.length ? { issues: error.issues } : {}) },
@@ -61,10 +63,10 @@ function schemaError(message: string) {
 export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
   const service = (): AgentService => required(deps.agentService, "agentService");
   const chat = (): AgentChatController => required(deps.agentChat, "agentChat");
-  const root = () => defaultAgentProjectRoot(deps.cwd);
+  const root = () => callerDefaultRoot(deps);
   const sessionFor = (id: string, sessionId: string) =>
     agentDep(async () => {
-      const detail = await service().getSession(root(), sessionId);
+      const detail = await service().getSession(await root(), sessionId);
       if (detail.session.agentId !== id) throw new AgentError("agent.session_not_found");
       return detail;
     });
@@ -82,18 +84,18 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
       if (value.id === undefined) {
-        return call(async () => ({ agents: await service().list(root()) }));
+        return call(async () => ({ agents: await service().list(await root()) }));
       }
       const view = value.view ?? "definition";
       switch (view) {
         case "definition":
-          return call(() => service().get(root(), value.id!));
+          return call(async () => service().get(await root(), value.id!));
         case "revisions":
-          return call(async () => ({ revisions: await service().listRevisions(root(), value.id!) }));
+          return call(async () => ({ revisions: await service().listRevisions(await root(), value.id!) }));
         case "revision":
-          return call(() => service().getRevision(root(), value.id!, value.revision!));
+          return call(async () => service().getRevision(await root(), value.id!, value.revision!));
         case "diff":
-          return call(() => service().diffRevisions(root(), value.id!, value.from!, value.to!));
+          return call(async () => service().diffRevisions(await root(), value.id!, value.from!, value.to!));
       }
     },
   );
@@ -110,8 +112,8 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
       if (value.sessionId === undefined) {
-        return call(() =>
-          service().listSessions(root(), value.id, {
+        return call(async () =>
+          service().listSessions(await root(), value.id, {
             limit: value.limit ?? 25,
             ...(value.status ? { status: value.status } : {}),
             ...(value.search ? { search: value.search } : {}),
@@ -119,7 +121,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
           }),
         );
       }
-      return call(() => sessionFor(value.id, value.sessionId!));
+      return call(async () => sessionFor(value.id, value.sessionId!));
     },
   );
 
@@ -134,13 +136,19 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       const parsed = saveAgentFlatSchema.safeParse(args);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const value = parsed.data;
-      const target = await agentDep(() => targetForPath(deps, root()));
+      let target: Awaited<ReturnType<typeof targetForPath>>;
+      try {
+        target = await agentDep(async () => targetForPath(deps, await root()));
+      } catch (error) {
+        if (error instanceof CatalogPathError) return textResult(catalogPathErrorBody(error), true);
+        throw error;
+      }
       const link = (id: unknown) =>
         typeof id === "string" ? { console_url: consoleUrl(deps, `/agents/${encodeURIComponent(id)}`) } : {};
       if (value.mode === "create") {
         return call(async () =>
           withProject(
-            await service().create(root(), value.definition!, MCP_ACTOR),
+            await service().create(await root(), value.definition!, MCP_ACTOR),
             target,
             link((value.definition as { id?: unknown } | undefined)?.id),
           ),
@@ -149,7 +157,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       if (value.revision !== undefined) {
         return call(async () =>
           withProject(
-            await service().restore(root(), value.id!, { revision: value.revision!, baseRevision: value.baseRevision! }, MCP_ACTOR),
+            await service().restore(await root(), value.id!, { revision: value.revision!, baseRevision: value.baseRevision! }, MCP_ACTOR),
             target,
             link(value.id),
           ),
@@ -158,7 +166,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       return call(async () =>
         withProject(
           await service().save(
-            root(),
+            (await root()),
             value.id!,
             { baseRevision: value.baseRevision!, definition: value.definition!, summary: value.summary ?? null },
             MCP_ACTOR,
@@ -176,7 +184,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       description: "Enable or disable an agent for new sessions and turns.",
       inputSchema: setAgentEnabledFlatSchema,
     },
-    ({ id, enabled }) => call(() => service().setEnabled(root(), id, enabled, MCP_ACTOR)),
+    ({ id, enabled }) => call(async () => service().setEnabled(await root(), id, enabled, MCP_ACTOR)),
   );
 
   server.registerTool(
@@ -186,9 +194,9 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       inputSchema: z.object({ id: agentId, message: z.string().min(1), sessionId: z.string().optional() }),
     },
     ({ id, message, sessionId }) =>
-      call(() =>
+      call(async () =>
         chat().send({
-          projectRoot: root(),
+          projectRoot: await root(),
           agentId: id,
           text: message,
           source: "mcp",
@@ -216,7 +224,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
       description: "Archive an agent. New sessions are refused. Past sessions are kept.",
       inputSchema: z.object({ id: agentId }),
     },
-    ({ id }) => call(async () => { await service().archive(root(), id); return { archived: true }; }),
+    ({ id }) => call(async () => { await service().archive(await root(), id); return { archived: true }; }),
   );
 
   server.registerTool(
@@ -228,7 +236,7 @@ export function registerAgentTools(server: McpServer, deps: McpToolDeps): void {
     async ({ id, sessionId, action }) =>
       call(async () => {
         await sessionFor(id, sessionId);
-        return service().decideApproval(root(), sessionId, action, { kind: "operator" });
+        return service().decideApproval(await root(), sessionId, action, { kind: "operator" });
       }),
   );
 }

@@ -22,6 +22,7 @@ import {
   localToolServerRefused,
   parseDisabledCapabilities,
   resolveHostCapabilities,
+  unavailableStageCapability,
 } from "../src/server/hostCapabilities.js";
 import { startUiServer } from "../src/server/http.js";
 import { handleProviderRoutes } from "../src/server/providerRoutes.js";
@@ -70,7 +71,7 @@ describe("resolveHostCapabilities", () => {
   });
 
   it("refuses unknown and non-switchable ids as config_invalid", () => {
-    for (const raw of ["nope", "stage_sandbox", "browser_sessions"]) {
+    for (const raw of ["nope", "stage_sandbox"]) {
       expect(() => parseDisabledCapabilities(raw), raw).toThrow(HostConfigError);
       try {
         parseDisabledCapabilities(raw);
@@ -78,6 +79,14 @@ describe("resolveHostCapabilities", () => {
         expect((err as HostConfigError).code).toBe("config_invalid");
       }
     }
+  });
+
+  it("switches browser sessions off, and refuses a stage browser only then (#286)", () => {
+    const off = resolveHostCapabilities({ [DISABLED]: "browser_sessions" }, { browserHost: true });
+    expect(off.find((c) => c.id === "browser_sessions")).toEqual({ id: "browser_sessions", available: false, reason: "disabled_by_host" });
+    expect(unavailableStageCapability({ model: "anthropic/x", backend: "pi", browser: { profile: "work" } }, { [DISABLED]: "browser_sessions" })).toBe("browser_sessions");
+    expect(unavailableStageCapability({ model: "anthropic/x", backend: "pi" }, { [DISABLED]: "browser_sessions" })).toBeUndefined();
+    expect(unavailableStageCapability({ model: "anthropic/x", backend: "pi", browser: { profile: "work" } }, {})).toBeUndefined();
   });
 
   it("fails Host config on an unknown id and keeps valid ones", () => {
@@ -243,6 +252,25 @@ describe("validation and stored runs", () => {
       const result = await validatePipeline(claude, { cwd: root });
       expect(result.ok).toBe(false);
       expect(capabilityFindings(result)[0]?.message).toContain("agent_backend:claude");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("rejects a stage browser when browser_sessions is off", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      const browsing = await pipelineIn(root, ["    model: anthropic/claude-sonnet-4-5", "    browser:", "      profile: work"]);
+      expect(capabilityFindings(await validatePipeline(browsing, { cwd: root }))).toHaveLength(0);
+      vi.stubEnv(DISABLED, "browser_sessions");
+      const [finding] = capabilityFindings(await validatePipeline(browsing, { cwd: root }));
+      expect(finding).toMatchObject({ severity: "error", stageId: "worker" });
+      expect(finding?.message).toContain("browser_sessions");
+      const plain = await pipelineIn(root, ["    model: anthropic/claude-sonnet-4-5"]);
+      expect(capabilityFindings(await validatePipeline(plain, { cwd: root }))).toHaveLength(0);
+      expect(
+        await stageCapabilityFailure({ stageId: "worker", stage: { model: "anthropic/claude-sonnet-4-5", browser: { profile: "work" } }, pipelineAgent: undefined, projectRoot: root }),
+      ).toContain("browser_sessions");
     } finally {
       await cleanup();
     }

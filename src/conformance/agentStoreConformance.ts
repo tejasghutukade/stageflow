@@ -375,6 +375,33 @@ export function defineAgentStoreConformance(name: string, create: () => Promise<
       expect(await store.getOutboundState(LOCAL_OWNER, "ses_1", "op-1")).toBe("unknown");
     });
 
+    it("holds a web chat slug for its first claimant, across owners, until that agent releases it", async () => {
+      const store = await create();
+      const first = { slug: "s-one", owner: LOCAL_OWNER, projectKey: PROJECT, agentId: "helper", claimedAt: NOW };
+      expect(await store.getWebChatSlugClaim("s-one")).toBeUndefined();
+      expect(await store.claimWebChatSlug(first)).toEqual(first);
+      // Another owner, and another agent of the same owner, both lose to the first claim.
+      const rivals = await Promise.all([
+        store.claimWebChatSlug({ ...first, owner: OTHER, agentId: "copy", claimedAt: LATER }),
+        store.claimWebChatSlug({ ...first, agentId: "other_agent", claimedAt: LATER }),
+      ]);
+      for (const held of rivals) expect(held).toEqual(first);
+      expect(await store.claimWebChatSlug({ ...first, claimedAt: LATER })).toEqual(first);
+      // Only the holder can release it.
+      await store.releaseWebChatSlug(OTHER, PROJECT, "helper", "s-one");
+      await store.releaseWebChatSlug(LOCAL_OWNER, PROJECT, "copy", "s-one");
+      expect(await store.getWebChatSlugClaim("s-one")).toEqual(first);
+      await store.releaseWebChatSlug(LOCAL_OWNER, PROJECT, "helper", "s-one");
+      expect(await store.getWebChatSlugClaim("s-one")).toBeUndefined();
+      const next = { ...first, owner: OTHER, agentId: "copy", claimedAt: LATER };
+      expect(await store.claimWebChatSlug(next)).toEqual(next);
+
+      const concurrent = await Promise.all(
+        ["a", "b", "c"].map((agentId) => store.claimWebChatSlug({ slug: "s-race", owner: LOCAL_OWNER, projectKey: PROJECT, agentId, claimedAt: NOW })),
+      );
+      expect(new Set(concurrent.map((held) => held.agentId)).size).toBe(1);
+    });
+
     it("hides eval sessions from list and stats until asked, and deletes only those", async () => {
       const store = await create();
       await store.insertSession(LOCAL_OWNER, PROJECT, session("ses_live", "live"));

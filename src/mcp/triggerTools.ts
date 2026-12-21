@@ -16,7 +16,7 @@ import { logger as rootLogger } from "../logging/logger.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
 import { publishChannel } from "../runtime/publishChannel.js";
-import { defaultAgentProjectRoot } from "../agents/projectRoot.js";
+import { callerFileRoot } from "../agents/requestRoot.js";
 import { getRequestOwner } from "../owner/context.js";
 import { hostAgentStore } from "../runstore/createStore.js";
 import { mapStartFailure } from "../server/operatorResults.js";
@@ -101,15 +101,12 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       }),
     },
     async ({ target, channel, revision, project_root }) => {
-      let projectRoot = defaultAgentProjectRoot(cwd);
-      if (project_root !== undefined) {
-        try {
-          projectRoot = (await triggerDep(() => resolveWritableCatalogRoot({ store, bootCwd: cwd }, project_root)))
-            .wireRoot.path;
-        } catch (err) {
-          if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
-          throw err;
-        }
+      let projectRoot: string;
+      try {
+        projectRoot = await triggerDep(() => callerFileRoot(deps, project_root, true));
+      } catch (err) {
+        if (err instanceof CatalogPathError) return textResult(catalogPathErrorBody(err), true);
+        throw err;
       }
       const separator = target.indexOf(":");
       const kind = separator > 0 ? target.slice(0, separator) : "";

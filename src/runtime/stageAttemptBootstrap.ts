@@ -881,7 +881,7 @@ export async function openStageAttempt(
   const stageMemory = input.stage.memories?.length
     ? process.env.SF_STAGE_WORKER === "1"
       ? await workerMemoryForStage(input.stage.memories)
-      : await bindStageMemory(memoryHostFor(), input.stage.memories)
+      : await bindStageMemory(memoryHostFor(process.env, () => input.owner), input.stage.memories)
     : undefined;
   const opened = await openStageWithOperatorCatalog(
     input.agent,
