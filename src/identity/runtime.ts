@@ -13,7 +13,7 @@ import { createCustomerApiAdapter, type CustomerDataAdapter } from "./customerAp
 import { DEFAULT_RESOURCE_TYPES, parseResourceTypes, type ResourceTypeDefinition } from "./resourceContract.js";
 import { createScopeAuthorizationEngine, previewAuthority } from "./scope.js";
 import { SqliteIdentityStore } from "../runstore/sqlite/identityStore.js";
-import type { IdentityAccess } from "./storePort.js";
+import type { IdentityAccess, IdentityStorePort } from "./storePort.js";
 import { identityAwait } from "./identityEffect.js";
 import { ConsumerAccessError, type AuthorizationEngine, type OwnedResource } from "./types.js";
 
@@ -37,6 +37,40 @@ const settingsSchema = z.strictObject({
   resources: z.array(z.unknown()).optional(),
 });
 type Settings = z.infer<typeof settingsSchema>;
+
+/** Managed consumer identity settings: whether it is on, the policy engine, the order API address. No secret. */
+export type IdentitySettings = Settings;
+
+/** Reads and checks saved settings; undefined for anything that is not a valid settings document. */
+export function parseIdentitySettings(value: unknown): IdentitySettings | undefined {
+  const parsed = settingsSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * Where each owner's managed identity settings are kept. A Host whose disk does not outlive it passes its own
+ * (`createHost({ stores: { identity } })`); `defineIdentitySettingsStoreConformance` checks one.
+ */
+export interface IdentitySettingsStore {
+  get(owner: OwnerScope): Promise<IdentitySettings | undefined>;
+  put(owner: OwnerScope, settings: IdentitySettings): Promise<void>;
+}
+
+/** Identity settings in memory, per owner. */
+export class MemoryIdentitySettingsStore implements IdentitySettingsStore {
+  private readonly rows = new Map<string, IdentitySettings>();
+
+  async get(owner: OwnerScope): Promise<IdentitySettings | undefined> {
+    const found = this.rows.get(owner.id);
+    return found ? structuredClone(found) : undefined;
+  }
+
+  async put(owner: OwnerScope, settings: IdentitySettings): Promise<void> {
+    const parsed = parseIdentitySettings(settings);
+    if (!parsed) throw new ConsumerAccessError("identity.setup_required");
+    this.rows.set(owner.id, structuredClone(parsed));
+  }
+}
 
 export type IdentityEngineChoice = Settings["engine"];
 
@@ -74,6 +108,13 @@ export type ConsumerIdentityRuntimeOptions = {
   workspaceId?: string;
   allowLoopback?: boolean;
   fetch?: typeof fetch;
+  /** The identity database. Default: SQLite at `<homeDir>/identity/consumer-identity.db`. An injected one is not closed. */
+  store?: IdentityStorePort;
+  /**
+   * Where the settings are saved. Default: `<homeDir>/identity/settings.json`. With one given, `init(settings)` takes
+   * the settings it holds, and every change is written through it (`flush` waits for the write).
+   */
+  settingsStore?: IdentitySettingsStore;
 };
 
 function atomicWrite(file: string, text: string): void {
@@ -103,14 +144,20 @@ export class ConsumerIdentityRuntime {
   private readonly allowLoopback: boolean;
   private readonly fetcher: typeof fetch | undefined;
   private settings: Settings = { version: SETTINGS_VERSION, enabled: false, engine: { kind: "scope" } };
-  private store: SqliteIdentityStore | undefined;
+  private store: IdentityStorePort | undefined;
   private authorization: ConsumerAuthorization | undefined;
   private engine: AuthorizationEngine = createScopeAuthorizationEngine();
   private orders: CustomerDataAdapter | undefined;
   private resourceTypes: ResourceTypeDefinition[] = DEFAULT_RESOURCE_TYPES;
+  private readonly injectedStore: IdentityStorePort | undefined;
+  private readonly settingsStore: IdentitySettingsStore | undefined;
+  private writes: Promise<void> = Promise.resolve();
+  private writeError: unknown;
 
   constructor(options: ConsumerIdentityRuntimeOptions) {
     this.owner = options.owner;
+    this.injectedStore = options.store;
+    this.settingsStore = options.settingsStore;
     this.workspaceId = options.workspaceId?.trim() || "local";
     this.dir = path.join(options.homeDir, "identity");
     this.settingsFile = path.join(this.dir, "settings.json");
@@ -125,14 +172,22 @@ export class ConsumerIdentityRuntime {
     this.fetcher = options.fetch;
   }
 
-  /** Load saved settings and reopen the store when identity was enabled before the restart. */
-  init(): void {
-    if (!existsSync(this.settingsFile)) return;
+  /**
+   * Load saved settings and reopen the store when identity was enabled before the restart. With a settings store,
+   * pass the settings it holds (`undefined`: none saved yet).
+   */
+  init(saved?: IdentitySettings): void {
     let parsed: Settings;
-    try {
-      parsed = settingsSchema.parse(JSON.parse(readFileSync(this.settingsFile, "utf8")));
-    } catch {
-      return;
+    if (this.settingsStore) {
+      if (saved === undefined) return;
+      parsed = saved;
+    } else {
+      if (!existsSync(this.settingsFile)) return;
+      try {
+        parsed = settingsSchema.parse(JSON.parse(readFileSync(this.settingsFile, "utf8")));
+      } catch {
+        return;
+      }
     }
     this.settings = parsed;
     if (parsed.enabled) {
@@ -287,7 +342,8 @@ export class ConsumerIdentityRuntime {
     this.authorization = undefined;
     const store = this.store;
     this.store = undefined;
-    if (store) void store.close();
+    // An injected store belongs to the Host that gave it.
+    if (store && store !== this.injectedStore) void store.close();
     this.orders = undefined;
   }
 
@@ -296,15 +352,22 @@ export class ConsumerIdentityRuntime {
   }
 
   private open(): void {
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const store = new SqliteIdentityStore(path.join(this.dir, "consumer-identity.db"));
+    let store: IdentityStorePort;
     let access: IdentityAccess;
-    try {
-      store.claimWorkspace(this.owner, this.workspaceId);
+    if (this.injectedStore) {
+      store = this.injectedStore;
       access = { port: store, owner: this.owner, workspaceId: this.workspaceId };
-    } catch (error) {
-      store.closeSync();
-      throw error;
+    } else {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      const sqlite = new SqliteIdentityStore(path.join(this.dir, "consumer-identity.db"));
+      try {
+        sqlite.claimWorkspace(this.owner, this.workspaceId);
+        access = { port: sqlite, owner: this.owner, workspaceId: this.workspaceId };
+      } catch (error) {
+        sqlite.closeSync();
+        throw error;
+      }
+      store = sqlite;
     }
     try {
       this.engine = this.buildEngine(this.settings.engine);
@@ -322,7 +385,7 @@ export class ConsumerIdentityRuntime {
       this.authorization = new ConsumerAuthorization(access, engine, orders, POLICY_REVISION, this.allowLoopback, this.resourceTypes);
       this.store = store;
     } catch (error) {
-      store.closeSync();
+      if (store !== this.injectedStore) void store.close();
       throw error;
     }
   }
@@ -366,8 +429,24 @@ export class ConsumerIdentityRuntime {
   }
 
   private save(next: Settings): void {
-    atomicWrite(this.settingsFile, `${JSON.stringify(next, null, 2)}\n`);
+    if (this.settingsStore) {
+      const store = this.settingsStore;
+      // Written in order; `flush` reports a failed write to the caller that made the change.
+      this.writes = this.writes.then(() => store.put(this.owner, next)).catch((error: unknown) => {
+        this.writeError = error;
+      });
+    } else {
+      atomicWrite(this.settingsFile, `${JSON.stringify(next, null, 2)}\n`);
+    }
     this.settings = next;
+  }
+
+  /** Waits until every settings change so far is saved; throws when one could not be. */
+  async flush(): Promise<void> {
+    await this.writes;
+    const error = this.writeError;
+    this.writeError = undefined;
+    if (error !== undefined) throw new ConsumerAccessError("identity.setup_required");
   }
 
   private privateSigningKey(): JWK | undefined {

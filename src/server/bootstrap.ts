@@ -234,6 +234,11 @@ export type StageflowHostOptions = {
   defaultProjectRoot?: DefaultProjectRootFor;
   /** Public web chat: `generatedSlugsOnly` refuses links an author or a file chooses (`STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1`). */
   webChat?: { generatedSlugsOnly?: boolean };
+  /** Managed consumer identity's database and settings (`createHost({ stores: { identity } })`). Default: files under `$STAGEFLOW_HOME`. */
+  identityStores?: {
+    store: import("../identity/storePort.js").IdentityStorePort;
+    settings: import("../identity/runtime.js").IdentitySettingsStore;
+  };
   /** Agent Author sessions and drafts (`createHost({ stores: { authorSessions } })`). Default: files under `$STAGEFLOW_HOME`. */
   authorSessions?: import("../agents/authorSessionStore.js").AuthorSessionStorePort;
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
@@ -1116,8 +1121,11 @@ export async function bootstrapStageflowHost(
         secretSource,
         ...((options.env ?? process.env).STAGEFLOW_WORKSPACE_ID ? { workspaceId: (options.env ?? process.env).STAGEFLOW_WORKSPACE_ID! } : {}),
         allowLoopback: (options.env ?? process.env).STAGEFLOW_IDENTITY_ALLOW_LOOPBACK === "1",
+        ...(options.identityStores ? { stores: options.identityStores } : {}),
       });
   consumerIdentity?.init();
+  // With injected identity stores, read every owner's saved settings now, so identity is on from the first request.
+  if (consumerIdentity && options.identityStores) await hostBootCall(async () => consumerIdentity.load(await ownerRoots.owners()));
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
   // Only roots their owner owns are served: another owner's root, or a root two owners registered, is left out.
   const agentRoots = ownerRoots.ownedRoots(

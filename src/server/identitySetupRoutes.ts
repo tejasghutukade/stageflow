@@ -10,6 +10,13 @@ type Json = (res: ServerResponse, status: number, body: unknown) => void;
 const MAX_BODY_BYTES = 16 * 1024;
 const BASE = "/api/identity/setup";
 
+/** Runs a settings change and answers only once it is saved (a settings store writes asynchronously). */
+async function saved<A>(runtime: ConsumerIdentityRuntime, change: () => A | Promise<A>): Promise<A> {
+  const result = await change();
+  await runtime.flush();
+  return result;
+}
+
 function identitySetupCall<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
@@ -68,22 +75,22 @@ export async function handleIdentitySetupRoutes(
     return true;
   }
   try {
-    if (method === "POST" && tail === "/enable") json(res, 200, runtime.enable());
-    else if (method === "POST" && tail === "/disable") json(res, 200, runtime.disable());
-    else if (method === "POST" && tail === "/engine") json(res, 200, runtime.setEngine(engineChoice(await readBody(req))));
+    if (method === "POST" && tail === "/enable") json(res, 200, await saved(runtime, () => runtime.enable()));
+    else if (method === "POST" && tail === "/disable") json(res, 200, await saved(runtime, () => runtime.disable()));
+    else if (method === "POST" && tail === "/engine") json(res, 200, await saved(runtime, async () => runtime.setEngine(engineChoice(await readBody(req)))));
     else if (method === "POST" && tail === "/engine/test") json(res, 200, await identitySetupCall(() => runtime.testEngine()));
     else if (method === "POST" && tail === "/orders") {
       const body = await readBody(req);
       const credential = body.credential;
       if (credential !== undefined && typeof credential !== "string") throw new ConsumerAccessError("identity.setup_required");
-      json(res, 200, await identitySetupCall(() =>
+      json(res, 200, await saved(runtime, () => identitySetupCall(() =>
         runtime.setOrders({
           endpoint: text(body.endpoint),
           audience: text(body.audience, 256),
           ...(credential !== undefined ? { credential } : {}),
         }),
-      ));
-    } else if (method === "POST" && tail === "/orders/clear") json(res, 200, runtime.clearOrders());
+      )));
+    } else if (method === "POST" && tail === "/orders/clear") json(res, 200, await saved(runtime, () => runtime.clearOrders()));
     else if (method === "POST" && tail === "/orders/signing-key") json(res, 200, await identitySetupCall(() => runtime.rotateSigningKey()));
     else if (method === "POST" && tail === "/orders/test") {
       const orderId = text((await readBody(req)).orderId, 128);
