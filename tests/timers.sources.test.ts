@@ -373,6 +373,61 @@ describe("agent schedules on durable timers", () => {
     expect(onFire, "a disabled agent never fires again").toHaveBeenCalledOnce();
   });
 
+  it("picks up a root listed after start when none was served, and retries a root whose timers could not be set", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC", message: "Post the digest" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    let roots: AgentRoot[] = [];
+    let failReconcileSets = 1;
+    class FlakyTimers extends MemoryTimerStore {
+      override async set(timer: Parameters<MemoryTimerStore["set"]>[0]): Promise<void> {
+        if (timer.timerId === agentScheduleReconcileTimerId(project) && failReconcileSets > 0) {
+          failReconcileSets -= 1;
+          throw new Error("timer store unavailable");
+        }
+        return super.set(timer);
+      }
+    }
+    const timers = new FlakyTimers();
+    const logError = vi.fn();
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => roots, service, timers, intervalMs: 3_600_000, now: () => time.now, logError });
+    const onFire = vi.fn(async () => undefined);
+    const handlers = { "trigger.reconcile": (t: Parameters<typeof set.fire>[0]) => set.reconcile(t), "agent.schedule": (t: Parameters<typeof set.fire>[0]) => set.fire(t) };
+    const run = () => runDueTimers({ timers, runStore: dummyRunStore, handlers, nowIso: time.now.toISOString() });
+
+    await set.start(onFire);
+    expect(await set.nextFireAt()).toBeNull();
+    roots = [{ owner: LOCAL_OWNER, projectRoot: project }];
+    time.advance(3_600_000);
+    await run(); // the root list timer reads the new root; its first reconcile timer cannot be set
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining("agent schedule start failed"));
+    time.advance(3_600_000);
+    await run(); // the next tick starts that root again
+    expect(await service.schedules.nextRun(project, "digest")).toBe("2026-10-16T09:00:00.000Z");
+    time.advance(24 * 60 * 60 * 1000);
+    await run();
+    expect(onFire).toHaveBeenCalledWith({ agentId: "digest", message: "Post the digest", owner: LOCAL_OWNER, projectRoot: project });
+  });
+
+  it("keeps the next fire across roots for a tick, until the roots or a definition change", async () => {
+    const fixture = await agentsFixture();
+    fixtureList.push(fixture);
+    const { service, project, clock: time } = fixture;
+    await service.create(project, agentInput("digest", { schedule: { cron: "0 9 * * *", timezone: "UTC" } }), { source: "console" });
+    await service.setEnabled(project, "digest", true, { source: "console" });
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => [{ owner: LOCAL_OWNER, projectRoot: project }], service, timers: new MemoryTimerStore(), intervalMs: 3_600_000, now: () => time.now });
+    await set.start(async () => undefined);
+    const reads = vi.spyOn(service, "scheduledAgents");
+    expect(await set.nextFireAt()).toBe("2026-10-16T09:00:00.000Z");
+    expect(await set.nextFireAt()).toBe("2026-10-16T09:00:00.000Z");
+    expect(reads).toHaveBeenCalledTimes(1);
+    await service.setEnabled(project, "digest", false, { source: "console" });
+    expect(await set.nextFireAt()).toBeNull();
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it("runs one source per (owner, root), routes fires by the timer's owner and root, and retires a root no longer listed", async () => {
     const fixture = await agentsFixture();
     fixtureList.push(fixture);
@@ -389,7 +444,7 @@ describe("agent schedules on durable timers", () => {
     });
     let roots: AgentRoot[] = [{ owner: LOCAL_OWNER, projectRoot: project }, { owner: bob, projectRoot: other }];
     const timers = new MemoryTimerStore();
-    const set = new AgentScheduleSet({ roots: async () => roots, service, timers, intervalMs: 3_600_000, now: () => time.now });
+    const set = new AgentScheduleSet({ owner: LOCAL_OWNER, roots: async () => roots, service, timers, intervalMs: 3_600_000, now: () => time.now });
     const cancel = vi.spyOn(timers, "cancel");
     const onFire = vi.fn(async () => undefined);
     const handlers = { "trigger.reconcile": (t: Parameters<typeof set.fire>[0]) => set.reconcile(t), "agent.schedule": (t: Parameters<typeof set.fire>[0]) => set.fire(t) };

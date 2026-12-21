@@ -89,8 +89,9 @@ export type CreateHostOptions = {
   /** Built console assets. Default: the package's `dist/ui`. */
   uiDistDir?: string;
   /**
-   * Who owns each request: called for every API and `/mcp` request, every trigger fire, and once at start for
-   * Host-level work (`surface: "system"`). Return undefined to refuse a request (`401 owner_required`).
+   * Who owns each request: called for every API and `/mcp` request except public web chat (`/api/public/chat/`,
+   * which runs as the owner of the agent its slug names), every trigger fire, and once at start for Host-level work
+   * (`surface: "system"`). Return undefined to refuse a request (`401 owner_required`).
    * Default: every request belongs to the local owner.
    */
   resolveOwner?: OwnerResolver;

@@ -320,8 +320,19 @@ export class AgentService {
    * stat per file, and writes nothing; a changed or freshly touched one is
    * read and hashed in full.
    */
+  /** Each owner keeps its own definitions of a directory, so each owner's sync is trusted separately. */
+  private treeKey(projectRoot: string): string {
+    return `${this.owner().id}\0${path.resolve(projectRoot)}`;
+  }
+
+  /** A write to a directory's files: every owner that reads that directory syncs it again. */
+  private forgetTree(projectRoot: string): void {
+    const suffix = `\0${path.resolve(projectRoot)}`;
+    for (const key of [...this.syncedTree.keys()]) if (key.endsWith(suffix)) this.syncedTree.delete(key);
+  }
+
   private async sync(projectRoot: string): Promise<void> {
-    const key = path.resolve(projectRoot);
+    const key = this.treeKey(projectRoot);
     const before = await this.treeStamp(projectRoot);
     if (before.trusted && this.syncedTree.get(key) === before.stamp) return;
     this.syncedTree.delete(key);
@@ -413,7 +424,7 @@ export class AgentService {
     const temporary = `${target}.${randomBytes(4).toString("hex")}.tmp`;
     await writeFile(temporary, yaml);
     await rename(temporary, target);
-    this.syncedTree.delete(path.resolve(projectRoot));
+    this.forgetTree(projectRoot);
     this.definitionChanges += 1;
     const revision = await this.store.appendRevision(this.owner(), agentProjectKey(projectRoot), {
       definition,
@@ -764,21 +775,25 @@ export class AgentService {
 
   /** The enabled agent a public link points at, or null. */
   async findWebChatAgent(projectRoot: string, slug: string): Promise<{ agentId: string; definition: AgentDefinition } | null> {
-    return (await this.webChatAgents(projectRoot)).find((agent) => agent.definition.web_chat.slug === slug) ?? null;
+    const found = (await this.webChatSlugClaims(projectRoot)).find((claim) => claim.servable && claim.definition.web_chat.slug === slug);
+    return found ? { agentId: found.agentId, definition: found.definition } : null;
   }
 
-  /** The project's enabled agents with web chat switched on and a link, in definition order. */
-  async webChatAgents(projectRoot: string): Promise<Array<{ agentId: string; definition: AgentDefinition }>> {
+  /**
+   * Every agent of the project whose current revision carries a web chat link, in definition order: enabled or not,
+   * web chat on or off, archived or not. `servable` is true for an enabled, unarchived agent with web chat on. A link
+   * stays claimed by its agent while that agent is switched off or archived, so no other agent can take it over.
+   */
+  async webChatSlugClaims(projectRoot: string): Promise<Array<{ agentId: string; definition: AgentDefinition; servable: boolean }>> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
-      const found: Array<{ agentId: string; definition: AgentDefinition }> = [];
+      const found: Array<{ agentId: string; definition: AgentDefinition; servable: boolean }> = [];
       for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
-        if (row.archived || row.currentRevision === 0) continue;
+        if (row.currentRevision === 0) continue;
         const definition = (await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision))?.definition;
-        if (definition?.enabled && definition.web_chat.enabled && definition.web_chat.slug) {
-          found.push({ agentId: row.agentId, definition });
-        }
+        if (!definition?.web_chat.slug) continue;
+        found.push({ agentId: row.agentId, definition, servable: !row.archived && definition.enabled && definition.web_chat.enabled });
       }
       return found;
     });
@@ -1057,7 +1072,7 @@ export class AgentService {
       await this.sync(projectRoot);
       const row = await this.store.getDefinition(this.owner(), agentProjectKey(projectRoot), agentId);
       if (!row || row.archived) throw new AgentError("agent.not_found");
-      this.syncedTree.delete(path.resolve(projectRoot));
+      this.forgetTree(projectRoot);
       await rm(this.file(projectRoot, agentId), { force: true });
       this.definitionChanges += 1;
       await this.store.updateDefinitionState(this.owner(), agentProjectKey(projectRoot), agentId, { archived: true, fileHash: null }, this.iso());

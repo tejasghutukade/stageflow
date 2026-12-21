@@ -33,14 +33,12 @@ export type PublicChatOptions = {
   consumerAuthorization?: ConsumerAuthorization;
   service: AgentService;
   chat: AgentChatController;
-  /** The one project root to serve when `roots` is not given; its agents are read in the caller's owner scope. */
-  projectRoot: string;
   /**
    * Every (owner, project root) whose web chat agents this surface serves. A slug resolves to exactly one of them, and
    * everything that request does (the turn, session reads, artifacts, rate limits) runs in that agent's owner scope
    * and root. A slug two roots claim is unavailable.
    */
-  roots?: AgentRootsSource;
+  roots: AgentRootsSource;
   /** The owner whose consumer identity `consumerAuthorization` keeps. Authenticated web chat of another owner's agent is refused. */
   identityOwner?: OwnerScope;
   /** Extra origins allowed to call the API from a browser (a page hosted elsewhere). Same-origin always works. */
@@ -56,11 +54,22 @@ export type PublicChatOptions = {
   logError?: (message: string) => void;
 };
 
-/** The agent a slug names, with the owner and root it belongs to (no owner: the caller's scope). */
-type Resolved = { agentId: string; definition: AgentDefinition; projectRoot: string; owner?: OwnerScope };
+/** The agent a slug names, with the owner and root it belongs to. */
+type Resolved = { agentId: string; definition: AgentDefinition; projectRoot: string; owner: OwnerScope };
 
-/** Slug to agent, or null for a slug more than one root claims. */
-type SlugIndex = { at: number; changes: number; slugs: Map<string, Resolved | null> };
+/** One root's links: each slug with the agent it serves, or null for a link its agent holds but does not serve now. */
+type RootClaims = { owner: OwnerScope; slugs: Map<string, Resolved | null> };
+
+type SlugIndex = {
+  at: number;
+  changes: number;
+  /** Slug to agent; null for a link that is held but not served, or that more than one root claims. */
+  slugs: Map<string, Resolved | null>;
+  /** Each root's claims as last read, carried into the next build when that root cannot be read. */
+  roots: Map<string, RootClaims>;
+  /** Owners with a root never read successfully: their links are unknown, so another owner's slug might be theirs. */
+  unreadOwners: Set<string>;
+};
 
 const FRIENDLY: Record<string, { status: number; message: string }> = {
   "identity.verification_required": { status: 401, message: "Sign in to continue." },
@@ -130,6 +139,8 @@ export class PublicWebChat {
   private readonly limiter = new SlidingWindowLimiter();
   private index: SlugIndex | undefined;
   private building: Promise<SlugIndex> | undefined;
+  /** When the root list last failed with no index to fall back to, so a failing list is not read on every request. */
+  private rootsFailedAt: number | undefined;
   private readonly now: () => number;
 
   constructor(private readonly options: PublicChatOptions) {
@@ -521,8 +532,8 @@ export class PublicWebChat {
   }
 
   /** Runs a request's work in the owner scope of the agent its slug names. */
-  private as<T>(target: { owner?: OwnerScope }, work: () => Promise<T>): Promise<T> {
-    return target.owner ? runWithOwner(target.owner, work) : work();
+  private as<T>(target: { owner: OwnerScope }, work: () => Promise<T>): Promise<T> {
+    return runWithOwner(target.owner, work);
   }
 
   /**
@@ -533,28 +544,34 @@ export class PublicWebChat {
    */
   private async resolve(slug: string): Promise<Resolved> {
     if (!/^[a-z0-9]{16,32}$/.test(slug)) throw new WebChatError("web_chat.unavailable");
-    const entry = (await this.slugIndex()).get(slug);
+    const index = await this.slugIndex();
+    const entry = index.slugs.get(slug);
     if (!entry) throw new WebChatError("web_chat.unavailable");
+    // A root that could not be read may hold this very link: serve it only when that root has the same owner.
+    for (const owner of index.unreadOwners) if (owner !== entry.owner.id) throw new WebChatError("web_chat.unavailable");
     let value = entry;
     if (entry.definition.web_chat.access === "authenticated") {
       const fresh = await this.as(entry, () => this.options.service.findWebChatAgent(entry.projectRoot, slug));
       if (!fresh || fresh.agentId !== entry.agentId) throw new WebChatError("web_chat.unavailable");
       value = { ...entry, definition: fresh.definition };
       const identityOwner = this.options.identityOwner;
-      if (identityOwner && value.owner && value.owner.id !== identityOwner.id) throw new ConsumerAccessError("identity.setup_required");
+      if (identityOwner && value.owner.id !== identityOwner.id) throw new ConsumerAccessError("identity.setup_required");
     }
     await this.as(value, () => this.assertPublication(value));
     return value;
   }
 
-  private async slugIndex(): Promise<Map<string, Resolved | null>> {
+  private async slugIndex(): Promise<SlugIndex> {
     const index = this.index;
     // Reused for a second, unless this Host changed an agent definition since: edits on disk show within the second.
-    if (index && this.now() - index.at < RESOLVE_TTL_MS && index.changes === this.definitionChanges()) return index.slugs;
+    if (index && this.now() - index.at < RESOLVE_TTL_MS && index.changes === this.definitionChanges()) return index;
+    if (!index && this.rootsFailedAt !== undefined && this.now() - this.rootsFailedAt < RESOLVE_TTL_MS) {
+      throw new WebChatError("web_chat.failed");
+    }
     this.building ??= this.buildIndex().finally(() => {
       this.building = undefined;
     });
-    return (await this.building).slugs;
+    return await this.building;
   }
 
   private definitionChanges(): number {
@@ -564,34 +581,57 @@ export class PublicWebChat {
   private async buildIndex(): Promise<SlugIndex> {
     const at = this.now();
     const changes = this.definitionChanges();
-    const roots: Array<{ projectRoot: string; owner?: OwnerScope }> = this.options.roots
-      ? await this.options.roots()
-      : [{ projectRoot: this.options.projectRoot }];
-    const slugs = new Map<string, Resolved | null>();
-    const seenRoots = new Set<string>();
+    const previous = this.index;
+    let roots: Awaited<ReturnType<AgentRootsSource>>;
+    try {
+      roots = await this.options.roots();
+    } catch (error) {
+      this.options.logError?.(`public web chat could not list agent roots: ${error instanceof Error ? error.message : String(error)}`);
+      // Keep serving the last index for another second rather than take every link down.
+      if (previous) return (this.index = { ...previous, at });
+      this.rootsFailedAt = at;
+      throw new WebChatError("web_chat.failed");
+    }
+    this.rootsFailedAt = undefined;
+    const rootClaims = new Map<string, RootClaims>();
+    const unreadOwners = new Set<string>();
     for (const root of roots) {
-      const rootKey = root.owner ? agentRootKey({ owner: root.owner, projectRoot: root.projectRoot }) : `\0${root.projectRoot}`;
-      if (seenRoots.has(rootKey)) continue;
-      seenRoots.add(rootKey);
-      let agents: Array<{ agentId: string; definition: AgentDefinition }>;
+      const rootKey = agentRootKey(root);
+      if (rootClaims.has(rootKey)) continue;
       try {
-        agents = await this.as(root, () => this.options.service.webChatAgents(root.projectRoot));
+        rootClaims.set(rootKey, await this.readRoot(root));
       } catch (error) {
         this.options.logError?.(`public web chat could not read an agent root: ${error instanceof Error ? error.message : String(error)}`);
-        continue;
-      }
-      const inRoot = new Set<string>();
-      for (const agent of agents) {
-        const slug = agent.definition.web_chat.slug;
-        // Within one root the first agent with a slug keeps it, as before.
-        if (!slug || inRoot.has(slug)) continue;
-        inRoot.add(slug);
-        // Across roots a shared slug names no one: a visitor must never reach an agent its link was not made for.
-        slugs.set(slug, slugs.has(slug) ? null : { ...agent, projectRoot: root.projectRoot, ...(root.owner ? { owner: root.owner } : {}) });
+        // Never publish an index without that root's links: reuse what it held last time, or treat its owner as unknown.
+        const last = previous?.roots.get(rootKey);
+        if (last) rootClaims.set(rootKey, last);
+        else unreadOwners.add(root.owner.id);
       }
     }
-    this.index = { at, changes, slugs };
+    const slugs = new Map<string, Resolved | null>();
+    for (const claims of rootClaims.values()) {
+      for (const [slug, target] of claims.slugs) {
+        // Across roots a shared slug names no one: a visitor must never reach an agent its link was not made for.
+        slugs.set(slug, slugs.has(slug) ? null : target);
+      }
+    }
+    this.index = { at, changes, slugs, roots: rootClaims, unreadOwners };
     return this.index;
+  }
+
+  private async readRoot(root: { owner: OwnerScope; projectRoot: string }): Promise<RootClaims> {
+    const claims = await this.as(root, () => this.options.service.webChatSlugClaims(root.projectRoot));
+    const slugs = new Map<string, Resolved | null>();
+    for (const claim of claims) {
+      const slug = claim.definition.web_chat.slug!;
+      const target = claim.servable
+        ? { agentId: claim.agentId, definition: claim.definition, projectRoot: root.projectRoot, owner: root.owner }
+        : null;
+      // Within one root the first agent serving a link keeps it, as before; a switched-off or archived agent still
+      // holds its link, so no other root can take it over.
+      if (!slugs.has(slug) || (slugs.get(slug) === null && target)) slugs.set(slug, target);
+    }
+    return { owner: root.owner, slugs };
   }
 
   private async assertPublication(target: Resolved): Promise<void> {

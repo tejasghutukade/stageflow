@@ -166,6 +166,7 @@ describe("Host context", () => {
       };
       const host = await createAgentHostContext({
         hostOwner: LOCAL_OWNER,
+        agentRoots: async () => [{ owner: LOCAL_OWNER, projectRoot: fixture.project }],
         cwd: fixture.project,
         agentDir: fixture.home,
         connection: fixture.connection,

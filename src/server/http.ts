@@ -377,6 +377,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
   const agentScheduleSource =
     agentHost && hostTimers
       ? new AgentScheduleSet({
+          owner: deps.hostOwner,
           roots: agentRoots,
           service: agentHost.service,
           intervalMs: agentScheduleTickIntervalMsFromEnv(),

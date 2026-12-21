@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
-import { agentScheduleReconcileTimerId } from "../src/agents/scheduleSource.js";
+import { AGENT_SCHEDULE_ROOTS_TIMER_ID, agentScheduleReconcileTimerId } from "../src/agents/scheduleSource.js";
 import { agentProjectKey } from "../src/agents/store.js";
 import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { MemoryBlobStore } from "../src/blobs/memoryBlobStore.js";
@@ -340,7 +340,7 @@ describe("an embedded Host serving several owners, each with its own agent root"
       expect(await agents.getSession(LOCAL_OWNER, JSON.parse(made.text).thread.id)).toMatchObject({ projectKey: agentProjectKey(root) });
 
       const reconcileIds = new Set(timers.sets.filter(isAgentReconcile).map((timer) => `${timer.owner.id} ${timer.timerId}`));
-      expect([...reconcileIds]).toEqual([`local ${agentScheduleReconcileTimerId(root)}`]);
+      expect([...reconcileIds].sort()).toEqual([`local ${AGENT_SCHEDULE_ROOTS_TIMER_ID}`, `local ${agentScheduleReconcileTimerId(root)}`].sort());
     });
   });
 });

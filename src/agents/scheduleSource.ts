@@ -49,6 +49,9 @@ export function agentScheduleReconcileTimerId(projectRoot: string): string {
   return `trigger.reconcile:agent_schedule:${projectRoot}`;
 }
 
+/** The Host owner's timer that re-reads the agent root list, whether or not any root is served yet. */
+export const AGENT_SCHEDULE_ROOTS_TIMER_ID = "trigger.reconcile:agent_schedule_roots";
+
 export type AgentScheduleSourceOptions = {
   service: AgentService;
   projectRoot: string;
@@ -344,16 +347,17 @@ export class AgentScheduleSource {
   }
 }
 
-export type AgentScheduleSetOptions = Omit<AgentScheduleSourceOptions, "projectRoot" | "owner"> & {
-  /** The (owner, project root) pairs whose agents are scheduled. Read at start and again on reconcile ticks. */
+export type AgentScheduleSetOptions = Omit<AgentScheduleSourceOptions, "projectRoot"> & {
+  /** The (owner, project root) pairs whose agents are scheduled. Read at start and again on every tick. */
   roots: AgentRootsSource;
 };
 
 /**
  * Agent schedules for every agent root a Host serves: one `AgentScheduleSource` per (owner, project root), each with
  * its own reconcile timer (`trigger.reconcile:agent_schedule:<root>` in that owner's scope) and agent timers. Timer
- * handlers route by the timer's owner and `payload.projectRoot`. The root list is read again at most once per tick
- * interval, from the reconcile handler, so roots registered after start are picked up and removed ones retired.
+ * handlers route by the timer's owner and `payload.projectRoot`. A separate timer in the Host owner's scope
+ * (`AGENT_SCHEDULE_ROOTS_TIMER_ID`, `owner` in the options) re-reads the root list once per tick interval, so roots
+ * listed after start are picked up even when none was served before, and removed ones are retired.
  */
 export class AgentScheduleSet {
   private readonly options: AgentScheduleSetOptions;
@@ -362,8 +366,10 @@ export class AgentScheduleSet {
   private readonly logError: (message: string) => void;
   private readonly sources = new Map<string, AgentScheduleSource>();
   private onFire: ((event: AgentScheduleFireEvent) => Promise<void>) | undefined;
-  private refreshedAt = Number.NEGATIVE_INFINITY;
   private refreshing: Promise<void> | undefined;
+  /** Bumped when the set of sources changes, so a cached next fire is recomputed. */
+  private generation = 0;
+  private nextFire: { at: number; generation: number; changes: number; value: Promise<string | null> } | undefined;
 
   constructor(options: AgentScheduleSetOptions) {
     this.options = options;
@@ -374,7 +380,24 @@ export class AgentScheduleSet {
 
   async start(onFire: (event: AgentScheduleFireEvent) => Promise<void>): Promise<void> {
     this.onFire = onFire;
+    if (this.intervalMs <= 0) {
+      await this.options.timers.cancel(this.options.owner, AGENT_SCHEDULE_ROOTS_TIMER_ID);
+      await this.refresh();
+      return;
+    }
     await this.refresh();
+    await this.options.timers.set(this.rootsTimer());
+    this.options.poke?.();
+  }
+
+  private rootsTimer(): TimerRecord {
+    return {
+      owner: this.options.owner,
+      timerId: AGENT_SCHEDULE_ROOTS_TIMER_ID,
+      kind: "trigger.reconcile",
+      dueAt: new Date(this.now().getTime() + this.intervalMs).toISOString(),
+      payload: { source: "agent_schedule", roots: true },
+    };
   }
 
   async stop(): Promise<void> {
@@ -390,7 +413,6 @@ export class AgentScheduleSet {
   }
 
   private async doRefresh(): Promise<void> {
-    this.refreshedAt = this.now().getTime();
     let roots: AgentRoot[];
     try {
       roots = await this.options.roots();
@@ -407,6 +429,7 @@ export class AgentScheduleSet {
     for (const [key, source] of [...this.sources]) {
       if (wanted.has(key)) continue;
       this.sources.delete(key);
+      this.generation += 1;
       await source.retire().catch((err: unknown) => {
         this.logError(`agent schedule root could not be retired: ${err instanceof Error ? err.message : String(err)}`);
       });
@@ -417,9 +440,12 @@ export class AgentScheduleSet {
       if (this.sources.has(key)) continue;
       const source = new AgentScheduleSource({ ...this.options, owner: root.owner, projectRoot: root.projectRoot });
       this.sources.set(key, source);
+      this.generation += 1;
       try {
         await source.start(onFire);
       } catch (err) {
+        // Forget it, so the next tick starts that root again.
+        this.sources.delete(key);
         this.logError(`agent schedule start failed for a root: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -431,12 +457,21 @@ export class AgentScheduleSet {
     return this.sources.get(agentRootKey({ owner: timer.owner, projectRoot }));
   }
 
-  /** `trigger.reconcile` handler: refresh the root list when a tick interval has passed, then reconcile the timer's root. */
+  /**
+   * `trigger.reconcile` handler. The root list timer re-arms itself and reads the list again; a root's timer
+   * reconciles that root.
+   */
   reconcile(timer: TimerRecord): Effect.Effect<void, unknown, TimerStoreService | RunStoreService> {
     const set = this;
     return Effect.gen(function* () {
       if (set.onFire === undefined || set.intervalMs <= 0) return;
-      if (set.now().getTime() - set.refreshedAt >= set.intervalMs) yield* Effect.promise(() => set.refresh());
+      if ((timer.payload as { roots?: unknown } | null)?.roots === true) {
+        if (timer.owner.id !== set.options.owner.id) return;
+        const timers = yield* TimerStoreService;
+        yield* timers.set(set.rootsTimer());
+        yield* Effect.promise(() => set.refresh());
+        return;
+      }
       // A root no longer served is not re-armed: its reconcile timer ends here.
       const source = set.sourceFor(timer);
       if (source !== undefined) yield* source.reconcile();
@@ -448,11 +483,29 @@ export class AgentScheduleSet {
     return this.sourceFor(timer)?.fire(timer) ?? Effect.void;
   }
 
-  /** The earliest next fire across every root, or null when none would fire. */
-  async nextFireAt(): Promise<string | null> {
+  /**
+   * The earliest next fire across every root, or null when none would fire. Each root reads its agents, so the answer
+   * is kept for one tick interval, and computed again sooner when the roots change or the Host saves a definition.
+   */
+  nextFireAt(): Promise<string | null> {
+    const now = this.now().getTime();
+    const changes = this.options.service.definitionChangeCount();
+    const cached = this.nextFire;
+    if (cached && now - cached.at < this.intervalMs && cached.generation === this.generation && cached.changes === changes) {
+      return cached.value;
+    }
+    const value = this.computeNextFireAt();
+    this.nextFire = { at: now, generation: this.generation, changes, value };
+    // A failed read is not kept: the next probe asks again.
+    value.catch(() => {
+      if (this.nextFire?.value === value) this.nextFire = undefined;
+    });
+    return value;
+  }
+
+  private async computeNextFireAt(): Promise<string | null> {
     let earliest: string | null = null;
-    for (const source of this.sources.values()) {
-      const next = await source.nextFireAt();
+    for (const next of await Promise.all([...this.sources.values()].map((source) => source.nextFireAt()))) {
       if (next !== null && (earliest === null || Date.parse(next) < Date.parse(earliest))) earliest = next;
     }
     return earliest;

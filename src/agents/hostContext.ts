@@ -110,8 +110,8 @@ export function createAgentEnvironment(options: {
  * Turns left running by a previous process are failed here, since nothing can resume them.
  */
 export async function createAgentHostContext(options: {
-  /** The agent roots public web chat looks slugs up in. Default: the Host owner's default agent root only. */
-  agentRoots?: AgentRootsSource;
+  /** The agent roots public web chat looks slugs up in (`catalogAgentRoots` unless an embedding Host gives its own). */
+  agentRoots: AgentRootsSource;
   hostOwner: OwnerScope;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
@@ -286,8 +286,7 @@ export async function createAgentHostContext(options: {
     get consumerAuthorization() { return consumerAuthorization(); },
     service,
     chat,
-    projectRoot: defaultAgentProjectRoot(options.cwd),
-    roots: options.agentRoots ?? (async () => [{ owner: options.hostOwner, projectRoot: defaultAgentProjectRoot(options.cwd) }]),
+    roots: options.agentRoots,
     // Consumer identity is kept in the Host owner's scope: only that owner's agents may use authenticated web chat.
     identityOwner: options.hostOwner,
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
