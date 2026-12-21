@@ -293,6 +293,8 @@ export async function loadPublicationRegistry(
   configPath: string,
   env: NodeJS.ProcessEnv = process.env,
   secrets: SecretReader = { get: (name) => defaultSecretStore(getRequestOwner()).get(name) },
+  /** Where the endpoint is served below the public origin, such as `/a2a-owners/<key>` for an owner's own. */
+  basePath = "",
 ): Promise<PublicationRegistry> {
   const absolute = await realpath(configPath);
   const raw: unknown = parse(await readFile(absolute, "utf8"));
@@ -327,5 +329,5 @@ export async function loadPublicationRegistry(
     }
     publications.push(await readPublication(await resolvePublicationPaths(entry, path.dirname(absolute))));
   }
-  return new PublicationRegistry(origin, absolute, publications, credentials);
+  return new PublicationRegistry(origin + basePath, absolute, publications, credentials);
 }

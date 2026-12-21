@@ -245,7 +245,8 @@ export async function createHttpHost(
         pathname === "/a2a" ||
         pathname === "/.well-known/agent-card.json" ||
         pathname.startsWith("/a2a/contracts/") ||
-        pathname.startsWith("/a2a/artifacts/");
+        pathname.startsWith("/a2a/artifacts/") ||
+        pathname.startsWith("/a2a-owners/");
       if (a2aOwned) {
         if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
         json(res, 503, {
@@ -256,6 +257,8 @@ export async function createHttpHost(
       }
     }
     if (boot.a2a && (await hostHttpCall(() => boot.a2a!.handle(req, res, pathname)))) return;
+    // Another owner's endpoint authenticates its callers itself and runs as that owner.
+    if (boot.a2aEndpoints && (await hostHttpCall(() => boot.a2aEndpoints!.handle(req, res, pathname)))) return;
 
     if (pathname === "/mcp") {
       if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
@@ -352,6 +355,7 @@ export async function createHttpHost(
     abortWaits: () => {
       boot.mcpHandler.abortWaits?.();
       boot.a2a?.abortWaits();
+      boot.a2aEndpoints?.abortWaits();
     },
     closeMcp,
     stopTimers: () => boot.stopTimerDriver(),

@@ -39,7 +39,10 @@ export type PublicChatOptions = {
    * and root. A slug two roots claim is unavailable.
    */
   roots: AgentRootsSource;
-  /** The owner whose consumer identity `consumerAuthorization` keeps. Authenticated web chat of another owner's agent is refused. */
+  /**
+   * The one owner whose consumer identity `consumerAuthorization` keeps, when it is not read per owner: authenticated
+   * web chat of another owner's agent is refused. Leave it out when `consumerAuthorization` follows the current owner.
+   */
   identityOwner?: OwnerScope;
   /** Extra origins allowed to call the API from a browser (a page hosted elsewhere). Same-origin always works. */
   allowedOrigins?: string[];
@@ -274,7 +277,6 @@ export class PublicWebChat {
 
   /** Opens a step-up link: checks it, then sends the browser straight to the agent's sign-in provider. */
   private async stepUp(req: IncomingMessage, res: ServerResponse, slug: string): Promise<boolean> {
-    const auth = this.options.consumerAuthorization;
     const token = new URL(req.url ?? "/", "http://local").searchParams.get("token") ?? "";
     let target: Resolved;
     try {
@@ -288,6 +290,8 @@ export class PublicWebChat {
       } catch {
         return page(res, 429, STEP_UP_PAGES.busy);
       }
+      // The consumer identity of the agent's owner: read in its scope.
+      const auth = this.options.consumerAuthorization;
       if (!auth || token.length < 16 || await auth.stepUpAgent(token) !== target.agentId) return page(res, 401, STEP_UP_PAGES.expired);
       const signIn = await auth.stepUpSignIn(target.agentId);
       if (!signIn || signIn.slug !== slug) return page(res, 503, STEP_UP_PAGES.unavailable);
