@@ -93,6 +93,7 @@ import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { runHiddenFrom, runNotFoundMessage } from "../owner/runOwner.js";
 import { resolveRequestOwner } from "./requestOwner.js";
+import { agentInboundOwnerKey, matchAgentInboundPath } from "../agents/communications/inboundPath.js";
 import { requestAuthFromBearer, runWithRequestAuth } from "./requestAuthContext.js";
 import type { AgentAuthorChat } from "../agents/authorChat.js";
 import type { GuideChat } from "../guide/chat.js";
@@ -531,6 +532,34 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         }
       }
 
+      // Agent webhooks authenticate by the provider's signature, and belong to the owner the URL names (the Host
+      // owner for `/api/agent-inbound/<connection>`), never to the request's.
+      const agentInbound = method === "POST" ? matchAgentInboundPath(pathname) : undefined;
+      if (agentInbound) {
+        if (!agentHost) { json(res, 503, { code: "agent.store_unavailable" }); return true; }
+        const owner = agentInbound.ownerKey === undefined
+          ? deps.hostOwner
+          : await agentHost.communications.ownerFor((candidate) => agentInboundOwnerKey(candidate) === agentInbound.ownerKey);
+        if (!owner) { json(res, 404, {}); return true; }
+        const declared = Number(req.headers["content-length"] ?? 0);
+        if (declared > 1024 * 1024) { json(res, 413, {}); return true; }
+        const chunks: Buffer[] = [];
+        let received = 0;
+        for await (const chunk of req) {
+          const buffer = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
+          received += buffer.length;
+          if (received > 1024 * 1024) { json(res, 413, {}); req.destroy(); return true; }
+          chunks.push(buffer);
+        }
+        const raw = Buffer.concat(chunks);
+        const headers: Record<string, string | undefined> = {};
+        for (const [name, value] of Object.entries(req.headers)) headers[name] = Array.isArray(value) ? value[0] : value;
+        const outcome = await runWithOwner(owner, () =>
+          runsGetCall(() => agentHost.communications.handle(owner, agentInbound.connectionId, headers, raw.toString("utf8"))),
+        );
+        json(res, outcome.status, outcome.body ?? {});
+        return true;
+      }
       // Public web chat is unauthenticated: its owner is the owner of the agent the slug names, never the request's.
       if (PublicWebChat.owns(pathname)) {
         if (!agentHost) { json(res, 503, { code: "web_chat.unavailable" }); return true; }
@@ -579,26 +608,6 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
             json(res, 404, { error: "Chat page not built. Run npm run ui:build." });
             return true;
           }
-        }
-        const agentInbound = method === "POST" ? pathname.match(/^\/api\/agent-inbound\/([^/]+)$/) : null;
-        if (agentInbound) {
-          if (!agentHost) { json(res, 503, { code: "agent.store_unavailable" }); return true; }
-          const declared = Number(req.headers["content-length"] ?? 0);
-          if (declared > 1024 * 1024) { json(res, 413, {}); return true; }
-          const chunks: Buffer[] = [];
-          let received = 0;
-          for await (const chunk of req) {
-            const buffer = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
-            received += buffer.length;
-            if (received > 1024 * 1024) { json(res, 413, {}); req.destroy(); return true; }
-            chunks.push(buffer);
-          }
-          const raw = Buffer.concat(chunks);
-          const headers: Record<string, string | undefined> = {};
-          for (const [name, value] of Object.entries(req.headers)) headers[name] = Array.isArray(value) ? value[0] : value;
-          const outcome = await runsGetCall(() => agentHost.inbound.handle(decodePathSegment(agentInbound[1]!), headers, raw.toString("utf8")));
-          json(res, outcome.status, outcome.body ?? {});
-          return true;
         }
         if (pathname === "/api/channels") {
           try {

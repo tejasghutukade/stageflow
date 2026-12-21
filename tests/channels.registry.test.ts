@@ -1,14 +1,14 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
-import { ChannelRegistry } from "../src/channels/registry.js";
+import { ChannelRegistry, ownerConnectionsFile } from "../src/channels/registry.js";
 import { ChannelError } from "../src/channels/errors.js";
 import { ownerScope } from "../src/owner/ownerScope.js";
 import { ChannelSecretStore } from "../src/channels/secretStore.js";
-import { createFileSecretSource } from "../src/secrets/fileSecretSource.js";
+import { createFileSecretSource, ownerSecretsDirName } from "../src/secrets/fileSecretSource.js";
 import { fakeChannelProvider } from "./fixtures/fakeChannelProvider.js";
 
 const roots: string[] = [];
@@ -186,10 +186,35 @@ describe("owner", () => {
     const local = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env: {}, providers: [fakeChannelProvider()], secretSource: source });
     expect(local.scope).toBe(path.resolve(root));
     expect(local.resolve("box").secrets.token).toBe("tok");
+    // Another owner never reads the project's (or the Host's) connections: it has its own file.
     const tenant = ownerScope("tenant-9");
-    const other = new ChannelRegistry({ owner: tenant, cwd: root, env: {}, providers: [fakeChannelProvider()], secretSource: source });
+    const home = path.join(root, "home");
+    const other = new ChannelRegistry({ owner: tenant, cwd: root, env: { STAGEFLOW_HOME: home }, providers: [fakeChannelProvider()], secretSource: source });
     expect(other.owner).toBe(tenant);
     expect(other.scope).toBe(path.resolve(root));
+    expect(other.list()).toEqual([]);
+    expect(ownerConnectionsFile(tenant, { STAGEFLOW_HOME: home })).toBe(path.join(home, "owners", ownerSecretsDirName(tenant), "connections.yaml"));
+  });
+
+  it("gives another owner its own connections file, its own secrets and no env: references", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-channels-"));
+    roots.push(root);
+    const home = path.join(root, "home");
+    const tenant = ownerScope("tenant-9");
+    const file = ownerConnectionsFile(tenant, { STAGEFLOW_HOME: home });
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, yaml.replace("store:box-token", "env:BOX_TOKEN"));
+    const source = createFileSecretSource({ credentialRoot: path.join(root, "cred"), home });
+    const env = { STAGEFLOW_HOME: home, BOX_TOKEN: "host-token" };
+    const local = new ChannelRegistry({ owner: LOCAL_OWNER, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    expect(local.list()).toEqual([]);
+    const other = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    expect(other.list().map((connection) => connection.id)).toEqual(["box"]);
+    // The Host's environment is not this owner's: an env: reference never resolves.
     expect(code(() => other.resolve("box")).code).toBe("CHANNEL_SECRET_UNAVAILABLE");
+    await writeFile(file, yaml);
+    new ChannelSecretStore(source, tenant).set("box-token", "tenant-tok");
+    const reread = new ChannelRegistry({ owner: tenant, cwd: root, env, providers: [fakeChannelProvider()], secretSource: source });
+    expect(reread.resolve("box").secrets.token).toBe("tenant-tok");
   });
 });

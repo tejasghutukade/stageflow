@@ -7,8 +7,8 @@ import { channelProviders } from "./providers.js";
 import { resolveSecrets } from "./secrets.js";
 import { ChannelSecretStore, type SecretReader } from "./secretStore.js";
 import { globalCredentialRoot, globalStageflowHome } from "../project/globalHome.js";
-import type { OwnerScope } from "../owner/ownerScope.js";
-import { createFileSecretSource } from "../secrets/fileSecretSource.js";
+import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
+import { createFileSecretSource, ownerSecretsDirName } from "../secrets/fileSecretSource.js";
 import type { SecretSource } from "../secrets/secretSource.js";
 import type {
   AnyChannelProvider, ConnectionEntry, ConnectionSummary, CredentialEntry,
@@ -22,12 +22,28 @@ function hostConnectionsFile(env: NodeJS.ProcessEnv): string | undefined {
   return home ? path.join(path.resolve(home), CONNECTIONS_FILE_NAME) : undefined;
 }
 
+/** True when `owner` reads the Host's connections file and environment: the local owner. */
+export function readsHostConnections(owner: OwnerScope | undefined): boolean {
+  return owner === undefined || sameOwner(owner, LOCAL_OWNER);
+}
+
+/**
+ * The connections file of an owner other than the local owner: `$STAGEFLOW_HOME/owners/<digest of the owner id>/`.
+ * One file for all its projects; no project file or `STAGEFLOW_CONNECTIONS_FILE` stands in for it.
+ */
+export function ownerConnectionsFile(owner: OwnerScope, env: NodeJS.ProcessEnv = process.env): string {
+  const home = env.STAGEFLOW_HOME?.trim() || globalStageflowHome();
+  return path.join(path.resolve(home), "owners", ownerSecretsDirName(owner), CONNECTIONS_FILE_NAME);
+}
+
 /**
  * Where connections live. Connections are host-level, like provider credentials, so the default is
  * `$STAGEFLOW_HOME/connections.yaml`. A `connections.yaml` in the project root takes precedence when
- * it exists (CI and checked-in setups), and `STAGEFLOW_CONNECTIONS_FILE` overrides both.
+ * it exists (CI and checked-in setups), and `STAGEFLOW_CONNECTIONS_FILE` overrides both. That is the
+ * local owner's file; any other `owner` of an embedded Host has its own (`ownerConnectionsFile`).
  */
-export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+export function connectionsFilePath(cwd: string, env: NodeJS.ProcessEnv = process.env, owner?: OwnerScope): string {
+  if (!readsHostConnections(owner)) return ownerConnectionsFile(owner!, env);
   const override = env.STAGEFLOW_CONNECTIONS_FILE?.trim();
   if (override) return path.isAbsolute(override) ? path.resolve(override) : path.resolve(cwd, override);
   const project = path.join(path.resolve(cwd), CONNECTIONS_FILE_NAME);
@@ -49,8 +65,12 @@ export function defaultSecretStore(owner: OwnerScope): ChannelSecretStore {
 export type ChannelRegistryOptions = {
   cwd: string;
   providers?: readonly AnyChannelProvider[];
+  /**
+   * Where `env:` references are read. Only the local owner reads them: any other owner's registry gets an empty
+   * environment, so its connections never reach the Host's own tokens.
+   */
   env?: NodeJS.ProcessEnv;
-  /** Whose secrets this registry reads. Chosen by the entry point. */
+  /** Whose connections and secrets this registry reads. Chosen by the entry point. */
   owner: OwnerScope;
   /** Workspace path. Locates the send ledger. Not the owner; see `owner`. */
   scope?: string;
@@ -77,10 +97,11 @@ export class ChannelRegistry {
   constructor(options: ChannelRegistryOptions) {
     this.owner = options.owner;
     this.scope = options.scope ?? path.resolve(options.cwd);
-    this.env = options.env ?? process.env;
+    const hostEnv = options.env ?? process.env;
+    this.env = readsHostConnections(this.owner) ? hostEnv : {};
     for (const provider of options.providers ?? channelProviders()) this.providers.set(provider.id, provider);
     this.secretStore = options.secretStore ?? new ChannelSecretStore(options.secretSource ?? defaultSecretSource(), this.owner);
-    const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, this.env));
+    const file = options.parsed ?? loadConnectionsFile(options.file ?? connectionsFilePath(options.cwd, hostEnv, this.owner));
     for (const credential of file.credentials) this.addCredential(credential);
     for (const entry of file.connections) this.addConnection(entry);
   }

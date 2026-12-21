@@ -666,7 +666,7 @@ function isTriggerWebhookRoute(method: string, pathname: string): boolean {
 
 /** Agent webhooks authenticate by the provider's own signature against the connection's inbound secret. */
 function isAgentInboundRoute(method: string, pathname: string): boolean {
-  return method === "POST" && /^\/api\/agent-inbound\/[^/]+$/.test(pathname);
+  return method === "POST" && /^\/api\/agent-inbound\/(?:[0-9a-f]{32}\/)?[^/]+$/.test(pathname);
 }
 
 /**

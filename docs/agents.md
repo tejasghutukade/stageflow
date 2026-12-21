@@ -80,7 +80,7 @@ How messages arrive depends on the provider:
 | Slack | Webhook | `inboundSecret` on the connection |
 | Telegram | Webhook | `inboundSecret` on the connection |
 
-Slack and Telegram connections accept an optional `inboundSecret` and then receive webhooks at `POST /api/agent-inbound/<connection id>` (an AgentMail connection answers `404` there; its mail arrives on the stream):
+Slack and Telegram connections accept an optional `inboundSecret` and then receive webhooks at `POST /api/agent-inbound/<connection id>` (on a Host serving several owners, another owner's connections are at `POST /api/agent-inbound/<key>/<connection id>`; `GET /api/agents/<id>/channel` returns the path as `inboundPath`, see [Embedding a Host](embedding-a-host.md#channels-of-several-owners)) (an AgentMail connection answers `404` there; its mail arrives on the stream):
 
 | Provider | `inboundSecret` is | Verified by |
 |----------|--------------------|-------------|

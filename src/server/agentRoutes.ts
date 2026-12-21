@@ -1,3 +1,5 @@
+import { getRequestOwner } from "../owner/context.js";
+import { agentInboundPath } from "../agents/communications/inboundPath.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { AgentError, isAgentError } from "../agents/errors.js";
@@ -196,10 +198,13 @@ const routes: Route[] = [
       const detail = await agentCall(() => ctx.host.service.get(ctx.projectRoot, ctx.params[0]!));
       const connectionId = detail.definition?.channel?.connection_id ?? null;
       // `listener` is absent for webhook providers and for agents that are disabled.
-      const listener = connectionId ? ctx.host.channelListeners?.status(connectionId) : undefined;
+      const listener = connectionId ? ctx.host.communications.listeners(getRequestOwner())?.status(connectionId) : undefined;
       const failed = await ctx.host.service.latestUndelivered(ctx.projectRoot, ctx.params[0]!);
+      const owner = getRequestOwner();
       ctx.json(ctx.res, 200, {
         connectionId,
+        // Where the provider's webhook points for this owner's connection.
+        ...(connectionId ? { inboundPath: agentInboundPath(owner, connectionId, ctx.host.communications.isHostOwner(owner)) } : {}),
         ...(listener ? { listener } : {}),
         ...(failed ? { lastUndelivered: { turnId: failed.turnId, sessionId: failed.sessionId, state: failed.state, code: failed.errorCode, message: failed.errorMessage, at: failed.updatedAt } } : {}),
       });
@@ -212,8 +217,10 @@ const routes: Route[] = [
       const [agentId, sessionId, turnId, action] = ctx.params as [string, string, string, string];
       const session = await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId));
       if (session.session.agentId !== agentId || !session.turns.some((turn) => turn.id === turnId)) throw new AgentError("agent.session_not_found");
-      if (action === "resend") await agentCall(() => ctx.host.delivery.resend(turnId));
-      else await ctx.host.delivery.markDelivered(turnId);
+      const delivery = ctx.host.communications.delivery(getRequestOwner());
+      if (!delivery) throw new AgentError("agent.not_found", "This turn has no reply to send");
+      if (action === "resend") await agentCall(() => delivery.resend(turnId));
+      else await agentCall(() => delivery.markDelivered(turnId));
       ctx.json(ctx.res, 200, await agentCall(() => ctx.host.service.getSession(ctx.projectRoot, sessionId)));
     },
   },

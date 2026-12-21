@@ -96,9 +96,23 @@ const applyConnectionEdit = (connectionEdits: ConnectionEdits, edit: ConnectionE
  */
 export function startChannelService(
   cwd: string,
-  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & { owner: OwnerScope; secrets?: ChannelSecretStore; onReload?: () => void; onStop?: () => Promise<void> },
+  options: Pick<ChannelHealthOptions, "intervalMs" | "timeoutMs"> & {
+    owner: OwnerScope;
+    secrets?: ChannelSecretStore;
+    onReload?: () => void;
+    onStop?: () => Promise<void>;
+    /** The connections file, in place of `connectionsFilePath(cwd)`. */
+    file?: string;
+    /** The host serves one owner whatever project a run is in (`ChannelHost.ownerWide`). */
+    ownerWide?: boolean;
+  },
 ): ChannelService {
-  const file = (): string => connectionsFilePath(cwd);
+  const file = (): string => options.file ?? connectionsFilePath(cwd, process.env, options.owner);
+  const hostOptions = {
+    owner: options.owner,
+    ...(options.file !== undefined ? { file: options.file } : {}),
+    ...(options.ownerWide ? { ownerWide: true } : {}),
+  };
   const store = options.secrets ?? defaultSecretStore(options.owner);
   let host: ChannelHost | undefined;
   let monitor: ChannelHealthMonitor | undefined;
@@ -119,7 +133,7 @@ export function startChannelService(
   const load = (): void => {
     error = undefined;
     try {
-      host = createChannelHost(cwd, { owner: options.owner, secretStore: store });
+      host = createChannelHost(cwd, { ...hostOptions, secretStore: store });
     } catch (caught) {
       host = undefined;
       error = caught instanceof ChannelError ? caught.code : "CHANNEL_INVALID_INPUT";
@@ -155,7 +169,7 @@ export function startChannelService(
   /** Validates the edit against the real provider rules before anything is written. */
   const validate = (text: string): void => {
     const parsed = parseConnectionsYaml(text);
-    new ChannelRegistry({ cwd, owner: requireHost().registry.owner, parsed, secretStore: store, providers: requireHost().registry.providerList() });
+    new ChannelRegistry({ cwd, ...hostOptions, parsed, secretStore: store, providers: requireHost().registry.providerList() });
   };
 
   const edits = new ConnectionEdits({ file, store, validate });
