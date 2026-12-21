@@ -50,7 +50,7 @@ export async function resolveOwnerFileRoot(input: {
     : await resolveCatalogStartInput({ store, bootCwd: cwd, owner }, requested);
   const root = resolved.wireRoot.path;
   if (ownerRoots && !(await ownerRoots.owns(owner, root))) {
-    throw new CatalogPathError("This project root belongs to another owner", "project_root_not_owned", resolved.roots.map((r) => r.project_root));
+    throw new CatalogPathError("This project root is not this owner's: it is another owner's or a shared catalog, where no agents, functions or channels are kept", "project_root_not_owned", resolved.roots.map((r) => r.project_root));
   }
   return root;
 }

@@ -134,14 +134,14 @@ export class FunctionInvoker {
    */
   forOwner(owner: OwnerScope | (() => OwnerScope)): FunctionInvoker {
     const { service: _service, ...rest } = this.options;
-    const ownsRoot = this.service.ownsRoot;
+    const rootAccess = this.service.rootAccess;
     return new FunctionInvoker({
       ...rest,
       service: new FunctionService({
         store: this.store,
         ...(typeof owner === "function" ? { ownerSource: owner } : { owner }),
         ...(this.options.now ? { now: this.options.now } : {}),
-        ...(ownsRoot ? { ownsRoot } : {}),
+        ...(rootAccess ? { rootAccess } : {}),
       }),
       ...(this.hostRuntime ? { hostRuntime: this.hostRuntime } : {}),
     });

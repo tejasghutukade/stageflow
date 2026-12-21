@@ -106,7 +106,7 @@ export type CreateHostOptions = {
    * The project root an owner other than the Host owner gets for agents, functions and channels when a request names
    * no `project_root`. Return undefined for an owner with no default: its requests must name a root, or are refused
    * with `400 project_root_required`. The root is created if missing and registered for that owner on first use; a
-   * root another owner holds is refused (`project_root_taken`). Default: no owner but the Host owner has a default.
+   * root another owner registered is refused (`project_root_not_owned`). Default: no owner but the Host owner has a default.
    * The Host owner's default is always its own project (`cwd`, or `$STAGEFLOW_HOME/workspace` when that is not writable).
    */
   defaultProjectRoot?: (owner: OwnerScope) => string | undefined | Promise<string | undefined>;

@@ -1,4 +1,4 @@
-import { access, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
@@ -15,6 +15,7 @@ import {
   mcpAs,
   onCleanup,
   ownerAgent,
+  poll,
   project,
   resolveOwner,
   runCleanups,
@@ -23,6 +24,9 @@ import {
   visitor,
 } from "./helpers/multiOwnerHost.js";
 import { withEnv } from "./helpers/withEnv.js";
+import { okEnvelope } from "./helpers/envelopes.js";
+import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
+import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 
 afterEach(runCleanups);
 
@@ -114,16 +118,66 @@ describe("project roots belong to the owner that registered them", () => {
     expect(await exists(path.join(rootA, "agents", "helper.agent.yaml"))).toBe(true);
   });
 
-  it("refuses to register a root another owner holds, or the Host owner's default root", async () => {
-    const { hostRoot, rootA, asAlice, asBob, asHost } = await multiOwnerHost();
-    const taken = await asBob("POST", "/api/projects", { project_root: rootA });
-    expect(taken.status).toBe(409);
-    expect(taken.body.code).toBe("project_root_taken");
-    expect(JSON.stringify(taken.body)).not.toContain("alice");
-    expect((await asBob("POST", "/api/projects", { project_root: hostRoot })).status).toBe(409);
-    expect((await asHost("POST", "/api/projects", { project_root: rootA })).status).toBe(409);
-    // Registering one's own root again is fine.
-    expect((await asAlice("POST", "/api/projects", { project_root: rootA })).status).toBe(200);
+  it("lets several owners register one read-only pipeline catalog and run from it, and keeps its files to nobody", async () => {
+    await withEnv({ SF_ENGINE: "next" }, async () => {
+      const catalog = await realpath(await scratch("sf-iso-catalog-"));
+      for (const dir of ["pipelines", "stages", "tasks"]) await cp(path.join(FIXTURES_ROOT, dir), path.join(catalog, dir), { recursive: true });
+      await mkdir(path.join(catalog, "agents"));
+      await mkdir(path.join(catalog, "functions"));
+      await writeFile(path.join(catalog, "agents", "shared.agent.yaml"), "id: shared\nname: Shared\ninstructions: Catalog instructions.\n");
+      await writeFile(path.join(catalog, "functions", "gate.function.yaml"), "id: gate\nname: gate\nkind: verification\nsource: |\n  export default async function execute() { return { passed: true }; }\n");
+      const agent = stageKeyedAgent({ clarify: [{ type: "emit", envelope: okEnvelope("clarify") }, { type: "emit", envelope: okEnvelope("clarify") }] });
+      const { host, agents, asAlice, asBob } = await multiOwnerHost({ agent });
+      // Both owners register the same catalog: registering to run pipelines is shared.
+      expect((await asAlice("POST", "/api/projects", { project_root: catalog })).status).toBe(200);
+      expect((await asBob("POST", "/api/projects", { project_root: catalog })).status).toBe(200);
+
+      const start = async (call: typeof asAlice) => {
+        const started = await call("POST", "/api/runs", { project_root: catalog, pipeline: "pipelines/single.pipeline.yaml", task: "tasks/sample.task.yaml" });
+        expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+        return String(started.body.runId);
+      };
+      const aliceRun = await start(asAlice);
+      const bobRun = await start(asBob);
+      for (const [owner, id] of [[ALICE, aliceRun], [BOB, bobRun]] as const) {
+        await poll(async () => (await host.store.readRun(owner, id)).status === "succeeded", `${owner.id}'s run`);
+      }
+      await expect(host.store.readRunMeta(ALICE, bobRun)).rejects.toThrow(/Run not found/);
+      await expect(host.store.readRunMeta(BOB, aliceRun)).rejects.toThrow(/Run not found/);
+      expect(((await asAlice("GET", "/api/runs")).body.runs as Array<{ run_id: string }>).map((r) => r.run_id)).toEqual([aliceRun]);
+
+      // The shared catalog is nobody's agent, function or channel root: reads and writes are refused for both.
+      for (const call of [asAlice, asBob]) {
+        for (const [method, route, body] of [
+          ["GET", `/api/agents${at(catalog)}`, undefined],
+          ["POST", `/api/agents${at(catalog)}`, { definition: agentDefinition(ALICE) }],
+          ["POST", `/api/agents/shared/archive${at(catalog)}`, undefined],
+          ["GET", `/api/functions${at(catalog)}`, undefined],
+          ["POST", `/api/functions${at(catalog)}`, { definition: functionDefinition("mine") }],
+          ["POST", "/api/channels", { target: "agent:shared", channel: "stable", project_root: catalog }],
+        ] as const) {
+          const refused = await call(method, route, body);
+          expect(refused.status, `${method} ${route}`).toBe(400);
+          expect(refused.body.code).toBe("project_root_not_owned");
+        }
+      }
+      expect(await exists(path.join(catalog, "agents", "shared.agent.yaml"))).toBe(true);
+      expect(await readdir(path.join(catalog, "functions"))).toEqual(["gate.function.yaml"]);
+      for (const owner of [ALICE, BOB, HOST_OWNER]) expect(await agents.listDefinitions(owner, agentProjectKey(catalog))).toEqual([]);
+    });
+  });
+
+  it("keeps a root one owner registered to that owner, and makes it a shared catalog once another registers it", async () => {
+    const { rootA, asAlice, asBob } = await multiOwnerHost();
+    expect((await asAlice("POST", `/api/agents${at(rootA)}`, { definition: agentDefinition(ALICE) })).status).toBe(201);
+    expect((await asBob("GET", `/api/agents${at(rootA)}`)).status).toBe(400);
+    expect((await asBob("POST", "/api/projects", { project_root: rootA })).status).toBe(200);
+    // Now shared: Bob still sees none of Alice's agents, and nobody writes agents there any more.
+    const bobs = await asBob("GET", `/api/agents${at(rootA)}`);
+    expect(bobs.body.code).toBe("project_root_not_owned");
+    expect(JSON.stringify(bobs.body)).not.toContain("Helper of alice");
+    expect((await asAlice("POST", `/api/agents/helper/archive${at(rootA)}`)).body.code).toBe("project_root_not_owned");
+    expect(await exists(path.join(rootA, "agents", "helper.agent.yaml"))).toBe(true);
   });
 
   it("keeps function files to the owner of their root", async () => {
@@ -196,7 +250,6 @@ describe("project roots belong to the owner that registered them", () => {
     // Bob has none, and cannot reach Alice's named root; the Host owner keeps its own.
     expect((await asBob("GET", "/api/agents")).body.code).toBe("project_root_required");
     expect((await asBob("GET", `/api/agents${at(path.join(named, "alice"))}`)).status).toBe(400);
-    expect((await asBob("POST", "/api/projects", { project_root: path.join(named, "alice") })).status).toBe(409);
     expect((await asHost("GET", "/api/agents")).body.agents).toEqual([]);
   });
 });

@@ -17,7 +17,7 @@ import {
  */
 export type DefaultProjectRootFor = (owner: OwnerScope) => string | undefined | Promise<string | undefined>;
 
-export type OwnerRootErrorCode = "project_root_required" | "project_root_not_owned" | "project_root_taken";
+export type OwnerRootErrorCode = "project_root_required" | "project_root_not_owned";
 
 export class OwnerRootError extends Error {
   declare readonly _tag: "OwnerRootError";
@@ -38,23 +38,33 @@ export function isOwnerRootError(error: unknown): error is OwnerRootError {
 
 const MESSAGES: Record<OwnerRootErrorCode, string> = {
   project_root_required: "Name a project_root: this owner has no default project root on this Host",
-  project_root_not_owned: "This project root belongs to another owner",
-  project_root_taken: "This project root is registered by another owner",
+  project_root_not_owned: "This project root is not this owner's: it is another owner's or a shared catalog, where no agents, functions or channels are kept",
 };
 
 export function ownerRootError(code: OwnerRootErrorCode): OwnerRootError {
   return new OwnerRootError(code, MESSAGES[code]);
 }
 
+/** What an owner may do with a project root's agent, function and channel files. */
+export type RootAccess =
+  /** Its files are this owner's: read, imported into its store, written and archived. */
+  | "owner"
+  /** A shared catalog root: pipelines run from it, and its functions run as catalog content, but nothing is written there and no agent or channel is read from it. */
+  | "reader"
+  /** Another owner's root: nothing of it is read or written for this owner. */
+  | "none";
+
 /**
- * Which owner a project root's agent, function and channel files belong to. One per Host.
+ * Who a project root's agent, function and channel files belong to. One per Host. Registering a root to run
+ * pipelines from it stays open to every owner; owning its files is exclusive:
  *
- * - The Host owner's default root (`defaultAgentProjectRoot(cwd)`) and the workspace catalog belong to the Host owner.
- * - A root an owner registered (`POST /api/projects`) belongs to that owner, and no other owner may register it.
- *   A root two owners registered before this rule belongs to neither of the others: only the Host owner keeps a
- *   root it holds by default.
+ * - The Host owner's default root (`defaultAgentProjectRoot(cwd)`) and the workspace catalog are the Host owner's.
+ *   For every other owner they are shared catalog roots.
+ * - A root exactly one owner registered (`POST /api/projects`) is that owner's.
+ * - A root several owners registered is a shared catalog: read-only for every one of them. No owner keeps agents,
+ *   functions or channels in it, and no agent or channel file there is read into anyone's store.
  * - Another owner's default root is the one the embedding Host names (`defaultProjectRoot`); it is registered for
- *   that owner the first time it is used. With none, that owner must name a root.
+ *   that owner the first time it is used, and refused when another owner already registered it.
  * - The Host owner may also use a directory no owner registered, as a local Host always could.
  *
  * Registrations are read through `listRegisteredProjectsAllOwners`, cached for `cacheMs`, and forgotten on every
@@ -119,13 +129,24 @@ export class OwnerRoots {
     return owners;
   }
 
+  /** What `owner` may do with `projectRoot`'s agent, function and channel files. */
+  async access(owner: OwnerScope, projectRoot: string): Promise<RootAccess> {
+    const root = realProjectRoot(projectRoot);
+    if (this.hostRoots().has(root)) return this.isHost(owner) ? "owner" : "reader";
+    const registered = (await this.registrations()).get(root);
+    if (registered === undefined || registered.size === 0) return this.isHost(owner) ? "owner" : "none";
+    if (!registered.has(owner.id)) return "none";
+    return registered.size === 1 ? "owner" : "reader";
+  }
+
   /** True when `owner` may keep agent, function and channel files in `projectRoot`. */
   async owns(owner: OwnerScope, projectRoot: string): Promise<boolean> {
-    const root = realProjectRoot(projectRoot);
-    if (this.hostRoots().has(root)) return this.isHost(owner);
-    const registered = (await this.registrations()).get(root);
-    if (registered === undefined || registered.size === 0) return this.isHost(owner);
-    return registered.size === 1 && registered.has(owner.id);
+    return (await this.access(owner, projectRoot)) === "owner";
+  }
+
+  /** True when `owner` may run `projectRoot`'s functions as catalog content: its own root or a shared catalog root. */
+  async mayRead(owner: OwnerScope, projectRoot: string): Promise<boolean> {
+    return (await this.access(owner, projectRoot)) !== "none";
   }
 
   /** Throws `project_root_not_owned` unless `owner` may use `projectRoot`. */
@@ -133,18 +154,8 @@ export class OwnerRoots {
     if (!(await this.owns(owner, projectRoot))) throw ownerRootError("project_root_not_owned");
   }
 
-  /** True when `owner` may register `projectRoot`: no other owner holds it. */
-  async mayRegister(owner: OwnerScope, projectRoot: string): Promise<boolean> {
-    const root = realProjectRoot(projectRoot);
-    if (this.hostRoots().has(root)) return this.isHost(owner);
-    const registered = (await this.registrations()).get(root);
-    return registered === undefined || [...registered].every((id) => id === owner.id);
-  }
-
-  /** Registers `projectRoot` for `owner` (`RunStore.ensureProject`), or throws `project_root_taken`. */
+  /** Registers `projectRoot` for `owner` (`RunStore.ensureProject`), to run pipelines from it. Any owner may register any root. */
   async register(owner: OwnerScope, projectRoot: string): Promise<string> {
-    this.forget();
-    if (!(await this.mayRegister(owner, projectRoot))) throw ownerRootError("project_root_taken");
     try {
       return await this.store.ensureProject(owner, projectRoot);
     } finally {
@@ -155,15 +166,26 @@ export class OwnerRoots {
   /**
    * Where `owner`'s agents, functions and channels go when no root is named: the Host owner's default agent root,
    * or the root the embedding Host names for that owner (registered on first use). Throws `project_root_required`
-   * when there is none, and `project_root_taken` when the named root is another owner's.
+   * when there is none, and `project_root_not_owned` when another owner registered the named root.
    */
   async defaultRoot(owner: OwnerScope): Promise<string> {
     if (this.isHost(owner)) return defaultAgentProjectRoot(this.cwd);
     const named = await this.namedDefault?.(owner);
     if (named === undefined || named.trim() === "") throw ownerRootError("project_root_required");
-    if (await this.owns(owner, named)) return realProjectRoot(named);
+    const access = await this.access(owner, named);
+    if (access === "owner") return realProjectRoot(named);
+    // Registering a root another owner holds would make it a shared catalog and take it from them.
+    if (access !== "none" || (await this.registeredByAnyone(named))) throw ownerRootError("project_root_not_owned");
     ensureProjectRootDirectory(named);
-    return this.register(owner, named);
+    const registered = await this.register(owner, named);
+    if (!(await this.owns(owner, registered))) throw ownerRootError("project_root_not_owned");
+    return registered;
+  }
+
+  private async registeredByAnyone(projectRoot: string): Promise<boolean> {
+    const root = realProjectRoot(projectRoot);
+    if (this.hostRoots().has(root)) return true;
+    return ((await this.registrations()).get(root)?.size ?? 0) > 0;
   }
 
   /** `source`, leaving out every root its owner does not own. */

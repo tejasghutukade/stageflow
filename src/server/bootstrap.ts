@@ -747,7 +747,7 @@ export async function bootstrapStageflowHost(
     store,
     ...(options.defaultProjectRoot ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
   });
-  const functionService = new FunctionService({ store: rawStore.functions, ownsRoot: (owner, root) => ownerRoots.owns(owner, root) });
+  const functionService = new FunctionService({ store: rawStore.functions, rootAccess: (owner, root) => ownerRoots.access(owner, root) });
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
   // An injected agent store wins; with neither it nor SQLite the Host has no agents (routes answer 503).

@@ -128,8 +128,12 @@ export class FunctionService {
   private readonly now: () => Date;
   private readonly tails = new Map<string, Promise<unknown>>();
 
-  /** Whether an owner may keep function files in a project root (`OwnerRoots.owns`). Absent: every root is open. */
-  readonly ownsRoot: ((owner: OwnerScope, projectRoot: string) => Promise<boolean>) | undefined;
+  /**
+   * What an owner may do with a project root's function files (`OwnerRoots.access`). `owner`: read and write.
+   * `reader` (a shared catalog root): its functions are read into this owner's store and run as catalog content,
+   * but never written. `none`: nothing. Absent: every root is the caller's.
+   */
+  readonly rootAccess: ((owner: OwnerScope, projectRoot: string) => Promise<"owner" | "reader" | "none">) | undefined;
   private readonly ownerSource: (() => OwnerScope) | undefined;
 
   constructor(options: {
@@ -139,12 +143,12 @@ export class FunctionService {
     /** The owner each call acts for, asked on every call. Ignored when `owner` is given. */
     ownerSource?: () => OwnerScope;
     now?: () => Date;
-    ownsRoot?: (owner: OwnerScope, projectRoot: string) => Promise<boolean>;
+    rootAccess?: (owner: OwnerScope, projectRoot: string) => Promise<"owner" | "reader" | "none">;
   }) {
     this.store = options.store;
     this.fixedOwner = options.owner;
     this.ownerSource = options.ownerSource;
-    this.ownsRoot = options.ownsRoot;
+    this.rootAccess = options.rootAccess;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -171,8 +175,15 @@ export class FunctionService {
     return functionAwait(() => run);
   }
 
+  /** Refuses a write to a root this owner does not own: another owner's, or a shared catalog root. */
+  private async guardWrite(projectRoot: string): Promise<void> {
+    if (this.rootAccess && (await this.rootAccess(this.owner, projectRoot)) !== "owner") {
+      throw new FunctionError("function.not_found", "Functions in this project root cannot be changed by this owner");
+    }
+  }
+
   private async sync(projectRoot: string): Promise<void> {
-    if (this.ownsRoot && !(await this.ownsRoot(this.owner, projectRoot))) {
+    if (this.rootAccess && (await this.rootAccess(this.owner, projectRoot)) === "none") {
       // Another owner's root reads as empty-handed: nothing in it exists for this owner.
       throw new FunctionError("function.not_found", "This project root belongs to another owner");
     }
@@ -350,6 +361,7 @@ export class FunctionService {
     summary: string | null,
     format?: FunctionOnDiskFormat,
   ): Promise<void> {
+    await this.guardWrite(projectRoot);
     const onDiskFormat = await this.resolveWriteFormat(projectRoot, definition.id, format);
     const fileText = serializeFunctionDefinitionForFormat(definition, onDiskFormat);
     const target = functionFilePath(projectRoot, definition.id, onDiskFormat);
@@ -393,6 +405,7 @@ export class FunctionService {
     const createFormat = options.format === "yaml" || options.format === "yml" ? options.format : "js";
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
+      await this.guardWrite(projectRoot);
       const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), definition.id);
       if (row && !row.deleted && row.issues.length > 0) {
         throw new FunctionError("function.invalid", `Function "${definition.id}" cannot be created`, { issues: row.issues });
@@ -420,6 +433,7 @@ export class FunctionService {
     }
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
+      await this.guardWrite(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
       const row = await this.store.getDefinition(this.owner, projectKey, functionId);
       if (!row || row.deleted || row.currentRevision === 0) throw new FunctionError("function.not_found");
@@ -450,6 +464,7 @@ export class FunctionService {
   ): Promise<FunctionDetail> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
+      await this.guardWrite(projectRoot);
       const current = await this.detail(projectRoot, functionId);
       if (!current.definition) {
         throw new FunctionError("function.invalid", "Fix the function file before duplicating it", { issues: current.issues });
@@ -469,6 +484,7 @@ export class FunctionService {
   async delete(projectRoot: string, functionId: string): Promise<{ deleted: true }> {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
+      await this.guardWrite(projectRoot);
       const row = await this.store.getDefinition(this.owner, agentProjectKey(projectRoot), functionId);
       if (!row || row.deleted) throw new FunctionError("function.not_found");
       const usages = await findFunctionUsages(projectRoot, functionId);

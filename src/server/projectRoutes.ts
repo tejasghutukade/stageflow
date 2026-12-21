@@ -7,7 +7,7 @@ import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffec
 import { isTrustedLocalHttpRequest } from "./allowedHosts.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 import { getRequestOwner } from "../owner/context.js";
-import { isOwnerRootError, type OwnerRoots } from "../agents/ownerRoots.js";
+import type { OwnerRoots } from "../agents/ownerRoots.js";
 
 export async function handleProjectRoutes(
   req: IncomingMessage,
@@ -64,10 +64,6 @@ export async function handleProjectRoutes(
           );
       json(res, 200, { project_root: registered });
     } catch (err) {
-      if (isOwnerRootError(err)) {
-        json(res, 409, { error: err.message, code: err.code });
-        return true;
-      }
       const message = err instanceof Error ? err.message : String(err);
       json(res, 400, {
         error: message,
