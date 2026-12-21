@@ -1284,6 +1284,10 @@ export function defineRunStoreConformance(
           expect(await store.listRegisteredProjects(other)).toEqual([]);
           expect(await store.ensureProject(other, dir)).toBe(key);
           expect(await store.listRegisteredProjects(other)).toEqual([key]);
+          const all = (await store.listRegisteredProjectsAllOwners())
+            .filter(({ row }) => row === key)
+            .map(({ owner: o, row }) => [o.id, row]);
+          expect(all).toEqual([[owner.id, key], [other.id, key]].sort((a, b) => a[0]!.localeCompare(b[0]!)));
         } finally {
           await rm(dir, { recursive: true, force: true });
         }

@@ -136,6 +136,7 @@ import type { OperatorAgentHost } from "../operatorAgent/types.js";
 import { createJudgePriceLoader } from "../evals/engine/promptfoo/judgeServices.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import type { AgentStorePort } from "../agents/storePort.js";
+import { catalogAgentRoots, type AgentRootsSource } from "../agents/projectRoot.js";
 import { SqliteAgentStore } from "../runstore/sqlite/agentStore.js";
 import type { ConversationBackend } from "../agents/sessions.js";
 import { bindHostPort, type BoundHostPort } from "./createHttpHost.js";
@@ -216,6 +217,11 @@ export type StageflowHostOptions = {
   artifactStore?: ArtifactStorePort;
   /** Agent definitions, revisions, sessions and turns. Default: SQLite; without SQLite and without it the Host has no agents. */
   agentStore?: AgentStorePort;
+  /**
+   * The (owner, project root) pairs whose agents run on schedules and answer public web chat. Default: the Host
+   * owner's default agent root, then every owner's registered projects (`catalogAgentRoots`).
+   */
+  agentRoots?: AgentRootsSource;
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -314,6 +320,8 @@ export type StageflowHostBootstrap = {
   memories?: MemoryHost;
   /** Shared agent store, chat controller, and conversation backend for HTTP/MCP. */
   agentHost?: AgentHostContext;
+  /** The agent roots schedules and public web chat serve. Absent when the Host cannot serve. */
+  agentRoots?: AgentRootsSource;
   /** Shared function catalog for HTTP and MCP. */
   functionService?: import("../functions/service.js").FunctionService;
   /** Shared function executor for HTTP and MCP. */
@@ -1041,10 +1049,14 @@ export async function bootstrapStageflowHost(
       });
   consumerIdentity?.init();
   const sandboxAdvertised = { origins: [] as string[], cardsReachable: false };
+  const agentRoots =
+    options.agentRoots ??
+    catalogAgentRoots({ hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() });
   const agentHost =
     agentStore !== undefined
       ? await createAgentHostContext({
           hostOwner,
+          agentRoots,
           sandboxAdvertised,
           ...(options.consumerAuthorization ? { consumerAuthorization: options.consumerAuthorization } : {}),
           ...(consumerIdentity ? { consumerAuthorizationSource: () => consumerIdentity.current() } : {}),
@@ -1204,6 +1216,7 @@ export async function bootstrapStageflowHost(
     storeFilesystem,
     workspaceCatalog,
     ...(agentHost ? { agentHost } : {}),
+    agentRoots,
     ...(functionService ? { functionService } : {}),
     ...(functionInvoker ? { functionInvoker } : {}),
     ...(consumerIdentity ? { consumerIdentity } : {}),

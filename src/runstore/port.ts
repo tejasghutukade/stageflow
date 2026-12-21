@@ -797,6 +797,8 @@ export interface RunStore {
   ensureProject(owner: OwnerScope, absPath: string): Promise<string>;
   /** Absolute roots this owner registered. */
   listRegisteredProjects(owner: OwnerScope): Promise<string[]>;
+  /** `listRegisteredProjects` for every owner, for Host-wide work (agent schedules, public web chat). Sorted by owner, then root. */
+  listRegisteredProjectsAllOwners(): Promise<OwnedRow<string>[]>;
   /** Idempotent create-or-update of a trigger's catalog registration. */
   upsertTrigger(owner: OwnerScope, input: UpsertTriggerInput): Promise<TriggerRecord>;
   getTrigger(owner: OwnerScope, id: string): Promise<TriggerRecord | null>;

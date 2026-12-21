@@ -1,4 +1,6 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, realpathSync } from "node:fs";
+import path from "node:path";
+import type { OwnerScope } from "../owner/ownerScope.js";
 import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 
 /**
@@ -12,4 +14,45 @@ export function defaultAgentProjectRoot(cwd: string): string {
   } catch {
     return workspaceCatalogPath();
   }
+}
+
+/** A project root whose agents one owner keeps: where agent schedules run and public web chat slugs are looked up. */
+export type AgentRoot = { owner: OwnerScope; projectRoot: string };
+
+/** Lists the agent roots a Host serves. Called again on every schedule reconcile tick and slug index rebuild. */
+export type AgentRootsSource = () => Promise<AgentRoot[]>;
+
+/** One key per owner and directory, so the same root reached by two spellings is served once. */
+export function agentRootKey(root: AgentRoot): string {
+  let resolved = path.resolve(root.projectRoot);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // a root that does not exist (yet) keys by its resolved path
+  }
+  return `${root.owner.id}\0${resolved}`;
+}
+
+/**
+ * The default agent roots: the Host owner's default agent root (`defaultAgentProjectRoot`), then every owner's
+ * registered project roots, each owner and directory once. A plain local Host with no other registered project
+ * serves exactly its default root, as before.
+ */
+export function catalogAgentRoots(input: {
+  hostOwner: OwnerScope;
+  cwd: string;
+  registered: () => Promise<Array<{ owner: OwnerScope; row: string }>>;
+}): AgentRootsSource {
+  return async () => {
+    const roots: AgentRoot[] = [{ owner: input.hostOwner, projectRoot: defaultAgentProjectRoot(input.cwd) }];
+    const seen = new Set(roots.map(agentRootKey));
+    for (const { owner, row } of await input.registered()) {
+      const root = { owner, projectRoot: row };
+      const key = agentRootKey(root);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      roots.push(root);
+    }
+    return roots;
+  };
 }

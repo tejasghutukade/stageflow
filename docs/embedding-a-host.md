@@ -46,6 +46,7 @@ await host.close();
 | `controlTokens` | Bearer tokens the API and `/mcp` accept | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
 | `resolveOwner` | Who owns each request and trigger. See [Several owners](#several-owners) | Every request belongs to the local owner |
+| `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
 
 The interfaces, their in-memory implementations and their conformance suites come from `stageflow/kernel` and `stageflow/conformance` ([Kernel interfaces](kernel-interfaces.md)). Test your own store against its suite before you pass it here.
@@ -128,7 +129,7 @@ Agents run on `stores.agents`. Give it any `AgentStorePort` that passes `defineA
 - inbound agent messages and reply deliveries are deduplicated in `stores.inboundEvents`;
 - agent channels resolve through `stores.revisions`, and what agents publish goes to `stores.artifacts` and `blobs`. Publishing a channel for an agent (`/api/channels`, MCP `publish_channel`) and publishing an artifact owned by an agent check the agent in `stores.agents`;
 - agent turns open their model runtime through `modelAccess`, with no `auth.json`. Every model call of a turn asks for the agent's `model.id`, resolved in the runtime `modelAccess` returns; an id it does not resolve fails the turn with `agent.backend_unavailable` and an issue `{ path: "model.id", code: "model_not_found" }`, and no call is made. A model call the runtime refuses or fails fails the turn (`agent.backend_unavailable`, with the reason in `message`), as it fails a stage;
-- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request. Work no request started (startup recovery, agent schedules, channel listeners) runs as the Host owner (`resolveOwner` with `surface: "system"`), so agent schedules and channel listeners serve only the Host owner's agents: an agent another owner creates does not run on its schedule yet.
+- what an agent publishes, the artifacts its chat actions and public web chat read, and the session artifacts an archive purges belong to the owner of the request, or for a schedule fire or a public web chat request the owner of the agent. Other work no request started (startup recovery, channel listeners) runs as the Host owner (`resolveOwner` with `surface: "system"`), so channel listeners serve only the Host owner's agents.
 
 So for agents, agent schedules and web chat on an embedded Host, pass `stores.agents` together with `stores.run`, `stores.revisions`, `stores.timers`, `stores.inboundEvents`, `stores.artifacts`, `blobs` and `modelAccess`. Agent definition files are part of the catalog, in the project's `agents/` folder, as they are for `sf ui`.
 
@@ -137,6 +138,16 @@ A revision store must also see the agent revisions in `stores.agents`, or publis
 An artifact store hides the artifacts of eval sessions, and it learns which sessions those are from whoever builds it (see [Kernel interfaces](kernel-interfaces.md)). When you pass both, build your artifact store so it knows the eval sessions your agent store holds; `MemoryArtifactStore` takes `isEvalSession(sessionId)`.
 
 Without `stores.agents` and with a `stores.run` that is not SQLite, the Host has no agents: every `/api/agents` route and `POST /api/agent-inbound/<id>` answers `503 { code: "agent.store_unavailable" }`, and no agent schedule or web chat starts.
+
+### Agents of several owners
+
+A Host serving several owners keeps each owner's agents in a project root of their own, registered with `POST /api/projects` as that owner. Agent chat works for any registered root (`?project_root=`). Agent schedules and public web chat serve a list of agent roots, each an owner and a project root. By default that is the Host owner's default agent root (the Host's `cwd`, or `$STAGEFLOW_HOME/workspace` when `cwd` is not writable), then every owner's registered projects (`RunStore.listRegisteredProjectsAllOwners`), each owner and directory once. Pass `agentRoots` to `createHost` to give your own list instead.
+
+- **Schedules.** Each agent root gets its own reconcile timer (`trigger.reconcile:agent_schedule:<root>`) and agent timers (`agent.schedule:<root>:<agentId>`), in that owner's scope in `stores.timers`. A fire opens a `source: "schedule"` session in the agent's owner and root. The list is read again at most once per tick (`STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS`, default 30 s), so a root registered after start is picked up within a tick, and the timers of a root no longer listed are cancelled.
+- **Public web chat.** `/api/public/chat/<slug>` stays unauthenticated: the Host does not call `resolveOwner` for it. The slug is looked up across every agent root, and the request (the turn, session reads, artifacts, rate limits and the stored session) runs in the owner scope and root of the agent the slug names, never an owner from the request. Lookups go through a slug index of every root, rebuilt at most once a second (and after this Host saves an agent definition), so a burst of requests or of unknown slugs reads the roots once. A slug that agents in two roots both carry answers `404 web_chat.unavailable` for both rather than reach either.
+- **Authenticated web chat** (`web_chat.access: authenticated`) uses consumer identity, which the Host keeps in the Host owner's scope. An agent of another owner with authenticated web chat answers `503 identity.setup_required`.
+
+A plain local Host with no other registered project serves exactly its default root, as before.
 
 ## Several owners
 

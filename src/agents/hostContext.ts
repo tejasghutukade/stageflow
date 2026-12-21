@@ -29,7 +29,7 @@ import { ModelCatalog } from "../models/catalog.js";
 import type { ModelAccess } from "../models/modelAccess.js";
 import { EvalGateRegistry } from "./evalGate.js";
 import { EvalConsumerRegistry } from "../evals/consumer/evalConsumerRegistry.js";
-import { defaultAgentProjectRoot } from "./projectRoot.js";
+import { defaultAgentProjectRoot, type AgentRootsSource } from "./projectRoot.js";
 import { PublicWebChat } from "./webChat/publicChat.js";
 import type { FunctionInvoker } from "../functions/invoke.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
@@ -110,6 +110,8 @@ export function createAgentEnvironment(options: {
  * Turns left running by a previous process are failed here, since nothing can resume them.
  */
 export async function createAgentHostContext(options: {
+  /** The agent roots public web chat looks slugs up in. Default: the Host owner's default agent root only. */
+  agentRoots?: AgentRootsSource;
   hostOwner: OwnerScope;
   consumerAuthorization?: import("../identity/authorization.js").ConsumerAuthorization;
   /** Looked up on every request, so identity can be switched on or off without rebuilding the Host. */
@@ -285,8 +287,11 @@ export async function createAgentHostContext(options: {
     service,
     chat,
     projectRoot: defaultAgentProjectRoot(options.cwd),
+    roots: options.agentRoots ?? (async () => [{ owner: options.hostOwner, projectRoot: defaultAgentProjectRoot(options.cwd) }]),
+    // Consumer identity is kept in the Host owner's scope: only that owner's agents may use authenticated web chat.
+    identityOwner: options.hostOwner,
     sandboxOrigins: () => options.sandboxAdvertised?.origins ?? [],
-    // A getter: each visitor request reads its own owner's artifacts.
+    // A getter: each visitor request runs in the owning agent's owner scope and reads that owner's artifacts.
     artifacts: { store: artifactStore, get owner() { return currentOwner(); } },
     allowedOrigins: (process.env.STAGEFLOW_PUBLIC_CHAT_ORIGINS ?? "")
       .split(",")

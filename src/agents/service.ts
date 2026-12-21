@@ -229,6 +229,14 @@ export class AgentService {
     this.schedules = scheduleLedger(this.store, () => this.owner());
   }
 
+  /** Counts definition writes this service made, so a cache of definitions (the public chat slug index) knows to reread. */
+  private definitionChanges = 0;
+
+  /** Changes each time this service writes an agent definition's state or revision, in any owner or project. */
+  definitionChangeCount(): number {
+    return this.definitionChanges;
+  }
+
   /** The service clock, so waits and expiries agree with stored timestamps. */
   clockMs(): number {
     return this.now().getTime();
@@ -344,6 +352,7 @@ export class AgentService {
     }
     for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
       if (!seen.has(row.agentId) && !row.archived) {
+        this.definitionChanges += 1;
         await this.store.updateDefinitionState(this.owner(), projectKey, row.agentId, { archived: true, fileHash: null }, this.iso());
       }
     }
@@ -365,17 +374,21 @@ export class AgentService {
         : agentMemoryIssues(parsed.value.memories);
     if (!parsed.ok || issues.length > 0) {
       if (!row || row.currentRevision === 0) {
+        this.definitionChanges += 1;
         await this.store.recordInvalidNewDefinition(this.owner(), projectKey, agentId, fileHash, issues, now);
       } else {
+        this.definitionChanges += 1;
         await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues, archived: false }, now);
       }
       return;
     }
     const current = row && row.currentRevision > 0 ? await this.store.getRevision(this.owner(), projectKey, agentId, row.currentRevision) : undefined;
     if (current && sameDefinition(current.definition, parsed.value)) {
+      this.definitionChanges += 1;
       await this.store.updateDefinitionState(this.owner(), projectKey, agentId, { fileHash, issues: [], archived: false }, now);
       return;
     }
+    this.definitionChanges += 1;
     await this.store.appendRevision(this.owner(), projectKey, {
       definition: parsed.value,
       yaml: text,
@@ -401,6 +414,7 @@ export class AgentService {
     await writeFile(temporary, yaml);
     await rename(temporary, target);
     this.syncedTree.delete(path.resolve(projectRoot));
+    this.definitionChanges += 1;
     const revision = await this.store.appendRevision(this.owner(), agentProjectKey(projectRoot), {
       definition,
       yaml,
@@ -750,17 +764,23 @@ export class AgentService {
 
   /** The enabled agent a public link points at, or null. */
   async findWebChatAgent(projectRoot: string, slug: string): Promise<{ agentId: string; definition: AgentDefinition } | null> {
+    return (await this.webChatAgents(projectRoot)).find((agent) => agent.definition.web_chat.slug === slug) ?? null;
+  }
+
+  /** The project's enabled agents with web chat switched on and a link, in definition order. */
+  async webChatAgents(projectRoot: string): Promise<Array<{ agentId: string; definition: AgentDefinition }>> {
     return this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const projectKey = agentProjectKey(projectRoot);
+      const found: Array<{ agentId: string; definition: AgentDefinition }> = [];
       for (const row of await this.store.listDefinitions(this.owner(), projectKey)) {
         if (row.archived || row.currentRevision === 0) continue;
         const definition = (await this.store.getRevision(this.owner(), projectKey, row.agentId, row.currentRevision))?.definition;
-        if (definition?.enabled && definition.web_chat.enabled && definition.web_chat.slug === slug) {
-          return { agentId: row.agentId, definition };
+        if (definition?.enabled && definition.web_chat.enabled && definition.web_chat.slug) {
+          found.push({ agentId: row.agentId, definition });
         }
       }
-      return null;
+      return found;
     });
   }
 
@@ -1039,6 +1059,7 @@ export class AgentService {
       if (!row || row.archived) throw new AgentError("agent.not_found");
       this.syncedTree.delete(path.resolve(projectRoot));
       await rm(this.file(projectRoot, agentId), { force: true });
+      this.definitionChanges += 1;
       await this.store.updateDefinitionState(this.owner(), agentProjectKey(projectRoot), agentId, { archived: true, fileHash: null }, this.iso());
     });
     const sessionIds = await this.store.sessionIdsOf(this.owner(), agentProjectKey(projectRoot), agentId);

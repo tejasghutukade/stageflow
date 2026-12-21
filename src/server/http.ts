@@ -52,7 +52,8 @@ import { PublicWebChat } from "../agents/webChat/publicChat.js";
 import type { ModelCatalog } from "../models/catalog.js";
 import { createAgentHostContext, type AgentHostContext } from "../agents/hostContext.js";
 import { createFunctionInvoker } from "../functions/invoke.js";
-import { AgentScheduleSource, agentScheduleTickIntervalMsFromEnv } from "../agents/scheduleSource.js";
+import { AgentScheduleSet, agentScheduleTickIntervalMsFromEnv } from "../agents/scheduleSource.js";
+import { catalogAgentRoots, type AgentRootsSource } from "../agents/projectRoot.js";
 import { createLocalTimerDriver } from "../timers/localTimerDriver.js";
 import { noopTimerHandler, type HostTimers } from "../timers/hostTimers.js";
 import { MemoryTimerStore } from "../timers/memoryTimerStore.js";
@@ -142,6 +143,7 @@ export type UiServerOptions = {
   inboundEvents?: StageflowHostOptions["inboundEvents"];
   artifactStore?: StageflowHostOptions["artifactStore"];
   agentStore?: StageflowHostOptions["agentStore"];
+  agentRoots?: StageflowHostOptions["agentRoots"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -230,6 +232,8 @@ export function defaultUiDistDir(): string {
 export type OperatorRouteDeps = {
   /** Owner of Host-level work no request starts (`StageflowHostBootstrap.hostOwner`). */
   hostOwner: OwnerScope;
+  /** Agent roots schedules and public web chat serve (`StageflowHostBootstrap.agentRoots`). Default: `catalogAgentRoots`. */
+  agentRoots?: AgentRootsSource;
   manager: RunManager;
   store: RunStore;
   cwd: string;
@@ -332,11 +336,15 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
     evalServices,
   } = deps;
   const agentConnection = injectedHost ? undefined : sqliteConnectionFromStore(store);
+  const agentRoots =
+    deps.agentRoots ??
+    catalogAgentRoots({ hostOwner: deps.hostOwner, cwd, registered: () => store.listRegisteredProjectsAllOwners() });
   const agentHost =
     injectedHost ??
     (agentConnection
       ? await createAgentHostContext({
           hostOwner: deps.hostOwner,
+          agentRoots,
           ...(deps.consumerAuthorization ? { consumerAuthorization: deps.consumerAuthorization } : {}),
           cwd,
           agentDir,
@@ -365,26 +373,26 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         })
       : undefined;
   if (ownTimers !== undefined && ownTimerDriver !== undefined) ownTimers.poke = () => ownTimerDriver.poke();
+  // One schedule source per (owner, agent root); each fire runs in its owner's scope and root.
   const agentScheduleSource =
     agentHost && hostTimers
-      ? new AgentScheduleSource({
-          owner: deps.hostOwner,
+      ? new AgentScheduleSet({
+          roots: agentRoots,
           service: agentHost.service,
-          projectRoot: defaultAgentProjectRoot(cwd),
           intervalMs: agentScheduleTickIntervalMsFromEnv(),
           timers: hostTimers.store,
           poke: () => hostTimers.poke(),
         })
       : undefined;
   if (agentScheduleSource && hostTimers) {
-    hostTimers.agentSchedule.reconcile = () => agentScheduleSource.reconcile();
+    hostTimers.agentSchedule.reconcile = (timer) => agentScheduleSource.reconcile(timer);
     hostTimers.agentSchedule.fire = (timer) => agentScheduleSource.fire(timer);
   }
   void agentScheduleSource
     ?.start(async (event) => {
       await runsGetCall(() =>
         agentHost!.chat.send({
-          projectRoot: defaultAgentProjectRoot(cwd),
+          projectRoot: event.projectRoot,
           agentId: event.agentId,
           text: event.message,
           source: "schedule",
@@ -504,6 +512,11 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         }
       }
 
+      // Public web chat is unauthenticated: its owner is the owner of the agent the slug names, never the request's.
+      if (PublicWebChat.owns(pathname)) {
+        if (!agentHost) { json(res, 503, { code: "web_chat.unavailable" }); return true; }
+        return await runWithOwner(deps.hostOwner, () => runsGetCall(() => agentHost.publicChat.handle(req, res, method, pathname)));
+      }
       const owner = await resolveRequestOwner(boot.ownerResolver, { surface: "rest", callerId: null, request: req }, res);
       if (owner === undefined) return true;
       return runWithOwner(owner, () => handleOperatorRequest());
@@ -536,10 +549,6 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           if (await runsGetCall(() => handleGuideRoutes(req, method, pathname, operatorHost, guideChat, res, json))) return true;
         }
         if (handleInternalAgentRoutes(method, pathname, operatorHost, res, json)) return true;
-        if (PublicWebChat.owns(pathname)) {
-          if (!agentHost) { json(res, 503, { code: "web_chat.unavailable" }); return true; }
-          return await runsGetCall(() => agentHost.publicChat.handle(req, res, method, pathname));
-        }
         if (method === "GET" && uiDistDir !== undefined && /^\/chat\/[^/]+$/.test(pathname)) {
           const page = path.join(uiDistDir, "chat.html");
           try {
@@ -943,6 +952,7 @@ async function launchUiServer(
           ...(boot.consumerIdentity ? { consumerIdentity: boot.consumerIdentity } : {}),
           ...(boot.updateService ? { updateService: boot.updateService } : {}),
           hostOwner: boot.hostOwner,
+          ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
           modelAccess: boot.modelAccess,
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,
