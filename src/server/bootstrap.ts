@@ -80,6 +80,7 @@ import {
   githubPollIntervalMsFromEnv,
 } from "../runtime/githubPollSource.js";
 import { EmailSource } from "../runtime/emailSource.js";
+import { OwnerTriggerSources } from "../runtime/ownerTriggerSources.js";
 import { SqliteTimerStore } from "../runstore/sqlite/timerStore.js";
 import { SqliteInboundEventStore } from "../runstore/sqlite/inboundEventStore.js";
 import { MemoryInboundEventStore, type InboundEventStore } from "../inbound/inboundEventStore.js";
@@ -319,7 +320,7 @@ export type StageflowHostBootstrap = {
   channels?: ChannelService;
   /** Host secret source; HTTP/MCP routes reuse it instead of opening their own. */
   secretSource?: import("../secrets/secretSource.js").SecretSource;
-  /** Channel-namespace sync view of `secretSource` for trigger routes. */
+  /** Channel-namespace sync view of `secretSource` for trigger routes: the secrets of the current owner. */
   secrets?: import("../channels/secretStore.js").ChannelSecretStore;
   /** Webhook and agent delivery dedupe. Same database as the run store when SQLite is open. */
   inboundEvents?: InboundEventStore;
@@ -926,22 +927,36 @@ export async function bootstrapStageflowHost(
   let timerDriver: ReturnType<typeof createLocalTimerDriver> | undefined;
   const pokeTimers = (): void => timerDriver?.poke();
   const hostTimers: HostTimers = { store: timerStore, poke: pokeTimers, agentSchedule: {} };
-  const scheduleSource = new ScheduleSource({
-    store,
-    cwd,
-    intervalMs: triggerTickIntervalMsFromEnv(env),
-    timers: timerStore,
-    owner: hostOwner,
-    poke: pokeTimers,
+  // Each owner's schedule, GitHub poll and email triggers fire in its own scope, from the roots it owns. A trigger in
+  // a shared catalog root is nobody's, so it fires only when an owner fires it by hand.
+  const triggerOwners = () => ownerRoots.owners();
+  const ownsTriggerRoot = (owner: OwnerScope) => (root: string) => ownerRoots.owns(owner, root);
+  const triggerSecretsFor = (owner: OwnerScope) => new ChannelSecretStore(secretSource, owner);
+  const scheduleSource = new OwnerTriggerSources({
+    owners: triggerOwners,
     logError: (message) => bootLog.error("trigger.schedule_source_failed", message),
+    make: (owner) =>
+      new ScheduleSource({
+        store,
+        cwd,
+        intervalMs: triggerTickIntervalMsFromEnv(env),
+        timers: timerStore,
+        owner,
+        ownsRoot: ownsTriggerRoot(owner),
+        poke: pokeTimers,
+        logError: (message) => bootLog.error("trigger.schedule_source_failed", message),
+      }),
   });
   const onTriggerFire = async (event: TriggerFireEvent) => {
     try {
-      const owner = await resolveOwnerOrThrow(ownerResolver, {
-        surface: "trigger",
-        callerId: null,
-        triggerId: event.triggerId,
-      });
+      // The source names the trigger's owner; the resolver is asked only by a source that names none.
+      const owner =
+        event.owner ??
+        (await resolveOwnerOrThrow(ownerResolver, {
+          surface: "trigger",
+          callerId: null,
+          triggerId: event.triggerId,
+        }));
       const result = await fireTrigger(event.triggerId, store, manager, {
         cwd,
         task: event.task,
@@ -971,16 +986,21 @@ export async function bootstrapStageflowHost(
   };
   startup.add(() => stopScheduleSource());
 
-  const triggerSecrets = new ChannelSecretStore(secretSource, hostOwner);
-  const githubPollSource = new GithubPollSource({
-    store,
-    cwd,
-    intervalMs: githubPollIntervalMsFromEnv(env),
-    timers: timerStore,
-    owner: hostOwner,
-    poke: pokeTimers,
-    secrets: triggerSecrets,
+  const githubPollSource = new OwnerTriggerSources({
+    owners: triggerOwners,
     logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
+    make: (owner) =>
+      new GithubPollSource({
+        store,
+        cwd,
+        intervalMs: githubPollIntervalMsFromEnv(env),
+        timers: timerStore,
+        owner,
+        ownsRoot: ownsTriggerRoot(owner),
+        poke: pokeTimers,
+        secrets: triggerSecretsFor(owner),
+        logError: (message) => bootLog.error("trigger.github_poll_source_failed", message),
+      }),
   });
   await hostBootCall(() => githubPollSource.start(onTriggerFire));
   stopGithubPollSource = () => {
@@ -988,19 +1008,38 @@ export async function bootstrapStageflowHost(
   };
   startup.add(() => stopGithubPollSource());
 
+  const emailSource = new OwnerTriggerSources({
+    owners: triggerOwners,
+    logError: (message) => bootLog.error("trigger.email_source_failed", message),
+    make: (owner) =>
+      new EmailSource({
+        store,
+        owner,
+        ownsRoot: ownsTriggerRoot(owner),
+        cwd,
+        secrets: triggerSecretsFor(owner),
+        logError: (message) => bootLog.error("trigger.email_source_failed", message),
+      }),
+  });
   // Schedule triggers, GitHub polls and agent schedules run on durable timers. The driver starts
   // last so every handler's source already has its fire callback.
+  // A reconcile timer also reads the owner list again, so an owner that registers its first root gets its sources.
+  const refreshTriggerOwners = Effect.promise(() =>
+    Promise.all([scheduleSource.refresh(), githubPollSource.refresh(), emailSource.refresh()]).then(() => undefined),
+  );
   const reconcileHandlers: Record<string, TimerHandler> = {
-    schedule: () => scheduleSource.reconcile(),
-    github_poll: () => githubPollSource.reconcile(),
+    schedule: (timer) =>
+      refreshTriggerOwners.pipe(Effect.andThen(() => scheduleSource.forTimer(timer)?.reconcile() ?? Effect.void)),
+    github_poll: (timer) =>
+      refreshTriggerOwners.pipe(Effect.andThen(() => githubPollSource.forTimer(timer)?.reconcile() ?? Effect.void)),
     agent_schedule: (timer) => (hostTimers.agentSchedule.reconcile ?? noopTimerHandler)(timer),
   };
   timerDriver = createLocalTimerDriver({
     store: timerStore,
     runStore: store,
     handlers: {
-      "trigger.schedule": (timer) => scheduleSource.fire(timer),
-      "trigger.github_poll": (timer) => githubPollSource.poll(timer),
+      "trigger.schedule": (timer) => scheduleSource.forTimer(timer)?.fire(timer) ?? Effect.void,
+      "trigger.github_poll": (timer) => githubPollSource.forTimer(timer)?.poll(timer) ?? Effect.void,
       "trigger.reconcile": (timer) => {
         const source = (timer.payload as { source?: string } | null)?.source;
         return (source !== undefined ? reconcileHandlers[source] : undefined)?.(timer) ?? Effect.void;
@@ -1014,13 +1053,7 @@ export async function bootstrapStageflowHost(
   stopTimerDriver = () => startedTimerDriver.stop();
   startup.add(() => stopTimerDriver());
 
-  const emailSource = new EmailSource({
-    store,
-    owner: hostOwner,
-    cwd,
-    secrets: triggerSecrets,
-    logError: (message) => bootLog.error("trigger.email_source_failed", message),
-  });
+
   // With inbound email switched off the Host watches no mailbox and fires no email trigger.
   const inboundEmail = isCapabilityEnabled("inbound_email", env);
   if (inboundEmail) await hostBootCall(() => emailSource.start(onTriggerFire));
@@ -1229,7 +1262,8 @@ export async function bootstrapStageflowHost(
     email: { ...emailHost, triggers: emailTriggers, stop: stopAccountEmail },
     channels,
     secretSource,
-    secrets: channelSecrets,
+    // Trigger routes read and write the secrets of the request's owner (a webhook, those of the trigger's owner).
+    secrets: new ChannelSecretStore(secretSource, () => requestOwnerOr(hostOwner)),
     inboundEvents,
     // Saved logins of the request's owner (the scope its runs' stages use); none when the operator switched browser sessions off.
     ...(isCapabilityDisabledByHost("browser_sessions")

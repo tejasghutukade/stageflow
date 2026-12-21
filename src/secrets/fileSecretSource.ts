@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { LOCAL_OWNER, sameOwner, type OwnerScope } from "../owner/ownerScope.js";
@@ -272,14 +272,33 @@ class CursorKeyFile implements SyncSecrets {
   }
 }
 
+/** Where an embedded Host's other owners keep their secrets, under the credential root. */
+const OWNER_SECRETS_DIR = "owners";
+
+/** An owner's secrets directory: a digest of its id, so the id itself never reaches a path. */
+export function ownerSecretsDirName(owner: OwnerScope): string {
+  return createHash("sha256").update(owner.id).digest("hex").slice(0, 32);
+}
+
 class FileSecretSourceImpl implements SecretSource {
   private readonly stores = new Map<SecretNamespace, SyncSecrets>();
+  /** Other owners' channel and identity stores, by owner directory and namespace. */
+  private readonly ownerStores = new Map<string, SyncSecrets>();
 
   constructor(private readonly options: FileSecretSourceOptions) {}
 
   sync(owner: OwnerScope, ns: SecretNamespace): SyncSecrets {
-    if (!sameOwner(owner, LOCAL_OWNER)) throw new SecretSourceError("SECRET_OWNER_UNSUPPORTED");
-    return this.store(ns);
+    if (sameOwner(owner, LOCAL_OWNER)) return this.store(ns);
+    // Another owner of an embedded Host keeps channel and identity secrets of its own; MCP and Cursor keys stay local.
+    if (ns !== "channels" && ns !== "identity") throw new SecretSourceError("SECRET_OWNER_UNSUPPORTED");
+    const key = `${ownerSecretsDirName(owner)}\n${ns}`;
+    const existing = this.ownerStores.get(key);
+    if (existing) return existing;
+    const created = new CompactJsonStore(
+      path.join(this.options.credentialRoot, OWNER_SECRETS_DIR, ownerSecretsDirName(owner), `${ns === "channels" ? "channel" : ns}-secrets.json`),
+    );
+    this.ownerStores.set(key, created);
+    return created;
   }
 
   private store(ns: SecretNamespace): SyncSecrets {
@@ -326,8 +345,10 @@ class FileSecretSourceImpl implements SecretSource {
 
 /**
  * Keeps today's files: `channel-secrets.json`, `identity-secrets.json` and `agent/cursor-api-key` in
- * the credential root, and `secrets/mcp-secrets.json` under the home.
- * Serves only the local owner; the owner id never reaches a path.
+ * the credential root, and `secrets/mcp-secrets.json` under the home, for the local owner.
+ * Every other owner of an embedded Host keeps its channel and identity secrets in
+ * `owners/<digest of the owner id>/` under the credential root; the owner id never reaches a path.
+ * Their MCP and Cursor secrets are refused (`SECRET_OWNER_UNSUPPORTED`).
  */
 export function createFileSecretSource(options: FileSecretSourceOptions): SecretSource {
   return new FileSecretSourceImpl(options);

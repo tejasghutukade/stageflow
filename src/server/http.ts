@@ -823,6 +823,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
             readRawBody,
             auditLog,
             ...(deps.secrets ? { secrets: deps.secrets } : {}),
+            ownerRoots,
             ...(deps.inboundEvents ? { inboundEvents: deps.inboundEvents } : {}),
           }))
         ) {

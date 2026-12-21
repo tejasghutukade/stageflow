@@ -33,10 +33,33 @@ function mapped<T>(run: () => T): T {
  * read it. Values are never logged or returned by the API. Source errors become `ChannelError`.
  */
 export class ChannelSecretStore implements SecretReader {
-  private readonly secrets: SyncSecrets;
+  private readonly bind: (owner: OwnerScope) => SyncSecrets;
+  private readonly owner: () => OwnerScope;
+  private readonly bound = new Map<string, SyncSecrets>();
 
-  constructor(source: SecretSource, owner: OwnerScope, namespace: SecretNamespace = "channels") {
-    this.secrets = mapped(() => bindSyncSecrets(source, owner, namespace));
+  /**
+   * `owner` is the owner whose secrets these are, or a function naming it on each call (for example the request's
+   * owner), so one store serves every owner of a Host without reading another owner's secrets.
+   */
+  constructor(source: SecretSource, owner: OwnerScope | (() => OwnerScope), namespace: SecretNamespace = "channels") {
+    this.bind = (scope) => bindSyncSecrets(source, scope, namespace);
+    if (typeof owner === "function") {
+      this.owner = owner;
+    } else {
+      this.owner = () => owner;
+      // A fixed owner is bound up front, as before, so a source that refuses the owner fails at construction.
+      this.bound.set(owner.id, mapped(() => this.bind(owner)));
+    }
+  }
+
+  private get secrets(): SyncSecrets {
+    const owner = this.owner();
+    let secrets = this.bound.get(owner.id);
+    if (secrets === undefined) {
+      secrets = mapped(() => this.bind(owner));
+      this.bound.set(owner.id, secrets);
+    }
+    return secrets;
   }
 
   get(name: string): string | undefined {

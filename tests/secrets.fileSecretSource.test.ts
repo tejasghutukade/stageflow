@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
-import { createFileSecretSource } from "../src/secrets/fileSecretSource.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
+import { createFileSecretSource, ownerSecretsDirName } from "../src/secrets/fileSecretSource.js";
 import { defineSecretSourceConformance } from "../src/conformance/secretSourceConformance.js";
 
 defineSecretSourceConformance("file", async () => {
@@ -41,6 +41,21 @@ describe("file secret source files", () => {
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ credential: "c" });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await source.list(LOCAL_OWNER, "channels")).toEqual([]);
+  });
+
+  it("keeps another owner's channel and identity secrets in a directory named by a digest of its id", async () => {
+    const source = createFileSecretSource({ credentialRoot: dir, home: dir });
+    const alice = ownerScope("alice");
+    await source.set(alice, "channels", "trigger.t.secret", "a-value");
+    await source.set(alice, "identity", "credential", "a-cred");
+    const ownerDir = path.join(dir, "owners", ownerSecretsDirName(alice));
+    expect(ownerSecretsDirName(alice)).toMatch(/^[0-9a-f]{32}$/);
+    expect(JSON.parse(await readFile(path.join(ownerDir, "channel-secrets.json"), "utf8"))).toEqual({ "trigger.t.secret": "a-value" });
+    expect(JSON.parse(await readFile(path.join(ownerDir, "identity-secrets.json"), "utf8"))).toEqual({ credential: "a-cred" });
+    expect(await source.list(LOCAL_OWNER, "channels")).toEqual([]);
+    expect(await source.list(ownerScope("bob"), "channels")).toEqual([]);
+    await expect(source.set(alice, "mcp", "TOKEN", "v")).rejects.toMatchObject({ code: "SECRET_OWNER_UNSUPPORTED" });
+    await expect(source.get(alice, "cursor", "api-key")).rejects.toMatchObject({ code: "SECRET_OWNER_UNSUPPORTED" });
   });
 
   it("reads a file in the format an earlier release wrote, keeping string values only", async () => {

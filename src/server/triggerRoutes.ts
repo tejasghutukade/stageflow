@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
-import { getRequestOwner } from "../owner/context.js";
+import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import type { OwnerRoots } from "../agents/ownerRoots.js";
 import {
   INBOUND_EVENT_STALE_AFTER_MS,
   type InboundEventStore,
@@ -148,8 +150,14 @@ export type TriggerRoutesCtx = {
   readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   readRawBody: (req: IncomingMessage) => Promise<Buffer>;
   auditLog: Logger;
+  /** Secrets of the request's owner. A webhook reads those of the trigger's owner: give a store that follows the current owner. */
   secrets?: SecretReader & SecretWriter;
   inboundEvents?: InboundEventStore;
+  /**
+   * Who owns each project root. With it a webhook fires as the owner of the trigger's root, whoever the request
+   * names, and a trigger in a shared catalog root (nobody's) is not fired by a webhook.
+   */
+  ownerRoots?: Pick<OwnerRoots, "ownerOf">;
 };
 
 export async function handleTriggerRoutes(
@@ -322,14 +330,28 @@ export async function handleTriggerRoutes(
 
     const url = new URL(req.url ?? "/", "http://localhost");
     const projectRootWire = url.searchParams.get("project_root") ?? undefined;
+    // A named root is looked up among its owner's roots, so a delivery reaches the trigger whoever the request names.
+    const namedRootOwner =
+      projectRootWire && ctx.ownerRoots ? await triggerCall(() => ctx.ownerRoots!.ownerOf(path.resolve(cwd, projectRootWire))) : undefined;
     const located = await triggerCall(() =>
       findCatalogTrigger({
         store,
         bootCwd: cwd,
         triggerId: id,
+        ...(namedRootOwner ? { owner: namedRootOwner } : {}),
         ...(projectRootWire ? { projectRootFilter: projectRootWire } : {}),
       }),
     );
+    // The trigger fires as the owner of its root. A shared catalog root is nobody's: its triggers are fired by hand.
+    const triggerOwner = !located.ok
+      ? undefined
+      : ctx.ownerRoots
+        ? await triggerCall(() => ctx.ownerRoots!.ownerOf(located.match.project_root))
+        : getRequestOwner();
+    if (located.ok && triggerOwner === undefined) {
+      json(res, 404, { error: `Trigger not found: ${id}` });
+      return true;
+    }
     if (!located.ok) {
       if (located.status === 409 && located.code === "ambiguous_trigger") {
         json(res, located.status, {
@@ -347,14 +369,17 @@ export async function handleTriggerRoutes(
       }
       return true;
     }
+    const owner = triggerOwner!;
     const rawBody = await readRawBody(req);
-    const accepted = acceptWebhook({
-      trigger: located.match.definition,
-      rawBody,
-      headers: req.headers,
-      env: process.env,
-      secrets,
-    });
+    const accepted = runWithOwner(owner, () =>
+      acceptWebhook({
+        trigger: located.match.definition,
+        rawBody,
+        headers: req.headers,
+        env: process.env,
+        secrets: ctx.secrets ?? defaultSecretStore(owner),
+      }),
+    );
     if (accepted.kind === "not_configured") {
       json(res, 400, { error: "this trigger has no webhook signing configured" });
       return true;
@@ -389,7 +414,6 @@ export async function handleTriggerRoutes(
       dedupe === undefined
         ? undefined
         : `webhook:${createHash("sha256").update(`${webhookSource}\n${dedupe.key}`).digest("hex")}`;
-    const owner = getRequestOwner();
     const inbound = ctx.inboundEvents;
 
     if (dedupe && inbound) {

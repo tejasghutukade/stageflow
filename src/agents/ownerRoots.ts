@@ -76,7 +76,7 @@ export class OwnerRoots {
   private readonly store: Pick<RunStore, "listRegisteredProjectsAllOwners" | "ensureProject">;
   private readonly namedDefault: DefaultProjectRootFor | undefined;
   private readonly cacheMs: number;
-  private cached: { at: number; owners: Promise<Map<string, Set<string>>> } | undefined;
+  private cached: { at: number; owners: Promise<Map<string, Map<string, OwnerScope>>> } | undefined;
 
   constructor(options: {
     hostOwner: OwnerScope;
@@ -107,16 +107,16 @@ export class OwnerRoots {
     this.cached = undefined;
   }
 
-  /** Real root path → ids of the owners that registered it. */
-  private registrations(): Promise<Map<string, Set<string>>> {
+  /** Real root path → the owners that registered it, by owner id. */
+  private registrations(): Promise<Map<string, Map<string, OwnerScope>>> {
     const now = Date.now();
     if (this.cached && now - this.cached.at < this.cacheMs) return this.cached.owners;
     const owners = this.store.listRegisteredProjectsAllOwners().then((rows) => {
-      const byRoot = new Map<string, Set<string>>();
+      const byRoot = new Map<string, Map<string, OwnerScope>>();
       for (const { owner, row } of rows) {
         const key = realProjectRoot(row);
-        const set = byRoot.get(key) ?? new Set<string>();
-        set.add(owner.id);
+        const set = byRoot.get(key) ?? new Map<string, OwnerScope>();
+        set.set(owner.id, owner);
         byRoot.set(key, set);
       }
       return byRoot;
@@ -137,6 +137,29 @@ export class OwnerRoots {
     if (registered === undefined || registered.size === 0) return this.isHost(owner) ? "owner" : "none";
     if (!registered.has(owner.id)) return "none";
     return registered.size === 1 ? "owner" : "reader";
+  }
+
+  /**
+   * The one owner `projectRoot`'s files belong to: the Host owner for its own roots and for a root no owner
+   * registered, the sole registrant otherwise. `undefined` for a shared catalog root, which is nobody's.
+   */
+  async ownerOf(projectRoot: string): Promise<OwnerScope | undefined> {
+    const root = realProjectRoot(projectRoot);
+    if (this.hostRoots().has(root)) return this.hostOwner;
+    const registered = (await this.registrations()).get(root);
+    if (registered === undefined || registered.size === 0) return this.hostOwner;
+    return registered.size === 1 ? [...registered.values()][0] : undefined;
+  }
+
+  /** Every owner that owns a root on this Host: the Host owner first, then each sole registrant of a root, once. */
+  async owners(): Promise<OwnerScope[]> {
+    const owners = new Map<string, OwnerScope>([[this.hostOwner.id, this.hostOwner]]);
+    for (const [root, registered] of await this.registrations()) {
+      if (registered.size !== 1 || this.hostRoots().has(root)) continue;
+      const owner = [...registered.values()][0]!;
+      if (!owners.has(owner.id)) owners.set(owner.id, owner);
+    }
+    return [...owners.values()];
   }
 
   /** True when `owner` may keep agent, function and channel files in `projectRoot`. */

@@ -107,7 +107,7 @@ describe("schedule triggers on durable timers", () => {
       time.set("2026-01-01T00:01:00.000Z");
       await runDueTimers({ timers, runStore: env.store, handlers, nowIso: time.iso() });
       expect(onFire).toHaveBeenCalledTimes(1);
-      expect(onFire).toHaveBeenCalledWith({ triggerId: "schedule-every-minute", project_root: env.wireRoot });
+      expect(onFire).toHaveBeenCalledWith({ triggerId: "schedule-every-minute", project_root: env.wireRoot, owner: LOCAL_OWNER });
       expect((await env.store.getTrigger(LOCAL_OWNER, storeId))?.next_run_at).toBe("2026-01-01T00:02:00.000Z");
       expect(await timers.nextDueAt()).toBe("2026-01-01T00:02:00.000Z");
 

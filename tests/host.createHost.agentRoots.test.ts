@@ -167,7 +167,10 @@ describe("an embedded Host serving several owners, each with its own agent root"
       const pub = visitor(host);
       expect((await pub(slugA, "")).status).toBe(200);
       expect((await pub(slugB, "")).status).toBe(404);
-      expect(timers.sets.some((timer) => timer.owner.id === "bob")).toBe(false);
+      // No agent schedule timer for Bob's root (his pipeline trigger sources have timers of their own).
+      const agentScheduleTimer = (timer: { timerId: string; payload: unknown }) =>
+        timer.timerId.startsWith("agent.schedule:") || (timer.payload as { source?: string } | null)?.source === "agent_schedule";
+      expect(timers.sets.some((timer) => timer.owner.id === "bob" && agentScheduleTimer(timer))).toBe(false);
     });
   });
 

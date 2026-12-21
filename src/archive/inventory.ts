@@ -40,6 +40,7 @@ export const ARCHIVE_RULES: readonly ArchiveRule[] = [
   { path: "agent/models.json", kind: "redacted", reason: "model routing and provider pins; keys and headers are removed unless secrets are included" },
   { path: "channel-secrets.json", kind: "secret", reason: "secrets typed into Connections" },
   { path: "identity-secrets.json", kind: "secret", reason: "identity credentials and signing key" },
+  { path: "owners/", kind: "secret", reason: "other owners' channel and identity secrets (and their connections), on a Host serving several owners" },
   { path: "secrets/mcp-secrets.json", kind: "secret", reason: "values behind MCP ${NAME} references" },
   { path: "secrets/mcp-oauth.key", kind: "secret", reason: "key for the MCP sign-in store", group: "mcp-oauth" },
   { path: "agent/mcp-oauth-encrypted", kind: "secret", reason: "MCP sign-ins (useless without the key)", group: "mcp-oauth" },
