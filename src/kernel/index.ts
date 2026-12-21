@@ -94,6 +94,7 @@ export {
   type ModelAccess,
   type ModelPurpose,
   type OpenModelRuntimeInput,
+  type ModelAttribution,
 } from "../models/modelAccess.js";
 
 export {

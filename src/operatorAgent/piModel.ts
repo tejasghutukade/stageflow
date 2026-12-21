@@ -665,12 +665,15 @@ export function createPiOperatorAgentModel(
 
       const events: OperatorAgentSessionEvent[] = [];
       let assistantText = "";
+      // Pi's prompt() returns normally when a model call ends with stopReason "error" (a refused or failed call). The
+      // latest assistant message's error is kept; a later message that succeeds (a Pi retry) clears it.
+      let modelError: string | undefined;
 
       const unsubscribe = state.handle.session.subscribe((event) => {
         const e = event as {
           type?: string;
           assistantMessageEvent?: { type?: string; delta?: string };
-          message?: { role?: string; content?: unknown };
+          message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string };
         };
         if (e.type === "message_update") {
           const ame = e.assistantMessageEvent;
@@ -681,6 +684,9 @@ export function createPiOperatorAgentModel(
           return;
         }
         if (e.type === "message_end" && e.message) {
+          if (e.message.role === "assistant") {
+            modelError = e.message.stopReason === "error" ? (e.message.errorMessage?.trim() || "The model call failed.") : undefined;
+          }
           const text = extractAssistantText(e.message);
           if (text && !assistantText) {
             assistantText = text;
@@ -725,6 +731,13 @@ export function createPiOperatorAgentModel(
 
       for (const toolEvent of state.toolEvents) {
         events.push(toolEvent);
+      }
+      // A refused or failed model call fails the turn, as it fails a project agent's turn, instead of passing as a
+      // reply with no text.
+      if (modelError !== undefined) {
+        workshopLog.error("workshop.turn.model_error", modelError, { modelId });
+        events.push({ type: "error", message: `The model call failed: ${modelError}` });
+        return { events } satisfies OperatorAgentModelTurn;
       }
       if (assistantText.trim()) {
         events.push({

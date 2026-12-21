@@ -17,6 +17,8 @@ export function isTerminalTurnStatus(status: TurnStatus): status is TerminalTurn
 export type FinishInput = {
   status: TerminalTurnStatus;
   errorCode?: string | null;
+  /** Why the turn failed, kept on the turn beside its code. */
+  errorMessage?: string | null;
   /** The assistant's reply, written with the turn so the transcript and the outcome never disagree. */
   assistant?: { id: string; author: string; text: string; parts?: UiPart[] };
   usage?: { inputTokens?: number; outputTokens?: number };
@@ -93,6 +95,7 @@ export class TurnLifecycle {
       outcome: {
         status: input.status,
         errorCode: input.errorCode ?? null,
+        errorMessage: input.errorMessage ?? null,
         inputTokens: input.usage?.inputTokens ?? null,
         outputTokens: input.usage?.outputTokens ?? null,
         costUsd: input.costUsd ?? null,

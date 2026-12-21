@@ -147,6 +147,7 @@ function toTurn(row: Row): AgentTurn {
     traceId: str(row.trace_id),
     status: str(row.status) as TurnStatus,
     errorCode: strOrNull(row.error_code),
+    errorMessage: strOrNull(row.error_message),
     inputTokens: numOrNull(row.input_tokens),
     outputTokens: numOrNull(row.output_tokens),
     costUsd: numOrNull(row.cost_usd),
@@ -1077,11 +1078,11 @@ export class SqliteAgentStore implements AgentStorePort {
     this.db
       .prepare(
         `UPDATE agent_turns
-            SET status = @status, error_code = @errorCode, input_tokens = @inputTokens,
+            SET status = @status, error_code = @errorCode, error_message = @errorMessage, input_tokens = @inputTokens,
                 output_tokens = @outputTokens, cost_usd = @costUsd, ended_at = @endedAt
           WHERE owner_scope = @ownerScope AND turn_id = @turnId`,
       )
-      .run({ ...patch, turnId, ownerScope: owner.id });
+      .run({ ...patch, errorMessage: patch.errorMessage ?? null, turnId, ownerScope: owner.id });
   }
 
   private setTurnOutcomeSync(owner: OwnerScope, turnId: string, status: TurnStatus, errorCode: string | null): void {

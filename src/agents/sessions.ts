@@ -94,6 +94,16 @@ function toJson(value: unknown): string {
 }
 
 /** One turn: open (if needed) → record user message → model + tools → guardrails → record reply. */
+/**
+ * The reason a failed turn keeps beside its code: an agent error's message (it names the cause, such as the
+ * provider's refusal or the unknown model id, and never a secret). Anything else keeps only its code.
+ */
+function turnFailureMessage(error: unknown): string | undefined {
+  if (!isAgentError(error)) return undefined;
+  const message = error.message.trim();
+  return message.length > 0 && message !== error.code ? message : undefined;
+}
+
 export class AgentConversation {
   private controller: AbortController | null = null;
 
@@ -198,6 +208,7 @@ export class AgentConversation {
           await service.completeTurn(input.projectRoot, active.turn.id, {
             status: "failed",
             errorCode: isAgentError(error) ? error.code : "agent.backend_failed",
+            ...(turnFailureMessage(error) ? { errorMessage: turnFailureMessage(error) } : {}),
           }).catch(() => undefined);
         }
         throw error;
@@ -554,7 +565,11 @@ export class AgentConversation {
       }
       const code = isAgentError(error) ? error.code : "agent.backend_failed";
       await record({ turnId: turn.id, name: `invoke_agent ${definition.id}`, kind: "agent", status: "error", startedAt, endedAt: new Date(), attributes: { "error.type": code } });
-      await service.completeTurn(input.projectRoot, turn.id, { status: "failed", errorCode: code });
+      await service.completeTurn(input.projectRoot, turn.id, {
+        status: "failed",
+        errorCode: code,
+        ...(turnFailureMessage(error) ? { errorMessage: turnFailureMessage(error) } : {}),
+      });
       this.exportLive(input.projectRoot, active.session, definition, turn.id);
       throw error;
     }

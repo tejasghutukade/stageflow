@@ -13,7 +13,7 @@ import { MemoryRevisionStore } from "../src/catalog/memoryRevisionStore.js";
 import { MemoryRunEventStore } from "../src/engine/memoryRunEventStore.js";
 import { createHost, type HostStores, type StageflowHost } from "../src/host/index.js";
 import { MemoryInboundEventStore } from "../src/inbound/inboundEventStore.js";
-import type { ModelAccess } from "../src/models/modelAccess.js";
+import type { ModelAccess, OpenModelRuntimeInput } from "../src/models/modelAccess.js";
 import { agentProjectKey } from "../src/agents/store.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { MemoryRunStore } from "../src/runstore/memoryRunStore.js";
@@ -60,8 +60,10 @@ async function allowlistModelAccess(allowed: string[]) {
     return fauxAssistantMessage("hello back");
   };
   faux.setResponses(Array.from({ length: 20 }, () => reply));
+  const opened: OpenModelRuntimeInput[] = [];
   const modelAccess: ModelAccess = {
-    async openModelRuntime() {
+    async openModelRuntime(input) {
+      opened.push(input);
       const runtime = await ModelRuntime.create({
         authPath: path.join(home, "auth.json"),
         modelsPath: path.join(home, "models.json"),
@@ -80,7 +82,7 @@ async function allowlistModelAccess(allowed: string[]) {
       return runtime;
     },
   };
-  return { modelAccess, seen };
+  return { modelAccess, seen, opened };
 }
 
 function memoryStores(workspaceRoot: string, agents: MemoryAgentStore): HostStores {
@@ -151,6 +153,17 @@ describe("an embedded Host's agents on injected model access", () => {
     expect(access.seen).toEqual([MODEL_REF]);
   });
 
+  it("attributes an agent turn's model runtime to its session (#272)", async () => {
+    const access = await allowlistModelAccess([MODEL_REF]);
+    const call = await enabledAgent(await startHost(access.modelAccess, new MemoryAgentStore()), MODEL_REF);
+    const chat = await call("POST", "/api/agents/helper/chat", { message: "hi" });
+    expect(chat.status, JSON.stringify(chat.body)).toBe(200);
+    const sessionId = chat.body.session.id as string;
+    const turns = access.opened.filter((input) => input.purpose !== "catalog");
+    expect(turns.length).toBeGreaterThan(0);
+    expect(turns.every((input) => input.attribution?.sessionId === sessionId)).toBe(true);
+  });
+
   it("fails the turn with the ModelAccess reason when the model call is refused", async () => {
     const access = await allowlistModelAccess([]);
     const agents = new MemoryAgentStore();
@@ -167,6 +180,8 @@ describe("an embedded Host's agents on injected model access", () => {
     expect(sessions).toHaveLength(1);
     const turns = await agents.listTurns(LOCAL_OWNER, sessions[0]!.id);
     expect(turns.map((turn) => [turn.status, turn.errorCode])).toEqual([["failed", "agent.backend_unavailable"]]);
+    // The reason is kept on the turn, beside its code.
+    expect(turns[0]!.errorMessage).toContain(`model ${MODEL_REF} is not allowed`);
   });
 
   it("refuses an agent model the injected ModelAccess does not know with model_not_found", async () => {
@@ -174,9 +189,9 @@ describe("an embedded Host's agents on injected model access", () => {
     const call = await enabledAgent(await startHost(access.modelAccess, new MemoryAgentStore()), "nowhere/no-such-model");
 
     const chat = await call("POST", "/api/agents/helper/chat", { message: "hi" });
-    expect(chat.status).toBe(400);
+    expect(chat.status).toBe(422);
     expect(chat.body).toMatchObject({
-      code: "agent.backend_unavailable",
+      code: "agent.model_not_found",
       issues: [expect.objectContaining({ path: "model.id", code: "model_not_found" })],
     });
     expect(access.seen).toEqual([]);

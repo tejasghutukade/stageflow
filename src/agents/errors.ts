@@ -33,6 +33,8 @@ export type AgentErrorCode =
   | "agent.limit_reached"
   | "agent.model_timeout"
   | "agent.backend_unavailable"
+  /** The agent's model id does not resolve in the model access the Host uses: no model call was made. */
+  | "agent.model_not_found"
   | "agent.approval_denied"
   | "agent.stale_stageflow_tools";
 
@@ -53,6 +55,7 @@ const STATUS: Partial<Record<AgentErrorCode, number>> = {
   "agent.ui_artifact_not_found": 404,
   "agent.limit_reached": 409,
   "agent.model_timeout": 504,
+  "agent.model_not_found": 422,
   "agent.approval_forbidden": 403,
   "agent.sender_not_allowed": 403,
   "agent.channel_open_with_tools": 409,

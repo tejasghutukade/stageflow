@@ -147,6 +147,18 @@ export function defineAgentStoreConformance(name: string, create: () => Promise<
       expect((await store.listTurns(LOCAL_OWNER, "ses_2")).map((row) => row.seq)).toEqual([1]);
     });
 
+    it("keeps a failed turn's reason beside its code, and none for a turn that gave none", async () => {
+      const store = await create();
+      await store.insertSession(LOCAL_OWNER, PROJECT, session("ses_1", "t"));
+      await store.insertTurn(LOCAL_OWNER, turn("t1", "ses_1"));
+      await store.insertTurn(LOCAL_OWNER, turn("t2", "ses_1"));
+      const finished = { inputTokens: null, outputTokens: null, costUsd: null, endedAt: NOW };
+      await store.finishTurn(LOCAL_OWNER, "t1", { ...finished, status: "failed", errorCode: "agent.backend_unavailable", errorMessage: "The model call failed: refused" });
+      await store.finishTurn(LOCAL_OWNER, "t2", { ...finished, status: "succeeded", errorCode: null });
+      expect(await store.getTurn(LOCAL_OWNER, "t1")).toMatchObject({ status: "failed", errorCode: "agent.backend_unavailable", errorMessage: "The model call failed: refused" });
+      expect((await store.getTurn(LOCAL_OWNER, "t2"))?.errorMessage ?? null).toBeNull();
+    });
+
     it("pages sessions by updated time then session id", async () => {
       const store = await create();
       await store.insertSession(LOCAL_OWNER, PROJECT, session("ses_a", "a", { updatedAt: "2026-10-15T12:00:00.000Z" }));

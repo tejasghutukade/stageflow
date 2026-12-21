@@ -37,7 +37,10 @@ export type AppendRevisionInput = {
 
 export type SessionPatch = Partial<Pick<AgentSession, "status" | "backend" | "title">>;
 
-export type TurnFinishPatch = Pick<AgentTurn, "status" | "errorCode" | "inputTokens" | "outputTokens" | "costUsd" | "endedAt">;
+export type TurnFinishPatch = Pick<AgentTurn, "status" | "errorCode" | "inputTokens" | "outputTokens" | "costUsd" | "endedAt"> & {
+  /** Why the turn failed, kept beside its code; a store reads it back on the turn (`AgentTurn.errorMessage`). */
+  errorMessage?: string | null;
+};
 
 export type DeliveryPatch = Partial<
   Pick<AgentDelivery, "state" | "attempts" | "errorCode" | "errorMessage" | "retryable" | "nextAttemptAt">
