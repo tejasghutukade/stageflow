@@ -1,6 +1,7 @@
 import type { AgentIssue } from "../config/loadAgent.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import { currentMemoryOwner, inspectMemorySync, memoryHome } from "./host.js";
+import { currentMemoryOwner, inspectMemory, memoryStoreOr } from "./host.js";
+import type { MemoryStorePort } from "./store.js";
 
 const MESSAGE: Record<string, (id: string) => string> = {
   MEMORY_NOT_FOUND: (id) => `Memory "${id}" does not exist. Create it before attaching it.`,
@@ -9,21 +10,23 @@ const MESSAGE: Record<string, (id: string) => string> = {
   MEMORY_INVALID_ID: (id) => `Memory "${id}" is not a valid id.`,
 };
 
-/** Hard errors for an agent that names a memory its owner does not have. */
-export function agentMemoryIssues(
+/** Hard errors for an agent that names a memory its owner does not have in `store` (default: the folders under `$STAGEFLOW_HOME`). */
+export async function agentMemoryIssues(
   ids: readonly string[] | undefined,
-  env: NodeJS.ProcessEnv = process.env,
   owner: OwnerScope = currentMemoryOwner(),
-): AgentIssue[] {
+  store?: MemoryStorePort,
+): Promise<AgentIssue[]> {
   if (!ids?.length) return [];
-  const home = memoryHome(env);
-  return ids.flatMap((id, index) => {
-    const inspected = inspectMemorySync(home, id, owner);
-    if (inspected.ok) return [];
-    return [{
+  const memories = memoryStoreOr(store);
+  const issues: AgentIssue[] = [];
+  for (const [index, id] of ids.entries()) {
+    const inspected = await inspectMemory(memories, owner, id);
+    if (inspected.ok) continue;
+    issues.push({
       path: `memories.${index}`,
       code: "agent.memory_unavailable",
       message: (MESSAGE[inspected.code] ?? MESSAGE.MEMORY_UNREADABLE)(id),
-    }];
-  });
+    });
+  }
+  return issues;
 }

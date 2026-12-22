@@ -1,4 +1,5 @@
 import * as childProcess from "node:child_process";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import type { Readable } from "node:stream";
@@ -136,6 +137,8 @@ export type StageProcessLauncherOptions = {
   createEmailHost?: (cwd: string) => EmailHost;
   /** Host-owned artifact services. Created for this launcher when omitted. */
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   /** Host channel ledger for the project cwd. Other cwds get a host on this launcher. */
   /** The channel connections of a stage's owner. */
   channelHost?: (owner: OwnerScope) => ChannelHost | undefined;
@@ -419,6 +422,7 @@ export class StageProcessLauncher {
   private readonly injectedEmailHost: EmailHost | undefined;
   private readonly createEmailHostFn: (cwd: string) => EmailHost;
   private readonly emailHosts = new Map<string, EmailHost>();
+  private readonly memoryStore: MemoryStorePort | undefined;
   private readonly channelHostSource: ((owner: OwnerScope) => ChannelHost | undefined) | undefined;
   private readonly channelHosts = new Map<string, ChannelHost>();
 
@@ -478,6 +482,7 @@ export class StageProcessLauncher {
     this.injectedEmailHost = options.emailHost;
     this.createEmailHostFn = options.createEmailHost ?? createEmailHost;
     this.artifactServices = options.artifacts;
+    this.memoryStore = options.memories;
     this.channelHostSource = options.channelHost;
   }
 
@@ -975,7 +980,7 @@ export class StageProcessLauncher {
             try {
               const stage = input.stage;
               if (!stage || settled) throw new MemoryError("MEMORY_NOT_ATTACHED");
-              response = await runMemoryRequest(memoryHostFor(process.env, () => input.owner), stage.memories ?? [], memoryVerb, request.input);
+              response = await runMemoryRequest(memoryHostFor(process.env, () => input.owner, this.memoryStore), stage.memories ?? [], memoryVerb, request.input);
             } catch (error) {
               const code = error instanceof MemoryError ? error.code : "MEMORY_UNREADABLE";
               response = { error: { code } };

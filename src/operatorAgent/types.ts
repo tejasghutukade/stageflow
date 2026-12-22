@@ -1,4 +1,5 @@
 import type { TSchema } from "typebox";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { DraftFileHashes, DraftPackage } from "../config/draftPackage.js";
 import type { ValidationResult } from "../config/validateCatalog.js";
 import type {
@@ -41,6 +42,8 @@ export type OperatorAgentToolContext = {
   };
   /** Workshop live pin state for this Host; required for draft tools during a chat turn. */
   workshopPin?: WorkshopPinCoordinator;
+  /** The Host's memories, which draft validation checks a pipeline's memories against. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
 };
 
 export type OperatorAgentProposal = {

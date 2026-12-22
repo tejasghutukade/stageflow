@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { MemoryStorePort } from "../memory/store.js";
 import { createPipeline, parseCreatePipelineBody } from "../config/createPipeline.js";
 import { createStage, parseCreateStageBody } from "../config/createStage.js";
 import { createTask, parseCreateTaskBody } from "../config/createTask.js";
@@ -16,7 +17,7 @@ export async function handleCatalogAuthoringRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string },
+  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -347,7 +348,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed));
+    const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {}));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;

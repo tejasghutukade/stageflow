@@ -1,4 +1,5 @@
 import type { StagePort } from "../agent/port.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ChannelHost } from "../channels/host.js";
@@ -57,6 +58,8 @@ export type NextEngineRunContext = {
   operatorCatalog?: OperatorCatalog;
   browser?: StageBrowserSupport;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   stageProcessLauncher?: StageProcessLauncher;
   functionRouteInvoker?: FunctionRouteInvoker;
@@ -331,6 +334,7 @@ export class NextEngineHost {
       owner: ctx.owner,
       entryOwner: ctx.owner,
       artifacts: ctx.artifacts,
+      memories: ctx.memories,
       channelHost: ctx.channelHost,
       skipGates: ctx.skipGates,
       stageProcessLauncher: ctx.stageProcessLauncher,

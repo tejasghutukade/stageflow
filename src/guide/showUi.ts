@@ -7,7 +7,7 @@ import { stageFilenameStem } from "../config/stageFilenameStem.js";
 import { listTasksMultiProject } from "../config/multiProjectCatalog.js";
 import { loadCatalogTriggers } from "../config/triggerCatalog.js";
 import { MemoryError } from "../memory/host.js";
-import type { McpToolDeps } from "../mcp/deps.js";
+import { memoryStoreOption, type McpToolDeps } from "../mcp/deps.js";
 import { buildEvalDetail, buildResultsPage, EvalApiError, locateEval, runByIdOr404 } from "../evals/read/api.js";
 import { buildRunDetail } from "../evals/read/runs.js";
 import { evalScope } from "../evals/storePort.js";
@@ -188,7 +188,7 @@ async function pipelineUi(deps: McpToolDeps, args: Record<string, unknown>): Pro
   const projectRoot = deps.projectRoot ?? deps.cwd;
   const loaded = await loadDraftPackage(projectRoot, input.path, input.task_path ? { taskPath: input.task_path } : {});
   if (!loaded.ok) throw new GuideUiError(loaded.status === 404 ? "guide.ui_not_found" : "guide.ui_read_failed");
-  const validation = await validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot });
+  const validation = await validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot, ...memoryStoreOption(deps) });
   const { draft } = loaded;
   const model = str(draft.pipeline.model);
   const taskId = str(draft.task?.body.id);

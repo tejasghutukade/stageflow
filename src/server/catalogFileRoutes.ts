@@ -1,4 +1,5 @@
 import { contentHash } from "../config/atomicWrite.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { readCatalogFile, writeCatalogFile, catalogFileErrorStatus } from "../config/catalogFile.js";
@@ -15,7 +16,7 @@ export async function handleCatalogFileRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string; workspaceCatalogState: WorkspaceCatalogState },
+  deps: { store: RunStore; cwd: string; workspaceCatalogState: WorkspaceCatalogState; memories?: MemoryStorePort },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -124,6 +125,7 @@ export async function handleCatalogFileRoutes(
         stage,
         ...(stageContent !== undefined ? { stageContent } : {}),
         strict,
+        ...(deps.memories ? { memories: deps.memories } : {}),
       }));
       json(res, 200, result);
       return true;

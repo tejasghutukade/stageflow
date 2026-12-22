@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMemoryHost, inspectMemorySync, ownerMemoriesDir } from "../src/memory/host.js";
+import { createFileMemoryStore, createMemoryHost, inspectMemory, ownerMemoriesDir } from "../src/memory/host.js";
 import { agentMemoryIssues } from "../src/memory/agentIssues.js";
 import { runWithOwner } from "../src/owner/context.js";
 import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
@@ -39,10 +39,11 @@ describe("memories per owner", () => {
     await expect(runWithOwner(BOB, () => host.readCard("notes", "k"))).rejects.toMatchObject({ code: "MEMORY_NOT_FOUND" });
     await expect(host.readCard("notes", "k")).rejects.toMatchObject({ code: "MEMORY_CARD_NOT_FOUND" });
 
-    expect(inspectMemorySync(dir, "notes", ALICE).ok).toBe(true);
-    expect(inspectMemorySync(dir, "notes", BOB)).toEqual({ ok: false, code: "MEMORY_NOT_FOUND" });
-    expect(agentMemoryIssues(["notes"], { STAGEFLOW_HOME: dir }, BOB)).toEqual([expect.objectContaining({ code: "agent.memory_unavailable" })]);
-    expect(agentMemoryIssues(["notes"], { STAGEFLOW_HOME: dir }, ALICE)).toEqual([]);
+    const files = createFileMemoryStore(dir);
+    expect((await inspectMemory(files, ALICE, "notes")).ok).toBe(true);
+    expect(await inspectMemory(files, BOB, "notes")).toEqual({ ok: false, code: "MEMORY_NOT_FOUND" });
+    expect(await agentMemoryIssues(["notes"], BOB, files)).toEqual([expect.objectContaining({ code: "agent.memory_unavailable" })]);
+    expect(await agentMemoryIssues(["notes"], ALICE, files)).toEqual([]);
   });
 
   it("acts for a fixed owner when given one", async () => {

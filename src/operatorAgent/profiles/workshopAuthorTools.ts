@@ -1122,6 +1122,7 @@ export function createSaveTool(
 
       const published = await publishDraftPackage(fsRoot, input, mode, {
         catalogRootKind,
+        ...(ctx.memories ? { memories: ctx.memories } : {}),
       });
       const result = published.write;
 

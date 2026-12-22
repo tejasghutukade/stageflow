@@ -27,7 +27,7 @@ import {
 } from "../evals/read/api.js";
 import { describePipeline } from "../config/describePipeline.js";
 import { preflightFailureCode, runPipelinePreflight } from "../preflight/pipelinePreflight.js";
-import type { McpToolDeps } from "./deps.js";
+import { memoryStoreOption, type McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 import { workspaceWireRootDefault } from "./writeTarget.js";
 import { z } from "zod";
@@ -109,6 +109,7 @@ async function runValidateCatalog(deps: McpToolDeps, strict?: boolean) {
         results.push(
           await validateDep(() =>
             validateCatalog({
+              ...memoryStoreOption(deps),
               cwd: root.path,
               scope: "full",
               strict: strict ?? false,
@@ -148,6 +149,7 @@ async function runValidatePipeline(deps: McpToolDeps, input: ValidateInput) {
       });
       const result = await validateDep(() =>
         validateCatalog({
+          ...memoryStoreOption(deps),
           cwd: resolved.root.path,
           scope: "pipeline",
           projectRoot: resolved.root.path,
@@ -178,6 +180,7 @@ async function runValidatePipeline(deps: McpToolDeps, input: ValidateInput) {
   }
   const result = await validateDep(() =>
     validateCatalog({
+      ...memoryStoreOption(deps),
       cwd: projectRoot,
       scope: "pipeline",
       projectRoot,
@@ -200,6 +203,7 @@ async function runValidateTask(deps: McpToolDeps, input: ValidateInput) {
     });
     const result = await validateDep(() =>
       validateCatalog({
+        ...memoryStoreOption(deps),
         cwd: resolved.root.path,
         scope: "task",
         projectRoot: resolved.root.path,
@@ -230,7 +234,7 @@ async function runValidateDraft(deps: McpToolDeps, input: ValidateInput) {
   }
   const root = input.project_root ?? deps.projectRoot ?? deps.cwd;
   const result = await validateDep(() =>
-    validateDraftPackage(parsed, { cwd: root, projectRoot: root, strict: true }),
+    validateDraftPackage(parsed, { cwd: root, projectRoot: root, strict: true, ...memoryStoreOption(deps) }),
   );
   return textResult(result);
 }

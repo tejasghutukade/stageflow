@@ -154,6 +154,14 @@ export {
   type AuthorSessionRecord,
   type AuthorSessionMessage,
 } from "../agents/authorSessionStore.js";
+export {
+  InMemoryMemoryStore,
+  createFileMemoryStore,
+  type MemoryStorePort,
+  type MemoryCard,
+  type MemoryText,
+} from "../memory/store.js";
+export type { MemoryMeta } from "../memory/errors.js";
 export type { IdentityStorePort, IdentityAccess } from "../identity/storePort.js";
 export { MemoryIdentityStore } from "../identity/memoryStore.js";
 export {

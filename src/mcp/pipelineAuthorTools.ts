@@ -29,7 +29,7 @@ import {
   buildEditTaskDraft,
 } from "../operatorAgent/profiles/workshopAuthorTools.js";
 import { runReadPipelineDag } from "./validateMcpKinds.js";
-import type { McpToolDeps } from "./deps.js";
+import { memoryStoreOption, type McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 import {
   catching,
@@ -101,6 +101,7 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           ...(baseHashes !== undefined ? { baseHashes } : {}),
         },
         mode,
+        memoryStoreOption(deps),
       ),
     );
     if (!published.ok) {
@@ -149,7 +150,7 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
       const readRoot = await authorDep(() => resolveReadRoot(deps, project_root));
       const loaded = await authorDep(() => loadDraftPackage(readRoot, relPath, task_path ? { taskPath: task_path } : {}));
       if (!loaded.ok) return textResult({ error: loaded.error, status: loaded.status }, true);
-      const validation = await authorDep(() => validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot: readRoot }));
+      const validation = await authorDep(() => validateDraftPackage(loaded.draft, { cwd: deps.cwd, projectRoot: readRoot, ...memoryStoreOption(deps) }));
       return textResult({
         draft: loaded.draft,
         destination: loaded.destination,

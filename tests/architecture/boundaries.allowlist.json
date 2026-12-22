@@ -180,7 +180,7 @@
     "src/mcp/evalTools.ts",
     "src/mcp/validateMcpKinds.ts",
     "src/mcp/writeTarget.ts",
-    "src/memory/host.ts",
+    "src/memory/store.ts",
     "src/models/catalog.ts",
     "src/models/localModelAccess.ts",
     "src/operatorAgent/docsRetrieval.ts",

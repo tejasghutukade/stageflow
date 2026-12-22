@@ -778,9 +778,10 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           }, res, json)
         ) return true;
         if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog }, res, json)) return true;
-        if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState }, res, json)) return true;
-        if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
-        if (await handleDraftRoutes(req, method, pathname, { store, cwd }, res, json)) return true;
+        const memories = deps.memories ? { memories: deps.memories.store } : {};
+        if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories }, res, json)) return true;
+        if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories }, res, json)) return true;
+        if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories }, res, json)) return true;
         if (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
         if (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) return true;
         if (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, workshopSessionStoreRoot }, res, json)) return true;

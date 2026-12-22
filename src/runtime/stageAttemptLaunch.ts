@@ -1,4 +1,5 @@
 import { runWithOwner } from "../owner/context.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
@@ -66,6 +67,8 @@ export type StageAttemptLaunchInput = {
     skipGates?: boolean;
     browser?: StageBrowserSupport;
     artifacts?: ArtifactHostServices;
+    /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+    memories?: MemoryStorePort;
     channelHost?: ChannelHost;
   };
   agent: StagePort;
@@ -401,6 +404,7 @@ async function launchStageAttemptAsOwner(input: StageAttemptLaunchInput): Promis
       ? { functionRouteInvoker: input.functionRouteInvoker }
       : {}),
     ...(input.prepared.artifacts ? { artifacts: input.prepared.artifacts } : {}),
+    ...(input.prepared.memories !== undefined ? { memories: input.prepared.memories } : {}),
     ...(input.prepared.channelHost ? { channelHost: input.prepared.channelHost } : {}),
   }).finally(() => {
     if (stageAbort !== undefined && stageAborts?.get(stageId) === stageAbort) {

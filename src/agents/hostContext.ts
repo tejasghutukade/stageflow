@@ -1,4 +1,5 @@
 import { agentProjectKey } from "./store.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { ChannelService } from "../channels/service.js";
 import { listSkills } from "../config/listSkills.js";
 import { listProjectMcpCatalog } from "../config/resolveStageMcpServers.js";
@@ -148,6 +149,8 @@ export async function createAgentHostContext(options: {
   modelAccess?: ModelAccess;
   /** Host-owned artifact refresh, query budgets, catalog, program validation and artifact store. Default store: the SQLite one on `connection`. */
   artifacts?: ArtifactHostServices;
+  /** The Host's memories, for the memories an agent attaches. Default: the folders under `$STAGEFLOW_HOME`. */
+  memoryStore?: MemoryStorePort;
   /** Host-owned session artifact rate limit. */
   sessionArtifacts?: SessionArtifactScope;
   /** Host-owned card rate limit. */
@@ -202,6 +205,7 @@ export async function createAgentHostContext(options: {
     ...(options.agentDefinitions ? { definitionSource: options.agentDefinitions } : {}),
     ...(options.ownerRoots ? { ownsRoot: (owner: OwnerScope, root: string) => options.ownerRoots!.owns(owner, root) } : {}),
     store: agentStore,
+    ...(options.memoryStore ? { memories: options.memoryStore } : {}),
     inboundEvents: required(options.inboundEvents, (db) => new SqliteInboundEventStore(db), "an inbound event store"),
     channels: required(options.revisions, (db) => new SqliteRevisionStore(db), "a revision store"),
     functions: {
@@ -250,6 +254,7 @@ export async function createAgentHostContext(options: {
     options.backend ??
     createPiAgentRuntime({
       owner: options.hostOwner,
+      ...(options.memoryStore ? { memories: options.memoryStore } : {}),
       cwd: options.cwd,
       ...(options.piSessionFiles === false ? { sessionFiles: false } : {}),
       agentDir: options.agentDir,

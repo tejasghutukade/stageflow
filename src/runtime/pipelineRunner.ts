@@ -1,4 +1,5 @@
 import { pinPipelineRevision, type StoredPipelineRevision } from "./pinCatalogRevision.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { readPinnedRevision } from "./runRevision.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -182,6 +183,8 @@ export type PreparedPipeline = {
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
@@ -268,6 +271,8 @@ async function preparePipeline(options: {
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
@@ -306,6 +311,7 @@ async function preparePipeline(options: {
       projectRoot: options.projectRoot ?? options.cwd,
       validateStages: true,
       owner: options.owner,
+      ...(options.memories !== undefined ? { memories: options.memories } : {}),
     });
     if (!loadResult.ok) {
       throw new PipelineValidationError(
@@ -557,6 +563,7 @@ async function preparePipeline(options: {
     stageProcessLauncher,
     browser: options.browser,
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.memories !== undefined ? { memories: options.memories } : {}),
     ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
@@ -611,6 +618,7 @@ async function drivePreparedNextEngine(
     operatorCatalog: prepared.operatorCatalog,
     browser: prepared.browser,
     artifacts: prepared.artifacts,
+    memories: prepared.memories,
     channelHost: prepared.channelHost,
     stageProcessLauncher: options?.stageProcessLauncher ?? prepared.stageProcessLauncher,
     functionRouteInvoker: options?.functionRouteInvoker,
@@ -687,6 +695,8 @@ export async function runPipeline(options: {
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
@@ -712,6 +722,7 @@ export async function runPipeline(options: {
     stageProcessLauncher: options.stageProcessLauncher,
     browser: options.browser,
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.memories !== undefined ? { memories: options.memories } : {}),
     ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,
@@ -755,6 +766,8 @@ export async function startPipeline(options: {
   stageProcessLauncher?: StageProcessLauncher;
   browser?: StageBrowserSupport;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   operatorCatalog?: OperatorCatalog;
   skipGates?: boolean;
@@ -798,6 +811,7 @@ export async function startPipeline(options: {
     stageProcessLauncher: options.stageProcessLauncher,
     browser: options.browser,
     ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    ...(options.memories !== undefined ? { memories: options.memories } : {}),
     ...(options.channelHost ? { channelHost: options.channelHost } : {}),
     operatorCatalog: options.operatorCatalog,
     skipGates: options.skipGates,

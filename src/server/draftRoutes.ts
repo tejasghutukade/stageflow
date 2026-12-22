@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { MemoryStorePort } from "../memory/store.js";
 import path from "node:path";
 import { loadDraftPackage, loadTaskArtifact, parseAttachTaskBody, parseCreateDraftPackageBody, parseDraftPackageBody, parseOpenDraftPackageBody, parseOverwriteDraftPackageBody, parsePlanDraftPackageBody, planDraftPackage, validateDraftPackage } from "../config/draftPackage.js";
 import { publishDraftPackage } from "../config/publishDraftPackage.js";
@@ -26,7 +27,7 @@ export async function handleDraftRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { store: RunStore; cwd: string },
+  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -75,6 +76,7 @@ export async function handleDraftRoutes(
       cwd: ctx.projectRoot,
       projectRoot: ctx.projectRoot,
       strict: true,
+      ...(deps.memories ? { memories: deps.memories } : {}),
     }));
     json(res, 200, result);
     return true;
@@ -127,6 +129,7 @@ export async function handleDraftRoutes(
     const published = await runsGetCall(() =>
       publishDraftPackage(ctx.projectRoot, parsed, "create", {
         catalogRootKind: draftWriteWireRoot.kind,
+        ...(deps.memories ? { memories: deps.memories } : {}),
       }),
     );
     const result = await published.write;
@@ -198,6 +201,7 @@ export async function handleDraftRoutes(
     const published = await runsGetCall(() =>
       publishDraftPackage(ctx.projectRoot, parsed, "overwrite", {
         catalogRootKind: draftWriteWireRoot.kind,
+        ...(deps.memories ? { memories: deps.memories } : {}),
       }),
     );
     const result = await published.write;
