@@ -139,6 +139,13 @@ export type CreateHostOptions = {
    * imported once; after that the file is ignored.
    */
   agentDefinitions?: "files" | "store";
+  /**
+   * Where function definitions live. `files` (default): `functions/<id>.function.*` in its project root is the truth.
+   * `store`: the current revision in `stores.run.functions` is, and the Host writes each project's `functions/` files
+   * from it on every sync (replacing hand edits, restoring files a fresh disk lost, removing deleted functions), so
+   * every reader of `functions/` sees the store. The project root must be writable; it need not survive restarts.
+   */
+  functionDefinitions?: "files" | "store";
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -231,6 +238,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.defaultProjectRoot !== undefined ? { defaultProjectRoot: options.defaultProjectRoot } : {}),
       ...(options.webChat !== undefined ? { webChat: options.webChat } : {}),
       ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
+      ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

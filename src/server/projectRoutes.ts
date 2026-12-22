@@ -13,7 +13,12 @@ export async function handleProjectRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { store: RunStore; ownerRoots?: OwnerRoots },
+  deps: {
+    store: RunStore;
+    ownerRoots?: OwnerRoots;
+    /** Called once a root is registered: with functions kept in the store, its `functions/` files are written. */
+    onRegistered?: (projectRoot: string) => Promise<void>;
+  },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -62,6 +67,7 @@ export async function handleProjectRoutes(
               return yield* runStore.ensureProject(getRequestOwner(), projectRoot);
             }).pipe(Effect.provide(runStoreFromInstance(store))),
           );
+      await deps.onRegistered?.(registered).catch(() => undefined);
       json(res, 200, { project_root: registered });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

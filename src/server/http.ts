@@ -149,6 +149,7 @@ export type UiServerOptions = {
   defaultProjectRoot?: StageflowHostOptions["defaultProjectRoot"];
   webChat?: StageflowHostOptions["webChat"];
   agentDefinitions?: StageflowHostOptions["agentDefinitions"];
+  functionDefinitions?: StageflowHostOptions["functionDefinitions"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -767,7 +768,15 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           return true;
         }
 
-        if (await handleProjectRoutes(req, method, pathname, { store, ownerRoots }, res, json)) return true;
+        if (
+          await handleProjectRoutes(req, method, pathname, {
+            store,
+            ownerRoots,
+            ...(deps.functionService?.definitionSource === "store"
+              ? { onRegistered: async (root: string) => { await deps.functionService!.list(root).catch(() => undefined); } }
+              : {}),
+          }, res, json)
+        ) return true;
         if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog }, res, json)) return true;
         if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState }, res, json)) return true;
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;

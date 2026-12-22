@@ -137,6 +137,11 @@ export class FunctionService {
   private readonly ownerSource: (() => OwnerScope) | undefined;
   /** Agents that use a function, when agent definitions are kept in a store rather than in files. */
   private agentUsages: ((projectRoot: string, functionId: string) => Promise<FunctionUsage[]>) | undefined;
+  /**
+   * Where definitions live: `files` (each function's file is the truth) or `store` (the store's current revision is,
+   * and the project's `functions/` files are a copy the service writes from it on every sync).
+   */
+  readonly definitionSource: "files" | "store";
 
   constructor(options: {
     store: FunctionStorePort;
@@ -146,8 +151,17 @@ export class FunctionService {
     ownerSource?: () => OwnerScope;
     now?: () => Date;
     rootAccess?: (owner: OwnerScope, projectRoot: string) => Promise<"owner" | "reader" | "none">;
+    /**
+     * `store`: the store's current revision is each function's definition. Every sync first writes each stored
+     * function's file from its current revision (a missing, edited or second-format file is replaced) and removes
+     * the files of deleted functions, so the readers of `functions/` see the store and a fresh disk gets its files
+     * back. A file for an id the store has never had is imported once. The root must be writable, not durable.
+     * Default `files`: the files are the truth, as on a local Host.
+     */
+    definitionSource?: "files" | "store";
   }) {
     this.store = options.store;
+    this.definitionSource = options.definitionSource ?? "files";
     this.fixedOwner = options.owner;
     this.ownerSource = options.ownerSource;
     this.rootAccess = options.rootAccess;
@@ -185,11 +199,16 @@ export class FunctionService {
   }
 
   private async sync(projectRoot: string): Promise<void> {
-    if (this.rootAccess && (await this.rootAccess(this.owner, projectRoot)) === "none") {
+    const access = this.rootAccess ? await this.rootAccess(this.owner, projectRoot) : "owner";
+    if (access === "none") {
       // Another owner's root reads as empty-handed: nothing in it exists for this owner.
       throw new FunctionError("function.not_found", "This project root belongs to another owner");
     }
     const projectKey = agentProjectKey(projectRoot);
+    // With the store as the truth, an owned root's files are first made to match it. A shared catalog root is read
+    // as it is: its files are catalog content, not this owner's to write.
+    const storeIsTruth = this.definitionSource === "store" && access === "owner";
+    if (storeIsTruth) await this.writeFilesFromStore(projectRoot, projectKey);
     const directory = path.join(projectRoot, "functions");
     let names: string[];
     try {
@@ -225,9 +244,47 @@ export class FunctionService {
       if (row && row.fileHash === fileHash && !row.deleted && row.issues.length === 0) continue;
       await this.applyFile(projectKey, functionId, text, fileHash, row, file.name);
     }
+    // With the store as the truth, a file that could not be written back archives nothing.
+    if (storeIsTruth) return;
     for (const row of await this.store.listDefinitions(this.owner, projectKey)) {
       if (!seen.has(row.functionId) && !row.deleted) {
         await this.store.updateDefinitionState(this.owner, projectKey, row.functionId, { deleted: true, fileHash: null, issues: [] }, this.iso());
+      }
+    }
+  }
+
+  /**
+   * Store mode: write each stored function's file from its current revision, replacing a missing, edited or
+   * second-format file, and remove the files of deleted functions. A write that fails (a read-only root) is logged;
+   * the store keeps the definition either way.
+   */
+  private async writeFilesFromStore(projectRoot: string, projectKey: string): Promise<void> {
+    for (const row of await this.store.listDefinitions(this.owner, projectKey)) {
+      try {
+        const existing = await resolveFunctionDefinitionPaths(projectRoot, row.functionId);
+        if (row.deleted) {
+          for (const file of existing) await rm(file, { force: true });
+          continue;
+        }
+        if (row.currentRevision === 0 || row.issues.length > 0) continue;
+        const revision = await this.store.getRevision(this.owner, projectKey, row.functionId, row.currentRevision);
+        if (!revision) continue;
+        const format = detectOnDiskFormatFromRevisionText(revision.yaml);
+        const preferred = existing.length === 1 && functionOnDiskFormatFromFileName(existing[0]!) !== undefined
+          && (format === "js") === existing[0]!.endsWith(".function.js")
+          ? existing[0]!
+          : functionFilePath(projectRoot, row.functionId, format);
+        for (const file of existing) if (file !== preferred) await rm(file, { force: true });
+        const current = await readFile(preferred, "utf8").catch(() => undefined);
+        if (current === revision.yaml) continue;
+        await mkdir(path.dirname(preferred), { recursive: true });
+        await writeFileAtomic(preferred, revision.yaml);
+        // The row's file hash is the revision's text, so the import below leaves it alone.
+        if (row.fileHash !== hashText(revision.yaml)) {
+          await this.store.updateDefinitionState(this.owner, projectKey, row.functionId, { fileHash: hashText(revision.yaml), issues: [], deleted: false }, this.iso());
+        }
+      } catch (error) {
+        console.error(`function ${row.functionId}: its file could not be written from the store: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
