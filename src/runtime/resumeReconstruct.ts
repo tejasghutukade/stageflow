@@ -1,4 +1,5 @@
 import { getRequestOwner } from "../owner/context.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
@@ -54,6 +55,8 @@ export type PreparedResumeContext = {
   maxActiveStagesPerRun: number;
   operatorCatalog?: OperatorCatalog;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   browser?: StageBrowserSupport;
   entryOwner?: OwnerScope;
@@ -247,6 +250,7 @@ export async function reconstructAndContinue(
       operatorCatalog: ctx.operatorCatalog,
       ...execEnvFields,
       ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+      ...(ctx.memories !== undefined ? { memories: ctx.memories } : {}),
       ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       onActivity: (event) => {
         void store.appendStageEvent(owner, runId, stageId, event, attemptOpt);

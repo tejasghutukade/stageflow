@@ -1,4 +1,5 @@
 import type { SchedulingHalt } from "./workGate.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { RUN_CANCELLED_REASON } from "../engine/engineLoop.js";
 import { STAGE_ABANDONED_REASON } from "../engine/decide.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
@@ -51,6 +52,8 @@ export type EngineStageExecutorDeps = {
   owner: import("../owner/ownerScope.js").OwnerScope;
   entryOwner: import("../owner/ownerScope.js").OwnerScope;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   skipGates?: boolean;
   stageProcessLauncher?: StageProcessLauncher;
@@ -123,6 +126,7 @@ async function runCaptured(
       skipGates: deps.skipGates,
       browser: deps.browser,
       artifacts: deps.artifacts,
+      memories: deps.memories,
       channelHost: deps.channelHost,
     },
     agent: deps.agent,
@@ -215,6 +219,7 @@ async function resumeCaptured(
       keepHandleOnWait: true,
       ...(deps.browser !== undefined ? { browser: deps.browser } : {}),
       ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+      ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
       ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
       ...(deps.functionRouteInvoker !== undefined ? { functionRouteInvoker: deps.functionRouteInvoker } : {}),
     });
@@ -256,6 +261,7 @@ async function resumeCaptured(
     attemptCtx: attemptContext(input.attempt),
     operatorCatalog: deps.operatorCatalog,
     ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+    ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
     ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
     ...(input.mode === "continue"
       ? {
@@ -293,6 +299,7 @@ async function resumeCaptured(
     workerMode: true,
     ...(deps.browser !== undefined ? { browser: deps.browser } : {}),
     ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+    ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
     ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
     ...(deps.functionRouteInvoker !== undefined ? { functionRouteInvoker: deps.functionRouteInvoker } : {}),
   });

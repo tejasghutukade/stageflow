@@ -27,6 +27,7 @@ import { agentHoldsSaveCard, grantedBuiltinTools, type AgentDefinition } from ".
 import { stripIdentityToolsFromDefinition } from "../consumerSafety.js";
 import { bindStageMemory, type StageMemory } from "../../memory/access.js";
 import { MemoryError, memoryHostFor } from "../../memory/host.js";
+import type { MemoryStorePort } from "../../memory/store.js";
 import { memorySession } from "../../tools/memoryTools.js";
 import { resolveSkillByName } from "../../config/listSkills.js";
 import { resolveStageMcpServers } from "../../config/resolveStageMcpServers.js";
@@ -71,6 +72,8 @@ export type PiRuntimeOptions = {
   agentDir: string;
   /** Owner of sessions opened outside a request. Inside a request, that request's owner is used. */
   owner: OwnerScope;
+  /** The Host's memories, for agents that attach them. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   /** Host-owned catalog; when absent, a fresh catalog is created for this runtime. */
   modelCatalog?: ModelCatalog;
   /**
@@ -594,7 +597,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
     let memory: StageMemory | undefined;
     if (definition.memories?.length) {
       try {
-        memory = await bindStageMemory(memoryHostFor(process.env, () => requestOwnerOr(options.owner)), definition.memories);
+        memory = await bindStageMemory(memoryHostFor(process.env, () => requestOwnerOr(options.owner), options.memories), definition.memories);
       } catch (error) {
         const code = error instanceof MemoryError ? error.code : "MEMORY_UNREADABLE";
         throw new AgentError("agent.invalid", `Memory could not be opened (${code})`);

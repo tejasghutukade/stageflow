@@ -1,4 +1,5 @@
 import { profileMayUse } from "../toolkit/profiles.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import {
   enrichProposal,
   isMutationConflict,
@@ -66,10 +67,12 @@ function createSession(
   options?: {
     evalGate?: OperatorAgentToolContext["evalGate"];
     workshopPin?: WorkshopPinCoordinator;
+    memories?: MemoryStorePort;
   },
 ): OperatorAgentSession {
   const evalGate = options?.evalGate;
   const workshopPin = options?.workshopPin;
+  const memories = options?.memories;
   let context = initialContext;
   let closed = false;
   const mutations = new Map<string, OperatorAgentProposal>();
@@ -94,6 +97,7 @@ function createSession(
     },
     ...(evalGate ? { evalGate } : {}),
     ...(workshopPin ? { workshopPin } : {}),
+    ...(memories ? { memories } : {}),
   };
 
   function resolveMutation(
@@ -224,9 +228,10 @@ function createSession(
 export function createOperatorAgentHost(
   model: OperatorAgentModel,
   seedProfiles: OperatorAgentProfile[] = [],
-  options?: { workshopPin?: WorkshopPinCoordinator },
+  options?: { workshopPin?: WorkshopPinCoordinator; memories?: MemoryStorePort },
 ): OperatorAgentHost {
   const workshopPin = options?.workshopPin;
+  const memories = options?.memories;
   const profiles = new Map<string, OperatorAgentProfile>();
   for (const profile of seedProfiles) {
     profiles.set(profile.id, profile);
@@ -247,7 +252,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model, { workshopPin });
+      return createSession(profile, context, model, { workshopPin, memories });
     },
     openEvalSession({ profileId, context, gate }) {
       if (!gate) {
@@ -257,7 +262,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model, { evalGate: gate, workshopPin });
+      return createSession(profile, context, model, { evalGate: gate, workshopPin, memories });
     },
   };
 }

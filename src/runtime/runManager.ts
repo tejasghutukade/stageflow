@@ -1,4 +1,5 @@
 import { getRequestOwner, runWithOwner } from "../owner/context.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { randomUUID } from "node:crypto";
 import { hostWorkRefusal } from "./hostWorkGate.js";
 import { decideAdmission, type BusyCode } from "./admission.js";
@@ -536,6 +537,8 @@ export class RunManager {
       /** Owner of the entry point that created this manager; used when no run is involved. */
       entryOwner: OwnerScope;
       artifacts?: ArtifactHostServices;
+      /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+      memories?: MemoryStorePort;
       /** The Host's inbound event store, pruned by retention whatever store it is. */
       inboundEvents?: () => import("../inbound/inboundEventStore.js").InboundEventStore | undefined;
       /** The channel connections of a run's owner. */
@@ -1334,11 +1337,12 @@ export class RunManager {
     };
   }
 
-  private hostStageFields(owner: OwnerScope): { artifacts?: ArtifactHostServices; channelHost?: ChannelHost; email?: EmailHost } {
+  private hostStageFields(owner: OwnerScope): { artifacts?: ArtifactHostServices; memories?: MemoryStorePort; channelHost?: ChannelHost; email?: EmailHost } {
     const channelHost = this.options.channelHost?.(owner);
     return {
       ...(this.options.emailHost ? { email: this.options.emailHost } : {}),
       ...(this.options.artifacts ? { artifacts: this.options.artifacts } : {}),
+      ...(this.options.memories !== undefined ? { memories: this.options.memories } : {}),
       ...(channelHost ? { channelHost } : {}),
     };
   }
@@ -3276,6 +3280,7 @@ export class RunManager {
             projectRoot: resolvedProjectRoot,
             validateStages: true,
             owner,
+            ...(this.options.memories !== undefined ? { memories: this.options.memories } : {}),
           });
       if (!loadResult.ok) {
         throw new PipelineValidationError(

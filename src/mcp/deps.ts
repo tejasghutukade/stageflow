@@ -1,4 +1,5 @@
 import type { BootProviderResult } from "../agent/bootProviderConfig.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { ProviderAuthContext } from "../agent/providerAuth.js";
 import type { AgentChatController } from "../agents/chatTurn.js";
 import type { ConversationBackend } from "../agents/sessions.js";
@@ -61,6 +62,11 @@ export type McpToolDeps = {
   /** Aborts when the Host is shutting down; long waits end with `host_shutting_down`. */
   waitSignal?: AbortSignal;
 };
+
+/** Validation options that check a pipeline's memories against the Host's memory store. */
+export function memoryStoreOption(deps: Pick<McpToolDeps, "memories">): { memories?: MemoryStorePort } {
+  return deps.memories ? { memories: deps.memories.store } : {};
+}
 
 export type McpHttpDeps = McpToolDeps & {
   runChangeBus: RunChangeBus;

@@ -828,6 +828,9 @@ export function createLiveWorkshopOperatorHost(
       createAgentAuthorProfile(),
       createStageflowGuideProfile(guideDeps, { htmlCardsAvailable: guideHtmlCardsAvailable }),
     ],
-    { ...(workshopPin ? { workshopPin } : {}) },
+    {
+      ...(workshopPin ? { workshopPin } : {}),
+      ...(guideDeps?.memories ? { memories: guideDeps.memories.store } : {}),
+    },
   );
 }

@@ -339,7 +339,7 @@ const validateDraftTool: OperatorAgentTool = {
   parameters: emptyParams,
   async handler(_args, ctx): Promise<OperatorAgentToolResult> {
     const draft = readDraftFromContext(ctx.getContext());
-    const result = await validateDraftPackage(draft, { strict: true });
+    const result = await validateDraftPackage(draft, { strict: true, ...(ctx.memories ? { memories: ctx.memories } : {}) });
     return { ok: result.ok, content: result };
   },
 };

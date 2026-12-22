@@ -38,7 +38,8 @@ import { ChannelError } from "../channels/errors.js";
 import { ChannelRegistry } from "../channels/registry.js";
 import { validateStageChannels } from "../channels/stageChannels.js";
 import type { AnyChannelProvider } from "../channels/types.js";
-import { inspectMemorySync, memoryHome } from "../memory/host.js";
+import { currentMemoryOwner, inspectMemory, memoryStoreOr } from "../memory/host.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { findingsForModelPlaceholders } from "./modelPlaceholder.js";
 import { getRequestOwner } from "../owner/context.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
@@ -175,6 +176,8 @@ export type ValidateCatalogOptions = {
   stage?: string;
   stageContent?: string;
   strict?: boolean;
+  /** Where pipelines' memories are looked up. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
 };
 
 export type ValidationResult = {
@@ -619,20 +622,24 @@ const MEMORY_FINDING: Record<string, (id: string) => string> = {
   MEMORY_INVALID_ID: (id) => `Memory "${id}" is not a valid id.`,
 };
 
-function findingsForMemories(
+async function findingsForMemories(
   cwd: string,
   pipelinePath: string,
   loaded: LoadedPipeline,
-): ValidationFinding[] {
+  memories: MemoryStorePort | undefined,
+  owner: OwnerScope = currentMemoryOwner(),
+): Promise<ValidationFinding[]> {
   const ids = loaded.pipeline.memories;
   if (!ids?.length) return [];
-  const home = memoryHome();
-  return ids.flatMap((id) => {
-    const inspected = inspectMemorySync(home, id);
-    if (inspected.ok) return [];
+  const store = memoryStoreOr(memories);
+  const findings: ValidationFinding[] = [];
+  for (const id of ids) {
+    const inspected = await inspectMemory(store, owner, id);
+    if (inspected.ok) continue;
     const message = (MEMORY_FINDING[inspected.code] ?? MEMORY_FINDING.MEMORY_UNREADABLE)(id);
-    return [findingPipelineError(cwd, pipelinePath, message, "pipeline.memory_unavailable", loaded.pipeline.id)];
-  });
+    findings.push(findingPipelineError(cwd, pipelinePath, message, "pipeline.memory_unavailable", loaded.pipeline.id));
+  }
+  return findings;
 }
 
 function findingsForStageSecrets(
@@ -908,6 +915,7 @@ async function runPipelineValidation(
     validateStages: boolean;
     channelProviders?: readonly AnyChannelProvider[];
     owner?: OwnerScope;
+    memories?: MemoryStorePort;
   },
 ): Promise<PipelineValidationCoreResult> {
   const { cwd, validateStages } = options;
@@ -953,7 +961,7 @@ async function runPipelineValidation(
   findings.push(
     ...findingsForStageChannels(cwd, pipelinePath, outcome.value, projectRoot, options.channelProviders, options.owner),
   );
-  findings.push(...findingsForMemories(cwd, pipelinePath, outcome.value));
+  findings.push(...(await findingsForMemories(cwd, pipelinePath, outcome.value, options.memories, options.owner)));
   findings.push(...findingsForStageflowHomeAbsolutePaths(cwd, outcome.value));
   findings.push(...findingsForModelPlaceholders(cwd, pipelinePath, outcome.value));
 
@@ -983,6 +991,8 @@ export type ValidatePipelineOptions = {
   channelProviders?: readonly AnyChannelProvider[];
   /** Whose connection secrets validation reads. Defaults to the request owner. */
   owner?: OwnerScope;
+  /** Where the pipeline's memories are looked up. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
 };
 
 export async function validatePipeline(
@@ -999,6 +1009,7 @@ export async function validatePipeline(
     validateStages,
     channelProviders: options.channelProviders,
     owner: options.owner,
+    memories: options.memories,
   });
   return buildValidationResult("pipeline", core.findings, strict);
 }
@@ -1015,6 +1026,7 @@ export async function loadPipelineValidated(
     validateStages?: boolean;
     channelProviders?: readonly AnyChannelProvider[];
     owner?: OwnerScope;
+    memories?: MemoryStorePort;
   } = {},
 ): Promise<LoadPipelineValidatedResult> {
   const cwd = options.cwd ?? process.cwd();
@@ -1026,6 +1038,7 @@ export async function loadPipelineValidated(
     validateStages,
     channelProviders: options.channelProviders,
     owner: options.owner,
+    memories: options.memories,
   });
   if (core.ok) {
     return { ok: true, loaded: core.loaded, findings: core.findings };
@@ -1128,6 +1141,7 @@ function findingsForDuplicatePipelineIds(
 
 async function validateManifestAll(
   invocationCwd: string,
+  memories?: MemoryStorePort,
 ): Promise<ValidationFinding[]> {
   const ctx = await resolveCatalogContext(invocationCwd);
   const findings: ValidationFinding[] = [];
@@ -1179,6 +1193,7 @@ async function validateManifestAll(
     const core = await runPipelineValidation(pipelinePath, {
       cwd: projectRoot,
       validateStages: true,
+      memories,
     });
     if (!core.ok) {
       findings.push(...core.findings);
@@ -1387,6 +1402,7 @@ export async function validateCatalog(
       projectRoot: options.projectRoot ?? cwd,
       validateStages: true,
       strict,
+      memories: options.memories,
     });
   } else if (options.scope === "task") {
     allFindings.push(...(await validateSingleTask(cwd, options.task!)));
@@ -1397,7 +1413,7 @@ export async function validateCatalog(
       ...(await validateSingleStage(cwd, options.stage!, options.stageContent)),
     );
   } else {
-    allFindings.push(...(await validateManifestAll(cwd)));
+    allFindings.push(...(await validateManifestAll(cwd, options.memories)));
   }
 
   return buildValidationResult(options.scope, allFindings, strict);

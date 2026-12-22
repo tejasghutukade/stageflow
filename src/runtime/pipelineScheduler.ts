@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import type { MemoryStorePort } from "../memory/store.js";
 import { ownerScope, type OwnerScope } from "../owner/ownerScope.js";
 import { getRequestOwner, runWithOwner } from "../owner/context.js";
 import { runEffect } from "../effect/runEffect.js";
@@ -126,6 +127,8 @@ type SchedulerPreparedPipeline = {
   /** Entry owner used when this prepared run has no browser support of its own. */
   entryOwner?: OwnerScope;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
 };
 

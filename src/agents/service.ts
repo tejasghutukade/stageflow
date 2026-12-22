@@ -39,6 +39,7 @@ import { AgentError } from "./errors.js";
 import { applyEvalOverrides, EVAL_SESSION_SOURCE, isEvalSession, type EvalSessionOverrides } from "./evalSession.js";
 import { consumerChannelIssues, publicChatVisitorNote, publicToolsIdentityIssues } from "./consumerSafety.js";
 import { agentMemoryIssues } from "../memory/agentIssues.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { diffLines, type DiffLine } from "./lineDiff.js";
 import { exportTurnsToOtlp } from "./otlpExport.js";
 import { canApprove, effectiveAskFirst, isToolGranted, requiresAskFirst } from "./policy.js";
@@ -218,6 +219,7 @@ export class AgentService {
   readonly definitionSource: AgentDefinitionSource;
   /** Links `prepareWebChat` just minted, so `writeRevision` can tell them from supplied ones. */
   private readonly mintedSlugs = new Set<string>();
+  private readonly memories: MemoryStorePort | undefined;
 
   constructor(options: {
     store: AgentStorePort;
@@ -252,7 +254,10 @@ export class AgentService {
      * once. Default `files`: `agents/<id>.agent.yaml` is the truth, as a local Host has always had it.
      */
     definitionSource?: AgentDefinitionSource;
+    /** Where the memories an agent attaches are looked up. Default: the folders under `$STAGEFLOW_HOME`. */
+    memories?: MemoryStorePort;
   }) {
+    this.memories = options.memories;
     this.ownsRoot = options.ownsRoot;
     this.generatedSlugsOnly = options.generatedSlugsOnly === true;
     this.definitionSource = options.definitionSource ?? "files";
@@ -441,7 +446,7 @@ export class AgentService {
       ? parsed.issues
       : parsed.value.id !== agentId
         ? [{ path: "id", code: "agent.id_mismatch", message: `id must match the file name (${agentId})` }]
-        : agentMemoryIssues(parsed.value.memories, process.env, this.owner());
+        : await this.memoryIssues(parsed.value.memories);
     if (!parsed.ok || issues.length > 0) {
       if (!row || row.currentRevision === 0) {
         this.definitionChanges += 1;
@@ -1032,7 +1037,7 @@ export class AgentService {
     if ("issues" in accepted) return { definition: null, issues: accepted.issues, warnings: [], yaml: null };
     const parsed = { ok: true as const, value: accepted.definition };
     const conflicts = await this.channelConflicts(projectRoot, parsed.value);
-    const missing = agentMemoryIssues(parsed.value.memories, process.env, this.owner());
+    const missing = await this.memoryIssues(parsed.value.memories);
     const functions = await this.functionAttachmentIssues(projectRoot, parsed.value);
     const open = parsed.value.enabled ? openChannelIssues(parsed.value) : [];
     const channelConsumer = parsed.value.enabled ? await this.channelConsumerPublicationIssues(projectRoot, parsed.value) : [];
@@ -1122,7 +1127,7 @@ export class AgentService {
     await this.exclusive(projectRoot, async () => {
       await this.sync(projectRoot);
       const conflicts = await this.channelConflicts(projectRoot, definition);
-      const missing = agentMemoryIssues(definition.memories, process.env, this.owner());
+      const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
       const channelConsumer = definition.enabled ? await this.channelConsumerPublicationIssues(projectRoot, definition) : [];
       if (conflicts.length > 0 || missing.length > 0 || functions.length > 0 || channelConsumer.length > 0) {
@@ -1170,7 +1175,7 @@ export class AgentService {
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       if (row.currentRevision !== input.baseRevision) throw new AgentError("agent.conflict");
       const conflicts = await this.channelConflicts(projectRoot, definition);
-      const missing = agentMemoryIssues(definition.memories, process.env, this.owner());
+      const missing = await this.memoryIssues(definition.memories);
       const functions = await this.functionAttachmentIssues(projectRoot, definition);
       const open = definition.enabled ? openChannelIssues(definition) : [];
       const channelConsumer = definition.enabled ? await this.channelConsumerPublicationIssues(projectRoot, definition) : [];
@@ -1188,7 +1193,7 @@ export class AgentService {
       await this.sync(projectRoot);
       const { row, revision } = await this.currentRevision(projectRoot, agentId);
       const channelConsumer = enabled ? await this.channelConsumerPublicationIssues(projectRoot, revision.definition) : [];
-      const missing = enabled ? [...agentMemoryIssues(revision.definition.memories, process.env, this.owner()), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
+      const missing = enabled ? [...(await this.memoryIssues(revision.definition.memories)), ...openChannelIssues(revision.definition), ...channelConsumer] : [];
       if (enabled && (row.issues.length > 0 || missing.length > 0)) {
         throw new AgentError("agent.invalid", "Fix the agent file before enabling it", [...row.issues, ...missing]);
       }
@@ -1830,6 +1835,11 @@ export class AgentService {
       if (existing && isEvalSession(existing)) throw new AgentError("agent.session_not_found");
       return { agentId: target.agentId, ...(existing ? { sessionId: existing.id } : {}) };
     });
+  }
+
+  /** Hard errors for memories the agent attaches that its owner does not have. */
+  private memoryIssues(ids: readonly string[] | undefined) {
+    return agentMemoryIssues(ids, this.owner(), this.memories);
   }
 
   private owner(): OwnerScope {

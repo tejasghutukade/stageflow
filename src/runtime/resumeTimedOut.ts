@@ -1,4 +1,5 @@
 import { getRequestOwner } from "../owner/context.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import { RunStoreService, runStoreFromInstance } from "../runstore/runStoreEffect.js";
@@ -69,6 +70,8 @@ export type ResumeTimedOutContext = {
   browser?: StageBrowserSupport;
   entryOwner?: OwnerScope;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
 };
 
@@ -182,6 +185,7 @@ export async function reconstructTimedOutAndContinue(
         ...(ctx.browser !== undefined ? { browser: ctx.browser } : {}),
         ...(ctx.entryOwner !== undefined ? { entryOwner: ctx.entryOwner } : {}),
         ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+        ...(ctx.memories !== undefined ? { memories: ctx.memories } : {}),
         ...(ctx.channelHost ? { channelHost: ctx.channelHost } : {}),
       },
       maxActiveStagesPerRun: ctx.maxActiveStagesPerRun,
@@ -438,6 +442,7 @@ export async function reconstructTimedOutAndContinue(
       attemptCtx,
       operatorCatalog: ctx.operatorCatalog,
       ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+      ...(ctx.memories !== undefined ? { memories: ctx.memories } : {}),
       ...execEnvFields,
       sessionMode: "timeout_resume",
       resumeToken: sessionFile,
@@ -481,6 +486,7 @@ export async function reconstructTimedOutAndContinue(
       factoryCwd,
       operatorCatalog: ctx.operatorCatalog,
       ...(ctx.artifacts ? { artifacts: ctx.artifacts } : {}),
+      ...(ctx.memories !== undefined ? { memories: ctx.memories } : {}),
       ...execEnvFields,
       sessionMode: "timeout_resume",
       resumeToken: sessionFile,

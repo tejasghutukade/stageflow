@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { MemoryStorePort } from "../memory/store.js";
 import { realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
@@ -57,6 +58,8 @@ export type ValidateDraftPackageOptions = {
   cwd?: string;
   projectRoot?: string;
   strict?: boolean;
+  /** Where the pipeline's memories are looked up. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   validateBeside?: {
     packageDirectory: string;
     renderedPipelineYaml: string;
@@ -531,6 +534,7 @@ export async function validateDraftPackage(
         projectRoot,
         validateStages: true,
         strict,
+        ...(options.memories ? { memories: options.memories } : {}),
       });
       findings.push(...pipelineResult.findings);
     } finally {
@@ -582,6 +586,7 @@ export async function validateDraftPackage(
         projectRoot: tempRoot,
         validateStages: true,
         strict,
+        ...(options.memories ? { memories: options.memories } : {}),
       });
       findings.push(...pipelineResult.findings);
     } finally {
@@ -604,6 +609,7 @@ export async function validateDraftPackage(
       cwd,
       projectRoot,
       validateStages: true,
+      ...(options.memories ? { memories: options.memories } : {}),
     });
     findings.push(...result.findings);
   }
@@ -741,13 +747,15 @@ async function gateDraftWrite(
   projectRoot: string,
   draft: DraftPackage,
   allowInvalid: boolean | undefined,
-  target?: ResolvedDraftWrite,
+  target: ResolvedDraftWrite | undefined,
+  memories: MemoryStorePort | undefined,
 ): Promise<DraftPackageWriteResult | null> {
   if (allowInvalid) return null;
   let validateOptions: ValidateDraftPackageOptions = {
     cwd: projectRoot,
     projectRoot,
     strict: true,
+    ...(memories ? { memories } : {}),
   };
   if (target && (await fileExists(target.pipelineAbsPath))) {
     await mkdir(target.packageDirectory, { recursive: true });
@@ -1001,9 +1009,16 @@ async function prepareDraftPackageDirectory(
   );
 }
 
+/** Host services a draft write checks against. */
+export type DraftWriteOptions = {
+  /** Where the pipeline's memories are looked up. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
+};
+
 export async function overwriteDraftPackage(
   projectRoot: string,
   input: OverwriteDraftPackageInput,
+  options: DraftWriteOptions = {},
 ): Promise<OverwriteDraftPackageResult> {
   const resolved = resolveDraftWriteTarget(projectRoot, input);
   if (!resolved.ok) return resolved;
@@ -1023,6 +1038,7 @@ export async function overwriteDraftPackage(
     resolved.value.draft,
     input.allowInvalid,
     resolved.value,
+    options.memories,
   );
   if (blocked) return blocked;
 
@@ -1037,6 +1053,7 @@ export async function overwriteDraftPackage(
 export async function createDraftPackage(
   projectRoot: string,
   input: CreateDraftPackageInput,
+  options: DraftWriteOptions = {},
 ): Promise<CreateDraftPackageResult> {
   const resolved = resolveDraftWriteTarget(projectRoot, input);
   if (!resolved.ok) return resolved;
@@ -1056,6 +1073,7 @@ export async function createDraftPackage(
     resolved.value.draft,
     input.allowInvalid,
     resolved.value,
+    options.memories,
   );
   if (blocked) return blocked;
 

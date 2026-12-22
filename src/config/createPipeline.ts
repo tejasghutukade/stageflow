@@ -1,4 +1,5 @@
 import { access, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import type { MemoryStorePort } from "../memory/store.js";
 import path from "node:path";
 import type {
   NormalizedPipelineStageEntry,
@@ -626,6 +627,7 @@ function buildPipelineListing(
 export async function createPipeline(
   projectRoot: string,
   input: CreatePipelineInput,
+  options: { memories?: MemoryStorePort } = {},
 ): Promise<CreatePipelineResult> {
   const pipelineDirectory = resolveDirectory(projectRoot, input.directory);
   if (!pipelineDirectory) {
@@ -683,6 +685,7 @@ export async function createPipeline(
     cwd: projectRoot,
     validateStages: true,
     strict: true,
+    ...(options.memories ? { memories: options.memories } : {}),
   });
   if (!validation.ok) {
     await unlink(filePath).catch(() => {});

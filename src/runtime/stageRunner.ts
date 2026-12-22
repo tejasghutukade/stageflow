@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import type { MemoryStorePort } from "../memory/store.js";
 import { readPinnedRevision } from "./runRevision.js";
 import type {
   StagePort,
@@ -115,6 +116,8 @@ export type RunStageOptions = {
   browser?: Pick<StageBrowserSupport, "runner" | "loginCheck">;
   functionRouteInvoker?: FunctionRouteInvoker;
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   channelHost?: ChannelHost;
   /**
    * Runs after the agent turn and before completion verification records a
@@ -520,6 +523,7 @@ export async function runStage(
       ...(stageEnv !== undefined ? { stageEnv } : {}),
       ...(execEnv !== undefined ? { execEnv } : {}),
       ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+      ...(options.memories !== undefined ? { memories: options.memories } : {}),
       ...(options.channelHost ? { channelHost: options.channelHost } : {}),
       onActivity: (event) => {
         enqueueActivity(event);

@@ -1,4 +1,5 @@
 import { Cause, Effect, Exit } from "effect";
+import type { MemoryStorePort } from "../memory/store.js";
 import { ownerScope } from "../owner/ownerScope.js";
 import { createArtifactHostServices, type ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import { catalogRootsForArtifacts } from "../artifacts/projectScope.js";
@@ -160,6 +161,8 @@ export type StageAttemptOpenInput = {
   email?: EmailHost;
   /** Host-owned artifact services. CLI without a Host creates its own. */
   artifacts?: ArtifactHostServices;
+  /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
+  memories?: MemoryStorePort;
   /** Host channel ledger. CLI without a Host creates its own. */
   channelHost?: ChannelHost;
 };
@@ -881,7 +884,7 @@ export async function openStageAttempt(
   const stageMemory = input.stage.memories?.length
     ? process.env.SF_STAGE_WORKER === "1"
       ? await workerMemoryForStage(input.stage.memories)
-      : await bindStageMemory(memoryHostFor(process.env, () => input.owner), input.stage.memories)
+      : await bindStageMemory(memoryHostFor(process.env, () => input.owner, input.memories), input.stage.memories)
     : undefined;
   const opened = await openStageWithOperatorCatalog(
     input.agent,

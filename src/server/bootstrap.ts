@@ -98,6 +98,7 @@ import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
 import { EmailTriggers } from "../email/triggers.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
+import type { MemoryStorePort } from "../memory/store.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { localOwnerResolver, resolveOwnerOrThrow, type OwnerResolver } from "../owner/resolve.js";
 import { fireTrigger } from "../runtime/triggerRunner.js";
@@ -244,6 +245,8 @@ export type StageflowHostOptions = {
   };
   /** Agent Author sessions and drafts (`createHost({ stores: { authorSessions } })`). Default: files under `$STAGEFLOW_HOME`. */
   authorSessions?: import("../agents/authorSessionStore.js").AuthorSessionStorePort;
+  /** Memories (`createHost({ stores: { memories } })`). Default: folders under `$STAGEFLOW_HOME/memories`. */
+  memoryStore?: MemoryStorePort;
   /** Where function definitions live: `files` (default) or `store` (`createHost({ functionDefinitions })`). */
   functionDefinitions?: "files" | "store";
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
@@ -345,7 +348,7 @@ export type StageflowHostBootstrap = {
   inboundEvents?: InboundEventStore;
   /** Saved browser logins: the console list and the Delete and Switch back actions. */
   browserProfiles?: ProfileCatalog;
-  /** Named markdown pages under `$STAGEFLOW_HOME/memories`. */
+  /** Named markdown pages: the injected memory store's, else folders under `$STAGEFLOW_HOME/memories`. */
   memories?: MemoryHost;
   /** Shared agent store, chat controller, and conversation backend for HTTP/MCP. */
   agentHost?: AgentHostContext;
@@ -770,7 +773,7 @@ export async function bootstrapStageflowHost(
   const functionRuntime = createHostFunctionRuntime();
   bindHostFunctionRuntime(rawStore.functions, functionRuntime);
   // Each memory call acts for the request's or run's owner; Host work no request started acts for the Host owner.
-  const hostMemories = memoryHostFor(process.env, () => requestOwnerOr(hostOwner));
+  const hostMemories = memoryHostFor(process.env, () => requestOwnerOr(hostOwner), options.memoryStore);
   const ownerRoots = new OwnerRoots({
     hostOwner,
     cwd,
@@ -863,6 +866,7 @@ export async function bootstrapStageflowHost(
           stageProcessLauncher: (launcherSlot.current = new StageProcessLauncher({
             emailHost,
             artifacts,
+            ...(options.memoryStore ? { memories: options.memoryStore } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
             channelHost: (owner) => channels.hostFor(owner),
           })),
@@ -885,6 +889,7 @@ export async function bootstrapStageflowHost(
     browser: stageBrowser,
     entryOwner: hostOwner,
     artifacts,
+    ...(options.memoryStore ? { memories: options.memoryStore } : {}),
     emailHost,
     channelHost: (owner) => channels.hostFor(owner),
     inboundEvents: () => inboundEvents,
@@ -1170,6 +1175,7 @@ export async function bootstrapStageflowHost(
           cwd,
           agentDir,
           agentStore,
+          ...(options.memoryStore ? { memoryStore: options.memoryStore } : {}),
           functions: functionInvoker,
           channels,
           channelHostFor: (owner) => channels.hostFor(owner),

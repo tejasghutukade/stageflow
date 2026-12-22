@@ -4,7 +4,7 @@ import {
   type DraftFileHashes,
   type DraftPackage,
 } from "../config/draftPackage.js";
-import { publishDraftPackage } from "../config/publishDraftPackage.js";
+import { publishDraftPackage, type PublishDraftPackageOptions } from "../config/publishDraftPackage.js";
 
 export { loadDraftPackage, validateDraftPackage, type DraftPackage };
 
@@ -35,8 +35,9 @@ export async function publishDraftPackageFacade(
     baseHashes?: DraftFileHashes;
   },
   mode: "create" | "overwrite",
+  options: PublishDraftPackageOptions = {},
 ): Promise<PublishFacadeResult> {
-  const { write } = await publishDraftPackage(projectRoot, input, mode);
+  const { write } = await publishDraftPackage(projectRoot, input, mode, options);
   if (!write.ok) {
     return {
       ok: false,
