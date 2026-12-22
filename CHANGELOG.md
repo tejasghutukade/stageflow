@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.50] - 2026-12-22
+
+### Docs
+- Engine events: the `ContinueLoop` row and the harness's feedback-loop notes no longer read as if a loop source may succeed without `feedback_loop`. The envelope tool rejects such a success on both engines; `decide` treats any action other than `send_back` as continue, and the dual-engine harness adds `continue` itself (#309).
+
 ## [0.73.49] - 2026-12-22
 
 ### Security
