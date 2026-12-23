@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AgentChatController } from "../src/agents/chatTurn.js";
 import { createEvalGate, EvalGateRegistry, type EvalGate, type EvalGatePolicy } from "../src/agents/evalGate.js";
 import { classifyTool, toolRiskSummary } from "../src/agents/toolRisk.js";
+import { ATTACHED_MEMORY_TOOL_NAMES } from "../src/tools/memoryTools.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -77,6 +78,8 @@ describe("tool classification", () => {
     expect(classifyTool(definition, "publish_artifact")).toEqual({ class: "write", readOnly: false });
     expect(classifyTool(definition, "present_ui")).toEqual({ class: "read", readOnly: true });
     expect(classifyTool(definition, "publish_artifact", ["publish_artifact"]).readOnly).toBe(false);
+    for (const tool of ["read_memory", "read_memory_card", "search_memory_cards"]) expect(classifyTool(definition, tool)).toEqual({ class: "read", readOnly: true });
+    for (const tool of ["replace_memory", "add_memory_card", "update_memory_card"]) expect(classifyTool(definition, tool)).toEqual({ class: "write", readOnly: false });
   });
 
   it("treats an author-listed tool or server wildcard as read-only, but never a sub-agent or operator-only tool", () => {
@@ -92,6 +95,34 @@ describe("tool classification", () => {
     expect(summary.find((e) => e.tool === "docs.search")).toEqual({ tool: "docs.search", class: "read", readOnly: true });
     expect(summary.find((e) => e.tool === "agent:helper")?.class).toBe("sub_agent");
     expect(summary.find((e) => e.tool === "bash")?.class).toBe("shell");
+  });
+});
+
+describe("eval gate: memory tools", () => {
+  const call = (tool: string) => ({ id: `c_${tool}`, tool, input: { id: "notebook" } });
+
+  it("allows memory tools for an agent with memories: reads run, writes are stubbed under read_only", async () => {
+    const fx = await setup();
+    const definition = { ...fx.definition, memories: ["notebook"] };
+    const readOnly = createEvalGate({ policy: policyOf(), definition, projectRoot: fx.project, stageflowHome: fx.home });
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) readOnly.decide(call(tool));
+    expect(outcomes(readOnly)).toEqual({
+      read_memory: "ran",
+      replace_memory: "stubbed",
+      add_memory_card: "stubbed",
+      update_memory_card: "stubbed",
+      read_memory_card: "ran",
+      search_memory_cards: "ran",
+    });
+    const real = createEvalGate({ policy: policyOf({ tools: "real" }), definition, projectRoot: fx.project, stageflowHome: fx.home });
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(real.decide(call(tool))).toEqual({ allow: true });
+  });
+
+  it("denies memory tools for an agent without memories", async () => {
+    const fx = await setup();
+    const gate = createEvalGate({ policy: policyOf({ tools: "real" }), definition: fx.definition, projectRoot: fx.project, stageflowHome: fx.home });
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(gate.decide(call(tool)).allow).toBe(false);
+    expect(new Set(Object.values(outcomes(gate)))).toEqual(new Set(["denied"]));
   });
 });
 

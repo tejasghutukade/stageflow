@@ -109,7 +109,7 @@ Channel send failures use `CHANNEL_*` codes from `GET /api/connections/meta`. Th
 
 ## Web chat and channels
 
-Public chat links open while the agent is enabled. Visitors only chat until `web_chat.public_tools: true`. With `public_tools`, identity-only tools (builtin file and shell tools, `browser`, and Stageflow tools that run code, change the Host's setup or reach other conversations) and sub-agents that have them are withheld from visitors; the agent warns `agent.public_tools_identity_only` with the names.
+Public chat links open while the agent is enabled. Visitors only chat until `web_chat.public_tools: true`. With `public_tools`, identity-only tools (builtin file and shell tools, `browser`, Stageflow tools that run code, change the Host's setup or reach other conversations, and the memory tools of an agent with `memories`) and sub-agents that have them are withheld from visitors; the agent warns `agent.public_tools_identity_only` with the names.
 
 A hand-written public agent with no slug warns `agent.web_chat_slug_missing` and the path `/chat/…` does not exist until a Host save mints the slug.
 
