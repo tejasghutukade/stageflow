@@ -24,7 +24,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function stubHost(): void {
+function stubHost(detectStatus: number): void {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -32,14 +32,16 @@ function stubHost(): void {
       if (url.startsWith("/api/providers")) {
         providerCalls.push(url);
         if (url === "/api/providers") return Response.json({ authShell: "pi", via: "pi", providers: [] });
-        return Response.json({ code: "capability_disabled", capability: "provider_setup" }, { status: 403 });
+        return detectStatus === 403
+          ? Response.json({ code: "capability_disabled", capability: "provider_setup" }, { status: 403 })
+          : Response.json({ error: "provider check failed" }, { status: detectStatus });
       }
       if (url.startsWith("/api/tasks")) {
-        return Response.json({ tasks: [{ path: "tasks/hello.task.yaml", id: "hello", goal: "Say hello", project_root: "/work" }] });
+        return Response.json({ tasks: [{ path: "tasks/hello.task.yaml", id: "embedded-task", goal: "Say hello", project_root: "/work" }] });
       }
       if (url.startsWith("/api/pipelines")) {
         return Response.json({
-          pipelines: [{ path: "pipelines/one.pipeline.yaml", id: "one", stages: [{ id: "write" }], project_root: "/work" }],
+          pipelines: [{ path: "pipelines/one.pipeline.yaml", id: "embedded-pipe", stages: [{ id: "write" }], project_root: "/work" }],
         });
       }
       if (url.startsWith("/api/catalog/validate")) {
@@ -54,8 +56,12 @@ function stubHost(): void {
   );
 }
 
-async function renderDialog(capabilities: HostCapability[], onStarted = vi.fn()): Promise<HTMLElement> {
-  stubHost();
+async function renderDialog(
+  capabilities: HostCapability[],
+  onStarted = vi.fn(),
+  detectStatus = 403,
+): Promise<HTMLElement> {
+  stubHost(detectStatus);
   setHostInfoForTests({ hosted: true, managed: true, publicUrl: null, publicChatUrl: null, capabilities });
   const catalog = createRunCatalog({ source: createMemorySource({ listings: [[]] }), scheduler: { every: () => () => undefined } });
   await catalog.start();
@@ -85,8 +91,8 @@ describe("Start a run on a Host that does not offer provider setup", () => {
   it("lists tasks and pipelines, counts the provider as set up by the Host and never asks the provider-setup routes", async () => {
     const onStarted = vi.fn();
     const body = await renderDialog([{ id: "provider_setup", available: false, reason: "disabled_by_host" }], onStarted);
-    expect(body.textContent).toContain("hello");
-    expect(body.textContent).toContain("one");
+    expect(body.textContent).toContain("embedded-task");
+    expect(body.textContent).toContain("embedded-pipe");
     expect(body.textContent).toContain(PROVIDER_SET_UP_BY_HOST_DETAIL);
     expect(body.textContent).not.toMatch(/Connect providers/);
     const start = startButton(body);
@@ -99,10 +105,11 @@ describe("Start a run on a Host that does not offer provider setup", () => {
   });
 
   it("still lists the catalog when the provider check fails on a Host that offers provider setup", async () => {
-    const body = await renderDialog([{ id: "provider_setup", available: true }]);
-    expect(body.textContent).toContain("hello");
-    expect(body.textContent).toContain("one");
+    const body = await renderDialog([{ id: "provider_setup", available: true }], vi.fn(), 500);
+    expect(body.textContent).toContain("embedded-task");
+    expect(body.textContent).toContain("embedded-pipe");
     expect(body.textContent).toContain("not ready");
+    expect(body.textContent).toContain("provider check failed");
     expect(startButton(body).disabled).toBe(true);
   });
 });

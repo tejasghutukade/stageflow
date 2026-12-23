@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setHostInfoForTests } from "../hostInfo";
 import { loadProviderAuthReadiness } from "./readiness";
 
 afterEach(() => {
+  setHostInfoForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -155,5 +157,53 @@ describe("loadProviderAuthReadiness", () => {
     const result = await loadProviderAuthReadiness();
     expect(result.ready).toBe(false);
     expect(result.message).toMatch(/API key/i);
+  });
+
+  it("counts providers as set up by the Host when it reports provider_setup off, without asking provider routes", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    setHostInfoForTests({
+      hosted: true,
+      managed: true,
+      publicUrl: null,
+      publicChatUrl: null,
+      capabilities: [{ id: "provider_setup", available: false, reason: "disabled_by_host" }],
+    });
+    await expect(loadProviderAuthReadiness()).resolves.toEqual({ ready: true, setByHost: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("counts providers as set up by the Host when host info is missing but detect answers capability_disabled", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        if (String(url) === "/api/host-info") return Response.json({}, { status: 503 });
+        if (String(url).endsWith("/detect")) {
+          return Response.json(
+            { error: "This Host does not offer provider_setup", code: "capability_disabled", capability: "provider_setup" },
+            { status: 403 },
+          );
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    await expect(loadProviderAuthReadiness()).resolves.toEqual({ ready: true, setByHost: true });
+    expect(urls).toEqual(["/api/host-info", "/api/providers/detect"]);
+  });
+
+  it("still fails on any other detect refusal", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url) === "/api/host-info") return Response.json({}, { status: 503 });
+        if (String(url).endsWith("/detect")) return Response.json({ error: "boom" }, { status: 500 });
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    await expect(loadProviderAuthReadiness()).rejects.toThrow("boom");
   });
 });
