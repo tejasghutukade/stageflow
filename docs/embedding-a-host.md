@@ -46,7 +46,7 @@ await host.close();
 | `rootDir` | Project root that runs default to | The project that contains `cwd` |
 | `cwd` | Where the Host resolves its Stageflow context | `process.cwd()` |
 | `allowedHosts` | Host-header allow list | Read from the environment, as `sf ui` does |
-| `controlTokens` | Bearer tokens the API and `/mcp` accept | Read from the environment and `$STAGEFLOW_HOME` |
+| `controlTokens` | Bearer tokens the API and `/mcp` accept. With them, `/api/auth-hint` names no token file (`source: "operator"`), and the console's token prompt asks the user to get the token from the operator of this Host | Read from the environment and `$STAGEFLOW_HOME` |
 | `uiDistDir` | Built console assets | The package's `dist/ui` |
 | `resolveOwner` | Who owns each request and trigger. Not called for public web chat (`/api/public/chat/`), which runs as the owner of the agent its slug names. See [Several owners](#several-owners) | Every request belongs to the local owner |
 | `agentRoots` | `() => Promise<Array<{ owner, projectRoot }>>`: the project roots whose agents run on schedules and answer public web chat, with the owner of each. It replaces the default list. See [Agents of several owners](#agents-of-several-owners) | The Host owner's default agent root, then every owner's registered projects (`POST /api/projects`) |

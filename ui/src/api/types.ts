@@ -217,6 +217,8 @@ export type RunSummary = {
   failed_reason?: string;
   active_feedback_loop?: FeedbackLoopRecord;
   total_cost_usd?: number;
+  /** Every token the stages' usage counts (input, output, cache read, cache write); omitted when no stage reported usage. */
+  total_tokens?: number;
   cancel_reason?: string;
   finished_at?: string;
   slimmed_at?: string;

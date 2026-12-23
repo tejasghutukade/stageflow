@@ -128,6 +128,8 @@ export type UiServerOptions = {
   runChangeBus?: RunChangeBus;
   allowedHosts?: AllowedHosts;
   controlTokens?: ControlTokens;
+  /** The embedder passed `controlTokens` (see `createHttpHost`). */
+  controlTokensInjected?: boolean;
   browser?: StageBrowserSupport;
   /** Optional AgentPort. Workshop is the caller today; tests inject a fake. */
   workshopOperatorHost?: AgentPort;
@@ -998,6 +1000,8 @@ async function launchUiServer(
       port,
       allowedHosts,
       controlTokens,
+      ...(options.controlTokensInjected === true ? { controlTokensInjected: true } : {}),
+      ...(options.env !== undefined ? { env: options.env } : {}),
       routes,
       ...(boot.boundPort !== undefined ? { bound: boot.boundPort } : {}),
     }),

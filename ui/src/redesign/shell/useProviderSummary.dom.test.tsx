@@ -58,4 +58,64 @@ describe("useProviderSummary", () => {
     expect(text).toBe("No providers|0");
     expect(authCalls).toHaveLength(1);
   });
+
+  it("asks no auth route before the Host has said whether it offers provider setup", async () => {
+    let answerHostInfo: (() => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/host-info")) {
+          await new Promise<void>((resolve) => {
+            answerHostInfo = resolve;
+          });
+          return Response.json({
+            hosted: true,
+            managed: true,
+            publicUrl: null,
+            publicChatUrl: null,
+            capabilities: [{ id: "provider_setup", available: false, reason: "disabled_by_host" }],
+          });
+        }
+        if (url.endsWith("/api/providers")) {
+          return Response.json({ authShell: "pi", via: "pi", providers: [{ id: "anthropic", name: "Anthropic" }] });
+        }
+        authCalls.push(url);
+        return Response.json({ code: "capability_disabled", capability: "provider_setup" }, { status: 403 });
+      }),
+    );
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root?.render(createElement(Summary)));
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(authCalls).toEqual([]);
+    expect(container.textContent).toBe("—|0");
+    await act(async () => answerHostInfo?.());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(container.textContent).toBe(`${PROVIDERS_SET_UP_BY_HOST_LABEL}|1`);
+    expect(authCalls).toEqual([]);
+  });
+
+  it("stops waiting when /api/host-info fails and checks each provider's auth, as a Host that offers provider setup", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/host-info")) return Response.json({}, { status: 503 });
+        if (url.endsWith("/api/providers")) {
+          return Response.json({ authShell: "pi", via: "pi", providers: [{ id: "anthropic", name: "Anthropic" }] });
+        }
+        authCalls.push(url);
+        return Response.json({ provider: { providerId: "anthropic", configured: true } });
+      }),
+    );
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root?.render(createElement(Summary)));
+    for (let i = 0; i < 3; i += 1) await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(authCalls).toEqual(["/api/providers/anthropic/auth"]);
+    expect(container.textContent).not.toBe("—|0");
+  });
 });

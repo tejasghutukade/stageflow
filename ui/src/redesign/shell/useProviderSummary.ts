@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchProviderAuth, fetchProviders } from "../../api";
-import { capabilityAvailable, useHostInfo } from "../../hostInfo";
+import { capabilityKnown, useHostInfo } from "../../hostInfo";
 import { providerRowLabel } from "./providerRowLabel";
 
 export type ProviderSummaryState = {
@@ -16,7 +16,7 @@ const PROVIDERS_CHANGED = "sf-providers-changed";
 
 export const PROVIDERS_SET_UP_BY_HOST_LABEL = "Set up by the Host";
 
-let cached: { at: number; providerSetup: boolean; value: ProviderSummaryState } | null = null;
+let cached: { at: number; providerSetup: boolean | null; value: ProviderSummaryState } | null = null;
 
 /** Drop the rail cache and tell mounted shells to reload provider status. */
 export function notifyProvidersChanged(): void {
@@ -27,7 +27,7 @@ export function notifyProvidersChanged(): void {
 }
 
 export function useProviderSummary(): ProviderSummaryState {
-  const providerSetup = capabilityAvailable(useHostInfo(), "provider_setup");
+  const providerSetup = capabilityKnown(useHostInfo(), "provider_setup");
   const latestSetup = useRef(providerSetup);
   latestSetup.current = providerSetup;
   const [state, setState] = useState<ProviderSummaryState>(() =>
@@ -45,6 +45,8 @@ export function useProviderSummary(): ProviderSummaryState {
     const commit = (value: ProviderSummaryState) => {
       if (latestSetup.current === providerSetup) setState(value);
     };
+    // Until the Host says whether it offers provider setup, ask none of the routes it may refuse.
+    if (providerSetup === null) return;
     const now = Date.now();
     if (!force && cached && cached.providerSetup === providerSetup && now - cached.at < CACHE_MS) {
       commit(cached.value);

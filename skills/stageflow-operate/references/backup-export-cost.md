@@ -98,7 +98,7 @@ Stageflow reports cost when a stage or a session recorded provider usage. Absent
 | Where | Field |
 |---|---|
 | `sf run --json`, `sf runs show --json`, `get_run` | `total_cost_usd` on the run, `cost_usd` on each stage that reported usage. Omitted when nothing was reported. |
-| `sf runs list --json` | `total_cost_usd` on each summary that has it. |
+| `sf runs list --json` | `total_cost_usd` and `total_tokens` (input, output, cache read and cache write tokens) on each summary that has them. |
 | `GET /api/overview?range=24h\|7d\|30d` | `totals.cost_usd`, `previous.cost_usd`, and `pipelines[].cost_usd` for runs in that window. No CLI or MCP twin. |
 | `get_agent_session` with `list: true` | `costUsd` per session (null if unreported). |
 | `list_catalog` with `kind: health` | Disk and capacity, not spend. |

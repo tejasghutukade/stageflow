@@ -90,6 +90,13 @@ describe("createHost control tokens", () => {
     expect(authed.status).toBe(200);
   });
 
+  it("names no token file in the auth hint when the embedder passed the tokens or the env", async () => {
+    const injected = await start({ controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: TOKEN }) });
+    expect(await (await fetch(`${injected.url}/api/auth-hint`)).json()).toEqual({ tokenFile: null, source: "operator" });
+    const fromEnv = await start({ env: { ...process.env, STAGEFLOW_CONTROL_TOKEN: TOKEN } });
+    expect(await (await fetch(`${fromEnv.url}/api/auth-hint`)).json()).toEqual({ tokenFile: null, source: "env" });
+  });
+
   it("reads the control token and allowed hosts from options.env", async () => {
     const host = await start({ env: { ...process.env, STAGEFLOW_CONTROL_TOKEN: TOKEN } });
     expect(process.env.STAGEFLOW_CONTROL_TOKEN).toBeUndefined();

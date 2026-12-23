@@ -19,6 +19,12 @@ function formatTokenCount(tokens: number): string {
   return `${(tokens / 1_000_000).toFixed(1)}m`;
 }
 
+/** A run's `total_tokens` for the runs list: `—` when no stage reported usage. */
+export function formatRunTokens(tokens: number | undefined): string {
+  const count = finite(tokens);
+  return count > 0 ? formatTokenCount(count) : "—";
+}
+
 function headerModelLabel(key: string): string {
   const slash = key.lastIndexOf("/");
   if (slash < 0) return key;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runUsageSummary } from "./runUsageSummary";
+import { formatRunTokens, runUsageSummary } from "./runUsageSummary";
 
 describe("runUsageSummary", () => {
   it("returns null when usage is missing or empty", () => {
@@ -81,5 +81,15 @@ describe("runUsageSummary", () => {
         },
       ]),
     ).toEqual({ tokensLabel: "1.5m", modelLabel: "model" });
+  });
+});
+
+describe("formatRunTokens", () => {
+  it("shows a run's token total and a dash when none was reported", () => {
+    expect(formatRunTokens(undefined)).toBe("—");
+    expect(formatRunTokens(0)).toBe("—");
+    expect(formatRunTokens(850)).toBe("850");
+    expect(formatRunTokens(12_345)).toBe("12.3k");
+    expect(formatRunTokens(2_500_000)).toBe("2.5m");
   });
 });
