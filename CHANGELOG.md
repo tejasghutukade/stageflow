@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.51] - 2026-12-23
+
 ### Added
 - `DELETE /api/projects?project_root=<abs path>` removes the request owner's registration of a project root, under the same trusted-local-client rule as `POST /api/projects` (`403 remove_project_not_allowed`; `404 project_not_registered` when that owner had not registered it; the folder need not still exist). Other owners' registrations stay, and who owns the root's agents, functions and channels is read again from the registrations left: a shared catalog root with one registrant left becomes that owner's, and a root nobody registers any more is a directory no owner registered. Files on disk, runs and stored history are not touched. See [Embedding a Host: Agents of several owners](docs/embedding-a-host.md#agents-of-several-owners).
 - `RunStore.removeProject(owner, absPath)`: removes one owner's registration and returns whether one was removed: the one stored under exactly that path when there is one, else every one whose folder now resolves to the same place (`registrationsToRemove`, exported from `stageflow/kernel`), so a folder replaced by a symlink is removed by its listed path and never takes another registration with it. This is a breaking change for `RunStore` implementations outside Core, which must add it; `defineRunStoreConformance` checks it.
