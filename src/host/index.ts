@@ -248,7 +248,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
       ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
-      ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens } : {}),
+      ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens, controlTokensInjected: true } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),
     });
   } catch (error) {

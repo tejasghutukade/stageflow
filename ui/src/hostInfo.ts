@@ -23,7 +23,14 @@ export type HostInfo = {
   publicChatUrl: string | null;
   /** What the Host offers. Empty until the Host answers. */
   capabilities: HostCapability[];
+  /** False until `/api/host-info` has answered or failed; set by the console, not the Host. */
+  loaded?: boolean;
 };
+
+/** Whether the Host offers a capability, or null until its answer is in: wait for it before calling a route the Host may refuse. */
+export function capabilityKnown(info: Pick<HostInfo, "capabilities" | "loaded">, id: HostCapabilityId): boolean | null {
+  return info.loaded === true ? capabilityAvailable(info, id) : null;
+}
 
 /** False only when the Host reports the capability as off. An unreported id counts as on, as it does locally. */
 export function capabilityAvailable(info: Pick<HostInfo, "capabilities">, id: HostCapabilityId): boolean {
@@ -123,9 +130,12 @@ function publish(next: HostInfo): void {
 function load(): void {
   if (loading) return;
   loading = api<HostInfo>("/api/host-info")
-    .then((info) => publish({ ...EMPTY, ...info, capabilities: Array.isArray(info.capabilities) ? info.capabilities : [] }))
+    .then((info) =>
+      publish({ ...EMPTY, ...info, capabilities: Array.isArray(info.capabilities) ? info.capabilities : [], loaded: true }),
+    )
     .catch(() => {
       loading = null;
+      publish({ ...current, loaded: true });
     });
 }
 
@@ -141,7 +151,7 @@ export function getHostInfo(): HostInfo {
 
 export function setHostInfoForTests(info: HostInfo | null): void {
   loading = info ? Promise.resolve() : null;
-  publish(info ?? EMPTY);
+  publish(info ? { ...info, loaded: info.loaded ?? true } : EMPTY);
 }
 
 /** What the Host says its public addresses are. Until it answers, the browser's own address is what the console shows. */

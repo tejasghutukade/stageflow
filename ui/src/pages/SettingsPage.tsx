@@ -11,7 +11,7 @@ import { SettingsPrivacyTelemetryPanel } from "../redesign/settings/SettingsPriv
 import { SettingsUpdatesPanel } from "../redesign/settings/SettingsUpdatesPanel";
 import { SettingsProvidersPanel } from "../redesign/settings/SettingsProvidersPanel";
 import { ProviderSetupByHost } from "../redesign/settings/ProviderSetupByHost";
-import { capabilityAvailable, useHostInfo } from "../hostInfo";
+import { capabilityKnown, useHostInfo } from "../hostInfo";
 import { SettingsProjectMcpPanel } from "../redesign/settings/SettingsProjectMcpPanel";
 import {
   SettingsConcurrencyPanel,
@@ -214,7 +214,7 @@ export function SettingsPage({
     }
   }
 
-  const providerSetup = capabilityAvailable(useHostInfo(), "provider_setup");
+  const providerSetup = capabilityKnown(useHostInfo(), "provider_setup");
 
   const onProvidersSummary = useCallback((connected: number, total: number) => {
     setProvidersNavCount(total > 0 ? `${connected}/${total}` : undefined);
@@ -249,7 +249,7 @@ export function SettingsPage({
         />
       </section>
       <section id={settingsSectionDomId("providers")} className="scroll-mt-1">
-        {providerSetup ? (
+        {providerSetup === null ? null : providerSetup ? (
           <SettingsProvidersPanel onProvidersSummary={onProvidersSummary} />
         ) : (
           <ProviderSetupByHost />

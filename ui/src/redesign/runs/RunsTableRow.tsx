@@ -13,6 +13,7 @@ import { runStatusPillLabel, statusSignalFromRun } from "../statusSignal";
 import { DataTableRow } from "../shell/DataTable";
 import { formatRunsListStarted } from "./runsFormat";
 import { RunsMiniTrackBar } from "./RunsMiniTrackBar";
+import { formatRunTokens } from "./runUsageSummary";
 import {
   runsPipelinePathTitle,
   runsPipelineStageLine,
@@ -118,7 +119,7 @@ export function RunsTableRow({
             now,
           )}
         </div>
-        <div className={RUNS_COL_TOKENS}>—</div>
+        <div className={RUNS_COL_TOKENS}>{formatRunTokens(run.total_tokens)}</div>
         <div className={RUNS_COL_COST}>{formatRunCost(run.total_cost_usd)}</div>
         <div className={RUNS_COL_ACTIONS}>
           {run.waiting_stage_id ? (

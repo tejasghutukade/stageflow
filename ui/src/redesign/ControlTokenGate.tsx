@@ -7,34 +7,38 @@ import {
   wasControlTokenRequired,
 } from "../api/controlToken";
 
-export type AuthHint = { tokenFile: string | null; source?: "env" };
+/** `GET /api/auth-hint`. `source` says the token is not in a file: `env` is STAGEFLOW_CONTROL_TOKEN, `operator` is one the embedder gave the Host. */
+export type AuthHint = { tokenFile: string | null; source?: "env" | "operator" };
 
-const FALLBACK =
-  "The token is in the `control-token` file in the Host's data directory (`~/.stageflow` by default, `/data` in Docker). In Docker, run `docker exec <container> cat /data/control-token`.";
+export const ASK_OPERATOR_TEXT = "Ask the operator of this Host for its control token.";
+
+const IF_YOU_STARTED_IT =
+  "If you started this Host yourself, the token is in the `control-token` file in its data directory (`~/.stageflow` by default, `/data` in Docker). In Docker, run `docker exec <container> cat /data/control-token`.";
+
+const textClass = "font-sans text-xs text-[var(--sf-text-3)]";
 
 export function ControlTokenInstructions({ hint }: { hint: AuthHint | null }) {
-  if (hint?.source === "env") {
-    return (
-      <p className="font-sans text-xs text-[var(--sf-text-3)]">
-        This Host rejected the request. Its token was set by the operator in STAGEFLOW_CONTROL_TOKEN. It stays in this
-        browser.
-      </p>
-    );
-  }
   if (hint?.tokenFile) {
     return (
       <>
-        <p className="font-sans text-xs text-[var(--sf-text-3)]">
-          This Host rejected the request. The token is in this file. It stays in this browser.
-        </p>
-        <p className="font-['Geist_Mono',monospace] text-[12px] text-[var(--sf-text-2)]">
-          cat {hint.tokenFile}
-        </p>
+        <p className={textClass}>This Host rejected the request. The token is in this file. It stays in this browser.</p>
+        <p className="font-['Geist_Mono',monospace] text-[12px] text-[var(--sf-text-2)]">cat {hint.tokenFile}</p>
       </>
     );
   }
+  if (hint?.source === "env" || hint?.source === "operator") {
+    return (
+      <p className={textClass}>
+        This Host rejected the request. {ASK_OPERATOR_TEXT}{" "}
+        {hint.source === "env" ? "They set it in STAGEFLOW_CONTROL_TOKEN. " : ""}It stays in this browser.
+      </p>
+    );
+  }
   return (
-    <p className="font-sans text-xs text-[var(--sf-text-3)]">{FALLBACK}</p>
+    <>
+      <p className={textClass}>This Host rejected the request. {ASK_OPERATOR_TEXT} It stays in this browser.</p>
+      <p className={textClass}>{IF_YOU_STARTED_IT}</p>
+    </>
   );
 }
 
@@ -73,10 +77,8 @@ export function ControlTokenGate() {
           typeof (body as { tokenFile?: unknown }).tokenFile === "string"
             ? (body as { tokenFile: string }).tokenFile
             : null;
-        const source =
-          body !== null && typeof body === "object" && (body as { source?: unknown }).source === "env"
-            ? ("env" as const)
-            : undefined;
+        const rawSource = body !== null && typeof body === "object" ? (body as { source?: unknown }).source : undefined;
+        const source = rawSource === "env" || rawSource === "operator" ? rawSource : undefined;
         setHint(source ? { tokenFile, source } : { tokenFile });
       })
       .catch(() => {

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The console called `/api/providers/detect` and every provider's `/api/providers/<id>/auth` on each page load before it knew what the Host offers, so on a Host with `provider_setup` off each of them answered `403` and filled the browser console with errors. The rail's provider summary, Settings and the connect page now wait for `/api/host-info` and call no provider-setup route when `provider_setup` is off.
+- The console's control-token prompt told every user to read `~/.stageflow/control-token` or run `docker exec <container> cat /data/control-token`, also on a Host whose token comes from `STAGEFLOW_CONTROL_TOKEN` or from `createHost({ controlTokens })`. It now shows a file only when `/api/auth-hint` names one, says "Ask the operator of this Host for its control token." when the token is not in a file, and keeps the data-directory note, after that line, only when the Host says neither. `/api/auth-hint` now tells any caller, not only a loopback one, that the token is not in a file (`source: "env"`), never the path; a Host started with `createHost({ controlTokens })` answers `source: "operator"`, and one started with `createHost({ env })` reads that `env` for the hint.
+- The runs list's Tokens column was always `—`. A run summary now carries `total_tokens`, every input, output, cache read and cache write token its stages' usage counts (omitted when no stage reported usage), built by `projectRunSummary` like `total_cost_usd`; `listRuns`, `readRun`, `GET /api/runs`, `sf runs list --json`, `sf runs show --json` and MCP `get_run` include it, and the list shows it. `defineRunStoreConformance` checks it: a `RunStore` outside Core that builds its summaries with `projectRunSummary` from `stageflow/kernel` gets it, one that builds its own must add it (a new required behaviour for `RunStore` implementations).
+
 ## [0.73.50] - 2026-12-22
 
 ### Fixed

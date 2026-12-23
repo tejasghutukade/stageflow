@@ -93,6 +93,10 @@ export type CreateHttpHostOptions = {
   routes: (ctx: HttpHostRouteContext) => Promise<boolean | void>;
   allowedHosts?: AllowedHosts;
   controlTokens?: ControlTokens;
+  /** The embedder passed `controlTokens`: the auth hint names no token file. */
+  controlTokensInjected?: boolean;
+  /** Where `controlTokens` were read from, for the auth hint. Default: `process.env`. */
+  env?: NodeJS.ProcessEnv;
   requestTimeoutMs?: number;
   maxConnections?: number;
   /** Already listening. createHttpHost installs the request handler and does not bind again. */
@@ -215,7 +219,7 @@ export async function createHttpHost(
     ) {
       if (!assertAllowedHttpAccess(allowedHosts, req, res)) return;
       if (pathname === "/api/auth-hint") {
-        json(res, 200, authHintBody(req.socket?.remoteAddress));
+        json(res, 200, authHintBody(req.socket?.remoteAddress, options.env ?? process.env, { tokensInjected: options.controlTokensInjected === true }));
         return;
       }
       if (pathname === "/livez") {

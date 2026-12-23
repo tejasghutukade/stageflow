@@ -696,6 +696,16 @@ describe("control token reuse edges", () => {
     });
   });
 
+  it("tells any caller that a token is not in a file, and names no file for tokens an embedder passed", () => {
+    expect(authHintBody("172.17.0.1", { STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_HOME: "/data" })).toEqual({
+      tokenFile: null,
+      source: "env",
+    });
+    const fileEnv = { STAGEFLOW_HOME: "/data", STAGEFLOW_REQUIRE_CONTROL_TOKEN: "1" };
+    expect(authHintBody("127.0.0.1", fileEnv, { tokensInjected: true })).toEqual({ tokenFile: null, source: "operator" });
+    expect(authHintBody("172.17.0.1", fileEnv, { tokensInjected: true })).toEqual({ tokenFile: null, source: "operator" });
+  });
+
   it("tightens an existing home directory to 0700", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-home-mode-"));
     await chmod(home, 0o755);

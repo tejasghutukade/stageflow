@@ -758,6 +758,34 @@ export function defineRunStoreConformance(
         ]);
       });
 
+      it("carries a run's token total in its summary and detail, summed over attempts and stages", async () => {
+        const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({
+          costUsd: 0.1,
+          models: {
+            "m/one": {
+              inputTokens: input,
+              outputTokens: output,
+              cacheReadInputTokens: cacheRead,
+              cacheCreationInputTokens: cacheWrite,
+              costUsd: 0.1,
+            },
+          },
+        });
+        await create({ runId: "r1", pipelineDag: linearCompatDagSnapshot(["a", "b", "c"]) });
+        await store.createStageExecution(owner, "r1", "a");
+        await store.updateStageExecution(owner, "r1", "a", 1, { cost_usd: 0.1, usage: usage(100, 20, 5, 1) });
+        await store.createStageExecution(owner, "r1", "a");
+        await store.updateStageExecution(owner, "r1", "a", 2, { cost_usd: 0.1, usage: usage(10, 2, 0, 0) });
+        await store.createStageExecution(owner, "r1", "b");
+        await store.updateStageExecution(owner, "r1", "b", 1, { cost_usd: 0.1, usage: usage(1000, 300, 0, 0) });
+        await store.createStageExecution(owner, "r1", "c");
+        await create({ runId: "r2" });
+        const rows = await store.listRuns(owner);
+        expect(rows.find((r) => r.run_id === "r1")?.total_tokens).toBe(1438);
+        expect(rows.find((r) => r.run_id === "r2")?.total_tokens).toBeUndefined();
+        expect((await store.readRun(owner, "r1")).total_tokens).toBe(1438);
+      });
+
       it("returns stat rows oldest first inside an inclusive window, without eval runs", async () => {
         await create({ runId: "r1", pipelineId: "p1" });
         await tick();
