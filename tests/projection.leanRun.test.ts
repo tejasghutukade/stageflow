@@ -38,6 +38,7 @@ describe("projectRun lean cost and definition_id", () => {
     const projected = projectRun(
       detail({
         total_cost_usd: 0.05,
+        total_tokens: 1438,
         stages: [
           stage({
             stage_id: "author-diagrams~2",
@@ -49,6 +50,7 @@ describe("projectRun lean cost and definition_id", () => {
       }),
     );
     expect(projected.total_cost_usd).toBe(0.05);
+    expect(projected.total_tokens).toBe(1438);
     expect(projected.stages).toHaveLength(1);
     expect(projected.stages[0]?.stage_id).toBe("author-diagrams~2");
     expect(projected.stages[0]?.cost_usd).toBe(0.0123);
@@ -60,6 +62,7 @@ describe("projectRun lean cost and definition_id", () => {
   it("omits cost fields when the store has no usage rather than inventing 0", () => {
     const projected = projectRun(detail());
     expect(projected).not.toHaveProperty("total_cost_usd");
+    expect(projected).not.toHaveProperty("total_tokens");
     expect(projected.stages[0]).not.toHaveProperty("cost_usd");
     expect(projected.stages[0]).not.toHaveProperty("definition_id");
     expect(projected).not.toHaveProperty("task_yaml");
