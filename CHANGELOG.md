@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.50] - 2026-12-22
+
 ### Fixed
 - On a Host with `provider_setup` switched off (`STAGEFLOW_DISABLED_CAPABILITIES=provider_setup`, as on a Host whose model access is injected), the console's Start a run dialog listed no tasks or pipelines, showed "Provider checking…" forever and kept **Start run** disabled: it asked `GET /api/providers/detect`, which such a Host refuses with `403`, and needed providers connected in the console even though the Host supplies every model. The dialog now reads the Host's capabilities first and, with `provider_setup` off, counts the provider check as met ("Provider: set up by the Host") without calling any provider-setup route; the console's start-up provider check does the same. If the Host's capabilities cannot be read, a `403 capability_disabled` from `/api/providers/detect` counts the same way. On any Host, tasks and pipelines now load even when the provider check fails, which shows as "not ready" with its reason.
 
