@@ -1,44 +1,4 @@
 {
-  "feedback-loop/loop review: send back past max_replays": {
-    "fields": [
-      "stages.review.envelope",
-      "stages.review.final",
-      "status"
-    ],
-    "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161,
-    "allowAgree": true
-  },
-  "route-loop-basic/loop review: send back past max_replays": {
-    "fields": [
-      "stages.review.envelope",
-      "stages.review.final",
-      "status"
-    ],
-    "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161,
-    "allowAgree": true
-  },
-  "route-loop-new-session/loop review: send back past max_replays": {
-    "fields": [
-      "stages.review.envelope",
-      "stages.review.final",
-      "status"
-    ],
-    "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161,
-    "allowAgree": true
-  },
-  "route-if-all-gated-loop/loop review: send back past max_replays": {
-    "fields": [
-      "stages.review.envelope",
-      "stages.review.final",
-      "status"
-    ],
-    "reason": "Intentional, decided in #161, stays until the current engine is retired. After a send-back past max_replays with require_continue the current engine reports the run as failed but leaves the source stage and the run `succeeded` in the run store. The new engine records AttemptRejectedAfterSuccess, so the source and the run are failed.",
-    "issue": 161,
-    "allowAgree": true
-  },
   "feedback-loop/loop review: replayed implement fails once, then is retried": {
     "fields": [
       "stages.review.attempts"
