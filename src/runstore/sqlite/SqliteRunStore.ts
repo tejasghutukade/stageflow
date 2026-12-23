@@ -1637,6 +1637,15 @@ export class SqliteRunStore implements RunStore {
     return normalized;
   }
 
+  async removeProject(owner: OwnerScope, absPath: string): Promise<boolean> {
+    await this.ready();
+    const keys = [...new Set([normalizeProjectRoot(absPath), path.resolve(absPath)])];
+    const remove = this.db.prepare(`DELETE FROM projects WHERE owner_scope = ? AND project_root = ?`);
+    let changes = 0;
+    for (const key of keys) changes += remove.run(owner.id, key).changes;
+    return changes > 0;
+  }
+
   async listRegisteredProjects(owner: OwnerScope): Promise<string[]> {
     await this.ready();
     const rows = this.db

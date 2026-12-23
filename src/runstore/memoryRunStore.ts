@@ -1126,6 +1126,14 @@ export class MemoryRunStore implements RunStore {
     return normalized;
   }
 
+  async removeProject(owner: OwnerScope, absPath: string): Promise<boolean> {
+    let removed = false;
+    for (const key of new Set([normalizeProjectRoot(absPath), path.resolve(absPath)])) {
+      removed = this.projects.delete(`${owner.id}\0${key}`) || removed;
+    }
+    return removed;
+  }
+
   async listRegisteredProjects(owner: OwnerScope): Promise<string[]> {
     const prefix = `${owner.id}\0`;
     return [...this.projects].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).sort();

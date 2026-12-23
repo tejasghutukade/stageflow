@@ -14,6 +14,7 @@ import {
   consoleHostIsIpv6,
   advertisedSandboxOrigins,
   consoleOriginsFor,
+  readConsolePorts,
   parseSandboxPublicOrigin,
   parseSandboxOrigin,
   sandboxPublicOriginMisconfigured,
@@ -1001,6 +1002,26 @@ describe("sandbox host fixes", () => {
     expect(
       sandboxPublicOriginMisconfigured(process.env, "https://console.example.com", "https://console.example.com", null),
     ).toContain("different host");
+  });
+
+  it("lets a console opened on a published loopback port frame the shell (STAGEFLOW_CONSOLE_PORTS)", () => {
+    expect(readConsolePorts({})).toEqual([]);
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: " 8080, 3847,8080 " })).toEqual([8080, 3847]);
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: "8080,abc" })).toBe("invalid");
+    expect(readConsolePorts({ STAGEFLOW_CONSOLE_PORTS: "70000" })).toBe("invalid");
+    const origins = consoleOriginsFor({
+      listenHost: "0.0.0.0",
+      port: 3847,
+      allowedHosts: { entries: [] },
+      consolePorts: [8080],
+    });
+    expect(origins).toEqual(
+      expect.arrayContaining(["http://127.0.0.1:3847", "http://localhost:3847", "http://127.0.0.1:8080", "http://localhost:8080"]),
+    );
+    const policy = shellContentSecurityPolicy(origins);
+    expect(policy).toContain("http://localhost:8080");
+    expect(policy).toContain("http://127.0.0.1:8080");
+    expect(consoleOriginsFor({ listenHost: "0.0.0.0", port: 3847, allowedHosts: { entries: [] } })).not.toContain("http://localhost:8080");
   });
 
   it("returns a null origin when bind fails for a reason other than EADDRINUSE", async () => {

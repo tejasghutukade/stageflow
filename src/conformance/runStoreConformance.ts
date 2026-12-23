@@ -1316,6 +1316,15 @@ export function defineRunStoreConformance(
             .filter(({ row }) => row === key)
             .map(({ owner: o, row }) => [o.id, row]);
           expect(all).toEqual([[owner.id, key], [other.id, key]].sort((a, b) => a[0]!.localeCompare(b[0]!)));
+
+          // Removing one owner's registration keeps the other's, and a folder gone from disk can still be removed.
+          expect(await store.removeProject(owner, key)).toBe(true);
+          expect(await store.removeProject(owner, key)).toBe(false);
+          expect(await store.listRegisteredProjects(owner)).toEqual([]);
+          expect(await store.listRegisteredProjects(other)).toEqual([key]);
+          await rm(dir, { recursive: true, force: true });
+          expect(await store.removeProject(other, key)).toBe(true);
+          expect((await store.listRegisteredProjectsAllOwners()).filter(({ row }) => row === key)).toEqual([]);
         } finally {
           await rm(dir, { recursive: true, force: true });
         }

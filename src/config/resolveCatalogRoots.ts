@@ -20,7 +20,7 @@ export type CatalogRoot = {
   path: string;
   kind: CatalogRootKind;
   read_only: boolean;
-  /** False when workspace provisioning failed at boot. */
+  /** False when workspace provisioning failed at boot, or a registered folder cannot be read on this Host. */
   available?: boolean;
   unavailable_reason?: string;
 };
@@ -46,6 +46,8 @@ function realOrResolve(p: string): string {
   }
 }
 
+export const REGISTERED_ROOT_MISSING_REASON = "This folder is not on this Host";
+
 /**
  * Root set = registered store roots ∪ seeded roots.
  * Wire project_root for seeded is the symbolic id; store/capacity use absolute paths.
@@ -70,11 +72,14 @@ export async function resolveCatalogRoots(
     const abs = realOrResolve(root);
     if (seenPaths.has(abs) || abs === workspaceAbs) continue;
     seenPaths.add(abs);
+    // A registered folder this Host cannot read (deleted, or never on this machine) is listed but never chosen.
+    const readable = await isRootReadable(abs);
     roots.push({
       project_root: abs,
       path: abs,
       kind: "registered",
       read_only: false,
+      ...(readable ? {} : { available: false, unavailable_reason: REGISTERED_ROOT_MISSING_REASON }),
     });
   }
 

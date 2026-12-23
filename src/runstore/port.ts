@@ -797,6 +797,11 @@ export interface RunStore {
   listRunOverviewRows(owner: OwnerScope, since: string): Promise<OverviewRunRow[]>;
   /** Idempotent upsert; returns the realpath/resolve-normalized absolute key. */
   ensureProject(owner: OwnerScope, absPath: string): Promise<string>;
+  /**
+   * Removes this owner's registration of a root, as `ensureProject` returned it or as listed; the folder need not
+   * still exist. Other owners' registrations of the same root stay. True when a registration was removed.
+   */
+  removeProject(owner: OwnerScope, absPath: string): Promise<boolean>;
   /** Absolute roots this owner registered. */
   listRegisteredProjects(owner: OwnerScope): Promise<string[]>;
   /** `listRegisteredProjects` for every owner, for Host-wide work (agent schedules, public web chat). Sorted by owner, then root. */

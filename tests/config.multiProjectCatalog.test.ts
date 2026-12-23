@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect } from "vitest";
 import { it } from "./helpers/localOwnerIt.js";
 import { listPipelinesMultiProject } from "../src/config/multiProjectCatalog.js";
-import { resolveCatalogRoots } from "../src/config/resolveCatalogRoots.js";
+import { REGISTERED_ROOT_MISSING_REASON, resolveCatalogRoots } from "../src/config/resolveCatalogRoots.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { bindStageflowHomeForTests } from "./helpers/workspaceTestHarness.js";
 import { WORKSPACE_CATALOG_ID } from "../src/project/workspaceCatalog.js";
@@ -63,6 +63,24 @@ describe("resolveCatalogRoots + multiProjectCatalog", () => {
         read_only: false,
       }),
     ]);
+  });
+
+  it("lists a registered folder this Host cannot read as unavailable", async () => {
+    const home = tempDir("sf-cat-missing-");
+    bindStageflowHomeForTests(home);
+    const store = createRunStore({ rootDir: home });
+    const present = tempDir("sf-cat-present-");
+    const gone = tempDir("sf-cat-gone-");
+    const presentKey = await store.ensureProject(LOCAL_OWNER, present);
+    const goneKey = await store.ensureProject(LOCAL_OWNER, gone);
+    rmSync(gone, { recursive: true, force: true });
+    const roots = await resolveCatalogRoots({ store, owner: LOCAL_OWNER });
+    expect(roots.find((r) => r.project_root === presentKey)).not.toHaveProperty("available");
+    expect(roots.find((r) => r.project_root === goneKey)).toMatchObject({
+      kind: "registered",
+      available: false,
+      unavailable_reason: REGISTERED_ROOT_MISSING_REASON,
+    });
   });
 
   it("unknown project_root filter returns coded error", async () => {

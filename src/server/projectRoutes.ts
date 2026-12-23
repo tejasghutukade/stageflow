@@ -79,5 +79,40 @@ export async function handleProjectRoutes(
     return true;
   }
 
+  if (method === "DELETE" && pathname === "/api/projects") {
+    if (!isTrustedLocalHttpRequest(req)) {
+      json(res, 403, {
+        error: "Removing a project is only allowed from trusted local clients (loopback peer and Host)",
+        code: "remove_project_not_allowed",
+      });
+      return true;
+    }
+    const projectRoot = (new URL(req.url ?? "/", "http://localhost").searchParams.get("project_root") ?? "").trim();
+    if (!projectRoot) {
+      json(res, 400, { error: "project_root is required", code: "invalid_project_root" });
+      return true;
+    }
+    if (!path.isAbsolute(projectRoot)) {
+      json(res, 400, { error: "project_root must be an absolute path", code: "invalid_project_root" });
+      return true;
+    }
+    const owner = getRequestOwner();
+    const ownerRoots = deps.ownerRoots;
+    const removed = ownerRoots
+      ? await runsGetCall(() => ownerRoots.unregister(owner, projectRoot))
+      : await runEffect(
+          Effect.gen(function* () {
+            const runStore = yield* RunStoreService;
+            return yield* runStore.removeProject(owner, projectRoot);
+          }).pipe(Effect.provide(runStoreFromInstance(store))),
+        );
+    if (!removed) {
+      json(res, 404, { error: "This owner has not registered that project_root", code: "project_not_registered" });
+      return true;
+    }
+    json(res, 200, { project_root: projectRoot, removed: true });
+    return true;
+  }
+
   return false;
 }

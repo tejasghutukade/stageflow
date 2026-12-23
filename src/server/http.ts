@@ -70,7 +70,7 @@ import { handleA2aRoutes } from "./a2aRoutes.js";
 import { createArchiveSlot, type ArchiveSlot } from "./archiveRoutes.js";
 import { resolveHostInfo } from "./hostInfo.js";
 import { capabilityDisabledBody, isCapabilityDisabledByHost, isCapabilityEnabled } from "./hostCapabilities.js";
-import { consoleOriginsFor, htmlCardsReachable } from "./sandboxPolicy.js";
+import { CONSOLE_PORTS_ENV, consoleOriginsFor, htmlCardsReachable, readConsolePorts } from "./sandboxPolicy.js";
 import { attachSandboxShutdown, startSandboxListener } from "./sandboxListener.js";
 import { handleChannelRoutes } from "./channelRoutes.js";
 import { handleTelemetryRoutes } from "./telemetryRoutes.js";
@@ -1007,6 +1007,14 @@ async function launchUiServer(
     }),
   );
   boot.setEvalCallbackBase?.(envelope.url);
+  const consolePorts = readConsolePorts(options.env ?? process.env);
+  if (consolePorts === "invalid") {
+    rootLogger.child({ component: "sandbox" }).warn(
+      "sandbox.console_ports_invalid",
+      `${CONSOLE_PORTS_ENV} must list ports from 1 to 65535, comma-separated; it is ignored`,
+      {},
+    );
+  }
   const sandbox = await runsGetCall(() =>
     startSandboxListener({
     consoleOrigins: consoleOriginsFor({
@@ -1015,9 +1023,11 @@ async function launchUiServer(
       allowedHosts,
       publicUrl: resolveHostInfo(options.env).publicUrl,
       publicChatUrl: resolveHostInfo(options.env).publicChatUrl,
+      consolePorts: consolePorts === "invalid" ? [] : consolePorts,
     }),
     hostPort: envelope.port,
     listenHost: host,
+    ...(options.env !== undefined ? { env: options.env } : {}),
     }),
   );
   boot.sandboxOrigin = sandbox.origin;
