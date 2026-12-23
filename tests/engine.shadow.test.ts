@@ -246,7 +246,7 @@ describe("engine shadow", () => {
     expect(events?.map((entry) => entry.event.type).join(",")).toContain("StageAbandoned");
   }, 60_000);
 
-  it("reports a known send-back difference for the feedback-loop fixture", async () => {
+  it("agrees with the next engine on a send-back past max_replays (#316)", async () => {
     process.env[ENGINE_SHADOW_ENV] = "1";
     const pipeline = await loadFixture("feedback-loop");
     const scenario = scenariosFor("feedback-loop", pipeline).find(
@@ -254,8 +254,7 @@ describe("engine shadow", () => {
     );
     if (scenario === undefined) throw new Error("missing scenario");
     const result = await runOnCurrentEngine("feedback-loop", pipeline, scenario.script, scenario.maxActiveStages ?? 8, scenario.steps);
-    expect(result.shadow?.outcome).toBe("known");
-    expect(result.shadow?.matchers).toContain("send_back_past_max_replays");
+    expect(result.shadow?.outcome).toBe("agree");
   }, 60_000);
 
   it("does not call a failed earlier clone the known cohort difference", () => {
