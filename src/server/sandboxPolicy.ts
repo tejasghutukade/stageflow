@@ -153,12 +153,36 @@ export function htmlCardsReachable(origins: readonly string[], publicUrl: string
   });
 }
 
+export const CONSOLE_PORTS_ENV = "STAGEFLOW_CONSOLE_PORTS";
+
+/**
+ * `STAGEFLOW_CONSOLE_PORTS`: the loopback ports a browser opens the console on when they differ from the port the
+ * Host listens on (a container's published port). Comma-separated integers from 1 to 65535. `"invalid"` when any
+ * entry is not one; empty when unset.
+ */
+export function readConsolePorts(env: NodeJS.ProcessEnv = process.env): number[] | "invalid" {
+  const raw = env[CONSOLE_PORTS_ENV]?.trim();
+  if (!raw) return [];
+  const ports: number[] = [];
+  for (const part of raw.split(",")) {
+    const entry = part.trim();
+    if (entry === "") continue;
+    if (!/^\d+$/.test(entry)) return "invalid";
+    const port = Number(entry);
+    if (port < 1 || port > 65535) return "invalid";
+    if (!ports.includes(port)) ports.push(port);
+  }
+  return ports;
+}
+
 export function consoleOriginsFor(input: {
   listenHost: string;
   port: number;
   allowedHosts: AllowedHosts;
   publicUrl?: string | null;
   publicChatUrl?: string | null;
+  /** Browser-facing loopback ports of the console (`STAGEFLOW_CONSOLE_PORTS`): both loopback names of each are parents. */
+  consolePorts?: readonly number[];
 }): string[] {
   const origins: string[] = [];
   const push = (value: string | null) => {
@@ -168,6 +192,10 @@ export function consoleOriginsFor(input: {
   if (loopbackListen(input.listenHost) || input.listenHost === "0.0.0.0" || input.listenHost === "::") {
     push(originFromHost("127.0.0.1", input.port));
     push(originFromHost("localhost", input.port));
+  }
+  for (const port of input.consolePorts ?? []) {
+    push(originFromHost("127.0.0.1", port));
+    push(originFromHost("localhost", port));
   }
   if (input.publicUrl) push(normalizeOrigin(input.publicUrl));
   if (input.publicChatUrl) push(normalizeOrigin(input.publicChatUrl));

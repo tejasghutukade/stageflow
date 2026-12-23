@@ -254,3 +254,32 @@ describe("one Host serving two owners on the in-memory kernel stores", () => {
     await own.text();
   });
 });
+
+describe("DELETE /api/projects on a Host serving two owners", () => {
+  it("removes only the request owner's registration and leaves the other owner's", async () => {
+    const rootDir = await project();
+    const shared = await scratch("sf-multi-owner-unreg-");
+    const run = new MemoryRunStore({ workspaceRoot: await scratch("sf-multi-owner-unreg-ws-") });
+    const key = await run.ensureProject(ALICE, shared);
+    await run.ensureProject(BOB, shared);
+    const host = await createHost({
+      stores: { run, revisions: run.revisions, timers: new MemoryTimerStore(), inboundEvents: new MemoryInboundEventStore() },
+      blobs: new MemoryBlobStore(),
+      agent: stageKeyedAgent({}),
+      rootDir,
+      cwd: rootDir,
+      listen: { port: 0 },
+      uiDistDir: path.join(rootDir, "no-ui"),
+      resolveOwner,
+    });
+    cleanups.push(() => host.close());
+
+    const removed = await api(host, BOB, `/api/projects?project_root=${encodeURIComponent(key)}`, { method: "DELETE" });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await run.listRegisteredProjects(BOB)).toEqual([]);
+    expect(await run.listRegisteredProjects(ALICE)).toEqual([key]);
+    const again = await api(host, BOB, `/api/projects?project_root=${encodeURIComponent(key)}`, { method: "DELETE" });
+    expect(again.status).toBe(404);
+    expect(await run.listRegisteredProjects(ALICE)).toEqual([key]);
+  });
+});

@@ -284,3 +284,85 @@ describe("POST /api/projects ensure", () => {
     }
   });
 });
+
+describe("DELETE /api/projects", () => {
+  it("removes the request owner's registration from a loopback client, and answers 404 and 400 as it should", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-unreg-loop-"));
+    const project = await mkdtemp(path.join(tmpdir(), "sf-unreg-proj-"));
+    const store = createRunStore({ rootDir: root });
+    const { server, url } = await startUiServer({
+      agent: scriptedFakeAgent([]),
+      cwd: root,
+      rootDir: root,
+      store,
+      port: 0,
+      uiDistDir: path.join(root, "missing-ui"),
+    });
+    try {
+      const key = await store.ensureProject(LOCAL_OWNER, project);
+      const remove = (query: string) => fetch(`${url}/api/projects${query}`, { method: "DELETE" });
+      const res = await remove(`?project_root=${encodeURIComponent(key)}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ project_root: key, removed: true });
+      expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([]);
+
+      const again = await remove(`?project_root=${encodeURIComponent(key)}`);
+      expect(again.status).toBe(404);
+      expect(((await again.json()) as { code?: string }).code).toBe("project_not_registered");
+
+      const missing = await remove("");
+      expect(missing.status).toBe(400);
+      expect(((await missing.json()) as { code?: string }).code).toBe("invalid_project_root");
+      const relative = await remove("?project_root=relative/dir");
+      expect(relative.status).toBe(400);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("refuses a client whose Host is not this machine with remove_project_not_allowed", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-unreg-remote-"));
+    const project = await mkdtemp(path.join(tmpdir(), "sf-unreg-remote-proj-"));
+    const store = createRunStore({ rootDir: root });
+    const { server, port } = await startUiServer({
+      agent: scriptedFakeAgent([]),
+      cwd: root,
+      rootDir: root,
+      store,
+      port: 0,
+      uiDistDir: path.join(root, "missing-ui"),
+      controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE }),
+      allowedHosts: resolveAllowedHosts({ STAGEFLOW_ALLOWED_HOSTS: "build-box:3847" }),
+    });
+    try {
+      const key = await store.ensureProject(LOCAL_OWNER, project);
+      const status = await new Promise<{ status: number; code?: string }>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path: `/api/projects?project_root=${encodeURIComponent(key)}`,
+            method: "DELETE",
+            headers: { Host: "build-box:3847", Authorization: `Bearer ${DRIVE}` },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c) => chunks.push(c));
+            res.on("end", () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                code: (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { code?: string }).code,
+              }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(status).toEqual({ status: 403, code: "remove_project_not_allowed" });
+      expect(await store.listRegisteredProjects(LOCAL_OWNER)).toEqual([key]);
+    } finally {
+      await closeServer(server);
+    }
+  });
+});

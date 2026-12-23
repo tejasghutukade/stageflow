@@ -172,6 +172,7 @@ export class RunStoreService extends Context.Service<
       owner: OwnerScope,
       absPath: string,
     ) => Effect.Effect<string, RunStoreFailure>;
+    readonly removeProject: (owner: OwnerScope, absPath: string) => Effect.Effect<boolean, RunStoreFailure>;
     readonly listRegisteredProjects: (owner: OwnerScope) => Effect.Effect<string[], RunStoreFailure>;
   }
 >()("stageflow/RunStore") {}
@@ -233,6 +234,7 @@ export function runStoreFromInstance(store: RunStore) {
     setTriggerAdapterState: (owner, triggerId, key, value) =>
       runStoreAttempt(() => store.setTriggerAdapterState(owner, triggerId, key, value)),
     ensureProject: (owner, absPath) => runStoreAttempt(() => store.ensureProject(owner, absPath)),
+    removeProject: (owner, absPath) => runStoreAttempt(() => store.removeProject(owner, absPath)),
     listRegisteredProjects: (owner) =>
       runStoreAttempt(() => store.listRegisteredProjects(owner)),
   });
