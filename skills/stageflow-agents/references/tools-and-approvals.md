@@ -160,7 +160,7 @@ Grant `agents.manage` or `agents.cleanup` only when the job is to administer oth
 
 When the caller is itself an agent (not you, not the console), the Host enforces:
 
-- It cannot grant builtin tools, MCP tools, MCP wildcards, skills, or the browser that it does not hold.
+- It cannot grant builtin tools, MCP tools, MCP wildcards, skills, memories, or the browser that it does not hold. Memories are compared by id: an agent attached to `notes` cannot attach another agent to `refunds`, and an agent with no memories cannot attach any.
 - It cannot drop an `ask_first` entry it is bound by on a tool the new definition still holds.
 - It cannot edit, restore, or archive itself.
 - It cannot approve or deny an action on its own sessions.

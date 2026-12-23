@@ -3,6 +3,7 @@ import { AgentChatController } from "../src/agents/chatTurn.js";
 import { createEvalGate, EvalGateRegistry, type EvalGate, type EvalGatePolicy } from "../src/agents/evalGate.js";
 import { classifyTool, toolRiskSummary } from "../src/agents/toolRisk.js";
 import { ATTACHED_MEMORY_TOOL_NAMES } from "../src/tools/memoryTools.js";
+import { agentToolGrants } from "../src/config/resolveAgentTarget.js";
 import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
@@ -116,6 +117,12 @@ describe("eval gate: memory tools", () => {
     });
     const real = createEvalGate({ policy: policyOf({ tools: "real" }), definition, projectRoot: fx.project, stageflowHome: fx.home });
     for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(real.decide(call(tool))).toEqual({ allow: true });
+  });
+
+  it("reports the same read/write risk for memory tools on the eval agent target", async () => {
+    const fx = await setup();
+    const risks = Object.fromEntries(agentToolGrants({ ...fx.definition, memories: ["notebook"] }).map((grant) => [grant.id, grant.risk]));
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(risks[tool]).toBe(classifyTool(undefined, tool).class);
   });
 
   it("denies memory tools for an agent without memories", async () => {

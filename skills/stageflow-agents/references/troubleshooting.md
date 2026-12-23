@@ -119,7 +119,7 @@ Webhook `401`: the signing secret does not match. `404`: no `inboundSecret`, or 
 
 ## Memory codes
 
-`MEMORY_NOT_FOUND`, `MEMORY_INVALID_ID`, `MEMORY_EXISTS`, `MEMORY_MISMATCH`, `MEMORY_UNREADABLE`, `MEMORY_INVALID_DESCRIPTION`, `MEMORY_INVALID_KEY`, `MEMORY_TOO_LARGE` (64,000 characters), `MEMORY_TOO_MANY_CARDS` (200), `MEMORY_CARD_EXISTS`, `MEMORY_CARD_NOT_FOUND`, `MEMORY_NOT_ATTACHED`, `MEMORY_NO_PREVIOUS`. Creating a card from the operator API is not implemented: a session's `add_memory_card` is the only create, and that call is currently refused by the grant check. See [memories-and-schedules.md](memories-and-schedules.md#what-a-session-is-given).
+`MEMORY_NOT_FOUND`, `MEMORY_INVALID_ID`, `MEMORY_EXISTS`, `MEMORY_MISMATCH`, `MEMORY_UNREADABLE`, `MEMORY_INVALID_DESCRIPTION`, `MEMORY_INVALID_KEY`, `MEMORY_TOO_LARGE` (64,000 characters), `MEMORY_TOO_MANY_CARDS` (200), `MEMORY_CARD_EXISTS`, `MEMORY_CARD_NOT_FOUND`, `MEMORY_NOT_ATTACHED`, `MEMORY_NO_PREVIOUS`. Creating a card from the operator API is not implemented: a session's `add_memory_card` is the only create. See [memories-and-schedules.md](memories-and-schedules.md#what-a-session-is-given).
 
 ## Symptom recipes
 
@@ -134,7 +134,6 @@ Webhook `401`: the signing secret does not match. `404`: no `inboundSecret`, or 
 | After an edit, the old session still follows the old prompt | Sessions keep their starting revision. Omit `--session` |
 | Public link 503 setup required | The agent has tools or the other consumer-safe checks failed. This is not a validator bug you can silence |
 | Scheduled agent never runs | The Host must be running, the agent must be enabled, and the first tick only stores the next time. `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS=0` disables the ticker |
-| Morning digest cannot update its memory | The six memory tools are registered and then refused by the grant check, including the calls in `assets/examples/morning_digest.agent.yaml`. Seed the cover with `write_memory` and tell the user the agent cannot read it yet |
 
 ## Product limitations
 
@@ -149,7 +148,7 @@ Work around these. They are not flags you can turn on.
 - `tools.browser`, `execution: sandbox`, and `model.backend: claude` are stored and do not run.
 - `approvals.approvers.channel_ids` is ignored. Channels cannot approve.
 - `bash` is not path-confined. The path guard covers path arguments on other tools.
-- Memory session tools are not grant ids, so the gate refuses them. Operator `write_memory` still works. Nothing deletes a memory or adds a card except a session, and the session path is blocked by that gate.
+- Nothing deletes a memory, and only a session of an agent with that memory attached adds a card. Operator `write_memory` replaces the cover.
 - A2A publishes pipelines, not agents.
 - MCP agent tools ignore the project you have open and use the Host's project.
 - Pending approvals die on Host restart (`agent.host_restarted`).
