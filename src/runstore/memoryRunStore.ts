@@ -15,7 +15,7 @@ import type { RevisionStore } from "../catalog/revisionStore.js";
 import type { StageEnvelope } from "../types/envelope.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
 import type { OverviewRunRow } from "./overviewSummary.js";
-import { normalizeCatalogPath, normalizeProjectRoot } from "./normalizeCatalogPath.js";
+import { normalizeCatalogPath, normalizeProjectRoot, registrationsToRemove } from "./normalizeCatalogPath.js";
 import { newRunId } from "./runId.js";
 import { parsePipelineDagSnapshot } from "./pipelineDagSnapshot.js";
 import {
@@ -1127,11 +1127,9 @@ export class MemoryRunStore implements RunStore {
   }
 
   async removeProject(owner: OwnerScope, absPath: string): Promise<boolean> {
-    let removed = false;
-    for (const key of new Set([normalizeProjectRoot(absPath), path.resolve(absPath)])) {
-      removed = this.projects.delete(`${owner.id}\0${key}`) || removed;
-    }
-    return removed;
+    const keys = registrationsToRemove(await this.listRegisteredProjects(owner), absPath);
+    for (const key of keys) this.projects.delete(`${owner.id}\0${key}`);
+    return keys.length > 0;
   }
 
   async listRegisteredProjects(owner: OwnerScope): Promise<string[]> {

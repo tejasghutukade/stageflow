@@ -55,7 +55,7 @@ import {
   orderStageSnapshots,
   type FeedbackProjectionInput,
 } from "../runProjection.js";
-import { normalizeCatalogPath, normalizeProjectRoot } from "../normalizeCatalogPath.js";
+import { normalizeCatalogPath, normalizeProjectRoot, registrationsToRemove } from "../normalizeCatalogPath.js";
 import { buildStageSnapshotFromStore } from "../stageSnapshot.js";
 import { parsePipelineDagSnapshot } from "../pipelineDagSnapshot.js";
 import { newRunId, runWorkspaceDir } from "../paths.js";
@@ -1639,7 +1639,7 @@ export class SqliteRunStore implements RunStore {
 
   async removeProject(owner: OwnerScope, absPath: string): Promise<boolean> {
     await this.ready();
-    const keys = [...new Set([normalizeProjectRoot(absPath), path.resolve(absPath)])];
+    const keys = registrationsToRemove(await this.listRegisteredProjects(owner), absPath);
     const remove = this.db.prepare(`DELETE FROM projects WHERE owner_scope = ? AND project_root = ?`);
     let changes = 0;
     for (const key of keys) changes += remove.run(owner.id, key).changes;

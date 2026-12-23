@@ -187,9 +187,9 @@ A **shared catalog** root runs pipelines for every owner that registered it, and
 
 - A shared catalog root that one registrant is left with becomes that owner's: its agents, functions and channels there start syncing into that owner's store on the next sync, as if the owner had registered it alone.
 - A root no owner registers any more is a directory no owner registered: the Host owner may write there when it names it, and no owner's agents, schedules or triggers are served from it. The removing owner's agents and functions there stop syncing; their files and stored history stay.
-- The removing owner can no longer run pipelines from it; its runs, run events and artifacts stay. A root `createHost({ defaultProjectRoot })` names for that owner is registered again on its next use.
+- The removing owner can no longer run pipelines from it; its runs, run events and artifacts stay. A root `createHost({ defaultProjectRoot })` names for that owner is registered again on its next use, and a root in `STAGEFLOW_ENSURE_PROJECT_ROOTS` is registered again for the Host owner at every start: remove it from that list too.
 
-Name the root as `POST /api/projects` returned it or as it is listed: the folder need not still exist. An owner that had not registered it gets `404 project_not_registered`; a client that is not trusted local gets `403 remove_project_not_allowed`.
+Name the root as `POST /api/projects` returned it or as it is listed: the folder need not still exist. The registration stored under exactly that path is removed when there is one; otherwise every registration of that owner whose folder now resolves to the same place is (a folder replaced by a symlink is listed by where it points). An owner that had not registered it gets `404 project_not_registered`; a client that is not trusted local gets `403 remove_project_not_allowed`.
 
 Requests about agents, functions and channels (`/api/agents`, `/api/functions`, `/api/channels`, the MCP agent, function, `publish_channel` and `validate` tools, the agent toolkit and the Guide) need a root their owner owns:
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1327,6 +1327,32 @@ export function defineRunStoreConformance(
           expect((await store.listRegisteredProjectsAllOwners()).filter(({ row }) => row === key)).toEqual([]);
         } finally {
           await rm(dir, { recursive: true, force: true });
+        }
+      });
+
+      it("removes only the registration named, when a registered folder was replaced by a symlink", async () => {
+        const base = await realpath(await mkdtemp(path.join(tmpdir(), "sf-runstore-conf-alias-")));
+        try {
+          const a = path.join(base, "a");
+          const b = path.join(base, "b");
+          const c = path.join(base, "c");
+          const d = path.join(base, "d");
+          for (const dir of [a, b, c, d]) await mkdir(dir);
+          const keyA = await store.ensureProject(owner, a);
+          const keyB = await store.ensureProject(owner, b);
+          const keyC = await store.ensureProject(owner, c);
+          await rm(a, { recursive: true });
+          await symlink(b, a);
+          await rm(c, { recursive: true });
+          await symlink(d, c);
+          // Named exactly as stored: only that one goes, not the folder it now points to.
+          expect(await store.removeProject(owner, keyA)).toBe(true);
+          expect(await store.listRegisteredProjects(owner)).toEqual([keyB, keyC].sort());
+          // Named by where it now points (as the catalog lists it), with nothing stored there: the stored one goes.
+          expect(await store.removeProject(owner, d)).toBe(true);
+          expect(await store.listRegisteredProjects(owner)).toEqual([keyB]);
+        } finally {
+          await rm(base, { recursive: true, force: true });
         }
       });
     });
