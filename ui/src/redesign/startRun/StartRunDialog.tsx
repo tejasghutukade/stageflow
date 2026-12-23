@@ -23,6 +23,8 @@ import {
   LuX,
 } from "react-icons/lu";
 
+export const PROVIDER_SET_UP_BY_HOST_DETAIL = "set up by the Host";
+
 export type StartRunCloseReason = "dismiss" | "started";
 
 export type StartRunDialogProps = {
@@ -277,7 +279,9 @@ export function StartRunDialog({
                   label="Provider"
                   detail={
                     form.providerReady === true
-                      ? "connected"
+                      ? form.providerSetByHost
+                        ? PROVIDER_SET_UP_BY_HOST_DETAIL
+                        : "connected"
                       : form.providerReady === false
                         ? "not ready"
                         : "checking…"

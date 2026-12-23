@@ -43,7 +43,7 @@ The list and its errors carry ids and codes only, never secrets.
 | Email | With `inbound_email` off the Host watches no mailbox and fires no email trigger. |
 | Stored runs | A run that started before the capability was switched off fails its next stage attempt with `stage.capability_unavailable` instead of starting the stage. This covers new attempts, resuming a timed-out or interrupted stage, and answering a stage that waits for input. It also covers a stage that lists a `stdio` MCP server while `local_tool_servers` is off. |
 | Agents | With `local_tool_servers` off, an Agent turn that lists a `stdio` MCP server fails instead of starting the server. |
-| Console | The console reads the list once at load. With `provider_setup` off, the provider pages and connect screen show "Model providers are set up by the Host." The model picker leaves out switched-off families. The rail and Overview show the providers as "Set up by the Host" instead of checking each one's sign-in. |
+| Console | The console reads the list once at load. With `provider_setup` off, the provider pages and connect screen show "Model providers are set up by the Host." The model picker leaves out switched-off families. The rail and Overview show the providers as "Set up by the Host" instead of checking each one's sign-in, and the Start a run dialog counts the provider check as met ("Provider: set up by the Host") without calling the provider routes. Turn `provider_setup` off on a Host whose model access is injected: its models come from the embedder, not from providers connected in the console. |
 
 ## See also
 

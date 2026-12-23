@@ -4,15 +4,21 @@ import {
   fetchProvidersDetect,
   type CredentialSource,
 } from "../api";
+import { capabilityAvailable, loadHostInfo } from "../hostInfo";
 import { countConfigured, needsFirstRun } from "./helpers";
 
 export type ProviderAuthReadiness = {
   ready: boolean;
   credentialSource?: CredentialSource;
   message?: string;
+  /** The Host supplies its models and does not offer provider setup, so nothing is checked here. */
+  setByHost?: true;
 };
 
 export async function loadProviderAuthReadiness(): Promise<ProviderAuthReadiness> {
+  if (!capabilityAvailable(await loadHostInfo(), "provider_setup")) {
+    return { ready: true, setByHost: true };
+  }
   const detect = await fetchProvidersDetect();
   const listed = await fetchProviders();
   const statuses = await Promise.all(
