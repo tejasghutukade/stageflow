@@ -8,6 +8,7 @@ import { consumerResourceToolIds } from "../identity/resourceContract.js";
 import { ConsumerStepUpRequired } from "../identity/stepUp.js";
 import { ConsumerAccessError } from "../identity/types.js";
 import { grantedStageflowTools, isOperatorOnlyTool, stageflowGrantId } from "../toolkit/meta.js";
+import { ATTACHED_MEMORY_TOOL_NAMES } from "../tools/memoryTools.js";
 import { PUBLIC_IDENTITY_ONLY_STAGEFLOW_TOOLS } from "./publicIdentityOnly.js";
 
 export const CHANNEL_CONSUMER_SOURCES = new Set(["imessage", "telegram", "agentmail", "email", "slack"]);
@@ -119,25 +120,28 @@ function isIdentityOnlyStageflowTool(tool: string): boolean {
   return isOperatorOnlyTool(tool) || PUBLIC_IDENTITY_ONLY_STAGEFLOW_TOOLS.has(tool);
 }
 
+type IdentityGrants = Pick<AgentDefinition, "tools"> & { memories?: AgentDefinition["memories"] };
+
 /**
  * Tools never given to an anonymous visitor on a public link: builtin file and shell tools and the browser (they act on
- * the owner's machine and logins) and the Stageflow tools that run code, change the Host's setup or reach other
- * agents' conversations.
+ * the owner's machine and logins), the Stageflow tools that run code, change the Host's setup or reach other
+ * agents' conversations, and the memory tools (every session of the agent shares the memory).
  */
-export function identityOnlyGrantIds(definition: Pick<AgentDefinition, "tools">): string[] {
+export function identityOnlyGrantIds(definition: IdentityGrants): string[] {
   const found = new Set<string>(grantedBuiltinTools(definition));
   if (definition.tools.browser) found.add(BROWSER_GRANT);
+  if (definition.memories?.length) for (const tool of ATTACHED_MEMORY_TOOL_NAMES) found.add(tool);
   for (const tool of grantedStageflowTools(definition.tools.stageflow)) {
     if (isIdentityOnlyStageflowTool(tool)) found.add(stageflowGrantId(tool));
   }
   return [...found].sort();
 }
 
-export function agentHasIdentityOnlyTools(definition: Pick<AgentDefinition, "tools">): boolean {
+export function agentHasIdentityOnlyTools(definition: IdentityGrants): boolean {
   return identityOnlyGrantIds(definition).length > 0;
 }
 
-export function isIdentityOnlyGrantId(definition: Pick<AgentDefinition, "tools">, grantId: string): boolean {
+export function isIdentityOnlyGrantId(definition: IdentityGrants, grantId: string): boolean {
   return identityOnlyGrantIds(definition).includes(grantId);
 }
 
@@ -310,11 +314,12 @@ export function allowConsumerToolCall(tool: string, subAgentIds: string[]): bool
   return consumerResourceToolIds().has(tool);
 }
 
-/** Strips identity-only builtins and browser from a copy used to build an anonymous public tool surface. */
+/** Strips identity-only builtins, browser and memories from a copy used to build an anonymous public tool surface. */
 export function stripIdentityToolsFromDefinition(definition: AgentDefinition): AgentDefinition {
   const stageflow = grantedStageflowTools(definition.tools.stageflow).filter((tool) => !isIdentityOnlyStageflowTool(tool));
   return {
     ...definition,
+    memories: undefined,
     tools: {
       ...definition.tools,
       builtin: [],

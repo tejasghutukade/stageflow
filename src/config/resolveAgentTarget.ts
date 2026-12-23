@@ -8,6 +8,7 @@ import type { EvalFile } from "../evals/types.js";
 import { grantedToolIds, parseAgentYaml, type AgentDefinition, type AgentIssue } from "./loadAgent.js";
 import { loadFailure, loadSuccess, type LoadIssue, type LoadOutcome } from "./loadOutcome.js";
 import { TOOL_META, STAGEFLOW_GRANT_PREFIX } from "../toolkit/meta.js";
+import { ATTACHED_MEMORY_TOOL_NAMES, READ_ONLY_MEMORY_TOOL_NAMES } from "../tools/memoryTools.js";
 
 export type AgentToolRisk =
   | "read"
@@ -60,6 +61,7 @@ function grantRisk(id: string): AgentToolRisk {
   if (id.startsWith(STAGEFLOW_GRANT_PREFIX)) {
     return TOOL_META[id.slice(STAGEFLOW_GRANT_PREFIX.length)]?.risk ?? "mcp_unknown";
   }
+  if ((ATTACHED_MEMORY_TOOL_NAMES as readonly string[]).includes(id)) return READ_ONLY_MEMORY_TOOL_NAMES.includes(id) ? "read" : "write";
   return "mcp_unknown";
 }
 

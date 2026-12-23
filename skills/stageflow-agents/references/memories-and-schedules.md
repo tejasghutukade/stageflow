@@ -57,7 +57,7 @@ The runtime also registers these tools on the session:
 | `read_memory_card` | Current card body |
 | `search_memory_cards` | Case-insensitive scan of keys and bodies. At most 20 hits, each a key plus a snippet |
 
-The tool gate allows a call only when the name is a grant id. These six names are not grant ids, and `approvals.ask_first` cannot name them (`agent.ask_first_not_granted`). A call is refused with "Tool read_memory is not granted to this agent." `assets/examples/morning_digest.agent.yaml` still tells the agent to read and replace its cover, because that is the job. Before a chat-test, tell the user the gate refuses those calls, so the digest cannot read or write the memory until the check allows them. Seed the cover with `write_memory` anyway. `bash` cannot read the store either; a command that names it is blocked.
+Attaching a memory grants these six tools to every session of the agent, so `approvals.ask_first` can name them (for example `replace_memory`). An agent without `memories` is refused them. Anonymous visitors on a public link never get them, even with `web_chat.public_tools: true`, and their sessions do not get the memory prompt either. Seed the cover with `write_memory` before a chat-test so the agent has something to read. `bash` cannot read the store; a command that names it is blocked.
 
 An id that is not attached returns `MEMORY_NOT_ATTACHED` from the tool, if the call is allowed.
 
