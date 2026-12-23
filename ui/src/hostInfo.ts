@@ -129,6 +129,12 @@ function load(): void {
     });
 }
 
+/** The Host's answer once `/api/host-info` has been asked (an empty answer if it failed), for code outside React. */
+export function loadHostInfo(): Promise<HostInfo> {
+  load();
+  return (loading ?? Promise.resolve()).then(() => current);
+}
+
 export function getHostInfo(): HostInfo {
   return current;
 }

@@ -105,6 +105,19 @@ import type {
 } from "./types";
 import { authorizationHeaders, notifyControlTokenRequired } from "./controlToken";
 
+/** A refused `api()` call: the Host's `error` as the message, with its status and `code`. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+
+  constructor(message: string, status: number, code: string | undefined) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -114,12 +127,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string; code?: unknown };
   if (res.status === 401) {
     notifyControlTokenRequired();
   }
   if (!res.ok) {
-    throw new Error(body.error ?? `Request failed (${res.status})`);
+    throw new ApiError(
+      body.error ?? `Request failed (${res.status})`,
+      res.status,
+      typeof body.code === "string" ? body.code : undefined,
+    );
   }
   return body;
 }

@@ -1,19 +1,35 @@
 import {
+  ApiError,
   fetchProviderAuth,
   fetchProviders,
   fetchProvidersDetect,
   type CredentialSource,
 } from "../api";
+import { capabilityAvailable, loadHostInfo } from "../hostInfo";
 import { countConfigured, needsFirstRun } from "./helpers";
 
 export type ProviderAuthReadiness = {
   ready: boolean;
   credentialSource?: CredentialSource;
   message?: string;
+  /** The Host supplies its models and does not offer provider setup, so nothing is checked here. */
+  setByHost?: true;
 };
 
 export async function loadProviderAuthReadiness(): Promise<ProviderAuthReadiness> {
-  const detect = await fetchProvidersDetect();
+  if (!capabilityAvailable(await loadHostInfo(), "provider_setup")) {
+    return { ready: true, setByHost: true };
+  }
+  let detect: Awaited<ReturnType<typeof fetchProvidersDetect>>;
+  try {
+    detect = await fetchProvidersDetect();
+  } catch (err) {
+    // Host info did not arrive, but the Host itself says it does not offer provider setup.
+    if (err instanceof ApiError && err.status === 403 && err.code === "capability_disabled") {
+      return { ready: true, setByHost: true };
+    }
+    throw err;
+  }
   const listed = await fetchProviders();
   const statuses = await Promise.all(
     listed.providers.map(async (provider) => {
