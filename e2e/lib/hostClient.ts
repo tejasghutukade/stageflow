@@ -1,3 +1,5 @@
+import { ProviderError } from "./verdict.js";
+
 export type Response<T> = { status: number; body: T };
 
 export class HostClient {
@@ -44,7 +46,10 @@ export class HostClient {
   private async expect<T>(method: string, path: string, body?: unknown, allow: number[] = []): Promise<T> {
     const res = await this.raw<T>(method, path, body);
     if (res.status >= 300 && !allow.includes(res.status)) {
-      throw new Error(`${method} ${path} returned ${res.status}: ${JSON.stringify(res.body).slice(0, 1500)}`);
+      const message = `${method} ${path} returned ${res.status}: ${JSON.stringify(res.body).slice(0, 1500)}`;
+      // Some calls run a model turn before they answer, and report its failure as their own.
+      const providerFailed = String((res.body as { error?: unknown })?.error ?? "").startsWith("provider error:");
+      throw providerFailed ? new ProviderError(message) : new Error(message);
     }
     return res.body;
   }

@@ -8,21 +8,17 @@ export function buildRunArgs(input: {
   name: string;
   volume: string;
   image: string;
-  projectDir: string;
   secretEnvNames: string[];
   env: Record<string, string>;
 }): string[] {
   return [
-    "run",
-    "-d",
+    "create",
     "--name",
     input.name,
     "-p",
     "127.0.0.1:0:3847",
     "-v",
     `${input.volume}:/data`,
-    "-v",
-    `${input.projectDir}:${CONTAINER_PROJECT_ROOT}`,
     ...input.secretEnvNames.flatMap((name) => ["-e", name]),
     ...Object.entries(input.env).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
     input.image,
@@ -63,10 +59,17 @@ export class Container {
     readonly volume: string,
   ) {}
 
-  async start(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  async start(args: string[], env: NodeJS.ProcessEnv, projectDir: string): Promise<void> {
     await docker(["volume", "create", this.volume]);
     await docker(args, { env });
+    await this.copyProject(projectDir);
+    await docker(["start", this.name]);
     await this.waitReady();
+  }
+
+  /** Copied, not mounted: a Docker Desktop mount can serve a rewritten file at its old size. */
+  async copyProject(projectDir: string): Promise<void> {
+    await docker(["cp", `${projectDir}/.`, `${this.name}:${CONTAINER_PROJECT_ROOT}`]);
   }
 
   /** The published port is ephemeral, so it changes on restart. */

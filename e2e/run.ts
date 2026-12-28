@@ -131,7 +131,6 @@ async function main(): Promise<number> {
         name: container.name,
         volume: container.volume,
         image: IMAGE,
-        projectDir: project.dir,
         secretEnvNames: Object.keys(secretEnv),
         env: {
           STAGEFLOW_ENSURE_PROJECT_ROOTS: CONTAINER_PROJECT_ROOT,
@@ -146,8 +145,14 @@ async function main(): Promise<number> {
         },
       }),
       { ...process.env, ...secretEnv },
+      project.dir,
     );
     log(`Host: ${container.url}`);
+
+    const useModel = async (model: string) => {
+      project.setModel(model);
+      await container.copyProject(project.dir);
+    };
 
     const context = (model: string): Ctx => ({
       client,
@@ -205,7 +210,7 @@ async function main(): Promise<number> {
         if (attempt.detail) result.reason = attempt.detail;
       } else if (scenario.id === "canary") {
         for (const rung of canaryCandidates(rungs, options.maxCostUsd > 0)) {
-          project.setModel(rung.model);
+          await useModel(rung.model);
           contexts.push(context(rung.model));
           result.attempts.push(await tryOnce(rung, () => scenario.run(contexts.at(-1)!)));
           log(`  canary ${rung.model}: ${result.attempts.at(-1)!.outcome}`);
@@ -230,7 +235,7 @@ async function main(): Promise<number> {
             });
           },
           attempt: async (rung) => {
-            project.setModel(rung.model);
+            await useModel(rung.model);
             contexts.push(context(rung.model));
             await scenario.run(contexts.at(-1)!);
           },

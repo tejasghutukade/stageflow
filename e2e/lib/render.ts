@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMap, isSeq, parseDocument } from "yaml";
 
@@ -72,7 +72,7 @@ function yamlFiles(dir: string): string[] {
   });
 }
 
-/** The container user differs from the host user, and stages and the Host write into the project. */
+/** `docker cp` keeps modes but not the owner the Host runs as, and stages and the Host write here. */
 function openPermissions(target: string): void {
   const stat = statSync(target);
   chmodSync(target, stat.isDirectory() ? 0o777 : stat.mode | 0o666);
@@ -104,15 +104,7 @@ export function buildProject(input: { repoRoot: string; dir: string; git?: boole
     setModel(model) {
       for (const [file, text] of originals) {
         const next = renderYaml(text, file, model);
-        // Skipping unchanged files keeps the host from needing to write ones the container replaced.
-        if (!lstatSync(file).isSymbolicLink() && readFileSync(file, "utf8") === next) continue;
-        // The container can write this tree, so never write through a link it may have planted.
-        if (!realpathSync(path.dirname(file)).startsWith(realpathSync(input.dir))) {
-          throw new Error(`${file} now resolves outside the e2e project`);
-        }
-        rmSync(file, { force: true });
-        writeFileSync(file, next, { flag: "wx" });
-        chmodSync(file, 0o666);
+        writeFileSync(file, renderYaml(text, file, model));
       }
     },
   };

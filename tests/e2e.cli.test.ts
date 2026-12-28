@@ -50,12 +50,12 @@ describe("buildRunArgs", () => {
       name: "n",
       volume: "v",
       image: "i",
-      projectDir: "/p",
       secretEnvNames: ["STAGEFLOW_PROVIDER_OPENROUTER_API_KEY"],
       env: {},
     });
     expect(args).toContain("STAGEFLOW_PROVIDER_OPENROUTER_API_KEY");
     expect(args.join(" ")).not.toContain("STAGEFLOW_PROVIDER_OPENROUTER_API_KEY=");
     expect(args).toContain("127.0.0.1:0:3847");
+    expect(args[0]).toBe("create");
   });
 });
