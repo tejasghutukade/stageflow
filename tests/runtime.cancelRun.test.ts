@@ -405,7 +405,76 @@ describe("runtime cancelRun", () => {
       const detail = await store.readRun(LOCAL_OWNER, started.runId);
       expect(detail.status).toBe("cancelled");
       expect(detail.stages.find((s) => s.stage_id === "decide")?.status).toBe("failed");
+      const gateEvents = await store.listStageEvents(LOCAL_OWNER, started.runId, "decide");
+      expect(gateEvents.filter((e) => e.event === "failed")).toHaveLength(1);
+      expect(gateEvents.find((e) => e.event === "failed")?.reason).toBe(OPERATOR_CANCEL_REASON);
+      for (const stage of detail.stages) {
+        if (stage.stage_id === "decide") continue;
+        expect(stage.status).toBe("skipped");
+        const events = await store.listStageEvents(LOCAL_OWNER, started.runId, stage.stage_id);
+        expect(events.some((e) => e.event === "failed")).toBe(false);
+        expect(events.some((e) => e.event === "skipped")).toBe(true);
+      }
     });
+  });
+
+  it("a stage that finishes during cancel still ends failed", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-finish-race-"));
+    const store = createRunStore({ rootDir: root });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: {
+        openStage() {
+          return {
+            async next() {
+              await gate;
+              return {
+                status: "completed" as const,
+                result: {
+                  ok: true as const,
+                  envelope: { status: "success" as const, summary: "late", artifacts: [] },
+                },
+              };
+            },
+            async close() {},
+          };
+        },
+        async runStage() {
+          await gate;
+          return {
+            ok: true as const,
+            envelope: { status: "success" as const, summary: "late", artifacts: [] },
+          };
+        },
+      },
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      pipeline: pipelinePath("single"),
+      task: SAMPLE_TASK,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "running";
+    });
+    const cancel = manager.cancelRun(started.runId, "stop mid-stage");
+    release();
+    expect((await cancel).ok).toBe(true);
+    await started.done.catch(() => undefined);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
+    expect(detail.status).toBe("cancelled");
+    expect(detail.stages.find((s) => s.stage_id === "clarify")?.status).toBe("failed");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
+    expect(events.some((e) => e.event === "succeeded")).toBe(false);
+    expect(events.find((e) => e.event === "failed")?.reason).toBe(OPERATOR_CANCEL_REASON);
   });
 
   it("is idempotent on already-cancelled runs", async () => {

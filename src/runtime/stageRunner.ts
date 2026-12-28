@@ -181,9 +181,18 @@ async function appendLifecycleEventAndPatchExecution(options: {
   const { store, runId, stageId, event, attemptCtx } = options;
   const attemptNum = attemptCtx?.attempt ?? 1;
   const attemptOpt = attemptCtx?.eventOptions();
+  if (event.event === "failed" || event.event === "succeeded") {
+    const meta = await store.readRunMeta(owner, runId).catch(() => undefined);
+    if (meta?.status === "cancelled") return;
+  }
   if (event.event === "failed") {
     const existing = await store.listStageEvents(owner, runId, stageId, attemptNum);
-    if (existing.some((entry) => entry.event === "failed")) return;
+    let lastStart = -1;
+    for (let i = 0; i < existing.length; i += 1) {
+      const name = existing[i]?.event;
+      if (name === "started" || name === "resumed") lastStart = i;
+    }
+    if (existing.slice(lastStart + 1).some((entry) => entry.event === "failed")) return;
   }
   await runEffect(
     Effect.gen(function* () {

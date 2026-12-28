@@ -1589,6 +1589,7 @@ export class RunManager {
     const halt = this.workGate.haltFor(runId);
     if (halt !== undefined) {
       halt.halted = true;
+      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
     }
 
     this.queuedIds.delete(runId);
@@ -1602,14 +1603,10 @@ export class RunManager {
       reason: trimmedReason,
     });
 
-    await this.terminalizeCancelledStages(owner, runId);
-
-    if (halt !== undefined) {
-      for (const abort of halt.stageAborts?.values() ?? []) abort.abort(OPERATOR_CANCEL_REASON);
-    }
     if (this.stageProcessLauncher !== undefined) {
       await this.stageProcessLauncher.cancelRun(runId);
     }
+    await this.terminalizeCancelledStages(owner, runId);
     await teardownRunBrowsers(
       this.browserSupport(),
       {
@@ -1632,23 +1629,13 @@ export class RunManager {
       const events = await this.options.store.listStageEvents(owner, runId, stage.stage_id);
       const status = stageStatusFromEvents(events);
       if (status === "pending") {
-        const latest = stageStatusFromEvents(
-          await this.options.store.listStageEvents(owner, runId, stage.stage_id),
-        );
-        if (latest !== "pending") continue;
         await this.options.store.appendStageEvent(owner, runId, stage.stage_id, { event: "skipped" });
         continue;
       }
       if (status !== "running" && status !== "waiting_for_input") {
         continue;
       }
-      const latestLive = stageStatusFromEvents(
-        await this.options.store.listStageEvents(owner, runId, stage.stage_id),
-      );
-      if (latestLive !== "running" && latestLive !== "waiting_for_input") {
-        continue;
-      }
-      const wasWaiting = latestLive === "waiting_for_input";
+      const wasWaiting = status === "waiting_for_input";
       await markStageInterrupted({
         owner,
         store: this.options.store,

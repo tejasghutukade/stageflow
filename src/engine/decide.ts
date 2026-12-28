@@ -1000,7 +1000,7 @@ export function decide(input: EnginePipeline, events: readonly StoredRunEvent[])
       dag.nodes
         .filter((n) => {
           const state = folded.instances.get(n.id)?.state;
-          return state === undefined || state === "pending" || state === "scheduled";
+          return state === undefined || state === "pending";
         })
         .map((n) => n.id),
     )) {
