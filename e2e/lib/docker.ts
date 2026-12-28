@@ -76,7 +76,7 @@ export class Container {
       try {
         const mapped = await docker(["port", this.name, "3847/tcp"]);
         this.url = `http://127.0.0.1:${mapped.split("\n")[0]!.split(":").pop()}`;
-        const res = await fetch(`${this.url}/livez`, { signal: AbortSignal.timeout(5000) });
+        const res = await fetch(`${this.url}/readyz`, { signal: AbortSignal.timeout(5000) });
         if (res.ok) return;
       } catch {
         // not up yet

@@ -237,7 +237,7 @@ async function main(): Promise<number> {
       await collect(scenario, contexts, result);
       // A broken build or boot spends no quota, and nothing runs without a working model.
       if (scenario.tier === 0 && result.verdict === "fail") gate = "a zero-model check failed";
-      if (scenario.id === "canary" && result.verdict !== "pass") gate = "no model passed the canary";
+      if (scenario.id === "canary" && result.verdict !== "pass") gate ??= "no model passed the canary";
     }
   } finally {
     const failed = results.some((r) => r.verdict === "fail");
