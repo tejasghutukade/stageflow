@@ -24,6 +24,8 @@ export type ReportData = {
   commit: string;
   models: { rungs: string[]; skipped: Array<{ model: string; reason: string }> };
   spentUsd: number;
+  /** Scenarios selected; more than `scenarios` means the run stopped early. */
+  planned: number;
   scenarios: ScenarioResult[];
 };
 
@@ -67,6 +69,7 @@ export function renderBrief(input: {
 }): string {
   const { report, host } = input;
   const open = report.scenarios.filter((s) => s.verdict !== "pass" || s.flaky);
+  const missing = report.planned - report.scenarios.length;
   return [
     "# End-to-end verification brief",
     "",
@@ -80,8 +83,13 @@ export function renderBrief(input: {
     "",
     "## To triage",
     "",
+    ...(missing > 0
+      ? [`The run stopped early: ${missing} of ${report.planned} scenarios never ran. Treat them as unverified.`]
+      : []),
     ...(open.length === 0
-      ? ["Nothing. Every scripted scenario passed."]
+      ? missing > 0
+        ? []
+        : ["Nothing. Every scripted scenario passed."]
       : open.map(
           (s) =>
             `- \`${s.id}\` (${s.verdict}${s.flaky ? ", flaky" : ""}): ${s.reason?.split("\n")[0] ?? "passed after a model miss"}\n` +

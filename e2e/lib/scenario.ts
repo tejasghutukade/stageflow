@@ -11,7 +11,7 @@ export type Ctx = {
   nonce: string;
   projectRoot: string;
   runIds: string[];
-  env: { webhookSecret: string; minScore: number };
+  env: { webhookSecret: string };
   repoRoot: string;
   usage: { costUsd: number; tokens: number };
 };
@@ -132,7 +132,7 @@ export async function drive(ctx: Ctx, runId: string, options: DriveOptions = {})
     },
     options.timeoutMs ?? 10 * 60_000,
     () => {
-      void ctx.client.raw("POST", `/api/runs/${runId}/cancel`, { reason: "e2e timeout" });
+      ctx.client.raw("POST", `/api/runs/${runId}/cancel`, { reason: "e2e timeout" }).catch(() => {});
       return new ModelMiss(`run ${runId} did not finish in time (status ${last?.status})`);
     },
   );
@@ -156,6 +156,11 @@ export function expectSucceeded(run: Run): Run {
     throw new ModelMiss(`stage ${stage.stage_id} reported failure: ${stage.envelope.summary}`);
   }
   throw errorForReason(failureReason(run), `run ${run.run_id} ${run.status}`);
+}
+
+/** For scenarios that expect some other state: a failed run is still judged by its own reason. */
+export function throwIfFailed(run: Run): Run {
+  return run.status === "failed" ? expectSucceeded(run) : run;
 }
 
 export async function runPipeline(

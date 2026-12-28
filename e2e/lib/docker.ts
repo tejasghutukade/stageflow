@@ -66,11 +66,11 @@ export class Container {
   async start(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
     await docker(["volume", "create", this.volume]);
     await docker(args, { env });
-    await this.waitLive();
+    await this.waitReady();
   }
 
   /** The published port is ephemeral, so it changes on restart. */
-  async waitLive(timeoutMs = 120_000): Promise<void> {
+  async waitReady(timeoutMs = 120_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       try {
@@ -83,12 +83,12 @@ export class Container {
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
-    throw new Error(`Host did not become live:\n${await this.logs(60)}`);
+    throw new Error(`Host did not become ready:\n${await this.logs(60)}`);
   }
 
   async restart(): Promise<void> {
     await docker(["restart", this.name]);
-    await this.waitLive();
+    await this.waitReady();
   }
 
   exec(command: string[], options: { workdir?: string } = {}) {

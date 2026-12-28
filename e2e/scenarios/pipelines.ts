@@ -1,4 +1,4 @@
-import { check, didAct, drive, expectInvocation, getRun, runPipeline, stage, startRun, task, until, type Ctx, type Run, type Scenario } from "../lib/scenario.js";
+import { check, didAct, drive, expectInvocation, expectSucceeded, getRun, runPipeline, stage, startRun, task, throwIfFailed, until, type Ctx, type Run, type Scenario } from "../lib/scenario.js";
 
 export const events = (run: Run, stageId: string): Array<Record<string, any>> => stage(run, stageId).events ?? [];
 
@@ -160,14 +160,13 @@ export const pipelineScenarios: Scenario[] = [
         5 * 60_000,
         () => new Error(`run ${runId} neither finished nor asked`),
       );
-      const prompt = stage(waiting, "ask").pending_prompt;
+      const prompt = stage(throwIfFailed(waiting), "ask").pending_prompt;
       didAct(prompt, "the stage never asked the operator");
       await ctx.container.restart();
       const after = stage(await getRun(ctx, runId), "ask");
       check(after.status === "waiting_for_input", `after restart the stage is ${after.status}`);
       check(after.pending_prompt?.id === prompt.id, "after restart the prompt changed");
-      const done = await drive(ctx, runId);
-      check(done.status === "succeeded", `answered run after restart ended ${done.status}: ${done.failed_reason}`);
+      expectSucceeded(await drive(ctx, runId));
     },
   },
   {
@@ -186,7 +185,7 @@ export const pipelineScenarios: Scenario[] = [
         5 * 60_000,
         () => new Error(`run ${runId} never started its command`),
       );
-      didAct(running.status === "running", "the stage finished before it could be cancelled");
+      didAct(throwIfFailed(running).status === "running", "the stage finished before it could be cancelled");
       await ctx.client.post(`/api/runs/${runId}/cancel`, { reason: "e2e cancel" });
       const run = await getRun(ctx, runId);
       check(run.status === "cancelled", `cancelled run is ${run.status}`);

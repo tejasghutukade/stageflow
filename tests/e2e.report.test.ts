@@ -31,6 +31,7 @@ describe("report", () => {
         commit: "abc",
         models: { rungs: [], skipped: [] },
         spentUsd: 0,
+        planned: 2,
         scenarios: [result("ok", "pass"), result("x", "fail", { reason: "boom sk-secret", evidence: [evidence] })],
       },
     });
@@ -39,6 +40,23 @@ describe("report", () => {
     expect(written).toContain(evidence);
     expect(existsSync(evidence)).toBe(true);
     expect(written + readFileSync(evidence, "utf8")).not.toContain("sk-secret");
+  });
+
+  it("does not claim everything passed when the run stopped early", () => {
+    const brief = renderBrief({
+      standing: "",
+      report: {
+        startedAt: "now",
+        suite: "full",
+        commit: "abc",
+        models: { rungs: [], skipped: [] },
+        spentUsd: 0,
+        planned: 3,
+        scenarios: [result("ok", "pass")],
+      },
+    });
+    expect(brief).toContain("2 of 3 scenarios never ran");
+    expect(brief).not.toContain("Every scripted scenario passed");
   });
 
   it("exits 1 for a failure, 3 for anything unproven and 0 otherwise", () => {

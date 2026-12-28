@@ -1,4 +1,4 @@
-import { check, didAct, drive, expectInvocation, projectQuery, runPipeline, startRun, task, type Ctx, type Scenario } from "../lib/scenario.js";
+import { check, didAct, drive, expectInvocation, expectSucceeded, projectQuery, runPipeline, startRun, task, type Ctx, type Scenario } from "../lib/scenario.js";
 import { errorForReason, ProviderError } from "../lib/verdict.js";
 import { calledTool, payload } from "./pipelines.js";
 
@@ -61,8 +61,7 @@ export const dataScenarios: Scenario[] = [
       check((await card(ctx, "notebook", key)) === first, "a second add overwrote the card");
 
       const updated = await startRun(ctx, "examples/memory/update-card.pipeline.yaml", task(ctx, "update", "Update the card", { key, note: second }));
-      const done = await drive(ctx, updated);
-      didAct(done.status === "succeeded", `update run ended ${done.status}: ${done.failed_reason}`);
+      expectSucceeded(await drive(ctx, updated));
       didAct((await card(ctx, "notebook", key)) === second, "the card was not updated");
       check((await card(ctx, "notebook", key, true)) === first, "the previous copy is missing or wrong");
     },

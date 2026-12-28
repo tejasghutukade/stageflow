@@ -13,7 +13,7 @@ import { run as runProcess } from "./lib/proc.js";
 import { buildProject, type Project } from "./lib/render.js";
 import { exitCodeFor, renderBrief, summaryLine, Writer, type ReportData, type ScenarioResult } from "./lib/report.js";
 import type { Ctx, Scenario } from "./lib/scenario.js";
-import { runAttempts, tryOnce, type Rung } from "./lib/verdict.js";
+import { canaryCandidates, gateAfter, judgeCanary, runAttempts, tryOnce, type Rung } from "./lib/verdict.js";
 import { SCENARIOS } from "./scenarios/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -21,6 +21,18 @@ const MIN_SCORE = 1;
 const UNUSED_MODEL = "openrouter/openai/gpt-oss-20b";
 
 const log = (line: string) => process.stdout.write(`${line}\n`);
+
+/** A failed usage lookup must not throw away a long run, so it yields undefined. */
+async function keyInfo(key: string): Promise<KeyInfo | undefined> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await getKeyInfo(key);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+  return undefined;
+}
 
 type Models = { key: string; start: KeyInfo; rungs: Rung[]; skipped: Array<{ model: string; reason: string }> };
 
@@ -103,6 +115,7 @@ async function main(): Promise<number> {
     commit: commit.slice(0, 12),
     models: { rungs: rungs.map((r) => r.model), skipped: models?.skipped ?? [] },
     spentUsd,
+    planned: selected.length,
     scenarios: results,
   });
   const save = () => writer.write("report.json", report());
@@ -143,7 +156,7 @@ async function main(): Promise<number> {
       nonce: randomBytes(4).toString("hex"),
       projectRoot: CONTAINER_PROJECT_ROOT,
       runIds: [],
-      env: { webhookSecret, minScore: MIN_SCORE },
+      env: { webhookSecret },
       repoRoot,
       usage: { costUsd: 0, tokens: 0 },
     });
@@ -191,33 +204,31 @@ async function main(): Promise<number> {
         result.verdict = attempt.outcome === "pass" ? "pass" : "fail";
         if (attempt.detail) result.reason = attempt.detail;
       } else if (scenario.id === "canary") {
-        const reference = rungs.find((r) => !r.free);
-        const candidates = rungs.filter((r) => r.free || (r === reference && options.maxCostUsd > 0));
-        for (const rung of candidates) {
+        for (const rung of canaryCandidates(rungs, options.maxCostUsd > 0)) {
           project.setModel(rung.model);
           contexts.push(context(rung.model));
           result.attempts.push(await tryOnce(rung, () => scenario.run(contexts.at(-1)!)));
           log(`  canary ${rung.model}: ${result.attempts.at(-1)!.outcome}`);
         }
-        const passed = new Set(result.attempts.filter((a) => a.outcome === "pass").map((a) => a.model));
-        const platform = result.attempts.find((a) => a.outcome === "platform_failure");
-        // A free model that fails the canary is dropped; paid ones stay as the fallback.
-        rungs = rungs.filter((r) => !r.free || passed.has(r.model));
-        result.verdict = platform ? "fail" : passed.size > 0 ? "pass" : "inconclusive";
-        const why = platform ?? result.attempts.find((a) => a.outcome !== "pass");
-        if (why?.detail) result.reason = why.detail;
+        const judged = judgeCanary(rungs, result.attempts);
+        rungs = judged.rungs;
+        result.verdict = judged.verdict;
+        if (judged.reason) result.reason = judged.reason;
       } else {
-        const info = await getKeyInfo(models!.key);
-        if ((info.free_model_daily_requests?.remaining ?? Infinity) < MIN_FREE_REQUESTS) rungs = rungs.filter((r) => !r.free);
+        const info = await keyInfo(models!.key);
+        if ((info?.free_model_daily_requests?.remaining ?? Infinity) < MIN_FREE_REQUESTS) rungs = rungs.filter((r) => !r.free);
         const outcome = await runAttempts({
           rungs,
           ...(scenario.requiresPaid ? { requiresPaid: true } : {}),
-          paidBlocked: async () =>
-            paidBlockedReason({
+          paidBlocked: async () => {
+            const now = await keyInfo(models!.key);
+            if (!now) return "OpenRouter usage is unavailable";
+            return paidBlockedReason({
               maxCostUsd: options.maxCostUsd,
               usageAtStart: models!.start.usage,
-              usageNow: (await getKeyInfo(models!.key)).usage,
-            }),
+              usageNow: now.usage,
+            });
+          },
           attempt: async (rung) => {
             project.setModel(rung.model);
             contexts.push(context(rung.model));
@@ -228,17 +239,16 @@ async function main(): Promise<number> {
         result.flaky = outcome.flaky;
         result.attempts = outcome.attempts;
         if (outcome.reason) result.reason = outcome.reason;
-        after = await getKeyInfo(models!.key);
-        const used = after.free_model_daily_requests?.used;
-        const before = info.free_model_daily_requests?.used;
+        after = await keyInfo(models!.key);
+        const used = after?.free_model_daily_requests?.used;
+        const before = info?.free_model_daily_requests?.used;
         if (used !== undefined && before !== undefined) result.freeRequests = used - before;
       }
       result.durationMs = Date.now() - started;
-      if (models) spentUsd = (after ?? (await getKeyInfo(models.key))).usage - models.start.usage;
+      const latest = models ? (after ?? (await keyInfo(models.key))) : undefined;
+      if (latest) spentUsd = latest.usage - models!.start.usage;
       await collect(scenario, contexts, result);
-      // A broken build or boot spends no quota, and nothing runs without a working model.
-      if (scenario.tier === 0 && result.verdict === "fail") gate = "a zero-model check failed";
-      if (scenario.id === "canary" && result.verdict !== "pass") gate ??= "no model passed the canary";
+      gate = gateAfter(scenario, result.verdict, gate);
     }
   } finally {
     const failed = results.some((r) => r.verdict === "fail");

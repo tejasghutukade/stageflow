@@ -48,6 +48,35 @@ export async function tryOnce(rung: Rung, attempt: () => Promise<void>): Promise
   }
 }
 
+/** Models the canary tries: every free one, and the reference when paid use is allowed. */
+export function canaryCandidates(rungs: Rung[], paidAllowed: boolean): Rung[] {
+  const reference = rungs.find((r) => !r.free);
+  return rungs.filter((r) => r.free || (r === reference && paidAllowed));
+}
+
+export function judgeCanary(rungs: Rung[], attempts: Attempt[]): { rungs: Rung[]; verdict: Verdict; reason?: string } {
+  const passed = new Set(attempts.filter((a) => a.outcome === "pass").map((a) => a.model));
+  const platform = attempts.find((a) => a.outcome === "platform_failure");
+  const reason = (platform ?? attempts.find((a) => a.outcome !== "pass"))?.detail;
+  return {
+    // A free model that fails the canary is dropped; paid ones stay as the fallback.
+    rungs: rungs.filter((r) => !r.free || passed.has(r.model)),
+    verdict: platform ? "fail" : passed.size > 0 ? "pass" : "inconclusive",
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/** Why the scenarios after this one must not run. The first reason wins. */
+export function gateAfter(
+  scenario: { id: string; tier: number },
+  verdict: Verdict | "skipped",
+  gate: string | undefined,
+): string | undefined {
+  if (gate !== undefined) return gate;
+  if (scenario.tier === 0 && verdict === "fail") return "a zero-model check failed";
+  return scenario.id === "canary" && verdict !== "pass" ? "no model passed the canary" : undefined;
+}
+
 export async function runAttempts(input: {
   rungs: Rung[];
   attempt: (rung: Rung) => Promise<void>;

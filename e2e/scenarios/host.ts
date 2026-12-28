@@ -33,7 +33,7 @@ export const hostScenarios: Scenario[] = [
       const env = await docker(["image", "inspect", IMAGE, "--format", "{{range .Config.Env}}{{println .}}{{end}}"]);
       const sha = /^STAGEFLOW_BUILD_SHA=(.+)$/m.exec(env)?.[1];
       check(sha, `${IMAGE} has no build SHA`);
-      const result = await run("bash", [script, "--image", IMAGE, "--readyz", "--check-build-sha"], {
+      const result = await run("bash", [script, "--image", `${IMAGE}-smoke`, "--readyz", "--check-build-sha"], {
         env: { ...process.env, STAGEFLOW_BUILD_SHA: sha },
         timeoutMs: 30 * 60_000,
       });

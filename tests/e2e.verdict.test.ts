@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { classifyReason, ModelMiss, ProviderError, runAttempts, type Rung } from "../e2e/lib/verdict.js";
+import { expectSucceeded, type Run } from "../e2e/lib/scenario.js";
+import {
+  canaryCandidates,
+  classifyReason,
+  gateAfter,
+  judgeCanary,
+  ModelMiss,
+  ProviderError,
+  runAttempts,
+  type Attempt,
+  type Rung,
+} from "../e2e/lib/verdict.js";
 
 const free1: Rung = { model: "openrouter/a:free", free: true };
 const free2: Rung = { model: "openrouter/b:free", free: true };
@@ -81,5 +92,57 @@ describe("runAttempts", () => {
     const s = script(undefined);
     await run(s, { requiresPaid: true });
     expect(s.seen).toEqual([ref.model]);
+  });
+});
+
+describe("expectSucceeded", () => {
+  const failed = (stage: object, extra: object = {}): Run => ({
+    run_id: "r",
+    status: "failed",
+    stages: [{ stage_id: "s", status: "failed", ...stage }],
+    ...extra,
+  });
+
+  it("classifies a failed run by who caused it", () => {
+    const ok: Run = { run_id: "r", status: "succeeded", stages: [] };
+    expect(expectSucceeded(ok)).toBe(ok);
+    expect(() => expectSucceeded(failed({ envelope: { status: "failure", summary: "boom" } }))).toThrow(ModelMiss);
+    expect(() => expectSucceeded(failed({}, { failed_reason: "provider error: Connection error." }))).toThrow(ProviderError);
+    expect(() =>
+      expectSucceeded(failed({ events: [{ event: "failed", reason: "missing emit_stage_envelope" }] })),
+    ).toThrow(ModelMiss);
+    let other: unknown;
+    try {
+      expectSucceeded(failed({}, { failed_reason: "database is locked" }));
+    } catch (error) {
+      other = error;
+    }
+    expect(other).toBeInstanceOf(Error);
+    expect(other).not.toBeInstanceOf(ModelMiss);
+    expect(other).not.toBeInstanceOf(ProviderError);
+  });
+});
+
+describe("canary policy", () => {
+  const attempt = (rung: Rung, outcome: Attempt["outcome"]): Attempt => ({ ...rung, outcome });
+
+  it("tries the free models and only the reference among the paid ones", () => {
+    expect(canaryCandidates(rungs, true)).toEqual([free1, free2, ref]);
+    expect(canaryCandidates(rungs, false)).toEqual([free1, free2]);
+  });
+
+  it("drops failing free models, keeps paid ones and lets a platform failure win", () => {
+    const judged = judgeCanary(rungs, [attempt(free1, "model_miss"), attempt(free2, "pass"), attempt(ref, "provider_error")]);
+    expect(judged.rungs).toEqual([free2, ref, paid2]);
+    expect(judged.verdict).toBe("pass");
+    expect(judgeCanary(rungs, [attempt(free1, "pass"), attempt(ref, "platform_failure")]).verdict).toBe("fail");
+    expect(judgeCanary(rungs, [attempt(free1, "provider_error")]).verdict).toBe("inconclusive");
+  });
+
+  it("stops later scenarios after a failed zero-model check or canary", () => {
+    expect(gateAfter({ id: "boot", tier: 0 }, "fail", undefined)).toMatch(/zero-model/);
+    expect(gateAfter({ id: "canary", tier: 1 }, "inconclusive", undefined)).toMatch(/canary/);
+    expect(gateAfter({ id: "canary", tier: 1 }, "skipped", "earlier")).toBe("earlier");
+    expect(gateAfter({ id: "artifacts", tier: 2 }, "fail", undefined)).toBeUndefined();
   });
 });

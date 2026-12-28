@@ -177,7 +177,7 @@ export const featureScenarios: Scenario[] = [
         session.body.spans?.some((s: any) => /add_memory_card/.test(s.name)),
         "the agent never called add_memory_card",
       );
-      check((await card(ctx, memory, `k-${ctx.nonce}`)) === `value ${ctx.nonce}`, "the card the agent added is not stored");
+      didAct((await card(ctx, memory, `k-${ctx.nonce}`)) === `value ${ctx.nonce}`, "the card the agent added is not stored");
     },
   },
   {
