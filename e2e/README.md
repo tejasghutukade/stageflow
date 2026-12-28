@@ -22,6 +22,8 @@ Only the repository's example catalogs are sent to the models. Free models may l
 
 ## Models and cost
 
+A full run takes roughly 300 model requests, so the 1000 free requests a day cover about three runs; after that it runs on paid models (measured at $0.09 for a full run on 2026-12-28).
+
 `models.yaml` lists free models, then paid ones. A run uses free models first and moves to paid ones when the free quota runs out or a free model cannot do the job. Paid spend stops at `--max-cost-usd` (default $0.50; `0` means free only).
 
 ## Results
