@@ -329,8 +329,9 @@ Workshop Author profile tools keep names like `write_pipeline` with `mode: creat
 | `get_stage` | `view`: `events`, `log`, `envelope`, `verification` |
 | `run_files` | `view`: `artifact`, `changes`, `diff`, `file` |
 | `wait_run` | Long-poll until terminal (`succeeded`, `failed`, `cancelled`) or waiting. A client disconnect aborts the wait, not the run. When the Host shuts down during the wait the call returns `status: 503`, `code: host_shutting_down` |
-| `stage_action` | `action`: `retry`, `resume`, `recover`, `stop_recovery` |
-| `cancel_run`, `abandon_stage` | Destructive cleanup |
+| `stage_action` | `action`: `retry`, `resume`, `recover`, `stop_recovery`. `retry` and `recover` return once the new attempt is scheduled; follow with `wait_run` or `list_waiting`. |
+| `cancel_run` | `runId`, `reason` (required, stored as `cancel_reason`). Never-started stages end `skipped`; stages that had started end `failed` with the cancel reason. |
+| `abandon_stage` | Destructive cleanup |
 | `delete_runs` | One `runId` or `gc: true` (+ `execute` to apply GC) |
 | `list_waiting` | `detail: full` (default) or `summary` |
 

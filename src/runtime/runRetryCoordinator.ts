@@ -396,6 +396,7 @@ export class RunRetryCoordinator {
     const priorRunStatus = metaStatus;
     let insertedForResume = false;
     let bumpedRunning = false;
+    let startedAttempt: number | undefined;
 
     try {
       if (!recoveryActive) {
@@ -436,6 +437,7 @@ export class RunRetryCoordinator {
         }
       }
       const execution = await store.createStageExecution(owner, runId, stageId);
+      startedAttempt = execution.attempt;
       await req.beforeAttemptStart?.(execution.attempt);
 
       const { meta, task, loaded, workspaceDir } = await loadRunContext(
@@ -487,6 +489,19 @@ export class RunRetryCoordinator {
         done: this.getOrchestrationPromise(runId),
       };
     } catch (err) {
+      if (
+        err instanceof RetryRootWaitTimeoutError &&
+        this.isActive(runId) &&
+        startedAttempt !== undefined
+      ) {
+        return {
+          ok: true,
+          runId,
+          stageId,
+          attemptIndex: startedAttempt,
+          done: this.getOrchestrationPromise(runId),
+        };
+      }
       await tracking.rollbackStartTracking(owner, runId, {
         insertedForResume,
         bumpedRunning,

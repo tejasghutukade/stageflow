@@ -993,6 +993,108 @@ describe("MCP Tier 1 operator parity", () => {
     );
   });
 
+  it("stage_action retry returns before a retried ask_operator stage is answered; list_waiting shows the gate", async () => {
+    const prompt = { kind: "free_text" as const, id: "prompt-1", message: "Name?" };
+    await withMcp(
+      scriptedFakeAgent([
+        {
+          type: "emit",
+          envelope: { status: "failure", summary: "clarify-fail", artifacts: [] },
+        },
+        {
+          type: "wait_then_emit",
+          waitRequests: [prompt],
+          envelope: { status: "success", summary: "clarify-ok", artifacts: [] },
+        },
+      ]),
+      async ({ base, store }) => {
+        const started = await mcpCall(base, "start_run", {
+          pipeline: netPipeline("single"),
+          task_path: "tasks/sample.task.yaml",
+        });
+        expect(started.isError).toBe(false);
+        const runId = started.payload.runId as string;
+        await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "failed");
+
+        const startedAt = Date.now();
+        const retried = await mcpCall(base, "stage_action", {
+          action: "retry",
+          runId,
+          stageId: "clarify",
+        });
+        expect(Date.now() - startedAt).toBeLessThan(1500);
+        expect(retried.isError).toBe(false);
+        expect(retried.payload).toEqual({
+          runId,
+          stageId: "clarify",
+          attemptIndex: 2,
+        });
+        await waitFor(async () => {
+          const listed = await mcpCall(base, "list_waiting", { runId });
+          return listed.isError === false && Array.isArray(listed.payload?.waiting) && listed.payload.waiting.length > 0;
+        });
+        const listed = await mcpCall(base, "list_waiting", { runId });
+        expect(listed.payload.waiting).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              runId,
+              stageId: "clarify",
+              waiting_kind: "free_text",
+              waiting_prompt_id: "prompt-1",
+            }),
+          ]),
+        );
+      },
+    );
+  });
+
+  it("SF_ENGINE=next stage_action retry returns before a retried ask_operator stage is answered", async () => {
+    const prompt = { kind: "free_text" as const, id: "prompt-1", message: "Name?" };
+    await withEnv({ SF_ENGINE: "next" }, async () => {
+      await withMcp(
+        scriptedFakeAgent([
+          {
+            type: "emit",
+            envelope: { status: "failure", summary: "clarify-fail", artifacts: [] },
+          },
+          {
+            type: "wait_then_emit",
+            waitRequests: [prompt],
+            envelope: { status: "success", summary: "clarify-ok", artifacts: [] },
+          },
+        ]),
+        async ({ base, store }) => {
+          const started = await mcpCall(base, "start_run", {
+            pipeline: netPipeline("single"),
+            task_path: "tasks/sample.task.yaml",
+          });
+          expect(started.isError).toBe(false);
+          const runId = started.payload.runId as string;
+          await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, runId)).status === "failed");
+          expect((await store.readRunMeta(LOCAL_OWNER, runId)).engine).toBe("next");
+
+          const startedAt = Date.now();
+          const retried = await mcpCall(base, "stage_action", {
+            action: "retry",
+            runId,
+            stageId: "clarify",
+          });
+          expect(Date.now() - startedAt).toBeLessThan(1500);
+          expect(retried.isError).toBe(false);
+          expect(retried.payload).toMatchObject({
+            runId,
+            stageId: "clarify",
+            attemptIndex: 2,
+          });
+          await waitFor(async () => {
+            const listed = await mcpCall(base, "list_waiting", { runId });
+            return listed.isError === false && Array.isArray(listed.payload?.waiting) && listed.payload.waiting.length > 0;
+          });
+        },
+      );
+    });
+  });
+
   it("rerun starts a new run from the same pipeline and task", async () => {
     await withMcp(successAgent(2), async ({ base, store }) => {
       const started = await mcpCall(base, "start_run", {

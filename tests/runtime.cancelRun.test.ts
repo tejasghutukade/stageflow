@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import {
   createCompletedOnlyStageHandle,
   type StagePort,
@@ -18,6 +19,7 @@ import {
   SAMPLE_TASK,
 } from "./helpers/fixturePaths.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { withEnv } from "./helpers/withEnv.js";
 
 const fixtures = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -239,6 +241,171 @@ describe("runtime cancelRun", () => {
     expect(answer.ok).toBe(false);
     if (answer.ok) return;
     expect(answer.status).toBe(409);
+  });
+
+  it("never-started successors of a cancelled gate all end skipped", async () => {
+    const prompt = {
+      kind: "free_text" as const,
+      id: "prompt-1",
+      message: "name?",
+    };
+    for (const pipeline of ["route-if-exclusive", "route-select-one"] as const) {
+      for (let i = 0; i < 5; i += 1) {
+        const root = await mkdtemp(path.join(tmpdir(), `sf-cancel-skip-${pipeline}-`));
+        const store = createRunStore({ rootDir: root });
+        const entry = pipeline === "route-if-exclusive" ? "decide" : "clarify";
+        const manager = new RunManager({
+          entryOwner: LOCAL_OWNER,
+          agent: scriptedFakeAgent([
+            {
+              type: "wait_then_emit",
+              waitRequests: [prompt],
+              envelope: { status: "success", summary: "ok", artifacts: [], payload: { branch: "branch-a" } },
+            },
+          ]),
+          store,
+          cwd: fixtures,
+        });
+        const started = await manager.startRun({
+          owner: LOCAL_OWNER,
+          pipeline: pipelinePath(pipeline),
+          task: SAMPLE_TASK,
+        });
+        expect(started.ok).toBe(true);
+        if (!started.ok) return;
+        await waitFor(async () => {
+          const detail = await store.readRun(LOCAL_OWNER, started.runId);
+          return detail.stages.find((s) => s.stage_id === entry)?.status === "waiting_for_input";
+        });
+        const result = await manager.cancelRun(started.runId, "stop waiting");
+        expect(result.ok).toBe(true);
+        await Promise.race([
+          started.done.catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
+        expect(detail.status).toBe("cancelled");
+        expect(detail.stages.find((s) => s.stage_id === entry)?.status).toBe("failed");
+        const gateEvents = await store.listStageEvents(LOCAL_OWNER, started.runId, entry);
+        expect(gateEvents.filter((e) => e.event === "failed")).toHaveLength(1);
+        expect(gateEvents.find((e) => e.event === "failed")?.reason).toBe(OPERATOR_CANCEL_REASON);
+
+        for (const stage of detail.stages) {
+          if (stage.stage_id === entry) continue;
+          expect(stage.status).toBe("skipped");
+          const events = await store.listStageEvents(LOCAL_OWNER, started.runId, stage.stage_id);
+          expect(events.some((e) => e.event === "failed")).toBe(false);
+          expect(events.some((e) => e.event === "skipped")).toBe(true);
+        }
+      }
+    }
+  }, 90_000);
+
+  it("retrying a cancelled gate re-opens its skipped successors", async () => {
+    const prompt = {
+      kind: "free_text" as const,
+      id: "prompt-1",
+      message: "name?",
+    };
+    const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-retry-"));
+    const store = createRunStore({ rootDir: root });
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: scriptedFakeAgent([
+        {
+          type: "wait_then_emit",
+          waitRequests: [prompt],
+          envelope: { status: "success", summary: "ok", artifacts: [], payload: { branch: "branch-a" } },
+        },
+        {
+          type: "emit",
+          envelope: { status: "success", summary: "retried", artifacts: [], payload: { branch: "branch-a" } },
+        },
+        {
+          type: "emit",
+          envelope: { status: "success", summary: "branch-a", artifacts: [] },
+        },
+      ]),
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      pipeline: pipelinePath("route-if-exclusive"),
+      task: SAMPLE_TASK,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "decide")?.status === "waiting_for_input";
+    });
+    expect((await manager.cancelRun(started.runId, "stop waiting")).ok).toBe(true);
+    await started.done.catch(() => undefined);
+
+    const cancelled = await store.readRun(LOCAL_OWNER, started.runId);
+    expect(cancelled.stages.find((s) => s.stage_id === "branch-a")?.status).toBe("skipped");
+    expect(cancelled.stages.find((s) => s.stage_id === "branch-b")?.status).toBe("skipped");
+
+    const retried = await manager.retryStage(started.runId, "decide", { awaitRoot: false });
+    expect(retried.ok).toBe(true);
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      const branchA = detail.stages.find((s) => s.stage_id === "branch-a")?.status;
+      return branchA === "pending" || branchA === "running" || branchA === "succeeded";
+    });
+    if (retried.ok) await retried.done;
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
+    expect(after.stages.find((s) => s.stage_id === "decide")?.status).toBe("succeeded");
+    expect(after.stages.find((s) => s.stage_id === "branch-a")?.status).toBe("succeeded");
+  });
+
+  it("SF_ENGINE=next never-started successors of a cancelled gate end skipped", async () => {
+    await withEnv({ SF_ENGINE: "next" }, async () => {
+      const prompt = {
+        kind: "free_text" as const,
+        id: "prompt-1",
+        message: "name?",
+      };
+      const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-next-skip-"));
+      const store = createRunStore({ rootDir: root });
+      const manager = new RunManager({
+        entryOwner: LOCAL_OWNER,
+        agent: scriptedFakeAgent([
+          {
+            type: "wait_then_emit",
+            waitRequests: [prompt],
+            envelope: { status: "success", summary: "ok", artifacts: [], payload: { branch: "branch-a" } },
+          },
+        ]),
+        store,
+        cwd: fixtures,
+        engine: "next",
+      });
+      const started = await manager.startRun({
+        owner: LOCAL_OWNER,
+        pipeline: pipelinePath("route-if-exclusive"),
+        task: SAMPLE_TASK,
+      });
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      await waitFor(async () => {
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
+        return detail.stages.find((s) => s.stage_id === "decide")?.status === "waiting_for_input";
+      });
+      expect((await manager.cancelRun(started.runId, "stop waiting")).ok).toBe(true);
+      await waitFor(async () => {
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
+        return (
+          detail.stages.find((s) => s.stage_id === "branch-a")?.status === "skipped" &&
+          detail.stages.find((s) => s.stage_id === "branch-b")?.status === "skipped"
+        );
+      });
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      expect(detail.status).toBe("cancelled");
+      expect(detail.stages.find((s) => s.stage_id === "decide")?.status).toBe("failed");
+    });
   });
 
   it("is idempotent on already-cancelled runs", async () => {

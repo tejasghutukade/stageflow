@@ -181,6 +181,10 @@ async function appendLifecycleEventAndPatchExecution(options: {
   const { store, runId, stageId, event, attemptCtx } = options;
   const attemptNum = attemptCtx?.attempt ?? 1;
   const attemptOpt = attemptCtx?.eventOptions();
+  if (event.event === "failed") {
+    const existing = await store.listStageEvents(owner, runId, stageId, attemptNum);
+    if (existing.some((entry) => entry.event === "failed")) return;
+  }
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
