@@ -57,6 +57,7 @@
     "unauthorizedHintShown": "host-constant"
   },
   "src/config/atomicWrite.ts": {
+    "atomicWriteCounter": "path-lock",
     "packageDirChains": "path-lock"
   },
   "src/config/hostLoginMcp.ts": {

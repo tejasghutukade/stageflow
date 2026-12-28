@@ -697,7 +697,11 @@ export async function createPipeline(
     };
   }
 
-  await ensureCatalogScanRoot(projectRoot, path.relative(projectRoot, pipelineDirectory));
+  const catalog = await ensureCatalogScanRoot(projectRoot, path.relative(projectRoot, pipelineDirectory));
+  if (catalog.warning !== undefined) {
+    await unlink(filePath).catch(() => {});
+    return { ok: false, status: 500, error: catalog.warning.message };
+  }
 
   const loadOutcome = await loadPipelineOutcome(relPath, { cwd: projectRoot });
   if (!loadOutcome.ok) {

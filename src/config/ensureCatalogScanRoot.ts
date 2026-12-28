@@ -140,18 +140,52 @@ function warningForKey(key: CatalogScanKey, directory: string): ValidationFindin
       category: "catalog",
     };
   }
+  if (key === "datasets") {
+    return {
+      severity: "warning",
+      code: "dataset.outside_dataset_root",
+      path: rel,
+      message: `Could not add ${rel} to catalog.datasets in stageflow.yaml, so it may not be listed. Add its folder to catalog.datasets.`,
+      category: "catalog",
+    };
+  }
+  if (key === "pipelines") {
+    return {
+      severity: "warning",
+      code: "pipeline.outside_pipeline_root",
+      path: rel,
+      message: `Could not add ${rel} to catalog.pipelines in stageflow.yaml, so it may not be listed. Add its folder to catalog.pipelines.`,
+      category: "catalog",
+    };
+  }
   return {
     severity: "warning",
-    code: "dataset.outside_dataset_root",
+    code: "task.outside_task_root",
     path: rel,
-    message: `Could not add ${rel} to catalog.datasets in stageflow.yaml, so it may not be listed. Add its folder to catalog.datasets.`,
+    message: `Could not add ${rel} to catalog.tasks in stageflow.yaml, so it may not be listed. Add its folder to catalog.tasks.`,
     category: "catalog",
   };
 }
 
 function warningForKeys(keys: readonly CatalogScanKey[], directory: string): ValidationFinding {
-  const key = keys.includes("triggers") ? "triggers" : keys.includes("evals") ? "evals" : "datasets";
+  const key =
+    keys.includes("triggers")
+      ? "triggers"
+      : keys.includes("evals")
+        ? "evals"
+        : keys.includes("datasets")
+          ? "datasets"
+          : keys.includes("pipelines")
+            ? "pipelines"
+            : "tasks";
   return warningForKey(key, directory);
+}
+
+function fsCode(error: unknown): string | undefined {
+  if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
 }
 
 async function ensureCatalogScanRootWork(
@@ -166,7 +200,10 @@ async function ensureCatalogScanRootWork(
   let text: string;
   try {
     text = await readFile(manifestPath, "utf8");
-  } catch {
+  } catch (err) {
+    if (fsCode(err) === "ENOENT" && keys.every((key) => isCovered(implicitDefaultEntries(key), root))) {
+      return { changed: false };
+    }
     return { changed: false, warning: warningForKeys(keys, directory) };
   }
 
@@ -201,7 +238,7 @@ async function ensureCatalogScanRootWork(
   return { changed: true };
 }
 
-function withManifestLock<T>(manifestPath: string, fn: () => Promise<T>): Promise<T> {
+export function withManifestFileLock<T>(manifestPath: string, fn: () => Promise<T>): Promise<T> {
   return runEffect(
     manifestLocks.withLock(
       manifestPath,
@@ -223,5 +260,5 @@ export async function ensureCatalogScanRoot(
   keys: readonly CatalogScanKey[] = ["pipelines", "tasks"],
 ): Promise<EnsureCatalogScanRootResult> {
   const manifestPath = manifestPathForProject(projectRoot);
-  return withManifestLock(manifestPath, () => ensureCatalogScanRootWork(projectRoot, directory, keys));
+  return withManifestFileLock(manifestPath, () => ensureCatalogScanRootWork(projectRoot, directory, keys));
 }

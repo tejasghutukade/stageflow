@@ -252,11 +252,12 @@ export async function createTrigger(
   }
 
   const stageflowCtx = await resolveStageflowContext(projectRoot);
+  const relDirForCheck = normalizeCatalogDir(path.relative(projectRoot, directory).replace(/\\/g, "/"));
   const triggerRoots =
     stageflowCtx.manifestStatus === "ok" && stageflowCtx.manifest !== null
       ? stageflowCtx.manifest.manifest.catalog.triggers
       : undefined;
-  const dirReject = triggerDirectoryRejected(normalizeCatalogDir(input.directory), triggerRoots);
+  const dirReject = triggerDirectoryRejected(relDirForCheck, triggerRoots);
   if (dirReject) {
     return { ok: false, status: 422, error: dirReject };
   }
@@ -311,7 +312,8 @@ export async function createTrigger(
         error: `Trigger id already exists (${relPath})`,
       };
     }
-    throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, status: 500, error: message };
   }
 
   const loadOutcome = await loadTriggerOutcome(filePath);

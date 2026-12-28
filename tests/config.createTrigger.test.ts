@@ -373,6 +373,53 @@ describe("createTrigger", () => {
       });
     }));
 
+  it("returns 422 when directory resolves to the project root via a parent segment", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - .\n  tasks:\n    - .\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const result = await createTrigger(root, {
+        directory: "triggers/..",
+        id: "parent-escape",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(422);
+      expect(result.error).toContain("project root");
+      await expect(readFile(path.join(root, "parent-escape.trigger.yaml"))).rejects.toThrow();
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
   it("returns 422 for directory . when catalog.triggers does not cover the project root", async () => {
     const { root, cleanup } = await initTempGitRepo();
     try {

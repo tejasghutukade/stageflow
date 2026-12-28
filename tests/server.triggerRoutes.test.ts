@@ -427,6 +427,39 @@ describe("trigger HTTP routes", () => {
     );
   });
 
+  it("POST /api/triggers without directory defaults to triggers/", async () => {
+    await withTriggerService(
+      {
+        ensureProject: true,
+        agent: scriptedFakeAgent([]),
+      },
+      async ({ root, service }) => {
+        const manifestPath = path.join(root, "stageflow.yaml");
+        await writeFile(
+          manifestPath,
+          "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+        );
+
+        const createdRes = await fetch(`${service.baseUrl}/api/triggers`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: triggerJson(root, {
+            id: "default-dir",
+            pipeline: "hello",
+            task: "my-task",
+            kind: "manual",
+          }),
+        });
+        expect(createdRes.status).toBe(201);
+        expect(await readFile(path.join(root, "triggers", "default-dir.trigger.yaml"), "utf8")).toContain(
+          "id: default-dir",
+        );
+        const manifest = await readFile(manifestPath, "utf8");
+        expect(manifest).toMatch(/triggers:\s*\n\s*- triggers/);
+      },
+    );
+  });
+
   it("POST /api/triggers/:id/fire on a disabled trigger returns 409 and does not create a run", async () => {
     await withTriggerService(
       {

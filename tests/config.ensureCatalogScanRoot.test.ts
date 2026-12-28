@@ -113,6 +113,12 @@ describe("ensureCatalogScanRoot", () => {
     expect(text).toMatch(/evals:\s*\n\s*- evals\n\s*- e2e/);
   });
 
+  it("does not warn when the manifest is missing and the implicit evals default already covers the folder", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-no-manifest-"));
+    const result = await ensureCatalogScanRoot(root, "evals", ["evals"]);
+    expect(result).toEqual({ changed: false });
+  });
+
   it("does not write the manifest when the directory is already covered by the implicit evals default", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-evals-covered-"));
     const manifestPath = path.join(root, "stageflow.yaml");
