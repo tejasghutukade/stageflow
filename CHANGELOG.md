@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.55] - 2026-12-28
+
+### Fixed
+- Docker Compose local builds now pass `STAGEFLOW_BUILD_SHA` as a build arg (default `unknown`; set with `STAGEFLOW_BUILD_SHA=$(git rev-parse HEAD)` so `/api/health` `build_sha` matches your checkout). ([#326](https://github.com/tejasghutukade/stageflow/issues/326))
+- `sf doctor`, `sf restore` integrity, and `/api/health` `published_version_count` no longer treat indexed stage artifacts (NULL `storage`) as missing store-backed content; `defineArtifactStoreConformance` checks `listStoredVersions` for this. ([#328](https://github.com/tejasghutukade/stageflow/issues/328))
+- `sf doctor` credentials checks now match Host boot: only non-empty `STAGEFLOW_PROVIDER_*_API_KEY` / `_FILE` values count; whitespace-only env values are ignored at boot and for eval judge env keys. Doctor now fails when both `_API_KEY` and `_API_KEY_FILE` are set for a provider and warns when a `_FILE` path is unreadable (provider ids only, never key material). ([#329](https://github.com/tejasghutukade/stageflow/issues/329))
+
 ## [0.73.54] - 2026-12-28
 
 ### Added
