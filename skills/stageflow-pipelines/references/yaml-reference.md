@@ -30,7 +30,7 @@ Exact keys, where each one may sit, and what the loader does with it. Every rule
 | Trigger | `<id>.trigger.yaml` | Under a `catalog.triggers` root. See [capabilities.md](capabilities.md#triggers). |
 | Project MCP | `.mcp.json` at the project root | Server names that stage `mcp:` lists refer to. |
 
-Ids: lowercase kebab case, `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. `sf validate` accepts `Stage_A`. The console create APIs and MCP `write_stage` with `mode: create` and `no_pipeline: true` and `write_task` with `mode: create` and `no_pipeline: true` reject it. `write_pipeline` with `mode: create`, `write_stage` with `mode: create` and `write_task` with `mode: create` do not. Always use kebab case.
+Ids: lowercase kebab case, `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. `sf validate` accepts `Stage_A`. The console create APIs and MCP standalone `write_stage` (`pipeline_directory`) and standalone `write_task` (no `path`) reject it. `write_pipeline` with `mode: create`, pipeline-backed `write_stage` with `mode: create` and pipeline-backed `write_task` with `mode: create` do not. Always use kebab case.
 
 ## Manifest: stageflow.yaml
 
@@ -88,7 +88,7 @@ A stage entry in `stages:` is either inline (wiring and body together) or a `use
 | `checkout_context` | `true` loads checkout context into the stage. Body only; needs a task checkout binding at run time. |
 | `gate_kinds` | Turns on `ask_operator` with these kinds. |
 | `verify` | List of checks. |
-| `timeout_ms` | Positive integer per attempt. No default: omitted means no limit. |
+| `timeout_ms` | Positive integer per attempt. No default: omitted means no wall-clock limit. Pi stages still stall after `STAGEFLOW_STAGE_STALL_SECONDS` of model silence (default 180). |
 | `skill` | One Pi skill name. Body only. |
 | `mcp` | List of MCP server names. |
 | `secrets` | List of secret names or `{ name, as: env }`. |
@@ -223,7 +223,7 @@ Publishing is separate from the envelope `artifacts` string list (indexing) and 
 - **Model precedence:** stage `model`, then pipeline `model`, then `stageflow.yaml` `model`. None at all is `stage.missing_model`. The validator does not check that the model id is configured on the Host; a placeholder passes.
 - `pipeline.model_applies` is an informational warning on every pipeline whose model fills stages.
 - **Independence** sets what happens when a turn ends without an accepted envelope. `persistent` (the default) treats a quiet turn as a continuation and reminds the stage to keep working. `strict` gives a short reminder budget and lets the stage give up with a failure envelope sooner. `open` behaves like `persistent` and also tells the stage, when an approach fails, to try another one with the tools it has. Precedence: stage, pipeline, manifest, then `persistent`.
-- **timeout_ms** is the only per-attempt budget in YAML (no default; omitted means no limit). Set it to cap a stage. There is no cost budget in pipeline YAML.
+- **timeout_ms** is the only per-attempt wall-clock budget in YAML (no default; omitted means no wall-clock limit). Set it to cap a stage. Independently, Pi stages fail if the model is silent for `STAGEFLOW_STAGE_STALL_SECONDS` (default 180; `0` off). A stall is resumable like a timeout. The Claude backend has no stall watchdog. There is no cost budget in pipeline YAML.
 
 ## Task file
 

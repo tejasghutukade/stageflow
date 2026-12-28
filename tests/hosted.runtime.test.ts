@@ -632,6 +632,10 @@ stages:
       event.type === "run.succeeded" || event.type === "run.failed" || event.type === "run.cancelled",
     );
     expect(terminals.map((event) => event.type)).toEqual(["run.cancelled"]);
+    expect(duringResult.runId).toEqual(expect.any(String));
+    const cancelledRun = await during.store.readRun(LOCAL_OWNER, duringResult.runId!);
+    expect(cancelledRun.stages.find((stage) => stage.stage_id === "work")?.status).toBe("failed");
+    expect(duringSink.events.some((event) => event.type === "stage.failed")).toBe(true);
   });
 
   it("keeps a single terminal event when cancellation races completion", async () => {

@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 
+export type SecretFromEnvErrorKind = "conflict" | "unreadable";
+
 export class SecretFromEnvError extends Error {
   readonly code = "config_invalid";
-  constructor(message: string) {
+  readonly kind?: SecretFromEnvErrorKind;
+  constructor(message: string, kind?: SecretFromEnvErrorKind) {
     super(message);
     this.name = "SecretFromEnvError";
+    this.kind = kind;
   }
 }
 
@@ -24,6 +28,7 @@ export function readSecretFromEnvOrFile(
   if (hasPlain && hasFile) {
     throw new SecretFromEnvError(
       `Set only one of ${name} or ${fileKey}, not both`,
+      "conflict",
     );
   }
   if (hasFile) {
@@ -33,6 +38,7 @@ export function readSecretFromEnvOrFile(
       const detail = err instanceof Error ? err.message : String(err);
       throw new SecretFromEnvError(
         `Failed to read ${fileKey}=${filePath}: ${detail}`,
+        "unreadable",
       );
     }
   }

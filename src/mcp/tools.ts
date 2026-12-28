@@ -11,7 +11,7 @@ import { registerEvalTools } from "./evalTools.js";
 import { registerTriggerTools } from "./triggerTools.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
-import { DEFAULT_TIMEOUT_MS, waitRun } from "../runread/waitRun.js";
+import { waitRun } from "../runread/waitRun.js";
 
 import { registerAgentTools } from "./agentTools.js";
 import { registerArtifactTools } from "./artifactTools.js";
@@ -108,17 +108,11 @@ export function registerMcpTools(
     "wait_run",
     {
       description:
-        "Long-poll until a run is waiting for HITL and/or terminal (succeeded/failed/cancelled), or timeout_ms. until=any (default) wakes on waiting or terminal. Abort cancels this wait, not the run. notifications/progress when _meta.progressToken is set.",
+        "Long-poll until a run is waiting and/or terminal, or timeout_ms (default 60000, max 240000). until any (default), waiting, or terminal. Abort cancels the wait, not the run.",
       inputSchema: z.object({
         runId: z.string(),
-        timeout_ms: z
-          .number()
-          .optional()
-          .describe(`Wait budget in ms (default ${DEFAULT_TIMEOUT_MS}, max 240000)`),
-        until: z
-          .enum(["any", "waiting", "terminal"])
-          .optional()
-          .describe('Wake predicate: "any" (default), "waiting", or "terminal"'),
+        timeout_ms: z.number().optional(),
+        until: z.enum(["any", "waiting", "terminal"]).optional(),
       }),
     },
     async ({ runId, timeout_ms, until }, ctx) => {

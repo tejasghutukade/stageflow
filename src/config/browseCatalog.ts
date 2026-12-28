@@ -11,7 +11,8 @@ import {
   type CatalogManifestStatus,
   type StageflowContext,
 } from "../project/resolveStageflowContext.js";
-import { scanCatalogPaths } from "./scanCatalogPaths.js";
+import { scanCatalogPaths, type CatalogPathKind } from "./scanCatalogPaths.js";
+import type { ValidationFinding } from "./validateCatalog.js";
 
 export type TaskListing = {
   path: string;
@@ -97,6 +98,48 @@ function catalogReady(ctx: CatalogContext): ctx is CatalogContext & {
   manifest: LoadedManifest;
 } {
   return ctx.manifestStatus === "ok" && ctx.projectRoot !== null && ctx.manifest !== null;
+}
+
+function repoRelForWarning(projectRoot: string, absFilePath: string): string {
+  return path.relative(projectRoot, absFilePath).replace(/\\/g, "/").replace(/^\.\/+/, "");
+}
+
+export async function catalogScanListingWarning(
+  manifest: LoadedManifest,
+  kind: CatalogPathKind,
+  absFilePath: string,
+): Promise<ValidationFinding | undefined> {
+  const scanned = await scanCatalogPaths(manifest, kind);
+  const target = path.resolve(absFilePath);
+  if (scanned.some((entry) => path.resolve(entry) === target)) {
+    return undefined;
+  }
+  const rel = repoRelForWarning(manifest.projectRoot, absFilePath);
+  if (kind === "trigger") {
+    return {
+      severity: "warning",
+      code: "trigger.outside_trigger_root",
+      path: rel,
+      message: `${rel} is not discovered by the catalog scan (missing triggers root, catalog.exclude, or filename pattern), so it will not be listed or fired.`,
+      category: "catalog",
+    };
+  }
+  if (kind === "eval") {
+    return {
+      severity: "warning",
+      code: "eval.outside_eval_root",
+      path: rel,
+      message: `${rel} is not discovered by the catalog scan (missing evals root, catalog.exclude, or filename pattern), so it will not be listed.`,
+      category: "catalog",
+    };
+  }
+  return {
+    severity: "warning",
+    code: "dataset.outside_dataset_root",
+    path: rel,
+    message: `${rel} is not discovered by the catalog scan (missing datasets root, catalog.exclude, or filename pattern), so it will not be listed.`,
+    category: "catalog",
+  };
 }
 
 export async function getCatalogScanPaths(

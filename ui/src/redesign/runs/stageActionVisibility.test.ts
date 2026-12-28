@@ -110,6 +110,14 @@ describe("stageActionVisibility", () => {
     expect(
       stageActionVisibility({
         status: "failed",
+        events: [{ event: "failed", reason: "stage stalled: no model output for 180s" }],
+        retryBlocked: false,
+        ...wired,
+      }),
+    ).toMatchObject({ showResume: true, showRetry: true, retryDisabled: false });
+    expect(
+      stageActionVisibility({
+        status: "failed",
         events: [{ event: "failed", reason: "missing emit_stage_envelope" }],
         retryBlocked: false,
         hasRetry: false,

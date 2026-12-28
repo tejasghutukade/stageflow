@@ -484,7 +484,7 @@ export class SqliteArtifactStore implements ArtifactStorePort {
       .prepare(
         `SELECT key, version, content_hash, relative_path, manifest_json
          FROM artifact_versions
-         WHERE owner_scope = ? AND COALESCE(storage, 'store') = 'store'`,
+         WHERE owner_scope = ? AND storage = 'store'`,
       )
       .all(owner.id) as StoredVersionRow[];
   }

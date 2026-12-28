@@ -60,9 +60,11 @@ export async function assertBaseHash(filePath: string, baseHash: string): Promis
   return current;
 }
 
+let atomicWriteCounter = 0;
+
 export async function writeFileAtomic(filePath: string, text: string): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}`;
+  const tmp = `${filePath}.tmp-${process.pid}-${atomicWriteCounter++}-${randomBytes(4).toString("hex")}`;
   try {
     await writeFile(tmp, text, "utf8");
     await rename(tmp, filePath);

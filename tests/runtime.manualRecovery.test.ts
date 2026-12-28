@@ -550,4 +550,60 @@ describe("manual completion recovery", () => {
       await closeServer(mcpStarted.server);
     }
   });
+
+  it("MCP recover returns before a recovered ask_operator stage is answered", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-manual-mcp-recover-wait-"));
+    const pipeline = await writeTargetManualRecoveryCatalog(root);
+    const store = createRunStore({ rootDir: root });
+    const parked = await failFirstAttempt(store, root, pipeline);
+    const prompt = { kind: "free_text" as const, id: "prompt-1", message: "Name?" };
+    const mcpAgent = scriptedFakeAgent([
+      {
+        type: "wait_then_emit",
+        waitRequests: [prompt],
+        envelope: {
+          status: "success",
+          summary: "recovered",
+          artifacts: [],
+          checklist_attestations: [{ check_id: "self-review", items: ["Tests pass"] }],
+        },
+      },
+    ]);
+    const mcpStarted = await startUiServer({
+      agent: mcpAgent,
+      cwd: root,
+      rootDir: root,
+      store,
+      port: 0,
+      uiDistDir: path.join(root, "missing-ui"),
+      mcpStateless: true,
+    });
+    const mcpAddress = mcpStarted.server.address();
+    if (!mcpAddress || typeof mcpAddress === "string") {
+      throw new Error("expected TCP address");
+    }
+    const mcpBase = `http://127.0.0.1:${mcpAddress.port}`;
+    try {
+      const startedAt = Date.now();
+      const recovered = await mcpCall(mcpBase, "stage_action", {
+        action: "recover",
+        runId: parked.runId,
+        stageId: "implement",
+        guidance: "Ask, then finish.",
+      });
+      expect(Date.now() - startedAt).toBeLessThan(1500);
+      expect(recovered.isError).toBe(false);
+      expect(recovered.payload).toMatchObject({
+        runId: parked.runId,
+        stageId: "implement",
+        attemptIndex: 2,
+      });
+      await waitFor(async () => {
+        const detail = await store.readRun(LOCAL_OWNER, parked.runId);
+        return detail.stages.find((s) => s.stage_id === "implement")?.status === "waiting_for_input";
+      });
+    } finally {
+      await closeServer(mcpStarted.server);
+    }
+  });
 });

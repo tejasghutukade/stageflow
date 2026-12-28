@@ -150,4 +150,32 @@ describe("function routes", () => {
     expect(tested.status).toBe(200);
     expect(tested.body).toMatchObject({ ok: true, kind: "test", value: { passed: true } });
   });
+
+  it("accepts args on POST test for tool-kind functions", async () => {
+    const { call } = await open();
+    const toolSource = `export default function execute(context) {
+  return context.input.a + context.input.b;
+}`;
+    await call("POST", "/api/functions", {
+      definition: {
+        id: "adder",
+        name: "Adder",
+        kind: "tool",
+        tool_name: "adder",
+        tool_description: "Adds",
+        input_schema: {
+          type: "object",
+          properties: { a: { type: "number" }, b: { type: "number" } },
+          required: ["a", "b"],
+          additionalProperties: false,
+        },
+        source: toolSource,
+        capabilities: [],
+        bindings: [],
+      },
+    });
+    const tested = await call("POST", "/api/functions/adder/test", { args: { a: 4, b: 8 } });
+    expect(tested.status).toBe(200);
+    expect(tested.body).toMatchObject({ ok: true, value: 12 });
+  });
 });

@@ -21,6 +21,9 @@
 # command is `sf ui` intentionally (console + MCP on the same Host).
 # Image CMD remains `sf mcp`; override only for a UI-less Host.
 #
+# Bake git SHA into the image (otherwise build_sha is unknown):
+#   STAGEFLOW_BUILD_SHA=$(git rev-parse HEAD) docker compose up --build -d
+#
 # Stage file tools (read, write, edit, bash) run in stageflow-bash when you
 # also use docker-compose.sandbox.yml — see docs/docker.md.
 
@@ -33,6 +36,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        STAGEFLOW_BUILD_SHA: ${STAGEFLOW_BUILD_SHA:-unknown}
     image: ghcr.io/tejasghutukade/stageflow:local
     command: ["sf", "ui"]
     ports:

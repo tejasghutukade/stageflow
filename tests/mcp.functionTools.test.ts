@@ -39,19 +39,23 @@ type RecordedTool = {
   handler: (args: Record<string, unknown>, ctx: unknown) => unknown;
 };
 
-function record(deps: McpToolDeps): RecordedTool[] {
+type RecordedToolConfig = { description?: string; inputSchema?: ZodType };
+
+function record(deps: McpToolDeps): { tools: RecordedTool[]; configs: Map<string, RecordedToolConfig> } {
   const tools: RecordedTool[] = [];
+  const configs = new Map<string, RecordedToolConfig>();
   const recorder = {
     registerTool(
       name: string,
-      _config: { description?: string; inputSchema?: ZodType },
+      config: RecordedToolConfig,
       handler: RecordedTool["handler"],
     ) {
+      configs.set(name, config);
       tools.push({ name, handler });
     },
   };
   registerFunctionTools(recorder as unknown as McpServer, deps);
-  return tools;
+  return { tools, configs };
 }
 
 async function call(tools: RecordedTool[], name: string, args: Record<string, unknown>) {
@@ -81,8 +85,8 @@ describe("function MCP tools", () => {
     closers.push(() => connection.close());
     const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
     const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
-    const tools = record({ cwd: project, store, functionService: service, functionInvoker } as McpToolDeps);
-    return { project, tools };
+    const recorded = record({ cwd: project, store, functionService: service, functionInvoker } as McpToolDeps);
+    return { project, tools: recorded.tools, configs: recorded.configs };
   }
 
   it("creates, conflicts, duplicates, refuses a referenced delete, and tests the saved revision", async () => {
@@ -316,7 +320,7 @@ describe("function MCP tools", () => {
     const service = new FunctionService({ store: new SqliteFunctionStore(connection) });
     const functionInvoker = createFunctionInvoker({ store: new SqliteFunctionStore(connection), env: {}, stageflowHome: home });
     await service.create(repoB, definition("remote_only"), { source: "api", author: "test" });
-    const tools = record({ cwd: nested, store, functionService: service, functionInvoker } as McpToolDeps);
+    const { tools } = record({ cwd: nested, store, functionService: service, functionInvoker } as McpToolDeps);
 
     const local = await call(tools, "save_function", { mode: "create", definition: definition("local_only") });
     expect(local.isError).toBe(false);
@@ -358,5 +362,64 @@ describe("function MCP tools", () => {
     const tested = await call(tools, "test_function", { id: "remote_only", project_root: repoB });
     expect(tested.isError).toBe(false);
     expect(tested.payload).toMatchObject({ ok: true, kind: "test", value: { passed: true } });
+  });
+
+  it("test_function documents input and supports args for tool-kind functions", async () => {
+    const { project, tools, configs } = await open();
+    const addSource = `export default function execute(context) {
+  return context.input.a + context.input.b;
+}`;
+    const created = await call(tools, "save_function", {
+      mode: "create",
+      definition: {
+        id: "adder",
+        name: "Adder",
+        kind: "tool",
+        tool_name: "adder",
+        tool_description: "Adds",
+        input_schema: {
+          type: "object",
+          properties: { a: { type: "number" }, b: { type: "number" } },
+          required: ["a", "b"],
+          additionalProperties: false,
+        },
+        source: addSource,
+        capabilities: [],
+        bindings: [],
+      },
+    });
+    expect(created.isError).toBe(false);
+
+    expect(configs.get("test_function")?.description).toMatch(/whole context/i);
+
+    const nested = await call(tools, "test_function", {
+      id: "adder",
+      input: { input: { a: 17, b: 25 } },
+    });
+    expect(nested.isError).toBe(false);
+    expect(nested.payload).toMatchObject({ ok: true, value: 42 });
+
+    const flat = await call(tools, "test_function", { id: "adder", args: { a: 17, b: 25 } });
+    expect(flat.isError).toBe(false);
+    expect(flat.payload).toMatchObject({ ok: true, value: 42 });
+
+    const both = await call(tools, "test_function", {
+      id: "adder",
+      args: { a: 1, b: 2 },
+      input: { input: { a: 1, b: 2 } },
+    });
+    expect(both.isError).toBe(false);
+    expect(both.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
+
+    const invalidArgs = await call(tools, "test_function", { id: "adder", args: { a: 1 } });
+    expect(invalidArgs.isError).toBe(false);
+    expect(invalidArgs.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
+
+    await call(tools, "save_function", { mode: "create", definition: definition("score") });
+    const argsOnVerify = await call(tools, "test_function", { id: "score", args: { a: 1 } });
+    expect(argsOnVerify.isError).toBe(false);
+    expect(argsOnVerify.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
+
+    void project;
   });
 });

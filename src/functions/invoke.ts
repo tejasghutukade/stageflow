@@ -28,6 +28,7 @@ import { agentProjectKey } from "../agents/store.js";
 import type { FunctionStorePort } from "./storePort.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { FunctionService } from "./service.js";
+import { argumentError, toolContext } from "./toolCall.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
 import type { FunctionInvokeResult, JsonObject, JsonValue } from "./protocol.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -40,6 +41,7 @@ export type FunctionTestMocks = {
 export type FunctionTestInput = {
   source?: string;
   input?: unknown;
+  args?: unknown;
   real?: boolean;
   mocks?: FunctionTestMocks;
   timeoutMs?: number;
@@ -149,21 +151,41 @@ export class FunctionInvoker {
 
   async test(projectRoot: string, functionId: string, input: FunctionTestInput = {}): Promise<FunctionRunView> {
     const detail = await this.service.get(projectRoot, functionId);
-    if (!detail.definition) throw new FunctionError("function.invalid", "Fix the function file before testing it", { issues: detail.issues });
+    const definition = detail.definition;
+    if (!definition) throw new FunctionError("function.invalid", "Fix the function file before testing it", { issues: detail.issues });
     const real = input.real === true;
-    const source = typeof input.source === "string" ? input.source : detail.definition.source;
+    const testRefused = (code: string, message: string) =>
+      this.refused(projectRoot, definition, detail.revision, code, message, {
+        historyKind: "test",
+        real,
+      });
+    if (input.args !== undefined && input.input !== undefined) {
+      return testRefused("invalid_input", "Provide either input or args, not both");
+    }
+    if (input.args !== undefined && definition.kind !== "tool") {
+      return testRefused("invalid_input", "args is only valid for tool-kind functions");
+    }
+    let context: unknown = input.input;
+    if (input.args !== undefined) {
+      const invalid = argumentError(definition, input.args);
+      if (invalid && !invalid.ok) {
+        return testRefused(invalid.code, invalid.text);
+      }
+      context = toolContext(functionId, input.args, undefined);
+    }
+    const source = typeof input.source === "string" ? input.source : definition.source;
     const revision = typeof input.source === "string" ? null : detail.revision;
     const roots = real ? projectRoots(projectRoot) : await mockRoots(input.mocks);
     try {
       return await this.execute({
         projectRoot,
-        definition: detail.definition,
+        definition,
         source,
         revision,
         historyKind: "test",
-        grants: grantsForDefinition(detail.definition),
-        context: input.input,
-        timeoutMs: input.timeoutMs ?? detail.definition.timeout_ms,
+        grants: grantsForDefinition(definition),
+        context,
+        timeoutMs: input.timeoutMs ?? definition.timeout_ms,
         memoryLimitBytes: input.memoryLimitBytes,
         real,
         env: real ? this.env : mockEnvironment(input.mocks),
@@ -252,16 +274,20 @@ export class FunctionInvoker {
     revision: number | null,
     code: string,
     message: string,
-    sourceHash = functionSourceHash(definition.source),
+    opts: {
+      sourceHash?: string;
+      historyKind?: FunctionInvocationKind;
+      real?: boolean;
+    } = {},
   ): Promise<FunctionRunView> {
     return this.finish(projectRoot, {
       definition,
-      sourceHash,
+      sourceHash: opts.sourceHash ?? functionSourceHash(definition.source),
       revision,
-      historyKind: historyKind(definition.kind),
+      historyKind: opts.historyKind ?? historyKind(definition.kind),
       started: Date.now(),
       result: { ok: false, code, message, logs: "", logsTruncated: false },
-      real: true,
+      real: opts.real ?? true,
     });
   }
 

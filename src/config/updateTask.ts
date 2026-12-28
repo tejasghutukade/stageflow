@@ -20,6 +20,7 @@ type OptionalKey = (typeof OPTIONAL_KEYS)[number];
 export type UpdateTaskInput = {
   goal: string;
   optional: Partial<Record<OptionalKey, string | null>>;
+  input?: Record<string, unknown> | null;
 };
 
 export type UpdateTaskParseError = {
@@ -62,7 +63,17 @@ export function parseUpdateTaskBody(body: unknown): UpdateTaskInput | UpdateTask
     }
     optional[key] = value;
   }
-  return { goal: body.goal, optional };
+  const result: UpdateTaskInput = { goal: body.goal, optional };
+  if (Object.hasOwn(body, "input")) {
+    const taskInput = body.input;
+    if (taskInput === null) result.input = null;
+    else if (taskInput === undefined) {
+      /* omit */
+    } else if (!isPlainObject(taskInput)) {
+      return { ok: false, status: 400, error: "input must be an object" };
+    } else result.input = taskInput;
+  }
+  return result;
 }
 
 export async function updateTask(
@@ -119,6 +130,11 @@ export async function updateTask(
     const value = options.input.optional[key];
     if (value === null || value === "") doc.delete(key);
     else doc.set(key, value);
+  }
+  if (Object.hasOwn(options.input, "input")) {
+    const taskInput = options.input.input;
+    if (taskInput === null) doc.delete("input");
+    else if (taskInput !== undefined) doc.set("input", taskInput);
   }
   const patched = doc.toString();
   const text = patched.endsWith("\n") ? patched : `${patched}\n`;

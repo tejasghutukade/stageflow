@@ -84,7 +84,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     "get_function",
     {
       description:
-        "List functions without id; with id get one function; view revisions or revision reads stored revisions.",
+        "List functions without id; with id read definition, revisions, or one revision.",
       inputSchema: getFunctionFlatSchema,
       annotations: { readOnlyHint: true },
     },
@@ -119,7 +119,7 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     "save_function",
     {
       description:
-        "Create or update a function. mode create duplicates with copy_from and id, or creates from definition. mode update needs baseRevision.",
+        "Create or update a function. mode create uses definition or copy_from; mode update needs baseRevision.",
       inputSchema: saveFunctionFlatSchema,
     },
     async (args) => {
@@ -184,11 +184,12 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     "test_function",
     {
       description:
-        "Test a function with the production executor. real is required for real files, environment, or APIs. A guest failure is isError false with ok false and a diagnostic code.",
+        "Test a function. real: true for live resources. Failures: ok false + code. input is whole context (tool args under input.input); args is tool-kind model args like a real call.",
       inputSchema: z.object({
         id: functionId,
         source: z.string().optional(),
         input: z.record(z.string(), z.unknown()).optional(),
+        args: z.record(z.string(), z.unknown()).optional(),
         real: z.boolean().optional(),
         mocks: z
           .object({
@@ -203,13 +204,14 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
         project_root: projectRootField,
       }),
     },
-    async ({ id, source, input, real, mocks, timeoutMs, memoryLimitBytes, project_root }) => {
+    async ({ id, source, input, args, real, mocks, timeoutMs, memoryLimitBytes, project_root }) => {
       try {
         const project = await functionDep(() => writeRoot(project_root));
         return call(async () =>
           invoker(deps).test(project, id!, {
           ...(source !== undefined ? { source } : {}),
           ...(input !== undefined ? { input } : {}),
+          ...(args !== undefined ? { args } : {}),
           ...(real !== undefined ? { real } : {}),
           ...(mocks !== undefined ? { mocks } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),

@@ -22,10 +22,11 @@ import {
   FileChangedError,
   writeFileAtomic,
 } from "./atomicWrite.js";
+import { catalogScanListingWarning } from "./browseCatalog.js";
 import { ensureCatalogScanRoot } from "./ensureCatalogScanRoot.js";
+import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
 import {
   assertInsideProject,
-  explicitRoots,
   findEvalFile,
   manifestForWrite,
   resolveWriteDir,
@@ -418,8 +419,19 @@ async function createEvalFileWork(input: {
   const findings = validateEvalText(text, absPath, projectRoot);
   await writeFileAtomic(absPath, text);
 
-  const named = explicitRoots(manifest, "evals");
-  if (named !== undefined) await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
+  const catalog = await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
+  let mergedFindings =
+    catalog.warning !== undefined ? [...findings, catalog.warning] : findings;
+  const manifestOnDisk = await loadStageflowManifestOutcome(projectRoot);
+  if (manifestOnDisk.ok) {
+    const listing = await catalogScanListingWarning(manifestOnDisk.value, "eval", absPath);
+    if (
+      listing !== undefined &&
+      !mergedFindings.some((finding) => finding.code === listing.code && finding.path === listing.path)
+    ) {
+      mergedFindings = [...mergedFindings, listing];
+    }
+  }
 
   return {
     id: rawId as string,
@@ -427,7 +439,7 @@ async function createEvalFileWork(input: {
     relPath: relOf(projectRoot, absPath),
     text,
     fileHash: contentHash(text),
-    findings,
+    findings: mergedFindings,
   };
 }
 
