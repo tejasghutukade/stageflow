@@ -176,11 +176,16 @@ async function attemptFailedSinceStart(
   stageId: string,
   attemptNum: number,
 ): Promise<boolean> {
-  const existing = await store.listStageEvents(owner, runId, stageId, attemptNum);
+  let existing: StageLogEvent[];
+  try {
+    existing = await store.listStageEvents(owner, runId, stageId, attemptNum);
+  } catch {
+    return false;
+  }
   let lastStart = -1;
   for (let i = 0; i < existing.length; i += 1) {
     const name = existing[i]?.event;
-    if (name === "started" || name === "resumed") lastStart = i;
+    if (name === "started" || name === "resumed" || name === "operator_answer") lastStart = i;
   }
   return existing.slice(lastStart + 1).some((entry) => entry.event === "failed");
 }

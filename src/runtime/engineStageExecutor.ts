@@ -243,6 +243,15 @@ async function resumeCaptured(
   if (stage === undefined) {
     return { status: "failed", reason: `stage config missing for "${input.stageInstanceId}"` };
   }
+  if (input.mode === "continue") {
+    await deps.store.appendStageEvent(
+      deps.owner,
+      deps.runId,
+      input.stageInstanceId,
+      { event: "resumed" },
+      { attempt: input.attempt },
+    );
+  }
   if (deps.executionMode === "process") {
     return resumeProcess(deps, stage, dag, input);
   }
