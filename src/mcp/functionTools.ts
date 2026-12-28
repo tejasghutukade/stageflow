@@ -184,11 +184,18 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
     "test_function",
     {
       description:
-        "Test a function with the production executor. real is required for real files, environment, or APIs. A guest failure is isError false with ok false and a diagnostic code.",
+        "Test a function. real: true for live resources. Failures return ok false with a code. Tool-kind: args is model input; else input is whole context (tool args under input.input).",
       inputSchema: z.object({
         id: functionId,
         source: z.string().optional(),
-        input: z.record(z.string(), z.unknown()).optional(),
+        input: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Whole context sample; tool args go under input."),
+        args: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Tool-kind model args; not with input."),
         real: z.boolean().optional(),
         mocks: z
           .object({
@@ -203,13 +210,14 @@ export function registerFunctionTools(server: McpServer, deps: McpToolDeps): voi
         project_root: projectRootField,
       }),
     },
-    async ({ id, source, input, real, mocks, timeoutMs, memoryLimitBytes, project_root }) => {
+    async ({ id, source, input, args, real, mocks, timeoutMs, memoryLimitBytes, project_root }) => {
       try {
         const project = await functionDep(() => writeRoot(project_root));
         return call(async () =>
           invoker(deps).test(project, id!, {
           ...(source !== undefined ? { source } : {}),
           ...(input !== undefined ? { input } : {}),
+          ...(args !== undefined ? { args } : {}),
           ...(real !== undefined ? { real } : {}),
           ...(mocks !== undefined ? { mocks } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),

@@ -28,6 +28,7 @@ import { agentProjectKey } from "../agents/store.js";
 import type { FunctionStorePort } from "./storePort.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { FunctionService } from "./service.js";
+import { buildFunctionToolTestContext, functionToolArgsError } from "./toolCall.js";
 import { callFunctionOnHost, cancelFunctionOnHost, stageFunctionCallsUseHost } from "./workerIpc.js";
 import type { FunctionInvokeResult, JsonObject, JsonValue } from "./protocol.js";
 import { noteFeatureUsed } from "../telemetry/featureUsage.js";
@@ -40,6 +41,7 @@ export type FunctionTestMocks = {
 export type FunctionTestInput = {
   source?: string;
   input?: unknown;
+  args?: unknown;
   real?: boolean;
   mocks?: FunctionTestMocks;
   timeoutMs?: number;
@@ -150,6 +152,32 @@ export class FunctionInvoker {
   async test(projectRoot: string, functionId: string, input: FunctionTestInput = {}): Promise<FunctionRunView> {
     const detail = await this.service.get(projectRoot, functionId);
     if (!detail.definition) throw new FunctionError("function.invalid", "Fix the function file before testing it", { issues: detail.issues });
+    if (input.args !== undefined && input.input !== undefined) {
+      return this.refused(
+        projectRoot,
+        detail.definition,
+        detail.revision,
+        "invalid_input",
+        "Provide either input or args, not both",
+      );
+    }
+    if (input.args !== undefined && detail.definition.kind !== "tool") {
+      return this.refused(
+        projectRoot,
+        detail.definition,
+        detail.revision,
+        "invalid_input",
+        "args is only valid for tool-kind functions",
+      );
+    }
+    let context: unknown = input.input;
+    if (input.args !== undefined) {
+      const invalid = functionToolArgsError(detail.definition, input.args);
+      if (invalid && !invalid.ok) {
+        return this.refused(projectRoot, detail.definition, detail.revision, invalid.code, invalid.text);
+      }
+      context = buildFunctionToolTestContext(functionId, input.args);
+    }
     const real = input.real === true;
     const source = typeof input.source === "string" ? input.source : detail.definition.source;
     const revision = typeof input.source === "string" ? null : detail.revision;
@@ -162,7 +190,7 @@ export class FunctionInvoker {
         revision,
         historyKind: "test",
         grants: grantsForDefinition(detail.definition),
-        context: input.input,
+        context,
         timeoutMs: input.timeoutMs ?? detail.definition.timeout_ms,
         memoryLimitBytes: input.memoryLimitBytes,
         real,

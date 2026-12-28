@@ -196,4 +196,11 @@ describe("MCP tools/list", () => {
     expect(withRootAnyOf.filter((name) => !TOOLS_WITH_UNION_INPUT.has(name))).toEqual([]);
     expect(withRootAnyOf).toEqual([]);
   });
+
+  it("lists get_stage view as required", () => {
+    const getStage = tools.find((tool) => tool.name === "get_stage");
+    expect(getStage?.inputSchema).toMatchObject({
+      required: expect.arrayContaining(["runId", "stageId", "view"]),
+    });
+  });
 });

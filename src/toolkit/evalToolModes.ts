@@ -4,6 +4,7 @@ import { MAX_LIMIT } from "../evals/read/api.js";
 import { SUGGESTION_STATUSES, TRIAGE_BUCKETS } from "../evals/triage/constants.js";
 import type { ModeResolver } from "./modes.js";
 import { isResolverResult, ok, parseOrReject } from "./modeResolverHelpers.js";
+import { requiredEnum } from "./requiredEnum.js";
 
 const record = z.record(z.string(), z.unknown());
 const projectRootField = z.string().optional();
@@ -53,7 +54,7 @@ export const getEvalFlatSchema = z
 
 export const saveEvalFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     source: z.literal("sample").optional(),
     kind: z.enum(["stage", "agent"]).optional(),
     definition: record.optional(),
@@ -101,7 +102,7 @@ export const saveEvalFlatSchema = z
 
 export const saveDatasetFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     action: z.enum(["append", "replace", "ops", "convert"]).optional(),
     name: z.string().optional(),
     dataset_id: z.string().optional(),

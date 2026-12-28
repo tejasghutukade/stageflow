@@ -369,6 +369,40 @@ describe("function invoke", () => {
     expect(started).toBe(20);
   });
 
+  it("wraps tool args in test context like a real tool call", async () => {
+    const toolSource = `export default function execute(context) {
+  return { sum: context.input.a + context.input.b, kind: context.kind, functionId: context.execution.functionId };
+}`;
+    const { project, service, invoker } = await open();
+    await service.create(
+      project,
+      {
+        id: "adder",
+        name: "Adder",
+        kind: "tool",
+        tool_name: "adder",
+        tool_description: "Adds",
+        input_schema: {
+          type: "object",
+          properties: { a: { type: "number" }, b: { type: "number" } },
+          required: ["a", "b"],
+          additionalProperties: false,
+        },
+        source: toolSource,
+        capabilities: [],
+        bindings: [],
+      },
+      { source: "file" },
+    );
+    const tested = await invoker.test(project, "adder", { args: { a: 2, b: 5 } });
+    expect(tested).toMatchObject({
+      ok: true,
+      value: { sum: 7, kind: "tool", functionId: "adder" },
+    });
+    const both = await invoker.test(project, "adder", { args: { a: 1, b: 2 }, input: {} });
+    expect(both).toMatchObject({ ok: false, code: "invalid_input" });
+  });
+
   it("guest-tests a js-authored verification function synced from disk", async () => {
     const { project, service, call } = await open();
     await mkdir(path.join(project, "functions"), { recursive: true });

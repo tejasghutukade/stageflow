@@ -177,6 +177,17 @@ export async function runAttachedFunctionTool(input: {
   return { ok: true, text: JSON.stringify(view.value ?? null) };
 }
 
+export function buildFunctionToolTestContext(functionId: string, args: unknown): Record<string, unknown> {
+  return toolContext(functionId, args, undefined);
+}
+
+export function functionToolArgsError(
+  definition: FunctionDefinition,
+  args: unknown,
+): FunctionToolResult | undefined {
+  return argumentError(definition, args);
+}
+
 function toolContext(functionId: string, args: unknown, execution: FunctionToolExecution | undefined): Record<string, unknown> {
   const identity: Record<string, unknown> = { functionId };
   for (const [key, value] of Object.entries(execution ?? {})) {
