@@ -37,6 +37,7 @@ import { ModelCatalog } from "../../models/catalog.js";
 import { AgentError } from "../errors.js";
 import { MEMORY_STORE_BASH_DENIED, memoryStorePathInCommand } from "../../memory/bashDeny.js";
 import { compactionUsageCost, type CompactionEndSessionEvent } from "../../agent/compactionEvents.js";
+import { createStallWatchdog, resolveAgentStallTimeoutMs } from "../../agent/stallWatchdog.js";
 import { memoryHome } from "../../memory/host.js";
 import { appendAgentArtifactPrompt, bindAgentArtifactDelete, bindAgentArtifactRead, bindAgentArtifactRefresh, readAgentPublishPath, type AgentPublishTool } from "../artifactTools.js";
 import { previewPresentArgs } from "../../artifacts/inlinePreview.js";
@@ -462,8 +463,7 @@ type Bound = {
 
 /** Seconds of silence from the model before a turn is failed. 0 turns the watchdog off. */
 function stallTimeoutMs(): number {
-  const seconds = Number(process.env.STAGEFLOW_AGENT_STALL_SECONDS ?? 180);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 180_000;
+  return resolveAgentStallTimeoutMs();
 }
 
 export const DEFAULT_IDLE_RELEASE_MS = 30 * 60_000;
@@ -683,29 +683,15 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
       // A model call that goes quiet (provider queue, dropped connection) must not hold the session forever.
       // Waiting on a person (approval), a running tool or a sub-agent is not a stall.
       const stallMs = stallTimeoutMs();
-      let holds = 0;
-      let stalled = false;
-      let stallTimer: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => {
-        if (stallTimer) clearTimeout(stallTimer);
-        stallTimer = undefined;
-        if (holds > 0 || stallMs <= 0) return;
-        stallTimer = setTimeout(() => {
-          stalled = true;
+      const watchdog = createStallWatchdog({
+        ms: stallMs,
+        onStall: () => {
           void session.abort?.();
-        }, stallMs);
-      };
+        },
+      });
       state.stall = {
         hold() {
-          holds += 1;
-          arm();
-          let released = false;
-          return () => {
-            if (released) return;
-            released = true;
-            holds -= 1;
-            arm();
-          };
+          return watchdog.hold();
         },
       };
       const toolHolds = new Map<string, () => void>();
@@ -714,7 +700,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         if (result !== undefined) hookTail.push(Promise.resolve(result));
       };
       const unsubscribe = session.subscribe((event) => {
-        arm();
+        watchdog.touch();
         const e = event as Record<string, unknown> & {
           type?: string;
           assistantMessageEvent?: { type?: string; delta?: string; partial?: { usage?: { input?: number; output?: number; cost?: { total?: number } } } };
@@ -808,7 +794,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
           ...(m.parts?.length ? { parts: m.parts } : {}),
         }));
         let toolInstruction = "";
-        arm();
+        watchdog.touch();
         if (input.requestedTool) {
           const release = state.stall!.hold();
           try {
@@ -840,7 +826,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
             }
           }
         }
-        if (stallTimer) clearTimeout(stallTimer);
+        watchdog.dispose();
         for (const release of toolHolds.values()) release();
         input.signal.removeEventListener("abort", onAbort);
         unsubscribe();
@@ -849,7 +835,7 @@ export function createPiAgentRuntime(options: PiRuntimeOptions): ConversationBac
         state.stall = undefined;
         if (bound.get(input.sessionId) === state) armIdle(input.sessionId, state);
       }
-      if (stalled) {
+      if (watchdog.stalled) {
         throw new AgentError(
           "agent.model_timeout",
           `The model stopped responding for ${Math.round(stallMs / 1000)} seconds. Try again, or pick a faster model or a lower thinking level.`,

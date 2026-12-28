@@ -54,6 +54,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_MAX_CONCURRENT_RUNS`, `_PER_PROJECT`, `STAGEFLOW_MAX_QUEUED` | Admission. See [CI](ci.md#concurrency-env-vars) |
 | `STAGEFLOW_MAX_ACTIVE_STAGES_PER_RUN`, `STAGEFLOW_MAX_ACTIVE_STAGE_PROCESSES` | Stage concurrency caps |
 | `STAGEFLOW_STAGE_EXECUTION` | `inprocess` (default): Pi stages run their model loop in the Host with the curated stage environment and Host-held model credentials. There is **no crash or memory isolation**: a crash or a memory-hungry session takes the Host with it. `process`: each stage runs in a worker child process; deprecated, kept for one release, and the Host logs one deprecation line when it is set. Claude and `cursor/...` stages use a worker in either mode. To switch back, set `STAGEFLOW_STAGE_EXECUTION=process` and restart the Host. See [Stage environment](migration-stage-environment.md) |
+| `STAGEFLOW_STAGE_STALL_SECONDS` | Silence from a Pi stage model before the attempt fails (default 180, `0` disables). Independent of `timeout_ms` and of `STAGEFLOW_AGENT_STALL_SECONDS`. Must be a non-negative integer; empty, negative, or non-integer values stop Host boot with `config_invalid`. A stall is parked and resumable like a timeout. Time spent in a running tool, `ask_operator`, compaction, or Pi auto-retry backoff is not counted. The Claude backend does not use this watchdog. See [YAML catalog](yaml-catalog.md) |
 | `STAGEFLOW_STAGE_CONTAINER_IMAGE` | Image for the per-attempt sandbox. When set, `read`, `write`, `edit`, `bash`, `command` verify checks and the stage's function tools run in that container; the image needs `bash`, and `node` for function tools. Unset keeps those tools on the host |
 | `STAGEFLOW_STAGE_CONTAINER_DOCKER_BIN` | Docker client used to start that sandbox (default `docker`) |
 | `STAGEFLOW_STAGE_READONLY_DIR` | One absolute host directory. When set, every stage sandbox bind-mounts it read-only at that same path. The directory must exist and be at least three levels deep. If it is missing, the stage fails before the agent starts. Unset mounts nothing from the host |
@@ -102,7 +103,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `STAGEFLOW_AGENT_SESSION_IDLE_MINUTES` | 30 | Minutes of inactivity before a session's Pi session and MCP processes are released; `0` keeps them. Empty parses as `0` |
-| `STAGEFLOW_AGENT_STALL_SECONDS` | 180 | Silence from the model before a turn fails; `0` turns the watchdog off. Empty parses as `0` |
+| `STAGEFLOW_AGENT_STALL_SECONDS` | 180 | Silence from the model before a turn fails; `0` turns the watchdog off. Empty parses as `0`. Stage stalls use `STAGEFLOW_STAGE_STALL_SECONDS` instead |
 | `STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS` | 30000 | Agent schedule tick; `0` disables. See [Schedule an agent](guides-agents-schedule.md) |
 | `STAGEFLOW_AGENT_CHANNEL_LISTENERS` | on | `0` stops the Host holding AgentMail and iMessage streams |
 | `STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS` | off | `1` lets agents use `cursor/*` models, whose own file and shell tools bypass grants and approvals |

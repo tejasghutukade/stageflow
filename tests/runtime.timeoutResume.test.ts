@@ -11,8 +11,10 @@ import type { StagePort, StageRunInput } from "../src/agent/port.js";
 import {
   isStageTimeoutReason,
   lastFailedReason,
+  stageStallReason,
   stageTimeoutReason,
 } from "../src/agent/stageTimeout.js";
+import { isTimeoutFailure } from "../src/engine/decide.js";
 import { createArtifactHostServices } from "../src/artifacts/bindingQuery.js";
 import { MemoryArtifactStore } from "../src/artifacts/memoryStore.js";
 import { createRunStore } from "../src/runstore/createStore.js";
@@ -85,6 +87,8 @@ describe("stageTimeout helpers", () => {
   it("recognizes timeout fail reasons", () => {
     expect(stageTimeoutReason(3600000)).toBe("stage timed out after 3600000ms");
     expect(isStageTimeoutReason("stage timed out after 3600000ms")).toBe(true);
+    expect(isStageTimeoutReason(stageStallReason(180_000))).toBe(true);
+    expect(isTimeoutFailure({ reason: stageStallReason(180_000) })).toBe(true);
     expect(isStageTimeoutReason("missing emit_stage_envelope")).toBe(false);
     expect(isStageTimeoutReason(undefined)).toBe(false);
     expect(
@@ -176,6 +180,53 @@ describe("timeout resume", () => {
     expect(clarify?.attempt_count).toBe(1);
     expect(clarify?.events.some((e) => e.event === "resumed")).toBe(true);
     expect(agent.openCounts.get("clarify")).toBe(2);
+    expect(agent.sessionModes).toEqual(["fresh", "timeout_resume"]);
+  });
+
+  it("resumes a stalled stage on the same attempt with timeout_resume", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-stall-resume-"));
+    const store = createRunStore({ rootDir: root });
+    const agent = countingAgent([
+      { type: "throw", message: stageStallReason(180_000) },
+      { type: "emit", envelope: okEnvelope("clarify-resumed") },
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: SINGLE_PIPELINE,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return (
+        detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed"
+      );
+    });
+
+    const before = await store.readRun(LOCAL_OWNER, started.runId);
+    const stalled = before.stages.find((s) => s.stage_id === "clarify");
+    expect(stalled?.attempt_count).toBe(1);
+    expect(isStageTimeoutReason(lastFailedReason(stalled?.events ?? []))).toBe(true);
+
+    await seedSessionFile(store, started.runId, "clarify");
+
+    const resumed = await manager.resumeTimedOutStage(
+      started.runId,
+      "clarify",
+    );
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) return;
+    expect(resumed.attemptIndex).toBe(1);
+
+    await waitFor(async () => {
+      const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
+      return meta.status === "succeeded";
+    });
+
     expect(agent.sessionModes).toEqual(["fresh", "timeout_resume"]);
   });
 

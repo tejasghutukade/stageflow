@@ -3,7 +3,7 @@ import type { MemoryStorePort } from "../memory/store.js";
 import { RUN_CANCELLED_REASON } from "../engine/engineLoop.js";
 import { STAGE_ABANDONED_REASON } from "../engine/decide.js";
 import type { StageHandle, StagePort } from "../agent/port.js";
-import { STAGE_TIMEOUT_REASON_PREFIX } from "../agent/stageTimeout.js";
+import { isStageTimeoutReason } from "../agent/stageTimeout.js";
 import type { StageBrowserSupport } from "../browser/browserHost.js";
 import type { ArtifactHostServices } from "../artifacts/bindingQuery.js";
 import type { ChannelHost } from "../channels/host.js";
@@ -456,7 +456,7 @@ async function toOutcome(
   return {
     status: "failed",
     reason,
-    ...(reason.startsWith(STAGE_TIMEOUT_REASON_PREFIX) ? { code: "STAGE_TIMEOUT" } : {}),
+    ...(isStageTimeoutReason(reason) ? { code: "STAGE_TIMEOUT" } : {}),
   };
 }
 

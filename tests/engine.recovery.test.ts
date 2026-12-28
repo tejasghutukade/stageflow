@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { stageTimeoutReason } from "../src/agent/stageTimeout.js";
+import { stageStallReason, stageTimeoutReason } from "../src/agent/stageTimeout.js";
+import { isTimeoutFailure } from "../src/engine/decide.js";
 import {
   decide,
   foldRunState,
@@ -478,5 +479,11 @@ describe("verify, recovery, retry, resume and abandon", () => {
         }
       }
     }
+  });
+
+  it("treats a stall reason as a timeout failure", () => {
+    expect(isTimeoutFailure({ reason: stageStallReason(180_000) })).toBe(true);
+    expect(isTimeoutFailure({ reason: stageStallReason(180_000), code: "STAGE_TIMEOUT" })).toBe(true);
+    expect(isTimeoutFailure({ reason: "missing emit_stage_envelope" })).toBe(false);
   });
 });

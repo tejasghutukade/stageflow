@@ -6,6 +6,7 @@ import { validateProfileName, validateProfileScope } from "../browser/profileSto
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
+import { parseStageStallSeconds, STAGEFLOW_STAGE_STALL_SECONDS } from "../agent/stallWatchdog.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -122,6 +123,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_AGENT_SCHEDULE_TICK_INTERVAL_MS",
   "STAGEFLOW_AGENT_SESSION_IDLE_MINUTES",
   "STAGEFLOW_AGENT_STALL_SECONDS",
+  "STAGEFLOW_STAGE_STALL_SECONDS",
   "STAGEFLOW_AGENT_CHANNEL_LISTENERS",
   "STAGEFLOW_AGENTS_ALLOW_CURSOR_NATIVE_TOOLS",
   "STAGEFLOW_PUBLIC_CHAT_ORIGINS",
@@ -493,6 +495,16 @@ export function loadHostConfig(options?: {
   }
 
   assertUnknownEnvKeys(env, allowUnknownConfig, warnings);
+
+  if (env[STAGEFLOW_STAGE_STALL_SECONDS] !== undefined) {
+    if (parseStageStallSeconds(env[STAGEFLOW_STAGE_STALL_SECONDS]!) === undefined) {
+      throw new HostConfigError(
+        `Invalid value for ${STAGEFLOW_STAGE_STALL_SECONDS}: ${JSON.stringify(env[STAGEFLOW_STAGE_STALL_SECONDS])}`,
+        "config_invalid",
+        STAGEFLOW_STAGE_STALL_SECONDS,
+      );
+    }
+  }
 
   const file = loadFileLayers(
     configFilePath !== undefined && existsSync(configFilePath)

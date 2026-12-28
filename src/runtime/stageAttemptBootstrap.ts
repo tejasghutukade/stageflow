@@ -29,6 +29,7 @@ import type {
   StageSessionMode,
 } from "../agent/port.js";
 import { StagePortService, stagePortFromInstance } from "../agent/stagePortEffect.js";
+import { resolveStageStallTimeoutMs } from "../agent/stallWatchdog.js";
 import {
   bindingKindForOrigin,
   decideWorkspaceConfigTrust,
@@ -936,6 +937,7 @@ export async function openStageAttempt(
       ...(input.stage.timeout_ms !== undefined
         ? { timeoutMs: input.stage.timeout_ms }
         : {}),
+      stallTimeoutMs: resolveStageStallTimeoutMs(),
     },
     input.operatorCatalog,
     input.factoryCwd,
