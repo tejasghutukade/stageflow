@@ -247,7 +247,11 @@ export async function handleTriggerRoutes(
       action: "trigger_create",
       outcome: "ok",
     });
-    json(res, 201, { ...result.trigger, secret_set: triggerSecretIsSet(result.trigger, secrets) });
+    json(res, 201, {
+      ...result.trigger,
+      secret_set: triggerSecretIsSet(result.trigger, secrets),
+      ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    });
     return true;
   }
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.56] - 2026-12-28
+
+### Fixed
+- Creating a trigger, eval, or dataset outside the catalog roots configured in `stageflow.yaml` (`save_trigger`, `POST /api/triggers`, `save_eval`, `POST /api/evals`, datasets, and sample install) now registers the exact save folder in `catalog.triggers`, `catalog.evals`, or `catalog.datasets` when a readable `stageflow.yaml` exists and the folder is not already scanned (pipeline/task writes still collapse `workshop/*` and `pipelines/*` to shared roots). Missing or unreadable manifests are left unchanged; pipeline creation still succeeds without creating `stageflow.yaml`, while trigger creation returns `422` when the manifest is missing (same as before). Manifest updates are serialized and written atomically; pipeline creation rolls back and returns `500` when the manifest write fails after the pipeline file was saved. When the manifest write fails after a trigger/eval/dataset save, the answer is success with a `warnings` entry; when the file would still not appear in the catalog scan (`catalog.exclude`, filename pattern, and similar), a listing warning is included too. Saving a trigger to the project root (`.`) is refused unless `.` is already a trigger root. `save_trigger` and `POST /api/triggers` default the directory to `triggers`. Duplicate trigger ids at the target path return `409` instead of overwriting. **Note:** registering a folder also lists any `*.trigger.yaml` already under that folder with `enabled: true`, so schedules in that folder can start firing. `POST /api/triggers` still defaults new triggers to `enabled: true`. ([#321](https://github.com/tejasghutukade/stageflow/issues/321))
+
 ## [0.73.55] - 2026-12-28
 
 ### Fixed

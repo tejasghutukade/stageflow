@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { CatalogPathError } from "../src/config/catalogRelativePath.js";
 import { EvalsWriteError, FileChangedError } from "../src/config/atomicWrite.js";
 import { datasetContentHash } from "../src/config/datasetHash.js";
@@ -107,6 +108,19 @@ describe("createDatasetFile", () => {
     const root = await project("  datasets: [data/one]\n");
     await createDatasetFile({ projectRoot: root, name: "x", cases: [{ input: {} }], directory: "data/two" });
     expect(await readFile(path.join(root, "stageflow.yaml"), "utf8")).toContain("data/two");
+  });
+
+  it("registers an explicit directory when catalog.datasets is omitted", async () => {
+    const root = await project();
+    const result = await createDatasetFile({
+      projectRoot: root,
+      name: "e2e-set",
+      cases: [{ input: {} }],
+      directory: "e2e",
+    });
+    expect(result.relPath).toBe("e2e/e2e-set.dataset.jsonl");
+    const manifest = parseYaml(await readFile(path.join(root, "stageflow.yaml"), "utf8"));
+    expect(manifest.catalog.datasets).toEqual(["datasets", "e2e"]);
   });
 });
 

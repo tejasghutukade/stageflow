@@ -43,7 +43,7 @@ export const getTriggerFlatSchema = z
 
 const saveTriggerCreateBase = {
   project_root: triggerProjectRoot,
-  directory: z.string(),
+  directory: z.string().default("triggers"),
   id: z.string(),
   pipeline: z.string(),
   task: z.string().optional(),
