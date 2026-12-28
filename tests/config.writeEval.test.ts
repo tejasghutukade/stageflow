@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { CatalogPathError } from "../src/config/catalogRelativePath.js";
+import * as atomicWrite from "../src/config/atomicWrite.js";
 import { EvalsWriteError, FileChangedError, contentHash } from "../src/config/atomicWrite.js";
 import { listEvalFiles } from "../src/config/evalCatalog.js";
 import { loadStageflowManifestOutcome } from "../src/config/loadStageflowManifest.js";
@@ -121,6 +122,31 @@ describe("renderEvalYaml", () => {
 });
 
 describe("createEvalFile", () => {
+  it("returns findings with a manifest update warning when stageflow.yaml cannot be updated", async () => {
+    const originalWrite = atomicWrite.writeFileAtomic;
+    const manifestSpy = vi.spyOn(atomicWrite, "writeFileAtomic").mockImplementation(async (file, content) => {
+      if (path.basename(file) === "stageflow.yaml") {
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      }
+      return originalWrite(file, content);
+    });
+    const root = await project("  evals: [evals]\n");
+    try {
+      const definition = await goldenDefinition();
+      const result = await createEvalFile({
+        projectRoot: root,
+        definition: definition as never,
+        directory: "e2e",
+      });
+      expect(result.findings.some((finding) => finding.code === "eval.outside_eval_root")).toBe(true);
+      expect(await readFile(path.join(root, "e2e", "review-findings.eval.yaml"), "utf8")).toContain(
+        "id: review-findings",
+      );
+    } finally {
+      manifestSpy.mockRestore();
+    }
+  });
+
   it("writes the canonical YAML into the default evals root", async () => {
     const root = await project();
     const definition = await goldenDefinition();

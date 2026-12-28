@@ -22,7 +22,9 @@ import {
   FileChangedError,
   writeFileAtomic,
 } from "./atomicWrite.js";
+import { catalogScanListingWarning } from "./browseCatalog.js";
 import { ensureCatalogScanRoot } from "./ensureCatalogScanRoot.js";
+import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
 import {
   assertInsideProject,
   findEvalFile,
@@ -418,8 +420,18 @@ async function createEvalFileWork(input: {
   await writeFileAtomic(absPath, text);
 
   const catalog = await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
-  const mergedFindings =
+  let mergedFindings =
     catalog.warning !== undefined ? [...findings, catalog.warning] : findings;
+  const manifestOnDisk = await loadStageflowManifestOutcome(projectRoot);
+  if (manifestOnDisk.ok) {
+    const listing = await catalogScanListingWarning(manifestOnDisk.value, "eval", absPath);
+    if (
+      listing !== undefined &&
+      !mergedFindings.some((finding) => finding.code === listing.code && finding.path === listing.path)
+    ) {
+      mergedFindings = [...mergedFindings, listing];
+    }
+  }
 
   return {
     id: rawId as string,

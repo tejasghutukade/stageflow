@@ -127,15 +127,6 @@ describe("ensureCatalogScanRoot", () => {
     await expect(readFile(manifestPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("warns when triggers are saved and stageflow.yaml is missing", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-no-manifest-trigger-"));
-    const manifestPath = path.join(root, "stageflow.yaml");
-    const result = await ensureCatalogScanRoot(root, "triggers", ["triggers"]);
-    expect(result.changed).toBe(false);
-    expect(result.warning?.code).toBe("trigger.outside_trigger_root");
-    expect(result.warning?.message).toContain("No stageflow.yaml found");
-    await expect(readFile(manifestPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-  });
 
   it("does not write the manifest when the directory is already covered by the implicit evals default", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-evals-covered-"));

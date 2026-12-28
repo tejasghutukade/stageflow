@@ -204,26 +204,7 @@ async function ensureCatalogScanRootWork(
     text = await readFile(manifestPath, "utf8");
   } catch (err) {
     if (fsCode(err) === "ENOENT") {
-      if (keys.every((key) => isCovered(implicitDefaultEntries(key), root))) {
-        return { changed: false };
-      }
-      const pipelineTaskOnly = keys.every((key) => key === "pipelines" || key === "tasks");
-      if (pipelineTaskOnly) {
-        return { changed: false };
-      }
-      if (keys.length === 1 && keys[0] === "triggers") {
-        return {
-          changed: false,
-          warning: {
-            severity: "warning",
-            code: "trigger.outside_trigger_root",
-            path: normalizeCatalogDir(directory),
-            message: `No stageflow.yaml found. Add catalog.triggers (for example "${root}") so this trigger can be listed and fired.`,
-            category: "catalog",
-          },
-        };
-      }
-      return { changed: false, warning: warningForKeys(keys, directory) };
+      return { changed: false };
     }
     return { changed: false, warning: warningForKeys(keys, directory) };
   }

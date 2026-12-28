@@ -218,7 +218,7 @@ describe("createTrigger", () => {
       });
     }));
 
-  it("succeeds with a catalog warning when stageflow.yaml is missing", async () => {
+  it("returns 422 when stageflow.yaml is missing", async () => {
     const { root, cleanup } = await initTempGitRepo();
     try {
       await mkdir(path.join(root, "pipelines"), { recursive: true });
@@ -251,17 +251,12 @@ describe("createTrigger", () => {
         task: "my-task",
         kind: "manual",
       });
-      expect(created.ok).toBe(true);
-      if (!created.ok) return;
-      expect(created.warnings?.[0]?.code).toBe("trigger.outside_trigger_root");
-      expect(created.warnings?.[0]?.message).toContain("No stageflow.yaml found");
-      await expect(readFile(path.join(root, "stageflow.yaml"), "utf8")).rejects.toMatchObject({
-        code: "ENOENT",
+      expect(created).toEqual({
+        ok: false,
+        status: 422,
+        error: "Catalog manifest not found; cannot validate trigger references",
       });
-
-      const ctx = catalogContextFromStageflow(await resolveStageflowContext(root));
-      const scanPaths = await getCatalogScanPaths(ctx);
-      expect(scanPaths?.triggerPaths ?? []).toHaveLength(0);
+      await expect(readFile(path.join(root, "triggers", "no-manifest.trigger.yaml"))).rejects.toThrow();
     } finally {
       clearFindProjectRootCacheForTests();
       await cleanup();

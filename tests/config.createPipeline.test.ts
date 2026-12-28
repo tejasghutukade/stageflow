@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as atomicWrite from "../src/config/atomicWrite.js";
 import {
   createPipeline,
   normalizeCreatePipelineStages,
@@ -476,6 +477,35 @@ describe("createPipeline", () => {
       ].join("\n"),
     );
   }
+
+  it("returns 500 and removes the pipeline file when stageflow.yaml cannot be updated", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    const directory = "pipelines";
+    const manifestSpy = vi
+      .spyOn(atomicWrite, "writeFileAtomic")
+      .mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+    try {
+      await writeStage(root, directory, "alpha");
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
+      );
+      const created = await createPipeline(root, {
+        directory,
+        id: "manifest-fail",
+        stages: [stageRef("alpha")],
+      });
+      expect(created.ok).toBe(false);
+      if (created.ok) return;
+      expect(created.status).toBe(500);
+      await expect(
+        readFile(path.join(root, directory, "manifest-fail.pipeline.yaml")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      manifestSpy.mockRestore();
+      await cleanup();
+    }
+  });
 
   it("does not create stageflow.yaml when the project has no manifest", async () => {
     const { root, cleanup } = await initTempGitRepo();
