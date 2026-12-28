@@ -1,13 +1,27 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { Effect } from "effect";
+import { toUntypedFailure } from "../effect/errorTag.js";
+import { KeyedMutex } from "../effect/keyedMutex.js";
+import { runEffect } from "../effect/runEffect.js";
 import { isMap, isSeq, parseDocument } from "yaml";
+import { writeFileAtomic } from "./atomicWrite.js";
 import { manifestPathForProject } from "./loadStageflowManifest.js";
 import type { CatalogRootKind } from "./resolveCatalogRoots.js";
+import type { ValidationFinding } from "./validateCatalog.js";
 
 /** Directory scanned for workshop-authored pipelines and tasks. */
 export const WORKSHOP_PACKAGE_ROOT = "workshop";
 
 /** Directory the Guide always uses for pipeline packages and their stage files. */
 export const GUIDE_PIPELINES_ROOT = "pipelines";
+
+export const DEFAULT_TRIGGER_SAVE_DIRECTORY = "triggers";
+
+const manifestLocks = new KeyedMutex();
+
+export function resetManifestLocksForTests(): void {
+  manifestLocks.clear();
+}
 
 export function normalizeCatalogDir(directory: string): string {
   return directory.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
@@ -59,11 +73,23 @@ function isCovered(entries: readonly string[], root: string): boolean {
   });
 }
 
-/**
- * Make sure `stageflow.yaml` scans `directory` for both pipelines and tasks.
- * Returns true when the manifest changed. Missing or unreadable manifests are left alone.
- */
+export function triggerDirectoryRejected(
+  relDir: string,
+  triggerRoots: readonly string[] | undefined,
+): string | null {
+  const normalized = normalizeCatalogDir(relDir);
+  if (normalized !== "" && normalized !== ".") return null;
+  const roots = triggerRoots ?? [];
+  if (isCovered(roots, ".")) return null;
+  return 'directory cannot be the project root (.); choose a subfolder such as "triggers"';
+}
+
 export type CatalogScanKey = "pipelines" | "tasks" | "evals" | "datasets" | "triggers";
+
+export type EnsureCatalogScanRootResult = {
+  changed: boolean;
+  warning?: ValidationFinding;
+};
 
 function implicitDefaultEntries(key: CatalogScanKey): string[] {
   if (key === "evals") return ["evals"];
@@ -86,20 +112,62 @@ function initialEntriesForKey(key: CatalogScanKey, root: string): string[] {
   return entries;
 }
 
-export async function ensureCatalogScanRoot(
+function scanEntryRoot(keys: readonly CatalogScanKey[], directory: string): string | null {
+  const normalized = normalizeCatalogDir(directory);
+  if (!normalized || normalized.split("/").includes("..")) return null;
+  const mapsLikePipeline =
+    keys.length > 0 && keys.every((key) => key === "pipelines" || key === "tasks");
+  return mapsLikePipeline ? catalogScanRootForDirectory(directory) : normalized;
+}
+
+function warningForKey(key: CatalogScanKey, directory: string): ValidationFinding {
+  const rel = normalizeCatalogDir(directory);
+  if (key === "triggers") {
+    return {
+      severity: "warning",
+      code: "trigger.outside_trigger_root",
+      path: rel,
+      message: `Could not add ${rel || "."} to catalog.triggers in stageflow.yaml, so it may not be listed or fired. Add its folder to catalog.triggers.`,
+      category: "catalog",
+    };
+  }
+  if (key === "evals") {
+    return {
+      severity: "warning",
+      code: "eval.outside_eval_root",
+      path: rel,
+      message: `Could not add ${rel} to catalog.evals in stageflow.yaml, so it may not be listed. Add its folder to catalog.evals.`,
+      category: "catalog",
+    };
+  }
+  return {
+    severity: "warning",
+    code: "dataset.outside_dataset_root",
+    path: rel,
+    message: `Could not add ${rel} to catalog.datasets in stageflow.yaml, so it may not be listed. Add its folder to catalog.datasets.`,
+    category: "catalog",
+  };
+}
+
+function warningForKeys(keys: readonly CatalogScanKey[], directory: string): ValidationFinding {
+  const key = keys.includes("triggers") ? "triggers" : keys.includes("evals") ? "evals" : "datasets";
+  return warningForKey(key, directory);
+}
+
+async function ensureCatalogScanRootWork(
   projectRoot: string,
   directory: string,
-  keys: readonly CatalogScanKey[] = ["pipelines", "tasks"],
-): Promise<boolean> {
-  const root = catalogScanRootForDirectory(directory);
-  if (!root || root.split("/").includes("..")) return false;
+  keys: readonly CatalogScanKey[],
+): Promise<EnsureCatalogScanRootResult> {
+  const root = scanEntryRoot(keys, directory);
+  if (!root) return { changed: false };
 
   const manifestPath = manifestPathForProject(projectRoot);
   let text: string;
   try {
     text = await readFile(manifestPath, "utf8");
   } catch {
-    return false;
+    return { changed: false, warning: warningForKeys(keys, directory) };
   }
 
   const doc = parseDocument(text);
@@ -120,12 +188,40 @@ export async function ensureCatalogScanRoot(
     seq.add(root);
     changed = true;
   }
-  if (!changed) return false;
+  if (!changed) return { changed: false };
   const next = String(doc);
-  await writeFile(
-    manifestPath,
-    next.endsWith("\n") ? next : `${next}\n`,
-    "utf8",
+  try {
+    await writeFileAtomic(
+      manifestPath,
+      next.endsWith("\n") ? next : `${next}\n`,
+    );
+  } catch {
+    return { changed: false, warning: warningForKeys(keys, directory) };
+  }
+  return { changed: true };
+}
+
+function withManifestLock<T>(manifestPath: string, fn: () => Promise<T>): Promise<T> {
+  return runEffect(
+    manifestLocks.withLock(
+      manifestPath,
+      Effect.tryPromise({
+        try: fn,
+        catch: (cause) => toUntypedFailure(cause),
+      }),
+    ),
   );
-  return true;
+}
+
+/**
+ * Make sure `stageflow.yaml` scans `directory` for the given catalog kinds.
+ * Pipeline/task saves map workshop and pipelines subtrees to shared roots; other kinds use the exact folder.
+ */
+export async function ensureCatalogScanRoot(
+  projectRoot: string,
+  directory: string,
+  keys: readonly CatalogScanKey[] = ["pipelines", "tasks"],
+): Promise<EnsureCatalogScanRootResult> {
+  const manifestPath = manifestPathForProject(projectRoot);
+  return withManifestLock(manifestPath, () => ensureCatalogScanRootWork(projectRoot, directory, keys));
 }

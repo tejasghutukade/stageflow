@@ -280,6 +280,59 @@ describe("MCP trigger tools", () => {
     }
   });
 
+  it("save_trigger create returns trigger_EXISTS for a duplicate id outside trigger roots", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "stages"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await mkdir(path.join(root, "e2e"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        "id: hello\nstages:\n  - id: clarify\n    uses: ../stages/clarify.yaml\n",
+      );
+      await writeFile(path.join(root, "stages", "clarify.yaml"), await readFile(stageFixture, "utf8"));
+      await writeFile(
+        path.join(root, "tasks", "my-task.task.yaml"),
+        "id: my-task\ngoal: Say hello\n",
+      );
+      await writeFile(
+        path.join(root, "e2e", "dup.trigger.yaml"),
+        "id: dup\npipeline: hello\ntask: my-task\nkind: manual\nenabled: true\n",
+      );
+      clearFindProjectRootCacheForTests();
+
+      const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-dup-outside-"));
+      bindStageflowHomeForTests(homeRoot);
+      const store = createRunStore({ rootDir: homeRoot });
+      await store.ensureProject(LOCAL_OWNER, root);
+      const service = await startTestService(store, scriptedFakeAgent([]), root);
+      try {
+        const duplicate = await mcpCall(service.baseUrl, "save_trigger", {
+          mode: "create",
+          project_root: root,
+          directory: "e2e",
+          id: "dup",
+          pipeline: "hello",
+          task: "my-task",
+          kind: "manual",
+        });
+        expect(duplicate.isError).toBe(true);
+        expect(duplicate.payload.status).toBe(409);
+        expect(duplicate.payload.code).toBe("trigger_EXISTS");
+      } finally {
+        await service.stop();
+      }
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
   it("save_trigger create writes a real trigger visible via get_trigger list; rejects dangling refs, bad cron, and duplicate ids", async () => {
     const { root, cleanup } = await initTempGitRepo();
     try {

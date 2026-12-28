@@ -1,4 +1,4 @@
-import { access, constants, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Cron } from "croner";
 import { stringify as stringifyYaml } from "yaml";
@@ -12,8 +12,14 @@ import { githubMatchActionError } from "./githubTriggerAction.js";
 import { loadTriggerOutcome } from "./loadTrigger.js";
 import { collectPipelineIdsFromPaths, collectTaskIdsFromPaths } from "./validateCatalog.js";
 import { findCatalogPathById } from "../runtime/triggerCatalog.js";
-import { ensureCatalogScanRoot, normalizeCatalogDir } from "./ensureCatalogScanRoot.js";
+import {
+  DEFAULT_TRIGGER_SAVE_DIRECTORY,
+  ensureCatalogScanRoot,
+  normalizeCatalogDir,
+  triggerDirectoryRejected,
+} from "./ensureCatalogScanRoot.js";
 import type { TriggerListItem } from "./triggerCatalog.js";
+import type { ValidationFinding } from "./validateCatalog.js";
 
 export type CreateTriggerInput = {
   directory: string;
@@ -33,7 +39,7 @@ export type CreateTriggerParseError = {
 };
 
 export type CreateTriggerResult =
-  | { ok: true; trigger: TriggerListItem }
+  | { ok: true; trigger: TriggerListItem; warnings?: ValidationFinding[] }
   | { ok: false; status: 400 | 409 | 422 | 500; error: string };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -112,10 +118,10 @@ export function parseCreateTriggerBody(
     return { ok: false, status: 400, error: "Request body must be an object" };
   }
 
-  if (typeof body.directory !== "string" || !body.directory.trim()) {
-    return { ok: false, status: 400, error: "directory is required" };
-  }
-  const directory = body.directory.trim().replace(/\\/g, "/");
+  const directory =
+    typeof body.directory === "string" && body.directory.trim()
+      ? body.directory.trim().replace(/\\/g, "/")
+      : DEFAULT_TRIGGER_SAVE_DIRECTORY;
 
   if (typeof body.id !== "string") {
     return { ok: false, status: 400, error: "id is required" };
@@ -245,7 +251,17 @@ export async function createTrigger(
     return { ok: false, status: 400, error: "directory must be inside the project root" };
   }
 
-  const ctx = catalogContextFromStageflow(await resolveStageflowContext(projectRoot));
+  const stageflowCtx = await resolveStageflowContext(projectRoot);
+  const triggerRoots =
+    stageflowCtx.manifestStatus === "ok" && stageflowCtx.manifest !== null
+      ? stageflowCtx.manifest.manifest.catalog.triggers
+      : undefined;
+  const dirReject = triggerDirectoryRejected(normalizeCatalogDir(input.directory), triggerRoots);
+  if (dirReject) {
+    return { ok: false, status: 422, error: dirReject };
+  }
+
+  const ctx = catalogContextFromStageflow(stageflowCtx);
   const scanPaths = await getCatalogScanPaths(ctx);
   if (!scanPaths) {
     return {
@@ -284,17 +300,6 @@ export async function createTrigger(
   const enabled = input.enabled ?? true;
 
   try {
-    await access(filePath, constants.F_OK);
-    return {
-      ok: false,
-      status: 409,
-      error: `Trigger id already exists (${relPath})`,
-    };
-  } catch {
-    // not present
-  }
-
-  try {
     await mkdir(directory, { recursive: true });
     await writeFile(filePath, triggerInputToYaml(input, enabled), { encoding: "utf8", flag: "wx" });
   } catch (err) {
@@ -306,8 +311,7 @@ export async function createTrigger(
         error: `Trigger id already exists (${relPath})`,
       };
     }
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, status: 500, error: message };
+    throw err;
   }
 
   const loadOutcome = await loadTriggerOutcome(filePath);
@@ -321,7 +325,7 @@ export async function createTrigger(
   }
 
   const relDir = normalizeCatalogDir(path.relative(projectRoot, directory).replace(/\\/g, "/"));
-  await ensureCatalogScanRoot(projectRoot, relDir, ["triggers"]);
+  const catalog = await ensureCatalogScanRoot(projectRoot, relDir, ["triggers"]);
 
   return {
     ok: true,
@@ -330,5 +334,6 @@ export async function createTrigger(
       definition_ref: relPath,
       project_root: projectRoot,
     },
+    ...(catalog.warning !== undefined ? { warnings: [catalog.warning] } : {}),
   };
 }

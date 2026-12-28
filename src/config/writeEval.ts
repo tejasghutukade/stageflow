@@ -417,7 +417,9 @@ async function createEvalFileWork(input: {
   const findings = validateEvalText(text, absPath, projectRoot);
   await writeFileAtomic(absPath, text);
 
-  await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
+  const catalog = await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
+  const mergedFindings =
+    catalog.warning !== undefined ? [...findings, catalog.warning] : findings;
 
   return {
     id: rawId as string,
@@ -425,7 +427,7 @@ async function createEvalFileWork(input: {
     relPath: relOf(projectRoot, absPath),
     text,
     fileHash: contentHash(text),
-    findings,
+    findings: mergedFindings,
   };
 }
 

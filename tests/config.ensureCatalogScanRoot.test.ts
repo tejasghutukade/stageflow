@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,13 @@ import {
   catalogScanRootForDirectory,
   defaultWorkshopPackageDirectory,
   ensureCatalogScanRoot,
+  resetManifestLocksForTests,
 } from "../src/config/ensureCatalogScanRoot.js";
+import { createTrigger } from "../src/config/createTrigger.js";
+import { getCatalogScanPaths } from "../src/config/browseCatalog.js";
+import { catalogContextFromStageflow } from "../src/config/resolveCatalogContext.js";
+import { resolveStageflowContext } from "../src/project/resolveStageflowContext.js";
+import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { publishDraftPackage } from "../src/config/publishDraftPackage.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { startUiServer } from "../src/server/http.js";
@@ -74,9 +80,9 @@ describe("ensureCatalogScanRoot", () => {
       "utf8",
     );
     expect(
-      await ensureCatalogScanRoot(root, "workshop/linkedin-candidate-search"),
+      (await ensureCatalogScanRoot(root, "workshop/linkedin-candidate-search")).changed,
     ).toBe(true);
-    expect(await ensureCatalogScanRoot(root, "workshop/another")).toBe(false);
+    expect((await ensureCatalogScanRoot(root, "workshop/another")).changed).toBe(false);
     const text = await readFile(manifestPath, "utf8");
     expect(text.match(/- workshop/g)).toHaveLength(2);
   });
@@ -89,7 +95,7 @@ describe("ensureCatalogScanRoot", () => {
       "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
       "utf8",
     );
-    expect(await ensureCatalogScanRoot(root, "e2e", ["triggers"])).toBe(true);
+    expect((await ensureCatalogScanRoot(root, "e2e", ["triggers"])).changed).toBe(true);
     const text = await readFile(manifestPath, "utf8");
     expect(text).toMatch(/triggers:\s*\n\s*- e2e/);
   });
@@ -102,7 +108,7 @@ describe("ensureCatalogScanRoot", () => {
       "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
       "utf8",
     );
-    expect(await ensureCatalogScanRoot(root, "e2e", ["evals"])).toBe(true);
+    expect((await ensureCatalogScanRoot(root, "e2e", ["evals"])).changed).toBe(true);
     const text = await readFile(manifestPath, "utf8");
     expect(text).toMatch(/evals:\s*\n\s*- evals\n\s*- e2e/);
   });
@@ -113,8 +119,80 @@ describe("ensureCatalogScanRoot", () => {
     const manifest =
       "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n";
     await writeFile(manifestPath, manifest, "utf8");
-    expect(await ensureCatalogScanRoot(root, "evals", ["evals"])).toBe(false);
+    expect((await ensureCatalogScanRoot(root, "evals", ["evals"])).changed).toBe(false);
     expect(await readFile(manifestPath, "utf8")).toBe(manifest);
+  });
+
+  it("registers the exact trigger folder for workshop/* instead of the shared workshop root", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-triggers-exact-"));
+    const manifestPath = path.join(root, "stageflow.yaml");
+    await writeFile(
+      manifestPath,
+      "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
+      "utf8",
+    );
+    await ensureCatalogScanRoot(root, "workshop/foo", ["triggers"]);
+    const text = await readFile(manifestPath, "utf8");
+    expect(text).toMatch(/triggers:\s*\n\s*- workshop\/foo/);
+    expect(text).not.toMatch(/triggers:\s*\n\s*- workshop\n/);
+  });
+
+  it("serializes concurrent manifest updates", async () => {
+    resetManifestLocksForTests();
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: plan",
+          "    system_prompt: x",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: g\n");
+      clearFindProjectRootCacheForTests();
+
+      const body = {
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual" as const,
+      };
+      const [a, b] = await Promise.all([
+        createTrigger(root, { ...body, directory: "dir-a", id: "ta" }),
+        createTrigger(root, { ...body, directory: "dir-b", id: "tb" }),
+      ]);
+      expect(a.ok).toBe(true);
+      expect(b.ok).toBe(true);
+
+      const ctx = catalogContextFromStageflow(await resolveStageflowContext(root));
+      const scan = await getCatalogScanPaths(ctx);
+      const listed = scan?.triggerPaths ?? [];
+      expect(listed.some((p) => p.replace(/\\/g, "/").endsWith("dir-a/ta.trigger.yaml"))).toBe(true);
+      expect(listed.some((p) => p.replace(/\\/g, "/").endsWith("dir-b/tb.trigger.yaml"))).toBe(true);
+
+      const manifest = await readFile(path.join(root, "stageflow.yaml"), "utf8");
+      expect(manifest).toMatch(/dir-a/);
+      expect(manifest).toMatch(/dir-b/);
+    } finally {
+      resetManifestLocksForTests();
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
   });
 });
 

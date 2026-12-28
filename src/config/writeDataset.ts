@@ -132,8 +132,10 @@ async function createDatasetFileWork(input: {
   const checked = checkedCases(text, relPath);
   await writeFileAtomic(absPath, text);
 
-  await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
-  return { id: name, path: absPath, relPath, text, ...checked };
+  const catalog = await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
+  const findings =
+    catalog.warning !== undefined ? [...checked.findings, catalog.warning] : checked.findings;
+  return { id: name, path: absPath, relPath, text, ...checked, findings };
 }
 
 export async function createDatasetFile(input: {

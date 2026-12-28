@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as atomicWrite from "../src/config/atomicWrite.js";
 import { createTrigger, parseCreateTriggerBody } from "../src/config/createTrigger.js";
 import { getCatalogScanPaths } from "../src/config/browseCatalog.js";
 import { loadTriggerOutcome } from "../src/config/loadTrigger.js";
@@ -371,6 +372,107 @@ describe("createTrigger", () => {
         error: "Trigger id already exists (triggers/manual-hello-world.trigger.yaml)",
       });
     }));
+
+  it("returns 422 for directory . when catalog.triggers does not cover the project root", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - .\n  tasks:\n    - .\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const result = await createTrigger(root, {
+        directory: ".",
+        id: "dot-fail",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(result).toEqual({
+        ok: false,
+        status: 422,
+        error: 'directory cannot be the project root (.); choose a subfolder such as "triggers"',
+      });
+      await expect(readFile(path.join(root, "dot-fail.trigger.yaml"))).rejects.toThrow();
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
+  it("returns ok with a warning when the manifest cannot be updated after the trigger file is written", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    const manifestSpy = vi
+      .spyOn(atomicWrite, "writeFileAtomic")
+      .mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await mkdir(path.join(root, "e2e"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const result = await createTrigger(root, {
+        directory: "e2e",
+        id: "warn-me",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.warnings?.[0]?.code).toBe("trigger.outside_trigger_root");
+      expect(await readFile(path.join(root, "e2e", "warn-me.trigger.yaml"), "utf8")).toContain(
+        "id: warn-me",
+      );
+    } finally {
+      manifestSpy.mockRestore();
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
 
   it("registers an outside-root directory when catalog.triggers is missing", async () => {
     const { root, cleanup } = await initTempGitRepo();

@@ -317,7 +317,12 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           action: "trigger_create",
           outcome: "ok",
         });
-        return textResult(result.trigger);
+        return textResult({
+          ...result.trigger,
+          ...(result.warnings !== undefined && result.warnings.length > 0
+            ? { warnings: result.warnings }
+            : {}),
+        });
       }
 
       if (isEnabledOnlyUpdate(args)) {
