@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Effect } from "effect";
 import type { SessionContextWiring } from "../compaction/sessionWiring.js";
+import { readOpenRouterMaxTokens } from "../config/hostConfig.js";
 import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import { runEffect } from "../effect/runEffect.js";
 import { withDeadline } from "../effect/time.js";
@@ -22,7 +23,6 @@ import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.
 import { addCompactionUsage, type CompactionEndSessionEvent } from "./compactionEvents.js";
 import {
   capOpenRouterOutput,
-  openRouterMaxTokensFromEnv,
   openRouterOverrideMaxTokens,
 } from "./openRouterOutputCap.js";
 import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
@@ -334,7 +334,8 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       return { ok: true as const, model: resolved.model, thinkingLevel: resolved.thinkingLevel };
     };
     const applyModel = async (resolved: { model: NonNullable<AgentSession["model"]>; thinkingLevel?: string }) => {
-      const cap = input.openRouterMaxTokens ?? openRouterMaxTokensFromEnv();
+      const cap = input.openRouterMaxTokens ?? readOpenRouterMaxTokens(process.env);
+      // Pi stores models.json on the private ModelRuntime.config field; a rename would drop an override above the cap.
       const overridden = openRouterOverrideMaxTokens(
         modelRuntime as unknown as {
           config?: { getProvider?: (id: string) => { modelOverrides?: Record<string, { maxTokens?: number }> } | undefined };

@@ -7,7 +7,6 @@ import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
 import {
-  DEFAULT_OPENROUTER_MAX_TOKENS,
   OPENROUTER_MAX_TOKENS_ENV,
   parseOpenRouterMaxTokens,
 } from "../agent/openRouterOutputCap.js";
@@ -273,6 +272,20 @@ const DEFAULT_MAX_QUEUED = 32;
 export function isKnownStageflowEnvKey(key: string): boolean {
   if (KNOWN_STAGEFLOW_ENV_KEYS.has(key)) return true;
   return KNOWN_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/** Parse `STAGEFLOW_OPENROUTER_MAX_TOKENS`. Invalid values throw `HostConfigError` (`config_invalid`). */
+export function readOpenRouterMaxTokens(env: NodeJS.ProcessEnv): number {
+  const raw = env[OPENROUTER_MAX_TOKENS_ENV];
+  try {
+    return parseOpenRouterMaxTokens(raw);
+  } catch {
+    throw new HostConfigError(
+      `Invalid value for ${OPENROUTER_MAX_TOKENS_ENV}: ${JSON.stringify(raw)}`,
+      "config_invalid",
+      OPENROUTER_MAX_TOKENS_ENV,
+    );
+  }
 }
 
 function parsePositiveInt(
@@ -580,18 +593,7 @@ export function loadHostConfig(options?: {
     });
   }
 
-  let openRouterMaxTokens = DEFAULT_OPENROUTER_MAX_TOKENS;
-  if (env[OPENROUTER_MAX_TOKENS_ENV] !== undefined) {
-    try {
-      openRouterMaxTokens = parseOpenRouterMaxTokens(env[OPENROUTER_MAX_TOKENS_ENV]);
-    } catch {
-      throw new HostConfigError(
-        `Invalid value for ${OPENROUTER_MAX_TOKENS_ENV}: ${JSON.stringify(env[OPENROUTER_MAX_TOKENS_ENV])}`,
-        "config_invalid",
-        OPENROUTER_MAX_TOKENS_ENV,
-      );
-    }
-  }
+  const openRouterMaxTokens = readOpenRouterMaxTokens(env);
 
   let requireProviders: string[] = [];
   if (file.values.requireProviders !== undefined) {

@@ -35,6 +35,7 @@ export function capOpenRouterOutput<T extends CapModel>(model: T, cap: number): 
 
 /** Pi applies `providers.<id>.modelOverrides[modelId].maxTokens` onto the model before Stageflow sees it. */
 export function openRouterOverrideMaxTokens(
+  // Depends on Pi's private ModelRuntime.config; see the call in sessionStep.ts.
   runtime: { config?: { getProvider?: (id: string) => { modelOverrides?: Record<string, { maxTokens?: number }> } | undefined } },
   model: { provider?: string; id?: string },
 ): number | undefined {

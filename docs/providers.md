@@ -202,4 +202,4 @@ To set a limit for one model, use Pi 0.99's override shape in `$STAGEFLOW_HOME/a
 }
 ```
 
-That override wins over the Host cap. A top-level `modelOverrides` keyed `openrouter/…` is not valid for Pi 0.99.
+That override wins over the Host cap. A top-level `modelOverrides` keyed `openrouter/…` is not valid for Pi 0.99. Virtual OpenRouter routes that Pi resolves inside the agent loop (`~…-latest`) are not capped; set `modelOverrides` on the physical model if you use one.

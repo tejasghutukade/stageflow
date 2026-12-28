@@ -6,6 +6,7 @@ import {
   browserHostForOwner,
   HostConfigError,
   loadHostConfig,
+  readOpenRouterMaxTokens,
   redactHostConfig,
 } from "../src/config/hostConfig.js";
 import { SecretFromEnvError } from "../src/config/secretFromEnvOrFile.js";
@@ -161,6 +162,15 @@ describe("loadHostConfig", () => {
         env: { STAGEFLOW_OPENROUTER_MAX_TOKENS: "65536" },
       }).openRouterMaxTokens,
     ).toBe(65_536);
+  });
+
+  it("readOpenRouterMaxTokens rejects an invalid value with config_invalid", () => {
+    expect(() => readOpenRouterMaxTokens({ STAGEFLOW_OPENROUTER_MAX_TOKENS: "banana" })).toThrow(HostConfigError);
+    try {
+      readOpenRouterMaxTokens({ STAGEFLOW_OPENROUTER_MAX_TOKENS: "banana" });
+    } catch (err) {
+      expect((err as HostConfigError).code).toBe("config_invalid");
+    }
   });
 
   it("fails boot on STAGEFLOW_OPENROUTER_MAX_TOKENS=banana", () => {

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.73.59] - 2026-12-28
 
 ### Changed
-- OpenRouter stage, agent, Workshop and Guide sessions now cap the model's output at 32768 tokens by default, so a low OpenRouter balance is not reserved against the catalog's full output limit. `STAGEFLOW_OPENROUTER_MAX_TOKENS` raises or lowers the cap; `0` restores Pi's catalog limit. A lower catalog or `models.json` `maxTokens` still wins, and an explicit `providers.openrouter.modelOverrides["<model>"].maxTokens` is kept. Other providers are unchanged. ([#320](https://github.com/tejasghutukade/stageflow/issues/320))
+- OpenRouter stage, agent, Workshop and Guide sessions now cap the model's output at 32768 tokens by default, so a low OpenRouter balance is not reserved against the catalog's full output limit. `STAGEFLOW_OPENROUTER_MAX_TOKENS` raises or lowers the cap; `0` restores Pi's catalog limit. A lower catalog or `models.json` `maxTokens` still wins, and an explicit `providers.openrouter.modelOverrides["<model>"].maxTokens` is kept. Process-mode stage workers receive the same env. Other providers are unchanged. ([#320](https://github.com/tejasghutukade/stageflow/issues/320))
 
 ## [0.73.52] - 2026-12-28
 
