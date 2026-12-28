@@ -13,8 +13,8 @@ import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
 import { MCP_TOOLSETS_ALL_QUERY, mcpUrl } from "./helpers/mcpCall.js";
 
 /**
- * Measured 2026-12-28 on 0.73.54: 48,401 bytes for 64 tools. Cap 49,000 (~599 bytes headroom).
- * Bare /mcp core: 17,675 bytes for 18 tools (cap 18,200).
+ * Measured 2026-12-28 on 0.73.54: 48,475 bytes for 64 tools. Cap 49,000 (~525 bytes headroom).
+ * Bare /mcp core: 17,749 bytes for 18 tools (cap 18,200).
  */
 const TOOLS_LIST_MAX_BYTES = 49_000;
 

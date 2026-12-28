@@ -1469,6 +1469,14 @@ describe("MCP Tier 2 wait_run", () => {
     });
   });
 
+  it("reports a missing decide_feedback_loop decision as required", async () => {
+    await withMcp(scriptedFakeAgent([]), async ({ base }) => {
+      const bad = await mcpCall(base, "decide_feedback_loop", { runId: "r1", stageId: "s1" });
+      expect(bad.isError).toBe(true);
+      expect(bad.content[0]?.text ?? "").toMatch(/decision is required/);
+    });
+  });
+
   it("a client abort over HTTP does not disturb the waiting run", async () => {
     await withMcp(
       scriptedFakeAgent([

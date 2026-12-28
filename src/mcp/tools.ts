@@ -108,7 +108,7 @@ export function registerMcpTools(
     "wait_run",
     {
       description:
-        "Long-poll until a run is waiting and/or terminal, or timeout_ms. until any (default), waiting, or terminal. Abort cancels the wait, not the run.",
+        "Long-poll until a run is waiting and/or terminal, or timeout_ms (default 60000, max 240000). until any (default), waiting, or terminal. Abort cancels the wait, not the run.",
       inputSchema: z.object({
         runId: z.string(),
         timeout_ms: z.number().optional(),

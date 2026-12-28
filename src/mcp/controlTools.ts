@@ -86,7 +86,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "list_waiting",
     {
       description:
-        "Waiting stages. detail full (default) includes prompts; summary is counts. Optional runId, or path when runId is omitted.",
+        "Waiting stages. detail full (default) includes prompts; summary is count + run/stage ids. Optional runId, or path when runId is omitted.",
       inputSchema: listWaitingFlatSchema,
     },
     async ({ runId, path: scopePath, detail }) => {
@@ -201,7 +201,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "get_stage",
     {
       description:
-        "Stage detail. view events (log events), log (stream tail), envelope (404 if none), verification (history).",
+        "Stage detail. view events (log events), log (stream tail; since_offset is a byte cursor), envelope (404 if none), verification (history).",
       inputSchema: getStageFlatSchema,
     },
     async ({ runId, stageId, view, attempt, since_offset }) => {
