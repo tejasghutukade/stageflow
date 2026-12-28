@@ -258,7 +258,7 @@ export const getEvalFailuresFlatSchema = z
 export const reviewEvalResultsFlatSchema = z
   .object({
     eval_run_id: z.string().min(1),
-    action: z.enum(["label", "accept", "dismiss"]),
+    action: requiredEnum("action", ["label", "accept", "dismiss"]),
     case_id: z.string().optional(),
     repeat_index: z.number().int().min(0).optional(),
     label: z.string().optional(),

@@ -390,9 +390,7 @@ describe("function MCP tools", () => {
     });
     expect(created.isError).toBe(false);
 
-    const testConfig = configs.get("test_function");
-    const inputShape = (testConfig?.inputSchema as { shape?: { input?: { description?: string } } })?.shape;
-    expect(inputShape?.input?.description).toMatch(/whole context/i);
+    expect(configs.get("test_function")?.description).toMatch(/whole context/i);
 
     const nested = await call(tools, "test_function", {
       id: "adder",
@@ -411,16 +409,16 @@ describe("function MCP tools", () => {
       input: { input: { a: 1, b: 2 } },
     });
     expect(both.isError).toBe(false);
-    expect(both.payload).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(both.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
 
     const invalidArgs = await call(tools, "test_function", { id: "adder", args: { a: 1 } });
     expect(invalidArgs.isError).toBe(false);
-    expect(invalidArgs.payload).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(invalidArgs.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
 
     await call(tools, "save_function", { mode: "create", definition: definition("score") });
     const argsOnVerify = await call(tools, "test_function", { id: "score", args: { a: 1 } });
     expect(argsOnVerify.isError).toBe(false);
-    expect(argsOnVerify.payload).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(argsOnVerify.payload).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
 
     void project;
   });

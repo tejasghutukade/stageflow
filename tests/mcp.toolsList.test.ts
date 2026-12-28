@@ -13,10 +13,12 @@ import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
 import { MCP_TOOLSETS_ALL_QUERY, mcpUrl } from "./helpers/mcpCall.js";
 
 /**
- * Measured 2026-12-13 after publish_channel: 48,785 bytes for 64 tools. Cap 49,000 (about 215 bytes of headroom).
+ * Measured 2026-12-28 on 0.73.54: 48,401 bytes for 64 tools. Cap 49,000 (≥200 bytes headroom enforced in tests).
  * Core payload still fits 18,200; that cap was not raised.
  */
 const TOOLS_LIST_MAX_BYTES = 49_000;
+/** Room for follow-up MCP schema edits (e.g. write_task) without re-trimming. */
+const TOOLS_LIST_HEADROOM_BYTES = 200;
 
 /** Measured 2026-11-14 after Plan 3 core toolsets: 17,918 bytes for 17 tools (≤ 20,269 = 20% of 101,347 baseline). */
 const CORE_TOOLS_LIST_MAX_BYTES = 18_200;
@@ -159,11 +161,15 @@ describe("MCP tools/list", () => {
   });
 
   it("stays within the byte budget", () => {
-    expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(TOOLS_LIST_MAX_BYTES);
+    const fullBytes = Buffer.byteLength(payload);
+    expect(fullBytes).toBeLessThanOrEqual(TOOLS_LIST_MAX_BYTES);
+    expect(fullBytes).toBeLessThanOrEqual(TOOLS_LIST_MAX_BYTES - TOOLS_LIST_HEADROOM_BYTES);
   });
 
   it("bare /mcp stays within the core byte budget", () => {
-    expect(Buffer.byteLength(corePayload)).toBeLessThanOrEqual(CORE_TOOLS_LIST_MAX_BYTES);
+    const coreBytes = Buffer.byteLength(corePayload);
+    expect(coreBytes).toBeLessThanOrEqual(CORE_TOOLS_LIST_MAX_BYTES);
+    expect(coreBytes).toBeLessThanOrEqual(CORE_TOOLS_LIST_MAX_BYTES - TOOLS_LIST_HEADROOM_BYTES);
   });
 
   it("bare /mcp lists exactly the 18 core tools", () => {

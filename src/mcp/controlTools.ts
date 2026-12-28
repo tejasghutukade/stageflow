@@ -25,6 +25,7 @@ import { readStreamLogTail } from "../runread/tailStreamLog.js";
 import { textResult } from "./toolResults.js";
 import { projectWaitingGates } from "../runread/waitingGates.js";
 import { readStageVerificationHistory } from "../runstore/verificationHistory.js";
+import { requiredEnum } from "../toolkit/requiredEnum.js";
 import {
   deleteRunsFlatSchema,
   getStageFlatSchema,
@@ -44,7 +45,7 @@ function controlDep<A>(run: () => Promise<A>): Promise<A> {
   );
 }
 
-const decisionAnswer = z.enum(["accept", "reject"]);
+const decisionAnswer = requiredEnum("decision", ["accept", "reject"]);
 const freeTextOrConfirmAnswer = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("free_text"), text: z.string() }),
   z.object({
@@ -85,7 +86,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "list_waiting",
     {
       description:
-        "Stages waiting for operator input. detail full (default) includes pending_prompt and waiting_* fields; summary returns count and run/stage identity. Optional runId, or path for one project when runId is omitted.",
+        "Waiting stages. detail full (default) includes prompts; summary is counts. Optional runId, or path when runId is omitted.",
       inputSchema: listWaitingFlatSchema,
     },
     async ({ runId, path: scopePath, detail }) => {
@@ -169,7 +170,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
       inputSchema: z.object({
         runId: z.string(),
         stageId: z.string(),
-        decision: z.enum(["extend", "continue", "abandon"]),
+        decision: requiredEnum("decision", ["extend", "continue", "abandon"]),
         loopId: z.string().optional(),
         reason: z.string().optional(),
       }),
@@ -200,7 +201,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "get_stage",
     {
       description:
-        "Read stage detail. view events: persisted log events. log: assistant text since a byte cursor. envelope: StageEnvelope (404 when absent). verification: attempt history and completion checks.",
+        "Stage detail. view events (log events), log (stream tail), envelope (404 if none), verification (history).",
       inputSchema: getStageFlatSchema,
     },
     async ({ runId, stageId, view, attempt, since_offset }) => {

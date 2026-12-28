@@ -177,18 +177,7 @@ export async function runAttachedFunctionTool(input: {
   return { ok: true, text: JSON.stringify(view.value ?? null) };
 }
 
-export function buildFunctionToolTestContext(functionId: string, args: unknown): Record<string, unknown> {
-  return toolContext(functionId, args, undefined);
-}
-
-export function functionToolArgsError(
-  definition: FunctionDefinition,
-  args: unknown,
-): FunctionToolResult | undefined {
-  return argumentError(definition, args);
-}
-
-function toolContext(functionId: string, args: unknown, execution: FunctionToolExecution | undefined): Record<string, unknown> {
+export function toolContext(functionId: string, args: unknown, execution: FunctionToolExecution | undefined): Record<string, unknown> {
   const identity: Record<string, unknown> = { functionId };
   for (const [key, value] of Object.entries(execution ?? {})) {
     if (value !== undefined) identity[key] = value;
@@ -196,7 +185,7 @@ function toolContext(functionId: string, args: unknown, execution: FunctionToolE
   return { kind: "tool", input: args, envelope: null, execution: identity };
 }
 
-function argumentError(definition: FunctionDefinition, args: unknown): FunctionToolResult | undefined {
+export function argumentError(definition: FunctionDefinition, args: unknown): FunctionToolResult | undefined {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return { ok: false, code: "invalid_input", text: "Tool arguments must be an object" };
   }

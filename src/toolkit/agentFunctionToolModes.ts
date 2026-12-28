@@ -113,7 +113,7 @@ export const decideAgentActionFlatSchema = z
   .object({
     id: agentId,
     sessionId: z.string().min(1),
-    action: z.enum(["approve", "deny"]),
+    action: requiredEnum("action", ["approve", "deny"]),
   })
   .strict();
 

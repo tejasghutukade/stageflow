@@ -400,7 +400,7 @@ describe("function invoke", () => {
       value: { sum: 7, kind: "tool", functionId: "adder" },
     });
     const both = await invoker.test(project, "adder", { args: { a: 1, b: 2 }, input: {} });
-    expect(both).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(both).toMatchObject({ ok: false, code: "invalid_input", kind: "test" });
   });
 
   it("guest-tests a js-authored verification function synced from disk", async () => {
