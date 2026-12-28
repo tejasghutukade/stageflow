@@ -9,6 +9,7 @@ import { parse as parseYaml, stringify as stringifyYaml, YAMLParseError } from "
 import { z } from "zod";
 import { yamlParsePosition } from "./yamlParsePosition.js";
 import { MEMORY_ID_PATTERN } from "../memory/ids.js";
+import { ATTACHED_MEMORY_TOOL_NAMES } from "../tools/memoryTools.js";
 
 /**
  * Project agent definition (`agents/<id>.agent.yaml`), schema v2.
@@ -527,8 +528,10 @@ export function agentHoldsSaveCard(definition: Pick<AgentDefinition, "tools"> & 
   );
 }
 
-/** Every tool id the definition grants: builtin tool names, `<server>.<tool>`, and `agent:<id>`. */
-export function grantedToolIds(definition: Pick<AgentDefinition, "tools" | "sub_agents"> & { ui?: AgentDefinition["ui"] }): Set<string> {
+/** Every tool id the definition grants: builtin tool names, `<server>.<tool>`, `agent:<id>`, and the memory tools when it attaches memories. */
+export function grantedToolIds(
+  definition: Pick<AgentDefinition, "tools" | "sub_agents"> & { ui?: AgentDefinition["ui"]; memories?: AgentDefinition["memories"] },
+): Set<string> {
   const ids = new Set<string>();
   if (definition.ui?.present) ids.add(PRESENT_UI_TOOL_NAME);
   if (agentHoldsSaveCard(definition)) ids.add(SAVE_CARD_TOOL_NAME);
@@ -543,6 +546,7 @@ export function grantedToolIds(definition: Pick<AgentDefinition, "tools" | "sub_
   }
   for (const attachment of definition.tools.functions ?? []) ids.add(`function.${attachment.id}`);
   for (const agentId of definition.sub_agents) ids.add(`agent:${agentId}`);
+  if (definition.memories?.length) for (const tool of ATTACHED_MEMORY_TOOL_NAMES) ids.add(tool);
   return ids;
 }
 
