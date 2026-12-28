@@ -209,6 +209,40 @@ describe("route on alias normalization in draft builders", () => {
     ]);
   });
 
+  it("buildCreatePipelineDraft accepts pipeline.id without a top-level id", () => {
+    const result = buildCreatePipelineDraft(emptyDraftPackage(), {
+      pipeline: {
+        id: "solo",
+        stages: [{ id: "a", system_prompt: "Go", model: "test-model" }],
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.nextDraft.pipeline.id).toBe("solo");
+  });
+
+  it("buildCreatePipelineDraft rejects mismatched id and pipeline.id", () => {
+    const result = buildCreatePipelineDraft(emptyDraftPackage(), {
+      id: "a",
+      pipeline: {
+        id: "b",
+        stages: [{ id: "a", system_prompt: "Go", model: "test-model" }],
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.error).toBe("id must match pipeline.id");
+  });
+
+  it("buildCreatePipelineDraft requires id or pipeline.id", () => {
+    const result = buildCreatePipelineDraft(emptyDraftPackage(), {
+      pipeline: { stages: [] },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.error).toBe("id or pipeline.id is required");
+  });
+
   it("buildCreatePipelineDraft fills io, route on, and entry for inline stages", () => {
     const result = buildCreatePipelineDraft(emptyDraftPackage(), {
       id: "demo",

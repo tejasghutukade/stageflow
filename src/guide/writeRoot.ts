@@ -46,6 +46,17 @@ function escapesProject(relPath: string): boolean {
   return path.isAbsolute(relPath) || norm.startsWith("/") || norm.split("/").includes("..");
 }
 
+function guideWriteCatalogId(args: Record<string, unknown>): string {
+  const top = typeof args.id === "string" ? args.id.trim() : "";
+  if (top) return top;
+  const pipeline = args.pipeline;
+  if (pipeline && typeof pipeline === "object" && !Array.isArray(pipeline)) {
+    const pipelineId = (pipeline as Record<string, unknown>).id;
+    if (typeof pipelineId === "string") return pipelineId.trim();
+  }
+  return "";
+}
+
 /**
  * Pipeline and stage files always land in pipelines/<id>/.
  * A path that already exists under the catalog is left alone so an edit keeps that package.
@@ -61,7 +72,7 @@ export function placeGuideWriteArgs(
   const next: Record<string, unknown> = { ...args };
   delete next.project_root;
 
-  const id = typeof next.id === "string" ? next.id.trim() : "";
+  const id = guideWriteCatalogId(next);
   const resolved = resolveMode(name, args);
   const writeMode = resolved?.ok ? resolved.resolved.mode : undefined;
   if (STAGE_ID_PATTERN.test(id)) {

@@ -43,6 +43,65 @@ type Built = { ok: true; nextDraft: DraftPackage } | { ok: false; error: string 
 
 const record = z.record(z.string(), z.unknown());
 
+const STANDALONE_TASK_BODY_KEYS = [
+  "goal",
+  "context",
+  "constraints",
+  "checkout",
+  "repository",
+  "ref",
+  "input",
+] as const;
+
+type WriteTaskValue = z.infer<typeof writeTaskFlatSchema>;
+
+function unrecognizedStandaloneTaskKey(
+  bag: Record<string, unknown> | undefined,
+  label: "body" | "patch",
+): string | undefined {
+  if (bag === undefined) return undefined;
+  for (const key of Object.keys(bag)) {
+    if (!(STANDALONE_TASK_BODY_KEYS as readonly string[]).includes(key)) {
+      return `Unrecognized key in ${label}: ${key}`;
+    }
+  }
+  return undefined;
+}
+
+function standaloneCreateTaskBody(value: WriteTaskValue): Record<string, unknown> | { error: string } {
+  const bodyErr = unrecognizedStandaloneTaskKey(value.body, "body");
+  if (bodyErr) return { error: bodyErr };
+  const body: Record<string, unknown> = {
+    directory: value.directory!,
+    id: value.id!,
+    goal: value.goal!,
+  };
+  for (const key of ["context", "constraints", "checkout", "repository", "ref"] as const) {
+    if (value[key] !== undefined) body[key] = value[key];
+  }
+  if (value.body) {
+    for (const key of STANDALONE_TASK_BODY_KEYS) {
+      if (Object.hasOwn(value.body, key)) body[key] = value.body[key];
+    }
+  }
+  return body;
+}
+
+function standaloneUpdateTaskBody(value: WriteTaskValue): Record<string, unknown> | { error: string } {
+  const patchErr = unrecognizedStandaloneTaskKey(value.patch, "patch");
+  if (patchErr) return { error: patchErr };
+  const body: Record<string, unknown> = { goal: value.goal! };
+  for (const key of ["context", "constraints", "checkout", "repository", "ref"] as const) {
+    if (value[key] !== undefined) body[key] = value[key];
+  }
+  if (value.patch) {
+    for (const key of STANDALONE_TASK_BODY_KEYS) {
+      if (Object.hasOwn(value.patch, key)) body[key] = value.patch[key];
+    }
+  }
+  return body;
+}
+
 function authorDep<A>(run: () => Promise<A>): Promise<A> {
   return runEffect(
     Effect.tryPromise({
@@ -181,7 +240,19 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           /[\\/]+$/,
           "",
         );
-        const id = value.id ?? "";
+        const topId = (value.id ?? "").trim();
+        const pipelineRaw = value.pipeline;
+        const pipelineId =
+          pipelineRaw &&
+          typeof pipelineRaw === "object" &&
+          !Array.isArray(pipelineRaw) &&
+          typeof (pipelineRaw as { id?: unknown }).id === "string"
+            ? (pipelineRaw as { id: string }).id.trim()
+            : "";
+        if (topId && pipelineId && topId !== pipelineId) {
+          return textResult({ error: "id must match pipeline.id", status: 400 }, true);
+        }
+        const id = topId || pipelineId;
         const file = `${id}.pipeline.yaml`;
         const relPath = folder === "" || folder === "." ? file : `${folder}/${file}`;
         const createArgs = {
@@ -350,17 +421,11 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
       const value = parsed.data;
       if (value.path === undefined) {
         if (value.mode === "create") {
-          const body = {
-            directory: value.directory!,
-            id: value.id!,
-            goal: value.goal!,
-            ...(value.context !== undefined ? { context: value.context } : {}),
-            ...(value.constraints !== undefined ? { constraints: value.constraints } : {}),
-            ...(value.checkout !== undefined ? { checkout: value.checkout } : {}),
-            ...(value.repository !== undefined ? { repository: value.repository } : {}),
-            ...(value.ref !== undefined ? { ref: value.ref } : {}),
-          };
-          const taskParsed = parseCreateTaskBody(body);
+          const merged = standaloneCreateTaskBody(value);
+          if ("error" in merged) {
+            return textResult({ error: merged.error, status: 400 }, true);
+          }
+          const taskParsed = parseCreateTaskBody(merged);
           if ("ok" in taskParsed) {
             return textResult({ error: taskParsed.error, status: taskParsed.status }, true);
           }
@@ -369,15 +434,11 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
           return textResult({ task: result.task, ...projectFields(taskTarget) });
         }
-        const updateBody = {
-          goal: value.goal!,
-          ...(value.context !== undefined ? { context: value.context } : {}),
-          ...(value.constraints !== undefined ? { constraints: value.constraints } : {}),
-          ...(value.checkout !== undefined ? { checkout: value.checkout } : {}),
-          ...(value.repository !== undefined ? { repository: value.repository } : {}),
-          ...(value.ref !== undefined ? { ref: value.ref } : {}),
-        };
-        const taskParsed = parseUpdateTaskBody(updateBody);
+        const merged = standaloneUpdateTaskBody(value);
+        if ("error" in merged) {
+          return textResult({ error: merged.error, status: 400 }, true);
+        }
+        const taskParsed = parseUpdateTaskBody(merged);
         if ("ok" in taskParsed) {
           return textResult({ error: taskParsed.error, status: taskParsed.status }, true);
         }

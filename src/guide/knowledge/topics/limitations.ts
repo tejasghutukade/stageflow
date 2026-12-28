@@ -43,7 +43,6 @@ Each item: the limit, what the user sees, and the workaround.
 - **\`write_pipeline\` update mode only applies these patch keys:** \`id\`, \`model\`, \`agent\`, \`stages\`, \`schemas\`, \`requires\`, \`memories\`, \`channels\`. Others (\`browser\`, \`include\`) are silently ignored, and \`model\` cannot be cleared. \`stages\` replaces the whole list. Workaround: edit the YAML in the pipeline editor or by hand.
 - **\`write_stage\` patch merges fields and cannot remove one.** Workaround: \`write_stage\` with \`mode: update\`, \`form: content\` and the full stage YAML.
 - **\`write_stage\` create mode writes the Host default model** into the stage when none is passed, overriding the pipeline default.
-- **Standalone task writes have no \`input\` argument** (\`write_task\` with \`no_pipeline: true\`). Workaround: pipeline-package \`write_task\` with \`input\` inside \`body\`, or edit the file.
 - **No tool to log in to a model provider, add a project MCP server, set an MCP secret or install a skill.** These are done in Settings, the Catalog page or the CLI.
 
 ## Agents

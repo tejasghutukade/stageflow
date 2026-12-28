@@ -145,8 +145,18 @@ export const writePipelineFlatSchema = z
   .strict()
   .superRefine((value, ctx) => {
     if (value.mode === "create") {
-      if (value.directory === undefined && value.path === undefined) {
+      const hasDirectory = value.directory !== undefined && value.directory.trim().length > 0;
+      const hasPath = value.path !== undefined && value.path.trim().length > 0;
+      const pipelineRecord = value.pipeline;
+      const pipelineIdStr =
+        pipelineRecord && typeof pipelineRecord.id === "string" ? pipelineRecord.id.trim() : "";
+      const pipelineId = pipelineIdStr.length > 0;
+      if (!hasDirectory && !hasPath && !pipelineId) {
         ctx.addIssue({ code: "custom", message: "directory or path is required for mode create" });
+      }
+      const topId = value.id?.trim() ?? "";
+      if (topId && pipelineId && topId !== pipelineIdStr) {
+        ctx.addIssue({ code: "custom", message: "id must match pipeline.id" });
       }
       return;
     }
