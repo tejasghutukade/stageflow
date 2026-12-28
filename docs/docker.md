@@ -92,7 +92,7 @@ Host boot configures providers from `STAGEFLOW_PROVIDER_<ID>_API_KEY` / `_FILE` 
 - `STAGEFLOW_PROVIDER_OPENROUTER_API_KEY`
 - `STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY`
 
-See [Providers — Non-interactive Host boot credentials](providers.md#non-interactive-host-boot-credentials). Optional: put custom OpenRouter models / `maxTokens` in `/data/agent/models.json` on the data volume (the sibling of the operator auth file, because `STAGEFLOW_CREDENTIAL_HOME` is `/data`).
+See [Providers — Non-interactive Host boot credentials](providers.md#non-interactive-host-boot-credentials). Optional: put custom OpenRouter models / `maxTokens` in `/data/agent/models.json` on the data volume (the sibling of the operator auth file, because `STAGEFLOW_CREDENTIAL_HOME` is `/data`). OpenRouter sessions default to a 32768-token output cap; raise it with `STAGEFLOW_OPENROUTER_MAX_TOKENS` or set one model in that file. See [Providers: OpenRouter output limit](providers.md#openrouter-output-limit).
 
 ### Host `GITHUB_TOKEN` (clone / fetch)
 
@@ -110,7 +110,7 @@ The published image does **not** install the GitHub CLI. Catalogs that `requires
 
 The image has no `.mcp.json`, and you do not need one: add servers in **Settings → Project MCP** (form or Paste JSON). They are saved to `/data/mcp/.mcp.json`, with tokens moved to `/data/secrets/mcp-secrets.json`, both on the data volume. OAuth sign-in works too: after approving in the browser the callback lands on `localhost`, so paste that address back into the sign-in dialog. Signed-in servers work for agents and Check, not pipeline stages (use a bearer token secret there, and list it under the stage's `secrets:`).
 
-Agents and Check fill `${NAME}` from console secrets only. To use a variable that already exists in the container's environment, list its name in `STAGEFLOW_MCP_ENV_ALLOW` (comma-separated, for example `-e STAGEFLOW_MCP_ENV_ALLOW=NOTION_KEY`). Idle agent runtimes are released after 30 minutes; `STAGEFLOW_AGENT_SESSION_IDLE_MINUTES` changes that (`0` keeps them). Pi stages fail if the model is silent for 180 seconds; `STAGEFLOW_STAGE_STALL_SECONDS` changes that (`0` turns it off). The Claude backend has no stall watchdog. Full walkthrough, secrets rules and routes: [MCP servers](mcp-servers.md). Back these files up with the table in [Precious vs disposable](#precious-vs-disposable); `sf backup` does not include them. See [Environment variables](environment-variables.md).
+Agents and Check fill `${NAME}` from console secrets only. To use a variable that already exists in the container's environment, list its name in `STAGEFLOW_MCP_ENV_ALLOW` (comma-separated, for example `-e STAGEFLOW_MCP_ENV_ALLOW=NOTION_KEY`). Idle agent runtimes are released after 30 minutes; `STAGEFLOW_AGENT_SESSION_IDLE_MINUTES` changes that (`0` keeps them). Full walkthrough, secrets rules and routes: [MCP servers](mcp-servers.md). Back these files up with the table in [Precious vs disposable](#precious-vs-disposable); `sf backup` does not include them.
 
 ### Channels in the container
 
@@ -151,7 +151,7 @@ Mandatory bar: `GET /livez` → 200. Optional stretch flags: `--readyz`, `--chec
 
 ## Pull and run (GHCR) {#pull-and-run-ghcr}
 
-Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.58` is that exact release).
+Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.59` is that exact release).
 This starts the console on this machine. The `stageflow-data` volume keeps providers and pipelines you save in the console. Pass `sf ui` because the image command is `sf mcp`. This command does not mount the Docker socket, so stage file tools run in the Stageflow container. [Compose from a checkout](#local-try-compose) is what turns the stage sandbox on.
 
 ```bash

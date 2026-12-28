@@ -2,7 +2,7 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-wo
 import { defineTool, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { existsSync } from "node:fs";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,7 +20,7 @@ const dirs: string[] = [];
 
 afterEach(async () => {
   delete process.env.SF_SESSION_STEP_HOST_ONLY;
-  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function scripted(contextWindow = 100_000) {
@@ -307,5 +307,294 @@ describe("runSessionStep", () => {
     } finally {
       await step.shutdown();
     }
+  });
+
+  it("caps an OpenRouter session model and leaves a non-OpenRouter model alone", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-or-"));
+    dirs.push(root);
+    const openrouter = "openrouter";
+    const anthropic = "anthropic";
+    const orModel = "glm-flash";
+    const anthModel = "claude-sonnet-5-5";
+    const fauxOr = createFauxCore({ models: [{ id: orModel, contextWindow: 100_000, maxTokens: 943_717 }] });
+    const fauxAnth = createFauxCore({ models: [{ id: anthModel, contextWindow: 100_000, maxTokens: 943_717 }] });
+    const modelAccess: ModelAccess = {
+      async openModelRuntime() {
+        const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+        runtime.registerProvider(openrouter, {
+          api: fauxOr.api,
+          streamSimple: (model, context, options) => fauxOr.streamSimple(model, context, options),
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: "test",
+          models: [{
+            id: orModel,
+            name: orModel,
+            contextWindow: 100_000,
+            maxTokens: 943_717,
+            input: ["text" as const],
+            reasoning: false,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          }],
+        });
+        runtime.registerProvider(anthropic, {
+          api: fauxAnth.api,
+          streamSimple: (model, context, options) => fauxAnth.streamSimple(model, context, options),
+          baseUrl: "http://localhost:0",
+          apiKey: "test",
+          models: [{
+            id: anthModel,
+            name: anthModel,
+            contextWindow: 100_000,
+            maxTokens: 943_717,
+            input: ["text" as const],
+            reasoning: false,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          }],
+        });
+        return runtime;
+      },
+    };
+    const executor = createLocalToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+    });
+    const base = (overrides: Partial<SessionStepInput> = {}): SessionStepInput => ({
+      owner: LOCAL_OWNER,
+      purpose: "stage",
+      modelAccess,
+      modelRef: `${openrouter}/${orModel}`,
+      cwd: root,
+      agentDir: path.join(root, "agent"),
+      sessionManager: SessionManager.inMemory(root),
+      systemPrompt: "You are a test session.",
+      context: { workingState: true },
+      tools: () => ({
+        names: ["read", "bash", "write", "edit", "grep", "find", "ls"],
+        custom: [],
+        builtins: { executor, env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } },
+      }),
+      ...overrides,
+    });
+
+    const capped = await openSessionStep(base({ openRouterMaxTokens: 32_768 }));
+    if (!capped.ok) throw new Error(capped.failure.message);
+    try {
+      expect(capped.step.session.model?.maxTokens).toBe(32_768);
+      await capped.step.selectModel(`${openrouter}/${orModel}`);
+      expect(capped.step.session.model?.maxTokens).toBe(32_768);
+    } finally {
+      await capped.step.shutdown();
+    }
+
+    const other = await openSessionStep(base({ modelRef: `${anthropic}/${anthModel}`, openRouterMaxTokens: 32_768 }));
+    if (!other.ok) throw new Error(other.failure.message);
+    try {
+      expect(other.step.session.model?.maxTokens).toBe(943_717);
+    } finally {
+      await other.step.shutdown();
+    }
+
+    const disabled = await openSessionStep(base({ openRouterMaxTokens: 0 }));
+    if (!disabled.ok) throw new Error(disabled.failure.message);
+    try {
+      expect(disabled.step.session.model?.maxTokens).toBe(943_717);
+    } finally {
+      await disabled.step.shutdown();
+    }
+
+    const lower = await openSessionStep(base({ openRouterMaxTokens: 65_536 }));
+    if (!lower.ok) throw new Error(lower.failure.message);
+    try {
+      expect(lower.step.session.model?.maxTokens).toBe(65_536);
+    } finally {
+      await lower.step.shutdown();
+    }
+  });
+
+  it("keeps a lower OpenRouter catalog maxTokens", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-or-low-"));
+    dirs.push(root);
+    const faux = createFauxCore({ models: [{ id: "tiny-or", contextWindow: 100_000, maxTokens: 8_192 }] });
+    const modelAccess: ModelAccess = {
+      async openModelRuntime() {
+        const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+        runtime.registerProvider("openrouter", {
+          api: faux.api,
+          streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: "test",
+          models: [{
+            id: "tiny-or",
+            name: "tiny-or",
+            contextWindow: 100_000,
+            maxTokens: 8_192,
+            input: ["text" as const],
+            reasoning: false,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          }],
+        });
+        return runtime;
+      },
+    };
+    const executor = createLocalToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+    });
+    const opened = await openSessionStep({
+      owner: LOCAL_OWNER,
+      purpose: "stage",
+      modelAccess,
+      modelRef: "openrouter/tiny-or",
+      cwd: root,
+      agentDir: path.join(root, "agent"),
+      sessionManager: SessionManager.inMemory(root),
+      systemPrompt: "You are a test session.",
+      context: { workingState: true },
+      openRouterMaxTokens: 32_768,
+      tools: () => ({
+        names: ["read"],
+        custom: [],
+        builtins: { executor },
+      }),
+    });
+    if (!opened.ok) throw new Error(opened.failure.message);
+    try {
+      expect(opened.step.session.model?.maxTokens).toBe(8_192);
+    } finally {
+      await opened.step.shutdown();
+    }
+  });
+
+  it("keeps an explicit OpenRouter modelOverrides maxTokens above the cap", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-or-override-"));
+    dirs.push(root);
+    const modelsPath = path.join(root, "models.json");
+    await writeFile(
+      modelsPath,
+      JSON.stringify({
+        providers: {
+          openrouter: {
+            modelOverrides: {
+              "glm-flash": { maxTokens: 65_536 },
+            },
+          },
+        },
+      }),
+    );
+    const faux = createFauxCore({ models: [{ id: "glm-flash", contextWindow: 100_000, maxTokens: 943_717 }] });
+    const modelAccess: ModelAccess = {
+      async openModelRuntime() {
+        const runtime = await ModelRuntime.create({
+          modelsPath,
+          authPath: path.join(root, "auth.json"),
+          refreshOnCreate: false,
+        });
+        runtime.registerProvider("openrouter", {
+          api: faux.api,
+          streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: "test",
+          models: [{
+            id: "glm-flash",
+            name: "glm-flash",
+            contextWindow: 100_000,
+            maxTokens: 943_717,
+            input: ["text" as const],
+            reasoning: false,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          }],
+        });
+        return runtime;
+      },
+    };
+    const executor = createLocalToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+    });
+    const opened = await openSessionStep({
+      owner: LOCAL_OWNER,
+      purpose: "stage",
+      modelAccess,
+      modelRef: "openrouter/glm-flash",
+      cwd: root,
+      agentDir: path.join(root, "agent"),
+      sessionManager: SessionManager.inMemory(root),
+      systemPrompt: "You are a test session.",
+      context: { workingState: true },
+      openRouterMaxTokens: 32_768,
+      tools: () => ({
+        names: ["read"],
+        custom: [],
+        builtins: { executor },
+      }),
+    });
+    if (!opened.ok) throw new Error(opened.failure.message);
+    try {
+      expect(opened.step.session.model?.maxTokens).toBe(65_536);
+    } finally {
+      await opened.step.shutdown();
+    }
+  });
+
+  it("does not compact or retry when a reply stops at exactly the OpenRouter cap", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-session-step-or-length-"));
+    dirs.push(root);
+    const faux = createFauxCore({ models: [{ id: "glm-flash", contextWindow: 100_000, maxTokens: 943_717 }] });
+    const modelAccess: ModelAccess = {
+      async openModelRuntime() {
+        const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+        runtime.registerProvider("openrouter", {
+          api: faux.api,
+          streamSimple: (model, context, options) => faux.streamSimple(model, context, options),
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: "test",
+          models: [{
+            id: "glm-flash",
+            name: "glm-flash",
+            contextWindow: 100_000,
+            maxTokens: 943_717,
+            input: ["text" as const],
+            reasoning: false,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          }],
+        });
+        return runtime;
+      },
+    };
+    const executor = createLocalToolExecutor({
+      workspace: { owner: LOCAL_OWNER, id: "step-test", root },
+    });
+    faux.setResponses([
+      (_context, _options, _state, model) => {
+        const message = fauxAssistantMessage("cut off at the cap", { stopReason: "length" });
+        message.usage = { ...message.usage, output: model.maxTokens };
+        return message;
+      },
+    ]);
+    const events: string[] = [];
+    const opened = await openSessionStep({
+      owner: LOCAL_OWNER,
+      purpose: "stage",
+      modelAccess,
+      modelRef: "openrouter/glm-flash",
+      cwd: root,
+      agentDir: path.join(root, "agent"),
+      sessionManager: SessionManager.inMemory(root),
+      systemPrompt: "You are a test session.",
+      context: { workingState: true },
+      openRouterMaxTokens: 32_768,
+      onEvent: (event) => events.push(event.type),
+      tools: () => ({
+        names: ["read"],
+        custom: [],
+        builtins: { executor },
+      }),
+    });
+    if (!opened.ok) throw new Error(opened.failure.message);
+    try {
+      expect(opened.step.session.model?.maxTokens).toBe(32_768);
+      await opened.step.run({ prompt: "write a long answer" });
+    } finally {
+      await opened.step.shutdown();
+    }
+    expect(events).not.toContain("compaction_end");
+    expect(faux.state.callCount).toBe(1);
   });
 });

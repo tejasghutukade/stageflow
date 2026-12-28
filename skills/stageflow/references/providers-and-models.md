@@ -112,6 +112,8 @@ A stage or pipeline `model` overrides it. The console can also store a `workshop
 
 OpenRouter may serve one model from several upstreams. Stageflow sends `require_parameters` on tool-calling requests so upstreams that cannot return tools are skipped. Routing you pin in `models.json` wins over that. If a model prints a tool call as plain text, the stage fails with a provider error that says so, not with a missing-envelope error. Pick another model, or pin upstreams in `$STAGEFLOW_HOME/agent/models.json` under `providers.openrouter.modelOverrides`. Pinning disables fallback: if those upstreams are down, the request fails. Do not put routing in pipeline YAML.
 
+OpenRouter sessions cap output at 32768 tokens by default so a low balance is not reserved against a model's full catalog limit. Raise or lower the cap with `STAGEFLOW_OPENROUTER_MAX_TOKENS` (`0` turns it off). A per-model limit is `providers.openrouter.modelOverrides["<model>"].maxTokens` in `models.json`.
+
 ## Judge providers
 
 Eval judges accept only these provider ids: `anthropic`, `openai`, `openrouter`. Any other `provider/model` id is rejected as a judge. The eval engine reads the key from the child process environment under the bare names `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY`, or from the stored auth entry for that provider. The `stageflow-evals` skill owns how to set a judge on a run. Do not start an eval from this skill.
