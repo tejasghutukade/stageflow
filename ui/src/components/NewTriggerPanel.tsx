@@ -77,11 +77,12 @@ export function triggerCreateBanner(status: number, serverError?: string): strin
 function pipelineDirectoryOf(pathValue: string): string {
   const normalized = pathValue.replace(/\\/g, "/");
   const slash = normalized.lastIndexOf("/");
-  return slash >= 0 ? normalized.slice(0, slash) : ".";
+  const dir = slash >= 0 ? normalized.slice(0, slash) : ".";
+  return dir === "." ? "triggers" : dir;
 }
 
 const emptyForm = () => ({
-  directory: "",
+  directory: "triggers",
   directoryTouched: false,
   id: "",
   pipeline: "",

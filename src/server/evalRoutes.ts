@@ -581,7 +581,10 @@ async function handleSampleInstall(c: Ctx): Promise<void> {
       ...(c.modelCatalog ? { catalog: c.modelCatalog } : {}),
     }));
     audit(c, "eval_sample_install", "ok");
-    c.json(c.res, 201, { eval_id: result.evalId });
+    c.json(c.res, 201, {
+      eval_id: result.evalId,
+      ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    });
   } catch (err) {
     if (err instanceof EvalsWriteError) audit(c, "eval_sample_install", "error", undefined, err.code);
     throw err;

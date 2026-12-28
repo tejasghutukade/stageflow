@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { assertEmittedArtifactsOnDisk } from "../src/envelope/assertEmittedArtifacts.js";
+import { createWriteStageArtifactTool } from "../src/tools/writeStageArtifact.js";
 import { EnvelopeError } from "../src/types/envelope.js";
 
 describe("assertEmittedArtifactsOnDisk", () => {
@@ -10,6 +11,23 @@ describe("assertEmittedArtifactsOnDisk", () => {
     const runWorkspaceDir = await mkdtemp(path.join(tmpdir(), "sf-assert-emit-"));
     return { runWorkspaceDir, stageId, attempt };
   }
+
+  it("accepts emit lists after write_stage_artifact with a run-relative prefix", async () => {
+    const ctx = await presence("draft", 1);
+    const tool = createWriteStageArtifactTool({
+      runWorkspaceDir: ctx.runWorkspaceDir,
+      stageId: ctx.stageId,
+      attempt: ctx.attempt,
+    });
+    await tool.execute("1", {
+      path: "stages/draft/attempts/1/artifacts/x.md",
+      content: "ok\n",
+    });
+    await expect(assertEmittedArtifactsOnDisk(["x.md"], ctx)).resolves.toBeUndefined();
+    await expect(
+      assertEmittedArtifactsOnDisk(["stages/draft/attempts/1/artifacts/x.md"], ctx),
+    ).resolves.toBeUndefined();
+  });
 
   it("accepts a file written under the current attempt", async () => {
     const ctx = await presence();

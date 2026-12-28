@@ -230,6 +230,49 @@ describe("timeout resume", () => {
     expect(agent.sessionModes).toEqual(["fresh", "timeout_resume"]);
   });
 
+  it("records a second failure after a timed-out stage is resumed", async () => {
+    const timeoutMs = 40;
+    const root = await mkdtemp(path.join(tmpdir(), "sf-timeout-resume-fail-again-"));
+    const store = createRunStore({ rootDir: root });
+    const agent = countingAgent([
+      { type: "throw", message: stageTimeoutReason(timeoutMs) },
+      { type: "throw", message: "resume failed again" },
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: SINGLE_PIPELINE,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed";
+    });
+    await seedSessionFile(store, started.runId, "clarify");
+
+    await manager.resumeTimedOutStage(started.runId, "clarify");
+
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed";
+    });
+    const after = await store.readRun(LOCAL_OWNER, started.runId);
+    expect(after.status).toBe("failed");
+    const clarify = after.stages.find((s) => s.stage_id === "clarify");
+    expect(clarify?.status).toBe("failed");
+    expect(clarify?.events.some((e) => e.event === "resumed")).toBe(true);
+    expect(clarify?.events.filter((e) => e.event === "failed").length).toBeGreaterThanOrEqual(2);
+    expect(lastFailedReason(clarify?.events ?? [])).toBe("resume failed again");
+  });
+
   it("publishes from the resumed attempt into the Host's artifact store", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-timeout-resume-publish-"));
     const store = createRunStore({ rootDir: root });

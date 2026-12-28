@@ -9,6 +9,7 @@
  */
 import { WRITE_STAGE_ARTIFACT_TOOL_NAME } from "./stageToolNames.js";
 import { Type } from "typebox";
+import { acceptArtifactListedPath } from "../runtime/artifactPath.js";
 import { resolveArtifactTarget } from "../runstore/workspaceLayout.js";
 import { writeContainedArtifact } from "../runstore/writeContainedArtifact.js";
 
@@ -37,7 +38,7 @@ export function createWriteStageArtifactTool(options: WriteStageArtifactOptions)
     name: WRITE_STAGE_ARTIFACT_TOOL_NAME,
     label: "Write stage artifact",
     description:
-      "Write a factory artifact file under this stage attempt's artifacts directory in the run workspace. Pass a path relative to stages/<stageId>/attempts/<attempt>/artifacts/ and the file content. Returns the run-relative path to include in emit_stage_envelope artifacts.",
+      "Write a factory artifact file under this stage attempt's artifacts directory in the run workspace. Pass a path relative to stages/<stageId>/attempts/<attempt>/artifacts/ (this attempt's full run-relative prefix is also accepted) and the file content. Returns the run-relative path to include in emit_stage_envelope artifacts.",
     parameters: Type.Object({
       path: Type.String({ minLength: 1 }),
       content: Type.String(),
@@ -55,8 +56,22 @@ export function createWriteStageArtifactTool(options: WriteStageArtifactOptions)
           throw new Error("content must be a string");
         }
 
-        const { absolutePath, runRelativePath, artifactsDir } =
-          resolveArtifactTarget(runWorkspaceDir, stageId, attempt, record.path);
+        const accepted = acceptArtifactListedPath(record.path, {
+          kind: "current_attempt",
+          stageId,
+          attempt,
+        });
+        if (!accepted) {
+          throw new Error(
+            "path must be relative to this attempt's artifacts directory (or start with stages/<stageId>/attempts/<attempt>/artifacts/)",
+          );
+        }
+        const { absolutePath, runRelativePath, artifactsDir } = resolveArtifactTarget(
+          runWorkspaceDir,
+          stageId,
+          attempt,
+          accepted.relative,
+        );
         await writeContainedArtifact(
           runWorkspaceDir,
           artifactsDir,

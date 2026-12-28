@@ -726,6 +726,8 @@ The console uses these routes (all under the Host's `/api`, with the same auth a
 | `GET /api/eval-compare?a=&b=` | Compare two runs |
 | `GET /api/datasets`, `POST /api/datasets`, `GET /api/datasets/:id`, `PATCH /api/datasets/:id/cases`, `POST /api/datasets/:id/convert`, `POST /api/datasets/preview`, `GET /api/datasets/candidates` | Datasets (`GET /api/datasets/:id?eval_id=` checks scenarios against an agent eval; `candidates?agent=<id>` lists finished sessions to turn into scenarios) |
 
+`POST /api/evals` and `POST /api/datasets` accept optional `directory`. When the folder is not already under a configured root, the Host adds it to `catalog.evals` or `catalog.datasets` in `stageflow.yaml` (preserving the implicit `evals/` and `datasets/` defaults when those keys were omitted).
+
 For agent targets, `POST /api/evals/:id/runs` also takes `user_model`, `allow_real_tools`, and the safer-only `tools` and `approvals`; the estimate route takes the same options; a run that needs real tools without consent answers `422 EVAL_REAL_TOOLS_NOT_CONFIRMED`. Result detail carries the stored conversation (`output`), `turns`, `tool_call_count` and `agent: { id, session_id }`; run stats carry `mean_turns` and `mean_tool_calls`. Result detail also carries `repeats[].suggestion` (the result's current suggestion, or `null`).
 
 The console formats numbers and never computes them. Run detail carries `lowest_cases_by_grader` (per grader id, up to five `{ case_id, mean_score, worst_repeat_index }` ordered by mean grade score); result rows carry `pass_fraction` and `mean_score`; every compare delta (`deltas.*`) is `{ a, b, delta, percent_change }`, where `percent_change` is `(b - a) / a * 100`, or `null` when `a` is 0 or a side is missing.

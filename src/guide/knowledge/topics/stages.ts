@@ -47,12 +47,12 @@ The default backend is Pi. The Claude backend (pipeline or manifest \`agent\`) d
 
 - \`write_stage\` with \`mode: create\` adds a file-backed stage (\`uses: ./<id>.yaml\`) to a pipeline. If you pass no \`model\`, it writes the Host's current default model into the stage file. If you pass no \`io\`, it writes a minimal object/object \`io\`.
 - \`write_stage\` with \`patch: true\` changes body fields (via \`patch\`, \`body\`, \`system_prompt\`, \`model\`, \`io\`) and/or the pipeline entry (\`route\`, \`entry\`, \`uses\`, \`pipeline_entry\`).
-- \`write_stage\` with \`mode: create\` and \`no_pipeline: true\` writes a standalone stage file that is not wired into any pipeline.
+- \`write_stage\` with \`mode: create\` and \`pipeline_directory\` writes a standalone stage file that is not wired into any pipeline.
 - \`write_stage\` with \`mode: update\`, \`form: content\` overwrites an existing stage file; an invalid write is restored.
 - Each pipeline tool validates and writes nothing when invalid, unless \`allow_invalid\` is set to build up step by step.
 
 ## Recovering a stage in a run
 
-Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`.
+Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`. MCP \`retry\` and \`recover\` return once the new attempt is scheduled; follow with \`wait_run\` or \`list_waiting\`. \`cancel_run\` requires \`reason\`; never-started stages end skipped and started stages end failed.
 `,
 };

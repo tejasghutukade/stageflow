@@ -563,6 +563,95 @@ describe("runtime stage retry", () => {
     expect(capturedRoots).not.toContain(elsewhere);
   });
 
+  it("retry from another manager waits until the original run leaves running", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-cred-race-"));
+    const store = createRunStore({ rootDir: root });
+    const elsewhere = await mkdtemp(path.join(tmpdir(), "sf-retry-cred-race-else-"));
+    let releaseFailedWrite!: () => void;
+    const holdFailedWrite = new Promise<void>((resolve) => {
+      releaseFailedWrite = resolve;
+    });
+    let heldFirstFailed = false;
+    const originalUpdate = store.updateRunStatus.bind(store);
+    store.updateRunStatus = async (owner, runId, status) => {
+      if (status === "failed" && !heldFirstFailed) {
+        heldFirstFailed = true;
+        await holdFailedWrite;
+      }
+      return originalUpdate(owner, runId, status);
+    };
+    const agent = scriptedFakeAgent([
+      { type: "emit", envelope: okEnvelope("clarify-ok") },
+      { type: "emit", envelope: failEnvelope("design-fail") },
+      { type: "emit", envelope: okEnvelope("design-ok-retry") },
+      { type: "emit", envelope: okEnvelope("plan-ok") },
+    ]);
+    const startManager = new RunManager({
+      entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
+    const started = await startManager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("linear-explicit"),
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "design-doc")?.status === "failed";
+    });
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
+    const elsewhereManager = new RunManager({
+      entryOwner: LOCAL_OWNER, agent, store, cwd: elsewhere });
+    const retryPromise = elsewhereManager.retryStage(started.runId, "design-doc");
+    await new Promise((r) => setTimeout(r, 50));
+    releaseFailedWrite();
+    const retry = await retryPromise;
+    expect(meta.status).toBe("running");
+    expect(retry).toMatchObject({ ok: true });
+  });
+
+  it("returns run_not_retryable promptly when a running run stays failed with nothing running", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-orphan-running-"));
+    const store = createRunStore({ rootDir: root });
+    const taskYaml = await readFile(SAMPLE_TASK, "utf8");
+    const run = await store.createRun({
+      owner: LOCAL_OWNER,
+      ...catalogLocators("linear-explicit"),
+      taskYaml,
+      taskId: "sample",
+    });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
+      event: "failed",
+      reason: "design-fail",
+    });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
+
+    const prev = process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+    process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = "40";
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: scriptedFakeAgent([]),
+      store,
+      cwd: fixtures,
+    });
+    const startedAt = Date.now();
+    try {
+      const retry = await manager.retryStage(run.runId, "design-doc");
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      expect(retry.ok).toBe(false);
+      if (!retry.ok) {
+        expect(retry.status).toBe(409);
+        expect(retry.code).toBe("run_not_retryable");
+      }
+    } finally {
+      if (prev === undefined) delete process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+      else process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = prev;
+    }
+  });
+
   it("waits for original startRun done before retry when still tracked", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-retry-wait-winddown-"));
     const store = createRunStore({ rootDir: root });
@@ -679,6 +768,91 @@ describe("runtime stage retry", () => {
       }
     }
   }, 10000);
+
+  it("retry wait timeout leaves a live started attempt running", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-wait-timeout-live-"));
+    const store = createRunStore({ rootDir: root });
+    const prompt = { kind: "free_text" as const, id: "prompt-1", message: "Name?" };
+    const agent = scriptedFakeAgent([
+      { type: "emit", envelope: failEnvelope("clarify-fail") },
+      {
+        type: "wait_then_emit",
+        waitRequests: [prompt],
+        envelope: okEnvelope("clarify-ok"),
+      },
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("single"),
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "failed");
+
+    const prevTimeout = process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+    process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = "150";
+    try {
+      const retry = await manager.retryStage(started.runId, "clarify");
+      expect(retry.ok).toBe(true);
+      if (!retry.ok) return;
+      expect(retry.attemptIndex).toBe(2);
+      await waitFor(async () => {
+        const detail = await store.readRun(LOCAL_OWNER, started.runId);
+        return detail.stages.find((s) => s.stage_id === "clarify")?.status === "waiting_for_input";
+      });
+      expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).status).toBe("running");
+    } finally {
+      if (prevTimeout === undefined) {
+        delete process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+      } else {
+        process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = prevTimeout;
+      }
+      await manager.cancelRun(started.runId, "cleanup").catch(() => undefined);
+    }
+  });
+
+  it("retry start failure still rolls back and returns 500", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-start-fail-"));
+    const store = createRunStore({ rootDir: root });
+    const agent = scriptedFakeAgent([
+      { type: "emit", envelope: failEnvelope("clarify-fail") },
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("single"),
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => (await store.readRunMeta(LOCAL_OWNER, started.runId)).status === "failed");
+
+    const original = store.createStageExecution.bind(store);
+    store.createStageExecution = async () => {
+      throw new Error("create execution failed");
+    };
+    try {
+      const retry = await manager.retryStage(started.runId, "clarify");
+      expect(retry.ok).toBe(false);
+      if (retry.ok) return;
+      expect(retry.status).toBe(500);
+      expect((await store.readRunMeta(LOCAL_OWNER, started.runId)).status).toBe("failed");
+    } finally {
+      store.createStageExecution = original;
+    }
+  });
 
   it("AE1: linear retry with cascade succeeds on same runId", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-retry-ae1-"));

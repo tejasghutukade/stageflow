@@ -71,9 +71,14 @@ async function run(browser: unknown, opts: { failEvents?: boolean; args?: string
     ? new Proxy(real, {
         get(target, prop, receiver) {
           if (prop === "listStageEvents") {
-            return async (_r: string, _s: string, attempt?: number) => {
+            return async (
+              owner: typeof LOCAL_OWNER,
+              runId: string,
+              stageId: string,
+              attempt?: number,
+            ) => {
               if (attempt === undefined) throw new Error("log unreadable");
-              return target.listStageEvents(LOCAL_OWNER, _r, _s, attempt);
+              return target.listStageEvents(owner, runId, stageId, attempt);
             };
           }
           const v = Reflect.get(target, prop, receiver);

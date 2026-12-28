@@ -3,6 +3,7 @@ import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
+import { listProviderEnvCredentials } from "../agent/bootProviderConfig.js";
 import { getCredentialSourceSettings } from "../agent/providerAuth.js";
 import {
   probeGitVersion,
@@ -72,9 +73,6 @@ const defaultIo: DoctorCommandIo = {
   log: (line) => console.log(line),
   error: (line) => console.error(line),
 };
-
-const PROVIDER_KEY_RE = /^STAGEFLOW_PROVIDER_([A-Za-z0-9_]+)_API_KEY$/;
-const PROVIDER_FILE_RE = /^STAGEFLOW_PROVIDER_([A-Za-z0-9_]+)_API_KEY_FILE$/;
 
 function mapReadyzChecks(result: ReadyzResult, home: string): DoctorCheck[] {
   const out: DoctorCheck[] = [];
@@ -234,24 +232,8 @@ function evalEngineCheck(home: string): DoctorCheck {
   };
 }
 
-function discoverProviderEnvIds(env: NodeJS.ProcessEnv): string[] {
-  const byLower = new Set<string>();
-  for (const key of Object.keys(env)) {
-    let envId: string | undefined;
-    const plain = key.match(PROVIDER_KEY_RE);
-    if (plain) envId = plain[1];
-    else {
-      const file = key.match(PROVIDER_FILE_RE);
-      if (file) envId = file[1];
-    }
-    if (envId === undefined) continue;
-    byLower.add(envId.toLowerCase().replace(/_/g, "-"));
-  }
-  return [...byLower].sort();
-}
-
 function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
-  const providerIds = discoverProviderEnvIds(env);
+  const rows = listProviderEnvCredentials(env);
   let sourceNote = "";
   try {
     const settings = getCredentialSourceSettings(cwd);
@@ -261,7 +243,39 @@ function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
   } catch {
     /* ignore settings read failures */
   }
-  if (providerIds.length === 0) {
+  const conflictIds = rows
+    .filter((row) => row.state === "conflict")
+    .map((row) => row.providerId);
+  if (conflictIds.length > 0) {
+    return {
+      id: "credentials",
+      status: "fail",
+      code: "provider_env_conflict",
+      message: `Set only one of STAGEFLOW_PROVIDER_*_API_KEY or *_API_KEY_FILE per provider (conflict: ${conflictIds.join(", ")})${sourceNote}`,
+    };
+  }
+  const unreadableIds = rows
+    .filter((row) => row.state === "unreadable")
+    .map((row) => row.providerId);
+  const setIds = rows.filter((row) => row.state === "set").map((row) => row.providerId);
+  if (unreadableIds.length > 0) {
+    const detail = `Unreadable STAGEFLOW_PROVIDER_*_API_KEY_FILE for: ${unreadableIds.join(", ")}`;
+    if (setIds.length > 0) {
+      return {
+        id: "credentials",
+        status: "warn",
+        code: "provider_env_unreadable",
+        message: `Provider credentials in env: ${setIds.join(", ")}; ${detail}${sourceNote}`,
+      };
+    }
+    return {
+      id: "credentials",
+      status: "warn",
+      code: "provider_env_unreadable",
+      message: `${detail}${sourceNote}`,
+    };
+  }
+  if (setIds.length === 0) {
     return {
       id: "credentials",
       status: "warn",
@@ -271,7 +285,7 @@ function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
   return {
     id: "credentials",
     status: "pass",
-    message: `Provider credentials in env: ${providerIds.join(", ")}${sourceNote}`,
+    message: `Provider credentials in env: ${setIds.join(", ")}${sourceNote}`,
   };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
@@ -122,6 +122,7 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
       expect(events.find((e) => e.event === "failed")?.reason).toBe(
         OPERATOR_CANCEL_REASON,
       );
+      expect(events.filter((e) => e.event === "failed")).toHaveLength(1);
 
       const again = await mcpCall(base, "cancel_run", {
         runId: planted.runId,
@@ -145,6 +146,89 @@ describe("MCP/REST/CLI cancel_run lifecycle", () => {
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
+
+  it("MCP, REST, and CLI cancel leave never-started stages skipped", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-surfaces-"));
+    const store = createRunStore({ rootDir: root });
+    const prompt = { kind: "free_text" as const, id: "prompt-1", message: "name?" };
+    const projectRoot = await realpath(fixtures);
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
+    const waitScript = {
+      type: "wait_then_emit" as const,
+      waitRequests: [prompt],
+      envelope: { status: "success" as const, summary: "ok", artifacts: [], payload: { branch: "branch-a" } },
+    };
+    const startedServer = await startUiServer({
+      agent: scriptedFakeAgent([waitScript, waitScript, waitScript]),
+      cwd: fixtures,
+      rootDir: root,
+      store,
+      port: 0,
+      uiDistDir: path.join(root, "missing-ui"),
+      mcpStateless: true,
+    });
+    const address = startedServer.server.address();
+    if (!address || typeof address === "string") throw new Error("expected TCP address");
+    const base = `http://127.0.0.1:${address.port}`;
+    const startWaiting = async () => {
+      const started = await mcpCall(base, "start_run", {
+        pipeline: "pipelines/route-if-exclusive.pipeline.yaml",
+        task_path: "tasks/sample.task.yaml",
+        project_root: projectRoot,
+      });
+      expect(started.isError, JSON.stringify(started.payload)).toBe(false);
+      const runId = started.payload.runId as string;
+      const waitUntil = Date.now() + 8000;
+      while (Date.now() < waitUntil) {
+        const detail = await store.readRun(LOCAL_OWNER, runId);
+        if (detail.stages.find((s) => s.stage_id === "decide")?.status === "waiting_for_input") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return runId;
+    };
+    const expectSkipped = async (runId: string) => {
+      const detail = await store.readRun(LOCAL_OWNER, runId);
+      expect(detail.stages.find((s) => s.stage_id === "decide")?.status).toBe("failed");
+      expect(detail.stages.find((s) => s.stage_id === "branch-a")?.status).toBe("skipped");
+      expect(detail.stages.find((s) => s.stage_id === "branch-b")?.status).toBe("skipped");
+    };
+    try {
+      const mcpRun = await startWaiting();
+      const cancelled = await mcpCall(base, "cancel_run", { runId: mcpRun, reason: "mcp stop" });
+      expect(cancelled.isError).toBe(false);
+      await expectSkipped(mcpRun);
+
+      const restRun = await startWaiting();
+      const rest = await fetch(`${base}/api/runs/${restRun}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "rest stop" }),
+      });
+      expect(rest.status).toBe(202);
+      await expectSkipped(restRun);
+
+      const cliRun = await startWaiting();
+      const cap = captureIo();
+      const code = await runRunsCommand(
+        ["cancel", "--run", cliRun, "--reason", "cli stop", "--json"],
+        {
+          cwd: fixtures,
+          hostBaseUrl: base,
+          ensureService: async () => ({
+            ok: true as const,
+            alreadyRunning: true as const,
+          }),
+          io: cap.io,
+        },
+      );
+      expect(code).toBe(0);
+      await expectSkipped(cliRun);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        startedServer.server.close((err) => (err ? reject(err) : resolve()));
       });
     }
   });

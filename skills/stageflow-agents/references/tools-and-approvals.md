@@ -92,7 +92,7 @@ Put every granted tool whose risk is write, destructive, or external into `ask_f
 | `agents.manage` | | `save_agent` with `mode: create`, `mode: update`, or `from_revision: true`, `set_agent_enabled` with `enabled: true` or `false` |
 | `agents.cleanup` | | `archive_agent` |
 | `agents.converse` | | `agent_chat` (spends money), `stop_agent_session` |
-| `pipelines.author` | `read_pipeline`, `validate` with `kind: draft` | `write_pipeline` with `mode: create` or `update`, `write_stage` with `mode: create`, `patch: true`, `no_pipeline: true`, or `form: content` update, `write_task` with `mode: create` or `update`, `import_task` |
+| `pipelines.author` | `read_pipeline`, `validate` with `kind: draft` | `write_pipeline` with `mode: create` or `update`, `write_stage` with `mode: create` (`path` or `pipeline_directory`), `patch: true`, or `form: content` update, `write_task` with `mode: create` or `update`, `import_task` |
 | `connections` | `get_connection`, `validate` with `kind: connection_recipient` | `save_connection` with `mode: create`, `save_connection` with `mode: update`, `test_connection` |
 | `connections.cleanup` | | `remove_connection` |
 | `memories` | `get_memory` with `list: true`, `get_memory` | `save_memory` with `mode: create`, `mode: update`, or `card: true` |

@@ -8,7 +8,6 @@ import { isAgentError } from "../agents/errors.js";
 import { EvalsWriteError, writeFileAtomic } from "./atomicWrite.js";
 import { ensureCatalogScanRoot, type CatalogScanKey } from "./ensureCatalogScanRoot.js";
 import {
-  explicitRoots,
   findEvalFile,
   manifestForWrite,
   resolveWriteDir,
@@ -16,6 +15,7 @@ import {
 } from "./evalWriteRoots.js";
 import { LAST_RESORT_MODEL, type ModelCatalog } from "../models/catalog.js";
 import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
+import type { ValidationFinding } from "./validateCatalog.js";
 
 export const EVAL_SAMPLE_FILES = {
   pipeline: "eval-sample.pipeline.yaml",
@@ -86,7 +86,7 @@ export async function installEvalSample(input: {
   agents?: EvalSampleAgents;
   /** Host-owned catalog; used when the project manifest has no default model. */
   catalog?: Pick<ModelCatalog, "peekDefault">;
-}): Promise<{ evalId: string }> {
+}): Promise<{ evalId: string; warnings?: ValidationFinding[] }> {
   if (input.kind === "agent") return installAgentEvalSample(input);
   const { projectRoot } = input;
   const sourceDir = input.sourceDir ?? resolveEvalSampleDir();
@@ -149,13 +149,13 @@ export async function installEvalSample(input: {
     eval: { kind: "evals", key: "evals" },
     dataset: { kind: "datasets", key: "datasets" },
   };
+  const warnings: ValidationFinding[] = [];
   for (const name of Object.keys(dirs) as Array<keyof typeof dirs>) {
-    const { kind, key } = scanKeys[name];
-    if (explicitRoots(manifest, kind) !== undefined) {
-      await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [key]);
-    }
+    const { key } = scanKeys[name];
+    const catalog = await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [key]);
+    if (catalog.warning !== undefined) warnings.push(catalog.warning);
   }
-  return { evalId: EVAL_SAMPLE_ID };
+  return { evalId: EVAL_SAMPLE_ID, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
 async function agentExists(agents: EvalSampleAgents, projectRoot: string): Promise<boolean> {
@@ -172,7 +172,7 @@ async function installAgentEvalSample(input: {
   projectRoot: string;
   sourceDir?: string;
   agents?: EvalSampleAgents;
-}): Promise<{ evalId: string }> {
+}): Promise<{ evalId: string; warnings?: ValidationFinding[] }> {
   const { projectRoot, agents } = input;
   const sourceDir =
     input.sourceDir ?? resolveEvalSampleDir(undefined, AGENT_EVAL_SAMPLE_FILES.eval);
@@ -227,10 +227,10 @@ async function installAgentEvalSample(input: {
   await writeFileAtomic(targets.eval, evalText);
 
   const scanKeys = { eval: "evals", dataset: "datasets" } as const;
+  const warnings: ValidationFinding[] = [];
   for (const name of Object.keys(dirs) as Array<keyof typeof dirs>) {
-    if (explicitRoots(manifest, scanKeys[name]) !== undefined) {
-      await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [scanKeys[name]]);
-    }
+    const catalog = await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [scanKeys[name]]);
+    if (catalog.warning !== undefined) warnings.push(catalog.warning);
   }
-  return { evalId: AGENT_EVAL_SAMPLE_ID };
+  return { evalId: AGENT_EVAL_SAMPLE_ID, ...(warnings.length > 0 ? { warnings } : {}) };
 }

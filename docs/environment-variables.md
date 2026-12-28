@@ -65,7 +65,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS` | `1`: the Host mints every public web chat link itself. A `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`); `slug: ""` still rotates it. Same as `createHost({ webChat: { generatedSlugsOnly: true } })`. See [Embedding a Host](embedding-a-host.md#agents-of-several-owners) |
 | `STAGEFLOW_PROVIDER_<NAME>_…` | Provider credentials. See [Providers](providers.md) |
 | `STAGEFLOW_AUTO_RESUME_INTERRUPTED`, `STAGEFLOW_MAX_AUTO_RESUMES` | Boot auto-resume of interrupted stages (off by default; cap 3) |
-| `STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS` | How long a retry waits for the root run to settle |
+| `STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS` | How long an in-process retry that waits for the root run to settle will block. MCP and REST retry return once the attempt is scheduled. |
 | `STAGEFLOW_RUN_BRANCH_TEMPLATE` | Branch name template for repository-bound runs |
 | `STAGEFLOW_GIT_AUTHOR_NAME`, `_EMAIL`, `STAGEFLOW_GIT_COMMITTER_NAME`, `_EMAIL` | Identity for commits made in run workspaces |
 | `STAGEFLOW_ENSURE_PROJECT_ROOTS` | Comma list of project roots to register at boot |

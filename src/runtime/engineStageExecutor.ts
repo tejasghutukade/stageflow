@@ -243,79 +243,100 @@ async function resumeCaptured(
   if (stage === undefined) {
     return { status: "failed", reason: `stage config missing for "${input.stageInstanceId}"` };
   }
-  if (deps.executionMode === "process") {
-    return resumeProcess(deps, stage, dag, input);
+  if (input.mode === "continue") {
+    await deps.store.appendStageEvent(
+      deps.owner,
+      deps.runId,
+      input.stageInstanceId,
+      { event: "resumed" },
+      { attempt: input.attempt },
+    );
   }
-  const opened = await openStageAttempt({
-    owner: deps.owner,
-    agent: deps.agent,
-    store: deps.store,
-    runId: deps.runId,
-    stage,
-    stageId: input.stageInstanceId,
-    task: deps.task,
-    dag,
-    checkoutRoot: deps.checkoutRoot,
-    workspaceDir: deps.workspaceDir,
-    factoryCwd: deps.factoryCwd,
-    attemptCtx: attemptContext(input.attempt),
-    operatorCatalog: deps.operatorCatalog,
-    ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
-    ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
-    ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
-    ...(input.mode === "continue"
-      ? {
-          sessionMode: "timeout_resume" as const,
-          resumeToken: attemptSessionPath(deps.workspaceDir, input.stageInstanceId, input.attempt),
-        }
-      : {}),
-    onActivity: (event) => {
-      void deps.store.appendStageEvent(deps.owner, deps.runId, input.stageInstanceId, event, { attempt: input.attempt });
-    },
-  });
-  if (!opened.ok) return { status: "failed", reason: opened.reason };
-  if (input.mode === "answers") {
-    const answer = input.answers[0]?.answer;
-    if (answer !== undefined) opened.handle.deliverAnswer(answer as never);
-  }
-  const result = await runStage({
-    owner: deps.owner,
-    agent: deps.agent,
-    store: deps.store,
-    runId: deps.runId,
-    stage,
-    stageId: input.stageInstanceId,
-    task: deps.task,
-    dag,
-    checkoutRoot: deps.checkoutRoot,
-    workspaceDir: deps.workspaceDir,
-    hitl: deps.hitl,
-    skipStarted: true,
-    existingHandle: opened.handle,
-    attemptCtx: attemptContext(input.attempt),
-    factoryCwd: deps.factoryCwd,
-    operatorCatalog: deps.operatorCatalog,
-    skipGates: deps.skipGates,
-    workerMode: true,
-    ...(deps.browser !== undefined ? { browser: deps.browser } : {}),
-    ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
-    ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
-    ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
-    ...(deps.functionRouteInvoker !== undefined ? { functionRouteInvoker: deps.functionRouteInvoker } : {}),
-  });
-  if (input.signal.aborted) return { status: "failed", reason: "run cancelled", code: "CANCELLED" };
-  if (isRunStageWaiting(result)) {
-    return { status: "waiting", gates: await openGates(deps, input.stageInstanceId, input.attempt) };
-  }
-  if (!result.ok) {
-    return toOutcome(deps, input.stageInstanceId, input.attempt, {
-      kind: "failure",
-      reason: result.reason ?? "stage failed",
-      envelope: result.envelope,
+  try {
+    if (deps.executionMode === "process") {
+      return await resumeProcess(deps, stage, dag, input);
+    }
+    const opened = await openStageAttempt({
+      owner: deps.owner,
+      agent: deps.agent,
+      store: deps.store,
+      runId: deps.runId,
+      stage,
+      stageId: input.stageInstanceId,
+      task: deps.task,
+      dag,
+      checkoutRoot: deps.checkoutRoot,
+      workspaceDir: deps.workspaceDir,
+      factoryCwd: deps.factoryCwd,
+      attemptCtx: attemptContext(input.attempt),
+      operatorCatalog: deps.operatorCatalog,
+      ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+      ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
+      ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
+      ...(input.mode === "continue"
+        ? {
+            sessionMode: "timeout_resume" as const,
+            resumeToken: attemptSessionPath(deps.workspaceDir, input.stageInstanceId, input.attempt),
+          }
+        : {}),
+      onActivity: (event) => {
+        void deps.store.appendStageEvent(deps.owner, deps.runId, input.stageInstanceId, event, { attempt: input.attempt });
+      },
     });
+    if (!opened.ok) {
+      await failIfStillResumed(deps, input.stageInstanceId, input.attempt, opened.reason);
+      return { status: "failed", reason: opened.reason };
+    }
+    if (input.mode === "answers") {
+      const answer = input.answers[0]?.answer;
+      if (answer !== undefined) opened.handle.deliverAnswer(answer as never);
+    }
+    const result = await runStage({
+      owner: deps.owner,
+      agent: deps.agent,
+      store: deps.store,
+      runId: deps.runId,
+      stage,
+      stageId: input.stageInstanceId,
+      task: deps.task,
+      dag,
+      checkoutRoot: deps.checkoutRoot,
+      workspaceDir: deps.workspaceDir,
+      hitl: deps.hitl,
+      skipStarted: true,
+      existingHandle: opened.handle,
+      attemptCtx: attemptContext(input.attempt),
+      factoryCwd: deps.factoryCwd,
+      operatorCatalog: deps.operatorCatalog,
+      skipGates: deps.skipGates,
+      workerMode: true,
+      ...(deps.browser !== undefined ? { browser: deps.browser } : {}),
+      ...(deps.artifacts !== undefined ? { artifacts: deps.artifacts } : {}),
+      ...(deps.memories !== undefined ? { memories: deps.memories } : {}),
+      ...(deps.channelHost !== undefined ? { channelHost: deps.channelHost } : {}),
+      ...(deps.functionRouteInvoker !== undefined ? { functionRouteInvoker: deps.functionRouteInvoker } : {}),
+    });
+    if (input.signal.aborted) return { status: "failed", reason: "run cancelled", code: "CANCELLED" };
+    if (isRunStageWaiting(result)) {
+      return { status: "waiting", gates: await openGates(deps, input.stageInstanceId, input.attempt) };
+    }
+    if (!result.ok) {
+      return toOutcome(deps, input.stageInstanceId, input.attempt, {
+        kind: "failure",
+        reason: result.reason ?? "stage failed",
+        envelope: result.envelope,
+      });
+    }
+    if (result.envelope === undefined) {
+      await failIfStillResumed(deps, input.stageInstanceId, input.attempt, "stage produced no envelope");
+      return { status: "failed", reason: "stage produced no envelope" };
+    }
+    return { status: "succeeded", envelope: result.envelope };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    await failIfStillResumed(deps, input.stageInstanceId, input.attempt, reason);
+    return { status: "failed", reason };
   }
-  if (result.envelope === undefined) return { status: "failed", reason: "stage produced no envelope" };
-  return { status: "succeeded", envelope: result.envelope };
 }
 
 async function resumeProcess(
@@ -330,7 +351,11 @@ async function resumeProcess(
   },
 ): Promise<AttemptOutcome> {
   const launcher = deps.stageProcessLauncher;
-  if (launcher === undefined) return { status: "failed", reason: "stage process launcher is not configured" };
+  if (launcher === undefined) {
+    const reason = "stage process launcher is not configured";
+    await failIfStillResumed(deps, input.stageInstanceId, input.attempt, reason);
+    return { status: "failed", reason };
+  }
   const launchResult = await launcher.launch({
     runId: deps.runId,
     owner: deps.entryOwner,
@@ -359,13 +384,47 @@ async function resumeProcess(
     try {
       return { status: "succeeded", envelope: await deps.store.readEnvelope(deps.owner, deps.runId, input.stageInstanceId) };
     } catch (error) {
-      return { status: "failed", reason: error instanceof Error ? error.message : String(error) };
+      const reason = error instanceof Error ? error.message : String(error);
+      await failIfStillResumed(deps, input.stageInstanceId, input.attempt, reason);
+      return { status: "failed", reason };
     }
   }
+  await failIfStillResumed(deps, input.stageInstanceId, input.attempt, launchResult.reason);
   return toOutcome(deps, input.stageInstanceId, input.attempt, {
     kind: "failure",
     reason: launchResult.reason,
   });
+}
+
+async function failIfStillResumed(
+  deps: EngineStageExecutorDeps,
+  stageId: string,
+  attempt: number,
+  reason: string,
+): Promise<void> {
+  const events = await deps.store.listStageEvents(deps.owner, deps.runId, stageId, attempt).catch(() => []);
+  let last: string | undefined;
+  for (const event of events) {
+    if (
+      event.event === "started" ||
+      event.event === "resumed" ||
+      event.event === "waiting_for_input" ||
+      event.event === "succeeded" ||
+      event.event === "failed" ||
+      event.event === "interrupted" ||
+      event.event === "skipped"
+    ) {
+      last = event.event;
+    }
+  }
+  if (last !== "resumed") return;
+  await deps.store.appendStageEvent(
+    deps.owner,
+    deps.runId,
+    stageId,
+    { event: "failed", reason },
+    { attempt },
+  );
 }
 
 async function toOutcome(

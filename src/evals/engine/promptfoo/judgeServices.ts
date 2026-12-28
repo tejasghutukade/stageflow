@@ -21,7 +21,7 @@ export const defaultResolveJudgeKey: JudgeKeyResolver = (mapping, projectRoot) =
   const fromStore = readAuthKey(resolveCredentialBinding(projectRoot).authPath, mapping.stageflowProvider);
   if (fromStore !== undefined) return fromStore;
   const fromEnv = process.env[mapping.envVar];
-  return fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : undefined;
+  return fromEnv !== undefined && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined;
 };
 
 export function createJudgePriceLoader(access: ModelAccess, owner: OwnerScope): JudgePriceLoader {

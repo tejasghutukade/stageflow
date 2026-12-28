@@ -413,6 +413,10 @@ describe("runEngine gates", () => {
     expect(events.at(-1)?.event).toEqual({ type: "RunFinished", status: "cancelled" });
     expect(events.some((entry) => entry.event.type === "RunCancelled")).toBe(true);
     expect(events.some((entry) => entry.event.type === "GateAnswered")).toBe(false);
+    const skipped = events
+      .filter((entry) => entry.event.type === "StageSkipped")
+      .map((entry) => (entry.event.type === "StageSkipped" ? entry.event : undefined));
+    expect(skipped.every((event) => event?.reason === "operator")).toBe(true);
     assertPure(pipeline, events);
   });
 });
