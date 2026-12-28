@@ -256,7 +256,7 @@ Limits: up to 5,000 results per run (cases x repeats), 10 repeats, concurrency 8
 
 ### Timeouts
 
-The Host does not enforce a stage's `timeout_ms` itself, so the eval runner does: after the stage's `timeout_ms` plus a 60 second safety margin (30 minutes when the stage sets none) it cancels the stage run and records `EVAL_STAGE_TIMEOUT` for that result.
+The Host does not enforce a stage's `timeout_ms` itself, so the eval runner does: after the stage's `timeout_ms` plus a 60 second safety margin (30 minutes when the stage sets none) it cancels the stage run and records `EVAL_STAGE_TIMEOUT` for that result. A Pi stage that stalls (`STAGEFLOW_STAGE_STALL_SECONDS`) fails with a timeout-class reason, which the eval runner also records as `EVAL_STAGE_TIMEOUT`.
 
 ## Reading results
 
@@ -632,7 +632,7 @@ For **agent evals**, in addition:
 - **Stage fidelity for pipeline targets.** When you evaluate a stage of a pipeline, Stageflow rebuilds the stage from its own YAML (the `uses:` file or the inline entry) with the pipeline's model default. Pipeline-level overlays are **not** applied: entry-level `mcp`, `secrets`, `requires`, a wrapper `completion`, pipeline `channels` and `schemas`, and `include` merges. A stage that depends on those can behave differently under eval than inside its pipeline.
 - **No checkout.** Cases run with no repository or checkout.
 - **One run at a time** per Host.
-- **Stage `timeout_ms`** is enforced by the eval runner with a 60 second margin (30 minutes when unset), not by the run manager.
+- **Stage `timeout_ms`** is enforced by the eval runner with a 60 second margin (30 minutes when unset), not by the run manager. A Pi stall (`STAGEFLOW_STAGE_STALL_SECONDS`) is a timeout-class stage failure and maps to `EVAL_STAGE_TIMEOUT`. The Claude backend has no stall watchdog.
 - **Judge cost** is estimated from token counts and catalog prices; an unknown price counts as $0.
 
 ## Troubleshooting
@@ -649,7 +649,7 @@ For **agent evals**, in addition:
 | `dataset.input_mismatch` / cases skipped | Those cases do not match the stage's `io.input.schema` and are not run. Fix them on the dataset page |
 | `EVAL_RUN_ACTIVE` | Another eval run is active on this Host. Wait or cancel it (`sf eval runs cancel <id>`) |
 | Run ends `budget_stopped` | It reached `max_cost_usd`. Raise the limit with `--max-cost`, or run fewer cases or repeats. Completed results are kept |
-| `EVAL_STAGE_TIMEOUT` | The stage ran past its `timeout_ms` plus 60 seconds. Raise the stage's `timeout_ms` or simplify the case |
+| `EVAL_STAGE_TIMEOUT` | The stage ran past its `timeout_ms` plus 60 seconds, or a Pi stage stalled with no model output. Raise the stage's `timeout_ms`, raise `STAGEFLOW_STAGE_STALL_SECONDS`, or simplify the case |
 | `FILE_CHANGED` when saving | The file changed on disk since it was loaded. Reload and reapply the edit |
 | Engine work files needed for debugging | Set `STAGEFLOW_EVALS_KEEP_WORKDIR=1` to keep `$STAGEFLOW_HOME/eval-runs/<evalRunId>/` after a run (see [Environment variables](environment-variables.md)) |
 
@@ -662,7 +662,7 @@ Agent evals have their own table in [Troubleshooting agent evals](#troubleshooti
 | Code | Result status | Meaning |
 |------|---------------|---------|
 | `EVAL_STAGE_FAILED` | `stage_failed` | The stage run failed |
-| `EVAL_STAGE_TIMEOUT` | `stage_failed` | The stage ran past its `timeout_ms` plus 60 seconds |
+| `EVAL_STAGE_TIMEOUT` | `stage_failed` | The stage ran past its `timeout_ms` plus 60 seconds, or a Pi stage stalled |
 | `EVAL_STAGE_NEEDS_INPUT` | `needs_input` | The stage stopped at a HITL gate |
 | `EVAL_AGENT_FAILED` | `stage_failed` | An agent turn failed; the message has the agent error code |
 | `EVAL_AGENT_TIMEOUT` | `stage_failed` | A turn passed `turn_timeout_ms` or the conversation passed its wall clock |

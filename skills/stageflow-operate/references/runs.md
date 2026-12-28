@@ -24,7 +24,7 @@ Confirm before `stage_action` with `action: retry`, `stage_action` with `action:
 | Verb | What it does | What it refuses |
 |---|---|---|
 | `stage_action` with `action: retry` / `sf runs retry` | A new attempt of a failed stage | A stage that is waiting. Answer it instead. |
-| `stage_action` with `action: resume` / `sf runs resume` | Continues the same attempt after an interrupt or a timeout | A fresh start. Use retry for that. |
+| `stage_action` with `action: resume` / `sf runs resume` | Continues the same attempt after an interrupt, a timeout, or a Pi stall (`stage stalled: …`) | A fresh start. Use retry for that. |
 | `abandon_stage` / `sf runs abandon` | Marks a running stage failed | A waiting stage (409). Answer it. Prefer `cancel_run` to stop the whole run. |
 | `cancel_run` / `sf runs cancel` | Stops the run. `reason` is required | Nothing else stops the run. Killing the CLI process does not. |
 | `start_run` with `from_run` / `sf runs rerun` | A new run from the same inputs. `pinned` keeps the recorded settings | Do not rerun a run that is still active. The tool text says "completed or failed"; the Host does not check. |
