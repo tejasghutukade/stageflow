@@ -34,6 +34,22 @@ export function errorForReason(reason: string, context: string): Error {
   return new Error(message);
 }
 
+export function outcomeOf(error: unknown): AttemptOutcome {
+  if (error instanceof ProviderError) return "provider_error";
+  return error instanceof ModelMiss ? "model_miss" : "platform_failure";
+}
+
+/** One try with no escalation, for zero-model checks and the canary. */
+export async function tryOnce(rung: Rung, attempt: () => Promise<void>): Promise<Attempt> {
+  const base = { model: rung.model, free: rung.free };
+  try {
+    await attempt();
+    return { ...base, outcome: "pass" };
+  } catch (error) {
+    return { ...base, outcome: outcomeOf(error), detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export async function runAttempts(input: {
   rungs: Rung[];
   attempt: (rung: Rung) => Promise<void>;

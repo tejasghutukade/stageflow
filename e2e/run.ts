@@ -13,7 +13,7 @@ import { run as runProcess } from "./lib/proc.js";
 import { buildProject, type Project } from "./lib/render.js";
 import { exitCodeFor, renderBrief, summaryLine, Writer, type ReportData, type ScenarioResult } from "./lib/report.js";
 import type { Ctx, Scenario } from "./lib/scenario.js";
-import { runAttempts, type Attempt, type Rung } from "./lib/verdict.js";
+import { runAttempts, tryOnce, type Rung } from "./lib/verdict.js";
 import { SCENARIOS } from "./scenarios/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -167,16 +167,6 @@ async function main(): Promise<number> {
       save();
     };
 
-    const single = async (scenario: Scenario, ctx: Ctx, rung?: Rung): Promise<Attempt> => {
-      const base = { model: rung?.model ?? "", free: rung?.free ?? false };
-      const outcome = await runAttempts({
-        rungs: [rung ?? { model: "", free: true }],
-        attempt: () => scenario.run(ctx),
-        paidBlocked: async () => undefined,
-      });
-      return { ...base, ...outcome.attempts[0]! };
-    };
-
     let gate: string | undefined;
     for (const scenario of selected) {
       const started = Date.now();
@@ -195,7 +185,7 @@ async function main(): Promise<number> {
         result.reason = gate;
       } else if (scenario.tier === 0) {
         contexts.push(context(""));
-        const attempt = await single(scenario, contexts[0]!);
+        const attempt = await tryOnce({ model: "", free: false }, () => scenario.run(contexts[0]!));
         result.verdict = attempt.outcome === "pass" ? "pass" : "fail";
         if (attempt.detail) result.reason = attempt.detail;
       } else if (scenario.id === "canary") {
@@ -204,7 +194,7 @@ async function main(): Promise<number> {
         for (const rung of candidates) {
           project.setModel(rung.model);
           contexts.push(context(rung.model));
-          result.attempts.push(await single(scenario, contexts.at(-1)!, rung));
+          result.attempts.push(await tryOnce(rung, () => scenario.run(contexts.at(-1)!)));
           log(`  canary ${rung.model}: ${result.attempts.at(-1)!.outcome}`);
         }
         const passed = new Set(result.attempts.filter((a) => a.outcome === "pass").map((a) => a.model));
