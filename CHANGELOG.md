@@ -12,6 +12,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Creating a trigger, eval, or dataset outside the catalog roots configured in `stageflow.yaml` (`save_trigger`, `POST /api/triggers`, `save_eval`, `POST /api/evals`, datasets, and sample install) now registers the exact save folder in `catalog.triggers`, `catalog.evals`, or `catalog.datasets` when a readable `stageflow.yaml` exists and the folder is not already scanned (pipeline/task writes still collapse `workshop/*` and `pipelines/*` to shared roots). Missing or unreadable manifests are left unchanged; pipeline creation still succeeds without creating `stageflow.yaml`, while trigger creation returns `422` when the manifest is missing (same as before). Manifest updates are serialized and written atomically; pipeline creation rolls back and returns `500` when the manifest write fails after the pipeline file was saved. When the manifest write fails after a trigger/eval/dataset save, the answer is success with a `warnings` entry; when the file would still not appear in the catalog scan (`catalog.exclude`, filename pattern, and similar), a listing warning is included too. Saving a trigger to the project root (`.`) is refused unless `.` is already a trigger root. `save_trigger` and `POST /api/triggers` default the directory to `triggers`. Duplicate trigger ids at the target path return `409` instead of overwriting. **Note:** registering a folder also lists any `*.trigger.yaml` already under that folder with `enabled: true`, so schedules in that folder can start firing. `POST /api/triggers` still defaults new triggers to `enabled: true`. ([#321](https://github.com/tejasghutukade/stageflow/issues/321))
 
+## [0.73.55] - 2026-12-28
+
+### Fixed
+- Docker Compose local builds now pass `STAGEFLOW_BUILD_SHA` as a build arg (default `unknown`; set with `STAGEFLOW_BUILD_SHA=$(git rev-parse HEAD)` so `/api/health` `build_sha` matches your checkout). ([#326](https://github.com/tejasghutukade/stageflow/issues/326))
+- `sf doctor`, `sf restore` integrity, and `/api/health` `published_version_count` no longer treat indexed stage artifacts (NULL `storage`) as missing store-backed content; `defineArtifactStoreConformance` checks `listStoredVersions` for this. ([#328](https://github.com/tejasghutukade/stageflow/issues/328))
+- `sf doctor` credentials checks now match Host boot: only non-empty `STAGEFLOW_PROVIDER_*_API_KEY` / `_FILE` values count; whitespace-only env values are ignored at boot and for eval judge env keys. Doctor now fails when both `_API_KEY` and `_API_KEY_FILE` are set for a provider and warns when a `_FILE` path is unreadable (provider ids only, never key material). ([#329](https://github.com/tejasghutukade/stageflow/issues/329))
+
+## [0.73.54] - 2026-12-28
+
+### Added
+- `test_function` and `POST /api/functions/<id>/test` accept `args` for tool-kind functions; the value is wrapped like a real tool call and `input_schema` is validated. `input` still means the whole execution context. ([#327](https://github.com/tejasghutukade/stageflow/issues/327))
+
+### Fixed
+- Host MCP tools with a required enum field now say `<field> is required: …` when the field is missing, instead of the misleading "Invalid option" message. ([#331](https://github.com/tejasghutukade/stageflow/issues/331))
+- `write_stage_artifact` accepts this attempt's run-relative path and no longer nests a doubled `stages/.../artifacts/` prefix; foreign stage or attempt prefixes are rejected. ([#332](https://github.com/tejasghutukade/stageflow/issues/332))
+
+## [0.73.53] - 2026-12-28
+
+### Fixed
+- Standalone MCP `write_task` (omit `path`) and REST `POST`/`PUT /api/tasks` now read and write task `input`; unknown standalone `body`/`patch` keys return an error instead of being dropped. Docs and tool renames no longer tell callers to pass `no_pipeline: true`. ([#319](https://github.com/tejasghutukade/stageflow/issues/319))
+- MCP `write_pipeline` with `mode: create` accepts `pipeline.id` without a top-level `id`, and returns an error when both ids are present but differ. ([#325](https://github.com/tejasghutukade/stageflow/issues/325))
+
+### Changed
+- Documented that `io` stays required on hand-written and inline `start_run` pipelines while `write_pipeline` `mode: create` fills `io`, `model`, `entry`, and route `on:` defaults; `stage.invalid_io` points at the YAML catalog docs. ([#324](https://github.com/tejasghutukade/stageflow/issues/324))
+
 ## [0.73.52] - 2026-12-28
 
 ### Fixed

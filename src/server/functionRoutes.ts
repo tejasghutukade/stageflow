@@ -232,6 +232,7 @@ function testInput(body: Record<string, unknown>): FunctionTestInput {
   const input: FunctionTestInput = { real: body.real === true };
   if (typeof body.source === "string") input.source = body.source;
   if (body.input !== undefined) input.input = body.input;
+  if (body.args !== undefined) input.args = body.args;
   if (typeof body.timeoutMs === "number") input.timeoutMs = body.timeoutMs;
   if (typeof body.memoryLimitBytes === "number") input.memoryLimitBytes = body.memoryLimitBytes;
   const mocks = mocksOf(body.mocks);

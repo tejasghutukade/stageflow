@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        STAGEFLOW_BUILD_SHA: ${STAGEFLOW_BUILD_SHA:-unknown}
     image: ghcr.io/tejasghutukade/stageflow:local
     depends_on:
       stageflow-bash:

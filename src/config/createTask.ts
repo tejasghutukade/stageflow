@@ -22,6 +22,7 @@ export type CreateTaskInput = {
   checkout?: string;
   repository?: string;
   ref?: string;
+  input?: Record<string, unknown>;
 };
 
 export type CreateTaskParseError = {
@@ -96,6 +97,16 @@ export function parseCreateTaskBody(body: unknown): CreateTaskInput | CreateTask
     }
     if (parsed.value !== undefined) input[key] = parsed.value;
   }
+  if (Object.hasOwn(body, "input")) {
+    const taskInput = body.input;
+    if (taskInput === undefined || taskInput === null) {
+      return input;
+    }
+    if (!isPlainObject(taskInput)) {
+      return { ok: false, status: 400, error: "input must be an object" };
+    }
+    input.input = taskInput;
+  }
   return input;
 }
 
@@ -126,6 +137,7 @@ export function taskFieldsToYaml(fields: CreateTaskInput): string {
     const value = fields[key];
     if (typeof value === "string" && value.length > 0) doc[key] = value;
   }
+  if (fields.input !== undefined) doc.input = fields.input;
   const text = stringifyYaml(doc, { indent: 2, lineWidth: 0 });
   return text.endsWith("\n") ? text : `${text}\n`;
 }

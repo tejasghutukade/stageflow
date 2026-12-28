@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { runEffect } from "../effect/runEffect.js";
+import { requiredEnum } from "../toolkit/requiredEnum.js";
 import { ArtifactContentError, readArtifactContent, type ArtifactContentBody } from "../artifacts/content.js";
 import { isLiveKind } from "../artifacts/kinds.js";
 import { artifactStorageKey } from "../artifacts/keys.js";
@@ -67,7 +68,7 @@ const promoteArtifactSchema = z.object({
 
 const saveArtifactSchema = z.object({
   owner: z.object({
-    kind: z.enum(["stage", "agent"]),
+    kind: requiredEnum("kind", ["stage", "agent"]),
     pipeline: z.string().optional(),
     stage: z.string().optional(),
     agent: z.string().optional(),
