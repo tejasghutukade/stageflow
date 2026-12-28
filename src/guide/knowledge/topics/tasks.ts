@@ -32,10 +32,9 @@ Do not set both \`checkout\` and \`repository\`. The loader also accepts \`check
 
 ## Standalone task vs pipeline task
 
-- \`write_task\` with \`no_pipeline: true\` and \`mode: create\` writes a standalone catalog task. \`mode: update\` with \`no_pipeline: true\` replaces it by id (\`goal\` required; pass \`null\` or empty to drop an optional field).
-- \`write_task\` with \`mode: create\` or \`mode: update\` (no \`no_pipeline\`) writes the task that sits beside a pipeline package (same folder).
+- \`write_task\` with \`mode: create\` and no \`path\` writes a standalone catalog task (\`directory\`, \`id\`, \`goal\`; put \`input\` in \`body.input\`, not a top-level \`input\` key). \`mode: update\` with no \`path\` replaces it by id (\`goal\` required; \`body.input\` or \`patch.input\`; pass \`null\` in \`patch\` to drop optional fields).
+- \`write_task\` with \`path\` writes the task that sits beside a pipeline package (same folder).
 - \`import_task\` turns a GitHub issue into a task (title becomes goal and id). It calls GitHub.
-- Standalone task writes have no \`input\` argument; to set \`input\` on a pipeline task pass it inside \`body\` of \`write_task\`.
 
 ## Tasks and triggers
 
