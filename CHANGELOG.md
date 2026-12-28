@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.58] - 2026-12-28
+
+### Added
+- Pi stages now fail when the model sends nothing for 180 seconds (`STAGEFLOW_STAGE_STALL_SECONDS`; `0` turns the watchdog off). The budget is independent of `timeout_ms` and of `STAGEFLOW_AGENT_STALL_SECONDS`. A stall is treated as a timeout: the session is kept and Resume continues the same attempt. Time spent in a running tool, including `ask_operator`, is not counted. The Claude backend has no stall watchdog. ([#322](https://github.com/tejasghutukade/stageflow/issues/322))
+
 ## [0.73.52] - 2026-12-28
 
 ### Fixed
