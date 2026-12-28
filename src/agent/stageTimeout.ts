@@ -1,12 +1,18 @@
 export const STAGE_TIMEOUT_REASON_PREFIX = "stage timed out after ";
+export const STAGE_STALL_REASON_PREFIX = "stage stalled: ";
 
 export function stageTimeoutReason(timeoutMs: number): string {
   return `${STAGE_TIMEOUT_REASON_PREFIX}${timeoutMs}ms`;
 }
 
+export function stageStallReason(stallMs: number): string {
+  return `${STAGE_STALL_REASON_PREFIX}no model output for ${Math.round(stallMs / 1000)}s`;
+}
+
 export function isStageTimeoutReason(reason: string | undefined): boolean {
   return (
-    typeof reason === "string" && reason.startsWith(STAGE_TIMEOUT_REASON_PREFIX)
+    typeof reason === "string" &&
+    (reason.startsWith(STAGE_TIMEOUT_REASON_PREFIX) || reason.startsWith(STAGE_STALL_REASON_PREFIX))
   );
 }
 

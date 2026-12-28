@@ -264,12 +264,14 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "stage_action",
     {
       description:
-        "Operate on a run stage. action: retry — new attempt on failure; resume — continue a timed-out/interrupted attempt; recover — approve manual recovery; stop_recovery — leave a manual-recovery stage failed.",
+        "Operate on a run stage. action: retry — new attempt on failure; resume — continue a timed-out/interrupted attempt; recover — approve manual recovery; stop_recovery — leave a manual-recovery stage failed. retry and recover return once the attempt is scheduled.",
       inputSchema: stageActionFlatSchema,
     },
     async ({ runId, stageId, action, guidance }) => {
       if (action === "recover") {
-        const result = await controlDep(() => manager.recoverManualStage(runId, stageId, guidance));
+        const result = await controlDep(() =>
+          manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }),
+        );
         if (!result.ok) {
           return textResult({ ...mapRetryStageFailure(result), status: result.status }, true);
         }
@@ -312,7 +314,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
           attemptIndex: result.attemptIndex,
         });
       }
-      const result = await controlDep(() => manager.retryStage(runId, stageId));
+      const result = await controlDep(() => manager.retryStage(runId, stageId, { awaitRoot: false }));
       if (!result.ok) {
         writeAudit(auditLog, {
           caller_id: callerIdFromRequestAuth(),
@@ -384,7 +386,7 @@ export function registerControlTools(server: McpServer, deps: McpToolDeps): void
     "cancel_run",
     {
       description:
-        "Cancel a non-terminal run. Marks it cancelled, terminalizes pending/running/waiting stages, and releases the checkout lease. Signals workers with process-group kill (SIGTERM, then SIGKILL). Reason is required and stored as cancel_reason.",
+        "Cancel a non-terminal run. Marks it cancelled, skips never-started stages, fails started stages, and releases the checkout lease. Signals workers with process-group kill (SIGTERM, then SIGKILL). Reason is required and stored as cancel_reason.",
       inputSchema: z.object({
         runId: z.string(),
         reason: z.string().min(1),

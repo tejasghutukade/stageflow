@@ -169,6 +169,27 @@ async function ensureStageExecutionForAttempt(
   }
 }
 
+async function attemptFailedSinceStart(
+  store: RunStore,
+  owner: OwnerScope,
+  runId: string,
+  stageId: string,
+  attemptNum: number,
+): Promise<boolean> {
+  let existing: StageLogEvent[];
+  try {
+    existing = await store.listStageEvents(owner, runId, stageId, attemptNum);
+  } catch {
+    return false;
+  }
+  let lastStart = -1;
+  for (let i = 0; i < existing.length; i += 1) {
+    const name = existing[i]?.event;
+    if (name === "started" || name === "resumed") lastStart = i;
+  }
+  return existing.slice(lastStart + 1).some((entry) => entry.event === "failed");
+}
+
 async function appendLifecycleEventAndPatchExecution(options: {
   store: RunStore;
   owner: OwnerScope;
@@ -181,6 +202,22 @@ async function appendLifecycleEventAndPatchExecution(options: {
   const { store, runId, stageId, event, attemptCtx } = options;
   const attemptNum = attemptCtx?.attempt ?? 1;
   const attemptOpt = attemptCtx?.eventOptions();
+  if (event.event === "failed" || event.event === "succeeded") {
+    // Residual window: this read is not in the same store transaction as the append.
+    if (await attemptFailedSinceStart(store, owner, runId, stageId, attemptNum)) {
+      if ("usage" in event && event.usage !== undefined) {
+        try {
+          await store.updateStageExecution(owner, runId, stageId, attemptNum, {
+            usage: event.usage,
+            cost_usd: event.usage.costUsd,
+          });
+        } catch {
+          // no execution row yet
+        }
+      }
+      return;
+    }
+  }
   await runEffect(
     Effect.gen(function* () {
       const runStore = yield* RunStoreService;
@@ -234,9 +271,11 @@ async function finalizeStageResult(options: {
   const { store, runId, stageId, result, activityChain, attemptCtx, browser } =
     options;
   const attemptOpt = attemptCtx?.eventOptions();
+  const attemptNum = attemptCtx?.attempt ?? 1;
   await activityChain;
 
-  if (result.envelope) {
+  const alreadyFailed = await attemptFailedSinceStart(store, owner, runId, stageId, attemptNum);
+  if (result.envelope && !alreadyFailed) {
     await store.writeEnvelope(
       owner,
       runId,

@@ -19,6 +19,7 @@ describe("buildStageEnvironment", () => {
     LANG: "en_US.UTF-8",
     STAGEFLOW_HOME: "/tmp/sf-home",
     STAGEFLOW_CURSOR_EXTENSION: "/tmp/pi-cursor-sdk/dist/index.js",
+    STAGEFLOW_OPENROUTER_MAX_TOKENS: "8192",
     STAGEFLOW_STAGE_CONTAINER_IMAGE: "stageflow-bash:v1",
     STAGEFLOW_STAGE_READONLY_DIR: "/Volumes/work/policy-samples",
     STAGEFLOW_CONTROL_TOKEN: "control-token-value-32chars-min!!",
@@ -41,6 +42,7 @@ describe("buildStageEnvironment", () => {
     expect(env.STAGEFLOW_CURSOR_EXTENSION).toBe(
       "/tmp/pi-cursor-sdk/dist/index.js",
     );
+    expect(env.STAGEFLOW_OPENROUTER_MAX_TOKENS).toBe("8192");
     expect(env.STAGEFLOW_STAGE_CONTAINER_IMAGE).toBe("stageflow-bash:v1");
     expect(env.STAGEFLOW_STAGE_READONLY_DIR).toBe("/Volumes/work/policy-samples");
     expect(env.HTTP_PROXY).toBe("http://proxy.example:8080");

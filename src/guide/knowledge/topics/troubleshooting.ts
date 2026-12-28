@@ -46,7 +46,8 @@ Run \`validate\` (with \`kind: draft\`, \`agent\`, or \`eval\`, or \`preflight: 
 | \`channel_check_failed: <connection>: <reason>\` | Live connection check failed. Fix the key or recipient; \`test_connection\`. |
 | \`missing emit_stage_envelope\` | The agent ended without a valid envelope after its reminder budget. A \`strict\` stage stops after two quiet reminders; any other stage keeps working until twenty. Make the prompt name the payload fields; check \`io.output.schema\` is achievable. |
 | \`provider error: …\` | Usually a missing or invalid provider key or an unavailable model. Check Settings → Providers. |
-| \`stage timed out after …ms\` | Raise \`timeout_ms\` or simplify; the session is kept, so Resume works. Stages have no default timeout, so this only appears when the stage sets \`timeout_ms\`. |
+| \`stage timed out after …ms\` | Raise \`timeout_ms\` or simplify; the session is kept, so Resume works. This wall-clock reason only appears when the stage sets \`timeout_ms\`. |
+| \`stage stalled: no model output for …s\` | The Pi model sent nothing for \`STAGEFLOW_STAGE_STALL_SECONDS\` (default 180). Resume continues the same session. A running tool or \`ask_operator\` wait is not a stall. The Claude backend has no stall watchdog. |
 | Run waiting | A stage asked a person. Answer in the Inbox. |
 | Stage failed after-phase verify | See the stage's verification history (\`get_stage\` with \`view: verification\`). With \`mode: manual\`, use Retry with guidance or Stop recovery; plain retry is refused. |
 | Join never runs | One parent failed. A join does not run on a failed parent. |

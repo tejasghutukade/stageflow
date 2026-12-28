@@ -25,7 +25,7 @@ A stage is one step. Each attempt runs in a fresh agent session on the Host. A s
 | \`browser\` | no | A real browser session (\`profile\`, \`headed\`, \`allow_domains\`, \`login_url\`, \`check\`). Adds an \`agent-browser\` requirement. | The agent drives a logged-in browser. \`allow_domains\` is not enforced for profile stages. Sites may forbid automation. |
 | \`channels\` | no | One send channel: \`connection\`, pinned \`to\`, \`operations: [send]\`. Gives the \`send_message\` tool. Body only. | Sends real messages. Only one channel per stage. Pi backend only. |
 | \`artifacts\` | no | \`{ publish: true, expect?: [ids] }\`. Gives \`publish_artifact\` when \`publish: true\`. Body only. | Durable deliverables in the keep store; \`expect\` is checked at emit. See **artifacts** topic. |
-| \`timeout_ms\` | no | Wall-clock budget per attempt. No default: without it a stage is never timed out, so set it to cap a stage. | On timeout the attempt fails but the session is kept so a person can Resume. |
+| \`timeout_ms\` | no | Wall-clock budget per attempt. No default: without it a stage is not capped by wall clock, so set it to cap a stage. Pi stages still fail if the model is silent for 180 seconds (\`STAGEFLOW_STAGE_STALL_SECONDS\`; \`0\` off). The Claude backend has no stall watchdog. | On timeout or stall the attempt fails but the session is kept so a person can Resume. |
 
 Pipeline-entry wiring (not body): \`route\`, \`entry\`, \`on_verify_fail\`, \`replay_safe\`, \`clone_cap\`, \`clone_mode\`. \`memories\` is pipeline-level only; a stage cannot list its own.
 
@@ -53,6 +53,6 @@ The default backend is Pi. The Claude backend (pipeline or manifest \`agent\`) d
 
 ## Recovering a stage in a run
 
-Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`.
+Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`. MCP \`retry\` and \`recover\` return once the new attempt is scheduled; follow with \`wait_run\` or \`list_waiting\`. \`cancel_run\` requires \`reason\`; never-started stages end skipped and started stages end failed.
 `,
 };

@@ -406,7 +406,9 @@ export async function handleRunControlRoutes(
     }
     const runId = decodePathSegment(recoverMatch[1] ?? "");
     const stageId = decodePathSegment(recoverMatch[2] ?? "");
-    const result = await runsGetCall(() => manager.recoverManualStage(runId, stageId, guidance));
+    const result = await runsGetCall(() =>
+      manager.recoverManualStage(runId, stageId, guidance, { awaitRoot: false }),
+    );
     if (!result.ok) {
       json(res, result.status ?? 500, mapRetryStageFailure(result));
       return true;

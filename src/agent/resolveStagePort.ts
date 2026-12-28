@@ -30,11 +30,13 @@ export function resolveStageBackend(selection: AgentSelection = {}): AgentBacken
 export type PiStagePortOptions = {
   /** How stages open model runtimes, including when a waiting stage is answered. Default: the local credentials. */
   modelAccess?: ModelAccess;
+  /** OpenRouter session output cap. Default: Host env, else 32768. `0` leaves Pi's catalog limit. */
+  openRouterMaxTokens?: number;
 };
 
 /** The Pi StagePort. Hosted runs pass this into createHostedRuntime. */
 export function createPiStagePort(options: PiStagePortOptions = {}): StagePort {
-  return new PiAgentAdapter(...(options.modelAccess !== undefined ? [options.modelAccess] : []));
+  return new PiAgentAdapter(options.modelAccess, options.openRouterMaxTokens);
 }
 
 /** `options` reaches the Pi port only: the Claude adapter takes no model access and opens its own credentials. */

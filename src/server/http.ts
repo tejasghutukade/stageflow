@@ -317,6 +317,8 @@ export type OperatorRouteDeps = {
   modelCatalog: ModelCatalog;
   /** Host-owned model access for the operator agent. */
   modelAccess: ModelAccess;
+  /** OpenRouter session output cap from Host config. */
+  openRouterMaxTokens?: number;
 };
 
 /**
@@ -436,6 +438,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
       ...(workshopPin ? { workshopPin } : {}),
       guideHtmlCardsAvailable: () => deps.sandboxAdvertised?.cardsReachable === true,
       modelAccess: deps.modelAccess,
+      ...(deps.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: deps.openRouterMaxTokens } : {}),
       guideDeps: {
         manager,
         store,
@@ -988,6 +991,7 @@ async function launchUiServer(
           ...(boot.agentRoots ? { agentRoots: boot.agentRoots } : {}),
           ...(boot.ownerRoots ? { ownerRoots: boot.ownerRoots } : {}),
           modelAccess: boot.modelAccess,
+          ...(boot.hostConfig !== undefined ? { openRouterMaxTokens: boot.hostConfig.openRouterMaxTokens } : {}),
           modelCatalog: boot.modelCatalog,
           agentAuthorChat: boot.agentAuthorChat,
           guideChat: boot.guideChat,

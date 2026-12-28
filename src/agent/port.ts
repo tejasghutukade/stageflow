@@ -85,6 +85,7 @@ export type StageRunInput = {
   priorEnvelopes?: StageEnvelope[];
   priorEnvelopesByStage?: Record<string, TerminalEnvelope | TerminalEnvelope[]>;
   timeoutMs?: number;
+  stallTimeoutMs?: number;
   resolvedMcpServers?: ResolvedMcpServers;
   resumeToken?: StageResumeToken;
   /** Launch/session mode; omitted is treated as `"fresh"`. */

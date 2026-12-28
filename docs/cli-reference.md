@@ -415,7 +415,7 @@ sf runs cancel --run <runId> --reason <text> [--json]
 | `--reason` | Free-text cancel reason (required) |
 | `--json` | `{ "ok": true, "runId" }` |
 
-Signals live stage workers via process-group kill (SIGTERM, then SIGKILL escalation) so agent grandchildren are included. Same mutate / Slot 5 auth notes as other destructive Host verbs.
+Never-started stages end `skipped`. Stages that had started end `failed` with `process_interrupted: operator cancelled run`. Signals live stage workers via process-group kill (SIGTERM, then SIGKILL escalation) so agent grandchildren are included. Same mutate / Slot 5 auth notes as other destructive Host verbs.
 
 ### `sf runs delete`
 

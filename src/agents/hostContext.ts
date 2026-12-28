@@ -147,6 +147,8 @@ export async function createAgentHostContext(options: {
   modelCatalog?: ModelCatalog;
   /** Model access a Host injected, for agent turns and judge calls. Absent: the local one, which needs auth.json. */
   modelAccess?: ModelAccess;
+  /** OpenRouter session output cap. Default: Host env, else 32768. `0` leaves Pi's catalog limit. */
+  openRouterMaxTokens?: number;
   /** Host-owned artifact refresh, query budgets, catalog, program validation and artifact store. Default store: the SQLite one on `connection`. */
   artifacts?: ArtifactHostServices;
   /** The Host's memories, for the memories an agent attaches. Default: the folders under `$STAGEFLOW_HOME`. */
@@ -260,6 +262,7 @@ export async function createAgentHostContext(options: {
       agentDir: options.agentDir,
       ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
       ...(options.modelAccess ? { modelAccess: options.modelAccess } : {}),
+      ...(options.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: options.openRouterMaxTokens } : {}),
       htmlCardsAvailable: () => options.sandboxAdvertised?.cardsReachable === true,
       sessionArtifacts,
       programs: artifacts.programs,
