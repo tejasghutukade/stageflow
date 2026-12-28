@@ -330,7 +330,8 @@ function buildSchedule(form: NewTriggerForm): TriggerSchedule {
 export function pipelineDirectoryOf(pathValue: string): string {
   const normalized = pathValue.replace(/\\/g, "/");
   const slash = normalized.lastIndexOf("/");
-  return slash >= 0 ? normalized.slice(0, slash) : ".";
+  const dir = slash >= 0 ? normalized.slice(0, slash) : ".";
+  return dir === "." ? "triggers" : dir;
 }
 
 export function directoryForPipeline(
@@ -338,7 +339,7 @@ export function directoryForPipeline(
   pipelineId: string,
 ): string {
   const match = pipelines.find((p) => p.id === pipelineId);
-  return match ? pipelineDirectoryOf(match.path) : ".";
+  return match ? pipelineDirectoryOf(match.path) : "triggers";
 }
 
 export function buildCreateTriggerBody(

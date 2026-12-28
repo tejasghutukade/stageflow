@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ModeResolver } from "./modes.js";
 import { isResolverResult, ok, parseOrReject } from "./modeResolverHelpers.js";
+import { requiredEnum } from "./requiredEnum.js";
 import { taskFileSchema } from "./runToolModes.js";
 
 const triggerScheduleSchema = z.object({
@@ -42,7 +43,7 @@ export const getTriggerFlatSchema = z
 
 const saveTriggerCreateBase = {
   project_root: triggerProjectRoot,
-  directory: z.string(),
+  directory: z.string().default("triggers"),
   id: z.string(),
   pipeline: z.string(),
   task: z.string().optional(),
@@ -79,7 +80,7 @@ const saveTriggerEnabledOnly = z
 
 export const saveTriggerFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
   })
   .passthrough()
   .superRefine((value, ctx) => {
@@ -132,7 +133,7 @@ const saveConnectionUpdate = z
 
 export const saveConnectionFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
   })
   .passthrough()
   .superRefine((value, ctx) => {
@@ -160,7 +161,7 @@ export const getMemoryFlatSchema = z
 
 export const saveMemoryFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     id: z.string(),
     description: z.string().optional(),
     body: z.string().optional(),

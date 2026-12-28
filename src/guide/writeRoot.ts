@@ -46,6 +46,17 @@ function escapesProject(relPath: string): boolean {
   return path.isAbsolute(relPath) || norm.startsWith("/") || norm.split("/").includes("..");
 }
 
+function guideWriteCatalogId(args: Record<string, unknown>): string {
+  const top = typeof args.id === "string" ? args.id.trim() : "";
+  if (top) return top;
+  const pipeline = args.pipeline;
+  if (pipeline && typeof pipeline === "object" && !Array.isArray(pipeline)) {
+    const pipelineId = (pipeline as Record<string, unknown>).id;
+    if (typeof pipelineId === "string") return pipelineId.trim();
+  }
+  return "";
+}
+
 /**
  * Pipeline and stage files always land in pipelines/<id>/.
  * A path that already exists under the catalog is left alone so an edit keeps that package.
@@ -56,16 +67,20 @@ export function placeGuideWriteArgs(
   args: Record<string, unknown>,
   fileExists: (relPath: string) => boolean = () => false,
 ): { ok: true; args: Record<string, unknown> } | { ok: false; message: string } {
-  const refusal = placementDeniedByMode(name, args);
-  if (refusal) return { ok: false, message: refusal };
   const next: Record<string, unknown> = { ...args };
   delete next.project_root;
 
-  const id = typeof next.id === "string" ? next.id.trim() : "";
-  const resolved = resolveMode(name, args);
+  const id = guideWriteCatalogId(next);
+  if (STAGE_ID_PATTERN.test(id) && name === "write_pipeline" && next.mode === "create") {
+    next.directory = guidePipelineDirectory(id);
+  }
+
+  const refusal = placementDeniedByMode(name, next);
+  if (refusal) return { ok: false, message: refusal };
+
+  const resolved = resolveMode(name, next);
   const writeMode = resolved?.ok ? resolved.resolved.mode : undefined;
   if (STAGE_ID_PATTERN.test(id)) {
-    if (name === "write_pipeline" && next.mode === "create") next.directory = guidePipelineDirectory(id);
     if (name === "write_stage" && writeMode === "standalone_create") {
       next.pipeline_directory = guidePipelineDirectory(id);
     }

@@ -650,6 +650,91 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect(await listIds(store, LOCAL_OWNER)).toEqual([]);
     });
 
+    it("lists only store-backed versions as stored", async () => {
+      const { store } = await create();
+      const deliverable = (id: string) => ({
+        key: `proj::stage:sales:report/${id}`,
+        id,
+        title: `${id}.md`,
+        relative: `${id}.md`,
+        kind: "static.markdown",
+        contentType: "text/markdown",
+        size: 3,
+        hash: "abc",
+        body: "",
+        bodyIncomplete: false,
+      });
+      await store.writeIndexedAttempt(LOCAL_OWNER, {
+        runId: "run-1",
+        stageId: "report",
+        attempt: 1,
+        rows: [deliverable("indexed")],
+        pipelineId: "sales",
+        projectId: PROJECT,
+        now: NOW,
+        expiresAt: "2026-12-01T00:00:00.000Z",
+      });
+      const publishKey = `proj::stage:sales:report/published`;
+      await store.commitVersion(LOCAL_OWNER, {
+        storageKey: publishKey,
+        version: 1,
+        id: "published",
+        projectRootId: PROJECT,
+        ownerColumns: {
+          owner_kind: "stage",
+          owner_pipeline: "sales",
+          owner_stage: "report",
+          owner_agent: null,
+        },
+        kind: "static.markdown",
+        row: {
+          title: "Published",
+          description: null,
+          tagsJson: "[]",
+          summary: null,
+          scope: "project",
+          expiresAt: null,
+          now: NOW,
+        },
+        provenance: {
+          source: "stage",
+          sourceRunId: "run-1",
+          sourceStageId: "report",
+          sourceAttempt: 1,
+          sourceSessionId: null,
+          hidden: 0,
+        },
+        versionRow: {
+          contentType: "text/markdown",
+          sizeBytes: 1,
+          contentHash: "hpub",
+          manifestJson: '{"kind":"static.markdown"}',
+          relativePath: "body.md",
+        },
+        attempt: {
+          runId: "run-1",
+          stageId: "report",
+          attempt: 1,
+          unchanged: false,
+          createdAt: NOW,
+        },
+        search: {
+          title: "Published",
+          description: null,
+          tagsJson: "[]",
+          summary: null,
+          ownerText: "x",
+          projectRootId: PROJECT,
+          kind: "static.markdown",
+          body: "",
+        },
+        liveBindings: null,
+      });
+      expect((await store.listStoredVersions(LOCAL_OWNER)).map((row) => row.key)).toEqual([
+        publishKey,
+      ]);
+    });
+
     it("stores refresh results, ends stuck refreshes and caps variants", async () => {
       const { store, seed } = await create();
       const { argsHash } = await import("../artifacts/manifest.js");

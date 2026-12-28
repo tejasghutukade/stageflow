@@ -12,7 +12,8 @@ import { contentHash, writeFileAtomic } from "./atomicWrite.js";
 import { renderCatalogYaml } from "./preserveCatalogYaml.js";
 import { loadPipelineOutcome } from "./loadPipeline.js";
 import { loadStageOutcome } from "./loadStage.js";
-import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
+import { loadStageflowManifestOutcome, manifestPathForProject } from "./loadStageflowManifest.js";
+import { withManifestFileLock } from "./ensureCatalogScanRoot.js";
 import { scanCatalogPaths } from "./scanCatalogPaths.js";
 import { loadTaskOutcome } from "./loadTask.js";
 import { loadTriggerOutcome } from "./loadTrigger.js";
@@ -328,10 +329,18 @@ export async function writeCatalogFile(
     return writeFailure(CATALOG_FILE_CHANGED_MESSAGE, "FILE_CHANGED");
   }
   const content = input.preserveFormatting === true ? preserveOnto(previous, input.content) : input.content;
-  await writeFileAtomic(fileReal, content);
-  return validateWritten({ content }, resolved.relativePath, rootReal, fileReal, async () => {
-    await writeFileAtomic(fileReal, previous);
-  });
+  const writeManifest = path.basename(fileReal) === "stageflow.yaml";
+  const manifestPath = manifestPathForProject(rootReal);
+  const performWrite = async () => {
+    await writeFileAtomic(fileReal, content);
+    return validateWritten({ content }, resolved.relativePath, rootReal, fileReal, async () => {
+      await writeFileAtomic(fileReal, previous);
+    });
+  };
+  if (writeManifest) {
+    return withManifestFileLock(manifestPath, performWrite);
+  }
+  return performWrite();
 }
 
 export const CATALOG_FILE_CHANGED_MESSAGE =

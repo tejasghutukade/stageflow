@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ModeResolver } from "./modes.js";
 import { ok, reject } from "./modeResolverHelpers.js";
+import { requiredEnum } from "./requiredEnum.js";
 
 const gitIdentitySchema = z
   .object({
@@ -145,7 +146,7 @@ export const getStageFlatSchema = z
   .object({
     runId: z.string().min(1),
     stageId: z.string().min(1),
-    view: z.enum(["events", "log", "envelope", "verification"]),
+    view: requiredEnum("view", ["events", "log", "envelope", "verification"]),
     attempt: z.number().int().positive().optional(),
     since_offset: z.number().int().nonnegative().optional(),
   })
@@ -154,7 +155,7 @@ export const getStageFlatSchema = z
 export const runFilesFlatSchema = z
   .object({
     runId: z.string().min(1),
-    view: z.enum(["artifact", "changes", "diff", "file"]),
+    view: requiredEnum("view", ["artifact", "changes", "diff", "file"]),
     path: z.string().optional(),
     mode: z.enum(["stat", "patch"]).optional(),
     maxBytes: z.number().optional(),
@@ -170,7 +171,7 @@ export const stageActionFlatSchema = z
   .object({
     runId: z.string().min(1),
     stageId: z.string().min(1),
-    action: z.enum(["retry", "resume", "recover", "stop_recovery"]),
+    action: requiredEnum("action", ["retry", "resume", "recover", "stop_recovery"]),
     guidance: z.string().max(4_000).optional(),
   })
   .strict();

@@ -20,6 +20,63 @@ function attemptArtifactsDir(
 }
 
 describe("write_stage_artifact tool", () => {
+  it("strips this attempt's run-relative prefix", async () => {
+    const runWorkspaceDir = await mkdtemp(path.join(tmpdir(), "sf-artifact-"));
+    const tool = createWriteStageArtifactTool({
+      runWorkspaceDir,
+      stageId: "draft",
+      attempt: 1,
+    });
+
+    const out = await tool.execute("1", {
+      path: "stages/draft/attempts/1/artifacts/x.md",
+      content: "prefixed",
+    });
+
+    expect(out.isError).toBeUndefined();
+    expect(out.details.path).toBe("stages/draft/attempts/1/artifacts/x.md");
+    const written = await readFile(
+      path.join(attemptArtifactsDir(runWorkspaceDir, "draft", 1), "x.md"),
+      "utf8",
+    );
+    expect(written).toBe("prefixed");
+  });
+
+  it("rejects another stage's or attempt's prefix", async () => {
+    const runWorkspaceDir = await mkdtemp(path.join(tmpdir(), "sf-artifact-"));
+    const tool = createWriteStageArtifactTool({
+      runWorkspaceDir,
+      stageId: "draft",
+      attempt: 1,
+    });
+
+    for (const foreignPath of [
+      "stages/other/attempts/1/artifacts/x.md",
+      "stages/draft/attempts/2/artifacts/x.md",
+    ]) {
+      const out = await tool.execute("1", { path: foreignPath, content: "nope" });
+      expect(out.isError).toBe(true);
+      await expect(
+        access(path.join(attemptArtifactsDir(runWorkspaceDir, "draft", 1), "x.md")),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("rejects the bare artifacts prefix", async () => {
+    const runWorkspaceDir = await mkdtemp(path.join(tmpdir(), "sf-artifact-"));
+    const tool = createWriteStageArtifactTool({
+      runWorkspaceDir,
+      stageId: "draft",
+      attempt: 1,
+    });
+
+    const out = await tool.execute("1", {
+      path: "stages/draft/attempts/1/artifacts/",
+      content: "nope",
+    });
+    expect(out.isError).toBe(true);
+  });
+
   it("writes file under stage artifacts and returns run-relative path", async () => {
     const runWorkspaceDir = await mkdtemp(path.join(tmpdir(), "sf-artifact-"));
     const tool = createWriteStageArtifactTool({
@@ -163,7 +220,7 @@ describe("write_stage_artifact tool", () => {
     });
 
     expect(out.isError).toBe(true);
-    expect(out.details.error).toMatch(/non-empty/);
+    expect(out.details.error).toMatch(/relative to this attempt|non-empty/);
   });
 
   it("rejects writes through a symlink outside artifacts", async () => {

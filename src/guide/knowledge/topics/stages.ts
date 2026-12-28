@@ -47,7 +47,7 @@ The default backend is Pi. The Claude backend (pipeline or manifest \`agent\`) d
 
 - \`write_stage\` with \`mode: create\` adds a file-backed stage (\`uses: ./<id>.yaml\`) to a pipeline. If you pass no \`model\`, it writes the Host's current default model into the stage file. If you pass no \`io\`, it writes a minimal object/object \`io\`.
 - \`write_stage\` with \`patch: true\` changes body fields (via \`patch\`, \`body\`, \`system_prompt\`, \`model\`, \`io\`) and/or the pipeline entry (\`route\`, \`entry\`, \`uses\`, \`pipeline_entry\`).
-- \`write_stage\` with \`mode: create\` and \`no_pipeline: true\` writes a standalone stage file that is not wired into any pipeline.
+- \`write_stage\` with \`mode: create\` and \`pipeline_directory\` writes a standalone stage file that is not wired into any pipeline.
 - \`write_stage\` with \`mode: update\`, \`form: content\` overwrites an existing stage file; an invalid write is restored.
 - Each pipeline tool validates and writes nothing when invalid, unless \`allow_invalid\` is set to build up step by step.
 
