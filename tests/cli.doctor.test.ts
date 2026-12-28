@@ -166,6 +166,58 @@ describe("runDoctorChecks", () => {
     }
   });
 
+  it("fails credentials when both API_KEY and API_KEY_FILE are set for a provider", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-creds-conflict-"));
+    temps.push(home);
+    const keyFile = path.join(home, "anthropic.key");
+    writeFileSync(keyFile, "file-secret\n", "utf8");
+    const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+    try {
+      const result = await runDoctorChecks({
+        cwd: home,
+        homeDir: home,
+        store,
+        env: {
+          STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY: "sk-plain",
+          STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY_FILE: keyFile,
+        },
+      });
+      const credentials = result.checks.find((c) => c.id === "credentials");
+      expect(credentials?.status).toBe("fail");
+      expect(credentials?.code).toBe("provider_env_conflict");
+      expect(credentials?.message).toMatch(/conflict: anthropic/);
+      expect(credentials?.message).not.toMatch(/sk-plain|file-secret/);
+      expect(result.ok).toBe(false);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("warns when a provider API_KEY_FILE path is unreadable", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-creds-file-"));
+    temps.push(home);
+    const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+    try {
+      const result = await runDoctorChecks({
+        cwd: home,
+        homeDir: home,
+        store,
+        env: {
+          STAGEFLOW_PROVIDER_OPENROUTER_API_KEY: "sk-x",
+          STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY_FILE: path.join(home, "missing.key"),
+        },
+      });
+      const credentials = result.checks.find((c) => c.id === "credentials");
+      expect(credentials?.status).toBe("warn");
+      expect(credentials?.code).toBe("provider_env_unreadable");
+      expect(credentials?.message).toMatch(/openrouter/);
+      expect(credentials?.message).toMatch(/Unreadable STAGEFLOW_PROVIDER_\*_API_KEY_FILE for: anthropic/);
+      expect(credentials?.message).not.toMatch(/sk-x/);
+    } finally {
+      await store.close();
+    }
+  });
+
   it("treats whitespace-only provider API keys as unset", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-creds-ws-"));
     temps.push(home);

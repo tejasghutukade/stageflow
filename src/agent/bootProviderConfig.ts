@@ -63,24 +63,60 @@ export type ProviderEnvCredential = {
   state: ProviderEnvCredentialState;
 };
 
-function providerEnvCredentialState(
+export type ResolvedProviderEnvCredential =
+  | {
+      state: "set";
+      providerId: string;
+      envId: string;
+      secret: string;
+    }
+  | { state: "blank"; providerId: string; envId: string }
+  | {
+      state: "conflict";
+      providerId: string;
+      envId: string;
+      error: SecretFromEnvError;
+    }
+  | {
+      state: "unreadable";
+      providerId: string;
+      envId: string;
+      error: SecretFromEnvError;
+    };
+
+function classifySecretFromEnvError(err: unknown): "conflict" | "unreadable" {
+  if (err instanceof SecretFromEnvError && err.kind !== undefined) {
+    return err.kind;
+  }
+  return "unreadable";
+}
+
+export function resolveProviderEnvCredential(
   env: NodeJS.ProcessEnv,
-  envId: string,
-): ProviderEnvCredentialState {
+  discovered: DiscoveredProvider,
+): ResolvedProviderEnvCredential {
+  const { envId, providerId } = discovered;
   const envName = `STAGEFLOW_PROVIDER_${envId}_API_KEY`;
   try {
     const secret = readSecretFromEnvOrFile(env, envName);
-    if (secret === undefined || secret.trim().length === 0) return "blank";
-    return "set";
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (
-      err instanceof SecretFromEnvError &&
-      message.includes("not both")
-    ) {
-      return "conflict";
+    if (secret === undefined || secret.trim().length === 0) {
+      return { state: "blank", providerId, envId };
     }
-    return "unreadable";
+    return { state: "set", providerId, envId, secret: secret.trim() };
+  } catch (err) {
+    if (!(err instanceof SecretFromEnvError)) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        state: "unreadable",
+        providerId,
+        envId,
+        error: new SecretFromEnvError(message, "unreadable"),
+      };
+    }
+    const kind = classifySecretFromEnvError(err);
+    return kind === "conflict"
+      ? { state: "conflict", providerId, envId, error: err }
+      : { state: "unreadable", providerId, envId, error: err };
   }
 }
 
@@ -88,11 +124,14 @@ function providerEnvCredentialState(
 export function listProviderEnvCredentials(
   env: NodeJS.ProcessEnv,
 ): ProviderEnvCredential[] {
-  return discoverProviders(env).map(({ envId, providerId }) => ({
-    envId,
-    providerId,
-    state: providerEnvCredentialState(env, envId),
-  }));
+  return discoverProviders(env).map((discovered) => {
+    const resolved = resolveProviderEnvCredential(env, discovered);
+    return {
+      envId: discovered.envId,
+      providerId: discovered.providerId,
+      state: resolved.state,
+    };
+  });
 }
 
 /**
@@ -108,43 +147,35 @@ export async function bootProviderConfig(
   const configured: string[] = [];
   const failures: BootProviderResult["failures"] = [];
 
-  for (const { envId, providerId } of discoverProviders(env)) {
-    const envName = `STAGEFLOW_PROVIDER_${envId}_API_KEY`;
-    let secret: string | undefined;
-    try {
-      secret = readSecretFromEnvOrFile(env, envName);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (
-        err instanceof SecretFromEnvError &&
-        message.includes("not both")
-      ) {
-        throw err;
-      }
-      const code =
-        err instanceof SecretFromEnvError ? err.code : "config_invalid";
-      failures.push({ providerId, code, message });
-      logError(`stageflow: provider ${providerId} boot failed: ${message}`);
+  for (const discovered of discoverProviders(env)) {
+    const resolved = resolveProviderEnvCredential(env, discovered);
+    if (resolved.state === "conflict") {
+      throw resolved.error;
+    }
+    if (resolved.state === "blank") continue;
+    if (resolved.state === "unreadable") {
+      const { providerId, error } = resolved;
+      failures.push({ providerId, code: error.code, message: error.message });
+      logError(`stageflow: provider ${providerId} boot failed: ${error.message}`);
       continue;
     }
-    if (secret === undefined || secret.trim().length === 0) continue;
     try {
       await loginWithApiKey(
         options.cwd,
-        providerId,
-        secret.trim(),
+        resolved.providerId,
+        resolved.secret,
         options.authContext,
         { telemetry: false },
       );
-      configured.push(providerId);
+      configured.push(resolved.providerId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       failures.push({
-        providerId,
+        providerId: resolved.providerId,
         code: "provider_not_configured",
         message,
       });
-      logError(`stageflow: provider ${providerId} boot failed: ${message}`);
+      logError(`stageflow: provider ${resolved.providerId} boot failed: ${message}`);
     }
   }
 

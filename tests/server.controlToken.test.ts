@@ -755,6 +755,12 @@ describe("docker-compose.yml control token modes", () => {
     expect(compose.services.stageflow.build.args.STAGEFLOW_BUILD_SHA).toBe(
       "${STAGEFLOW_BUILD_SHA:-unknown}",
     );
+    const policy = parseYaml(readFileSync("docker-compose.policy-review.yml", "utf8")) as {
+      services: { stageflow: { build: { args: Record<string, string> } } };
+    };
+    expect(policy.services.stageflow.build.args.STAGEFLOW_BUILD_SHA).toBe(
+      "${STAGEFLOW_BUILD_SHA:-unknown}",
+    );
   });
 
   it("starts with no token by default and allows the 0.0.0.0 bind", async () => {

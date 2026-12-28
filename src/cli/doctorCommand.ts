@@ -233,9 +233,7 @@ function evalEngineCheck(home: string): DoctorCheck {
 }
 
 function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
-  const providerIds = listProviderEnvCredentials(env)
-    .filter((row) => row.state === "set")
-    .map((row) => row.providerId);
+  const rows = listProviderEnvCredentials(env);
   let sourceNote = "";
   try {
     const settings = getCredentialSourceSettings(cwd);
@@ -245,7 +243,39 @@ function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
   } catch {
     /* ignore settings read failures */
   }
-  if (providerIds.length === 0) {
+  const conflictIds = rows
+    .filter((row) => row.state === "conflict")
+    .map((row) => row.providerId);
+  if (conflictIds.length > 0) {
+    return {
+      id: "credentials",
+      status: "fail",
+      code: "provider_env_conflict",
+      message: `Set only one of STAGEFLOW_PROVIDER_*_API_KEY or *_API_KEY_FILE per provider (conflict: ${conflictIds.join(", ")})${sourceNote}`,
+    };
+  }
+  const unreadableIds = rows
+    .filter((row) => row.state === "unreadable")
+    .map((row) => row.providerId);
+  const setIds = rows.filter((row) => row.state === "set").map((row) => row.providerId);
+  if (unreadableIds.length > 0) {
+    const detail = `Unreadable STAGEFLOW_PROVIDER_*_API_KEY_FILE for: ${unreadableIds.join(", ")}`;
+    if (setIds.length > 0) {
+      return {
+        id: "credentials",
+        status: "warn",
+        code: "provider_env_unreadable",
+        message: `Provider credentials in env: ${setIds.join(", ")}; ${detail}${sourceNote}`,
+      };
+    }
+    return {
+      id: "credentials",
+      status: "warn",
+      code: "provider_env_unreadable",
+      message: `${detail}${sourceNote}`,
+    };
+  }
+  if (setIds.length === 0) {
     return {
       id: "credentials",
       status: "warn",
@@ -255,7 +285,7 @@ function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
   return {
     id: "credentials",
     status: "pass",
-    message: `Provider credentials in env: ${providerIds.join(", ")}${sourceNote}`,
+    message: `Provider credentials in env: ${setIds.join(", ")}${sourceNote}`,
   };
 }
 
