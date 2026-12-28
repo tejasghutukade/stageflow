@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { stageKeyedAgent } from "./helpers/stageKeyedAgent.js";
 import {
   createCompletedOnlyStageHandle,
   type StagePort,
@@ -466,6 +467,10 @@ describe("runtime cancelRun", () => {
       return detail.stages.find((s) => s.stage_id === "clarify")?.status === "running";
     });
     const cancel = manager.cancelRun(started.runId, "stop mid-stage");
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed";
+    });
     release();
     expect((await cancel).ok).toBe(true);
     await started.done.catch(() => undefined);
@@ -475,6 +480,76 @@ describe("runtime cancelRun", () => {
     const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
     expect(events.some((e) => e.event === "succeeded")).toBe(false);
     expect(events.find((e) => e.event === "failed")?.reason).toBe(OPERATOR_CANCEL_REASON);
+    await expect(store.readEnvelope(LOCAL_OWNER, started.runId, "clarify")).rejects.toThrow();
+  });
+
+  it("cancelling a failed run still fails a live sibling that finishes late", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-failed-sibling-"));
+    const store = createRunStore({ rootDir: root });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const keyed = stageKeyedAgent({
+      clarify: [{ type: "emit", envelope: { status: "success", summary: "clarify", artifacts: [] } }],
+      "design-doc": [{ type: "emit", envelope: { status: "failure", summary: "design-fail", artifacts: [] } }],
+    });
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: {
+        openStage(input) {
+          if ((input.stageId ?? input.stage.id) === "implementation-plan") {
+            return {
+              async next() {
+                await gate;
+                return {
+                  status: "completed" as const,
+                  result: {
+                    ok: true as const,
+                    envelope: { status: "success" as const, summary: "late-plan", artifacts: [] },
+                  },
+                };
+              },
+              async close() {},
+            };
+          }
+          return keyed.openStage(input);
+        },
+        runStage(input) {
+          return keyed.runStage(input);
+        },
+      },
+      store,
+      cwd: fixtures,
+      maxActiveStagesPerRun: 4,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      pipeline: pipelinePath("parallel-retry-fanout"),
+      task: SAMPLE_TASK,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return (
+        detail.stages.find((s) => s.stage_id === "design-doc")?.status === "failed" &&
+        detail.stages.find((s) => s.stage_id === "implementation-plan")?.status === "running"
+      );
+    });
+    await store.updateRunStatus(LOCAL_OWNER, started.runId, "failed");
+    const cancel = manager.cancelRun(started.runId, "stop sibling");
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "implementation-plan")?.status === "failed";
+    });
+    release();
+    expect((await cancel).ok).toBe(true);
+    const detail = await store.readRun(LOCAL_OWNER, started.runId);
+    expect(detail.status).toBe("failed");
+    expect(detail.stages.find((s) => s.stage_id === "implementation-plan")?.status).toBe("failed");
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "implementation-plan");
+    expect(events.some((e) => e.event === "succeeded")).toBe(false);
   });
 
   it("is idempotent on already-cancelled runs", async () => {
