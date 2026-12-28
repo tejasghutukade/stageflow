@@ -563,6 +563,53 @@ describe("runtime stage retry", () => {
     expect(capturedRoots).not.toContain(elsewhere);
   });
 
+  it("retry from another manager waits until the original run leaves running", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-cred-race-"));
+    const store = createRunStore({ rootDir: root });
+    const elsewhere = await mkdtemp(path.join(tmpdir(), "sf-retry-cred-race-else-"));
+    let releaseFailedWrite!: () => void;
+    const holdFailedWrite = new Promise<void>((resolve) => {
+      releaseFailedWrite = resolve;
+    });
+    let heldFirstFailed = false;
+    const originalUpdate = store.updateRunStatus.bind(store);
+    store.updateRunStatus = async (owner, runId, status) => {
+      if (status === "failed" && !heldFirstFailed) {
+        heldFirstFailed = true;
+        await holdFailedWrite;
+      }
+      return originalUpdate(owner, runId, status);
+    };
+    const agent = scriptedFakeAgent([
+      { type: "emit", envelope: okEnvelope("clarify-ok") },
+      { type: "emit", envelope: failEnvelope("design-fail") },
+      { type: "emit", envelope: okEnvelope("design-ok-retry") },
+      { type: "emit", envelope: okEnvelope("plan-ok") },
+    ]);
+    const startManager = new RunManager({
+      entryOwner: LOCAL_OWNER, agent, store, cwd: fixtures });
+    const started = await startManager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("linear-explicit"),
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "design-doc")?.status === "failed";
+    });
+    const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
+    const elsewhereManager = new RunManager({
+      entryOwner: LOCAL_OWNER, agent, store, cwd: elsewhere });
+    const retryPromise = elsewhereManager.retryStage(started.runId, "design-doc");
+    await new Promise((r) => setTimeout(r, 50));
+    releaseFailedWrite();
+    const retry = await retryPromise;
+    expect(meta.status).toBe("running");
+    expect(retry).toMatchObject({ ok: true });
+  });
+
   it("waits for original startRun done before retry when still tracked", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-retry-wait-winddown-"));
     const store = createRunStore({ rootDir: root });

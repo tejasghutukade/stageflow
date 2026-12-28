@@ -27,6 +27,7 @@ import {
 } from "./runActionEligibility.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
+import { isRunClockTerminal } from "../runstore/runStatusClock.js";
 
 export {
   assertStageRetryEligible,
@@ -158,6 +159,23 @@ export function readRetryRootWaitTimeoutMs(): number {
     }
   }
   return 30 * 60 * 1000;
+}
+
+async function waitForPersistedRunTerminal(
+  store: RunStore,
+  owner: OwnerScope,
+  runId: string,
+): Promise<void> {
+  const deadline = Date.now() + readRetryRootWaitTimeoutMs();
+  while (Date.now() < deadline) {
+    try {
+      const meta = await store.readRunMeta(owner, runId);
+      if (isRunClockTerminal(meta.status)) return;
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 function logRetryRoots(
@@ -359,11 +377,41 @@ export class RunRetryCoordinator {
 
     const recoveryActive = this.isActive(runId);
 
-    const eligibility = assertStageRetryEligible(detail, stageId, {
+    let eligibility = assertStageRetryEligible(detail, stageId, {
       recoveryActive,
       persistedStatus: metaStatus,
       ...(dag !== undefined ? { dag } : {}),
     });
+    if (
+      !eligibility.ok &&
+      eligibility.code === "run_not_retryable" &&
+      metaStatus === "running" &&
+      !recoveryActive &&
+      detail.stages.find((stage) => stage.stage_id === stageId)?.status === "failed" &&
+      !detail.stages.some(
+        (stage) => stage.status === "running" || stage.status === "waiting_for_input",
+      )
+    ) {
+      await waitForPersistedRunTerminal(store, owner, runId);
+      try {
+        detail = await store.readRun(owner, runId);
+        const meta = await store.readRunMeta(owner, runId);
+        metaStatus = meta.status ?? detail.status;
+        dag = meta.pipeline_dag;
+      } catch {
+        return {
+          ok: false,
+          reason: `Run not found: ${runId}`,
+          status: 404,
+          code: "run_not_found",
+        };
+      }
+      eligibility = assertStageRetryEligible(detail, stageId, {
+        recoveryActive,
+        persistedStatus: metaStatus,
+        ...(dag !== undefined ? { dag } : {}),
+      });
+    }
     if (!eligibility.ok) {
       return {
         ok: false,
