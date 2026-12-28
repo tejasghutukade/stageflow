@@ -130,6 +130,75 @@ describe("consolidated authoring MCP tools", () => {
     });
   });
 
+  it("standalone write_task create rejects patch and update accepts body.input", async () => {
+    await withAuthoringServer(async ({ base }) => {
+      const patchOnCreate = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "no-patch",
+        goal: "g",
+        patch: { input: { k: 1 } },
+      });
+      expect(patchOnCreate.isError).toBe(true);
+      expect(patchOnCreate.payload.error).toContain("patch");
+
+      const created = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "body-update",
+        goal: "g",
+      });
+      expect(created.isError).toBe(false);
+      const taskFile = path.join(
+        created.payload.project_path as string,
+        created.payload.task.path as string,
+      );
+
+      const updated = await mcpCall(base, "write_task", {
+        mode: "update",
+        id: "body-update",
+        goal: "g",
+        body: { input: { via: "body" } },
+      });
+      expect(updated.isError).toBe(false);
+      expect(await readFile(taskFile, "utf8")).toContain("via: body");
+    });
+  });
+
+  it("write_pipeline create requires directory or path", async () => {
+    await withAuthoringServer(async ({ base }) => {
+      const result = await mcpCall(base, "write_pipeline", {
+        mode: "create",
+        pipeline: {
+          id: "orphan",
+          model: MODEL,
+          stages: [{ id: "only", system_prompt: "Work", model: MODEL }],
+        },
+      });
+      expect(result.isError).toBe(true);
+      const text = result.content.find((block) => block.type === "text")?.text ?? "";
+      expect(text).toContain("directory or path is required");
+    });
+  });
+
+  it("write_pipeline create rejects mismatched id and pipeline.id", async () => {
+    await withAuthoringServer(async ({ base }) => {
+      const result = await mcpCall(base, "write_pipeline", {
+        mode: "create",
+        directory: "pipelines",
+        id: "a",
+        pipeline: {
+          id: "b",
+          model: MODEL,
+          stages: [{ id: "only", system_prompt: "Work", model: MODEL }],
+        },
+      });
+      expect(result.isError).toBe(true);
+      const text = result.content.find((block) => block.type === "text")?.text ?? "";
+      expect(text).toContain("pipeline.id");
+    });
+  });
+
   it("write_pipeline create accepts pipeline.id without a top-level id", async () => {
     await withAuthoringServer(async ({ base }) => {
       const created = await mcpCall(base, "write_pipeline", {

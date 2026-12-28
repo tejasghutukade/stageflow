@@ -67,16 +67,20 @@ export function placeGuideWriteArgs(
   args: Record<string, unknown>,
   fileExists: (relPath: string) => boolean = () => false,
 ): { ok: true; args: Record<string, unknown> } | { ok: false; message: string } {
-  const refusal = placementDeniedByMode(name, args);
-  if (refusal) return { ok: false, message: refusal };
   const next: Record<string, unknown> = { ...args };
   delete next.project_root;
 
   const id = guideWriteCatalogId(next);
-  const resolved = resolveMode(name, args);
+  if (STAGE_ID_PATTERN.test(id) && name === "write_pipeline" && next.mode === "create") {
+    next.directory = guidePipelineDirectory(id);
+  }
+
+  const refusal = placementDeniedByMode(name, next);
+  if (refusal) return { ok: false, message: refusal };
+
+  const resolved = resolveMode(name, next);
   const writeMode = resolved?.ok ? resolved.resolved.mode : undefined;
   if (STAGE_ID_PATTERN.test(id)) {
-    if (name === "write_pipeline" && next.mode === "create") next.directory = guidePipelineDirectory(id);
     if (name === "write_stage" && writeMode === "standalone_create") {
       next.pipeline_directory = guidePipelineDirectory(id);
     }

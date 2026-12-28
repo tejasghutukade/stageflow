@@ -69,6 +69,9 @@ function unrecognizedStandaloneTaskKey(
 }
 
 function standaloneCreateTaskBody(value: WriteTaskValue): Record<string, unknown> | { error: string } {
+  if (value.patch !== undefined) {
+    return { error: "patch is not used for standalone task create; use body" };
+  }
   const bodyErr = unrecognizedStandaloneTaskKey(value.body, "body");
   if (bodyErr) return { error: bodyErr };
   const body: Record<string, unknown> = {
@@ -88,18 +91,25 @@ function standaloneCreateTaskBody(value: WriteTaskValue): Record<string, unknown
 }
 
 function standaloneUpdateTaskBody(value: WriteTaskValue): Record<string, unknown> | { error: string } {
+  const bodyErr = unrecognizedStandaloneTaskKey(value.body, "body");
+  if (bodyErr) return { error: bodyErr };
   const patchErr = unrecognizedStandaloneTaskKey(value.patch, "patch");
   if (patchErr) return { error: patchErr };
-  const body: Record<string, unknown> = { goal: value.goal! };
+  const out: Record<string, unknown> = { goal: value.goal! };
   for (const key of ["context", "constraints", "checkout", "repository", "ref"] as const) {
-    if (value[key] !== undefined) body[key] = value[key];
+    if (value[key] !== undefined) out[key] = value[key];
+  }
+  if (value.body) {
+    for (const key of STANDALONE_TASK_BODY_KEYS) {
+      if (Object.hasOwn(value.body, key)) out[key] = value.body[key];
+    }
   }
   if (value.patch) {
     for (const key of STANDALONE_TASK_BODY_KEYS) {
-      if (Object.hasOwn(value.patch, key)) body[key] = value.patch[key];
+      if (Object.hasOwn(value.patch, key)) out[key] = value.patch[key];
     }
   }
-  return body;
+  return out;
 }
 
 function authorDep<A>(run: () => Promise<A>): Promise<A> {
@@ -249,9 +259,6 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           typeof (pipelineRaw as { id?: unknown }).id === "string"
             ? (pipelineRaw as { id: string }).id.trim()
             : "";
-        if (topId && pipelineId && topId !== pipelineId) {
-          return textResult({ error: "id must match pipeline.id", status: 400 }, true);
-        }
         const id = topId || pipelineId;
         const file = `${id}.pipeline.yaml`;
         const relPath = folder === "" || folder === "." ? file : `${folder}/${file}`;
