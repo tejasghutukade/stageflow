@@ -80,6 +80,42 @@ describe("ensureCatalogScanRoot", () => {
     const text = await readFile(manifestPath, "utf8");
     expect(text.match(/- workshop/g)).toHaveLength(2);
   });
+
+  it("creates catalog.triggers with the directory when the key is missing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-triggers-"));
+    const manifestPath = path.join(root, "stageflow.yaml");
+    await writeFile(
+      manifestPath,
+      "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
+      "utf8",
+    );
+    expect(await ensureCatalogScanRoot(root, "e2e", ["triggers"])).toBe(true);
+    const text = await readFile(manifestPath, "utf8");
+    expect(text).toMatch(/triggers:\s*\n\s*- e2e/);
+  });
+
+  it("creates catalog.evals with implicit default plus directory when the key is missing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-evals-"));
+    const manifestPath = path.join(root, "stageflow.yaml");
+    await writeFile(
+      manifestPath,
+      "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n",
+      "utf8",
+    );
+    expect(await ensureCatalogScanRoot(root, "e2e", ["evals"])).toBe(true);
+    const text = await readFile(manifestPath, "utf8");
+    expect(text).toMatch(/evals:\s*\n\s*- evals\n\s*- e2e/);
+  });
+
+  it("does not write the manifest when the directory is already covered by the implicit evals default", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-catalog-evals-covered-"));
+    const manifestPath = path.join(root, "stageflow.yaml");
+    const manifest =
+      "version: 1\ncatalog:\n  pipelines:\n    - examples\n  tasks:\n    - examples\n";
+    await writeFile(manifestPath, manifest, "utf8");
+    expect(await ensureCatalogScanRoot(root, "evals", ["evals"])).toBe(false);
+    expect(await readFile(manifestPath, "utf8")).toBe(manifest);
+  });
 });
 
 describe("publishDraftPackage catalog scan", () => {

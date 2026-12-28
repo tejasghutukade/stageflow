@@ -231,6 +231,55 @@ describe("MCP trigger tools", () => {
     }
   });
 
+  it("save_trigger create registers a folder outside trigger roots on a workspace-shaped manifest", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "stages"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - .\n  tasks:\n    - .\n  patterns:\n    pipeline: \"*.pipeline.yaml\"\n    task: \"*.task.yaml\"\n",
+      );
+      await writeFile(
+        path.join(root, "hello.pipeline.yaml"),
+        "id: hello\nstages:\n  - id: clarify\n    uses: stages/clarify.yaml\n",
+      );
+      await mkdir(path.join(root, "stages"), { recursive: true });
+      await writeFile(path.join(root, "stages", "clarify.yaml"), await readFile(stageFixture, "utf8"));
+      await writeFile(path.join(root, "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const homeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-trigger-ws-"));
+      bindStageflowHomeForTests(homeRoot);
+      const store = createRunStore({ rootDir: homeRoot });
+      await store.ensureProject(LOCAL_OWNER, root);
+      const service = await startTestService(store, scriptedFakeAgent([]), root);
+      try {
+        const created = await mcpCall(service.baseUrl, "save_trigger", {
+          mode: "create",
+          project_root: root,
+          directory: "e2e",
+          id: "ws-trigger",
+          pipeline: "hello",
+          task: "my-task",
+          kind: "manual",
+          enabled: false,
+        });
+        expect(created.isError).toBe(false);
+
+        const listed = await mcpCall(service.baseUrl, "get_trigger", {});
+        expect(listed.isError).toBe(false);
+        expect(listed.payload.triggers.map((t: { id: string }) => t.id)).toContain("ws-trigger");
+      } finally {
+        await service.stop();
+      }
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
   it("save_trigger create writes a real trigger visible via get_trigger list; rejects dangling refs, bad cron, and duplicate ids", async () => {
     const { root, cleanup } = await initTempGitRepo();
     try {

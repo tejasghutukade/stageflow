@@ -25,7 +25,6 @@ import {
 import { ensureCatalogScanRoot } from "./ensureCatalogScanRoot.js";
 import {
   assertInsideProject,
-  explicitRoots,
   findEvalFile,
   manifestForWrite,
   resolveWriteDir,
@@ -418,8 +417,7 @@ async function createEvalFileWork(input: {
   const findings = validateEvalText(text, absPath, projectRoot);
   await writeFileAtomic(absPath, text);
 
-  const named = explicitRoots(manifest, "evals");
-  if (named !== undefined) await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
+  await ensureCatalogScanRoot(projectRoot, dir.relDir, ["evals"]);
 
   return {
     id: rawId as string,

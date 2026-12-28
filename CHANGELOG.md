@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.56] - 2026-12-28
+
+### Fixed
+- Creating a trigger, eval, or dataset outside the catalog roots configured in `stageflow.yaml` (`save_trigger`, `POST /api/triggers`, `save_eval`, `POST /api/evals`, datasets, and sample install) now registers the save folder in `catalog.triggers`, `catalog.evals`, or `catalog.datasets` when it is not already scanned, matching pipeline and task writes. Duplicate trigger ids at the target path return `409` instead of overwriting. **Note:** `POST /api/triggers` still defaults new triggers to `enabled: true`, so a schedule trigger created through the REST API that was previously invisible can start firing once it is listed. ([#321](https://github.com/tejasghutukade/stageflow/issues/321))
+
 ## [0.73.52] - 2026-12-28
 
 ### Fixed

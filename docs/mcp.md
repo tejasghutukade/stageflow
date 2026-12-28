@@ -294,8 +294,8 @@ Eval MCP tools use optional `project_root`. Mocks and graders keyed on tool name
 |------|-------|
 | `get_eval` | `list: true` or `eval_id` + `view` (`definition`, `calibrations`) |
 | `validate` | `kind: eval` or inline `yaml` |
-| `save_eval` | `mode: create` \| `update`; `source: sample` installs the sample |
-| `save_dataset` | `action: create` \| `ops` \| `convert` |
+| `save_eval` | `mode: create` \| `update`; `source: sample` installs the sample. On create, optional `directory` is added to `catalog.evals` when not already scanned. |
+| `save_dataset` | `action: create` \| `ops` \| `convert`. On create, optional `directory` is added to `catalog.datasets` when not already scanned. |
 | `get_eval_run` | list or `eval_run_id`; `view: export` for export |
 | `get_eval_results` | table or `case_id` for one row |
 | `review_eval_results` | `action: label` \| `accept` \| `dismiss` on failure suggestions |
@@ -349,7 +349,7 @@ Compose with `wait_run`: when `waiting_kind` is `feedback_loop_decision`, call `
 | Tool | Notes |
 |------|-------|
 | `get_trigger` | list or `id` |
-| `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement |
+| `save_trigger` | `mode: create` \| `update`; `enabled_only` toggles enablement. On create, `directory` is added to `catalog.triggers` when not already scanned. |
 | `fire_trigger` | External |
 | `publish_channel` | `target` (`pipeline:<path>` or `agent:<id>`), `channel`, optional `revision` (pipeline hash or agent revision number) and `project_root`. Without `revision`, compiles the pipeline's files or takes the agent's current revision. Returns `{ target, channel, revision, updated_at, compiled }`. Codes: `channel.reserved`, `channel.invalid_name`, `revision.not_found` (404), `agent.not_found`, `agent.invalid` (the agent file has an invalid edit), `agent.sync_failed`. See [Revisions and channels](yaml-catalog.md#revisions-and-channels) |
 | `get_connection` | Lists connections |

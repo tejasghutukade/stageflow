@@ -38,7 +38,7 @@ The CLI cannot create or enable a trigger. Use MCP or REST.
 | Replace the definition | `save_trigger` with `mode: update` | `PUT /api/triggers/<id>` |
 | Enable or disable | `save_trigger` with `enabled_only` and `{ "id", "enabled" }` | `PATCH /api/triggers/<id>` with `{ "enabled": true \| false }` |
 
-`save_trigger` with `mode: create` fields: `directory`, `id`, `pipeline`, optional `task` (omit for a dynamic trigger), optional `enabled`, optional `project_root`, and `kind`.
+`save_trigger` with `mode: create` fields: `directory`, `id`, `pipeline`, optional `task` (omit for a dynamic trigger), optional `enabled`, optional `project_root`, and `kind`. The Host adds `directory` to `catalog.triggers` in `stageflow.yaml` when that folder is not already scanned.
 
 | `kind` | Also required |
 |---|---|

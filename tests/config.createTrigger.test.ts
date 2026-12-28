@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createTrigger, parseCreateTriggerBody } from "../src/config/createTrigger.js";
+import { getCatalogScanPaths } from "../src/config/browseCatalog.js";
 import { loadTriggerOutcome } from "../src/config/loadTrigger.js";
+import { catalogContextFromStageflow } from "../src/config/resolveCatalogContext.js";
+import { resolveStageflowContext } from "../src/project/resolveStageflowContext.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 
@@ -368,4 +371,110 @@ describe("createTrigger", () => {
         error: "Trigger id already exists (triggers/manual-hello-world.trigger.yaml)",
       });
     }));
+
+  it("registers an outside-root directory when catalog.triggers is missing", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const created = await createTrigger(root, {
+        directory: "e2e",
+        id: "outside-root",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(created.ok).toBe(true);
+
+      const ctx = catalogContextFromStageflow(await resolveStageflowContext(root));
+      const scanPaths = await getCatalogScanPaths(ctx);
+      expect(scanPaths?.triggerPaths.some((p) => p.endsWith("e2e/outside-root.trigger.yaml"))).toBe(
+        true,
+      );
+      const manifest = await readFile(path.join(root, "stageflow.yaml"), "utf8");
+      expect(manifest).toMatch(/triggers:\s*\n\s*- e2e/);
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
+  it("returns 409 for a duplicate id outside trigger roots without overwriting", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await mkdir(path.join(root, "e2e"), { recursive: true });
+      await writeFile(
+        path.join(root, "stageflow.yaml"),
+        "version: 1\ncatalog:\n  pipelines:\n    - pipelines\n  tasks:\n    - tasks\n",
+      );
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      await writeFile(
+        path.join(root, "e2e", "dup.trigger.yaml"),
+        "id: dup\npipeline: hello\ntask: my-task\nkind: manual\nenabled: true\n",
+      );
+      clearFindProjectRootCacheForTests();
+
+      const result = await createTrigger(root, {
+        directory: "e2e",
+        id: "dup",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(result).toEqual({
+        ok: false,
+        status: 409,
+        error: "Trigger id already exists (e2e/dup.trigger.yaml)",
+      });
+      expect(await readFile(path.join(root, "e2e", "dup.trigger.yaml"), "utf8")).toContain(
+        "enabled: true",
+      );
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
 });

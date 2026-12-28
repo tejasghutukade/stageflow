@@ -225,6 +225,23 @@ describe("MCP eval write tools", () => {
     for (const name of NEW_TOOLS) expect(names, name).toContain(name);
   });
 
+  it("save_eval with directory registers the folder and lists the eval", async () => {
+    const h = await setup();
+    const detail = await h.call("get_eval", { eval_id: "review", project_root: h.root });
+    const created = await h.call("save_eval", {
+      mode: "create",
+      project_root: h.root,
+      directory: "e2e",
+      definition: { ...detail.payload.definition, id: "e2e-review" },
+    });
+    expect(created.isError).toBe(false);
+    expect(created.payload.path).toBe("e2e/e2e-review.eval.yaml");
+
+    const listed = await h.call("get_eval", { project_root: h.root });
+    expect(listed.isError).toBe(false);
+    expect(listed.payload.items.map((e: { id: string }) => e.id)).toContain("e2e-review");
+  });
+
   it("creates an eval, refuses a duplicate, and rejects an invalid definition without writing it", async () => {
     const h = await setup();
     const detail = await h.call("get_eval", { eval_id: "review", project_root: h.root });

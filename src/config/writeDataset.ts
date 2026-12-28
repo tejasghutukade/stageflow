@@ -9,7 +9,6 @@ import type { DatasetCase } from "./datasetTypes.js";
 import {
   assertInsideProject,
   datasetStem,
-  explicitRoots,
   findDatasetFile,
   manifestForWrite,
   resolveWriteDir,
@@ -133,9 +132,7 @@ async function createDatasetFileWork(input: {
   const checked = checkedCases(text, relPath);
   await writeFileAtomic(absPath, text);
 
-  if (explicitRoots(manifest, "datasets") !== undefined) {
-    await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
-  }
+  await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
   return { id: name, path: absPath, relPath, text, ...checked };
 }
 

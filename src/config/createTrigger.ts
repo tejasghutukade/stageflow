@@ -1,4 +1,4 @@
-import { mkdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { access, constants, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Cron } from "croner";
 import { stringify as stringifyYaml } from "yaml";
@@ -12,6 +12,7 @@ import { githubMatchActionError } from "./githubTriggerAction.js";
 import { loadTriggerOutcome } from "./loadTrigger.js";
 import { collectPipelineIdsFromPaths, collectTaskIdsFromPaths } from "./validateCatalog.js";
 import { findCatalogPathById } from "../runtime/triggerCatalog.js";
+import { ensureCatalogScanRoot, normalizeCatalogDir } from "./ensureCatalogScanRoot.js";
 import type { TriggerListItem } from "./triggerCatalog.js";
 
 export type CreateTriggerInput = {
@@ -283,9 +284,28 @@ export async function createTrigger(
   const enabled = input.enabled ?? true;
 
   try {
+    await access(filePath, constants.F_OK);
+    return {
+      ok: false,
+      status: 409,
+      error: `Trigger id already exists (${relPath})`,
+    };
+  } catch {
+    // not present
+  }
+
+  try {
     await mkdir(directory, { recursive: true });
-    await writeFile(filePath, triggerInputToYaml(input, enabled), "utf8");
+    await writeFile(filePath, triggerInputToYaml(input, enabled), { encoding: "utf8", flag: "wx" });
   } catch (err) {
+    const code = err !== null && typeof err === "object" && "code" in err ? err.code : undefined;
+    if (code === "EEXIST") {
+      return {
+        ok: false,
+        status: 409,
+        error: `Trigger id already exists (${relPath})`,
+      };
+    }
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, status: 500, error: message };
   }
@@ -299,6 +319,9 @@ export async function createTrigger(
       error: loadOutcome.issues[0]?.message ?? "Failed to load created trigger",
     };
   }
+
+  const relDir = normalizeCatalogDir(path.relative(projectRoot, directory).replace(/\\/g, "/"));
+  await ensureCatalogScanRoot(projectRoot, relDir, ["triggers"]);
 
   return {
     ok: true,

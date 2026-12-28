@@ -8,7 +8,6 @@ import { isAgentError } from "../agents/errors.js";
 import { EvalsWriteError, writeFileAtomic } from "./atomicWrite.js";
 import { ensureCatalogScanRoot, type CatalogScanKey } from "./ensureCatalogScanRoot.js";
 import {
-  explicitRoots,
   findEvalFile,
   manifestForWrite,
   resolveWriteDir,
@@ -150,10 +149,8 @@ export async function installEvalSample(input: {
     dataset: { kind: "datasets", key: "datasets" },
   };
   for (const name of Object.keys(dirs) as Array<keyof typeof dirs>) {
-    const { kind, key } = scanKeys[name];
-    if (explicitRoots(manifest, kind) !== undefined) {
-      await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [key]);
-    }
+    const { key } = scanKeys[name];
+    await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [key]);
   }
   return { evalId: EVAL_SAMPLE_ID };
 }
@@ -228,9 +225,7 @@ async function installAgentEvalSample(input: {
 
   const scanKeys = { eval: "evals", dataset: "datasets" } as const;
   for (const name of Object.keys(dirs) as Array<keyof typeof dirs>) {
-    if (explicitRoots(manifest, scanKeys[name]) !== undefined) {
-      await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [scanKeys[name]]);
-    }
+    await ensureCatalogScanRoot(projectRoot, dirs[name].relDir, [scanKeys[name]]);
   }
   return { evalId: AGENT_EVAL_SAMPLE_ID };
 }

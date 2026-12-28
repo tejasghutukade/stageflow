@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { isSeq, parseDocument } from "yaml";
+import { isMap, isSeq, parseDocument } from "yaml";
 import { manifestPathForProject } from "./loadStageflowManifest.js";
 import type { CatalogRootKind } from "./resolveCatalogRoots.js";
 
@@ -63,7 +63,28 @@ function isCovered(entries: readonly string[], root: string): boolean {
  * Make sure `stageflow.yaml` scans `directory` for both pipelines and tasks.
  * Returns true when the manifest changed. Missing or unreadable manifests are left alone.
  */
-export type CatalogScanKey = "pipelines" | "tasks" | "evals" | "datasets";
+export type CatalogScanKey = "pipelines" | "tasks" | "evals" | "datasets" | "triggers";
+
+function implicitDefaultEntries(key: CatalogScanKey): string[] {
+  if (key === "evals") return ["evals"];
+  if (key === "datasets") return ["datasets"];
+  return [];
+}
+
+function entriesFromSeq(seq: { toJSON: () => unknown }): string[] {
+  const values = seq.toJSON();
+  return Array.isArray(values)
+    ? values.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function initialEntriesForKey(key: CatalogScanKey, root: string): string[] {
+  const entries = [...implicitDefaultEntries(key)];
+  if (!isCovered(entries, root) && !entries.includes(root)) {
+    entries.push(root);
+  }
+  return entries;
+}
 
 export async function ensureCatalogScanRoot(
   projectRoot: string,
@@ -84,12 +105,17 @@ export async function ensureCatalogScanRoot(
   const doc = parseDocument(text);
   let changed = false;
   for (const key of keys) {
-    const seq = doc.getIn(["catalog", key]);
-    if (!isSeq(seq)) continue;
-    const values = seq.toJSON();
-    const entries = Array.isArray(values)
-      ? values.filter((item): item is string => typeof item === "string")
-      : [];
+    if (!isMap(doc.get("catalog"))) {
+      doc.set("catalog", doc.createNode({}));
+    }
+    let seq = doc.getIn(["catalog", key]);
+    if (!isSeq(seq)) {
+      if (isCovered(implicitDefaultEntries(key), root)) continue;
+      doc.setIn(["catalog", key], doc.createNode(initialEntriesForKey(key, root)));
+      changed = true;
+      continue;
+    }
+    const entries = entriesFromSeq(seq);
     if (isCovered(entries, root)) continue;
     seq.add(root);
     changed = true;
