@@ -114,7 +114,7 @@ export const featureScenarios: Scenario[] = [
       };
       const before = (await find())?.last_run_id;
       const toggle = (enabled: boolean) =>
-        ctx.client.patch("/api/triggers/e2e-schedule", { enabled, project_root: ctx.projectRoot });
+        ctx.client.patch(`/api/triggers/e2e-schedule?${root(ctx)}`, { enabled });
       await toggle(true);
       let runId: string;
       try {
