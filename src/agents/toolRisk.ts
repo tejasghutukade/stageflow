@@ -1,13 +1,14 @@
 import { grantedToolIds, type AgentDefinition } from "../config/loadAgent.js";
 import { classifyEffectivePolicy, effectiveFunctionPolicy, readFunctionDefinitionSync } from "../functions/toolPolicy.js";
 import { isOperatorOnlyTool, STAGEFLOW_GRANT_PREFIX, TOOL_META } from "../toolkit/meta.js";
+import { ATTACHED_MEMORY_TOOL_NAMES, READ_ONLY_MEMORY_TOOL_NAMES } from "../tools/memoryTools.js";
 import { BUILTIN_TOOL_GROUP_OF } from "./runtime/types.js";
 
 export type ToolClass = "read" | "write" | "shell" | "destructive" | "external" | "mcp_unknown" | "sub_agent" | "browser" | "operator_only";
 
 export type ToolClassification = { class: ToolClass; readOnly: boolean };
 
-type Grants = Pick<AgentDefinition, "tools" | "sub_agents">;
+type Grants = Pick<AgentDefinition, "tools" | "sub_agents"> & { memories?: AgentDefinition["memories"] };
 
 function listed(toolId: string, readOnlyExtra: readonly string[]): boolean {
   if (readOnlyExtra.includes(toolId)) return true;
@@ -29,6 +30,7 @@ function baseClass(toolId: string): ToolClass {
   if (builtin) return builtin;
   if (toolId === "publish_artifact" || toolId === "save_card") return "write";
   if (toolId === "present_ui") return "read";
+  if ((ATTACHED_MEMORY_TOOL_NAMES as readonly string[]).includes(toolId)) return READ_ONLY_MEMORY_TOOL_NAMES.includes(toolId) ? "read" : "write";
   return "mcp_unknown";
 }
 

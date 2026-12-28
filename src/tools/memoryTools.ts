@@ -158,6 +158,22 @@ export async function memoryPrompt(memory: StageMemory): Promise<string> {
   return formatMemoryPrompt(await memory.refreshAttachments());
 }
 
+/**
+ * The tools a session with attached memories gets, in the order `createAttachedMemoryTools` builds them. Agent grants
+ * (`grantedToolIds`) and the public-link withhold list read this list, so the offered and granted tools stay in step.
+ */
+export const ATTACHED_MEMORY_TOOL_NAMES = [
+  "read_memory",
+  "replace_memory",
+  "add_memory_card",
+  "update_memory_card",
+  "read_memory_card",
+  "search_memory_cards",
+] as const;
+
+/** Memory tools that only read; the rest of ATTACHED_MEMORY_TOOL_NAMES write. */
+export const READ_ONLY_MEMORY_TOOL_NAMES: readonly string[] = ["read_memory", "read_memory_card", "search_memory_cards"];
+
 /** Prompt text and tools for one attached-memory session. */
 export function memorySession(memory: StageMemory) {
   return {

@@ -3,19 +3,24 @@ import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentChatController } from "../src/agents/chatTurn.js";
+import { agentHasIdentityOnlyTools, identityOnlyGrantIds, loadAnonymousPublicSubAgents, stripIdentityToolsFromDefinition } from "../src/agents/consumerSafety.js";
+import { isToolGranted } from "../src/agents/policy.js";
 import { AgentError } from "../src/agents/errors.js";
 import { parseAgentDefinition } from "../src/config/loadAgent.js";
 import { bindStageMemory, formatMemoryPrompt } from "../src/memory/access.js";
 import { createMemoryHost } from "../src/memory/host.js";
 import { StageProcessLauncher } from "../src/runtime/stageProcessLauncher.js";
 import {
+  ATTACHED_MEMORY_TOOL_NAMES,
   createAddMemoryCardTool,
   createReadMemoryCardTool,
   createSearchMemoryCardsTool,
   createUpdateMemoryCardTool,
+  memorySession,
 } from "../src/tools/memoryTools.js";
-import { agentInput, agentsFixture, type AgentsFixture } from "./helpers/agentsHarness.js";
+import { agentInput, agentsFixture, scriptedBackend, type AgentsFixture } from "./helpers/agentsHarness.js";
 
 const fixtures: AgentsFixture[] = [];
 afterEach(async () => {
@@ -222,4 +227,115 @@ void main();
       await rm(dir, { recursive: true, force: true });
     }
   }, 15_000);
+});
+
+describe("memory tool grants", () => {
+  const notebookDir = () => path.join(process.env.STAGEFLOW_HOME!, "memories", "notebook");
+  afterEach(async () => {
+    await rm(notebookDir(), { recursive: true, force: true });
+  });
+
+  async function memoryAgent(id: string, overrides: Record<string, unknown> = {}, source: "console" | "web_public" = "console") {
+    const fixture = await agentsFixture();
+    fixtures.push(fixture);
+    await rm(notebookDir(), { recursive: true, force: true });
+    await createMemoryHost(process.env.STAGEFLOW_HOME!).create({ id: "notebook", description: "People already sourced." });
+    const actor = { source: "console" as const };
+    await fixture.service.create(fixture.project, agentInput(id, overrides), actor);
+    await fixture.service.setEnabled(fixture.project, id, true, actor);
+    const session = await fixture.service.openSession(fixture.project, id, source === "web_public" ? { source, sourceRef: "visitor_aaaaaaaaaaaa" } : { source });
+    return { ...fixture, session };
+  }
+
+  async function callEveryMemoryTool(fixture: AgentsFixture & { session: { id: string } }, agentId: string, source: "console" | "web_public" = "console") {
+    const results: Record<string, { ran: boolean; output: string }> = {};
+    const backend = scriptedBackend(async (_messages, ctx) => {
+      for (const tool of ATTACHED_MEMORY_TOOL_NAMES) results[tool] = await ctx.tool(tool, { id: "notebook" });
+      return "done";
+    });
+    const chat = new AgentChatController({ service: fixture.service, backend });
+    await chat.send({ projectRoot: fixture.project, agentId, sessionId: fixture.session.id, text: "remember", source });
+    return results;
+  }
+
+  it("names exactly the tools an attached-memory session is offered", async () => {
+    const dir = await notebookHome();
+    try {
+      const host = createMemoryHost(dir);
+      await host.create({ id: "notebook", description: "People already sourced." });
+      const memory = await bindStageMemory(host, ["notebook"]);
+      expect(memorySession(memory).tools.map((tool) => tool.name)).toEqual([...ATTACHED_MEMORY_TOOL_NAMES]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("grants every offered memory tool to a console turn of an agent with memories", async () => {
+    const fixture = await memoryAgent("keeper", { memories: ["notebook"] });
+    const definition = (await fixture.service.get(fixture.project, "keeper")).definition!;
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(isToolGranted(definition, tool)).toBe(true);
+
+    const results = await callEveryMemoryTool(fixture, "keeper");
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(results[tool]).toEqual({ ran: true, output: `ran ${tool}` });
+  });
+
+  it("still refuses memory tools to an agent without memories", async () => {
+    const fixture = await memoryAgent("plain");
+    const definition = (await fixture.service.get(fixture.project, "plain")).definition!;
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) expect(isToolGranted(definition, tool)).toBe(false);
+
+    const results = await callEveryMemoryTool(fixture, "plain");
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) {
+      expect(results[tool]).toEqual({ ran: false, output: `Tool ${tool} is not granted to this agent.` });
+    }
+  });
+
+  it("refuses every memory tool to an anonymous visitor even with public_tools on", async () => {
+    const fixture = await memoryAgent(
+      "keeper",
+      { memories: ["notebook"], web_chat: { enabled: true, access: "public", public_tools: true } },
+      "web_public",
+    );
+    const definition = (await fixture.service.get(fixture.project, "keeper")).definition!;
+    expect(identityOnlyGrantIds(definition)).toEqual(expect.arrayContaining([...ATTACHED_MEMORY_TOOL_NAMES]));
+    expect(stripIdentityToolsFromDefinition(definition).memories).toBeUndefined();
+
+    const results = await callEveryMemoryTool(fixture, "keeper", "web_public");
+    for (const tool of ATTACHED_MEMORY_TOOL_NAMES) {
+      expect(results[tool]).toEqual({ ran: false, output: `${tool} is not available to visitors on a public link.` });
+    }
+  });
+
+  it("does not hand a visitor a sub-agent that has memories", async () => {
+    const fixture = await agentsFixture();
+    fixtures.push(fixture);
+    await rm(notebookDir(), { recursive: true, force: true });
+    await createMemoryHost(process.env.STAGEFLOW_HOME!).create({ id: "notebook", description: "People already sourced." });
+    const actor = { source: "console" as const };
+    await fixture.service.create(fixture.project, agentInput("child", { memories: ["notebook"] }), actor);
+    await fixture.service.setEnabled(fixture.project, "child", true, actor);
+    const child = (await fixture.service.get(fixture.project, "child")).definition!;
+    expect(agentHasIdentityOnlyTools(child)).toBe(true);
+    const parent = parseAgentDefinition(agentInput("parent", { sub_agents: ["child"], web_chat: { enabled: true, access: "public", public_tools: true } }));
+    if (!parent.ok) throw new Error("expected valid");
+    expect(await loadAnonymousPublicSubAgents(parent.value, async (id) => (id === "child" ? child : null))).toEqual([]);
+  });
+
+  it("lets ask_first name replace_memory on an agent with memories, and pauses the call for approval", async () => {
+    const fixture = await memoryAgent("keeper", { memories: ["notebook"], approvals: { ask_first: ["replace_memory"], timeout_minutes: 5 } });
+    const backend = scriptedBackend(async (_messages, ctx) => (await ctx.tool("replace_memory", { id: "notebook", content: "x" })).output);
+    const chat = new AgentChatController({ service: fixture.service, backend });
+    const sending = chat.send({ projectRoot: fixture.project, agentId: "keeper", sessionId: fixture.session.id, text: "rewrite" });
+    await vi.waitFor(async () => expect(await fixture.service.pendingApprovals(fixture.project)).toEqual([expect.objectContaining({ tool: "replace_memory" })]));
+    await fixture.service.decideApproval(fixture.project, fixture.session.id, "approve", { kind: "operator" });
+    const detail = await sending;
+    expect(detail.messages.at(-1)?.text).toBe("ran replace_memory");
+  });
+
+  it("rejects ask_first on replace_memory for an agent without memories", async () => {
+    const fixture = await agentsFixture();
+    fixtures.push(fixture);
+    const result = await fixture.service.validate(fixture.project, agentInput("plain", { approvals: { ask_first: ["replace_memory"] } }));
+    expect(result.issues).toEqual([expect.objectContaining({ path: "approvals.ask_first.0", code: "agent.ask_first_not_granted" })]);
+  });
 });
