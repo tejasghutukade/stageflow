@@ -1,5 +1,5 @@
 import path from "node:path";
-import { IMAGE } from "../lib/docker.js";
+import { docker, IMAGE } from "../lib/docker.js";
 import { run } from "../lib/proc.js";
 import { check, type Scenario } from "../lib/scenario.js";
 
@@ -29,9 +29,12 @@ export const hostScenarios: Scenario[] = [
     tier: 0,
     async run(ctx) {
       const script = path.join(ctx.repoRoot, "scripts/docker-smoke.sh");
-      const commit = await run("git", ["rev-parse", "HEAD"], { cwd: ctx.repoRoot });
+      // The image's own SHA, not HEAD: the script rebuilds, and a new SHA would discard most of the cache.
+      const env = await docker(["image", "inspect", IMAGE, "--format", "{{range .Config.Env}}{{println .}}{{end}}"]);
+      const sha = /^STAGEFLOW_BUILD_SHA=(.+)$/m.exec(env)?.[1];
+      check(sha, `${IMAGE} has no build SHA`);
       const result = await run("bash", [script, "--image", IMAGE, "--readyz", "--check-build-sha"], {
-        env: { ...process.env, STAGEFLOW_BUILD_SHA: commit.stdout.trim() },
+        env: { ...process.env, STAGEFLOW_BUILD_SHA: sha },
         timeoutMs: 30 * 60_000,
       });
       check(result.code === 0, `docker-smoke.sh exited ${result.code}:\n${result.stderr.slice(-3000)}`);

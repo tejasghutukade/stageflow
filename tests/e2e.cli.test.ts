@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseOptions, readKey, selectScenarios, UsageError } from "../e2e/lib/cli.js";
-import { buildRunArgs } from "../e2e/lib/docker.js";
+import { buildRunArgs, freeGbFromDf } from "../e2e/lib/docker.js";
 import { assertKeyUsable } from "../e2e/lib/openrouter.js";
 import { SCENARIOS } from "../e2e/scenarios/index.js";
 
@@ -32,6 +32,13 @@ describe("options", () => {
   it("refuses a key without a credit limit", () => {
     expect(() => assertKeyUsable({ usage: 0, limit_remaining: null })).toThrow(/no credit limit/);
     expect(() => assertKeyUsable({ usage: 1, limit_remaining: 4 })).not.toThrow();
+  });
+});
+
+describe("disk check", () => {
+  it("reads the available column of df", () => {
+    const df = "Filesystem 1024-blocks Used Available Capacity Mounted on\noverlay 61255492 52428800 6291456 90% /";
+    expect(freeGbFromDf(df)).toBeCloseTo(6);
   });
 });
 

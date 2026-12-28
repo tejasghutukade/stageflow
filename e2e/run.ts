@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { parse } from "yaml";
 import { parseOptions, readKey, selectScenarios, USAGE, UsageError, type Options } from "./lib/cli.js";
-import { buildRunArgs, Container, CONTAINER_PROJECT_ROOT, docker, IMAGE } from "./lib/docker.js";
+import { assertDiskSpace, buildRunArgs, Container, CONTAINER_PROJECT_ROOT, docker, IMAGE } from "./lib/docker.js";
 import { HostClient } from "./lib/hostClient.js";
 import { buildRungs, paidBlockedReason, type ModelsConfig } from "./lib/ladder.js";
 import { assertKeyUsable, getKeyInfo, listModels, type KeyInfo } from "./lib/openrouter.js";
@@ -81,6 +81,7 @@ async function main(): Promise<number> {
   const project: Project = buildProject({ repoRoot, dir: path.join(writer.dir, "project") });
   project.setModel(models?.rungs[0]!.model ?? UNUSED_MODEL);
   if (options.build) await buildImage(writer, commit);
+  await assertDiskSpace(IMAGE);
 
   const container = new Container(`stageflow-e2e-${process.pid}`, `stageflow-e2e-${process.pid}`);
   const interrupted = () => {

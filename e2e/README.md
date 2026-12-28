@@ -9,7 +9,7 @@ npm run e2e -- --list        # every scenario
 npm run e2e -- --only memory-across-runs,memory-cards --no-build --keep
 ```
 
-It needs Docker and Node 22. It does not use your own Host, its data volume, port 3847 or `~/.stageflow`.
+It needs Docker with 8 GB free in its VM (the image is about 3 GB and each test volume about 1.2 GB) and Node 22. It does not use your own Host, its data volume, port 3847 or `~/.stageflow`.
 
 ## Key setup
 

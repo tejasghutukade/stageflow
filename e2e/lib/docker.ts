@@ -37,6 +37,24 @@ export async function docker(args: string[], options: Parameters<typeof run>[2] 
   return result.stdout.trim();
 }
 
+/** Each fresh /data volume copies the eval engine out of the image, and boot starts three. */
+export const MIN_FREE_GB = 8;
+
+export function freeGbFromDf(output: string): number {
+  const columns = output.trim().split("\n").at(-1)!.split(/\s+/);
+  return Number(columns[3]) / 1024 / 1024;
+}
+
+export async function assertDiskSpace(image: string): Promise<void> {
+  const free = freeGbFromDf(await docker(["run", "--rm", "--entrypoint", "df", image, "-Pk", "/"]));
+  if (free < MIN_FREE_GB) {
+    throw new Error(
+      `Docker has ${free.toFixed(1)} GB free and this run needs ${MIN_FREE_GB} GB. ` +
+        "See `docker system df`; `docker builder prune` reclaims build cache.",
+    );
+  }
+}
+
 export class Container {
   url = "";
 
