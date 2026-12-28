@@ -113,4 +113,68 @@ describe("published artifact store report", () => {
     expect(second.artifact_store?.computed_at).toBe(first.artifact_store?.computed_at);
     expect(second.disk?.published_version_count).toBe(count);
   }, 60_000);
+
+  it("ignores indexed stage artifacts when walking store-backed versions", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "sf-store-indexed-"));
+    process.env.STAGEFLOW_HOME = home;
+    resetGlobalStageflowHomeForTests();
+    const store = createRunStore({ rootDir: home });
+    cleanups.push(async () => {
+      await store.close().catch(() => undefined);
+      await rm(home, { recursive: true, force: true });
+    });
+    const db = sqliteConnectionFromStore(store)!;
+    const project = "examples";
+    const owner = stageOwnerKey("pipe", "stage");
+    const now = "2026-11-24T12:00:00.000Z";
+    const body = "published-body";
+    const contentHash = createHash("sha256").update(body).digest("hex");
+    const publishedKey = artifactStorageKey(project, owner, "published");
+    const indexedKey = artifactStorageKey(project, owner, "indexed");
+    mkdirSync(path.join(home, "artifacts", artifactKeyHash(publishedKey), "v1"), {
+      recursive: true,
+    });
+    writeFileSync(path.join(home, "artifacts", artifactKeyHash(publishedKey), "v1", "body.txt"), body);
+    db.prepare(
+      `INSERT INTO artifacts (
+         key, owner_kind, owner_pipeline, owner_stage, project_root_id, id, title, tags_json,
+         kind, origin, current_version, hidden, created_at, updated_at, status
+       ) VALUES (
+         @key, 'stage', 'pipe', 'stage', @project, @id, @id, '[]',
+         'static.text', 'published', 1, 0, @now, @now, 'available'
+       )`,
+    ).run({ key: publishedKey, project, id: "published", now });
+    db.prepare(
+      `INSERT INTO artifact_versions (
+         key, version, size_bytes, content_hash, manifest_json, created_at, pinned, relative_path, storage
+       ) VALUES (
+         @key, 1, @size, @hash, '{"kind":"static.text"}', @now, 0, 'body.txt', 'store'
+       )`,
+    ).run({
+      key: publishedKey,
+      size: body.length,
+      hash: contentHash,
+      now,
+    });
+    db.prepare(
+      `INSERT INTO artifacts (
+         key, owner_kind, owner_pipeline, owner_stage, project_root_id, id, title, tags_json,
+         kind, origin, current_version, hidden, created_at, updated_at, status
+       ) VALUES (
+         @key, 'stage', 'pipe', 'stage', @project, @id, @id, '[]',
+         'static.text', 'indexed', 1, 0, @now, @now, 'available'
+       )`,
+    ).run({ key: indexedKey, project, id: "indexed", now });
+    db.prepare(
+      `INSERT INTO artifact_versions (
+         key, version, size_bytes, content_hash, manifest_json, created_at, pinned, relative_path, storage
+       ) VALUES (
+         @key, 1, 3, 'abc', '{"kind":"static.text"}', @now, 0, 'run-only.md', NULL
+       )`,
+    ).run({ key: indexedKey, now });
+
+    const report = await readPublishedArtifactStoreReport(sqliteArtifactStore(db), LOCAL_OWNER, home);
+    expect(report.version_count).toBe(1);
+    expect(report.missing_content).toEqual([]);
+  });
 });

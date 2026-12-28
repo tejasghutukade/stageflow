@@ -3,6 +3,7 @@ import { LOCAL_OWNER } from "../owner/ownerScope.js";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
+import { listProviderEnvCredentials } from "../agent/bootProviderConfig.js";
 import { getCredentialSourceSettings } from "../agent/providerAuth.js";
 import {
   probeGitVersion,
@@ -72,9 +73,6 @@ const defaultIo: DoctorCommandIo = {
   log: (line) => console.log(line),
   error: (line) => console.error(line),
 };
-
-const PROVIDER_KEY_RE = /^STAGEFLOW_PROVIDER_([A-Za-z0-9_]+)_API_KEY$/;
-const PROVIDER_FILE_RE = /^STAGEFLOW_PROVIDER_([A-Za-z0-9_]+)_API_KEY_FILE$/;
 
 function mapReadyzChecks(result: ReadyzResult, home: string): DoctorCheck[] {
   const out: DoctorCheck[] = [];
@@ -234,24 +232,10 @@ function evalEngineCheck(home: string): DoctorCheck {
   };
 }
 
-function discoverProviderEnvIds(env: NodeJS.ProcessEnv): string[] {
-  const byLower = new Set<string>();
-  for (const key of Object.keys(env)) {
-    let envId: string | undefined;
-    const plain = key.match(PROVIDER_KEY_RE);
-    if (plain) envId = plain[1];
-    else {
-      const file = key.match(PROVIDER_FILE_RE);
-      if (file) envId = file[1];
-    }
-    if (envId === undefined) continue;
-    byLower.add(envId.toLowerCase().replace(/_/g, "-"));
-  }
-  return [...byLower].sort();
-}
-
 function credentialsCheck(cwd: string, env: NodeJS.ProcessEnv): DoctorCheck {
-  const providerIds = discoverProviderEnvIds(env);
+  const providerIds = listProviderEnvCredentials(env)
+    .filter((row) => row.state === "set")
+    .map((row) => row.providerId);
   let sourceNote = "";
   try {
     const settings = getCredentialSourceSettings(cwd);

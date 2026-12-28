@@ -143,6 +143,48 @@ describe("runDoctorChecks", () => {
     expect(storeCheck?.code).toBe("store_not_openable");
   });
 
+  it("does not count a blank STAGEFLOW_PROVIDER_*_API_KEY as a credential", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-creds-"));
+    temps.push(home);
+    const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+    try {
+      const result = await runDoctorChecks({
+        cwd: home,
+        homeDir: home,
+        store,
+        env: {
+          STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY: "",
+          STAGEFLOW_PROVIDER_OPENROUTER_API_KEY: "sk-x",
+        },
+      });
+      const credentials = result.checks.find((c) => c.id === "credentials");
+      expect(credentials?.status).toBe("pass");
+      expect(credentials?.message).toMatch(/openrouter/);
+      expect(credentials?.message).not.toMatch(/anthropic/);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("treats whitespace-only provider API keys as unset", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-creds-ws-"));
+    temps.push(home);
+    const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+    try {
+      const result = await runDoctorChecks({
+        cwd: home,
+        homeDir: home,
+        store,
+        env: { STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY: "   " },
+      });
+      const credentials = result.checks.find((c) => c.id === "credentials");
+      expect(credentials?.status).toBe("warn");
+      expect(credentials?.message).toMatch(/No STAGEFLOW_PROVIDER_\*_API_KEY set/);
+    } finally {
+      await store.close();
+    }
+  });
+
   it("warns when CA env paths are missing", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "sf-doctor-tls-"));
     temps.push(home);

@@ -51,6 +51,50 @@ function discoverProviders(env: NodeJS.ProcessEnv): DiscoveredProvider[] {
   );
 }
 
+export type ProviderEnvCredentialState =
+  | "set"
+  | "blank"
+  | "unreadable"
+  | "conflict";
+
+export type ProviderEnvCredential = {
+  providerId: string;
+  envId: string;
+  state: ProviderEnvCredentialState;
+};
+
+function providerEnvCredentialState(
+  env: NodeJS.ProcessEnv,
+  envId: string,
+): ProviderEnvCredentialState {
+  const envName = `STAGEFLOW_PROVIDER_${envId}_API_KEY`;
+  try {
+    const secret = readSecretFromEnvOrFile(env, envName);
+    if (secret === undefined || secret.trim().length === 0) return "blank";
+    return "set";
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (
+      err instanceof SecretFromEnvError &&
+      message.includes("not both")
+    ) {
+      return "conflict";
+    }
+    return "unreadable";
+  }
+}
+
+/** Env-discovered provider credentials using the same rules as Host boot. */
+export function listProviderEnvCredentials(
+  env: NodeJS.ProcessEnv,
+): ProviderEnvCredential[] {
+  return discoverProviders(env).map(({ envId, providerId }) => ({
+    envId,
+    providerId,
+    state: providerEnvCredentialState(env, envId),
+  }));
+}
+
 /**
  * Configure providers from STAGEFLOW_PROVIDER_<ID>_API_KEY / _FILE at Host boot.
  * Soft-fails unreadable/rejected keys by default; requireProviders makes missing ids fatal.
@@ -83,12 +127,12 @@ export async function bootProviderConfig(
       logError(`stageflow: provider ${providerId} boot failed: ${message}`);
       continue;
     }
-    if (secret === undefined) continue;
+    if (secret === undefined || secret.trim().length === 0) continue;
     try {
       await loginWithApiKey(
         options.cwd,
         providerId,
-        secret,
+        secret.trim(),
         options.authContext,
         { telemetry: false },
       );
