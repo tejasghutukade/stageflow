@@ -144,7 +144,11 @@ function parseIo(
 ): LoadOutcome<{ payload_schema?: unknown; clone_input_schema?: unknown }> {
   if (raw === undefined) {
     if (!requireIo) return loadSuccess({});
-    return invalidIo(label, "io is required", stageId);
+    return invalidIo(
+      label,
+      "io is required on every stage body (see docs/yaml-catalog.md); write_pipeline mode create fills defaults",
+      stageId,
+    );
   }
   if (!isPlainObject(raw)) {
     return invalidIo(label, "io must be an object", stageId);

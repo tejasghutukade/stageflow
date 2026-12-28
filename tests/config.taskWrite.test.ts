@@ -10,7 +10,7 @@ import {
   parseImportTaskBody,
   type IssueFetch,
 } from "../src/config/importTask.js";
-import { updateTask } from "../src/config/updateTask.js";
+import { parseUpdateTaskBody, updateTask } from "../src/config/updateTask.js";
 import { clearFindProjectRootCacheForTests } from "../src/project/findProjectRoot.js";
 import { initTempGitRepo } from "./helpers/projectContext.js";
 import { withEnv } from "./helpers/withEnv.js";
@@ -53,6 +53,23 @@ describe("parseCreateTaskBody", () => {
       parseCreateTaskBody({ directory: "tasks", id: "Bad_Id", goal: "Ship it" }),
     ).toEqual({ ok: false, status: 400, error: "id must be lowercase kebab-case" });
   });
+
+  it("accepts input as a plain object", () => {
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "with-input",
+        goal: "Ship it",
+        input: { kind: "feature" },
+      }),
+    ).toMatchObject({ directory: "tasks", id: "with-input", input: { kind: "feature" } });
+  });
+
+  it("rejects non-object input", () => {
+    expect(
+      parseCreateTaskBody({ directory: "tasks", id: "x", goal: "g", input: "nope" }),
+    ).toEqual({ ok: false, status: 400, error: "input must be an object" });
+  });
 });
 
 describe("parseImportTaskBody", () => {
@@ -87,6 +104,17 @@ describe("createTask", () => {
       expect(onDisk).toContain("id: fresh-task");
       expect(onDisk).toContain("goal: Ship it");
 
+      const withInput = await createTask(root, {
+        directory: "tasks",
+        id: "task-input",
+        goal: "Ship it",
+        input: { kind: "feature" },
+      });
+      expect(withInput.ok).toBe(true);
+      if (!withInput.ok) return;
+      const inputDisk = await readFile(path.join(root, "tasks/task-input.task.yaml"), "utf8");
+      expect(inputDisk).toContain("kind: feature");
+
       const invalid = await createTask(root, {
         directory: "tasks",
         id: "bound-both",
@@ -102,7 +130,46 @@ describe("createTask", () => {
     }));
 });
 
+describe("parseUpdateTaskBody", () => {
+  it("accepts input updates and null to delete", () => {
+    expect(parseUpdateTaskBody({ goal: "g", input: { kind: "bug" } })).toMatchObject({
+      goal: "g",
+      input: { kind: "bug" },
+    });
+    expect(parseUpdateTaskBody({ goal: "g", input: null })).toMatchObject({
+      goal: "g",
+      input: null,
+    });
+  });
+});
+
 describe("updateTask", () => {
+  it("writes input on update", () =>
+    withCatalog(async (root) => {
+      const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-update-task-input-store-"));
+      try {
+        const store = createRunStore({ rootDir: storeRoot });
+        await store.ensureProject(LOCAL_OWNER, root);
+        const rootWire = await realpath(root);
+        const updated = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "Say hello",
+            optional: {},
+            input: { score: 1 },
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(updated.ok).toBe(true);
+        if (!updated.ok) return;
+        const onDisk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(onDisk).toContain("score: 1");
+      } finally {
+        await rm(storeRoot, { recursive: true, force: true });
+      }
+    }));
+
   it("changes goal, keeps comments, and restores the file when the binding is invalid", () =>
     withCatalog(async (root) => {
       const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-update-task-store-"));

@@ -485,10 +485,19 @@ export function buildCreatePipelineDraft(
   draft: DraftPackage,
   args: Record<string, unknown>,
 ): { ok: true; nextDraft: DraftPackage } | { ok: false; error: string } {
-  const id = stringArg(args, "id");
-  if (!id) return { ok: false, error: "id is required" };
-  if (isPlainObject(args.pipeline)) {
-    const pipeline = args.pipeline as DraftPackage["pipeline"];
+  const topId = stringArg(args, "id")?.trim() ?? "";
+  const pipelineObj = isPlainObject(args.pipeline)
+    ? (args.pipeline as DraftPackage["pipeline"])
+    : undefined;
+  const pipelineId =
+    pipelineObj && typeof pipelineObj.id === "string" ? pipelineObj.id.trim() : "";
+  if (topId && pipelineId && topId !== pipelineId) {
+    return { ok: false, error: "id must match pipeline.id" };
+  }
+  const id = topId || pipelineId;
+  if (!id) return { ok: false, error: "id or pipeline.id is required" };
+  if (pipelineObj) {
+    const pipeline = pipelineObj;
     if (typeof pipeline.id !== "string" || !pipeline.id.trim()) {
       return { ok: false, error: "pipeline.id is required" };
     }
