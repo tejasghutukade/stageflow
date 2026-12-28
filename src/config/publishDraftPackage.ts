@@ -48,9 +48,6 @@ export async function publishDraftPackage(
     return { write, catalogChanged: false };
   }
 
-  const catalogChanged = await ensureCatalogScanRoot(
-    projectRoot,
-    input.directory,
-  );
-  return { write, catalogChanged };
+  const catalog = await ensureCatalogScanRoot(projectRoot, input.directory);
+  return { write, catalogChanged: catalog.changed };
 }

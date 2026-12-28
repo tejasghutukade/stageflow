@@ -167,6 +167,30 @@ describe("backup and restore published artifacts", () => {
         });
       }
     }
+    const indexedKey = artifactStorageKey(projectId, stageOwnerKey("pipe-a", "stage-a"), "indexed-only");
+    await sqliteArtifactStore(db).writeIndexedAttempt(LOCAL_OWNER, {
+      runId: "run-indexed",
+      stageId: "stage-a",
+      attempt: 1,
+      rows: [
+        {
+          key: indexedKey,
+          id: "indexed-only",
+          title: "indexed-only.md",
+          relative: "indexed-only.md",
+          kind: "static.markdown",
+          contentType: "text/markdown",
+          size: 3,
+          hash: "abc",
+          body: "idx",
+          bodyIncomplete: false,
+        },
+      ],
+      pipelineId: "pipe-a",
+      projectId,
+      now: new Date().toISOString(),
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    });
     const before = rowsSnapshot(db);
     const backup = await createBackup({
       store,
@@ -426,6 +450,30 @@ describe("backup and restore published artifacts", () => {
   it("reports every artifact store issue with counts, examples, and an adaptive size", async () => {
     const { home, project, store, db, close } = await withHome();
     const projectId = await store.ensureProject(LOCAL_OWNER, project);
+    const indexedKey = artifactStorageKey(projectId, stageOwnerKey("pipe-a", "stage-a"), "indexed-only");
+    await sqliteArtifactStore(db).writeIndexedAttempt(LOCAL_OWNER, {
+      runId: "run-indexed",
+      stageId: "stage-a",
+      attempt: 1,
+      rows: [
+        {
+          key: indexedKey,
+          id: "indexed-only",
+          title: "indexed-only.md",
+          relative: "indexed-only.md",
+          kind: "static.markdown",
+          contentType: "text/markdown",
+          size: 3,
+          hash: "abc",
+          body: "idx",
+          bodyIncomplete: false,
+        },
+      ],
+      pipelineId: "pipe-a",
+      projectId,
+      now: new Date().toISOString(),
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    });
     const paths: string[] = [];
     for (let index = 0; index < 6; index += 1) {
       const { key } = insertPublishedArtifact(db, projectId, `bad-${index}`, 1, `original-${index}\n`);

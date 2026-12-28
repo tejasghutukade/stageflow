@@ -794,7 +794,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   async listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]> {
     return this.all(owner).flatMap(({ artifact, versions }) =>
       versions
-        .filter((version) => (version.storage ?? "store") === "store")
+        .filter((version) => version.storage === "store")
         .map((version) => ({
           key: artifact.key,
           version: version.version,

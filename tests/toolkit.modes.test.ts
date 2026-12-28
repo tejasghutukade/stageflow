@@ -81,7 +81,7 @@ const MODE_RESOLVER_FIXTURES: Array<{
   {
     tool: "get_stage",
     accept: { args: { runId: "r1", stageId: "s1", view: "events" }, expectedMode: "events" },
-    reject: { args: { runId: "r1", stageId: "s1", view: "bogus" }, messageIncludes: "events" },
+    reject: { args: { runId: "r1", stageId: "s1" }, messageIncludes: "view is required" },
   },
   {
     tool: "get_trigger",
@@ -239,6 +239,15 @@ describe("resolveMode", () => {
       if (denied && !denied.ok && reject.messageIncludes) {
         expect(denied.message, tool).toContain(reject.messageIncludes);
       }
+    }
+  });
+
+  it("get_stage keeps the default message for an invalid view value", () => {
+    const denied = resolveMode("get_stage", { runId: "r1", stageId: "s1", view: "bogus" });
+    expect(denied?.ok).toBe(false);
+    if (denied && !denied.ok) {
+      expect(denied.message).toMatch(/events/);
+      expect(denied.message).not.toContain("view is required");
     }
   });
 

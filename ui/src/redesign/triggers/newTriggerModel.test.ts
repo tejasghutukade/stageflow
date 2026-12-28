@@ -183,7 +183,8 @@ describe("request bodies", () => {
       { id: "b", path: "b.pipeline.yaml", stages: [] },
     ];
     expect(directoryForPipeline(pipelines, "a")).toBe("examples/x");
-    expect(directoryForPipeline(pipelines, "b")).toBe(".");
+    expect(directoryForPipeline(pipelines, "b")).toBe("triggers");
+    expect(directoryForPipeline(pipelines, "missing")).toBe("triggers");
   });
 });
 

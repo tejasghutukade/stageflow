@@ -3,13 +3,14 @@ import { Effect } from "effect";
 import { runEffect } from "../effect/runEffect.js";
 import path from "node:path";
 import { EvalsWriteError, FileChangedError, writeFileAtomic } from "./atomicWrite.js";
+import { catalogScanListingWarning } from "./browseCatalog.js";
 import { ensureCatalogScanRoot } from "./ensureCatalogScanRoot.js";
+import { loadStageflowManifestOutcome } from "./loadStageflowManifest.js";
 import { formatId, nextIdNumber } from "./datasetImport.js";
 import type { DatasetCase } from "./datasetTypes.js";
 import {
   assertInsideProject,
   datasetStem,
-  explicitRoots,
   findDatasetFile,
   manifestForWrite,
   resolveWriteDir,
@@ -133,10 +134,20 @@ async function createDatasetFileWork(input: {
   const checked = checkedCases(text, relPath);
   await writeFileAtomic(absPath, text);
 
-  if (explicitRoots(manifest, "datasets") !== undefined) {
-    await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
+  const catalog = await ensureCatalogScanRoot(projectRoot, dir.relDir, ["datasets"]);
+  let findings =
+    catalog.warning !== undefined ? [...checked.findings, catalog.warning] : checked.findings;
+  const manifestOnDisk = await loadStageflowManifestOutcome(projectRoot);
+  if (manifestOnDisk.ok) {
+    const listing = await catalogScanListingWarning(manifestOnDisk.value, "dataset", absPath);
+    if (
+      listing !== undefined &&
+      !findings.some((finding) => finding.code === listing.code && finding.path === listing.path)
+    ) {
+      findings = [...findings, listing];
+    }
   }
-  return { id: name, path: absPath, relPath, text, ...checked };
+  return { id: name, path: absPath, relPath, text, ...checked, findings };
 }
 
 export async function createDatasetFile(input: {

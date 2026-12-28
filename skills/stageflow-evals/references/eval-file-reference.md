@@ -175,6 +175,7 @@ Use the MCP write tools only when you have no file access (a remote Host, a harn
 
 Write-path rules:
 
+- On create, optional `directory` registers that folder in `catalog.evals` or `catalog.datasets` when it is not already covered (same as `POST /api/evals` / `POST /api/datasets`).
 - `base_hash` for an eval is the SHA-256 hex digest of the file's bytes; `get_eval` returns it as `file_hash`. For a dataset it is a hash of the parsed cases that `sf eval datasets --json` and the dataset tools return as `hash`; do not compute it yourself. A stale hash fails `FILE_CHANGED` with the `current_hash`: re-read the file, reapply your edit, retry. Never retry with the new hash blindly.
 - Only `.dataset.jsonl` is editable through the tools. `.json` and `.csv` fail `DATASET_READ_ONLY`; convert first.
 - `EVAL_INVALID` carries `findings`. Fix them as you would validation findings; nothing was written.

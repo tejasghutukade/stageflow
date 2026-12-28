@@ -113,6 +113,33 @@ describe("task HTTP routes", () => {
       expect(listed.tasks.map((task) => task.id)).toContain("my-task");
     }));
 
+  it("POST and PUT /api/tasks round-trip input", () =>
+    withTaskService(async ({ root, rootWire, baseUrl }) => {
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "input-task",
+          goal: "Ship it",
+          input: { kind: "feature" },
+        }),
+      });
+      expect(created.status).toBe(201);
+      const onDisk = await readFile(path.join(workspaceCatalogPath(), "tasks/input-task.task.yaml"), "utf8");
+      expect(onDisk).toContain("kind: feature");
+
+      const updated = await fetch(`${baseUrl}/api/tasks/input-task`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Ship it", input: null }),
+      });
+      expect(updated.status).toBe(200);
+      const after = await readFile(path.join(workspaceCatalogPath(), "tasks/input-task.task.yaml"), "utf8");
+      expect(after).not.toContain("kind:");
+      await expect(access(path.join(root, "tasks/input-task.task.yaml"))).rejects.toThrow();
+    }));
+
   it("POST /api/tasks rejects an invalid id", () =>
     withTaskService(async ({ root, baseUrl }) => {
       const res = await fetch(`${baseUrl}/api/tasks`, {
