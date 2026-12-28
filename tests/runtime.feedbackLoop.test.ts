@@ -7,6 +7,9 @@ import type { StagePort } from "../src/agent/port.js";
 import { loadPipeline } from "../src/config/loadPipeline.js";
 import { loadTaskFromYaml } from "../src/config/loadTask.js";
 import { runPipelineDag } from "../src/runtime/pipelineScheduler.js";
+import { RunManager } from "../src/runtime/runManager.js";
+import { waitRun } from "../src/runread/waitRun.js";
+import { projectRun } from "../src/projection/projectRun.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { buildPipelineDagSnapshotFromLoaded } from "../src/runstore/pipelineDagSnapshot.js";
 import { pipelinePath, SAMPLE_TASK } from "./helpers/fixturePaths.js";
@@ -216,6 +219,94 @@ describe("runtime feedback-loop scheduler", () => {
     expect(history.loop.state).toBe("completed");
     expect(history.replays[history.replays.length - 1]?.replay.status).toBe(
       "failed",
+    );
+
+    // Readers (sf runs show, get_run, wait_run) see the run as failed (#316).
+    expect(detail.status).toBe("failed");
+    expect(detail.failed_stage_id).toBe("review");
+    expect(detail.failed_reason).toMatch(/max_replays/);
+    const review = detail.stages.find((s) => s.stage_id === "review")!;
+    expect(review.attempt_count).toBe(3);
+    expect(review.status).toBe("failed");
+    expect(detail.stages.find((s) => s.stage_id === "submit")?.status).not.toBe(
+      "succeeded",
+    );
+    const latestEvents = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
+      prepared.run.runId,
+      "review",
+      3,
+    );
+    expect(latestEvents.at(-1)?.event).toBe("failed");
+    const firstEvents = await prepared.store.listStageEvents(
+      LOCAL_OWNER,
+      prepared.run.runId,
+      "review",
+      1,
+    );
+    expect(firstEvents.map((e) => e.event)).not.toContain("failed");
+    const latestExec = await prepared.store.getLatestStageExecution(
+      LOCAL_OWNER,
+      prepared.run.runId,
+      "review",
+    );
+    expect(latestExec?.status).toBe("failed");
+  });
+
+  it("Host path: get_run and wait_run report a require_continue exhaustion as failed", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-fb-host-"));
+    const store = createRunStore({ rootDir: root });
+    const sendBack = okEnvelope("send-back", {
+      feedback_loop: { action: "send_back", target: "implement" },
+    });
+    const agent = stageKeyedAgent({
+      plan: [{ type: "emit", envelope: okEnvelope("plan-ok") }],
+      implement: [
+        { type: "emit", envelope: okEnvelope("implement-1") },
+        { type: "emit", envelope: okEnvelope("implement-2") },
+        { type: "emit", envelope: okEnvelope("implement-3") },
+      ],
+      review: [
+        { type: "emit", envelope: sendBack },
+        { type: "emit", envelope: sendBack },
+        { type: "emit", envelope: sendBack },
+      ],
+      submit: [{ type: "throw", message: "submit must not run" }],
+    });
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("feedback-loop"),
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const waited = await waitRun({
+      store,
+      owner: LOCAL_OWNER,
+      runId: started.runId,
+      until: "terminal",
+      timeoutMs: 15_000,
+    });
+    expect(waited.ok).toBe(true);
+    if (!waited.ok) return;
+    expect(waited.reason).toBe("terminal");
+    expect(waited.run.status).toBe("failed");
+    expect(waited.run.failed_stage_id).toBe("review");
+    expect(waited.run.failed_reason).toMatch(/max_replays/);
+
+    const got = projectRun(await store.readRun(LOCAL_OWNER, started.runId));
+    expect(got.status).toBe("failed");
+    expect(got.failed_stage_id).toBe("review");
+    expect(got.stages.find((s) => s.stage_id === "review")?.status).toBe("failed");
+    expect(got.stages.find((s) => s.stage_id === "submit")?.status).not.toBe(
+      "succeeded",
     );
   });
 

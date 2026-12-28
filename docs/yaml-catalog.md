@@ -744,7 +744,7 @@ stages:
 | `type` | yes | Must be `loop`. |
 | `to` | yes | Stage id of an earlier ancestor of the source (via forward `route`). |
 | `max_replays` | yes | Positive integer — how many accepted `send_back` replays the source may take before the max-replays policy applies. |
-| `on_max_replays` | yes | `require_continue` — a further `send_back` is rejected (emit fails with exceeded `max_replays`); the source must emit `continue` instead. `wait_for_human` — park for an operator decision (`extend` / `continue` / `abandon`). |
+| `on_max_replays` | yes | `require_continue` — the emit of a further `send_back` is accepted, but once the source stage succeeds the scheduler rejects the `send_back`: it fails the source stage (and the run) with `feedback loop exceeded max_replays (N); require_continue` and does not run the replay or the source's forward children. To finish the loop, the source must emit `continue` instead. `wait_for_human` — park for an operator decision (`extend` / `continue` / `abandon`). |
 | `replay_session` | yes | `resume` — reopen the prior agent session (`feedback_resume`). `new_session` — start a fresh session for the replayed stage. |
 
 Optional on any stage entry: `replay_safe` (boolean). **Omitted means safe** — the stage may appear on a feedback replay route. Set `replay_safe: false` on stages that must not be replayed (for example a one-shot submit). Catalog validation rejects a loop whose target→source route includes any `replay_safe: false` stage.

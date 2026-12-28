@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.52] - 2026-12-28
+
+### Fixed
+- A stage that failed after it had already succeeded on attempt 2 or later (a send-back past `max_replays` with `on_max_replays: require_continue`, a rejected send-back (another loop already active), a failed feedback decision, a `fork_choice` that drops the replay source, or a Clone Array that cannot be minted) had its `failed` event filed under attempt 1 and its execution row left `succeeded`. `readRun`, `sf runs show`, MCP `get_run` and `wait_run` and the console then reported the stage and the run `succeeded`, with no `failed_stage_id` or `failed_reason`, although the run had failed; a CI `sf run` against a Host reported success. The failure is now recorded on the latest attempt, which is marked `failed`, so readers see the run failed. The current and next engines now agree on a send-back past `max_replays`. ([#316](https://github.com/tejasghutukade/stageflow/issues/316))
+
 ## [0.73.51] - 2026-12-23
 
 ### Added
