@@ -185,7 +185,7 @@ async function attemptFailedSinceStart(
   let lastStart = -1;
   for (let i = 0; i < existing.length; i += 1) {
     const name = existing[i]?.event;
-    if (name === "started" || name === "resumed" || name === "operator_answer") lastStart = i;
+    if (name === "started" || name === "resumed") lastStart = i;
   }
   return existing.slice(lastStart + 1).some((entry) => entry.event === "failed");
 }

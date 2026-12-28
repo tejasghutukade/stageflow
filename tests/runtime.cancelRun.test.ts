@@ -483,6 +483,83 @@ describe("runtime cancelRun", () => {
     await expect(store.readEnvelope(LOCAL_OWNER, started.runId, "clarify")).rejects.toThrow();
   });
 
+  it("records usage once when cancel skips the late terminal write", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-usage-once-"));
+    const store = createRunStore({ rootDir: root });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const usage = {
+      costUsd: 1.25,
+      models: {
+        "anthropic/claude-sonnet-4-5": {
+          inputTokens: 10,
+          outputTokens: 4,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUsd: 1.25,
+        },
+      },
+    };
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: {
+        openStage() {
+          return {
+            async next() {
+              await gate;
+              return {
+                status: "completed" as const,
+                result: {
+                  ok: true as const,
+                  envelope: { status: "success" as const, summary: "late", artifacts: [] },
+                  usage,
+                },
+              };
+            },
+            async close() {},
+          };
+        },
+        async runStage() {
+          await gate;
+          return {
+            ok: true as const,
+            envelope: { status: "success" as const, summary: "late", artifacts: [] },
+            usage,
+          };
+        },
+      },
+      store,
+      cwd: fixtures,
+    });
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      pipeline: pipelinePath("single"),
+      task: SAMPLE_TASK,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "running";
+    });
+    const cancel = manager.cancelRun(started.runId, "stop mid-stage");
+    await waitFor(async () => {
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      return detail.stages.find((s) => s.stage_id === "clarify")?.status === "failed";
+    });
+    release();
+    expect((await cancel).ok).toBe(true);
+    await started.done.catch(() => undefined);
+    const execution = await store.getStageExecution(LOCAL_OWNER, started.runId, "clarify", 1);
+    expect(execution.cost_usd).toBe(1.25);
+    expect(execution.usage).toEqual(usage);
+    const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify");
+    expect(events.filter((e) => e.event === "failed")).toHaveLength(1);
+    expect(events.some((e) => e.event === "succeeded")).toBe(false);
+  });
+
   it("cancelling a failed run still fails a live sibling that finishes late", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-cancel-failed-sibling-"));
     const store = createRunStore({ rootDir: root });
