@@ -70,13 +70,18 @@ describe("createStallWatchdog", () => {
 });
 
 describe("stall timeout parsing", () => {
-  it("defaults to 180 seconds, treats empty as 0, and keeps agent and stage knobs independent", () => {
+  it("defaults to 180 seconds, keeps agent empty-as-zero parsing, and keeps the knobs independent", () => {
     expect(stallTimeoutMsFromSeconds(undefined)).toBe(180_000);
     expect(stallTimeoutMsFromSeconds("")).toBe(0);
     expect(stallTimeoutMsFromSeconds("0")).toBe(0);
-    expect(stallTimeoutMsFromSeconds("nope")).toBe(180_000);
     expect(resolveAgentStallTimeoutMs({ STAGEFLOW_AGENT_STALL_SECONDS: "30" })).toBe(30_000);
+    expect(resolveAgentStallTimeoutMs({ STAGEFLOW_AGENT_STALL_SECONDS: "" })).toBe(0);
+    expect(resolveStageStallTimeoutMs({})).toBe(180_000);
     expect(resolveStageStallTimeoutMs({ STAGEFLOW_STAGE_STALL_SECONDS: "45" })).toBe(45_000);
+    expect(resolveStageStallTimeoutMs({ STAGEFLOW_STAGE_STALL_SECONDS: "0" })).toBe(0);
+    expect(() => resolveStageStallTimeoutMs({ STAGEFLOW_STAGE_STALL_SECONDS: "" })).toThrow(/STAGEFLOW_STAGE_STALL_SECONDS/);
+    expect(() => resolveStageStallTimeoutMs({ STAGEFLOW_STAGE_STALL_SECONDS: "nope" })).toThrow(/STAGEFLOW_STAGE_STALL_SECONDS/);
+    expect(() => resolveStageStallTimeoutMs({ STAGEFLOW_STAGE_STALL_SECONDS: "-5" })).toThrow(/STAGEFLOW_STAGE_STALL_SECONDS/);
     expect(
       resolveStageStallTimeoutMs({
         STAGEFLOW_AGENT_STALL_SECONDS: "0",

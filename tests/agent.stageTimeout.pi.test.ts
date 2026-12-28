@@ -48,6 +48,7 @@ function scriptSession(
         },
         abort,
         dispose: () => {},
+        getContextUsage: () => undefined,
         subscribe: (listener: SessionListener) => {
           listeners.add(listener);
           return () => listeners.delete(listener);
@@ -61,13 +62,22 @@ function scriptSession(
 
 const tempDirs: string[] = [];
 
-async function stageInput(options?: { timeoutMs?: number; stallTimeoutMs?: number }): Promise<StageRunInput> {
+async function stageInput(options?: {
+  timeoutMs?: number;
+  stallTimeoutMs?: number;
+  gateKinds?: string[];
+}): Promise<StageRunInput> {
   const runWs = await mkdtemp(path.join(tmpdir(), "sf-pi-timeout-"));
   tempDirs.push(runWs);
   return {
     owner: LOCAL_OWNER,
     roots: buildStageRoots(runWs, "work"),
-    stage: { id: "work", system_prompt: "x", model: "anthropic/claude-sonnet-4-5" },
+    stage: {
+      id: "work",
+      system_prompt: "x",
+      model: "anthropic/claude-sonnet-4-5",
+      ...(options?.gateKinds !== undefined ? { gate_kinds: options.gateKinds } : {}),
+    },
     task: { id: "t", goal: "g" },
     priorEnvelope: null,
     ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
@@ -175,10 +185,10 @@ describe("Pi stage timeout", () => {
       toolStarted = resolve;
     });
     const { abort } = scriptSession(async (tools, messages, emit) => {
-      emit({ type: "tool_execution_start", toolCallId: "ask-1", toolName: "ask_operator" });
+      emit({ type: "tool_execution_start", toolCallId: "bash-1", toolName: "bash" });
       toolStarted();
       await toolGate;
-      emit({ type: "tool_execution_end", toolCallId: "ask-1" });
+      emit({ type: "tool_execution_end", toolCallId: "bash-1" });
       await tools
         .find((t) => t.name === "emit_stage_envelope")!
         .execute("emit-1", { status: "success", summary: "done", artifacts: [] });
@@ -192,6 +202,113 @@ describe("Pi stage timeout", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(abort).not.toHaveBeenCalled();
     releaseTool();
+    const result = await run;
+    expect(result.ok).toBe(true);
+  });
+
+  it("does not stall while the real ask_operator tool is waiting", async () => {
+    let askStarted!: () => void;
+    const asking = new Promise<void>((resolve) => {
+      askStarted = resolve;
+    });
+    const { abort } = scriptSession(async (tools, messages, emit) => {
+      const ask = tools.find((t) => t.name === "ask_operator");
+      expect(ask).toBeDefined();
+      emit({ type: "tool_execution_start", toolCallId: "ask-1", toolName: "ask_operator" });
+      const pending = ask!.execute("ask-1", {
+        kind: "free_text",
+        id: "prompt-1",
+        message: "Name?",
+      });
+      askStarted();
+      await pending;
+      emit({ type: "tool_execution_end", toolCallId: "ask-1" });
+      await tools
+        .find((t) => t.name === "emit_stage_envelope")!
+        .execute("emit-1", { status: "success", summary: "done", artifacts: [] });
+      messages.push({ role: "assistant", stopReason: "stop" });
+    });
+    const input = await stageInput({ stallTimeoutMs: 2000, gateKinds: ["free_text"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const handle = new PiAgentAdapter().openStage(input);
+    const waiting = handle.next();
+    await asking;
+    const first = await waiting;
+    expect(first.status).toBe("waiting_for_input");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(abort).not.toHaveBeenCalled();
+    handle.deliverAnswer({ promptId: "prompt-1", kind: "free_text", text: "payments" });
+    const second = await handle.next();
+    expect(second.status).toBe("completed");
+    if (second.status === "completed") expect(second.result.ok).toBe(true);
+    await handle.close();
+  });
+
+  it("does not stall while compaction is running", async () => {
+    let releaseCompaction!: () => void;
+    const compactionGate = new Promise<void>((resolve) => {
+      releaseCompaction = resolve;
+    });
+    let compactionStarted!: () => void;
+    const compacting = new Promise<void>((resolve) => {
+      compactionStarted = resolve;
+    });
+    const { abort } = scriptSession(async (tools, messages, emit) => {
+      emit({ type: "compaction_start", reason: "threshold" });
+      compactionStarted();
+      await compactionGate;
+      emit({ type: "compaction_end", reason: "threshold" });
+      await tools
+        .find((t) => t.name === "emit_stage_envelope")!
+        .execute("emit-1", { status: "success", summary: "done", artifacts: [] });
+      messages.push({ role: "assistant", stopReason: "stop" });
+    });
+    const input = await stageInput({ stallTimeoutMs: 2000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const run = new PiAgentAdapter().runStage(input);
+    await compacting;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(abort).not.toHaveBeenCalled();
+    releaseCompaction();
+    const result = await run;
+    expect(result.ok).toBe(true);
+  });
+
+  it("does not stall during Pi auto-retry backoff", async () => {
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    let retryStarted!: () => void;
+    const retrying = new Promise<void>((resolve) => {
+      retryStarted = resolve;
+    });
+    const { abort } = scriptSession(async (tools, messages, emit) => {
+      emit({
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 10_000,
+        errorMessage: "overloaded",
+      });
+      retryStarted();
+      await retryGate;
+      emit({ type: "auto_retry_end", success: true, attempt: 1 });
+      await tools
+        .find((t) => t.name === "emit_stage_envelope")!
+        .execute("emit-1", { status: "success", summary: "done", artifacts: [] });
+      messages.push({ role: "assistant", stopReason: "stop" });
+    });
+    const input = await stageInput({ stallTimeoutMs: 2000 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const run = new PiAgentAdapter().runStage(input);
+    await retrying;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(abort).not.toHaveBeenCalled();
+    releaseRetry();
     const result = await run;
     expect(result.ok).toBe(true);
   });

@@ -18,8 +18,20 @@ export function resolveAgentStallTimeoutMs(env: NodeJS.ProcessEnv = process.env)
   return stallTimeoutMsFromSeconds(env[STAGEFLOW_AGENT_STALL_SECONDS]);
 }
 
+export function parseStageStallSeconds(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^(0|[1-9]\d*)$/.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
 export function resolveStageStallTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  return stallTimeoutMsFromSeconds(env[STAGEFLOW_STAGE_STALL_SECONDS]);
+  const raw = env[STAGEFLOW_STAGE_STALL_SECONDS];
+  if (raw === undefined) return DEFAULT_STALL_SECONDS * 1000;
+  const seconds = parseStageStallSeconds(raw);
+  if (seconds === undefined) {
+    throw new Error(`Invalid value for ${STAGEFLOW_STAGE_STALL_SECONDS}: ${JSON.stringify(raw)}`);
+  }
+  return seconds * 1000;
 }
 
 export function createStallWatchdog(options: { ms: number; onStall: () => void }): StallWatchdog {

@@ -1,3 +1,5 @@
+import { isStageTimeoutReason } from "../../../src/agent/stageTimeout.ts";
+
 export type RetryStageSubject = {
   status: string;
   stage_id?: string;
@@ -43,9 +45,7 @@ export function canResumeTimedOut(stage: {
   for (const event of stage.events) {
     if (event.event === "failed") reason = event.reason;
   }
-  return (
-    typeof reason === "string" && reason.startsWith("stage timed out after ")
-  );
+  return isStageTimeoutReason(reason);
 }
 
 export type StageActionBusyState = {

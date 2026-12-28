@@ -31,6 +31,31 @@ function tempHome(): string {
 }
 
 describe("loadHostConfig", () => {
+  it("rejects invalid STAGEFLOW_STAGE_STALL_SECONDS with config_invalid", () => {
+    const home = tempHome();
+    for (const value of ["", "nope", "-5", "10.5", "10m"]) {
+      expect(() =>
+        loadHostConfig({
+          homeDir: home,
+          env: { STAGEFLOW_STAGE_STALL_SECONDS: value },
+        }),
+      ).toThrow(HostConfigError);
+      try {
+        loadHostConfig({ homeDir: home, env: { STAGEFLOW_STAGE_STALL_SECONDS: value } });
+      } catch (err) {
+        expect(err).toBeInstanceOf(HostConfigError);
+        expect((err as HostConfigError).code).toBe("config_invalid");
+        expect((err as HostConfigError).key).toBe("STAGEFLOW_STAGE_STALL_SECONDS");
+      }
+    }
+    expect(() =>
+      loadHostConfig({ homeDir: home, env: { STAGEFLOW_STAGE_STALL_SECONDS: "0" } }),
+    ).not.toThrow();
+    expect(() =>
+      loadHostConfig({ homeDir: home, env: { STAGEFLOW_AGENT_STALL_SECONDS: "" } }),
+    ).not.toThrow();
+  });
+
   it("accepts every documented agent and MCP env var", () => {
     const home = tempHome();
     const env = {

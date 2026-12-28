@@ -47,6 +47,12 @@ describe("canResumeTimedOut eligibility", () => {
     expect(
       canResumeTimedOut({
         status: "failed",
+        events: [{ event: "failed", reason: "stage stalled: no model output for 180s" }],
+      }),
+    ).toBe(true);
+    expect(
+      canResumeTimedOut({
+        status: "failed",
         events: [{ event: "failed", reason: "missing emit_stage_envelope" }],
       }),
     ).toBe(false);

@@ -2030,6 +2030,8 @@ export class PiAgentAdapter implements StagePort {
       let watchdog: ReturnType<typeof createStallWatchdog> | undefined;
       let unsubscribeStall: (() => void) | undefined;
       const toolHolds = new Map<string, () => void>();
+      let releaseCompaction: (() => void) | undefined;
+      let releaseRetry: (() => void) | undefined;
       try {
         const live = session;
         const capture = wiring.capture;
@@ -2065,6 +2067,16 @@ export class PiAgentAdapter implements StagePort {
                   } else if (raw.type === "tool_execution_end" && raw.toolCallId) {
                     toolHolds.get(raw.toolCallId)?.();
                     toolHolds.delete(raw.toolCallId);
+                  } else if (raw.type === "compaction_start" && watchdog && releaseCompaction === undefined) {
+                    releaseCompaction = watchdog.hold();
+                  } else if (raw.type === "compaction_end") {
+                    releaseCompaction?.();
+                    releaseCompaction = undefined;
+                  } else if (raw.type === "auto_retry_start" && watchdog && releaseRetry === undefined) {
+                    releaseRetry = watchdog.hold();
+                  } else if (raw.type === "auto_retry_end") {
+                    releaseRetry?.();
+                    releaseRetry = undefined;
                   }
                 });
               })
@@ -2097,6 +2109,8 @@ export class PiAgentAdapter implements StagePort {
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         for (const release of toolHolds.values()) release();
+        releaseCompaction?.();
+        releaseRetry?.();
         unsubscribeStall?.();
         watchdog?.dispose();
       }

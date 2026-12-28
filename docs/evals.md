@@ -662,7 +662,7 @@ Agent evals have their own table in [Troubleshooting agent evals](#troubleshooti
 | Code | Result status | Meaning |
 |------|---------------|---------|
 | `EVAL_STAGE_FAILED` | `stage_failed` | The stage run failed |
-| `EVAL_STAGE_TIMEOUT` | `stage_failed` | The stage ran past its `timeout_ms` plus 60 seconds, or a Pi stage stalled |
+| `EVAL_STAGE_TIMEOUT` | `stage_failed` | The stage ran past its `timeout_ms` plus 60 seconds, or a Pi stage stalled. The result `reason` distinguishes the two: `stage timed out after …ms` or `stage stalled: …` |
 | `EVAL_STAGE_NEEDS_INPUT` | `needs_input` | The stage stopped at a HITL gate |
 | `EVAL_AGENT_FAILED` | `stage_failed` | An agent turn failed; the message has the agent error code |
 | `EVAL_AGENT_TIMEOUT` | `stage_failed` | A turn passed `turn_timeout_ms` or the conversation passed its wall clock |

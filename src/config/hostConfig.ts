@@ -6,6 +6,7 @@ import { validateProfileName, validateProfileScope } from "../browser/profileSto
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
+import { parseStageStallSeconds, STAGEFLOW_STAGE_STALL_SECONDS } from "../agent/stallWatchdog.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -494,6 +495,16 @@ export function loadHostConfig(options?: {
   }
 
   assertUnknownEnvKeys(env, allowUnknownConfig, warnings);
+
+  if (env[STAGEFLOW_STAGE_STALL_SECONDS] !== undefined) {
+    if (parseStageStallSeconds(env[STAGEFLOW_STAGE_STALL_SECONDS]!) === undefined) {
+      throw new HostConfigError(
+        `Invalid value for ${STAGEFLOW_STAGE_STALL_SECONDS}: ${JSON.stringify(env[STAGEFLOW_STAGE_STALL_SECONDS])}`,
+        "config_invalid",
+        STAGEFLOW_STAGE_STALL_SECONDS,
+      );
+    }
+  }
 
   const file = loadFileLayers(
     configFilePath !== undefined && existsSync(configFilePath)
