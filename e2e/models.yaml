@@ -1,0 +1,12 @@
+# OpenRouter model ids, in order of preference. A run drops any that OpenRouter no longer lists
+# with tool support, then uses at most two free ones. The first paid model is the reference:
+# a model-dependent check that misses twice on it is reported as a failure.
+free:
+  - z-ai/glm-5.3:free
+  - nvidia/nemotron-3.5-lightning:free
+  - nvidia/nemotron-3-ultra-550b-a55b:free
+  - google/gemma-4-31b-it:free
+paid:
+  - deepseek/deepseek-v4.1-flash-1214
+  - qwen/qwen4-35b-a3b
+  - mistralai/mistral-5-flash

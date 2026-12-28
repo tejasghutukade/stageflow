@@ -1,0 +1,83 @@
+export type Rung = { model: string; free: boolean };
+
+export type AttemptOutcome = "pass" | "provider_error" | "platform_failure" | "model_miss";
+
+export type Attempt = { model: string; free: boolean; outcome: AttemptOutcome; detail?: string };
+
+export type Verdict = "pass" | "fail" | "inconclusive";
+
+export type AttemptResult = { verdict: Verdict; flaky: boolean; reason?: string; attempts: Attempt[] };
+
+/** The model call failed at the provider: says nothing about Stageflow. */
+export class ProviderError extends Error {}
+
+/** The model never did the thing the check depends on. */
+export class ModelMiss extends Error {}
+
+const PROVIDER =
+  /provider error|\b(402|429|502|503|504|529)\b|rate.?limit|insufficient credits|no endpoints|no allowed providers|overloaded|data policy|temporarily unavailable/i;
+
+const MODEL =
+  /missing emit_stage_envelope|stage timed out|payload|schema|verification|verify|checklist|attestation|envelope|max.?turns|feedback_loop/i;
+
+export function classifyReason(reason: string): "provider" | "model" | "platform" {
+  if (PROVIDER.test(reason)) return "provider";
+  if (MODEL.test(reason)) return "model";
+  return "platform";
+}
+
+export function errorForReason(reason: string, context: string): Error {
+  const message = `${context}: ${reason}`;
+  const kind = classifyReason(reason);
+  if (kind === "provider") return new ProviderError(message);
+  if (kind === "model") return new ModelMiss(message);
+  return new Error(message);
+}
+
+export async function runAttempts(input: {
+  rungs: Rung[];
+  attempt: (rung: Rung) => Promise<void>;
+  /** Why no further paid attempt may start (budget, disabled), or undefined. */
+  paidBlocked: () => Promise<string | undefined>;
+  requiresPaid?: boolean;
+}): Promise<AttemptResult> {
+  const rungs = input.requiresPaid ? input.rungs.filter((r) => !r.free) : input.rungs;
+  const reference = input.rungs.find((r) => !r.free)?.model;
+  const attempts: Attempt[] = [];
+  let missedOnReference = 0;
+  let blocked: string | undefined;
+  let index = 0;
+  const flaky = () => attempts.some((a) => a.outcome === "model_miss");
+
+  while (index < rungs.length) {
+    const rung = rungs[index]!;
+    if (!rung.free) {
+      blocked = await input.paidBlocked();
+      if (blocked !== undefined) break;
+    }
+    const record = (outcome: AttemptOutcome, detail?: string) =>
+      attempts.push({ model: rung.model, free: rung.free, outcome, ...(detail ? { detail } : {}) });
+    try {
+      await input.attempt(rung);
+      const wasFlaky = flaky();
+      record("pass");
+      return { verdict: "pass", flaky: wasFlaky, attempts };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (error instanceof ProviderError) {
+        record("provider_error", detail);
+        index += 1;
+      } else if (error instanceof ModelMiss) {
+        record("model_miss", detail);
+        if (rung.model !== reference) index += 1;
+        else if (++missedOnReference >= 2) return { verdict: "fail", flaky: false, reason: detail, attempts };
+      } else {
+        record("platform_failure", detail);
+        return { verdict: "fail", flaky: false, reason: detail, attempts };
+      }
+    }
+  }
+  const last = attempts.at(-1)?.detail;
+  const reason = blocked !== undefined ? `no paid attempt allowed (${blocked})` : "no model rung left to try";
+  return { verdict: "inconclusive", flaky: false, reason: last ? `${reason}; last: ${last}` : reason, attempts };
+}

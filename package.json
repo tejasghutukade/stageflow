@@ -64,11 +64,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/vendor-artifact-libs.mjs && node scripts/copy-detached-updater.mjs && node scripts/bundle-function-runner.mjs",
     "test": "vitest run",
+    "e2e": "tsx e2e/run.ts",
     "test:pack": "vitest run --config vitest.pack.config.ts",
     "test:watch": "vitest",
     "dev": "tsx src/cli.ts",
     "dev:watch": "PI_CURSOR_SETTING_SOURCES=all STAGEFLOW_ACTIVITY_VERBOSE=1 tsx watch src/cli.ts ui",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p e2e/tsconfig.json",
     "ui:dev": "npm run dev -w ui",
     "ui:build": "npm run build -w ui && npm run copy:ui-dist",
     "ui:test": "npm run test -w ui",

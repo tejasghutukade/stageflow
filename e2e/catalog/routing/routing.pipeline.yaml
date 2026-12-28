@@ -1,0 +1,88 @@
+id: e2e-routing
+model: openrouter/placeholder/model
+stages:
+  - id: classify
+    entry: true
+    route:
+      - to: matched
+        if:
+          all:
+            - field: kind
+              op: eq
+              value: bug
+            - field: score
+              op: gt
+              value: 5
+      - to: unmatched
+        if:
+          field: kind
+          op: in
+          value: [question, chore]
+      - to: always
+    system_prompt: |
+      Call emit_stage_envelope once with status success, a one-line summary, artifacts [],
+      and exactly this payload: {"kind":"bug","score":8}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+          required: [kind, score]
+          properties:
+            kind:
+              type: string
+            score:
+              type: integer
+  - id: matched
+    route:
+      - to: join
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: unmatched
+    route:
+      - to: unmatched-child
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: unmatched-child
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: always
+    route:
+      - to: join
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+  - id: join
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object

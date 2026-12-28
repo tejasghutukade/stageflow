@@ -1,0 +1,90 @@
+import { run } from "./proc.js";
+
+export const CONTAINER_PROJECT_ROOT = "/opt/stageflow/e2e-project";
+export const IMAGE = "stageflow:e2e";
+
+/** Secrets are passed by name only, so their values never appear in a process argument list. */
+export function buildRunArgs(input: {
+  name: string;
+  volume: string;
+  image: string;
+  projectDir: string;
+  secretEnvNames: string[];
+  env: Record<string, string>;
+}): string[] {
+  return [
+    "run",
+    "-d",
+    "--name",
+    input.name,
+    "-p",
+    "127.0.0.1:0:3847",
+    "-v",
+    `${input.volume}:/data`,
+    "-v",
+    `${input.projectDir}:${CONTAINER_PROJECT_ROOT}`,
+    ...input.secretEnvNames.flatMap((name) => ["-e", name]),
+    ...Object.entries(input.env).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+    input.image,
+    "sf",
+    "ui",
+  ];
+}
+
+export async function docker(args: string[], options: Parameters<typeof run>[2] = {}): Promise<string> {
+  const result = await run("docker", args, options);
+  if (result.code !== 0) throw new Error(`docker ${args[0]} failed: ${result.stderr.trim().slice(-2000)}`);
+  return result.stdout.trim();
+}
+
+export class Container {
+  url = "";
+
+  constructor(
+    readonly name: string,
+    readonly volume: string,
+  ) {}
+
+  async start(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+    await docker(["volume", "create", this.volume]);
+    await docker(args, { env });
+    await this.waitLive();
+  }
+
+  /** The published port is ephemeral, so it changes on restart. */
+  async waitLive(timeoutMs = 120_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const mapped = await docker(["port", this.name, "3847/tcp"]);
+        this.url = `http://127.0.0.1:${mapped.split("\n")[0]!.split(":").pop()}`;
+        const res = await fetch(`${this.url}/livez`, { signal: AbortSignal.timeout(5000) });
+        if (res.ok) return;
+      } catch {
+        // not up yet
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw new Error(`Host did not become live:\n${await this.logs(60)}`);
+  }
+
+  async restart(): Promise<void> {
+    await docker(["restart", this.name]);
+    await this.waitLive();
+  }
+
+  exec(command: string[], options: { workdir?: string } = {}) {
+    const workdir = options.workdir ? ["-w", options.workdir] : [];
+    return run("docker", ["exec", ...workdir, this.name, ...command], { timeoutMs: 120_000 });
+  }
+
+  async logs(tail = 2000): Promise<string> {
+    const result = await run("docker", ["logs", "--tail", String(tail), this.name]);
+    return `${result.stdout}${result.stderr}`;
+  }
+
+  async remove(): Promise<void> {
+    await run("docker", ["rm", "-f", this.name]);
+    await run("docker", ["volume", "rm", "-f", this.volume]);
+  }
+}

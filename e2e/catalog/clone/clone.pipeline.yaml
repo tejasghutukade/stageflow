@@ -1,0 +1,54 @@
+id: e2e-clone
+model: openrouter/placeholder/model
+schemas:
+  Item:
+    type: object
+    required: [id]
+    properties:
+      id:
+        type: string
+stages:
+  - id: emit-items
+    entry: true
+    clone_cap: 4
+    clone_mode: parallel
+    route:
+      - to: handle-item
+    system_prompt: |
+      Call emit_stage_envelope once with status success, a one-line summary, artifacts [],
+      and exactly this payload: {"items":[{"id":"alpha"},{"id":"beta"}]}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/schemas/Item"
+  - id: handle-item
+    route:
+      - to: gather
+    system_prompt: |
+      Your input is one item. Call emit_stage_envelope once with status success, a one-line summary,
+      artifacts [], and payload {"id":"<the item id>"}.
+    io:
+      input:
+        schema:
+          $ref: "#/schemas/Item"
+      output:
+        schema:
+          $ref: "#/schemas/Item"
+  - id: gather
+    system_prompt: Call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object

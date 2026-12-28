@@ -1,0 +1,14 @@
+id: e2e-slow
+model: openrouter/placeholder/model
+stages:
+  - id: wait
+    system_prompt: |
+      Run the bash command `sleep 97` and wait for it to finish.
+      Then call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object

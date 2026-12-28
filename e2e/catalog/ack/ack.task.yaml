@@ -1,0 +1,5 @@
+id: e2e-ack-task
+goal: Acknowledge a smoke run
+context: Automated end-to-end check
+input:
+  source: e2e
