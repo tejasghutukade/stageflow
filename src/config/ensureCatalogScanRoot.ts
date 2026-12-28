@@ -199,19 +199,36 @@ async function ensureCatalogScanRootWork(
   if (!root) return { changed: false };
 
   const manifestPath = manifestPathForProject(projectRoot);
-  let text: string | undefined;
+  let text: string;
   try {
     text = await readFile(manifestPath, "utf8");
   } catch (err) {
-    if (fsCode(err) === "ENOENT" && keys.every((key) => isCovered(implicitDefaultEntries(key), root))) {
-      return { changed: false };
-    }
-    if (fsCode(err) !== "ENOENT") {
+    if (fsCode(err) === "ENOENT") {
+      if (keys.every((key) => isCovered(implicitDefaultEntries(key), root))) {
+        return { changed: false };
+      }
+      const pipelineTaskOnly = keys.every((key) => key === "pipelines" || key === "tasks");
+      if (pipelineTaskOnly) {
+        return { changed: false };
+      }
+      if (keys.length === 1 && keys[0] === "triggers") {
+        return {
+          changed: false,
+          warning: {
+            severity: "warning",
+            code: "trigger.outside_trigger_root",
+            path: normalizeCatalogDir(directory),
+            message: `No stageflow.yaml found. Add catalog.triggers (for example "${root}") so this trigger can be listed and fired.`,
+            category: "catalog",
+          },
+        };
+      }
       return { changed: false, warning: warningForKeys(keys, directory) };
     }
+    return { changed: false, warning: warningForKeys(keys, directory) };
   }
 
-  const doc = text !== undefined ? parseDocument(text) : parseDocument("version: 1\n");
+  const doc = parseDocument(text);
   let changed = false;
   for (const key of keys) {
     if (!isMap(doc.get("catalog"))) {

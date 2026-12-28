@@ -218,6 +218,56 @@ describe("createTrigger", () => {
       });
     }));
 
+  it("succeeds with a catalog warning when stageflow.yaml is missing", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    try {
+      await mkdir(path.join(root, "pipelines"), { recursive: true });
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      await mkdir(path.join(root, "triggers"), { recursive: true });
+      await writeFile(
+        path.join(root, "pipelines", "hello.pipeline.yaml"),
+        [
+          "id: hello",
+          "stages:",
+          "  - id: clarify",
+          "    system_prompt: Say hello.",
+          "    io:",
+          "      input:",
+          "        schema:",
+          "          type: object",
+          "      output:",
+          "        schema:",
+          "          type: object",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(path.join(root, "tasks", "my-task.task.yaml"), "id: my-task\ngoal: Say hello\n");
+      clearFindProjectRootCacheForTests();
+
+      const created = await createTrigger(root, {
+        directory: "triggers",
+        id: "no-manifest",
+        pipeline: "hello",
+        task: "my-task",
+        kind: "manual",
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      expect(created.warnings?.[0]?.code).toBe("trigger.outside_trigger_root");
+      expect(created.warnings?.[0]?.message).toContain("No stageflow.yaml found");
+      await expect(readFile(path.join(root, "stageflow.yaml"), "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      const ctx = catalogContextFromStageflow(await resolveStageflowContext(root));
+      const scanPaths = await getCatalogScanPaths(ctx);
+      expect(scanPaths?.triggerPaths ?? []).toHaveLength(0);
+    } finally {
+      clearFindProjectRootCacheForTests();
+      await cleanup();
+    }
+  });
+
   it("creates a schedule trigger honoring an explicit enabled: false", () =>
     withCatalog(async (root) => {
       const created = await createTrigger(root, {

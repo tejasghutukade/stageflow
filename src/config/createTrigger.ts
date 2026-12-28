@@ -1,4 +1,4 @@
-import { mkdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Cron } from "croner";
 import { stringify as stringifyYaml } from "yaml";
@@ -200,6 +200,33 @@ export function scheduleCronError(schedule: TriggerSchedule): string | null {
   }
 }
 
+async function triggerReferenceErrorWithoutManifest(
+  projectRoot: string,
+  pipeline: string,
+  task: string | undefined,
+): Promise<string | null> {
+  const pipelinePath = path.join(projectRoot, "pipelines", `${pipeline}.pipeline.yaml`);
+  const pipelineIds = await collectPipelineIdsFromPaths([pipelinePath]);
+  if (!pipelineIds.has(pipeline)) {
+    return `Trigger references unknown pipeline "${pipeline}"`;
+  }
+  if (task !== undefined) {
+    const taskPath = path.join(projectRoot, "tasks", `${task}.task.yaml`);
+    const taskIds = await collectTaskIdsFromPaths([taskPath]);
+    if (!taskIds.has(task)) {
+      return `Trigger references unknown task "${task}"`;
+    }
+  }
+  return null;
+}
+
+function fsCode(error: unknown): string | undefined {
+  if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return undefined;
+}
+
 export async function triggerReferenceError(
   scanPaths: { pipelinePaths: string[]; taskPaths: string[] },
   pipeline: string,
@@ -264,26 +291,49 @@ export async function createTrigger(
 
   const ctx = catalogContextFromStageflow(stageflowCtx);
   const scanPaths = await getCatalogScanPaths(ctx);
-  if (!scanPaths) {
+  const manifestMissing = stageflowCtx.manifestStatus === "missing";
+
+  const filePath = path.join(directory, `${input.id}.trigger.yaml`);
+  const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
+
+  if (scanPaths) {
+    const collisionPath = await findCatalogPathById(scanPaths.triggerPaths, input.id);
+    if (collisionPath) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Trigger id already exists (${path.relative(projectRoot, collisionPath).replace(/\\/g, "/")})`,
+      };
+    }
+
+    const refError = await triggerReferenceError(scanPaths, input.pipeline, input.task);
+    if (refError) {
+      return { ok: false, status: 422, error: refError };
+    }
+  } else if (manifestMissing) {
+    try {
+      await access(filePath);
+      return {
+        ok: false,
+        status: 409,
+        error: `Trigger id already exists (${relPath})`,
+      };
+    } catch (err) {
+      if (fsCode(err) !== "ENOENT") {
+        const message = err instanceof Error ? err.message : String(err);
+        return { ok: false, status: 500, error: message };
+      }
+    }
+    const refError = await triggerReferenceErrorWithoutManifest(projectRoot, input.pipeline, input.task);
+    if (refError) {
+      return { ok: false, status: 422, error: refError };
+    }
+  } else {
     return {
       ok: false,
       status: 422,
       error: "Catalog manifest not found; cannot validate trigger references",
     };
-  }
-
-  const collisionPath = await findCatalogPathById(scanPaths.triggerPaths, input.id);
-  if (collisionPath) {
-    return {
-      ok: false,
-      status: 409,
-      error: `Trigger id already exists (${path.relative(projectRoot, collisionPath).replace(/\\/g, "/")})`,
-    };
-  }
-
-  const refError = await triggerReferenceError(scanPaths, input.pipeline, input.task);
-  if (refError) {
-    return { ok: false, status: 422, error: refError };
   }
 
   if (input.kind === "schedule") {
@@ -296,8 +346,6 @@ export async function createTrigger(
     }
   }
 
-  const filePath = path.join(directory, `${input.id}.trigger.yaml`);
-  const relPath = path.relative(projectRoot, filePath).replace(/\\/g, "/");
   const enabled = input.enabled ?? true;
 
   try {

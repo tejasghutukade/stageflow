@@ -477,6 +477,27 @@ describe("createPipeline", () => {
     );
   }
 
+  it("does not create stageflow.yaml when the project has no manifest", async () => {
+    const { root, cleanup } = await initTempGitRepo();
+    const directory = "pipelines";
+    const manifestPath = path.join(root, "stageflow.yaml");
+
+    try {
+      await writeStage(root, directory, "alpha");
+      const created = await createPipeline(root, {
+        directory,
+        id: "no-manifest-pipeline",
+        stages: [stageRef("alpha")],
+      });
+      expect(created.ok).toBe(true);
+      await expect(readFile(manifestPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      if (!created.ok) return;
+      expect(created.pipeline.path).toBe("pipelines/no-manifest-pipeline.pipeline.yaml");
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("creates pipeline file with uses refs and rejects collisions", async () => {
     const { root, cleanup } = await initTempGitRepo();
     const directory = "pipelines";
