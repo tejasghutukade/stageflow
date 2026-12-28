@@ -28,6 +28,7 @@ import {
 import { defineErrorTag } from "../effect/errorTag.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { isRunClockTerminal } from "../runstore/runStatusClock.js";
+import { sleepWithSignal } from "../effect/time.js";
 
 export {
   assertStageRetryEligible,
@@ -161,12 +162,25 @@ export function readRetryRootWaitTimeoutMs(): number {
   return 30 * 60 * 1000;
 }
 
+export const RETRY_WIND_DOWN_WAIT_MS = 5_000;
+
+export function readRetryWindDownWaitMs(): number {
+  const raw = process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(parsed, RETRY_WIND_DOWN_WAIT_MS);
+    }
+  }
+  return RETRY_WIND_DOWN_WAIT_MS;
+}
+
 async function waitForPersistedRunTerminal(
   store: RunStore,
   owner: OwnerScope,
   runId: string,
 ): Promise<void> {
-  const deadline = Date.now() + readRetryRootWaitTimeoutMs();
+  const deadline = Date.now() + readRetryWindDownWaitMs();
   while (Date.now() < deadline) {
     try {
       const meta = await store.readRunMeta(owner, runId);
@@ -174,7 +188,7 @@ async function waitForPersistedRunTerminal(
     } catch {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await sleepWithSignal(20);
   }
 }
 

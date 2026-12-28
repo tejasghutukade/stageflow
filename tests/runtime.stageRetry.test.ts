@@ -610,6 +610,48 @@ describe("runtime stage retry", () => {
     expect(retry).toMatchObject({ ok: true });
   });
 
+  it("returns run_not_retryable promptly when a running run stays failed with nothing running", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-retry-orphan-running-"));
+    const store = createRunStore({ rootDir: root });
+    const taskYaml = await readFile(SAMPLE_TASK, "utf8");
+    const run = await store.createRun({
+      owner: LOCAL_OWNER,
+      ...catalogLocators("linear-explicit"),
+      taskYaml,
+      taskId: "sample",
+    });
+    await store.ensureStageWorkspace(LOCAL_OWNER, run.runId, "design-doc");
+    await store.createStageExecution(LOCAL_OWNER, run.runId, "design-doc");
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", { event: "started" });
+    await store.appendStageEvent(LOCAL_OWNER, run.runId, "design-doc", {
+      event: "failed",
+      reason: "design-fail",
+    });
+    await store.updateRunStatus(LOCAL_OWNER, run.runId, "running");
+
+    const prev = process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+    process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = "40";
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent: scriptedFakeAgent([]),
+      store,
+      cwd: fixtures,
+    });
+    const startedAt = Date.now();
+    try {
+      const retry = await manager.retryStage(run.runId, "design-doc");
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      expect(retry.ok).toBe(false);
+      if (!retry.ok) {
+        expect(retry.status).toBe(409);
+        expect(retry.code).toBe("run_not_retryable");
+      }
+    } finally {
+      if (prev === undefined) delete process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS;
+      else process.env.STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS = prev;
+    }
+  });
+
   it("waits for original startRun done before retry when still tracked", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sf-retry-wait-winddown-"));
     const store = createRunStore({ rootDir: root });
