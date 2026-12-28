@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Host MCP tools with a required enum field now say `<field> is required: …` when the field is missing, instead of the misleading "Invalid option" message. ([#331](https://github.com/tejasghutukade/stageflow/issues/331))
 - `write_stage_artifact` accepts this attempt's run-relative path and no longer nests a doubled `stages/.../artifacts/` prefix; foreign stage or attempt prefixes are rejected. ([#332](https://github.com/tejasghutukade/stageflow/issues/332))
 
+## [0.73.53] - 2026-12-28
+
+### Fixed
+- Standalone MCP `write_task` (omit `path`) and REST `POST`/`PUT /api/tasks` now read and write task `input`; unknown standalone `body`/`patch` keys return an error instead of being dropped. Docs and tool renames no longer tell callers to pass `no_pipeline: true`. ([#319](https://github.com/tejasghutukade/stageflow/issues/319))
+- MCP `write_pipeline` with `mode: create` accepts `pipeline.id` without a top-level `id`, and returns an error when both ids are present but differ. ([#325](https://github.com/tejasghutukade/stageflow/issues/325))
+
+### Changed
+- Documented that `io` stays required on hand-written and inline `start_run` pipelines while `write_pipeline` `mode: create` fills `io`, `model`, `entry`, and route `on:` defaults; `stage.invalid_io` points at the YAML catalog docs. ([#324](https://github.com/tejasghutukade/stageflow/issues/324))
+
 ## [0.73.52] - 2026-12-28
 
 ### Fixed

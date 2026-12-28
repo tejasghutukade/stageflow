@@ -208,6 +208,66 @@ describe("start_run — inline pipeline (MCP)", () => {
     }
   });
 
+  it("inline and file pipelines without io both fail with stage.invalid_io", async () => {
+    const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-no-io-"));
+    const store = createRunStore({ rootDir: storeRoot });
+    await store.ensureProject(LOCAL_OWNER, projectRoot);
+    const filePipeline = path.join(projectRoot, "pipelines", "no-io.pipeline.yaml");
+    await writeFile(
+      filePipeline,
+      [
+        "id: no-io",
+        "model: test-model",
+        "stages:",
+        "  - id: check",
+        "    system_prompt: Do work",
+        "",
+      ].join("\n"),
+    );
+    const { server } = await startUiServer({
+      agent: scriptedFakeAgent([]),
+      cwd: projectRoot,
+      store,
+      port: 0,
+      uiDistDir: path.join(storeRoot, "missing-ui"),
+      mcpStateless: true,
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected TCP address");
+    const base = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const fromFile = await mcpCall(base, "start_run", {
+        pipeline: "pipelines/no-io.pipeline.yaml",
+        task: { id: "t", goal: "check" },
+      });
+      expect(fromFile.isError).toBe(true);
+      expect(
+        fromFile.payload.validation.findings.some(
+          (f: { code: string }) => f.code === "stage.invalid_io",
+        ),
+      ).toBe(true);
+
+      const inline = await mcpCall(base, "start_run", {
+        pipeline: {
+          id: "no-io-inline",
+          stages: [{ id: "check", system_prompt: "Do work" }],
+        },
+        task: { id: "t", goal: "check" },
+      });
+      expect(inline.isError).toBe(true);
+      expect(
+        inline.payload.validation.findings.some(
+          (f: { code: string }) => f.code === "stage.invalid_io",
+        ),
+      ).toBe(true);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
+
   it("uses: on an inline stage is rejected, not treated as a file reference", async () => {
     const storeRoot = await mkdtemp(path.join(tmpdir(), "sf-mcp-inline-uses-"));
     const store = createRunStore({ rootDir: storeRoot });

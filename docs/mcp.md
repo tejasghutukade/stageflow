@@ -311,9 +311,9 @@ Eval MCP tools use optional `project_root`. Mocks and graders keyed on tool name
 | `list_catalog` | `kind`: `pipelines`, `tasks`, `skills`, `models`, `providers`, `mcp_servers`, `health` |
 | `validate` | `kind`: catalog paths, `draft`, `agent`, `eval`, `connection_recipient`; `preflight: true` for live checks |
 | `read_pipeline` | `view: package` (default) or `dag` |
-| `write_pipeline` | `mode: create` \| `update` |
-| `write_stage` | `mode: create`, `patch: true`, `no_pipeline: true`, or `form: content` update |
-| `write_task` | `mode: create` \| `update`; `no_pipeline: true` for standalone tasks |
+| `write_pipeline` | `mode: create` \| `update`. Create fills inline stage defaults (`io`, `model`, `entry`, route `on:` aliases) that hand-written YAML and inline `start_run` must declare yourself — see [YAML catalog](yaml-catalog.md). |
+| `write_stage` | `mode: create` (`path` or `pipeline_directory` for standalone), `patch: true`, or `form: content` update |
+| `write_task` | `mode: create` \| `update`; omit `path` for standalone tasks (`directory` + `id` on create) |
 | `import_task` | GitHub issue → task (external) |
 | `probe_project_mcp` | Connect probe (external) |
 
@@ -455,7 +455,7 @@ There is no MCP `exec`, web terminal, or shell tool — `docker exec` is the sup
 - `start_run` with `stage` access is unrestricted for any authenticated caller of this host (no publish/allowlist step); it has no `start_run` with `from_run` support (no stored `pipeline_path`, the same constraint an inline `start_run` pipeline has)
 - REST `POST /api/runs` is path-pipeline-only; inline pipelines are MCP-only (see `start_run` REST asymmetry)
 - No catalog listing resource in v1 (use `list_catalog` with `kind: pipelines` / `list_catalog` with `kind: tasks` / `list_catalog` with `kind: models`)
-- No provider login/logout/OAuth, settings-write, or Stage MCP attach MCP tools (`list_catalog` with `kind: providers`, `list_catalog` with `kind: models`, and `list_catalog` with `kind: mcp_servers` are read-only catalog inspect; `probe_project_mcp` connects outbound and carries `external` annotations). Catalog writes are `write_task` with `mode: create` and `no_pipeline: true`, `write_task` with `mode: update` and `no_pipeline: true`, `import_task`, `write_stage` with `mode: create` and `no_pipeline: true`, `write_stage` with `mode: update`, `form: content`, and `validate` with `kind: draft`, plus the pipeline package tools. See [CLI-only capabilities](#cli-only-capabilities-decision-table)
+- No provider login/logout/OAuth, settings-write, or Stage MCP attach MCP tools (`list_catalog` with `kind: providers`, `list_catalog` with `kind: models`, and `list_catalog` with `kind: mcp_servers` are read-only catalog inspect; `probe_project_mcp` connects outbound and carries `external` annotations). Catalog writes are standalone `write_task` (omit `path`), pipeline-package `write_task`, `import_task`, standalone `write_stage` (`pipeline_directory`), `write_stage` with `mode: update`, `form: content`, and `validate` with `kind: draft`, plus the pipeline package tools. See [CLI-only capabilities](#cli-only-capabilities-decision-table)
 - No MCP tool for debug-bundle / `sf debug-run` (use HTTP `GET /api/runs/<id>/debug-bundle` or CLI)
 - Default `get_run` / run resource read stay lean (no stage event streams or verification evidence) and include `total_cost_usd` and `total_tokens` plus per-stage `cost_usd` / `definition_id` when the store has them; use `get_stage` with `view: events`, `log`, `envelope`, or `verification` for detail
 - Tools return JSON text content blocks, except `run_files` with `view: artifact`, which may return an MCP image content block for known image extensions

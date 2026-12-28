@@ -149,6 +149,13 @@ export const writePipelineFlatSchema = z
       if (value.directory === undefined && value.path === undefined) {
         ctx.addIssue({ code: "custom", message: "directory or path is required for mode create" });
       }
+      const pipelineRecord = value.pipeline;
+      const pipelineIdStr =
+        pipelineRecord && typeof pipelineRecord.id === "string" ? pipelineRecord.id.trim() : "";
+      const topId = value.id?.trim() ?? "";
+      if (topId && pipelineIdStr && topId !== pipelineIdStr) {
+        ctx.addIssue({ code: "custom", message: "id must match pipeline.id" });
+      }
       return;
     }
     if (value.path === undefined || !value.path.trim()) {
@@ -308,7 +315,13 @@ export const resolveReadPipelineMode: ModeResolver = (args) => {
 export const resolveWritePipelineMode: ModeResolver = (args) => {
   const data = parseOrReject(writePipelineFlatSchema, args, "write_pipeline");
   if (!("mode" in data)) return data;
-  return ok(data.mode, typeof data.path === "string" ? data.path : typeof data.id === "string" ? data.id : undefined);
+  const pathLabel = typeof data.path === "string" ? data.path.trim() : "";
+  if (pathLabel) return ok(data.mode, pathLabel);
+  const topId = typeof data.id === "string" ? data.id.trim() : "";
+  if (topId) return ok(data.mode, topId);
+  const pipelineId =
+    data.pipeline && typeof data.pipeline.id === "string" ? data.pipeline.id.trim() : "";
+  return ok(data.mode, pipelineId || undefined);
 };
 
 export const resolveWriteStageMode: ModeResolver = (args) => {
