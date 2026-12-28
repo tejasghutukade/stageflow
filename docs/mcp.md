@@ -281,7 +281,7 @@ See [Agents](agents.md) and [Agent API — CLI, MCP and REST](agent-api.md#cli-m
 |------|-------|-------|
 | `get_function` | `functions.read` | No `id` lists the functions; with `id`, optional `view: revisions` \| `revision` (`revision` needs the `revision` number); optional `project_root` |
 | `save_function` | `functions.write` | `mode: create` \| `update`; `copy_from` duplicates |
-| `test_function` | `functions.test` | Mock by default; `real: true` for live resources |
+| `test_function` | `functions.test` | Mock by default; `real: true` for live resources. `input` is the whole context (tool arguments go under `input.input`); for tool-kind functions you can pass `args` instead, wrapped like a real call |
 | `delete_function` | `functions.cleanup` | Refuses while referenced |
 
 Attaching functions still goes through `write_stage`, `write_pipeline`, and `save_agent`. See [Functions](functions.md) and [function-api](function-api.md).

@@ -3,6 +3,7 @@ import { SESSION_STATUSES } from "../agents/store.js";
 import { AGENT_ID_PATTERN } from "../config/loadAgent.js";
 import type { ModeResolver } from "./modes.js";
 import { isResolverResult, ok, parseOrReject } from "./modeResolverHelpers.js";
+import { requiredEnum } from "./requiredEnum.js";
 
 const agentId = z.string().regex(AGENT_ID_PATTERN);
 const functionId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
@@ -64,7 +65,7 @@ export const getAgentSessionFlatSchema = z
 
 export const saveAgentFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     id: agentId.optional(),
     baseRevision: z.number().int().nonnegative().optional(),
     definition: record.optional(),
@@ -112,7 +113,7 @@ export const decideAgentActionFlatSchema = z
   .object({
     id: agentId,
     sessionId: z.string().min(1),
-    action: z.enum(["approve", "deny"]),
+    action: requiredEnum("action", ["approve", "deny"]),
   })
   .strict();
 
@@ -138,7 +139,7 @@ export const getFunctionFlatSchema = z
 
 export const saveFunctionFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     id: functionId.optional(),
     copy_from: functionId.optional(),
     baseRevision: z.number().int().nonnegative().optional(),

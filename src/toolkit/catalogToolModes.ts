@@ -1,13 +1,14 @@
 import { z } from "zod";
 import type { ModeResolver } from "./modes.js";
 import { isResolverResult, ok, parseOrReject } from "./modeResolverHelpers.js";
+import { requiredEnum } from "./requiredEnum.js";
 import { inlinePipelineSchema } from "./runToolModes.js";
 
 const record = z.record(z.string(), z.unknown());
 
 export const listCatalogFlatSchema = z
   .object({
-    kind: z.enum(["pipelines", "tasks", "skills", "models", "mcp_servers", "providers", "health"]),
+    kind: requiredEnum("kind", ["pipelines", "tasks", "skills", "models", "mcp_servers", "providers", "health"]),
     project_root: z.string().optional(),
     runId: z.string().optional(),
   })
@@ -45,7 +46,7 @@ const draftTaskSchema = z.object({
 
 export const validateFlatSchema = z
   .object({
-    kind: z.enum(["catalog", "pipeline", "task", "draft", "agent", "eval", "connection_recipient"]),
+    kind: requiredEnum("kind", ["catalog", "pipeline", "task", "draft", "agent", "eval", "connection_recipient"]),
     preflight: z.boolean().optional(),
     strict: z.boolean().optional(),
     project_root: z.string().optional(),
@@ -130,7 +131,7 @@ export const validateFlatSchema = z
 
 export const writePipelineFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     path: z.string().optional(),
     directory: z.string().optional(),
     id: z.string().optional(),
@@ -167,7 +168,7 @@ export const writePipelineFlatSchema = z
 
 export const writeStageFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     path: z.string().optional(),
     project_root: z.string().optional(),
     allow_invalid: z.boolean().optional(),
@@ -239,7 +240,7 @@ export const writeStageFlatSchema = z
 
 export const writeTaskFlatSchema = z
   .object({
-    mode: z.enum(["create", "update"]),
+    mode: requiredEnum("mode", ["create", "update"]),
     path: z.string().optional(),
     task_path: z.string().optional(),
     project_root: z.string().optional(),

@@ -212,7 +212,7 @@ A stage body `verify` item with `type: checklist` (default `when: [after]` — s
 
 ## Artifacts
 
-Use **`write_stage_artifact`** to create files under the stage attempt directory. The tool `path` is relative to `stages/<stageId>/attempts/<n>/artifacts/`:
+Use **`write_stage_artifact`** to create files under the stage attempt directory. The tool `path` is relative to `stages/<stageId>/attempts/<n>/artifacts/` (the same run-relative path for this attempt is also accepted):
 
 ```
 stages/<stageId>/attempts/<n>/artifacts/<your-file>

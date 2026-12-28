@@ -13,8 +13,8 @@ import { FIXTURES_ROOT } from "./helpers/fixturePaths.js";
 import { MCP_TOOLSETS_ALL_QUERY, mcpUrl } from "./helpers/mcpCall.js";
 
 /**
- * Measured 2026-12-13 after publish_channel: 48,785 bytes for 64 tools. Cap 49,000 (about 215 bytes of headroom).
- * Core payload still fits 18,200; that cap was not raised.
+ * Measured 2026-12-28 on 0.73.54: 48,475 bytes for 64 tools. Cap 49,000 (~525 bytes headroom).
+ * Bare /mcp core: 17,749 bytes for 18 tools (cap 18,200).
  */
 const TOOLS_LIST_MAX_BYTES = 49_000;
 
@@ -195,5 +195,12 @@ describe("MCP tools/list", () => {
     const withRootAnyOf = tools.filter((tool) => "anyOf" in tool.inputSchema).map((tool) => tool.name);
     expect(withRootAnyOf.filter((name) => !TOOLS_WITH_UNION_INPUT.has(name))).toEqual([]);
     expect(withRootAnyOf).toEqual([]);
+  });
+
+  it("lists get_stage view as required", () => {
+    const getStage = tools.find((tool) => tool.name === "get_stage");
+    expect(getStage?.inputSchema).toMatchObject({
+      required: expect.arrayContaining(["runId", "stageId", "view"]),
+    });
   });
 });

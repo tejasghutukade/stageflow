@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.54] - 2026-12-28
+
+### Added
+- `test_function` and `POST /api/functions/<id>/test` accept `args` for tool-kind functions; the value is wrapped like a real tool call and `input_schema` is validated. `input` still means the whole execution context. ([#327](https://github.com/tejasghutukade/stageflow/issues/327))
+
+### Fixed
+- Host MCP tools with a required enum field now say `<field> is required: …` when the field is missing, instead of the misleading "Invalid option" message. ([#331](https://github.com/tejasghutukade/stageflow/issues/331))
+- `write_stage_artifact` accepts this attempt's run-relative path and no longer nests a doubled `stages/.../artifacts/` prefix; foreign stage or attempt prefixes are rejected. ([#332](https://github.com/tejasghutukade/stageflow/issues/332))
+
 ## [0.73.53] - 2026-12-28
 
 ### Fixed
