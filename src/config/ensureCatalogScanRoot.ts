@@ -89,6 +89,8 @@ export type CatalogScanKey = "pipelines" | "tasks" | "evals" | "datasets" | "tri
 export type EnsureCatalogScanRootResult = {
   changed: boolean;
   warning?: ValidationFinding;
+  /** True only when a manifest update was attempted and `writeFileAtomic` failed. */
+  manifestWriteFailed?: boolean;
 };
 
 function implicitDefaultEntries(key: CatalogScanKey): string[] {
@@ -197,17 +199,19 @@ async function ensureCatalogScanRootWork(
   if (!root) return { changed: false };
 
   const manifestPath = manifestPathForProject(projectRoot);
-  let text: string;
+  let text: string | undefined;
   try {
     text = await readFile(manifestPath, "utf8");
   } catch (err) {
     if (fsCode(err) === "ENOENT" && keys.every((key) => isCovered(implicitDefaultEntries(key), root))) {
       return { changed: false };
     }
-    return { changed: false, warning: warningForKeys(keys, directory) };
+    if (fsCode(err) !== "ENOENT") {
+      return { changed: false, warning: warningForKeys(keys, directory) };
+    }
   }
 
-  const doc = parseDocument(text);
+  const doc = text !== undefined ? parseDocument(text) : parseDocument("version: 1\n");
   let changed = false;
   for (const key of keys) {
     if (!isMap(doc.get("catalog"))) {
@@ -233,7 +237,11 @@ async function ensureCatalogScanRootWork(
       next.endsWith("\n") ? next : `${next}\n`,
     );
   } catch {
-    return { changed: false, warning: warningForKeys(keys, directory) };
+    return {
+      changed: false,
+      warning: warningForKeys(keys, directory),
+      manifestWriteFailed: true,
+    };
   }
   return { changed: true };
 }
