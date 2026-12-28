@@ -5,7 +5,7 @@ export type ModelsConfig = { free: string[]; paid: string[] };
 
 const MAX_FREE_RUNGS = 2;
 /** Below this many free requests a scenario would likely die half way. */
-const MIN_FREE_REQUESTS = 10;
+export const MIN_FREE_REQUESTS = 10;
 
 export function buildRungs(input: {
   config: ModelsConfig;

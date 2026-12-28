@@ -1,4 +1,4 @@
-import { check, didAct, drive, getRun, runPipeline, stage, startRun, task, until, type Ctx, type Run, type Scenario } from "../lib/scenario.js";
+import { check, didAct, drive, expectInvocation, getRun, runPipeline, stage, startRun, task, until, type Ctx, type Run, type Scenario } from "../lib/scenario.js";
 
 export const events = (run: Run, stageId: string): Array<Record<string, any>> => stage(run, stageId).events ?? [];
 
@@ -69,13 +69,7 @@ export const pipelineScenarios: Scenario[] = [
       );
       didAct(payload(run, "decide").lane === "ship", "decide did not emit lane ship");
       expectStatuses(run, { ship: "succeeded", hold: "skipped" });
-      const history = await ctx.client.get<{ invocations: Array<Record<string, any>> }>(
-        `/api/functions/lane_pick/invocations?project_root=${encodeURIComponent(ctx.projectRoot)}`,
-      );
-      check(
-        history.invocations.some((i) => i.runId === run.run_id && i.status === "succeeded"),
-        "no successful lane_pick invocation recorded for the run",
-      );
+      await expectInvocation(ctx, "lane_pick", run.run_id);
     },
   },
   {

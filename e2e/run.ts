@@ -7,7 +7,7 @@ import { parse } from "yaml";
 import { parseOptions, readKey, selectScenarios, USAGE, UsageError, type Options } from "./lib/cli.js";
 import { assertDiskSpace, buildRunArgs, Container, CONTAINER_PROJECT_ROOT, docker, IMAGE } from "./lib/docker.js";
 import { HostClient } from "./lib/hostClient.js";
-import { buildRungs, paidBlockedReason, type ModelsConfig } from "./lib/ladder.js";
+import { buildRungs, MIN_FREE_REQUESTS, paidBlockedReason, type ModelsConfig } from "./lib/ladder.js";
 import { assertKeyUsable, getKeyInfo, listModels, type KeyInfo } from "./lib/openrouter.js";
 import { run as runProcess } from "./lib/proc.js";
 import { buildProject, type Project } from "./lib/render.js";
@@ -182,6 +182,7 @@ async function main(): Promise<number> {
         evidence: [],
       };
       const contexts: Ctx[] = [];
+      let after: KeyInfo | undefined;
       if (gate !== undefined) {
         result.reason = gate;
       } else if (scenario.tier === 0) {
@@ -207,7 +208,7 @@ async function main(): Promise<number> {
         if (why?.detail) result.reason = why.detail;
       } else {
         const info = await getKeyInfo(models!.key);
-        if ((info.free_model_daily_requests?.remaining ?? Infinity) < 10) rungs = rungs.filter((r) => !r.free);
+        if ((info.free_model_daily_requests?.remaining ?? Infinity) < MIN_FREE_REQUESTS) rungs = rungs.filter((r) => !r.free);
         const outcome = await runAttempts({
           rungs,
           ...(scenario.requiresPaid ? { requiresPaid: true } : {}),
@@ -227,13 +228,13 @@ async function main(): Promise<number> {
         result.flaky = outcome.flaky;
         result.attempts = outcome.attempts;
         if (outcome.reason) result.reason = outcome.reason;
-        const after = await getKeyInfo(models!.key);
+        after = await getKeyInfo(models!.key);
         const used = after.free_model_daily_requests?.used;
         const before = info.free_model_daily_requests?.used;
         if (used !== undefined && before !== undefined) result.freeRequests = used - before;
       }
       result.durationMs = Date.now() - started;
-      if (models) spentUsd = (await getKeyInfo(models.key)).usage - models.start.usage;
+      if (models) spentUsd = (after ?? (await getKeyInfo(models.key))).usage - models.start.usage;
       await collect(scenario, contexts, result);
       // A broken build or boot spends no quota, and nothing runs without a working model.
       if (scenario.tier === 0 && result.verdict === "fail") gate = "a zero-model check failed";

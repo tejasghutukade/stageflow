@@ -1,9 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { check, didAct, drive, expectSucceeded, sleep, until, type Ctx, type Scenario } from "../lib/scenario.js";
+import { check, didAct, drive, expectSucceeded, projectQuery, sleep, until, type Ctx, type Scenario } from "../lib/scenario.js";
 import { errorForReason } from "../lib/verdict.js";
 import { card, ensureMemory } from "./data.js";
-
-const root = (ctx: Ctx) => `project_root=${encodeURIComponent(ctx.projectRoot)}`;
 
 async function followRun(ctx: Ctx, runId: string) {
   ctx.runIds.push(runId);
@@ -39,7 +37,7 @@ async function evalRun(ctx: Ctx, maxCostUsd: number) {
 
 async function createAgent(ctx: Ctx, definition: Record<string, unknown>) {
   const id = `e2e_${ctx.nonce}`;
-  await ctx.client.post(`/api/agents?${root(ctx)}`, {
+  await ctx.client.post(`/api/agents?${projectQuery(ctx)}`, {
     definition: {
       id,
       name: id,
@@ -50,7 +48,7 @@ async function createAgent(ctx: Ctx, definition: Record<string, unknown>) {
       ...definition,
     },
   });
-  await ctx.client.post(`/api/agents/${id}/enable?${root(ctx)}`);
+  await ctx.client.post(`/api/agents/${id}/enable?${projectQuery(ctx)}`);
   return id;
 }
 
@@ -71,7 +69,7 @@ export const featureScenarios: Scenario[] = [
     title: "A manual trigger starts its pipeline",
     tier: 3,
     async run(ctx) {
-      const fired = await ctx.client.post<{ runId: string }>(`/api/triggers/e2e-manual/fire?${root(ctx)}`);
+      const fired = await ctx.client.post<{ runId: string }>(`/api/triggers/e2e-manual/fire?${projectQuery(ctx)}`);
       await followRun(ctx, fired.runId);
     },
   },
@@ -82,7 +80,7 @@ export const featureScenarios: Scenario[] = [
     async run(ctx) {
       const body = JSON.stringify({ action: "opened", nonce: ctx.nonce });
       const send = (secret: string, delivery: string) =>
-        ctx.client.raw<Record<string, any>>("POST", `/api/triggers/e2e-webhook/webhook?${root(ctx)}`, undefined, {
+        ctx.client.raw<Record<string, any>>("POST", `/api/triggers/e2e-webhook/webhook?${projectQuery(ctx)}`, undefined, {
           anonymous: true,
           rawBody: body,
           headers: {
@@ -114,7 +112,7 @@ export const featureScenarios: Scenario[] = [
       };
       const before = (await find())?.last_run_id;
       const toggle = (enabled: boolean) =>
-        ctx.client.patch(`/api/triggers/e2e-schedule?${root(ctx)}`, { enabled });
+        ctx.client.patch(`/api/triggers/e2e-schedule?${projectQuery(ctx)}`, { enabled });
       await toggle(true);
       let runId: string;
       try {
@@ -169,7 +167,7 @@ export const featureScenarios: Scenario[] = [
       });
       const session = await ctx.client.raw<Record<string, any>>(
         "POST",
-        `/api/agents/${id}/chat?${root(ctx)}`,
+        `/api/agents/${id}/chat?${projectQuery(ctx)}`,
         { message: `Call add_memory_card with memory "${memory}", key "k-${ctx.nonce}" and content "value ${ctx.nonce}".` },
         { timeoutMs: 280_000 },
       );
@@ -197,7 +195,7 @@ export const featureScenarios: Scenario[] = [
       const chat = ctx.client
         .raw<string>(
           "POST",
-          `/api/agents/${id}/chat?${root(ctx)}`,
+          `/api/agents/${id}/chat?${projectQuery(ctx)}`,
           { message: `Save a file named ${file} containing the word hello.`, stream: true },
           { timeoutMs: 280_000 },
         )
@@ -205,7 +203,7 @@ export const featureScenarios: Scenario[] = [
       chat.catch(() => {});
       const pending = await until(
         async () => {
-          const list = await ctx.client.get<{ approvals: Array<Record<string, any>> }>(`/api/agents/approvals?${root(ctx)}`);
+          const list = await ctx.client.get<{ approvals: Array<Record<string, any>> }>(`/api/agents/approvals?${projectQuery(ctx)}`);
           const mine = list.approvals.find((a) => a.agentId === id && a.status === "pending");
           return mine ?? (settled ? { none: true } : undefined);
         },
@@ -213,7 +211,7 @@ export const featureScenarios: Scenario[] = [
         () => new Error("the agent neither asked for approval nor finished"),
       );
       if (!pending.none) {
-        await ctx.client.post(`/api/agents/${id}/sessions/${pending.sessionId}/approval/deny?${root(ctx)}`);
+        await ctx.client.post(`/api/agents/${id}/sessions/${pending.sessionId}/approval/deny?${projectQuery(ctx)}`);
       }
       const reply = await chat;
       if (reply.status !== 200) throw errorForReason(JSON.stringify(reply.body), `chat returned ${reply.status}`);
@@ -225,7 +223,7 @@ export const featureScenarios: Scenario[] = [
       if (failed) throw errorForReason(String(failed.message ?? failed.code), "agent turn");
       didAct(!pending.none, "the agent never tried to write the file");
       await sleep(1000);
-      const session = await ctx.client.get<Record<string, any>>(`/api/agents/${id}/sessions/${pending.sessionId}?${root(ctx)}`);
+      const session = await ctx.client.get<Record<string, any>>(`/api/agents/${id}/sessions/${pending.sessionId}?${projectQuery(ctx)}`);
       checkTurn(ctx, session);
       check(session.approvals.some((a: any) => a.status === "denied"), "the denial was not recorded");
       const found = await ctx.container.exec(["sh", "-c", `find /opt/stageflow /data /tmp -name '${file}' 2>/dev/null | head -1`]);

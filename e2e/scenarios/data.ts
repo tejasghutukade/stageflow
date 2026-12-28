@@ -1,5 +1,5 @@
-import { check, didAct, drive, runPipeline, startRun, task, type Ctx, type Scenario } from "../lib/scenario.js";
-import { errorForReason } from "../lib/verdict.js";
+import { check, didAct, drive, expectInvocation, projectQuery, runPipeline, startRun, task, type Ctx, type Scenario } from "../lib/scenario.js";
+import { errorForReason, ProviderError } from "../lib/verdict.js";
 import { calledTool, payload } from "./pipelines.js";
 
 export async function ensureMemory(ctx: Ctx, id: string): Promise<void> {
@@ -56,7 +56,7 @@ export const dataScenarios: Scenario[] = [
       // A failed stage is expected here; a provider error is not.
       if (duplicate.status !== "succeeded") {
         const error = errorForReason(String(duplicate.failed_reason ?? ""), "duplicate add");
-        if (error.constructor.name === "ProviderError") throw error;
+        if (error instanceof ProviderError) throw error;
       }
       check((await card(ctx, "notebook", key)) === first, "a second add overwrote the card");
 
@@ -75,14 +75,14 @@ export const dataScenarios: Scenario[] = [
       const run = await runPipeline(ctx, "examples/artifacts/publish-report.pipeline.yaml", "examples/artifacts/publish-report.task.yaml");
       didAct(calledTool(run, "publish-report", /publish_artifact/), "publish_artifact was never called");
       const index = await ctx.client.get<{ artifacts: Array<Record<string, any>> }>(
-        `/api/artifacts?project_root=${encodeURIComponent(ctx.projectRoot)}&limit=100`,
+        `/api/artifacts?${projectQuery(ctx)}&limit=100`,
       );
       for (const id of ["weekly-report", "metrics-table"]) {
         const found = index.artifacts.find((a) => a.id === id);
         check(found, `artifact ${id} is not indexed`);
         const content = await ctx.client.raw(
           "GET",
-          `/api/artifacts/${encodeURIComponent(found.key.slice(0, found.key.lastIndexOf("/")))}/${id}/content?project_root=${encodeURIComponent(ctx.projectRoot)}`,
+          `/api/artifacts/${encodeURIComponent(found.key.slice(0, found.key.lastIndexOf("/")))}/${id}/content?${projectQuery(ctx)}`,
         );
         check(content.status === 200, `artifact ${id} content returned ${content.status}`);
       }
@@ -143,13 +143,3 @@ export const dataScenarios: Scenario[] = [
     },
   },
 ];
-
-async function expectInvocation(ctx: Ctx, functionId: string, runId: string) {
-  const history = await ctx.client.get<{ invocations: Array<Record<string, any>> }>(
-    `/api/functions/${functionId}/invocations?project_root=${encodeURIComponent(ctx.projectRoot)}`,
-  );
-  check(
-    history.invocations.some((i) => i.runId === runId && i.status === "succeeded"),
-    `no successful ${functionId} invocation recorded for run ${runId}`,
-  );
-}

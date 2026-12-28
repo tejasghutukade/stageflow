@@ -67,7 +67,6 @@ export function parseOptions(argv: string[]): Options {
   };
 }
 
-/** The canary comes with any selection that needs a model, because it picks the models. */
 export function selectScenarios(all: Scenario[], options: Pick<Options, "suite" | "only">): Scenario[] {
   if (options.only.length === 0) return all.filter((s) => s.tier <= SUITES[options.suite]);
   const unknown = options.only.filter((id) => !all.some((s) => s.id === id));

@@ -8,10 +8,8 @@ export type Verdict = "pass" | "fail" | "inconclusive";
 
 export type AttemptResult = { verdict: Verdict; flaky: boolean; reason?: string; attempts: Attempt[] };
 
-/** The model call failed at the provider: says nothing about Stageflow. */
 export class ProviderError extends Error {}
 
-/** The model never did the thing the check depends on. */
 export class ModelMiss extends Error {}
 
 const PROVIDER =

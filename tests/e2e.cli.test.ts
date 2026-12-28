@@ -19,8 +19,10 @@ describe("options", () => {
   });
 
   it("keeps the boot suite free of model scenarios and adds the canary to any selection that needs one", () => {
-    expect(ids("boot")).toEqual(["boot", "catalog-validation", "host-api"]);
-    expect(ids("smoke")).toEqual(["boot", "catalog-validation", "host-api", "canary"]);
+    const tiers = (suite: "boot" | "smoke") => selectScenarios(SCENARIOS, { suite, only: [] }).map((s) => s.tier);
+    expect(Math.max(...tiers("boot"))).toBe(0);
+    expect(Math.max(...tiers("smoke"))).toBe(1);
+    expect(ids("smoke")).toContain("canary");
     expect(ids("full", ["memory-across-runs"])).toEqual(["canary", "memory-across-runs"]);
   });
 

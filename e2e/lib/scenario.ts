@@ -27,12 +27,10 @@ export type Scenario = {
 
 export type Run = Record<string, any> & { run_id: string; status: string; stages: Array<Record<string, any>> };
 
-/** A check on platform state: a failure is Stageflow's. */
 export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-/** A check that the model did the action a later platform check depends on. */
 export function didAct(condition: unknown, message: string): asserts condition {
   if (!condition) throw new ModelMiss(message);
 }
@@ -76,6 +74,18 @@ export type DriveOptions = {
   timeoutMs?: number;
 };
 
+export const projectQuery = (ctx: Ctx) => `project_root=${encodeURIComponent(ctx.projectRoot)}`;
+
+export async function expectInvocation(ctx: Ctx, functionId: string, runId: string) {
+  const history = await ctx.client.get<{ invocations: Array<Record<string, any>> }>(
+    `/api/functions/${functionId}/invocations?${projectQuery(ctx)}`,
+  );
+  check(
+    history.invocations.some((i) => i.runId === runId && i.status === "succeeded"),
+    `no successful ${functionId} invocation recorded for run ${runId}`,
+  );
+}
+
 export function answerBody(prompt: Record<string, any>, text: string): Record<string, unknown> {
   const answer = (p: Record<string, any>) =>
     p.kind === "free_text" ? { kind: "free_text", text } : { kind: p.kind, decision: "accept" };
@@ -90,7 +100,6 @@ export function answerBody(prompt: Record<string, any>, text: string): Record<st
   return { promptId: prompt.id, ...answer(prompt) };
 }
 
-/** Follows a run to a terminal state, answering gates and taking feedback-loop decisions. */
 export async function drive(ctx: Ctx, runId: string, options: DriveOptions = {}): Promise<Run> {
   const answered = new Set<string>();
   const retried = new Set<string>();

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,16 +9,15 @@ import { VALID_PIPELINES } from "../e2e/scenarios/host.js";
 import { SCENARIOS } from "../e2e/scenarios/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const scenarioFiles = ["canary", "host", "pipelines", "data", "features"].map((name) =>
-  readFileSync(path.join(repoRoot, `e2e/scenarios/${name}.ts`), "utf8"),
-);
+const scenarioDir = path.join(repoRoot, "e2e/scenarios");
+const scenarioFiles = readdirSync(scenarioDir).map((name) => readFileSync(path.join(scenarioDir, name), "utf8"));
 const referenced = [
   ...new Set(
     scenarioFiles.flatMap((text) => text.match(/(?:examples|e2e\/catalog|tests\/fixtures)\/[\w./-]+\.ya?ml/g) ?? []),
   ),
 ];
 /** Rejected on purpose by the catalog-validation scenario. */
-const invalid = /tests\/fixtures\/|missing\.pipeline\.yaml$/;
+const rejectedOnPurpose = /tests\/fixtures\/|missing\.pipeline\.yaml$/;
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "e2e-scenarios-"));
 let project: string;
@@ -33,17 +32,20 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 describe("e2e scenarios stay wired to the repository", () => {
   it("references only files that exist", () => {
     expect(referenced.filter((file) => !existsSync(path.join(repoRoot, file)))).toEqual([]);
-    expect(VALID_PIPELINES.filter((file) => !existsSync(path.join(repoRoot, file)))).toEqual([]);
   });
 
   const pipelines = [...new Set([...referenced, ...VALID_PIPELINES])].filter((f) => f.endsWith(".pipeline.yaml"));
 
-  it.each(pipelines.filter((f) => !invalid.test(f)))("renders and loads %s", { timeout: 60_000 }, async (file) => {
+  it.each(pipelines.filter((f) => !rejectedOnPurpose.test(f)))("renders and loads %s", { timeout: 60_000 }, async (file) => {
     await expect(loadPipeline(path.join(project, file))).resolves.toBeDefined();
   });
 
-  it.each(pipelines.filter((f) => /tests\/fixtures\//.test(f)))("still rejects %s", async (file) => {
-    await expect(loadPipeline(path.join(project, file))).rejects.toThrow();
+  it.each([
+    ["cycle", /cycle/],
+    ["duplicate-stage", /Duplicate stage id/],
+    ["route-unknown-target", /unknown route target/],
+  ])("still rejects the %s fixture for that reason", async (name, reason) => {
+    await expect(loadPipeline(path.join(project, `tests/fixtures/pipelines/${name}.pipeline.yaml`))).rejects.toThrow(reason);
   });
 
   it("maps every covered feature to a real scenario, the agent or none", () => {
