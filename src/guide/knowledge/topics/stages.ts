@@ -53,6 +53,6 @@ The default backend is Pi. The Claude backend (pipeline or manifest \`agent\`) d
 
 ## Recovering a stage in a run
 
-Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`.
+Retry (new attempt), Resume (same session, for interrupted or timed-out attempts), Abandon (stop a running stage), and for manual recovery Retry with guidance or Stop recovery. Tools: \`stage_action\` (\`action: retry\`, \`resume\`, \`recover\`, \`stop_recovery\`) and \`abandon_stage\`. MCP \`retry\` and \`recover\` return once the new attempt is scheduled; follow with \`wait_run\` or \`list_waiting\`. \`cancel_run\` requires \`reason\`; never-started stages end skipped and started stages end failed.
 `,
 };

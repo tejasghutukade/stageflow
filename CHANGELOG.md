@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.57] - 2026-12-28
+
+### Fixed
+- MCP `stage_action` with `action: retry` or `recover` waited until the new attempt finished, so a retried `ask_operator` stage held the call until the gate was answered or 30 minutes passed. Both now return as soon as the attempt is scheduled, matching REST retry. REST recover does the same. Follow with `wait_run` or `list_waiting`. A wait timeout on an in-process retry no longer rolls the run status back while the attempt is still live. ([#323](https://github.com/tejasghutukade/stageflow/issues/323))
+- Cancelling a run left never-started stages in mixed `failed`/`skipped` states, and the next engine left them `pending`. Never-started stages now end `skipped`; stages that had started end `failed` with the cancel reason. The cancelled gate is recorded failed once. `docs/mcp.md` now lists `cancel_run`'s required `reason`. ([#330](https://github.com/tejasghutukade/stageflow/issues/330))
+- Retrying a failed stage from a manager that did not start the run could return `run_not_retryable` while the original start was still writing the run to `failed`. Retry now waits up to 5 seconds for that persisted status to leave `running` when no stage is still active, then returns the usual eligibility result.
+
 ## [0.73.56] - 2026-12-28
 
 ### Fixed

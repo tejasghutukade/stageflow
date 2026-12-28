@@ -155,6 +155,49 @@ describe("SF_ENGINE=next operator actions", () => {
     }
   });
 
+  it("records failed when a timed-out resume cannot reopen the stage", async () => {
+    let opens = 0;
+    const agent: StagePort = {
+      openStage(input) {
+        opens += 1;
+        if (opens === 1) {
+          return scriptedFakeAgent([{ type: "throw", message: stageTimeoutReason(1000) }]).openStage(input);
+        }
+        throw new Error("resume open failed");
+      },
+    };
+    const { store, manager, base, close } = await setup(agent);
+    try {
+      const started = await manager.startRun({
+        owner: LOCAL_OWNER,
+        pipeline: SINGLE_PIPELINE,
+        task: SAMPLE_TASK,
+        projectRoot: FIXTURES_ROOT,
+      });
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      await poll(async () => (await store.readRun(LOCAL_OWNER, started.runId)).stages[0]?.status === "failed");
+      const sessionFile = attemptSessionPath(store.getWorkspaceDir(started.runId), "clarify", 1);
+      await mkdir(path.dirname(sessionFile), { recursive: true });
+      await writeFile(sessionFile, "{\"role\":\"assistant\",\"text\":\"partial\"}\n");
+      const resume = await fetch(`${base}/api/runs/${started.runId}/stages/clarify/resume`, { method: "POST", body: "{}" });
+      expect(resume.status).toBe(202);
+      await poll(async () => {
+        const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify", 1);
+        return events.some((event) => event.event === "failed" && event.reason === "resume open failed");
+      });
+      const detail = await store.readRun(LOCAL_OWNER, started.runId);
+      expect(detail.stages[0]).toMatchObject({ stage_id: "clarify", status: "failed" });
+      const events = await store.listStageEvents(LOCAL_OWNER, started.runId, "clarify", 1);
+      const resumedAt = events.findIndex((event) => event.event === "resumed");
+      expect(resumedAt).toBeGreaterThanOrEqual(0);
+      expect(events.slice(resumedAt + 1).some((event) => event.event === "failed")).toBe(true);
+      expect(events.filter((event) => event.event === "failed").at(-1)?.reason).toBe("resume open failed");
+    } finally {
+      await close();
+    }
+  });
+
   it("abandons a running stage over HTTP and the read model shows it failed", async () => {
     const hold = holdUntilFailed();
     const { store, manager, base, close } = await setup(hold.agent);
