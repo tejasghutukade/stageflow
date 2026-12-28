@@ -116,6 +116,8 @@ export type PiRuntimeOptions = {
   idleReleaseMs?: number;
   /** Test seam: replaces session construction. */
   openSession?: (input: OpenSessionInput) => Promise<OpenedSession>;
+  /** OpenRouter session output cap. Default: Host env, else 32768. `0` leaves Pi's catalog limit. */
+  openRouterMaxTokens?: number;
 };
 
 export type OpenSessionInput = {
@@ -258,6 +260,7 @@ async function openPiSession(options: PiRuntimeOptions, input: OpenSessionInput)
       owner,
       purpose: input.purpose,
       modelAccess: options.modelAccess ?? createHostModelAccess(),
+      ...(options.openRouterMaxTokens !== undefined ? { openRouterMaxTokens: options.openRouterMaxTokens } : {}),
       // The agent session this model runtime serves, for model access that records usage.
       ...(input.sessionId !== undefined ? { attribution: { sessionId: input.sessionId } } : {}),
       modelRef: modelId,

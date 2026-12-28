@@ -20,6 +20,11 @@ import type { ToolExecutor } from "../toolExecutor/types.js";
 import type { IndependenceLevel } from "../types/stage.js";
 import { addModelUsage, emptyStageUsage, type StageUsage } from "../types/usage.js";
 import { addCompactionUsage, type CompactionEndSessionEvent } from "./compactionEvents.js";
+import {
+  capOpenRouterOutput,
+  openRouterMaxTokensFromEnv,
+  openRouterOverrideMaxTokens,
+} from "./openRouterOutputCap.js";
 import { attachIsolatedMcp, type IsolatedMcpAttach, type IsolatedMcpAttachOptions } from "./piIsolatedMcp.js";
 import { assemblePiSessionLoader, createPiSessionContext } from "./piSessionAssembly.js";
 import { createPiAgentSession } from "./piSessionFactory.js";
@@ -93,6 +98,11 @@ export type SessionStepInput = {
   onResolvedModel?: (resolved: { model: string; thinkingLevel?: string }) => Promise<void> | void;
   /** Thinking level when the model ref names none. */
   defaultThinkingLevel?: Parameters<AgentSession["setThinkingLevel"]>[0];
+  /**
+   * OpenRouter output cap applied to the session model. Default: `STAGEFLOW_OPENROUTER_MAX_TOKENS`,
+   * else 32768. `0` leaves Pi's catalog limit.
+   */
+  openRouterMaxTokens?: number;
   /** Every session event, after usage is counted. */
   onEvent?: (event: AgentSessionEvent, session: AgentSession) => void;
   /** A ledger the step adds usage to, in place. Defaults to a fresh one. */
@@ -324,7 +334,14 @@ export async function openSessionStep(input: SessionStepInput): Promise<OpenSess
       return { ok: true as const, model: resolved.model, thinkingLevel: resolved.thinkingLevel };
     };
     const applyModel = async (resolved: { model: NonNullable<AgentSession["model"]>; thinkingLevel?: string }) => {
-      await live.setModel(resolved.model);
+      const cap = input.openRouterMaxTokens ?? openRouterMaxTokensFromEnv();
+      const overridden = openRouterOverrideMaxTokens(
+        modelRuntime as unknown as {
+          config?: { getProvider?: (id: string) => { modelOverrides?: Record<string, { maxTokens?: number }> } | undefined };
+        },
+        resolved.model,
+      );
+      await live.setModel(overridden !== undefined ? resolved.model : capOpenRouterOutput(resolved.model, cap));
       const thinkingLevel = (resolved.thinkingLevel ?? input.defaultThinkingLevel) as
         | Parameters<AgentSession["setThinkingLevel"]>[0]
         | undefined;

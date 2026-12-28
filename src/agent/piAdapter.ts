@@ -1288,6 +1288,7 @@ async function prepareStageSessionWiring(
   sessionManager: SessionManager,
   modelAccess: ModelAccess,
   existingAskWaitChannel?: AskOperatorWaitChannel,
+  openRouterMaxTokens?: number,
 ): Promise<StageSessionWiring | StageWiringFailure> {
   const { roots } = input;
   if (stageMcpAllowlistRestricts(input.stage) && isCursorModelRef(input.stage.model ?? "")) {
@@ -1436,6 +1437,7 @@ async function prepareStageSessionWiring(
       owner: input.owner,
       purpose: "stage",
       modelAccess,
+      ...(openRouterMaxTokens !== undefined ? { openRouterMaxTokens } : {}),
       // The run and stage attempt this model runtime serves, for model access that records usage.
       attribution: {
         ...(input.runId !== undefined ? { runId: input.runId } : {}),
@@ -1782,6 +1784,7 @@ export async function reconstructStageSessionForAnswer(
   input: StageRunInput,
   answer: OpaqueAnswer,
   modelAccess: ModelAccess,
+  openRouterMaxTokens?: number,
 ): Promise<ReconstructedStageSession> {
   const sessionManager = await openStageSessionManager(
     input.roots,
@@ -1801,7 +1804,7 @@ export async function reconstructStageSessionForAnswer(
 
   let wiring: StageSessionWiring | StageRunResult;
   try {
-    wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess);
+    wiring = await prepareStageSessionWiring(input, sessionManager, modelAccess, undefined, openRouterMaxTokens);
   } catch (err) {
     throw new StageSessionReconstructError(
       `failed to reconstruct stage session: ${
@@ -1852,7 +1855,10 @@ export function createStageModelAccess(): ModelAccess {
 }
 
 export class PiAgentAdapter implements StagePort {
-  constructor(private readonly modelAccess: ModelAccess = createStageModelAccess()) {}
+  constructor(
+    private readonly modelAccess: ModelAccess = createStageModelAccess(),
+    private readonly openRouterMaxTokens?: number,
+  ) {}
 
   openStage(input: StageRunInput): StageHandle {
     const timeoutMs = input.timeoutMs;
@@ -1996,6 +2002,7 @@ export class PiAgentAdapter implements StagePort {
         sessionManager,
         this.modelAccess,
         askWaitChannel,
+        this.openRouterMaxTokens,
       );
       if (isStageRunResult(prepared)) {
         const { sessionStepFailure: _kind, ...failure } = prepared;

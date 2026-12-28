@@ -181,3 +181,25 @@ If a model returns its tool call as plain text, the stage fails with `provider e
 ```
 
 Pinning gives up fallback: if the pinned providers are down, requests fail. Provider routing is a Host setting, not part of pipeline YAML.
+
+## OpenRouter output limit
+
+OpenRouter reserves credit for the completion tokens a request allows. Pi fills that from the model's catalog `maxTokens`, and some OpenRouter models advertise hundreds of thousands of output tokens, so a low balance can answer `402` before the model writes anything. Stageflow therefore caps the session model's `maxTokens` at **32768** for OpenRouter (and for a custom provider whose `baseUrl` contains `openrouter.ai`). A lower catalog limit, or a lower `maxTokens` already applied from `models.json`, stays. Other providers are unchanged.
+
+Raise or lower the cap with `STAGEFLOW_OPENROUTER_MAX_TOKENS` (a positive integer). `0` turns capping off and restores Pi's catalog limit. An invalid value stops the Host at boot.
+
+To set a limit for one model, use Pi 0.99's override shape in `$STAGEFLOW_HOME/agent/models.json` (in Docker, `/data/agent/models.json`):
+
+```json
+{
+  "providers": {
+    "openrouter": {
+      "modelOverrides": {
+        "z-ai/glm-5.3-flash": { "maxTokens": 8192 }
+      }
+    }
+  }
+}
+```
+
+That override wins over the Host cap. A top-level `modelOverrides` keyed `openrouter/…` is not valid for Pi 0.99.

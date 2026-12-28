@@ -63,6 +63,7 @@ The detached updater resolves `npm-cli.js` next to `process.execPath` (the Node 
 | `STAGEFLOW_DISABLED_CAPABILITIES` | Comma list of capabilities this Host does not offer: `provider_setup`, `agent_backend:claude`, `model_provider:cursor`, `browser_sessions`, `inbound_email`, `local_tool_servers`. An unknown id stops the Host at start (`config_invalid`). Unset keeps everything on. See [Host capabilities](host-capabilities.md) |
 | `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS` | `1`: the Host mints every public web chat link itself. A `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`); `slug: ""` still rotates it. Same as `createHost({ webChat: { generatedSlugsOnly: true } })`. See [Embedding a Host](embedding-a-host.md#agents-of-several-owners) |
 | `STAGEFLOW_PROVIDER_<NAME>_…` | Provider credentials. See [Providers](providers.md) |
+| `STAGEFLOW_OPENROUTER_MAX_TOKENS` | OpenRouter session output cap (default 32768). A positive integer raises or lowers it; `0` leaves Pi's catalog limit. Invalid values stop the Host at boot. See [Providers: OpenRouter output limit](providers.md#openrouter-output-limit) |
 | `STAGEFLOW_AUTO_RESUME_INTERRUPTED`, `STAGEFLOW_MAX_AUTO_RESUMES` | Boot auto-resume of interrupted stages (off by default; cap 3) |
 | `STAGEFLOW_RETRY_ROOT_WAIT_TIMEOUT_MS` | How long a retry waits for the root run to settle |
 | `STAGEFLOW_RUN_BRANCH_TEMPLATE` | Branch name template for repository-bound runs |

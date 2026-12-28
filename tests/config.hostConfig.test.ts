@@ -146,6 +146,42 @@ describe("loadHostConfig", () => {
     ).not.toThrow();
   });
 
+  it("accepts STAGEFLOW_OPENROUTER_MAX_TOKENS and defaults the cap to 32768", () => {
+    const home = tempHome();
+    expect(loadHostConfig({ homeDir: home, env: {} }).openRouterMaxTokens).toBe(32_768);
+    expect(
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_OPENROUTER_MAX_TOKENS: "0" },
+      }).openRouterMaxTokens,
+    ).toBe(0);
+    expect(
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_OPENROUTER_MAX_TOKENS: "65536" },
+      }).openRouterMaxTokens,
+    ).toBe(65_536);
+  });
+
+  it("fails boot on STAGEFLOW_OPENROUTER_MAX_TOKENS=banana", () => {
+    const home = tempHome();
+    expect(() =>
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_OPENROUTER_MAX_TOKENS: "banana" },
+      }),
+    ).toThrow(HostConfigError);
+    try {
+      loadHostConfig({
+        homeDir: home,
+        env: { STAGEFLOW_OPENROUTER_MAX_TOKENS: "banana" },
+      });
+    } catch (err) {
+      expect((err as HostConfigError).code).toBe("config_invalid");
+      expect((err as HostConfigError).message).toMatch(/STAGEFLOW_OPENROUTER_MAX_TOKENS/);
+    }
+  });
+
   it("fails boot on STAGEFLOW_MAX_CONCURRENT_RUNS=banana", () => {
     const home = tempHome();
     expect(() =>

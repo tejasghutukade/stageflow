@@ -92,7 +92,7 @@ Host boot configures providers from `STAGEFLOW_PROVIDER_<ID>_API_KEY` / `_FILE` 
 - `STAGEFLOW_PROVIDER_OPENROUTER_API_KEY`
 - `STAGEFLOW_PROVIDER_ANTHROPIC_API_KEY`
 
-See [Providers — Non-interactive Host boot credentials](providers.md#non-interactive-host-boot-credentials). Optional: put custom OpenRouter models / `maxTokens` in `/data/agent/models.json` on the data volume (the sibling of the operator auth file, because `STAGEFLOW_CREDENTIAL_HOME` is `/data`).
+See [Providers — Non-interactive Host boot credentials](providers.md#non-interactive-host-boot-credentials). Optional: put custom OpenRouter models / `maxTokens` in `/data/agent/models.json` on the data volume (the sibling of the operator auth file, because `STAGEFLOW_CREDENTIAL_HOME` is `/data`). OpenRouter sessions default to a 32768-token output cap; raise it with `STAGEFLOW_OPENROUTER_MAX_TOKENS` or set one model in that file. See [Providers: OpenRouter output limit](providers.md#openrouter-output-limit).
 
 ### Host `GITHUB_TOKEN` (clone / fetch)
 
@@ -151,7 +151,7 @@ Mandatory bar: `GET /livez` → 200. Optional stretch flags: `--readyz`, `--chec
 
 ## Pull and run (GHCR) {#pull-and-run-ghcr}
 
-Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.52` is that exact release).
+Published image: **`ghcr.io/tejasghutukade/stageflow`**. This is the recommended way to run Stageflow. Tags per release: semver `x.y.z` and major.minor `x.y` (same digest). The current minor tag is `0.73` (`0.73.59` is that exact release).
 This starts the console on this machine. The `stageflow-data` volume keeps providers and pipelines you save in the console. Pass `sf ui` because the image command is `sf mcp`. This command does not mount the Docker socket, so stage file tools run in the Stageflow container. [Compose from a checkout](#local-try-compose) is what turns the stage sandbox on.
 
 ```bash

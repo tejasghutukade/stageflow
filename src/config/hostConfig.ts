@@ -6,6 +6,11 @@ import { validateProfileName, validateProfileScope } from "../browser/profileSto
 import { readSecretFromEnvOrFile } from "./secretFromEnvOrFile.js";
 import { defineErrorTag } from "../effect/errorTag.js";
 import { parseDisabledCapabilities, type HostCapabilityId } from "../server/hostCapabilities.js";
+import {
+  DEFAULT_OPENROUTER_MAX_TOKENS,
+  OPENROUTER_MAX_TOKENS_ENV,
+  parseOpenRouterMaxTokens,
+} from "../agent/openRouterOutputCap.js";
 
 export class HostConfigError extends Error {
   declare readonly _tag: "HostConfigError";
@@ -140,6 +145,7 @@ export const KNOWN_STAGEFLOW_ENV_KEYS = new Set<string>([
   "STAGEFLOW_TELEMETRY",
   "STAGEFLOW_TELEMETRY_ENDPOINT",
   "STAGEFLOW_TELEMETRY_KEY",
+  "STAGEFLOW_OPENROUTER_MAX_TOKENS",
 ]);
 
 const KNOWN_ENV_PREFIXES = [
@@ -227,6 +233,10 @@ export type HostConfig = {
   warnings: string[];
   /** True when maxConcurrentRuns came from override, env, or file (not bare default). */
   maxConcurrentRunsExplicit: boolean;
+  /**
+   * OpenRouter session output cap (`STAGEFLOW_OPENROUTER_MAX_TOKENS`). Default 32768; `0` disables capping.
+   */
+  openRouterMaxTokens: number;
 };
 
 export type HostConfigOverrides = {
@@ -570,6 +580,19 @@ export function loadHostConfig(options?: {
     });
   }
 
+  let openRouterMaxTokens = DEFAULT_OPENROUTER_MAX_TOKENS;
+  if (env[OPENROUTER_MAX_TOKENS_ENV] !== undefined) {
+    try {
+      openRouterMaxTokens = parseOpenRouterMaxTokens(env[OPENROUTER_MAX_TOKENS_ENV]);
+    } catch {
+      throw new HostConfigError(
+        `Invalid value for ${OPENROUTER_MAX_TOKENS_ENV}: ${JSON.stringify(env[OPENROUTER_MAX_TOKENS_ENV])}`,
+        "config_invalid",
+        OPENROUTER_MAX_TOKENS_ENV,
+      );
+    }
+  }
+
   let requireProviders: string[] = [];
   if (file.values.requireProviders !== undefined) {
     requireProviders = coerceFileStringList(
@@ -902,6 +925,7 @@ export function loadHostConfig(options?: {
         : undefined,
     warnings,
     maxConcurrentRunsExplicit,
+    openRouterMaxTokens,
   };
 }
 

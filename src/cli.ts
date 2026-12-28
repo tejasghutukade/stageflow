@@ -10,6 +10,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { globalStageBackendFromManifest, resolveStagePort } from "./agent/resolveStagePort.js";
+import { openRouterMaxTokensFromEnv } from "./agent/openRouterOutputCap.js";
 import { BROWSER_USAGE, runBrowserCommand } from "./cli/browserCommand.js";
 import { ARTIFACT_USAGE, runArtifactCommand } from "./cli/artifactCommand.js";
 import {
@@ -811,7 +812,7 @@ async function runMain(argv: string[]): Promise<number> {
         mcpStateless: parsed.mcpStateless,
       });
       const host = await startUiServer({
-        agent: resolveStagePort({ global: globalAgent }),
+        agent: resolveStagePort({ global: globalAgent }, { openRouterMaxTokens: openRouterMaxTokensFromEnv() }),
         cwd: ctx.invocationCwd,
         rootDir: ctx.projectRoot,
         port: parsed.port,
@@ -856,7 +857,7 @@ async function runMain(argv: string[]): Promise<number> {
         mcpStateless: parsed.mcpStateless,
       });
       const host = await startMcpServer({
-        agent: resolveStagePort({ global: globalAgent }),
+        agent: resolveStagePort({ global: globalAgent }, { openRouterMaxTokens: openRouterMaxTokensFromEnv() }),
         cwd: ctx.invocationCwd,
         rootDir: ctx.projectRoot,
         port: parsed.port,
