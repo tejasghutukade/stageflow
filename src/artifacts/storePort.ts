@@ -344,8 +344,11 @@ export interface ArtifactStorePort {
   /** When the origins with this hash were approved for the key, if they were. */
   getOriginApproval(owner: OwnerScope, storageKey: string, hash: string): Promise<{ approvedAt: string } | undefined>;
 
-  /** Artifacts that are not deleted. Zero when the store has no artifact tables yet. */
+  /** Non-deleted artifacts with at least one store-backed version. Zero when the store has no artifact tables yet. */
   countArtifacts(owner: OwnerScope): Promise<number>;
+
+  /** Non-deleted indexed stage artifacts (`origin = 'indexed'`). Zero when the store has no artifact tables yet. */
+  countIndexedArtifacts(owner: OwnerScope): Promise<number>;
 
   /** Every version whose content lives in the artifact store (not in a run workspace). */
   listStoredVersions(owner: OwnerScope): Promise<StoredVersionRow[]>;

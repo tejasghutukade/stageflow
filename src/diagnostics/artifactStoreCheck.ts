@@ -67,7 +67,11 @@ function publishedArtifactStoreDoctorCheckEffect(
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
   });
   const id = "published_artifact_store";
-  const base = `${report.artifact_count} artifacts, ${report.version_count} versions, ${formatByteSize(report.bytes)} under ${path.join(homeDir, "artifacts")}`;
+  const indexedSuffix =
+    report.indexed_artifact_count > 0
+      ? `; ${countPhrase(report.indexed_artifact_count, "indexed stage artifact", "indexed stage artifacts")}`
+      : "";
+  const base = `${report.artifact_count} published artifacts, ${report.version_count} versions${indexedSuffix}, ${formatByteSize(report.bytes)} under ${path.join(homeDir, "artifacts")}`;
 
   const classes = [
     issue("artifact_hash_mismatch", report.hash_mismatches.map((item) => item.path)),

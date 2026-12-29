@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.60] - 2026-12-28
+
+### Changed
+- `/api/health` `disk.published_artifact_count` and `sf doctor`'s published-artifact store line count only store-backed published artifacts (matching `published_version_count` after #328). `disk.indexed_artifact_count` and the doctor line's optional indexed suffix expose indexed stage catalog rows separately. **`ArtifactStorePort`**: `countArtifacts` now counts only non-deleted artifacts with a `storage = store` version; implementers must add `countIndexedArtifacts`. `defineArtifactStoreConformance` checks both. ([#337](https://github.com/tejasghutukade/stageflow/issues/337))
+
 ## [0.73.59] - 2026-12-28
 
 ### Changed

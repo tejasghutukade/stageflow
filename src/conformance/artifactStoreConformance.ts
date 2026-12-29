@@ -733,6 +733,8 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect((await store.listStoredVersions(LOCAL_OWNER)).map((row) => row.key)).toEqual([
         publishKey,
       ]);
+      expect(await store.countArtifacts(LOCAL_OWNER)).toBe(1);
+      expect(await store.countIndexedArtifacts(LOCAL_OWNER)).toBe(1);
     });
 
     it("stores refresh results, ends stuck refreshes and caps variants", async () => {

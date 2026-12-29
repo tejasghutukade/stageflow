@@ -471,9 +471,25 @@ export class SqliteArtifactStore implements ArtifactStorePort {
   }
 
   async countArtifacts(owner: OwnerScope): Promise<number> {
+    if (!this.hasTable("artifacts") || !this.hasTable("artifact_versions")) return 0;
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT v.key) AS c
+         FROM artifact_versions v
+         INNER JOIN artifacts a ON a.owner_scope = v.owner_scope AND a.key = v.key
+         WHERE v.owner_scope = ? AND v.storage = 'store' AND a.deleted_at IS NULL`,
+      )
+      .get(owner.id) as { c: number };
+    return row.c;
+  }
+
+  async countIndexedArtifacts(owner: OwnerScope): Promise<number> {
     if (!this.hasTable("artifacts")) return 0;
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS c FROM artifacts WHERE owner_scope = ? AND deleted_at IS NULL`)
+      .prepare(
+        `SELECT COUNT(*) AS c FROM artifacts
+         WHERE owner_scope = ? AND deleted_at IS NULL AND origin = 'indexed'`,
+      )
       .get(owner.id) as { c: number };
     return row.c;
   }
