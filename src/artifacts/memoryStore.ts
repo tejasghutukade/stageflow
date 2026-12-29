@@ -788,10 +788,7 @@ export class MemoryArtifactStore implements ArtifactStorePort {
   }
 
   async countArtifacts(owner: OwnerScope): Promise<number> {
-    return this.all(owner).filter(
-      ({ artifact, versions }) =>
-        artifact.deleted_at === null && versions.some((version) => version.storage === "store"),
-    ).length;
+    return this.all(owner).filter(({ artifact }) => artifact.deleted_at === null).length;
   }
 
   async countIndexedArtifacts(owner: OwnerScope): Promise<number> {

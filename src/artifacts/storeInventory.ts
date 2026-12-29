@@ -129,6 +129,15 @@ async function walkBackupTree(
 
 export type PublishedArtifactVersionRow = StoredVersionRow;
 
+export function publishedArtifactCountFromStoredVersions(rows: StoredVersionRow[]): number {
+  return new Set(rows.map((row) => row.key)).size;
+}
+
+async function readIndexedArtifactCount(store: ArtifactStorePort, owner: OwnerScope): Promise<number> {
+  if (store.countIndexedArtifacts === undefined) return 0;
+  return store.countIndexedArtifacts(owner);
+}
+
 export type PublishedArtifactDriftIssue =
   | { kind: "missing_content"; key: string; version: number; path: string }
   | { kind: "hash_mismatch"; key: string; version: number; path: string; expected: string; actual: string }
@@ -163,12 +172,12 @@ export async function readPublishedArtifactStoreReport(
     orphan_directories: [],
     stale_staging: [],
   };
-  const [artifact_count, indexed_artifact_count, versionRows] = await Promise.all([
-    store.countArtifacts(owner),
-    store.countIndexedArtifacts(owner),
+  const [indexed_artifact_count, versionRows] = await Promise.all([
+    readIndexedArtifactCount(store, owner),
     store.listStoredVersions(owner),
   ]);
 
+  const artifact_count = publishedArtifactCountFromStoredVersions(versionRows);
   const version_count = versionRows.length;
   const keyedVersions = new Map<string, Set<number>>();
   const hashToKey = new Map<string, string>();

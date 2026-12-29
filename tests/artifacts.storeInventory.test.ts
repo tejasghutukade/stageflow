@@ -8,8 +8,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { artifactStorageKey, stageOwnerKey } from "../src/artifacts/keys.js";
 import { artifactKeyHash } from "../src/artifacts/store.js";
+import type { ArtifactStorePort } from "../src/artifacts/storePort.js";
 import {
   artifactKeyHashCallCount,
+  publishedArtifactCountFromStoredVersions,
   readPublishedArtifactStoreReport,
   resetArtifactKeyHashCallCount,
 } from "../src/artifacts/storeInventory.js";
@@ -29,7 +31,27 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+describe("publishedArtifactCountFromStoredVersions", () => {
+  it("counts distinct artifact keys", () => {
+    expect(
+      publishedArtifactCountFromStoredVersions([
+        { key: "a", version: 1, content_hash: null, relative_path: "x", manifest_json: null },
+        { key: "a", version: 2, content_hash: null, relative_path: "x", manifest_json: null },
+        { key: "b", version: 1, content_hash: null, relative_path: "y", manifest_json: null },
+      ]),
+    ).toBe(2);
+  });
+});
+
 describe("published artifact store report", () => {
+  it("reports zero indexed artifacts when the store omits countIndexedArtifacts", async () => {
+    const stub: ArtifactStorePort = {
+      listStoredVersions: async () => [],
+    } as ArtifactStorePort;
+    const report = await readPublishedArtifactStoreReport(stub, LOCAL_OWNER, "/tmp/empty-home");
+    expect(report.indexed_artifact_count).toBe(0);
+    expect(report.artifact_count).toBe(0);
+  });
   it("walks 5000 artifacts in linear time without blocking the event loop", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "sf-store-scale-"));
     process.env.STAGEFLOW_HOME = home;
@@ -234,7 +256,7 @@ describe("published artifact store report", () => {
 
     const { publishedArtifactStoreDoctorCheck } = await import("../src/diagnostics/artifactStoreCheck.js");
     const doctor = await publishedArtifactStoreDoctorCheck(sqliteArtifactStore(db), LOCAL_OWNER, home);
-    expect(doctor.message).toMatch(/1 published artifacts, 1 versions; 1 indexed stage artifact,/);
+    expect(doctor.message).toMatch(/1 published artifact, 1 version; 1 indexed stage artifact,/);
 
     const manager = new RunManager({
       entryOwner: LOCAL_OWNER,

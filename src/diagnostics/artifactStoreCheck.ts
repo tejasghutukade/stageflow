@@ -71,7 +71,7 @@ function publishedArtifactStoreDoctorCheckEffect(
     report.indexed_artifact_count > 0
       ? `; ${countPhrase(report.indexed_artifact_count, "indexed stage artifact", "indexed stage artifacts")}`
       : "";
-  const base = `${report.artifact_count} published artifacts, ${report.version_count} versions${indexedSuffix}, ${formatByteSize(report.bytes)} under ${path.join(homeDir, "artifacts")}`;
+  const base = `${countPhrase(report.artifact_count, "published artifact", "published artifacts")}, ${countPhrase(report.version_count, "version", "versions")}${indexedSuffix}, ${formatByteSize(report.bytes)} under ${path.join(homeDir, "artifacts")}`;
 
   const classes = [
     issue("artifact_hash_mismatch", report.hash_mismatches.map((item) => item.path)),
