@@ -380,6 +380,31 @@ export type StageVerificationHistory = {
   };
 };
 
+export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing";
+
+export type RunCatalogSnapshotFile = {
+  path: string;
+  content: string;
+  sha256: string;
+  disk_status: RunCatalogFileDiskStatus;
+};
+
+export type RunCatalogSnapshot = {
+  run_id: string;
+  kind: "revision" | "inline";
+  catalog_revision: string | null;
+  entry: string | null;
+  files: RunCatalogSnapshotFile[];
+  save_available: boolean;
+};
+
+export type SaveRunCatalogResult = {
+  pipeline_path: string;
+  task_path: string;
+  pipeline: { path: string };
+  task: { path: string };
+};
+
 export type RunDetail = Omit<RunSummary, "stages" | "binding"> & {
   binding?: RunBindingDetail;
   task_yaml: string;

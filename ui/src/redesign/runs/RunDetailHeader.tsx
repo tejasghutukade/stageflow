@@ -22,6 +22,7 @@ import {
   LuChevronRight,
   LuCopy,
   LuEllipsis,
+  LuFileText,
   LuOctagonX,
   LuPlay,
   LuRefreshCw,
@@ -308,6 +309,7 @@ export function RunDetailHeader({
   onCancel,
   onDelete,
   onRerun,
+  onOpenCatalogSnapshot,
   onRetryStage,
   onResumeStage,
   onAbandonStage,
@@ -330,6 +332,7 @@ export function RunDetailHeader({
   onCancel: () => void;
   onDelete: () => void;
   onRerun: () => void;
+  onOpenCatalogSnapshot?: () => void;
   onRetryStage?: () => void;
   onResumeStage?: () => void;
   onAbandonStage?: () => void;
@@ -506,6 +509,18 @@ export function RunDetailHeader({
             abandoning={abandoning}
             disabled={runBusy}
           />
+        ) : null}
+        {onOpenCatalogSnapshot ? (
+          <button
+            type="button"
+            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#ffffff1a] bg-[#1a1c21] px-3 py-0 hover:border-[#ffffff28] hover:bg-[#202228] disabled:opacity-60"
+            disabled={runBusy}
+            onClick={onOpenCatalogSnapshot}
+            title="View the YAML files this run used"
+          >
+            <LuFileText className="size-3.5 shrink-0 text-[#ecedee]" aria-hidden="true" />
+            <span className="font-sans text-[13px] font-medium text-[#ecedee]">Snapshot</span>
+          </button>
         ) : null}
         <button
           type="button"

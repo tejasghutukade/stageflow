@@ -49,6 +49,7 @@ import { RunDetailTranscriptBody } from "../../redesign/runs/RunDetailTranscript
 import { RunDetailTranscriptTurns } from "../../redesign/runs/RunDetailTranscriptTurns";
 import { buildRunTrackView } from "../../runs/buildRunTrackView";
 import { StageRunEvalBanner } from "../../redesign/evals/StageRunEvalBanner";
+import { RunCatalogSnapshotDialog } from "../../redesign/runs/RunCatalogSnapshotDialog";
 import { RunDetailPaneDivider } from "./RunDetailPaneDivider";
 import { useRunDetailWorkSplit } from "./runDetailPaneSplit";
 
@@ -88,6 +89,7 @@ export function RunDetailPageRedesign({
   const [drawerStageId, setDrawerStageId] = useState<string | null>(null);
   const [dismissedWaitKey, setDismissedWaitKey] = useState<string | null>(null);
   const [rerunning, setRerunning] = useState(false);
+  const [catalogSnapshotOpen, setCatalogSnapshotOpen] = useState(false);
   const wasWaitingArtifact = useRef(false);
   const paneRef = useRef<HTMLDivElement>(null);
   const {
@@ -572,6 +574,7 @@ export function RunDetailPageRedesign({
           removeRun();
         }}
         onRerun={() => void onRerunClick()}
+        onOpenCatalogSnapshot={() => setCatalogSnapshotOpen(true)}
         onRetryStage={stage ? () => retryAndSelect(stage.stage_id) : undefined}
         onResumeStage={stage ? () => resumeAndSelect(stage.stage_id) : undefined}
         onAbandonStage={stage ? () => abandon(stage.stage_id) : undefined}
@@ -653,6 +656,11 @@ export function RunDetailPageRedesign({
           }}
         />
       ) : null}
+      <RunCatalogSnapshotDialog
+        run={run}
+        open={catalogSnapshotOpen}
+        onClose={() => setCatalogSnapshotOpen(false)}
+      />
     </div>
   );
 }

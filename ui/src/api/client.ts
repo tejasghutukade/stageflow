@@ -21,8 +21,10 @@ import type {
   ProviderAuthStatus,
   ProvidersListResult,
   RetryStageResult,
+  RunCatalogSnapshot,
   RunDetail,
   RunSummary,
+  SaveRunCatalogResult,
   StageVerificationHistory,
   SettingsSnapshot,
   SkillDiagnostic,
@@ -147,6 +149,30 @@ export function fetchRuns(): Promise<{ runs: RunSummary[] }> {
 
 export function fetchRun(runId: string): Promise<RunDetail> {
   return api(`/api/runs/${encodeURIComponent(runId)}`);
+}
+
+export function fetchRunCatalogSnapshot(runId: string): Promise<RunCatalogSnapshot> {
+  return api(`/api/runs/${encodeURIComponent(runId)}/catalog-snapshot`);
+}
+
+export async function saveRunCatalog(
+  runId: string,
+  input: {
+    pipeline_path?: string;
+    task_path?: string;
+    project_root?: string;
+  },
+): Promise<SaveRunCatalogResult> {
+  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/save-catalog`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authorizationHeaders() },
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json()) as { error?: string } & Partial<SaveRunCatalogResult>;
+  if (!res.ok) {
+    throw new Error(body.error ?? `save-catalog failed (${res.status})`);
+  }
+  return body as SaveRunCatalogResult;
 }
 
 export function fetchStageVerification(

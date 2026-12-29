@@ -12,6 +12,7 @@ import { buildRunExportPayload, runDetailWithRedactedManifest } from "../runstor
 import { buildDebugBundle } from "../runstore/debugBundle.js";
 import { publishedArtifactsForRun } from "../artifacts/sessionPublish.js";
 import type { RunStore } from "../runstore/port.js";
+import { readRunCatalogSnapshot } from "../runread/runCatalogSnapshot.js";
 import { mapStoreLookupError } from "./operatorResults.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
 import { runsGetCall, type Json, decodePathSegment } from "./routeSupport.js";
@@ -50,11 +51,11 @@ export async function handleRunReadRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; artifacts?: ArtifactStorePort },
+  deps: { store: RunStore; artifacts?: ArtifactStorePort; cwd: string },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
-  const { store } = deps;
+  const { store, cwd } = deps;
   if (method === "GET" && pathname === "/api/runs") {
     const filter: ListRunsFilter = {};
     const status = url.searchParams.get("status");
@@ -243,6 +244,25 @@ export async function handleRunReadRoutes(
     const stageId = decodePathSegment(verificationMatch[2] ?? "");
     try {
       json(res, 200, await runsGetCall(() => readStageVerificationHistory(store, getRequestOwner(), runId, stageId)));
+    } catch (err) {
+      const mapped = mapStoreLookupError(err, { policy: "run" });
+      json(res, mapped.status, { error: mapped.error });
+    }
+    return true;
+  }
+
+  const catalogSnapshotMatch = pathname.match(/^\/api\/runs\/([^/]+)\/catalog-snapshot$/);
+  if (method === "GET" && catalogSnapshotMatch) {
+    const runId = decodePathSegment(catalogSnapshotMatch[1] ?? "");
+    try {
+      const snapshot = await runsGetCall(() =>
+        readRunCatalogSnapshot(store, getRequestOwner(), runId, { bootCwd: cwd }),
+      );
+      if (!snapshot.ok) {
+        json(res, snapshot.status, { error: snapshot.error, code: snapshot.code });
+        return true;
+      }
+      json(res, 200, snapshot);
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
       json(res, mapped.status, { error: mapped.error });

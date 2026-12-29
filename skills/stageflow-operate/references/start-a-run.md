@@ -2,6 +2,8 @@
 
 Resolve one pipeline filesystem path and one task before `start_run` or `sf run`. Ask a disambiguating question on more than one match. Do not guess.
 
+When the human asks to **create** a pipeline or task for reuse, write catalog files (`write_pipeline`, `write_task`, or direct YAML under `catalog.pipelines` / `catalog.tasks`) and then start with a path. Use inline `pipeline` / `task` on `start_run` only for deliberate one-off runs (experiments, probes). Inline runs show under Runs only until someone saves them from the console or you write files.
+
 ## Named
 
 If the human named a pipeline or task, match that string against catalog `id` and `path`. One match → use it. Several → print id + path and ask which. Zero → say so and offer the catalog list.
