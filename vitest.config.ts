@@ -1,6 +1,14 @@
+import path from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // A test can import the public entries by name, as a package outside this repository does.
+  resolve: {
+    alias: ["kernel", "conformance"].map((entry) => ({
+      find: `stageflow/${entry}`,
+      replacement: path.resolve(import.meta.dirname, "src", entry, "index.ts"),
+    })),
+  },
   test: {
     include: ["tests/**/*.test.ts"],
     exclude: [...configDefaults.exclude, "**/hosted.pack.test.ts"],

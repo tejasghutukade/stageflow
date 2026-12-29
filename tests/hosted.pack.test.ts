@@ -1,6 +1,6 @@
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +8,23 @@ import { afterAll, beforeAll, describe, it } from "vitest";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "..");
+
+const typeCheck = [
+  path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"),
+  "--noEmit",
+  "--strict",
+  "--skipLibCheck",
+  "--module",
+  "nodenext",
+  "--moduleResolution",
+  "nodenext",
+  "--target",
+  "es2022",
+  "--types",
+  "node",
+  "--typeRoots",
+  path.join(repoRoot, "node_modules", "@types"),
+];
 
 describe("packed stageflow package", () => {
   let packDir = "";
@@ -111,23 +128,7 @@ export { purge, expires };
       );
       await execFileAsync(
         "node",
-        [
-          path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"),
-          "--noEmit",
-          "--strict",
-          "--skipLibCheck",
-          "--module",
-          "nodenext",
-          "--moduleResolution",
-          "nodenext",
-          "--target",
-          "es2022",
-          "--types",
-          "node",
-          "--typeRoots",
-          path.join(repoRoot, "node_modules", "@types"),
-          "kernel-types.ts",
-        ],
+        [...typeCheck, "kernel-types.ts"],
         { cwd: consumer },
       );
       const hostScript = `
@@ -149,6 +150,12 @@ defineBlobStoreConformance("packed memory", () => new MemoryBlobStore());
 `,
       );
       await execFileAsync("npx", ["vitest", "run", "blob.conformance.test.mjs"], { cwd: consumer });
+
+      // An identity store written against the public entry points only: it must type-check and pass here too.
+      const outsideStore = "identity.outsideStore.test.ts";
+      await copyFile(path.join(repoRoot, "tests", outsideStore), path.join(consumer, outsideStore));
+      await execFileAsync("node", [...typeCheck, outsideStore], { cwd: consumer });
+      await execFileAsync("npx", ["vitest", "run", outsideStore], { cwd: consumer });
     },
     240_000,
   );

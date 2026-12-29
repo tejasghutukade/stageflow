@@ -84,7 +84,8 @@ export async function completeOidcSignIn(store: IdentityAccess, agentId: string,
     await store.port.audit(store.owner, store.workspaceId, authority.principal.id, null, "allow", "oidc_verified");
     return token;
   } catch (error) {
-    if (error instanceof ConsumerAccessError) throw error;
+    // A replayed sign-in answers like any other failed one.
+    if (error instanceof ConsumerAccessError && error.code !== "identity.replayed") throw error;
     throw new ConsumerAccessError("identity.verification_required");
   }
 }
