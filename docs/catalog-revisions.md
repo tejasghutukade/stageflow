@@ -89,13 +89,20 @@ Only reads are hashed; `exists` and `list` probes are not. Adding a file the com
 
 **Inline pipelines.** A pipeline body sent with the request is compiled into a revision the same way as a file. Function definitions the body uses are read at pin time and stored in the revision `sources`. Retry and resume use that revision. The stored `pipeline_body` remains for display and for older inline runs that have no revision.
 
-**Skills.** The run manifest stores each skill's origin, digest, file names and file contents. Retry and resume materialize those contents. Editing or deleting a skill after the run starts does not change that run. Older manifests that have no contents still resolve skills from disk.
+**Skills.** The first stage of a run to open stores every skill the run's stages name, from any origin, including the `browser` skill for browser stages. Later stages, retries and resumes use that copy, so editing or deleting a skill does not change the run. A queued run stores its skills when its first stage opens. The copy keeps exact file bytes and the executable bit. It lives in the run workspace, and the run manifest records only its hash, file names and digest. A checkout skill still needs workspace trust on every attempt.
 
-**Models and settings.** After a stage resolves its model, the manifest records the resolved id and thinking level. Retry and resume reuse that resolved model. If it is no longer available, the stage fails with a clear model error.
+Some skill files are not stored:
 
-**MCP server setup.** The first attempt records the resolved server setup (command, args, url) with secrets redacted. Retry and resume reuse that setup only if the server is still allowed. A revoked or missing server fails the retry. Credentials and secret env values are never stored; they are read again on each attempt, so a rotated credential is used.
+- A file that holds a credential is read from the installed skill on every attempt: by name (`.env`, `*.pem`, `*.key`, `id_rsa`, `.npmrc`, `.netrc`, `credentials.json`, `secrets.yaml` and similar), or because it contains a private key, a token, or a secret the Host knows. If that file is `SKILL.md` and the skill is no longer installed, the retry fails.
+- A skill over 5 MiB or 500 files, or with a link that leaves its folder, is not stored. A retry uses the installed skill only if it is unchanged, and fails otherwise.
 
-**Secrets and credentials.** Secrets and credentials are never stored in the revision or the manifest. Redaction still applies on write and on read.
+The same applies when a stored copy is missing or was altered. Older manifests without a stored copy resolve skills from disk.
+
+**Models and settings.** After a stage resolves its model, the manifest records its `provider/model` and thinking level. Retry and resume of that stage ask for the same ones. If the model is no longer available, the stage fails with an error that names it. A stage that has not run yet resolves its frozen pipeline model when it first opens. The Claude agent backend does not report a resolved model, so it uses the model frozen in the revision.
+
+**MCP server setup.** The first attempt of a stage records each server's `args` and `cwd` as written in the catalog, before `${VAR}` is filled in, and a hash of its command or url. A retry fills the recorded `args` with the current values, so `${STAGEFLOW_STAGE_ARTIFACTS_DIR}` points at the new attempt. The server must still be in the catalog, and it must still have the same command or url (userinfo and query are ignored): current credentials are never sent somewhere the run did not start with. Otherwise the retry fails. `env` and `headers` are always current. If `args` held a literal credential, the current `args` are used.
+
+**Secrets and credentials.** Secret values from `env`, headers and declared secrets are not stored in the manifest, and redaction still applies on write and on read. A revision holds the pipeline body and function sources as authored, so do not write a credential into them.
 
 **Older runs.** A run started before this version has no revision. It keeps reloading its pipeline from `pipeline_path`, or from the stored inline body, as before. A pipeline file outside the project folder cannot be named by a catalog path, so a run on one is not pinned and behaves the same way.
 

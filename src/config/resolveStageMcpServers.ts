@@ -13,6 +13,9 @@ import { listCachedMcpTools } from "./mcpToolCache.js";
 import { mcpStoredGrantStatus } from "./mcpOAuth.js";
 import { assertSafeMcpUrl, McpUrlPolicyError } from "./mcpRedaction.js";
 import { defineErrorTag } from "../effect/errorTag.js";
+import { getNamedSecrets } from "../logging/namedSecrets.js";
+import { redact } from "../logging/redact.js";
+import { sha256Hex } from "../util/canonicalJson.js";
 import { isCapabilityEnabled, isLocalToolServerEntry } from "../server/hostCapabilities.js";
 
 export type StageMcpErrorCode =
@@ -515,6 +518,8 @@ function envForScope(
 }
 
 export type ResolveStageMcpOptions = {
+  /** Setup an earlier attempt of the run recorded, by server name. */
+  pinnedSetups?: Readonly<Record<string, McpSetup>>;
   projectRoot: string;
   allowlist?: readonly string[];
   /** Stage env for the project-only and stage scopes; agent/probe/validate do not read it as a secret source. */
@@ -538,10 +543,69 @@ export async function resolveStageMcpServers(
   return (await resolveStageMcpServersDetailed(options)).servers;
 }
 
+/**
+ * How a catalog entry launches or connects, before `${VAR}` interpolation, so a retry
+ * interpolates it with the current values. `env` and `headers` are never part of it.
+ */
+export type McpSetup = {
+  /** Hash of the command, or of the url without userinfo and query. */
+  target: string;
+  args?: string[];
+  cwd?: string;
+};
+
 export type StageMcpResolution = {
   servers: ResolvedMcpServers;
   origins: Record<string, McpServerOrigin>;
+  setups?: Record<string, McpSetup>;
 };
+
+function mcpTarget(entry: Record<string, unknown>): string {
+  let target = typeof entry.command === "string" ? entry.command : String(entry.url);
+  if (typeof entry.url === "string") {
+    try {
+      const url = new URL(entry.url);
+      target = `${url.origin}${url.pathname}`;
+    } catch {
+      // A url written as a variable stays as authored.
+    }
+  }
+  return sha256Hex(target);
+}
+
+function mcpSetupOf(entry: Record<string, unknown>): McpSetup {
+  const setup = {
+    ...(Array.isArray(entry.args) ? { args: entry.args as string[] } : {}),
+    ...(typeof entry.cwd === "string" ? { cwd: entry.cwd } : {}),
+  };
+  return { target: mcpTarget(entry), ...redact(setup, { namedSecrets: getNamedSecrets() }) };
+}
+
+/**
+ * Apply the setup a run recorded to the server's current entry. The entry must still name
+ * the same command or url: current credentials are never sent somewhere else.
+ */
+function applyPinnedSetup(
+  name: string,
+  entry: Record<string, unknown>,
+  pinned: McpSetup,
+): Record<string, unknown> {
+  if (mcpTarget(entry) !== pinned.target) {
+    throw new StageMcpError(
+      `MCP server "${name}" has a different command or url than when this run started. Start a new run to use it.`,
+      "invalid_config",
+    );
+  }
+  const next = { ...entry };
+  // A literal credential written into args is not stored, so the current args are used.
+  if (!JSON.stringify(pinned.args ?? []).includes("[redacted")) {
+    if (pinned.args !== undefined) next.args = pinned.args;
+    else delete next.args;
+  }
+  if (pinned.cwd !== undefined && !pinned.cwd.includes("[redacted")) next.cwd = pinned.cwd;
+  else if (pinned.cwd === undefined) delete next.cwd;
+  return next;
+}
 
 export type { FrozenHostLoginServer } from "./hostLoginMcp.js";
 
@@ -583,10 +647,14 @@ export async function resolveStageMcpServersDetailed(
     : options.env;
   const servers: ResolvedMcpServers = {};
   const origins: Record<string, McpServerOrigin> = {};
+  const setups: Record<string, McpSetup> = {};
   for (const name of allowlist) {
-    const entry = catalog.servers[name]!;
+    const current = catalog.servers[name]!;
     origins[name] = catalog.origins[name] ?? "project";
-    assertEntryShape(name, entry);
+    assertEntryShape(name, current);
+    const pinned = options.pinnedSetups?.[name];
+    const entry = pinned !== undefined ? applyPinnedSetup(name, current, pinned) : current;
+    setups[name] = mcpSetupOf(entry);
     if (scope?.kind !== "validate" && localToolServersOff(entry)) {
       throw new StageMcpError(
         `MCP server "${name}" starts a local command, and this Host does not offer local_tool_servers`,
@@ -596,7 +664,7 @@ export async function resolveStageMcpServersDetailed(
     servers[name] = interpolateServer(entry, env, name, options.projectRoot, options.stageId);
     if (scope?.kind !== "validate") assertResolvedUrlSafe(name, servers[name]!);
   }
-  return { servers, origins };
+  return { servers, origins, setups };
 }
 
 function localToolServersOff(entry: unknown): boolean {

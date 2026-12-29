@@ -130,6 +130,7 @@ export type StageRunInput = {
   publishedArtifactIds?: () => Promise<readonly string[]>;
   /** Optional: record the provider-resolved model after resolveCliModel. */
   onResolvedModel?: (info: {
+    ref?: string;
     stageId: string;
     model: string;
     thinkingLevel?: string;

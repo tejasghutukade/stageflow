@@ -208,47 +208,10 @@ export class FunctionInvoker {
         revisionHint = (await this.service.getPin(projectRoot, "session", input.sessionId, input.functionId))?.revision;
       }
     }
-    let definition: FunctionDefinition;
-    let revision: number;
-    let sourceHash: string;
-    if (revisionHint !== undefined) {
-      try {
-        const detail = await this.service.get(projectRoot, input.functionId);
-        if (!detail.definition) {
-          throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
-        }
-        if (input.kind !== detail.definition.kind) {
-          return this.refused(projectRoot, detail.definition, detail.revision, "permission_denied", "function kind does not match");
-        }
-        definition = detail.definition;
-        revision = detail.revision;
-        sourceHash = detail.sourceHash ?? functionSourceHash(definition.source);
-        if (revisionHint !== detail.revision) {
-          const pinned = await this.service.getRevision(projectRoot, input.functionId, revisionHint);
-          definition = pinned.definition;
-          revision = pinned.revision;
-          sourceHash = pinned.sourceHash;
-        }
-      } catch (error) {
-        if (!(error instanceof FunctionError) || (error.code !== "function.not_found" && error.code !== "function.invalid")) {
-          throw error;
-        }
-        const pinned = await this.service.getRevision(projectRoot, input.functionId, revisionHint);
-        definition = pinned.definition;
-        revision = pinned.revision;
-        sourceHash = pinned.sourceHash;
-      }
-    } else {
-      const detail = await this.service.get(projectRoot, input.functionId);
-      if (!detail.definition) {
-        throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
-      }
-      if (input.kind !== detail.definition.kind) {
-        return this.refused(projectRoot, detail.definition, detail.revision, "permission_denied", "function kind does not match");
-      }
-      definition = detail.definition;
-      revision = detail.revision;
-      sourceHash = detail.sourceHash ?? functionSourceHash(definition.source);
+    const resolved = await this.resolveForCall(projectRoot, input.functionId, revisionHint);
+    const { definition, revision, sourceHash } = resolved;
+    if (input.kind !== definition.kind) {
+      return this.refused(projectRoot, definition, revision, "permission_denied", "function kind does not match");
     }
     const fallback = projectRoots(projectRoot);
     const roots = {
@@ -292,6 +255,38 @@ export class FunctionInvoker {
       return Promise.resolve();
     }
     return this.broker.cancel(invocationId);
+  }
+
+  /**
+   * The definition a call runs: the pinned revision when there is a hint, else the current
+   * file. A pinned revision still runs after its file is deleted or broken.
+   */
+  private async resolveForCall(
+    projectRoot: string,
+    functionId: string,
+    revisionHint: number | undefined,
+  ): Promise<{ definition: FunctionDefinition; revision: number; sourceHash: string }> {
+    let detail: Awaited<ReturnType<FunctionService["get"]>> | undefined;
+    try {
+      detail = await this.service.get(projectRoot, functionId);
+    } catch (error) {
+      if (revisionHint === undefined || !(error instanceof FunctionError) ||
+        (error.code !== "function.not_found" && error.code !== "function.invalid")) {
+        throw error;
+      }
+    }
+    if (detail !== undefined && !detail.definition && revisionHint === undefined) {
+      throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
+    }
+    if (detail?.definition && (revisionHint === undefined || revisionHint === detail.revision)) {
+      return {
+        definition: detail.definition,
+        revision: detail.revision,
+        sourceHash: detail.sourceHash ?? functionSourceHash(detail.definition.source),
+      };
+    }
+    const pinned = await this.service.getRevision(projectRoot, functionId, revisionHint!);
+    return { definition: pinned.definition, revision: pinned.revision, sourceHash: pinned.sourceHash };
   }
 
   private refused(

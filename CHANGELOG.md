@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- Runs pin a complete snapshot: inline and single-stage runs record a catalog revision, skills are stored with their contents, and retry or resume reuses the resolved model and MCP setup. Editing or deleting a function or skill after a run starts does not change that run. A revoked MCP server or a rotated credential is respected. Secrets and credentials are still never stored. ([#347](https://github.com/tejasghutukade/stageflow/issues/347))
+- Runs pin a complete snapshot: inline and single-stage runs record a catalog revision, skills are stored with their contents, and retry or resume reuses the resolved model and MCP setup. Editing or deleting a function or skill after a run starts does not change that run. A revoked MCP server or a rotated credential is respected, and a retry refuses a server whose command or url changed. Secrets and credentials are still never stored; MCP header values are no longer written to the run manifest. ([#347](https://github.com/tejasghutukade/stageflow/issues/347))
 
 ## [0.73.63] - 2026-12-28
 

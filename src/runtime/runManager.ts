@@ -46,8 +46,7 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
 import {
   followsLatest,
-  pinInlinePipelineRevision,
-  pinPipelineRevision,
+  pinRunRevision,
   resolvePipelineRevision,
   type RevisionRef,
   type StoredPipelineRevision,
@@ -3419,37 +3418,22 @@ export class RunManager {
         toolchain: toolchainChecks,
         namedSecrets,
       });
-      const inlinePipeline = typeof pipeline === "string" ? undefined : pipeline;
       const revisionPin =
         storedRevision !== undefined
           ? { hash: storedRevision.hash, dag: storedRevision.dag }
-          : pipelinePath !== undefined
-          ? await runEffect(
+          : await runEffect(
               Effect.tryPromise({
                 try: () =>
-                  pinPipelineRevision({
+                  pinRunRevision({
                     store: this.options.store,
                     owner,
                     projectRoot: resolvedProjectRoot,
+                    pipeline,
                     pipelineFile: pipelinePath,
                   }),
                 catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
               }),
-            )
-          : inlinePipeline !== undefined
-          ? await runEffect(
-              Effect.tryPromise({
-                try: () =>
-                  pinInlinePipelineRevision({
-                    store: this.options.store,
-                    owner,
-                    projectRoot: resolvedProjectRoot,
-                    pipeline: inlinePipeline,
-                  }),
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
-              }),
-            )
-          : undefined;
+            );
       const created = await runEffect(
         Effect.gen(function* () {
           const store = yield* RunStoreService;
