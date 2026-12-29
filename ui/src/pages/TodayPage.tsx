@@ -1,3 +1,4 @@
+import { START_FRESH_TITLE } from "../runActionCopy";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   fetchRunArtifact,
@@ -363,7 +364,14 @@ export function TodayPage({
                       {run.failed_reason ? <span>{run.failed_reason}</span> : null}
                     </span>
                     <button className="btn btn--sm" onClick={e => { e.stopPropagation(); onOpen(run.run_id); }}>Open stage</button>
-                    <button className="btn btn--sm" disabled={rerunningId === run.run_id} onClick={e => { e.stopPropagation(); void onRerun(run.run_id); }}>{rerunningId === run.run_id ? "Starting fresh…" : "Start fresh"}</button>
+                    <button
+                      className="btn btn--sm"
+                      disabled={rerunningId === run.run_id}
+                      title={START_FRESH_TITLE}
+                      onClick={e => { e.stopPropagation(); void onRerun(run.run_id); }}
+                    >
+                      {rerunningId === run.run_id ? "Starting fresh…" : "Start fresh"}
+                    </button>
                   </div>
                 ))
               ),

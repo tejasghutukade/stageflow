@@ -1,3 +1,4 @@
+import { parseRunManifest } from "../src/runstore/runManifest.js";
 import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { pipelinePath, catalogLocators, LINEAR_EXPLICIT_PIPELINE } from "./helpers/fixturePaths.js";
 import { tmpdir } from "node:os";
@@ -653,6 +654,28 @@ describe("openStageAttempt", () => {
         path: path.join(checkout, ".mcp.json"),
       },
     ]);
+  });
+
+  it("asks for trust again before opening a frozen checkout skill", async () => {
+    const checkout = await mkdtemp(path.join(tmpdir(), "sf-boot-frozen-co-"));
+    await writeSkill(path.join(checkout, ".pi", "skills"), "local", "---\ndescription: local\n---\nbody\n");
+    const { open, opened, store, run } = await bootHarness("sf-boot-frozen-", factoryCwd, {
+      runManifest: { manifest_version: 1, skills: [], stages: [] },
+    });
+    const attempt = (bindingKind: "checkout" | "repository") =>
+      open({
+        stage: { ...stage("clarify"), skill: "local" },
+        checkoutRoot: checkout,
+        bindingKind,
+        trustWorkspaceConfig: [],
+        operatorCatalog: { cwd: factoryCwd, agentDir: operatorAgentDir },
+      });
+
+    expect((await attempt("checkout")).ok).toBe(true);
+    const manifest = parseRunManifest((await store.readRunMeta(LOCAL_OWNER, run.runId)).run_manifest);
+    expect(manifest?.skills).toMatchObject([{ name: "local", origin: "checkout" }]);
+    expect(await attempt("repository")).toEqual({ ok: false, reason: "untrusted_config_origin" });
+    expect(opened).toHaveLength(1);
   });
 
   it("stamps STAGEFLOW_STAGE_ARTIFACTS_DIR onto resolved MCP args", async () => {

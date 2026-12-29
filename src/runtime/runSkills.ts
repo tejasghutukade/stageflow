@@ -1,12 +1,19 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { START_PAYLOAD_MAX_BYTES } from "./startPayload.js";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
+import {
+  digestSkillFiles,
+  parseRunManifest,
+  sha256Digest,
+  type RunManifestSkill,
+} from "../runstore/runManifest.js";
 
 export const SKILLS_INVALID_NAME = "skills_invalid_name" as const;
 export const SKILLS_INVALID_PATH = "skills_invalid_path" as const;
 export const SKILLS_MISSING_SKILL_MD = "skills_missing_skill_md" as const;
 export const SKILLS_PAYLOAD_TOO_LARGE = "skills_payload_too_large" as const;
+export const RUN_SKILLS_UNAVAILABLE = "run_skills_unavailable" as const;
 
 export type SkillsPayloadErrorCode =
   | typeof SKILLS_INVALID_NAME
@@ -32,6 +39,14 @@ export type SkillsValidationErr = {
 };
 
 export type SkillsValidationResult = SkillsValidationOk | SkillsValidationErr;
+
+export type LoadRunSkillsForRerunResult =
+  | { ok: true; skills: SkillsPayload }
+  | {
+      ok: false;
+      code: typeof RUN_SKILLS_UNAVAILABLE;
+      reason: string;
+    };
 
 const SKILL_MD = "SKILL.md";
 
@@ -180,6 +195,110 @@ export function validateSkillsPayload(
     };
   }
   return { ok: true, skills: out, bytes };
+}
+
+/**
+ * Stages can write to the run workspace, so the host only reads a regular file that sits
+ * where it was materialized: no symlink anywhere between the workspace and the file.
+ */
+async function readRunSkillFile(
+  workspaceReal: string,
+  relFromWorkspace: string,
+  maxBytes: number,
+): Promise<string> {
+  const expected = path.join(workspaceReal, relFromWorkspace);
+  if ((await realpath(expected)) !== expected) {
+    throw new Error("is a symlink or sits behind one");
+  }
+  const info = await lstat(expected);
+  if (!info.isFile()) throw new Error("is not a regular file");
+  if (info.size > maxBytes) throw new Error("is larger than the start payload limit");
+  return readFile(expected, "utf8");
+}
+
+async function listPackFiles(dir: string, prefix = ""): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(path.join(dir, prefix), { withFileTypes: true })) {
+    const rel = path.join(prefix, entry.name);
+    if (entry.isDirectory()) out.push(...(await listPackFiles(dir, rel)));
+    else out.push(rel);
+  }
+  return out;
+}
+
+async function loadRunSkill(
+  workspaceReal: string,
+  skill: RunManifestSkill,
+  maxBytes: number,
+): Promise<Record<string, string>> {
+  const nameCheck = assertValidSkillName(skill.name);
+  if (!nameCheck.ok || skill.name === ".") {
+    throw new Error("has an invalid name");
+  }
+  const packRel = path.join("skills", skill.name);
+  const packDir = path.join(workspaceReal, packRel);
+  let remaining = maxBytes;
+  const read = async (rel: string): Promise<string> => {
+    const pathCheck = assertValidSkillRelativePath(rel);
+    if (!pathCheck.ok || !isInsideDir(path.resolve(packDir, rel), packDir)) {
+      throw new Error(`file "${rel}" escapes the skill pack directory`);
+    }
+    try {
+      const content = await readRunSkillFile(
+        workspaceReal,
+        path.join(packRel, rel),
+        remaining,
+      );
+      remaining -= Buffer.byteLength(content, "utf8");
+      return content;
+    } catch (err) {
+      const why =
+        (err as NodeJS.ErrnoException).code === "ENOENT"
+          ? "is missing"
+          : (err as Error).message;
+      throw new Error(`file "${rel}" ${why}`);
+    }
+  };
+
+  const skillMd = await read(SKILL_MD);
+  // Runs from before run entries were preserved had theirs rewritten, once a stage used
+  // the skill, to SKILL.md and its plain digest. The pack on disk is the only file list left.
+  const rewritten = skill.digest === sha256Digest(skillMd);
+  const rels = rewritten ? await listPackFiles(packDir) : skill.files;
+  const files: Record<string, string> = { [SKILL_MD]: skillMd };
+  for (const rel of rels) {
+    if (rel !== SKILL_MD) files[rel] = await read(rel);
+  }
+  if (!rewritten && digestSkillFiles(files).digest !== skill.digest) {
+    throw new Error("changed after the run started");
+  }
+  return files;
+}
+
+/** Read back the skills that were sent with a run, as listed in its manifest. */
+export async function loadRunSkillsPayloadForRerun(
+  workspaceDir: string,
+  runManifest: unknown,
+): Promise<LoadRunSkillsForRerunResult> {
+  const manifest = parseRunManifest(runManifest);
+  const runSkills = manifest?.skills.filter((s) => s.origin === "run") ?? [];
+  const out: SkillsPayload = {};
+  for (const skill of runSkills) {
+    try {
+      out[skill.name] = await loadRunSkill(
+        await realpath(workspaceDir),
+        skill,
+        START_PAYLOAD_MAX_BYTES,
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        code: RUN_SKILLS_UNAVAILABLE,
+        reason: `Cannot start a new run: skill "${skill.name}" sent with the source run cannot be copied (${(err as Error).message})`,
+      };
+    }
+  }
+  return { ok: true, skills: out };
 }
 
 export async function materializeRunSkills(

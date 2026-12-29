@@ -267,7 +267,7 @@ export async function loadPipelineFromSourceOutcome(
 
 function loadPipelineFromObjectOutcomeEffect(
   raw: InlinePipelineDefinition,
-  options: { cwd?: string; projectRoot?: string; requireIo?: boolean } = {},
+  options: { cwd?: string; projectRoot?: string; requireIo?: boolean; source?: CatalogSource } = {},
 ): Effect.Effect<LoadOutcome<LoadedPipeline>> {
   return Effect.gen(function* () {
     const projectRoot = options.projectRoot ?? options.cwd ?? process.cwd();
@@ -277,7 +277,7 @@ function loadPipelineFromObjectOutcomeEffect(
       return loadFailure(mergeOutcome.issues);
     }
     return yield* buildLoadedPipelineFromMergeEffect(mergeOutcome.value, {
-      scope: fileLoadScope(projectRoot, projectRoot).scope,
+      scope: options.source !== undefined ? sourceLoadScope(options.source) : fileLoadScope(projectRoot, projectRoot).scope,
       requireIo,
       pipelinePath: INLINE_PIPELINE_PATH,
     });
@@ -286,14 +286,14 @@ function loadPipelineFromObjectOutcomeEffect(
 
 export async function loadPipelineFromObjectOutcome(
   raw: InlinePipelineDefinition,
-  options: { cwd?: string; projectRoot?: string; requireIo?: boolean } = {},
+  options: { cwd?: string; projectRoot?: string; requireIo?: boolean; source?: CatalogSource } = {},
 ): Promise<LoadOutcome<LoadedPipeline>> {
   return runEffect(loadPipelineFromObjectOutcomeEffect(raw, options));
 }
 
 export async function loadPipelineFromObject(
   raw: InlinePipelineDefinition,
-  options: { cwd?: string; projectRoot?: string; requireIo?: boolean } = {},
+  options: { cwd?: string; projectRoot?: string; requireIo?: boolean; source?: CatalogSource } = {},
 ): Promise<LoadedPipeline> {
   const outcome = await loadPipelineFromObjectOutcome(raw, options);
   if (!outcome.ok) {

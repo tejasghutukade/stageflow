@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE, START_FRESH_TITLE } from "../runActionCopy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
@@ -685,6 +686,7 @@ function RunDetailPageLegacy({
                 type="button"
                 className="btn btn--sm"
                 disabled={isStageActionBusy(actionBusy, stage.stage_id)}
+                title={RETRY_STAGE_TITLE}
                 onClick={() => retryAndSelect(stage.stage_id)}
               >
                 {retryingStageIds.has(stage.stage_id)
@@ -814,7 +816,12 @@ function RunDetailPageLegacy({
                 {deleting ? "Deleting…" : "Delete"}
               </button>
             ) : null}
-            <button className="btn btn--primary" disabled={rerunning || cancelling || deleting} onClick={() => void onRerunClick()}>
+            <button
+              className="btn btn--primary"
+              disabled={rerunning || cancelling || deleting}
+              title={START_FRESH_TITLE}
+              onClick={() => void onRerunClick()}
+            >
               {rerunning
                 ? run?.status === "created"
                   ? "Starting…"

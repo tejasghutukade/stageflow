@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE, START_FRESH_TITLE } from "../../runActionCopy";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RunDetail, RunSummary, StageSnapshot } from "../../api";
 import { runTaskLabel } from "../../catalog/displayCatalogPath";
@@ -22,6 +23,7 @@ import {
   LuChevronRight,
   LuCopy,
   LuEllipsis,
+  LuFileText,
   LuOctagonX,
   LuPlay,
   LuRefreshCw,
@@ -102,7 +104,7 @@ function StageActionGroup({
           title={
             retryDisabled
               ? "Answer the open gate before retrying"
-              : "Start a new attempt of this stage; downstream stages continue from it"
+              : RETRY_STAGE_TITLE
           }
         >
           <LuRefreshCw className={`size-3 shrink-0${retrying ? " animate-spin" : ""}`} aria-hidden />
@@ -308,6 +310,8 @@ export function RunDetailHeader({
   onCancel,
   onDelete,
   onRerun,
+  onOpenCatalogSnapshot,
+  shortcutsDisabled,
   onRetryStage,
   onResumeStage,
   onAbandonStage,
@@ -330,6 +334,8 @@ export function RunDetailHeader({
   onCancel: () => void;
   onDelete: () => void;
   onRerun: () => void;
+  onOpenCatalogSnapshot?: () => void;
+  shortcutsDisabled?: boolean;
   onRetryStage?: () => void;
   onResumeStage?: () => void;
   onAbandonStage?: () => void;
@@ -366,7 +372,7 @@ export function RunDetailHeader({
       {
         key: "f",
         scope: "run-detail",
-        when: () => !runBusy,
+        when: () => !runBusy && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRerun();
@@ -375,7 +381,7 @@ export function RunDetailHeader({
       {
         key: "r",
         scope: "run-detail",
-        when: () => retryAvailable,
+        when: () => retryAvailable && !shortcutsDisabled,
         handler: (e) => {
           e.preventDefault();
           onRetryStage?.();
@@ -507,12 +513,24 @@ export function RunDetailHeader({
             disabled={runBusy}
           />
         ) : null}
+        {onOpenCatalogSnapshot ? (
+          <button
+            type="button"
+            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--sf-hairline-strong)] bg-[var(--sf-raised)] px-3 py-0 text-[var(--sf-text-1)] disabled:opacity-60"
+            disabled={runBusy}
+            onClick={onOpenCatalogSnapshot}
+            title="View the YAML files this run used"
+          >
+            <LuFileText className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="font-sans text-[13px] font-medium">Snapshot</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="flex h-8 shrink-0 items-center whitespace-nowrap bg-[#1a1c21] border border-[#ffffff1a] rounded-lg px-3 py-0 gap-1.5 hover:border-[#ffffff28] hover:bg-[#202228] disabled:opacity-60"
           disabled={runBusy}
           onClick={onRerun}
-          title="Start a new run with the same pipeline and task"
+          title={START_FRESH_TITLE}
         >
           <LuRotateCcw className="size-3.5 shrink-0 text-[#ecedee]" aria-hidden="true" />
           <span className="text-[#ecedee] font-sans text-[13px] font-medium">

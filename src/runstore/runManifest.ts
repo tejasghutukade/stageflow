@@ -3,11 +3,12 @@ import { PACKAGE_VERSION, BUILD_SHA } from "../package-meta.js";
 import type { CallerSurface } from "../server/requestAuthContext.js";
 import type { ToolchainCheck } from "../preflight/toolchain.js";
 import type { SkillOrigin } from "../config/listSkills.js";
-import type { ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
+import type { McpSetup, ResolvedMcpServers } from "../config/resolveStageMcpServers.js";
 import type { SkillsPayload } from "../runtime/runSkills.js";
 import type { LoadedStageConfig } from "../types/stage.js";
 import {
   redact,
+  stripUrlUserinfo,
   type NamedSecret,
   type RedactOptions,
 } from "../logging/redact.js";
@@ -67,12 +68,20 @@ export type RunManifestSkill = {
   origin: SkillOrigin;
   digest: string;
   files: string[];
+  /** Hash of the stored file contents. Absent on manifests written before skills were frozen. */
+  snapshot?: string;
+  /** Credential files left out of the snapshot; read from the installed skill. */
+  omitted?: string[];
+  /** Why no snapshot was stored. A retry then needs the skill unchanged. */
+  unfrozen?: string;
 };
 
 export type RunManifestStageModel = {
   authored: string;
   authored_tier: ModelAuthoredTier;
   resolved?: string;
+  /** `provider/model` of the resolved model. A retry asks for exactly this. */
+  ref?: string;
   thinking_level?: string;
 };
 
@@ -83,6 +92,7 @@ export type RunManifestMcpServer = {
   env?: Record<string, unknown>;
   url?: string;
   origin?: string;
+  setup?: McpSetup;
   [key: string]: unknown;
 };
 
@@ -339,6 +349,16 @@ export function collectDeclaredSecretValues(
   return out;
 }
 
+function withoutUrlCredentials(url: string): string {
+  try {
+    const parsed = new URL(url);
+    for (const key of [...parsed.searchParams.keys()]) parsed.searchParams.set(key, "redacted");
+    return stripUrlUserinfo(parsed.search !== "" || parsed.username !== "" || parsed.password !== "" ? parsed.toString() : url);
+  } catch {
+    return url;
+  }
+}
+
 export function redactMcpServers(
   servers: ResolvedMcpServers,
   namedSecrets: readonly NamedSecret[],
@@ -346,8 +366,16 @@ export function redactMcpServers(
 ): RunManifestMcpServer[] {
   const out: RunManifestMcpServer[] = [];
   for (const [name, cfg] of Object.entries(servers)) {
+    const headers = cfg.headers;
     const redacted = redact(
-      { ...cfg } as Record<string, unknown>,
+      {
+        ...cfg,
+        // Header values are credentials more often than not; only their names are kept.
+        ...(headers !== null && typeof headers === "object" && !Array.isArray(headers)
+          ? { headers: Object.fromEntries(Object.keys(headers).map((key) => [key, "[redacted]"])) }
+          : {}),
+        ...(typeof cfg.url === "string" ? { url: withoutUrlCredentials(cfg.url) } : {}),
+      } as Record<string, unknown>,
       { namedSecrets },
     );
     out.push({
@@ -390,7 +418,7 @@ export function redactRunManifestForRead(
 export function withStageResolvedModel(
   manifest: RunManifestV1,
   stageId: string,
-  resolved: { model: string; thinkingLevel?: string },
+  resolved: { model: string; ref?: string; thinkingLevel?: string },
 ): RunManifestV1 {
   const stages = manifest.stages.map((stage) => {
     if (stage.stage_id !== stageId) return stage;
@@ -399,6 +427,7 @@ export function withStageResolvedModel(
       model: {
         ...stage.model,
         resolved: resolved.model,
+        ...(resolved.ref !== undefined ? { ref: resolved.ref } : {}),
         ...(resolved.thinkingLevel !== undefined
           ? { thinking_level: resolved.thinkingLevel }
           : {}),
@@ -413,6 +442,7 @@ export function withStageResolvedModel(
         authored: resolved.model,
         authored_tier: "stage",
         resolved: resolved.model,
+        ...(resolved.ref !== undefined ? { ref: resolved.ref } : {}),
         ...(resolved.thinkingLevel !== undefined
           ? { thinking_level: resolved.thinkingLevel }
           : {}),
@@ -449,6 +479,9 @@ export function withSkillEntry(
 ): RunManifestV1 {
   const skills = [...manifest.skills];
   const idx = skills.findIndex((s) => s.name === skill.name);
+  // A run-supplied entry lists the whole pack as sent; a stage opening it only sees SKILL.md.
+  // Start fresh copies from this list, so it is never overwritten.
+  if (skills[idx]?.origin === "run") return manifest;
   if (idx >= 0) skills[idx] = skill;
   else skills.push(skill);
   skills.sort((a, b) => a.name.localeCompare(b.name));
@@ -471,6 +504,9 @@ export async function readParsedRunManifest(
   return parseRunManifest(meta.run_manifest);
 }
 
+/** Patches of one run are read-modify-write, so parallel stages take turns. */
+const manifestPatches = new Map<string, Promise<unknown>>();
+
 export async function patchRunManifest(
   store: Pick<RunStore, "readRunMeta" | "updateRunManifest">,
   owner: OwnerScope,
@@ -478,13 +514,22 @@ export async function patchRunManifest(
   mutate: (current: RunManifestV1) => RunManifestV1,
   namedSecrets?: readonly NamedSecret[],
 ): Promise<RunManifestV1 | null> {
-  const current = await readParsedRunManifest(store, owner, runId);
-  if (current === null || current.manifest_version !== 1) return null;
-  const next = redactRunManifest(mutate(current), {
-    namedSecrets: namedSecrets ?? getNamedSecrets(),
-  });
-  await store.updateRunManifest(owner, runId, next);
-  return next;
+  const apply = async (): Promise<RunManifestV1 | null> => {
+    const current = await readParsedRunManifest(store, owner, runId);
+    if (current === null || current.manifest_version !== 1) return null;
+    const next = redactRunManifest(mutate(current), {
+      namedSecrets: namedSecrets ?? getNamedSecrets(),
+    });
+    await store.updateRunManifest(owner, runId, next);
+    return next;
+  };
+  const turn = (manifestPatches.get(runId) ?? Promise.resolve()).then(apply, apply);
+  manifestPatches.set(runId, turn);
+  try {
+    return await turn;
+  } finally {
+    if (manifestPatches.get(runId) === turn) manifestPatches.delete(runId);
+  }
 }
 
 export async function finaliseStoredRunManifest(

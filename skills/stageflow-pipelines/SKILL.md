@@ -38,6 +38,7 @@ Other work belongs to sibling skills. Name them; do not do their job here:
 5. Ask before anything that costs money, is visible outside the project, or destroys work: running a pipeline or a stage, enabling or firing a trigger, publishing over A2A, overwriting or deleting a file the user wrote. Writing and validating new YAML is free and needs no confirmation once the user asked for it.
 6. Never report a pipeline as done while validation shows an error.
 7. Stages are domain-agnostic. Release automation, research, content review, ops runbooks and SDLC are all valid; do not assume software unless the user's workflow is software.
+8. When the user asks to **create** a pipeline or task for reuse, write catalog YAML (or MCP `write_pipeline` / `write_task`). Do not start a run with an inline `pipeline` object unless they want a one-off run only.
 
 ## Pick the path
 
