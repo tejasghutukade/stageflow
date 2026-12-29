@@ -10,6 +10,7 @@ clone-chain: [clone-chain]
 feedback-loops: [feedback-loop]
 verify-checks: [verify-checks]
 retry-and-recovery: [retry-and-recovery]
+frozen-run-snapshot: none
 operator-gates: [operator-gate]
 memories: [memory-across-runs, memory-cards, agent-memory]
 artifacts: [artifacts]
