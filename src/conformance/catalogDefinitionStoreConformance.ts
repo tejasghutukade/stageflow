@@ -73,6 +73,18 @@ export function defineCatalogDefinitionStoreConformance(
       expect(await store.getFile(ALICE, PROJECT, catalogPath("B.yaml"))).toBe("upper");
     });
 
+    it("keeps a 5 MB dataset byte for byte", async () => {
+      const dataset = catalogPath("datasets/big.dataset.jsonl");
+      const line = `${JSON.stringify({ id: "case", input: { text: "ünï 🚀 ".repeat(100) } })}\n`;
+      const text = line.repeat(Math.ceil((5 * 1024 * 1024) / Buffer.byteLength(line, "utf8")));
+      await store.putFile(ALICE, PROJECT, dataset, text);
+      // Compared as a boolean: a failed string match would print both texts.
+      expect((await store.getFile(ALICE, PROJECT, dataset)) === text).toBe(true);
+      expect(await store.listFiles(ALICE, PROJECT)).toEqual([dataset]);
+      await store.putFile(ALICE, PROJECT, dataset, line);
+      expect(await store.getFile(ALICE, PROJECT, dataset)).toBe(line);
+    });
+
     it("refuses a path outside the project", async () => {
       for (const bad of ["../x.yaml", "/x.yaml", "a/../../x.yaml", ""]) {
         await expect(store.putFile(ALICE, PROJECT, bad as CatalogPath, "x")).rejects.toThrow();

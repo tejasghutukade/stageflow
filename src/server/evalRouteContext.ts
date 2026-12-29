@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
 import type { SessionsSource } from "../config/datasetFromSessions.js";
 import type { EvalSampleAgents } from "../config/installEvalSample.js";
 import type { EngineStatus } from "../evals/engine/promptfoo/status.js";
@@ -30,6 +31,8 @@ export type EvalRoutesDeps = {
   /** Host-owned catalog for sample install and judge checks. */
   modelCatalog?: Pick<ModelCatalog, "peekDefault" | "isKnown" | "snapshot">;
   sampleSourceDir?: string;
+  /** Stores eval and dataset writes when `evalDefinitions` is `"store"`. */
+  catalogDefinitions?: CatalogDefinitionService;
   now?: () => Date;
   /** Lazy view of the agent service; absent or undefined means agents are unavailable on this host. */
   agents?: () => RouteAgents | undefined;

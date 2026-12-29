@@ -1,6 +1,6 @@
 # Hosted pipelines: remaining work
 
-Store-backed pipelines and tasks (`createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })`) are described in [Embedding a Host](embedding-a-host.md#where-pipeline-and-task-definitions-live). This note is the design for the rest of GitHub issue 349. None of the items below is implemented.
+Store-backed pipelines and tasks (`createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })`) are described in [Embedding a Host](embedding-a-host.md#where-catalog-definitions-live). This note is the design for the rest of GitHub issue 349. None of the items below is implemented.
 
 ## Publish a revision from a local project to another Host
 

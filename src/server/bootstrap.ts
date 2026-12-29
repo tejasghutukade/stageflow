@@ -261,12 +261,16 @@ export type StageflowHostOptions = {
   functionDefinitions?: "files" | "store";
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
   agentDefinitions?: "files" | "store";
-  /** Live pipeline and task files (`createHost({ stores: { catalog } })`). */
+  /** Live catalog files (`createHost({ stores: { catalog } })`). */
   catalogStore?: CatalogDefinitionStore;
   /** Where pipeline definitions live: `files` (default) or `store`. */
   pipelineDefinitions?: "files" | "store";
   /** Where task definitions live: `files` (default) or `store`. */
   taskDefinitions?: "files" | "store";
+  /** Where trigger definitions live: `files` (default) or `store`. */
+  triggerDefinitions?: "files" | "store";
+  /** Where evals and their datasets live: `files` (default) or `store`. */
+  evalDefinitions?: "files" | "store";
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -802,6 +806,8 @@ export async function bootstrapStageflowHost(
     rootAccess: (owner, root) => ownerRoots.access(owner, root),
     ...(options.functionDefinitions ? { definitionSource: options.functionDefinitions } : {}),
   });
+  // Registered first, so the syncs below reach these roots on a fresh disk.
+  await hostBootCall(() => ensureProjectRootsFromEnv(env, store, hostOwner));
   // With functions kept in the store, every owner's own roots get their functions/ files back at start (a fresh disk).
   if (functionService.definitionSource === "store") {
     const roots: Array<{ owner: OwnerScope; root: string }> = [{ owner: hostOwner, root: defaultAgentProjectRoot(cwd) }];
@@ -811,7 +817,10 @@ export async function bootstrapStageflowHost(
     }
   }
   const catalogDefinitionsEnabled =
-    options.pipelineDefinitions === "store" || options.taskDefinitions === "store";
+    options.pipelineDefinitions === "store" ||
+    options.taskDefinitions === "store" ||
+    options.triggerDefinitions === "store" ||
+    options.evalDefinitions === "store";
   const catalogStore =
     options.catalogStore ??
     (catalogDefinitionsEnabled
@@ -825,6 +834,8 @@ export async function bootstrapStageflowHost(
           store: catalogStore,
           pipelineDefinitions: options.pipelineDefinitions ?? "files",
           taskDefinitions: options.taskDefinitions ?? "files",
+          triggerDefinitions: options.triggerDefinitions ?? "files",
+          evalDefinitions: options.evalDefinitions ?? "files",
           rootAccess: (owner, root) => ownerRoots.access(owner, root),
         })
       : undefined;
@@ -874,7 +885,6 @@ export async function bootstrapStageflowHost(
       );
     }
   }
-  await hostBootCall(() => ensureProjectRootsFromEnv(env, store, hostOwner));
   const workspaceCatalog = workspaceCatalogState.ensure(ctx.globalHome);
   rawStore.setArtifactRefresh?.(artifacts.refresh);
   if (!workspaceCatalog.ok) {

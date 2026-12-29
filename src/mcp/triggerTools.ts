@@ -32,6 +32,7 @@ import {
   saveTriggerFlatSchema,
   saveTriggerUpdateFullSchema,
 } from "../toolkit/triggerConnectionMemoryToolModes.js";
+import { syncCatalogRoots, writeCatalogRoot, writeCatalogTrigger } from "../catalog/syncCatalogRoots.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 
@@ -152,6 +153,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
     async (args) => {
       const parsed = getTriggerFlatSchema.safeParse(args);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
+      await triggerDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "triggers"));
       const items = await triggerDep(() => loadCatalogTriggers({ store, bootCwd: cwd }));
       if (parsed.data.id === undefined) {
         const triggers = await Promise.all(
@@ -201,6 +203,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
     },
     async ({ id, task, project_root }) => {
       const callerId = callerIdFromRequestAuth();
+      await triggerDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "triggers"));
       const result = await triggerDep(() =>
         fireTrigger(id, store, manager, {
           cwd,
@@ -258,6 +261,7 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       const parsed = saveTriggerFlatSchema.safeParse(args);
       if (!parsed.success) return schemaError(parsed.error.issues[0]?.message ?? "Invalid arguments");
       const { mode, ...rest } = args;
+      await triggerDep(() => syncCatalogRoots(deps.catalogDefinitions, store, "triggers"));
       if (mode === "create") {
         const body = saveTriggerCreateSchema.safeParse(rest);
         if (!body.success) return schemaError(body.error.issues[0]?.message ?? "Invalid arguments");
@@ -294,7 +298,11 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
           );
         }
 
-        const result = await triggerDep(() => createTrigger(stageflowCtx.projectRoot, createParsed));
+        const result = await triggerDep(() =>
+          writeCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot, () =>
+            createTrigger(stageflowCtx.projectRoot, createParsed),
+          ),
+        );
         if (!result.ok) {
           writeAudit(auditLog, {
             caller_id: callerId,
@@ -332,9 +340,11 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
         const patchParsed = parsePatchTriggerBody({ enabled });
         if ("ok" in patchParsed) return textResult({ error: patchParsed.error, status: patchParsed.status }, true);
         const result = await triggerDep(() =>
-          updateTriggerEnabled(cwd, store, getRequestOwner(), id, patchParsed.enabled, {
-            projectRootFilter: project_root,
-          }),
+          writeCatalogTrigger(deps.catalogDefinitions, { store, bootCwd: cwd, triggerId: id, projectRootFilter: project_root }, () =>
+            updateTriggerEnabled(cwd, store, getRequestOwner(), id, patchParsed.enabled, {
+              projectRootFilter: project_root,
+            }),
+          ),
         );
         writeAudit(auditLog, {
           caller_id: callerIdFromRequestAuth(),
@@ -353,7 +363,9 @@ export function registerTriggerTools(server: McpServer, deps: McpToolDeps): void
       const putParsed = parsePutTriggerBody(putBody, id);
       if ("ok" in putParsed) return textResult({ error: putParsed.error, status: putParsed.status }, true);
       const result = await triggerDep(() =>
-        updateTriggerDefinition(cwd, store, getRequestOwner(), id, putParsed, { projectRootFilter: project_root }),
+        writeCatalogTrigger(deps.catalogDefinitions, { store, bootCwd: cwd, triggerId: id, projectRootFilter: project_root }, () =>
+          updateTriggerDefinition(cwd, store, getRequestOwner(), id, putParsed, { projectRootFilter: project_root }),
+        ),
       );
       writeAudit(auditLog, {
         caller_id: callerIdFromRequestAuth(),

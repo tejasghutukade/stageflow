@@ -89,8 +89,8 @@ export type HostStores = {
    */
   identity?: { store: IdentityStorePort; settings: IdentitySettingsStore };
   /**
-   * Live pipeline and task catalog files, per owner. Used when `pipelineDefinitions` or
-   * `taskDefinitions` is `"store"`. Default: SQLite on the run store, or memory with an
+   * Live pipeline, task, trigger, eval and dataset files, per owner. Used when `pipelineDefinitions`,
+   * `taskDefinitions`, `triggerDefinitions` or `evalDefinitions` is `"store"`. Default: SQLite on the run store, or memory with an
    * injected run store that has none. Must pass `defineCatalogDefinitionStoreConformance`.
    */
   catalog?: CatalogDefinitionStore;
@@ -179,6 +179,18 @@ export type CreateHostOptions = {
    * `store`: those files live in `stores.catalog`, with the same sync as pipelines.
    */
   taskDefinitions?: "files" | "store";
+  /**
+   * Where trigger definitions live. `files` (default): `*.trigger.yaml` in the project root.
+   * `store`: those files live in `stores.catalog`, with the same sync as pipelines, so a schedule
+   * still fires from a fresh disk.
+   */
+  triggerDefinitions?: "files" | "store";
+  /**
+   * Where evals and their datasets live. `files` (default): `*.eval.yaml` and
+   * `*.dataset.jsonl|json|csv` in the project root. `store`: those files live in
+   * `stores.catalog`, with the same sync as pipelines.
+   */
+  evalDefinitions?: "files" | "store";
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -282,6 +294,8 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),
       ...(options.pipelineDefinitions !== undefined ? { pipelineDefinitions: options.pipelineDefinitions } : {}),
       ...(options.taskDefinitions !== undefined ? { taskDefinitions: options.taskDefinitions } : {}),
+      ...(options.triggerDefinitions !== undefined ? { triggerDefinitions: options.triggerDefinitions } : {}),
+      ...(options.evalDefinitions !== undefined ? { evalDefinitions: options.evalDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens, controlTokensInjected: true } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

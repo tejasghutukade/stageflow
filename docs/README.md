@@ -93,7 +93,7 @@ Stages are **author-defined and domain-agnostic**. Release automation, research 
 |-----|-------------------|
 | [Run events](engine-events.md) | The append-only run event log and event store of the next engine (not used by runs yet) |
 | [Kernel interfaces](kernel-interfaces.md) | `stageflow/kernel` and `stageflow/conformance`: build another store, queue or snapshot implementation and test it with Core's suites |
-| [Hosted pipelines: remaining work](hosted-pipelines.md) | Design for publishing a local revision to another Host, portable references, and revision cleanup. Store-backed pipelines and tasks are in [Embedding a Host](embedding-a-host.md#where-pipeline-and-task-definitions-live) |
+| [Hosted pipelines: remaining work](hosted-pipelines.md) | Design for publishing a local revision to another Host, portable references, and revision cleanup. Store-backed pipelines, tasks, triggers and evals are in [Embedding a Host](embedding-a-host.md#where-catalog-definitions-live) |
 
 ## Featured example
 
