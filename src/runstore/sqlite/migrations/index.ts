@@ -50,6 +50,7 @@ import { MIGRATION_045 } from "./045-trigger-project-owner.js";
 import { MIGRATION_046 } from "./046-a2a-owner.js";
 import { MIGRATION_047 } from "./047-web-chat-slug-claims.js";
 import { MIGRATION_048 } from "./048-agent-turn-error-message.js";
+import { MIGRATION_049 } from "./049-catalog-definitions.js";
 
 export type SqliteMigration = {
   version: number;
@@ -106,7 +107,8 @@ const DEFAULT_MIGRATIONS: SqliteMigration[] = [
   MIGRATION_045,
   MIGRATION_046,
   MIGRATION_047,
-  MIGRATION_048
+  MIGRATION_048,
+  MIGRATION_049
 ];
 
 export const STORE_MIGRATIONS: readonly SqliteMigration[] = DEFAULT_MIGRATIONS;

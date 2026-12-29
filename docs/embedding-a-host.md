@@ -40,6 +40,7 @@ await host.close();
 | `stores.authorSessions` | `AuthorSessionStorePort`: Agent Author sessions and their unsaved drafts, per owner (`/api/agent-author`). Must pass `defineAuthorSessionStoreConformance`; `MemoryAuthorSessionStore` keeps them in memory | Files under `$STAGEFLOW_HOME/agents/author-sessions`, another owner's under `$STAGEFLOW_HOME/owners/<digest>/agents/author-sessions` |
 | `stores.memories` | `MemoryStorePort`: memories (each one's cover, cards and the copy kept before the last write), per owner. The console, `/mcp`, catalog and draft validation, a run's stages (in the Host or in a stage worker) and agent sessions all use it. Must pass `defineMemoryStoreConformance`; `InMemoryMemoryStore` keeps them in memory, `createFileMemoryStore(home)` is the default | Folders under `$STAGEFLOW_HOME/memories`, another owner's under `$STAGEFLOW_HOME/memories/.owners/<owner id>` |
 | `stores.identity` | `{ store: IdentityStorePort, settings: IdentitySettingsStore }`: managed consumer identity's database (people, sessions, bindings; checked by `defineIdentityStoreConformance`, `MemoryIdentityStore`) and each owner's settings (on or off, engine, order API address; checked by `defineIdentitySettingsStoreConformance`, `MemoryIdentitySettingsStore`), for every owner. The Host reads every owner's settings at start, and a setup change answers once it is saved. The order API credential and signing key stay in the Host's secret files | Per owner, a SQLite database and `settings.json` under `$STAGEFLOW_HOME` |
+| `stores.catalog` | `CatalogDefinitionStore`: live pipeline and task catalog files, per owner. Used when `pipelineDefinitions` or `taskDefinitions` is `"store"`. Must pass `defineCatalogDefinitionStoreConformance`; `MemoryCatalogDefinitionStore` keeps them in memory | SQLite on the run store, or memory with an injected run store that has none |
 | `blobs` | `BlobStore` that holds artifact content (namespace `artifacts`) and A2A artifact content (namespace `a2a-artifacts`). It must accept both namespaces (since 0.73.40) | Files under `$STAGEFLOW_HOME/artifacts` and `$STAGEFLOW_HOME/a2a-artifacts` |
 | `modelAccess` | `ModelAccess`, how the Host and its stages open model runtimes. See [Model access](#model-access) | The local implementation, with credentials under `$STAGEFLOW_CREDENTIAL_HOME` |
 | `agent` | `StagePort` that runs the stage attempts whose loop runs in the Host | The Pi stage port, on `modelAccess`. Claude stages and `cursor/...` models never use it: they run in the stage worker |
@@ -54,6 +55,8 @@ await host.close();
 | `defaultProjectRoot` | `(owner) => string \| undefined`: the project root an owner other than the Host owner gets for agents, functions and channels when a request names no `project_root`. It is created if missing and registered for that owner on first use. See [Agents of several owners](#agents-of-several-owners) | Only the Host owner has a default root; another owner must name one, or is refused with `400 project_root_required` |
 | `functionDefinitions` | `"files"` or `"store"`: where function definitions live ([Where function definitions live](#where-function-definitions-live)). With `"store"`, the current revision in `stores.run.functions` is each function's definition, and the Host writes the `functions/` files from it | `"files"`: `functions/<id>.function.*` in its project root |
 | `agentDefinitions` | `"files"` or `"store"`: where agent definitions live ([Where agent definitions live](#where-agent-definitions-live)). With `"store"`, the current revision in `stores.agents` is each agent's definition and no file is written or needed | `"files"`: `agents/<id>.agent.yaml` in its project root |
+| `pipelineDefinitions` | `"files"` or `"store"`: where pipeline definitions live ([Where pipeline and task definitions live](#where-pipeline-and-task-definitions-live)). With `"store"`, catalog files live in `stores.catalog` and the Host writes the project's files from it | `"files"`: `*.pipeline.yaml` and the files a pipeline reads, in its project root |
+| `taskDefinitions` | `"files"` or `"store"`: where task definitions live ([Where pipeline and task definitions live](#where-pipeline-and-task-definitions-live)). With `"store"`, `*.task.yaml` files live in `stores.catalog` | `"files"`: `*.task.yaml` in its project root |
 | `webChat` | `{ generatedSlugsOnly?: boolean }`. With `generatedSlugsOnly`, the Host mints every public web chat link: a `web_chat.slug` an author or an agent file chooses that is not the agent's current link is refused (`web_chat.slug_not_generated`), and `slug: ""` still rotates it. `STAGEFLOW_WEB_CHAT_GENERATED_SLUGS=1` does the same | Authors may choose a link, as long as no other agent holds it |
 | `env` | Environment the Host reads its configuration from. `SF_ENGINE` is always read from `process.env` | `process.env` |
 
@@ -162,6 +165,21 @@ With `createHost({ functionDefinitions: "store" })` the current revision in `sto
 - a file for a function id the store has never had is imported once, as on a local Host;
 - the project root must be writable; it need not survive restarts. A file that cannot be written is logged and the store keeps the function;
 - a shared catalog root (several owners registered it) is read as it is: its files are catalog content, not written from anyone's store.
+
+### Where pipeline and task definitions live
+
+By default (`pipelineDefinitions: "files"`, `taskDefinitions: "files"`) a pipeline is its `*.pipeline.yaml` and the files it reads, and a task is its `*.task.yaml`, in the project root, as for `sf ui`.
+
+With `createHost({ pipelineDefinitions: "store" })` and/or `createHost({ taskDefinitions: "store" })` those files live in `stores.catalog`:
+
+- at start, when a root is registered, when the catalog is listed or a file is read, and when a run starts, each stored file of an owned root is written from the store: a missing file is restored and a hand edit is replaced. A Host that starts on a fresh disk gets every stored pipeline and task back, and every reader of the project files sees the store;
+- a file for a path the store has never had is imported once; after that the store is the truth;
+- a console, API or MCP write updates the store after the file is written;
+- the project root must be writable; it need not survive restarts;
+- a shared catalog root is read as files, as with functions;
+- compiling the same file text from disk or from the store gives the same pipeline revision hash.
+
+Pipelines and tasks of two owners stay in each owner's rows. Another owner's catalog reads as missing.
 
 A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
 

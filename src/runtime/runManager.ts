@@ -540,6 +540,8 @@ export class RunManager {
       artifacts?: ArtifactHostServices;
       /** Host memories. Default: the folders under `$STAGEFLOW_HOME`. */
       memories?: MemoryStorePort;
+      /** With store-backed pipelines or tasks, restore that project's files before the run reads them. */
+      syncCatalog?: (owner: OwnerScope, projectRoot: string) => Promise<void>;
       /** The Host's inbound event store, pruned by retention whatever store it is. */
       inboundEvents?: () => import("../inbound/inboundEventStore.js").InboundEventStore | undefined;
       /** The channel connections of a run's owner. */
@@ -1912,6 +1914,7 @@ export class RunManager {
           ) ?? this.projectRoot)
         : this.projectRoot);
     const cwd = wireRoot ?? hostCwd;
+    if (this.options.syncCatalog) await this.options.syncCatalog(input.owner, derivedProjectRoot);
 
     if (input.dispatchKey) {
       if (!this.options.store.findRunByDispatchKey) throw new Error("Run store does not support durable dispatch");

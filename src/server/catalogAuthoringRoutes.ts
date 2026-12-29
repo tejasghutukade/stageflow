@@ -11,13 +11,26 @@ import { findTaskInCatalogMulti } from "../config/findTaskInCatalog.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
+
+async function syncCatalogRoot(service: CatalogDefinitionService | undefined, root: CatalogRoot | string): Promise<void> {
+  if (!service?.enabled) return;
+  await service.sync(getRequestOwner(), typeof root === "string" ? root : root.path);
+}
+
+async function captureCatalogRoot(service: CatalogDefinitionService | undefined, root: string): Promise<void> {
+  if (!service?.enabled) return;
+  await service.capture(getRequestOwner(), root);
+}
 
 export async function handleCatalogAuthoringRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort },
+  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort; catalogDefinitions?: CatalogDefinitionService },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -64,11 +77,13 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     const result = await runsGetCall(() => importTaskFromIssue(stageflowCtx.projectRoot, parsed));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
+    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     json(res, 201, { task: result.task });
     return true;
   }
@@ -115,11 +130,13 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     const result = await runsGetCall(() => createTask(stageflowCtx.projectRoot, parsed));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
+    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     json(res, 201, { task: result.task });
     return true;
   }
@@ -175,6 +192,7 @@ export async function handleCatalogAuthoringRoutes(
       json(res, parsed.status, { error: parsed.error });
       return true;
     }
+    if (projectRootFilter) await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, projectRootFilter));
     const result = await runsGetCall(() => updateTask({
       store,
       bootCwd: cwd,
@@ -192,6 +210,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, result.task.project_root ?? projectRootFilter ?? cwd));
     json(res, 200, { task: result.task });
     return true;
   }
@@ -202,6 +221,7 @@ export async function handleCatalogAuthoringRoutes(
       store,
       bootCwd: cwd,
       projectRootFilter: filter,
+      beforeRoot: (root) => syncCatalogRoot(deps.catalogDefinitions, root),
     }));
     if (
       result.root_errors.some((e) => e.code === "unknown_project_root") &&
@@ -228,6 +248,7 @@ export async function handleCatalogAuthoringRoutes(
       store,
       bootCwd: cwd,
       projectRootFilter: filter,
+      beforeRoot: (root) => syncCatalogRoot(deps.catalogDefinitions, root),
     }));
     if (
       result.root_errors.some((e) => e.code === "unknown_project_root") &&
@@ -297,11 +318,13 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     const result = await runsGetCall(() => createStage(ctx.projectRoot, parsed));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
+    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     json(res, 201, result.stage);
     return true;
   }
@@ -348,11 +371,13 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
+    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {}));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
+    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     json(res, 201, result.pipeline);
     return true;
   }

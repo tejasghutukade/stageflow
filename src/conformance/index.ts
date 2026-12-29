@@ -13,6 +13,10 @@ export {
 } from "./artifactStoreConformance.js";
 export { defineAuthorSessionStoreConformance, type AuthorSessionStoreFixture } from "./authorSessionStoreConformance.js";
 export { defineBlobStoreConformance } from "./blobStoreConformance.js";
+export {
+  defineCatalogDefinitionStoreConformance,
+  type CatalogDefinitionStoreFixture,
+} from "./catalogDefinitionStoreConformance.js";
 export { defineEmailTriggerStoreConformance } from "./emailTriggerStoreConformance.js";
 export { defineEvalStoreConformance, type EvalStoreFixture } from "./evalStoreConformance.js";
 export { defineFunctionStoreConformance, type FunctionStoreFixture } from "./functionStoreConformance.js";

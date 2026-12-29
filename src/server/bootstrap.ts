@@ -19,6 +19,10 @@ import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
+import { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { MemoryCatalogDefinitionStore } from "../catalog/memoryDefinitionStore.js";
+import { SqliteCatalogDefinitionStore } from "../runstore/sqlite/catalogDefinitionStore.js";
+import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
 import {
   artifactStoreFromStore,
   createRunStoreWithConnection,
@@ -256,6 +260,12 @@ export type StageflowHostOptions = {
   functionDefinitions?: "files" | "store";
   /** Where agent definitions live: `files` (default) or `store` (`createHost({ agentDefinitions })`). */
   agentDefinitions?: "files" | "store";
+  /** Live pipeline and task files (`createHost({ stores: { catalog } })`). */
+  catalogStore?: CatalogDefinitionStore;
+  /** Where pipeline definitions live: `files` (default) or `store`. */
+  pipelineDefinitions?: "files" | "store";
+  /** Where task definitions live: `files` (default) or `store`. */
+  taskDefinitions?: "files" | "store";
   /** A2A artifact content. Default: files under the store root's `a2a-artifacts`. */
   blobs?: BlobStore;
   maxConcurrent?: number;
@@ -363,6 +373,7 @@ export type StageflowHostBootstrap = {
   ownerRoots?: OwnerRoots;
   /** Shared function catalog for HTTP and MCP. */
   functionService?: import("../functions/service.js").FunctionService;
+  catalogDefinitions?: CatalogDefinitionService;
   /** Shared function executor for HTTP and MCP. */
   functionInvoker?: import("../functions/invoke.js").FunctionInvoker;
   /** Host-managed consumer identity; absent when an embedder supplied its own `consumerAuthorization`. */
@@ -798,6 +809,31 @@ export async function bootstrapStageflowHost(
       await runWithOwner(owner, () => functionService.list(root)).catch(() => undefined);
     }
   }
+  const catalogDefinitionsEnabled =
+    options.pipelineDefinitions === "store" || options.taskDefinitions === "store";
+  const catalogStore =
+    options.catalogStore ??
+    (catalogDefinitionsEnabled
+      ? sqliteConnection !== undefined
+        ? new SqliteCatalogDefinitionStore(sqliteConnection)
+        : new MemoryCatalogDefinitionStore()
+      : undefined);
+  const catalogDefinitions =
+    catalogStore !== undefined
+      ? new CatalogDefinitionService({
+          store: catalogStore,
+          pipelineDefinitions: options.pipelineDefinitions ?? "files",
+          taskDefinitions: options.taskDefinitions ?? "files",
+          rootAccess: (owner, root) => ownerRoots.access(owner, root),
+        })
+      : undefined;
+  if (catalogDefinitions?.enabled) {
+    const roots: Array<{ owner: OwnerScope; root: string }> = [{ owner: hostOwner, root: defaultAgentProjectRoot(cwd) }];
+    for (const { owner, row } of await hostBootCall(() => store.listRegisteredProjectsAllOwners())) roots.push({ owner, root: row });
+    for (const { owner, root } of roots) {
+      await catalogDefinitions.sync(owner, root).catch(() => undefined);
+    }
+  }
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });
   const artifactStore = options.artifactStore ?? artifactStoreFromStore(rawStore) ?? memoryArtifactStore(bootLog);
   declaredArtifactStore = artifactStore;
@@ -898,6 +934,9 @@ export async function bootstrapStageflowHost(
     emailHost,
     channelHost: (owner) => channels.hostFor(owner),
     inboundEvents: () => inboundEvents,
+    ...(catalogDefinitions?.enabled
+      ? { syncCatalog: (owner: OwnerScope, projectRoot: string) => catalogDefinitions.sync(owner, projectRoot) }
+      : {}),
   });
   manager.onShutdown(() => {
     stopArtifactSearchRepair();
@@ -1215,6 +1254,7 @@ export async function bootstrapStageflowHost(
             ...(providerBoot !== undefined ? { providerBoot } : {}),
             ...(functionService ? { functionService } : {}),
             ...(functionInvoker ? { functionInvoker } : {}),
+            ...(catalogDefinitions ? { catalogDefinitions } : {}),
             cardRate,
             artifacts,
           },
@@ -1276,6 +1316,7 @@ export async function bootstrapStageflowHost(
         : {}),
       ...(functionService ? { functionService } : {}),
       ...(functionInvoker ? { functionInvoker } : {}),
+      ...(catalogDefinitions ? { catalogDefinitions } : {}),
       ...(providerBoot !== undefined ? { providerBoot } : {}),
       artifacts,
       cardRate,
@@ -1373,6 +1414,7 @@ export async function bootstrapStageflowHost(
     ownerRoots,
     ...(functionService ? { functionService } : {}),
     ...(functionInvoker ? { functionInvoker } : {}),
+    ...(catalogDefinitions ? { catalogDefinitions } : {}),
     ...(consumerIdentity ? { consumerIdentity } : {}),
     sandboxAdvertised,
     operatorHostSlot,

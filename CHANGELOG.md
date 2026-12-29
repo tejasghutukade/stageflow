@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `stageflow/host`: `createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })` keeps pipeline and task catalog files in `stores.catalog` (`CatalogDefinitionStore`). Files stay the source by default. With the store as the source, the Host writes an owned root's files from the store on sync (restoring a fresh disk, replacing a hand edit) and imports a file the store has never had once. The same files give the same pipeline revision hash from disk or from the store. Rows are owner-scoped. `MemoryCatalogDefinitionStore` and `SqliteCatalogDefinitionStore` pass `defineCatalogDefinitionStoreConformance`. See [Embedding a Host: Where pipeline and task definitions live](docs/embedding-a-host.md#where-pipeline-and-task-definitions-live). Publishing a revision to another Host, portable references and revision cleanup are not in this change; see [Hosted pipelines: remaining work](docs/hosted-pipelines.md).
+
 ## [0.73.63] - 2026-12-28
 
 ### Changed

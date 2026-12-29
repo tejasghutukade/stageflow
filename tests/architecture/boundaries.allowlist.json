@@ -84,6 +84,7 @@
     "src/browser/sessionSeed.ts",
     "src/browser/stageBrowserEnv.ts",
     "src/browser/stageHandoff.ts",
+    "src/catalog/definitionFiles.ts",
     "src/channels/config.ts",
     "src/channels/configWriter.ts",
     "src/channels/ledger.ts",

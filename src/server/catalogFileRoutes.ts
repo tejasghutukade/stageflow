@@ -10,13 +10,25 @@ import { isListableExtension, listCatalogFiles } from "../config/listCatalogFile
 import { listCatalogRootsForApi } from "./healthSurfaces.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json } from "./routeSupport.js";
 import type { WorkspaceCatalogState } from "../project/workspaceCatalog.js";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { getRequestOwner } from "../owner/context.js";
+
+async function syncCatalogRoot(service: CatalogDefinitionService | undefined, root: string): Promise<void> {
+  if (!service?.enabled) return;
+  await service.sync(getRequestOwner(), root);
+}
+
+async function captureCatalogRoot(service: CatalogDefinitionService | undefined, root: string): Promise<void> {
+  if (!service?.enabled) return;
+  await service.capture(getRequestOwner(), root);
+}
 
 export async function handleCatalogFileRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string; workspaceCatalogState: WorkspaceCatalogState; memories?: MemoryStorePort },
+  deps: { store: RunStore; cwd: string; workspaceCatalogState: WorkspaceCatalogState; memories?: MemoryStorePort; catalogDefinitions?: CatalogDefinitionService },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -112,6 +124,7 @@ export async function handleCatalogFileRoutes(
         });
         return true;
       }
+      await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, validateCwd));
       const result = await runsGetCall(() => validateCatalog({
         scope,
         cwd: validateCwd,
@@ -142,7 +155,8 @@ export async function handleCatalogFileRoutes(
     }
     const projectRoot = url.searchParams.get("project_root") ?? undefined;
     try {
-      const { roots } = await runsGetCall(() => resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot));
+      const { roots, wireRoot } = await runsGetCall(() => resolveCatalogStartInput({ store, bootCwd: cwd }, projectRoot));
+      await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, wireRoot.path));
       const result = await runsGetCall(() => readCatalogFile({
         inputPath: relPath,
         projectRoot,
@@ -175,6 +189,7 @@ export async function handleCatalogFileRoutes(
         { store, bootCwd: cwd },
         url.searchParams.get("project_root") ?? undefined,
       ));
+      await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, wireRoot.path));
       const listed = await runsGetCall(() => listCatalogFiles(wireRoot.path, ext));
       json(res, 200, { project_root: wireRoot.project_root, ext, files: listed.files, truncated: listed.truncated });
       return true;
@@ -221,6 +236,7 @@ export async function handleCatalogFileRoutes(
         { store, bootCwd: cwd },
         writeRoot,
       ));
+      await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, wireRoot.path));
       const result = await runsGetCall(() => writeCatalogFile({
         inputPath: relPath,
         content: catalogContent,
@@ -241,6 +257,7 @@ export async function handleCatalogFileRoutes(
         });
         return true;
       }
+      await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, wireRoot.path));
       json(res, 200, {
         path: result.path,
         content: result.content,

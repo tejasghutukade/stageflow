@@ -153,6 +153,9 @@ export type UiServerOptions = {
   webChat?: StageflowHostOptions["webChat"];
   agentDefinitions?: StageflowHostOptions["agentDefinitions"];
   functionDefinitions?: StageflowHostOptions["functionDefinitions"];
+  catalogStore?: StageflowHostOptions["catalogStore"];
+  pipelineDefinitions?: StageflowHostOptions["pipelineDefinitions"];
+  taskDefinitions?: StageflowHostOptions["taskDefinitions"];
   blobs?: StageflowHostOptions["blobs"];
   modelAccess?: StageflowHostOptions["modelAccess"];
   ownerResolver?: StageflowHostOptions["ownerResolver"];
@@ -288,6 +291,7 @@ export type OperatorRouteDeps = {
   timers?: HostTimers;
   /** Shared with MCP when set by bootstrap. */
   functionService?: import("../functions/service.js").FunctionService;
+  catalogDefinitions?: import("../catalog/definitionService.js").CatalogDefinitionService;
   /** Shared with MCP when set by bootstrap. */
   functionInvoker?: import("../functions/invoke.js").FunctionInvoker;
   /** Bootstrap fills this once the operator host exists, so evals can run against it. */
@@ -778,15 +782,24 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           await handleProjectRoutes(req, method, pathname, {
             store,
             ownerRoots,
-            ...(deps.functionService?.definitionSource === "store"
-              ? { onRegistered: async (root: string) => { await deps.functionService!.list(root).catch(() => undefined); } }
+            ...(deps.functionService?.definitionSource === "store" || deps.catalogDefinitions?.enabled
+              ? {
+                  onRegistered: async (root: string) => {
+                    if (deps.functionService?.definitionSource === "store") {
+                      await deps.functionService.list(root).catch(() => undefined);
+                    }
+                    if (deps.catalogDefinitions?.enabled) {
+                      await deps.catalogDefinitions.sync(getRequestOwner(), root).catch(() => undefined);
+                    }
+                  },
+                }
               : {}),
           }, res, json)
         ) return true;
         if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog }, res, json)) return true;
         const memories = deps.memories ? { memories: deps.memories.store } : {};
-        if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories }, res, json)) return true;
-        if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories }, res, json)) return true;
+        if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
+        if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories }, res, json)) return true;
         if (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
         if (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) return true;
@@ -970,6 +983,7 @@ async function launchUiServer(
           ...(boot.timers ? { timers: boot.timers } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
+          ...(boot.catalogDefinitions ? { catalogDefinitions: boot.catalogDefinitions } : {}),
           artifacts: boot.artifacts,
           cardRate: boot.cardRate,
           workspaceCatalogState: boot.workspaceCatalogState,

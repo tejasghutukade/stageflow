@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -175,6 +176,9 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
         memoryStoreOption(deps),
       ),
     );
+    if (published.ok && deps.catalogDefinitions?.enabled) {
+      await authorDep(() => deps.catalogDefinitions!.capture(getRequestOwner(), projectRoot));
+    }
     if (!published.ok) {
       return textResult(
         {
@@ -329,6 +333,9 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
             true,
           );
         }
+        if (deps.catalogDefinitions?.enabled) {
+          await authorDep(() => deps.catalogDefinitions!.capture(getRequestOwner(), stageTarget.path));
+        }
         return textResult({ ...result.stage, ...projectFields(stageTarget) });
       }
       if (value.content !== undefined) {
@@ -359,6 +366,9 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
               },
               true,
             );
+          }
+          if (deps.catalogDefinitions?.enabled) {
+            await authorDep(() => deps.catalogDefinitions!.capture(getRequestOwner(), rootDir));
           }
           return textResult({
             path: result.path,
@@ -441,6 +451,9 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           const taskTarget = await authorDep(() => resolveWriteTarget(deps, value.project_root));
           const result = await authorDep(() => createTask(taskTarget.path, taskParsed));
           if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
+          if (deps.catalogDefinitions?.enabled) {
+            await authorDep(() => deps.catalogDefinitions!.capture(getRequestOwner(), taskTarget.path));
+          }
           return textResult({ task: result.task, ...projectFields(taskTarget) });
         }
         const merged = standaloneUpdateTaskBody(value);
@@ -462,6 +475,9 @@ export function registerPipelineAuthorTools(server: McpServer, deps: McpToolDeps
           }),
         );
         if (!result.ok) return textResult({ error: result.error, status: result.status }, true);
+        if (deps.catalogDefinitions?.enabled) {
+          await authorDep(() => deps.catalogDefinitions!.capture(getRequestOwner(), updateTarget.path));
+        }
         return textResult({ task: result.task, ...projectFields(updateTarget) });
       }
       const taskArgs = {

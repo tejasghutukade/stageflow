@@ -38,6 +38,7 @@ export type McpToolDeps = {
   /** Which owner each project root belongs to. Absent: every call acts on the Host's default agent root, as on a one-owner Host. */
   ownerRoots?: OwnerRoots;
   functionService?: FunctionService;
+  catalogDefinitions?: import("../catalog/definitionService.js").CatalogDefinitionService;
   functionInvoker?: FunctionInvoker;
   agentChat?: AgentChatController;
   agentConversationBackend?: ConversationBackend;
