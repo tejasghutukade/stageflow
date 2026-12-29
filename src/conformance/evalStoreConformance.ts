@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EvalStoreError } from "../evals/storeError.js";
 import type { EvalStorePort } from "../evals/storePort.js";
 import type { CreateEvalRunInput, EvalResultInput } from "../evals/storeTypes.js";
 import type { SuggestionInput } from "../evals/triage/types.js";
@@ -65,7 +66,13 @@ function suggestion(caseId: string, extra: Partial<SuggestionInput> = {}): Sugge
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
 
 async function expectCode(promise: Promise<unknown>, code: string): Promise<void> {
-  await expect(promise).rejects.toMatchObject({ code });
+  const error = await promise.then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  // The HTTP routes and MCP tools recognise a store failure by this class.
+  expect(error).toBeInstanceOf(EvalStoreError);
+  expect((error as EvalStoreError).code).toBe(code);
 }
 
 /**

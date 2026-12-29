@@ -4,7 +4,9 @@ import {
   assertSettableChannel,
   CatalogChannelError,
   channelTargetKey,
+  compareChannelNames,
   describeChannelTarget,
+  revisionStorageFailed,
   type ChannelRecord,
   type ChannelRevision,
   type ChannelTarget,
@@ -47,7 +49,11 @@ export class MemoryRevisionStore implements RevisionStore {
       return found !== undefined && found.revision.key.entry === target.entry;
     }
     if (typeof revision !== "number" || !Number.isInteger(revision)) return false;
-    return this.agentRevisionExists(owner, target.projectKey, target.agentId, revision);
+    try {
+      return await this.agentRevisionExists(owner, target.projectKey, target.agentId, revision);
+    } catch {
+      throw revisionStorageFailed();
+    }
   }
 
   private channelMap(owner: OwnerScope, target: ChannelTarget): Map<string, ChannelRecord> {
@@ -85,7 +91,7 @@ export class MemoryRevisionStore implements RevisionStore {
 
   async listChannels(owner: OwnerScope, target: ChannelTarget): Promise<ChannelRecord[]> {
     return [...this.channelMap(owner, target).values()]
-      .sort((a, b) => a.channel.localeCompare(b.channel))
+      .sort((a, b) => compareChannelNames(a.channel, b.channel))
       .map((record) => ({ ...record }));
   }
 }

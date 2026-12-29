@@ -18,7 +18,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `OwnerScope` | n/a | `ownerScope`, `LOCAL_OWNER`, `sameOwner`, `OwnerScopeError` |
 | `BlobStore` | `MemoryBlobStore` | `parseBlobKey`, `parseObjectKey`, `blobKeySegments`, `pageKeys`, `readBlobBytes`, `BlobStoreError` |
 | `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` (pass `{ runs: memoryRunStore }` so it knows the runs a `MemoryRunStore` holds; otherwise call `registerRun`) | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
-| `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `CatalogChannelError` |
+| `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `compareChannelNames` (the byte order `listChannels` returns), `CatalogChannelError`, `revisionStorageFailed` (the `revision.storage_failed` error a store throws instead of a raw driver error) |
 | `CatalogDefinitionStore` | `MemoryCatalogDefinitionStore` | `CatalogPath`, `catalogPath` (validates a path; a store must refuse one outside the project), `CatalogSourceError` |
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
@@ -30,7 +30,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `WorkspaceSnapshots` | `MemoryWorkspaceSnapshots` | `WorkspaceSnapshotError` |
 | `AgentStorePort` | `MemoryAgentStore` | Agent row and patch types (`AgentSession`, `AgentTurn`, `StartTurnInput`, …) |
 | `ArtifactStorePort` | `MemoryArtifactStore` (takes `isEvalSession`, since it holds no agent sessions) | Artifact row and query types, and the [artifact rules](#build-an-artifact-store) a store applies to its own rows |
-| `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, …) and `EvalScope` |
+| `EvalStorePort` | `MemoryEvalStore` | Eval row, input and query types (`EvalRunRow`, `EvalResultWithGrades`, `CreateEvalRunInput`, `SuggestionInput`, `SuggestionRow`, …) and `EvalScope`; `EvalStoreError` (with `EvalErrorCode`), which a store must throw because the HTTP routes and MCP tools recognise that class; `EVAL_LIMITS`, `BUCKET_TAG_PREFIX` |
 | `FunctionStorePort` | `MemoryFunctionStore` | Function definition, revision, pin and invocation history types (`FunctionDefinitionRow`, `FunctionRevision`, `FunctionPin`, `FunctionInvocationView`, …) |
 | `A2aStorePort` | `MemoryA2aStore` | A2A task, artifact and message types (`A2aTaskRow`, `A2aArtifactRow`, `A2aFinishTask`, `A2aRemovedTask`, …). Artifact rows carry the blob key their content was written under; a row written before 0.73.40 has none and names a file in `content_path` |
 | `MemoryStorePort` | `InMemoryMemoryStore`; `createFileMemoryStore(home)` is the folders a local Host keeps | `MemoryMeta`, `MemoryCard`, `MemoryText`. Storage only: Core checks ids, sizes and the card limit before a call reaches the store |

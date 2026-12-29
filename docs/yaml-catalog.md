@@ -1599,6 +1599,7 @@ Email trigger rules take the same `revision` or `channel` field in their JSON bo
 | `channel.reserved` | Publishing to `latest` |
 | `channel.invalid_name` | A channel name other than lowercase letters, digits, `.`, `_` and `-` (at most 64 characters) |
 | `revision.not_found` | Publishing a revision that is not stored for the target. A pipeline hash must have been compiled from the same pipeline file |
+| `revision.storage_failed` | The revision store could not read or write its storage |
 
 ## Evals (`*.eval.yaml`) {#evals-eval-yaml}
 

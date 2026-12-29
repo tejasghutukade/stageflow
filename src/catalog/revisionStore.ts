@@ -24,7 +24,11 @@ export const LATEST_CHANNEL = "latest";
 
 const CHANNEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-export type CatalogChannelErrorCode = "channel.reserved" | "channel.invalid_name" | "revision.not_found";
+export type CatalogChannelErrorCode =
+  | "channel.reserved"
+  | "channel.invalid_name"
+  | "revision.not_found"
+  | "revision.storage_failed";
 
 export class CatalogChannelError extends Error {
   constructor(
@@ -34,6 +38,11 @@ export class CatalogChannelError extends Error {
     super(message);
     this.name = "CatalogChannelError";
   }
+}
+
+/** What a RevisionStore throws when its storage fails. It takes no cause: a driver error can carry SQL, hashes or source text. */
+export function revisionStorageFailed(): CatalogChannelError {
+  return new CatalogChannelError("revision.storage_failed", "The revision store could not read or write its storage");
 }
 
 /** Throws a CatalogChannelError when `channel` can't be set. */
@@ -57,6 +66,16 @@ export function describeChannelTarget(target: ChannelTarget): string {
   return target.kind === "pipeline" ? `pipeline ${target.entry}` : `agent ${target.agentId}`;
 }
 
+/** Byte order of channel names, the order `listChannels` returns. */
+export function compareChannelNames(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Every method may throw CatalogChannelError `revision.storage_failed` when the storage fails or holds
+ * a row it can't read. Its message and properties carry no SQL, values, hashes or source text; a store never lets a
+ * raw driver error through. `revisionStorageFailed()` builds it.
+ */
 export interface RevisionStore {
   /** Idempotent: a second put with the same hash is a no-op and keeps the first stored body. */
   putPipelineRevision(owner: OwnerScope, revision: PipelineRevision, sources: RevisionSources): Promise<void>;
@@ -70,6 +89,6 @@ export interface RevisionStore {
    */
   setChannel(owner: OwnerScope, target: ChannelTarget, channel: string, revision: ChannelRevision): Promise<ChannelRecord>;
   getChannel(owner: OwnerScope, target: ChannelTarget, channel: string): Promise<ChannelRecord | undefined>;
-  /** Stored channels, sorted by name. `latest` is not listed. */
+  /** Stored channels, sorted by name in byte order (not by locale). `latest` is not listed. */
   listChannels(owner: OwnerScope, target: ChannelTarget): Promise<ChannelRecord[]>;
 }

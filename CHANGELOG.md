@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.67] - 2026-12-29
+
+### Added
+- `stageflow/kernel` exports `EvalStoreError`, `EvalErrorCode`, `EVAL_LIMITS`, `BUCKET_TAG_PREFIX`, `SuggestionInput` and `SuggestionRow`, so an eval store built outside Core can throw the class the HTTP routes and MCP tools recognise. ([#261](https://github.com/tejasghutukade/stageflow/issues/261))
+- **`RevisionStore`**: new `CatalogChannelError` code `revision.storage_failed` for a storage failure, with `revisionStorageFailed()` to build it. Any method may throw it, and it carries no SQL, values, hashes or source text. Core's stores throw it instead of a raw error. Publishing or listing channels (`sf publish`, `/api/channels`, MCP `publish_channel`) reports it with that code (HTTP `500`); a store failure while publishing a pipeline's files was reported as `pipeline.invalid`. ([#261](https://github.com/tejasghutukade/stageflow/issues/261))
+
+### Changed
+- **`RevisionStore`**: `listChannels` returns names in byte order. `MemoryRevisionStore` used locale order; the SQLite store is unchanged. `stageflow/kernel` exports `compareChannelNames`. Breaking for another implementation that sorts differently: `defineRevisionStoreConformance` checks the order. ([#261](https://github.com/tejasghutukade/stageflow/issues/261))
+- `defineEvalStoreConformance` checks that a store's coded errors are `EvalStoreError`, not only that the code matches. An implementation that throws its own class now fails it. ([#261](https://github.com/tejasghutukade/stageflow/issues/261))
+
 ## [0.73.66] - 2026-12-29
 
 ### Changed
