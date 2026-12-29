@@ -116,6 +116,45 @@ describe("consolidated authoring MCP tools", () => {
     });
   });
 
+  it("standalone write_task create and update round-trip binding fields", async () => {
+    await withAuthoringServer(async ({ base }) => {
+      const created = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "binding-task",
+        goal: "Try binding fields",
+        body: {
+          checkout: { branch: "feature/task" },
+          run_branch_template: "stageflow/run-<runId>",
+          git_identity: { name: "Bot", email: "bot@example.com" },
+        },
+      });
+      expect(created.isError).toBe(false);
+      const taskFile = path.join(
+        created.payload.project_path as string,
+        created.payload.task.path as string,
+      );
+      const yaml = await readFile(taskFile, "utf8");
+      expect(yaml).toContain("branch: feature/task");
+      expect(yaml).toContain("run_branch_template:");
+      expect(yaml).toContain("git_identity:");
+
+      const updated = await mcpCall(base, "write_task", {
+        mode: "update",
+        id: "binding-task",
+        goal: "Try binding fields",
+        patch: {
+          run_branch_template: "stageflow/flaky-<runId>",
+          git_identity: null,
+        },
+      });
+      expect(updated.isError).toBe(false);
+      const after = await readFile(taskFile, "utf8");
+      expect(after).toContain("flaky-<runId>");
+      expect(after).not.toContain("git_identity:");
+    });
+  });
+
   it("standalone write_task rejects unknown body keys", async () => {
     await withAuthoringServer(async ({ base }) => {
       const result = await mcpCall(base, "write_task", {

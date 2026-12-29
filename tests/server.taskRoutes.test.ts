@@ -113,6 +113,49 @@ describe("task HTTP routes", () => {
       expect(listed.tasks.map((task) => task.id)).toContain("my-task");
     }));
 
+  it("POST and PUT /api/tasks round-trip run_branch_template, git_identity and object checkout", () =>
+    withTaskService(async ({ root, baseUrl }) => {
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "bound-fields-task",
+          goal: "Ship it",
+          checkout: { branch: "feature/task" },
+          run_branch_template: "stageflow/run-<runId>",
+          git_identity: { name: "Bot", email: "bot@example.com" },
+        }),
+      });
+      expect(created.status).toBe(201);
+      const onDisk = await readFile(
+        path.join(workspaceCatalogPath(), "tasks/bound-fields-task.task.yaml"),
+        "utf8",
+      );
+      expect(onDisk).toContain("branch: feature/task");
+      expect(onDisk).toContain("run_branch_template:");
+      expect(onDisk).toContain("git_identity:");
+
+      const updated = await fetch(`${baseUrl}/api/tasks/bound-fields-task`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: "Ship it",
+          run_branch_template: null,
+          git_identity: null,
+        }),
+      });
+      expect(updated.status).toBe(200);
+      const after = await readFile(
+        path.join(workspaceCatalogPath(), "tasks/bound-fields-task.task.yaml"),
+        "utf8",
+      );
+      expect(after).not.toContain("run_branch_template:");
+      expect(after).not.toContain("git_identity:");
+      expect(after).toContain("branch: feature/task");
+      await expect(access(path.join(root, "tasks/bound-fields-task.task.yaml"))).rejects.toThrow();
+    }));
+
   it("POST and PUT /api/tasks round-trip input", () =>
     withTaskService(async ({ root, rootWire, baseUrl }) => {
       const created = await fetch(`${baseUrl}/api/tasks`, {

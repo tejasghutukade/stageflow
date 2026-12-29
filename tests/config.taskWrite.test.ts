@@ -70,6 +70,42 @@ describe("parseCreateTaskBody", () => {
       parseCreateTaskBody({ directory: "tasks", id: "x", goal: "g", input: "nope" }),
     ).toEqual({ ok: false, status: 400, error: "input must be an object" });
   });
+
+  it("accepts object checkout, run_branch_template and git_identity", () => {
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "bound-task",
+        goal: "Ship it",
+        checkout: { branch: "feature/x", base: "main" },
+        run_branch_template: "stageflow/run-<runId>",
+        git_identity: { name: "Bot", email: "bot@example.com" },
+      }),
+    ).toMatchObject({
+      checkout: { branch: "feature/x", base: "main" },
+      run_branch_template: "stageflow/run-<runId>",
+      git_identity: { name: "Bot", email: "bot@example.com" },
+    });
+  });
+
+  it("rejects invalid checkout and git_identity shapes", () => {
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "x",
+        goal: "g",
+        checkout: { branch: 1 },
+      }),
+    ).toEqual({ ok: false, status: 400, error: "checkout.branch must be a string" });
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "x",
+        goal: "g",
+        git_identity: "nope",
+      }),
+    ).toEqual({ ok: false, status: 400, error: "git_identity must be an object" });
+  });
 });
 
 describe("parseImportTaskBody", () => {
@@ -127,6 +163,43 @@ describe("createTask", () => {
       if (invalid.ok) return;
       expect(invalid.error).toMatch(/both repository and checkout/);
       await expect(access(path.join(root, "tasks/bound-both.task.yaml"))).rejects.toThrow();
+
+      const withFields = await createTask(root, {
+        directory: "tasks",
+        id: "repo-branch-task",
+        goal: "Ship it",
+        repository: "acme/api",
+        ref: "main",
+        run_branch_template: "stageflow/run-<runId>",
+        git_identity: { name: "Bot", email: "bot@example.com" },
+      });
+      expect(withFields.ok).toBe(true);
+      if (!withFields.ok) return;
+      const fieldsDisk = await readFile(path.join(root, "tasks/repo-branch-task.task.yaml"), "utf8");
+      expect(fieldsDisk).toContain("run_branch_template:");
+      expect(fieldsDisk).toContain("git_identity:");
+
+      const objectCheckout = await createTask(root, {
+        directory: "tasks",
+        id: "worktree-task",
+        goal: "Ship it",
+        checkout: { branch: "feature/task" },
+      });
+      expect(objectCheckout.ok).toBe(true);
+      if (!objectCheckout.ok) return;
+      const checkoutDisk = await readFile(path.join(root, "tasks/worktree-task.task.yaml"), "utf8");
+      expect(checkoutDisk).toContain("branch: feature/task");
+
+      const conflict = await createTask(root, {
+        directory: "tasks",
+        id: "bound-object",
+        goal: "Ship it",
+        checkout: { branch: "feature/x" },
+        repository: "acme/api",
+        ref: "main",
+      });
+      expect(conflict).toMatchObject({ ok: false, status: 400 });
+      await expect(access(path.join(root, "tasks/bound-object.task.yaml"))).rejects.toThrow();
     }));
 });
 
@@ -139,6 +212,33 @@ describe("parseUpdateTaskBody", () => {
     expect(parseUpdateTaskBody({ goal: "g", input: null })).toMatchObject({
       goal: "g",
       input: null,
+    });
+  });
+
+  it("accepts extended task fields and null to drop them", () => {
+    expect(
+      parseUpdateTaskBody({
+        goal: "g",
+        checkout: { branch: "feature/x" },
+        run_branch_template: "stageflow/run-<runId>",
+        git_identity: { name: "Bot" },
+      }),
+    ).toMatchObject({
+      checkout: { branch: "feature/x" },
+      run_branch_template: "stageflow/run-<runId>",
+      git_identity: { name: "Bot" },
+    });
+    expect(
+      parseUpdateTaskBody({
+        goal: "g",
+        checkout: null,
+        run_branch_template: null,
+        git_identity: null,
+      }),
+    ).toMatchObject({
+      checkout: null,
+      run_branch_template: null,
+      git_identity: null,
     });
   });
 });
@@ -200,7 +300,8 @@ describe("updateTask", () => {
           taskId: "my-task",
           input: {
             goal: "A new goal",
-            optional: { checkout: "local", repository: "acme/api", ref: "main" },
+            optional: { repository: "acme/api", ref: "main" },
+            checkout: "local",
           },
           projectRootFilter: rootWire,
         });
@@ -208,6 +309,39 @@ describe("updateTask", () => {
         const restored = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
         expect(restored).toContain("# operator note");
         expect(restored).not.toContain("repository:");
+
+        const seeded = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "A new goal",
+            optional: {},
+            run_branch_template: "stageflow/run-<runId>",
+            git_identity: { name: "Bot", email: "bot@example.com" },
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(seeded.ok).toBe(true);
+        if (!seeded.ok) return;
+        let disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).toContain("run_branch_template:");
+        expect(disk).toContain("git_identity:");
+
+        const dropped = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "A new goal",
+            optional: {},
+            run_branch_template: null,
+            git_identity: null,
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(dropped.ok).toBe(true);
+        disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).not.toContain("run_branch_template:");
+        expect(disk).not.toContain("git_identity:");
       } finally {
         await rm(storeRoot, { recursive: true, force: true });
       }

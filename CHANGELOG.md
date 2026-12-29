@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.61] - 2026-12-28
+
+### Fixed
+- Standalone MCP `write_task` (omit `path`) and REST `POST`/`PUT /api/tasks` now read and write `run_branch_template`, `git_identity`, and object-form `checkout`, matching task YAML the loader already accepts. ([#340](https://github.com/tejasghutukade/stageflow/issues/340))
+
 ## [0.73.59] - 2026-12-28
 
 ### Changed
