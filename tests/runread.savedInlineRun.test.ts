@@ -2,6 +2,10 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
+import { agentProjectKey } from "../src/agents/store.js";
+import { realProjectRoot } from "../src/agents/projectRoot.js";
+import { CatalogDefinitionService } from "../src/catalog/definitionService.js";
+import { MemoryCatalogDefinitionStore } from "../src/catalog/memoryDefinitionStore.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 import { globalStageflowHome } from "../src/project/globalHome.js";
 import { readRunCatalogSnapshot } from "../src/runread/runCatalogSnapshot.js";
@@ -15,7 +19,13 @@ import { waitFor } from "./helpers/waitFor.js";
 const IO = { input: { schema: { type: "object" } }, output: { schema: { type: "object" } } };
 
 describe("a real inline run", () => {
-  it("shows its snapshot, saves to the catalog and runs from the saved files", async () => {
+  it.each(["files", "store"] as const)("is viewed, saved and run again with %s definitions", async (source) => {
+    const definitions = new MemoryCatalogDefinitionStore();
+    const catalogDefinitions = new CatalogDefinitionService({
+      store: definitions,
+      pipelineDefinitions: source,
+      taskDefinitions: source,
+    });
     await withIsolatedHome(async () => {
       const home = globalStageflowHome();
       await mkdir(home, { recursive: true });
@@ -59,8 +69,12 @@ describe("a real inline run", () => {
       expect(snapshot.files.map((file) => file.path)).toContain("pipelines/one-off.pipeline.yaml");
       expect(snapshot.files.map((file) => file.path)).not.toContain("_inline.pipeline.yaml");
 
-      const saved = await saveRunCatalog(store, LOCAL_OWNER, runId, {}, { bootCwd: project });
+      const saved = await saveRunCatalog(store, LOCAL_OWNER, runId, {}, { bootCwd: project, catalogDefinitions });
       if (!saved.ok) throw new Error(saved.error);
+      const stored = await definitions.listFiles(LOCAL_OWNER, agentProjectKey(realProjectRoot(project)));
+      for (const file of [saved.pipeline_path, saved.task_path]) {
+        expect(stored.includes(file as never)).toBe(source === "store");
+      }
       await start({ pipeline: saved.pipeline_path, task: saved.task_path });
     });
   });

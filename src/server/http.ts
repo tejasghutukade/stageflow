@@ -799,7 +799,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
               : {}),
           }, res, json)
         ) return true;
-        if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog }, res, json)) return true;
+        if (await handleRunControlRoutes(req, method, pathname, url, { store, manager, cwd, auditLog, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         const memories = deps.memories ? { memories: deps.memories.store } : {};
         if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;

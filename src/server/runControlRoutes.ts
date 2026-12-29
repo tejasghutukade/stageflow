@@ -1,3 +1,4 @@
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { STAGEFLOW_CLIENT_HEADER, telemetryOriginFromClientHeader } from "../telemetry/client.js";
@@ -23,7 +24,7 @@ export async function handleRunControlRoutes(
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; manager: RunManager; cwd: string; auditLog: Logger },
+  deps: { store: RunStore; manager: RunManager; cwd: string; auditLog: Logger; catalogDefinitions?: CatalogDefinitionService },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -526,7 +527,10 @@ export async function handleRunControlRoutes(
     if (typeof record.project_root === "string") parsed.project_root = record.project_root;
     try {
       const result = await runsGetCall(() =>
-        saveRunCatalog(store, getRequestOwner(), runId, parsed, { bootCwd: cwd }),
+        saveRunCatalog(store, getRequestOwner(), runId, parsed, {
+          bootCwd: cwd,
+          ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}),
+        }),
       );
       if (!result.ok) {
         const { ok: _ok, status, ...failure } = result;
