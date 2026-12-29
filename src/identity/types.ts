@@ -70,7 +70,7 @@ export type ConsumerRuntimeTool = {
 
 export class ConsumerAccessError extends Error {
   declare readonly _tag: "ConsumerAccessError";
-  constructor(readonly code: "identity.verification_required" | "identity.not_available" | "identity.setup_required" | "identity.conflict" | "identity.step_up_required") {
+  constructor(readonly code: "identity.verification_required" | "identity.not_available" | "identity.setup_required" | "identity.conflict" | "identity.replayed" | "identity.step_up_required") {
     super(code);
   }
 }

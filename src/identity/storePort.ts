@@ -16,9 +16,15 @@ import type { ChannelAssurance, ConsumerAuthority, ConsumerPermission } from "./
  * A multi-step write that must succeed or fail together is its own method. There is no
  * `transaction(fn)` and no database handle.
  *
- * One database file still belongs to one workspace. A call whose workspace does not match the
- * file throws. Rows are filtered by `owner_scope`, so two owners in that workspace do not see
- * each other.
+ * An implementation chooses which workspaces it accepts, and a call for one it does not accept throws
+ * before it reads or writes a row. Core's stores hold one workspace each: a SQLite file belongs to the
+ * first workspace that used it, whichever owner asks. A store may instead hold a workspace per owner, or
+ * any number. Rows belong to one owner and one workspace, and no call sees those of another.
+ *
+ * Each method is atomic. Calls that overlap give the same result as some order of them one at a time: a
+ * step-up token or an OIDC state is used once, an assertion is admitted once (the second attempt throws
+ * `ConsumerAccessError` with `identity.replayed`), and nothing granted from a session outlives its
+ * revocation. `createIdentityStore` builds an implementation from a store's own tables.
  */
 export interface IdentityStorePort {
   registerHandoff(owner: OwnerScope, workspaceId: string, connection: HandoffConnection): Promise<void>;
@@ -74,7 +80,7 @@ export interface IdentityStorePort {
   consumeStepUp(owner: OwnerScope, workspaceId: string, token: string): Promise<{ channelSessionId: string; agentId: string; accountId: string; principalId: string } | undefined>;
   elevateChannelSession(owner: OwnerScope, workspaceId: string, sessionId: string, assurance: SessionAssurance, until: number): Promise<void>;
   sessionProtection(owner: OwnerScope, workspaceId: string, sessionId: string): Promise<SessionProtection>;
-  /** Releases the database. Not scoped to one owner: the file is shared by the owners in it. */
+  /** Releases the database, after the calls already made. Not scoped to one owner: the file is shared by the owners in it. */
   close(): Promise<void>;
 }
 
