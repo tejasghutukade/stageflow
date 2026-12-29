@@ -23,6 +23,14 @@ function dispatch(dispatchKey: string, eventId = "event-1"): StoredEmailDispatch
   };
 }
 
+/** A dispatch no store can hold: it neither serialises nor clones. */
+function unstorable(dispatchKey: string): StoredEmailDispatch {
+  const value = dispatch(dispatchKey) as StoredEmailDispatch & { self?: unknown; fn?: unknown };
+  value.self = value;
+  value.fn = () => {};
+  return value;
+}
+
 function evaluation(eventId: string, ...dispatches: StoredEmailDispatch[]) {
   return { eventId, detectedAt: AT, dispatches };
 }
@@ -60,10 +68,14 @@ export function defineEmailTriggerStoreConformance(
 
     it("writes nothing when a dispatch of the evaluation cannot be stored", async () => {
       const store = await create();
-      const broken = dispatch("b");
-      (broken as { self?: unknown }).self = broken;
-      await expect(store.recordEvaluation(LOCAL_OWNER, evaluation("event-1", dispatch("a"), broken))).rejects.toThrow();
+      await expect(store.recordEvaluation(LOCAL_OWNER, evaluation("event-1", dispatch("a"), unstorable("b")))).rejects.toThrow();
       expect(await store.hasEvaluation(LOCAL_OWNER, "event-1")).toBe(false);
+      expect(await keys(store)).toEqual([]);
+    });
+
+    it("adds none of a batch when one dispatch cannot be stored", async () => {
+      const store = await create();
+      await expect(store.addDispatches(LOCAL_OWNER, [dispatch("a"), unstorable("b")])).rejects.toThrow();
       expect(await keys(store)).toEqual([]);
     });
 
@@ -98,6 +110,8 @@ export function defineEmailTriggerStoreConformance(
 
       await store.putRule(OTHER, { ...rule("shared"), version: 7 });
       expect(await store.recordEvaluation(OTHER, evaluation("event-1", dispatch("a")))).toBe(true);
+      await store.saveDispatch(OTHER, { ...dispatch("a"), status: "failed" });
+      expect(await store.getDispatch(LOCAL_OWNER, "a")).toEqual(dispatch("a"));
       await store.retireDispatches(OTHER, ["a"]);
       await store.deleteRule(OTHER, "shared");
       expect(await store.getRule(LOCAL_OWNER, "shared")).toEqual(rule("shared"));

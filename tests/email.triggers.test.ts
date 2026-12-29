@@ -11,6 +11,7 @@ import { EmailAccounts } from "../src/email/accounts.js";
 import { InMemoryEmailAdapter, LocalEmailAdapter } from "../src/email/adapter.js";
 import { EmailError, type EmailReceivedEvent } from "../src/email/port.js";
 import { EmailTriggers } from "../src/email/triggers.js";
+import type { EmailTriggerStorePort } from "../src/email/triggerStorePort.js";
 import { SqliteEmailTriggerStore } from "../src/runstore/sqlite/emailTriggerStore.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { SqliteRunStore } from "../src/runstore/sqlite/SqliteRunStore.js";
@@ -57,10 +58,11 @@ async function setup(maxConcurrent = 8, queue?: ConstructorParameters<typeof Ema
   let clock = new Date("2026-01-01T00:00:00Z");
   const options = { cwd, accounts, mailbox, store, manager, now: () => clock, queue };
   await mkdir(path.join(cwd, ".stageflow"), { recursive: true });
-  function create(checkpoint?: ConstructorParameters<typeof EmailTriggers>[0]["checkpoint"]): EmailTriggers {
+  function create(checkpoint?: ConstructorParameters<typeof EmailTriggers>[0]["checkpoint"],
+    wrap: (store: SqliteEmailTriggerStore) => EmailTriggerStorePort = store => store): EmailTriggers {
     const triggerStore = new SqliteEmailTriggerStore(path.join(cwd, ".stageflow", "email-triggers.db"), LOCAL_OWNER);
     const triggers = new EmailTriggers({
-  ownerResolver: localOwnerResolver, triggerStore, owner: LOCAL_OWNER, ...options, checkpoint });
+  ownerResolver: localOwnerResolver, triggerStore: wrap(triggerStore), owner: LOCAL_OWNER, ...options, checkpoint });
     cleanup.push(async () => { await triggers.stop(); triggerStore.close(); }); return triggers;
   }
   const triggers = create();
@@ -562,6 +564,29 @@ describe("trigger retry limits and shutdown", () => {
     } finally { db.exec("DROP TRIGGER fail_update"); db.close(); release(); }
     await recovering; s.clock("2026-01-01T00:00:01Z"); await triggers.recover(); await s.complete();
     expect((await triggers.history())[0]).toMatchObject({ status: "started", runId: expect.any(String) }); expect(await s.store.listRuns(LOCAL_OWNER)).toHaveLength(1);
+  });
+
+  it("starts nothing for an account disabled and restored while the last store read is pending", async () => {
+    const s = await setup(); await s.triggers.stop();
+    let armed = false;
+    let held = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const triggers = s.create(async point => { if (point === "beforeRun") armed = true; }, store => {
+      const read = store.getRule.bind(store);
+      store.getRule = async (owner, id) => {
+        if (armed) { armed = false; held = true; await gate; }
+        return read(owner, id);
+      };
+      return store;
+    });
+    await triggers.create(s.rule); await triggers.accept(s.event()); const recovering = triggers.recover();
+    await expect.poll(() => held).toBe(true);
+    s.accounts.update(s.account.accountId, { enabled: false });
+    s.accounts.update(s.account.accountId, { enabled: true });
+    release(); await recovering;
+    expect(await triggers.history()).toMatchObject([{ status: "suspended", code: "EMAIL_TRIGGER_ACCOUNT_CHANGED" }]);
+    expect(await s.store.listRuns(LOCAL_OWNER)).toEqual([]);
   });
 
   it("exposes queue health and resume and cancel controls through the HTTP host", async () => {

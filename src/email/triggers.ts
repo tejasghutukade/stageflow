@@ -51,6 +51,13 @@ const ruleInput = z.object({
   includeBody: z.boolean().default(false),
   bodyLimit: z.number().int().min(1).max(32768).default(8192),
 }).strict();
+type SchemaRule = z.output<typeof ruleInput> & { triggerId: string; version: number; activeAfter: string };
+type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
+type Expect<T extends true> = T;
+/** Fails typecheck when `ruleInput` and the stored rule type drift apart. Keys are compared for optional fields. */
+export type RuleTypeMatchesSchema = Expect<
+  Same<SchemaRule, EmailTriggerRule>
+> & Expect<Same<keyof SchemaRule, keyof EmailTriggerRule>> & Expect<Same<keyof SchemaRule["task"], keyof EmailTriggerRule["task"]>>;
 const queueInput = z.object({
   maxPending: z.number().int().min(1).max(100000).default(10000),
   workers: z.number().int().min(1).max(32).default(4),

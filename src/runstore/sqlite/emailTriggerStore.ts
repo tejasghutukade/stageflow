@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { EmailEvaluation, EmailTriggerRule, EmailTriggerStorePort, StoredEmailDispatch } from "../../email/triggerStorePort.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
@@ -135,7 +135,8 @@ export class SqliteEmailTriggerStore implements EmailTriggerStorePort {
 
 /**
  * The Host's default store: one database per project root under `$STAGEFLOW_HOME`. A project that still has
- * `.stageflow/email-triggers.db` is copied from it once; the old file is left in place.
+ * `.stageflow/email-triggers.db` is copied from it once. The old file is left in place, with a marker beside it so
+ * a later `$STAGEFLOW_HOME` starts empty instead of bringing back rules that were since changed or deleted.
  */
 export function openHostEmailTriggerStore(homeDir: string, projectRoot: string, legacyOwner: OwnerScope): SqliteEmailTriggerStore {
   const root = path.resolve(projectRoot);
@@ -143,8 +144,13 @@ export function openHostEmailTriggerStore(homeDir: string, projectRoot: string, 
   const file = path.join(directory, `${createHash("sha256").update(root).digest("hex").slice(0, 32)}.db`);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const legacy = path.join(storeRootFor(root), "email-triggers.db");
-  if (!existsSync(file) && existsSync(legacy)) copyDatabase(legacy, file);
-  return new SqliteEmailTriggerStore(file, legacyOwner);
+  const marker = `${legacy}.imported`;
+  const unmarked = existsSync(legacy) && !existsSync(marker);
+  if (unmarked && !existsSync(file)) copyDatabase(legacy, file);
+  const store = new SqliteEmailTriggerStore(file, legacyOwner);
+  // Written when the destination already exists too: a start may have stopped between the copy and the marker.
+  if (unmarked) writeFileSync(marker, "", { mode: 0o600 });
+  return store;
 }
 
 function copyDatabase(from: string, to: string): void {

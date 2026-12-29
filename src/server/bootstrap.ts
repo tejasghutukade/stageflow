@@ -224,9 +224,9 @@ export type StageflowHostOptions = {
   /** Durable timers for schedule triggers, GitHub polls and agent schedules. Default: SQLite, or memory without it. */
   timerStore?: TimerStore;
   /** Webhook and agent delivery dedupe. Default: SQLite, or memory without it. */
+  inboundEvents?: InboundEventStore;
   /** Email trigger rules and dispatches. Default: SQLite under the global home, or memory with an injected run store that has none. */
   emailTriggerStore?: EmailTriggerStorePort;
-  inboundEvents?: InboundEventStore;
   /** Artifact rows for every artifact path. Default: SQLite, or memory without it (logged once at boot). */
   artifactStore?: ArtifactStorePort;
   /** Agent definitions, revisions, sessions and turns. Default: SQLite; without SQLite and without it the Host has no agents. */

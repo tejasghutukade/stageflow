@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { defineEmailTriggerStoreConformance } from "../src/conformance/emailTriggerStoreConformance.js";
 import { MemoryEmailTriggerStore } from "../src/email/memoryTriggerStore.js";
 import { createHost } from "../src/host/index.js";
-import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
+import { LOCAL_OWNER, ownerScope } from "../src/owner/ownerScope.js";
 import { openHostEmailTriggerStore, SqliteEmailTriggerStore } from "../src/runstore/sqlite/emailTriggerStore.js";
 
 const opened: SqliteEmailTriggerStore[] = [];
@@ -28,7 +28,7 @@ describe("Host default email trigger store", () => {
     return created;
   }
 
-  it("copies a project's unowned database once, keeping order, and leaves it in place", async () => {
+  it("copies a project's unowned database once for any home, keeping order, and leaves it in place", async () => {
     const home = directory();
     const project = directory();
     mkdirSync(path.join(project, ".stageflow"));
@@ -47,18 +47,26 @@ describe("Host default email trigger store", () => {
     `);
     legacy.close();
 
-    const store = openHostEmailTriggerStore(home, project, LOCAL_OWNER);
+    const tenant = ownerScope("tenant");
+    const store = openHostEmailTriggerStore(home, project, tenant);
     opened.push(store);
-    expect(await store.listRules(LOCAL_OWNER)).toEqual([{ triggerId: "rule" }]);
-    expect(await store.hasEvaluation(LOCAL_OWNER, "event")).toBe(true);
-    expect((await store.listDispatches(LOCAL_OWNER)).map(value => value.dispatchKey)).toEqual(["b", "a"]);
-    expect(await store.isHandled(LOCAL_OWNER, "done")).toBe(true);
-    await store.deleteRule(LOCAL_OWNER, "rule");
+    expect(await store.listRules(LOCAL_OWNER)).toEqual([]);
+    expect(await store.listDispatches(LOCAL_OWNER)).toEqual([]);
+    expect(await store.listRules(tenant)).toEqual([{ triggerId: "rule" }]);
+    expect(await store.hasEvaluation(tenant, "event")).toBe(true);
+    expect((await store.listDispatches(tenant)).map(value => value.dispatchKey)).toEqual(["b", "a"]);
+    expect(await store.isHandled(tenant, "done")).toBe(true);
+    await store.deleteRule(tenant, "rule");
 
-    const again = openHostEmailTriggerStore(home, project, LOCAL_OWNER);
+    const again = openHostEmailTriggerStore(home, project, tenant);
     opened.push(again);
-    expect(await again.listRules(LOCAL_OWNER)).toEqual([]);
+    expect(await again.listRules(tenant)).toEqual([]);
     expect(existsSync(legacyFile)).toBe(true);
+
+    const moved = openHostEmailTriggerStore(directory(), project, tenant);
+    opened.push(moved);
+    expect(await moved.listRules(tenant)).toEqual([]);
+    expect(await moved.listDispatches(tenant)).toEqual([]);
     expect(existsSync(path.join(home, "email-triggers"))).toBe(true);
   });
 
