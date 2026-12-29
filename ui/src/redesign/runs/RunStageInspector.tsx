@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE } from "../../runActionCopy";
 import type { ReactNode } from "react";
 import {
   LuArrowRight,
@@ -299,6 +300,7 @@ export function RunStageInspector({
             type="button"
             className={ACTION_ROW}
             disabled={retryBusy || retryDisabled}
+            title={RETRY_STAGE_TITLE}
             onClick={() => onRetry(stageId)}
           >
             <LuRotateCcw className="size-3.5 text-[#8b8f98]" aria-hidden />

@@ -1,3 +1,4 @@
+import { RETRY_STAGE_TITLE } from "../runActionCopy";
 import {
   useLayoutEffect,
   useRef,
@@ -764,6 +765,7 @@ function NodeStatusAction({
   cy,
   busy,
   label,
+  title = label,
   onActivate,
 }: {
   kind: "retry" | "abandon" | "resume";
@@ -771,6 +773,7 @@ function NodeStatusAction({
   cy: number;
   busy: boolean;
   label: string;
+  title?: string;
   onActivate?: () => void;
 }) {
   const onClick = (event: MouseEvent) => {
@@ -795,7 +798,7 @@ function NodeStatusAction({
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
-      <title>{label}</title>
+      <title>{title}</title>
       <circle className="action-bg" cx={cx} cy={cy} r={11} />
       {kind === "retry" ? (
         <path
@@ -979,6 +982,7 @@ function NodeStatusColumn({
           cy={retryY}
           busy={busy}
           label={retryLabel}
+          title={RETRY_STAGE_TITLE}
           onActivate={onRetry}
         />
       ) : null}

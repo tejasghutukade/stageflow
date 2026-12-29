@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Start fresh / `from_run`** copies run-supplied skills from the source run workspace into the new run and returns `run_skills_unavailable` when they are missing or no longer match what was sent. A stage that uses a run-supplied skill no longer cuts its run manifest entry down to `SKILL.md`. Console tooltips and MCP/docs clarify that stage **retry** keeps the run's pinned revision while **Start fresh** uses the current pipeline file (stored inline body when applicable). ([#346](https://github.com/tejasghutukade/stageflow/issues/346))
+
 ## [0.73.64] - 2026-12-29
 
 ### Added

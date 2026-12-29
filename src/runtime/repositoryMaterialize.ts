@@ -51,6 +51,7 @@ export type StartFailureCode =
   | "skills_invalid_path"
   | "skills_missing_skill_md"
   | "skills_payload_too_large"
+  | "run_skills_unavailable"
   | "missing_tool"
   | "tool_version_mismatch"
   | "unknown_version"

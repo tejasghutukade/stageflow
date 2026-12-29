@@ -49,6 +49,7 @@ export const NETWORK_ERROR_CODES = [
   "skills_invalid_path",
   "skills_missing_skill_md",
   "skills_payload_too_large",
+  "run_skills_unavailable",
   "pinned_sha_unavailable",
   "store_integrity_failed",
   "store_unsupported_filesystem",

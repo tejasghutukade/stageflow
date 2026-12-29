@@ -449,6 +449,9 @@ export function withSkillEntry(
 ): RunManifestV1 {
   const skills = [...manifest.skills];
   const idx = skills.findIndex((s) => s.name === skill.name);
+  // A run-supplied entry lists the whole pack as sent; a stage opening it only sees SKILL.md.
+  // Start fresh copies from this list, so it is never overwritten.
+  if (skills[idx]?.origin === "run") return manifest;
   if (idx >= 0) skills[idx] = skill;
   else skills.push(skill);
   skills.sort((a, b) => a.name.localeCompare(b.name));
