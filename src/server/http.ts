@@ -467,6 +467,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
           : {}),
         ...(deps.functionService ? { functionService: deps.functionService } : {}),
         ...(deps.functionInvoker ? { functionInvoker: deps.functionInvoker } : {}),
+        ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}),
       },
     });
   if (deps.operatorHostSlot) deps.operatorHostSlot.current = operatorHost;
@@ -789,7 +790,9 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
                       await deps.functionService.list(root).catch(() => undefined);
                     }
                     if (deps.catalogDefinitions?.enabled) {
-                      await deps.catalogDefinitions.sync(getRequestOwner(), root).catch(() => undefined);
+                      await deps.catalogDefinitions.sync(getRequestOwner(), root).catch((error: unknown) => {
+                        console.error(`catalog definition sync failed for ${root}`, error);
+                      });
                     }
                   },
                 }
@@ -800,7 +803,7 @@ export async function createOperatorRoutes(deps: OperatorRouteDeps): Promise<Ope
         const memories = deps.memories ? { memories: deps.memories.store } : {};
         if (await handleCatalogFileRoutes(req, method, pathname, url, { store, cwd, workspaceCatalogState: boot.workspaceCatalogState, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleCatalogAuthoringRoutes(req, method, pathname, url, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
-        if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories }, res, json)) return true;
+        if (await handleDraftRoutes(req, method, pathname, { store, cwd, ...memories, ...(deps.catalogDefinitions ? { catalogDefinitions: deps.catalogDefinitions } : {}) }, res, json)) return true;
         if (await handleWorkshopAutosaveRoutes(req, method, pathname, url, { store, cwd }, res, json)) return true;
         if (await handleWorkshopBuildRoutes(req, method, pathname, url, { store, cwd, workshopBuildStoreRoot }, res, json)) return true;
         if (await handleWorkshopSessionRoutes(req, method, pathname, { operatorHost, workshopChatRegistry, workshopSessionStoreRoot }, res, json)) return true;

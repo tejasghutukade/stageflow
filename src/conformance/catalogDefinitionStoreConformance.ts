@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
-import { catalogPath } from "../config/catalogSource.js";
+import { catalogPath, type CatalogPath } from "../config/catalogSource.js";
 import { ownerScope } from "../owner/ownerScope.js";
 
 export type CatalogDefinitionStoreFixture = {
@@ -59,6 +59,25 @@ export function defineCatalogDefinitionStoreConformance(
       expect(await store.listFiles(BOB, ELSEWHERE)).toEqual([]);
       expect(await store.deleteFile(BOB, PROJECT, TASK)).toBe(false);
       expect(await store.getFile(ALICE, PROJECT, PIPELINE)).toBe("alice");
+    });
+
+    it("lists paths sorted and keeps text byte for byte", async () => {
+      const text = "id: p\r\n# ünï 🚀\n\n";
+      await store.putFile(ALICE, PROJECT, catalogPath("z.yaml"), text);
+      await store.putFile(ALICE, PROJECT, catalogPath("a/b.yaml"), "");
+      await store.putFile(ALICE, PROJECT, catalogPath("B.yaml"), "upper");
+      await store.putFile(ALICE, PROJECT, catalogPath("b.yaml"), "lower");
+      expect(await store.listFiles(ALICE, PROJECT)).toEqual(["B.yaml", "a/b.yaml", "b.yaml", "z.yaml"]);
+      expect(await store.getFile(ALICE, PROJECT, catalogPath("z.yaml"))).toBe(text);
+      expect(await store.getFile(ALICE, PROJECT, catalogPath("a/b.yaml"))).toBe("");
+      expect(await store.getFile(ALICE, PROJECT, catalogPath("B.yaml"))).toBe("upper");
+    });
+
+    it("refuses a path outside the project", async () => {
+      for (const bad of ["../x.yaml", "/x.yaml", "a/../../x.yaml", ""]) {
+        await expect(store.putFile(ALICE, PROJECT, bad as CatalogPath, "x")).rejects.toThrow();
+      }
+      expect(await store.listFiles(ALICE, PROJECT)).toEqual([]);
     });
   });
 }

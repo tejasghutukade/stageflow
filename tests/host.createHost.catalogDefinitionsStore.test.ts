@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryAgentStore } from "../src/agents/memoryStore.js";
@@ -126,5 +126,71 @@ describe("pipeline and task definitions kept in the store", () => {
     expect((await asAlice("GET", `/api/pipelines${at(root)}`)).body.pipelines.map((pipeline: { id: string }) => pipeline.id)).toEqual(["hello"]);
     await rm(path.join(root, "pipelines", "hello.pipeline.yaml"));
     expect((await asAlice("GET", `/api/pipelines${at(root)}`)).body.pipelines).toEqual([]);
+  });
+});
+
+describe("store-backed definitions never lose files", () => {
+  const BOTH = { pipelineDefinitions: "store", taskDefinitions: "store" } as const;
+  const CI = ".github/workflows/ci.yml";
+
+  async function registered(prefix: string) {
+    const state = await durableStores();
+    const host = await catalogHost(state, BOTH);
+    const asAlice = caller(host, ALICE);
+    const root = await project(prefix);
+    await seedProject(root);
+    expect((await asAlice("POST", "/api/projects", { project_root: root })).status).toBe(200);
+    return { state, host, asAlice, root };
+  }
+
+  const list = (asAlice: ReturnType<typeof caller>, root: string) => asAlice("GET", `/api/pipelines${at(root)}`);
+
+  it("leaves other YAML alone", async () => {
+    const { asAlice, root } = await registered("sf-cat-defs-other-");
+    await mkdir(path.join(root, ".github", "workflows"), { recursive: true });
+    await writeFile(path.join(root, CI), "on: push\n");
+    await writeFile(path.join(root, "docker-compose.yml"), "services: {}\n");
+    await list(asAlice, root);
+    await writeFile(path.join(root, CI), "on: pull_request\n");
+    await list(asAlice, root);
+    expect(await readFile(path.join(root, CI), "utf8")).toBe("on: pull_request\n");
+  });
+
+  it("stores a REST write and keeps it across a fresh disk", async () => {
+    const { state, host, asAlice, root } = await registered("sf-cat-defs-write-");
+    const written = await asAlice("PUT", "/api/catalog/file", {
+      project_root: root,
+      path: "pipelines/s.yaml",
+      content: stageYaml("Written by the console."),
+    });
+    expect(written.status).toBe(200);
+    await list(asAlice, root);
+    expect(await readFile(path.join(root, "pipelines", "s.yaml"), "utf8")).toContain("Written by the console.");
+    await host.close();
+    await rm(root, { recursive: true, force: true });
+    await mkdir(root, { recursive: true });
+    await catalogHost(state, BOTH);
+    expect(await readFile(path.join(root, "pipelines", "s.yaml"), "utf8")).toContain("Written by the console.");
+  });
+
+  it("keeps a manifest edit made on a disk that has the pipelines", async () => {
+    const { asAlice, root } = await registered("sf-cat-defs-manifest-");
+    await list(asAlice, root);
+    const manifest = path.join(root, "stageflow.yaml");
+    const edited = `${await readFile(manifest, "utf8")}# edited by settings\n`;
+    await writeFile(manifest, edited);
+    await list(asAlice, root);
+    expect(await readFile(manifest, "utf8")).toBe(edited);
+  });
+
+  it("does not write through a symbolic link", async () => {
+    const { asAlice, root } = await registered("sf-cat-defs-link-");
+    await list(asAlice, root);
+    const outside = await scratch("sf-cat-defs-outside-");
+    await writeFile(path.join(outside, "s.yaml"), "outside\n");
+    await rm(path.join(root, "pipelines"), { recursive: true });
+    await symlink(outside, path.join(root, "pipelines"));
+    await list(asAlice, root);
+    expect(await readFile(path.join(outside, "s.yaml"), "utf8")).toBe("outside\n");
   });
 });

@@ -27,6 +27,8 @@ export type OperatorAgentTool = {
   handler: OperatorAgentToolHandler;
 };
 
+export type CatalogWrite = <T>(projectRoot: string, run: () => Promise<T>) => Promise<T>;
+
 export type OperatorAgentToolContext = {
   getContext(): unknown;
   setContext(next: unknown): void;
@@ -44,6 +46,8 @@ export type OperatorAgentToolContext = {
   workshopPin?: WorkshopPinCoordinator;
   /** The Host's memories, which draft validation checks a pipeline's memories against. Default: the folders under `$STAGEFLOW_HOME`. */
   memories?: MemoryStorePort;
+  /** With store-backed pipelines, runs a write to that root's files and stores what it changed. */
+  catalogWrite?: CatalogWrite;
 };
 
 export type OperatorAgentProposal = {

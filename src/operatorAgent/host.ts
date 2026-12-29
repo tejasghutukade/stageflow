@@ -17,6 +17,7 @@ import type {
   OperatorAgentToolContext,
   OperatorAgentToolResult,
   WorkshopToolActivityUpdate,
+  CatalogWrite,
 } from "./types.js";
 import type { WorkshopPinCoordinator } from "../workshop/workshopPin.js";
 import { operatorAwait } from "./operatorEffect.js";
@@ -68,11 +69,13 @@ function createSession(
     evalGate?: OperatorAgentToolContext["evalGate"];
     workshopPin?: WorkshopPinCoordinator;
     memories?: MemoryStorePort;
+    catalogWrite?: CatalogWrite;
   },
 ): OperatorAgentSession {
   const evalGate = options?.evalGate;
   const workshopPin = options?.workshopPin;
   const memories = options?.memories;
+  const catalogWrite = options?.catalogWrite;
   let context = initialContext;
   let closed = false;
   const mutations = new Map<string, OperatorAgentProposal>();
@@ -98,6 +101,7 @@ function createSession(
     ...(evalGate ? { evalGate } : {}),
     ...(workshopPin ? { workshopPin } : {}),
     ...(memories ? { memories } : {}),
+    ...(catalogWrite ? { catalogWrite } : {}),
   };
 
   function resolveMutation(
@@ -228,10 +232,11 @@ function createSession(
 export function createOperatorAgentHost(
   model: OperatorAgentModel,
   seedProfiles: OperatorAgentProfile[] = [],
-  options?: { workshopPin?: WorkshopPinCoordinator; memories?: MemoryStorePort },
+  options?: { workshopPin?: WorkshopPinCoordinator; memories?: MemoryStorePort; catalogWrite?: CatalogWrite },
 ): OperatorAgentHost {
   const workshopPin = options?.workshopPin;
   const memories = options?.memories;
+  const catalogWrite = options?.catalogWrite;
   const profiles = new Map<string, OperatorAgentProfile>();
   for (const profile of seedProfiles) {
     profiles.set(profile.id, profile);
@@ -252,7 +257,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model, { workshopPin, memories });
+      return createSession(profile, context, model, { workshopPin, memories, catalogWrite });
     },
     openEvalSession({ profileId, context, gate }) {
       if (!gate) {
@@ -262,7 +267,7 @@ export function createOperatorAgentHost(
       if (!profile) {
         throw new Error(`Unknown operator agent profile: ${profileId}`);
       }
-      return createSession(profile, context, model, { evalGate: gate, workshopPin, memories });
+      return createSession(profile, context, model, { evalGate: gate, workshopPin, memories, catalogWrite });
     },
   };
 }

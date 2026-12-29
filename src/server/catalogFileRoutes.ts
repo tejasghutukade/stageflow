@@ -18,9 +18,8 @@ async function syncCatalogRoot(service: CatalogDefinitionService | undefined, ro
   await service.sync(getRequestOwner(), root);
 }
 
-async function captureCatalogRoot(service: CatalogDefinitionService | undefined, root: string): Promise<void> {
-  if (!service?.enabled) return;
-  await service.capture(getRequestOwner(), root);
+function catalogWrite<T>(service: CatalogDefinitionService | undefined, root: string, run: () => Promise<T>): Promise<T> {
+  return service ? service.write(getRequestOwner(), root, run) : run();
 }
 
 export async function handleCatalogFileRoutes(
@@ -236,8 +235,7 @@ export async function handleCatalogFileRoutes(
         { store, bootCwd: cwd },
         writeRoot,
       ));
-      await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, wireRoot.path));
-      const result = await runsGetCall(() => writeCatalogFile({
+      const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, wireRoot.path, () => writeCatalogFile({
         inputPath: relPath,
         content: catalogContent,
         ...(record.create === true ? { create: true } : {}),
@@ -246,7 +244,7 @@ export async function handleCatalogFileRoutes(
         projectRoot: wireRoot.project_root,
         roots,
         fieldName: "path",
-      }));
+      })));
       if (!result.ok) {
         json(res, catalogFileErrorStatus(result.code), {
           error: result.error,
@@ -257,7 +255,6 @@ export async function handleCatalogFileRoutes(
         });
         return true;
       }
-      await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, wireRoot.path));
       json(res, 200, {
         path: result.path,
         content: result.content,

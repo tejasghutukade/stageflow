@@ -19,6 +19,7 @@ import type Database from "better-sqlite3";
 import { createFunctionInvoker } from "../functions/invoke.js";
 import { bindHostFunctionRuntime, createHostFunctionRuntime } from "../functions/hostExecutor.js";
 import { FunctionService } from "../functions/service.js";
+import { workspaceCatalogPath } from "../project/workspaceCatalog.js";
 import { CatalogDefinitionService } from "../catalog/definitionService.js";
 import { MemoryCatalogDefinitionStore } from "../catalog/memoryDefinitionStore.js";
 import { SqliteCatalogDefinitionStore } from "../runstore/sqlite/catalogDefinitionStore.js";
@@ -830,8 +831,11 @@ export async function bootstrapStageflowHost(
   if (catalogDefinitions?.enabled) {
     const roots: Array<{ owner: OwnerScope; root: string }> = [{ owner: hostOwner, root: defaultAgentProjectRoot(cwd) }];
     for (const { owner, row } of await hostBootCall(() => store.listRegisteredProjectsAllOwners())) roots.push({ owner, root: row });
+    roots.push({ owner: hostOwner, root: workspaceCatalogPath() });
     for (const { owner, root } of roots) {
-      await catalogDefinitions.sync(owner, root).catch(() => undefined);
+      await catalogDefinitions.sync(owner, root).catch((error: unknown) => {
+        console.error(`catalog definition sync failed for ${root}`, error);
+      });
     }
   }
   const functionInvoker = createFunctionInvoker({ store: rawStore.functions, service: functionService, hostRuntime: functionRuntime });

@@ -172,14 +172,20 @@ By default (`pipelineDefinitions: "files"`, `taskDefinitions: "files"`) a pipeli
 
 With `createHost({ pipelineDefinitions: "store" })` and/or `createHost({ taskDefinitions: "store" })` those files live in `stores.catalog`:
 
-- at start, when a root is registered, when the catalog is listed or a file is read, and when a run starts, each stored file of an owned root is written from the store: a missing file is restored and a hand edit is replaced. A Host that starts on a fresh disk gets every stored pipeline and task back, and every reader of the project files sees the store;
-- a file for a path the store has never had is imported once; after that the store is the truth;
-- a console, API or MCP write updates the store after the file is written;
+- the files kept are `stageflow.yaml`, `*.pipeline.yaml`, `*.task.yaml`, the files a pipeline reads, and files the Host's own catalog writes create or change. Other YAML in the root (CI workflows, evals, datasets, triggers, agents, functions, `connections.yaml`) is never stored or written;
+- at start, when a root is registered, when the catalog is listed or a file is read, and when a run starts, each stored file of an owned root is written from the store: a missing file is restored and a hand edit is replaced. A Host that starts on a fresh disk gets every stored pipeline and task back;
+- `stageflow.yaml` is the exception: settings and evals edit it too, so once the disk has the stored pipelines or tasks, the file wins and is stored;
+- a new pipeline or task file, and a file a pipeline starts to read, is imported; after that the store is the truth;
+- a console, API or MCP write to a catalog file updates the store after the file is written;
+- a sync never removes a file. Deleting a stored file from disk restores it at the next sync;
+- nothing is read or written through a symbolic link;
 - the project root must be writable; it need not survive restarts;
 - a shared catalog root is read as files, as with functions;
 - compiling the same file text from disk or from the store gives the same pipeline revision hash.
 
-Pipelines and tasks of two owners stay in each owner's rows. Another owner's catalog reads as missing.
+Without `stores.catalog` and with an injected run store that has no SQLite database, definitions are kept in memory and do not survive a restart.
+
+Pipelines and tasks of two owners stay in each owner's rows. A root's files belong to the one owner that registered it, so the files an owner leaves in a root are imported by whoever becomes its sole registrant later. Another owner's catalog reads as missing.
 
 A revision store must also see the agent revisions in `stores.agents`, or publishing an agent channel answers `404 revision.not_found`. The SQLite store reads its own agent tables; `MemoryRevisionStore` takes a lookup, as in the example above.
 

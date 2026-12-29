@@ -8,6 +8,7 @@ import {
   parseImportTaskBody,
   type IssueFetch,
 } from "../config/importTask.js";
+import { getRequestOwner } from "../owner/context.js";
 import type { McpToolDeps } from "./deps.js";
 import { textResult } from "./toolResults.js";
 import { catching, projectFields, resolveWriteTarget } from "./writeTarget.js";
@@ -70,7 +71,10 @@ export function registerCatalogWriteTools(server: McpServer, deps: CatalogWriteD
         const parsed = parseImportTaskBody(body);
         if ("ok" in parsed) return rejected(parsed);
         const target = await catalogWriteDep(() => resolveWriteTarget(deps, project_root));
-        const result = await catalogWriteDep(() => importTaskFromIssue(target.path, parsed, deps.issueFetch));
+        const run = () => importTaskFromIssue(target.path, parsed, deps.issueFetch);
+        const result = await catalogWriteDep(() =>
+          deps.catalogDefinitions ? deps.catalogDefinitions.write(getRequestOwner(), target.path, run) : run(),
+        );
         if (!result.ok) return rejected(result);
         return textResult({ task: result.task, ...projectFields(target) });
       }),

@@ -20,9 +20,8 @@ async function syncCatalogRoot(service: CatalogDefinitionService | undefined, ro
   await service.sync(getRequestOwner(), typeof root === "string" ? root : root.path);
 }
 
-async function captureCatalogRoot(service: CatalogDefinitionService | undefined, root: string): Promise<void> {
-  if (!service?.enabled) return;
-  await service.capture(getRequestOwner(), root);
+function catalogWrite<T>(service: CatalogDefinitionService | undefined, root: string, run: () => Promise<T>): Promise<T> {
+  return service ? service.write(getRequestOwner(), root, run) : run();
 }
 
 export async function handleCatalogAuthoringRoutes(
@@ -77,13 +76,11 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
-    const result = await runsGetCall(() => importTaskFromIssue(stageflowCtx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, stageflowCtx.projectRoot, () => importTaskFromIssue(stageflowCtx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
-    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     json(res, 201, { task: result.task });
     return true;
   }
@@ -130,13 +127,11 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
-    const result = await runsGetCall(() => createTask(stageflowCtx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, stageflowCtx.projectRoot, () => createTask(stageflowCtx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
-    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, stageflowCtx.projectRoot));
     json(res, 201, { task: result.task });
     return true;
   }
@@ -192,14 +187,21 @@ export async function handleCatalogAuthoringRoutes(
       json(res, parsed.status, { error: parsed.error });
       return true;
     }
-    if (projectRootFilter) await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, projectRootFilter));
-    const result = await runsGetCall(() => updateTask({
+    const update = () => updateTask({
       store,
       bootCwd: cwd,
       taskId,
       input: parsed,
       projectRootFilter,
-    }));
+    });
+    let writeRoot = projectRootFilter;
+    if (writeRoot === undefined && deps.catalogDefinitions?.enabled) {
+      const lookup = await runsGetCall(() => findTaskInCatalogMulti({ store, bootCwd: cwd, taskId }));
+      if (lookup.ok) writeRoot = lookup.task.project_root;
+    }
+    const result = await runsGetCall(() =>
+      writeRoot === undefined ? update() : catalogWrite(deps.catalogDefinitions, writeRoot, update),
+    );
     if (!result.ok) {
       json(res, result.status, {
         error: result.error,
@@ -210,7 +212,6 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, result.task.project_root ?? projectRootFilter ?? cwd));
     json(res, 200, { task: result.task });
     return true;
   }
@@ -318,13 +319,11 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
-    const result = await runsGetCall(() => createStage(ctx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, ctx.projectRoot, () => createStage(ctx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
-    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     json(res, 201, result.stage);
     return true;
   }
@@ -371,13 +370,11 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    await runsGetCall(() => syncCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
-    const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {}));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, ctx.projectRoot, () => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {})));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
     }
-    await runsGetCall(() => captureCatalogRoot(deps.catalogDefinitions, ctx.projectRoot));
     json(res, 201, result.pipeline);
     return true;
   }

@@ -33,3 +33,4 @@ channels-and-email: none
 connections: none
 consumer-identity: none
 github-and-repository-bound-runs: none
+store-definitions: none
