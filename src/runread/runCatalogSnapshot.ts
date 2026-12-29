@@ -3,7 +3,7 @@ import { catalogPath, CatalogSourceError, type CatalogPath } from "../config/cat
 import { createFileCatalogSource } from "../config/fileCatalogSource.js";
 import { findCatalogRoot, resolveCatalogRoots, type CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import type { RevisionSources } from "../catalog/revision.js";
+import { INLINE_REVISION_ENTRY, type RevisionSources } from "../catalog/revision.js";
 import {
   readPinnedRevision,
   RunRevisionMissingError,
@@ -11,9 +11,6 @@ import {
 import type { RunMeta, RunStore } from "../runstore/port.js";
 import { sha256Hex } from "../util/canonicalJson.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
-
-/** The revision entry an inline pipeline body is stored under. Not a project file. */
-const INLINE_REVISION_ENTRY = "_inline.pipeline.yaml" as CatalogPath;
 
 /** `unchecked`: the run's project root is not one of this owner's catalog roots, or the file cannot be read. */
 export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing" | "unchecked";
