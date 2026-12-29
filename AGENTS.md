@@ -117,6 +117,14 @@ Effect v4 is used at the I/O layer behind Promise-returning entry points. Public
 
 **New code uses Effect where it fits.** Reach for it when a change owns time (sleeps, deadlines, retries, timeouts: `src/effect/time.ts`), cancellation or scoped resources (`Scope`, `acquireRelease`), per-key or bounded concurrency (`KeyedMutex`, `Semaphore`), typed failures (`defineErrorTag`, `Data.TaggedError`), or I/O behind a service interface (`Context.Service` and `Layer`, `RunStoreService`). Run it at the Promise boundary with `runEffect`; do not leak `Effect` types through the CLI, HTTP, MCP, YAML or `src/index.ts` signatures. Plain `async` code is fine for pure logic and for code that has no time, cancellation, resource or concurrency concern. Do not wrap a call in `Effect.tryPromise` just to adopt Effect: an extra hop changes microtask ordering in races (scheduler completion, `RunChangeBus` delivery, `.unref()` timers), which is why those spots stay as they are. Before converting one, run `tests/engine.dualEngine.test.ts`.
 
+### Work you find along the way
+
+This is for AI agents working on an assigned issue. Contributors can open issues as usual.
+
+- Work on the issue you were given. Don't open new issues, and don't pick the next one: the maintainer decides what gets an issue and in what order.
+- When you find a bug, a gap or a follow-up, comment on the issue you're working on: what you found, where in the code, and whether it blocks you. Mention it in the PR too.
+- If it blocks you, stop and say so in that comment. If it doesn't, finish the issue as scoped.
+
 ### Architecture boundaries
 
 Feature code reaches the database, child processes and the filesystem only through interfaces. `tests/architecture.boundaries.test.ts` enforces this with an allowlist (`tests/architecture/boundaries.allowlist.json`) of the files that still import `better-sqlite3`, `child_process` or `fs` directly.

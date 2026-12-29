@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.66] - 2026-12-29
+
+### Changed
+- `AGENTS.md`: AI agents working on an assigned issue report other work as a comment on that issue instead of opening new issues or choosing the next one.
+
 ## [0.73.65] - 2026-12-29
 
 ### Added
