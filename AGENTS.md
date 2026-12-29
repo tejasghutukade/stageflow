@@ -90,6 +90,10 @@ Optional: `npm run ui:dev` for Vite hot reload against a running `sf ui` backend
 
 Repo-root [`stageflow.yaml`](stageflow.yaml) lists example catalog roots and excludes `tests/fixtures` from operator-console browse (fixtures remain loadable by explicit path in tests).
 
+## End-to-end verification
+
+When asked to test Stageflow end to end, or after a breaking change, do not rebuild the procedure by hand. Run `npm run e2e -- --suite full --keep` (needs Docker and an OpenRouter key; see [e2e/README.md](e2e/README.md)), then follow the `AGENT.md` it writes in the run directory. A feature that ships gets a line in `e2e/coverage.yaml`. These scripts call real models, so they are not part of `npm test`.
+
 ## YAML authoring
 
 When changing pipeline/stage/task schema, validation, or doc examples:

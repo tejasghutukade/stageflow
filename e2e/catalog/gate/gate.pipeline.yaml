@@ -1,0 +1,16 @@
+id: e2e-gate
+model: openrouter/placeholder/model
+stages:
+  - id: ask
+    gate_kinds: [confirm]
+    system_prompt: |
+      First call ask_operator with kind confirm and message "Continue?".
+      After the operator accepts, call emit_stage_envelope once with status success, a one-line summary, artifacts [], and payload {}.
+      Never emit before the operator answers.
+    io:
+      input:
+        schema:
+          type: object
+      output:
+        schema:
+          type: object

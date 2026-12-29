@@ -1,0 +1,7 @@
+id: e2e-schedule
+pipeline: e2e-ack
+task: e2e-ack-task
+kind: schedule
+enabled: false
+schedule:
+  cron: "* * * * *"

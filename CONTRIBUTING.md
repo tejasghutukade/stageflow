@@ -62,6 +62,8 @@ npm run test:pack         # pack the package and import it
 
 Optional: `npm run test:watch` for iterative test runs.
 
+For end-to-end checks against a real Docker Host and real models, see [e2e/README.md](e2e/README.md). They need an OpenRouter key and are not part of CI.
+
 ## Making Changes
 
 1. Fork the repo and create a branch from `main`

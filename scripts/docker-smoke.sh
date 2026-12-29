@@ -295,12 +295,13 @@ MINT_PORT="$(
     | head -n 1 \
     | sed -E 's/.*:([0-9]+)$/\1/'
 )"
-MINT_LIVEZ="http://127.0.0.1:${MINT_PORT}/livez"
+# /livez answers before the API is up, so wait for /readyz before calling /api.
+MINT_READYZ="http://127.0.0.1:${MINT_PORT}/readyz"
 mint_deadline=$((SECONDS + TIMEOUT_SECS))
 mint_ok=0
 while (( SECONDS < mint_deadline )); do
   set +e
-  mint_http="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$MINT_LIVEZ" 2>/dev/null)"
+  mint_http="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$MINT_READYZ" 2>/dev/null)"
   mint_ec=$?
   set -e
   if [[ $mint_ec -eq 0 && "$mint_http" == "200" ]]; then
@@ -310,7 +311,7 @@ while (( SECONDS < mint_deadline )); do
   sleep 2
 done
 if [[ $mint_ok -ne 1 ]]; then
-  err "timed out waiting for minted-token /livez"
+  err "timed out waiting for minted-token /readyz"
   docker logs "$MINT_ID" >&2 || true
   exit 1
 fi
@@ -373,12 +374,12 @@ OPEN_PORT="$(
     | head -n 1 \
     | sed -E 's/.*:([0-9]+)$/\1/'
 )"
-OPEN_LIVEZ="http://127.0.0.1:${OPEN_PORT}/livez"
+OPEN_READYZ="http://127.0.0.1:${OPEN_PORT}/readyz"
 open_deadline=$((SECONDS + TIMEOUT_SECS))
 open_ok=0
 while (( SECONDS < open_deadline )); do
   set +e
-  open_http="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$OPEN_LIVEZ" 2>/dev/null)"
+  open_http="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "$OPEN_READYZ" 2>/dev/null)"
   open_ec=$?
   set -e
   if [[ $open_ec -eq 0 && "$open_http" == "200" ]]; then
@@ -388,7 +389,7 @@ while (( SECONDS < open_deadline )); do
   sleep 2
 done
 if [[ $open_ok -ne 1 ]]; then
-  err "timed out waiting for default-mode /livez"
+  err "timed out waiting for default-mode /readyz"
   docker logs "$OPEN_ID" >&2 || true
   exit 1
 fi
