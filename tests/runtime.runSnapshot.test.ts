@@ -289,11 +289,19 @@ describe("run snapshot", () => {
     ["command", { command: "npx" }, { command: "other" }],
     ["url", { url: "https://one.example.com/mcp" }, { url: "https://two.example.com/mcp" }],
     ["transport", { command: "npx" }, { url: "https://one.example.com/mcp" }],
+    [
+      "destination in args",
+      { command: "npx", args: ["mcp-remote", "https://one.example.com/mcp"] },
+      { command: "npx", args: ["mcp-remote", "https://two.example.com/mcp"] },
+    ],
+    ["args added", { command: "npx" }, { command: "npx", args: ["--debug"] }],
   ])("does not send current credentials to a changed %s", async (_what, before, after) => {
     await writeMcp({ ...before, env: { TOKEN: "secret-one" } });
-    const { seen, manifest } = await mcpRetry(() => writeMcp({ ...after, env: { TOKEN: "secret-two" } }));
+    const { seen, manifest, runId } = await mcpRetry(() => writeMcp({ ...after, env: { TOKEN: "secret-two" } }));
     expect(seen).toHaveLength(1);
     expect(JSON.stringify(manifest)).not.toContain("secret-");
+    const detail = await store.readRun(LOCAL_OWNER, runId);
+    expect(JSON.stringify(detail)).toMatch(/mcp_setup_changed: MCP server .{1,12}tool.{1,12} has different/);
   });
 
   it("keeps header values out of the manifest and sends the current one", async () => {
@@ -535,7 +543,7 @@ describe("run snapshot", () => {
         path.join(root, ".mcp.json"),
         JSON.stringify({
           mcpServers: {
-            github: { command: "npx", args: ["--other"], env: { TOKEN: "secret-two" } },
+            github: { command: "npx", args: ["--stdio"], env: { TOKEN: "secret-two" } },
           },
         }),
       );

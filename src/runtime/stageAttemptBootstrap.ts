@@ -553,7 +553,11 @@ async function openStageWithOperatorCatalog(
       return {
         ok: false,
         reason:
-          err.code === "untrusted_config_origin" ? err.code : err.message,
+          err.code === "untrusted_config_origin"
+            ? err.code
+            : err.code === "mcp_setup_changed"
+              ? `${err.code}: ${err.message}`
+              : err.message,
       };
     }
     throw err;

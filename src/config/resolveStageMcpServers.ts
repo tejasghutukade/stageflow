@@ -27,7 +27,8 @@ export type StageMcpErrorCode =
   | "untrusted_config_origin"
   | "connect_failed"
   | "host_state_corrupt"
-  | "capability_disabled";
+  | "capability_disabled"
+  | "mcp_setup_changed";
 
 export class StageMcpError extends Error {
   declare readonly _tag: "StageMcpError";
@@ -544,13 +545,14 @@ export async function resolveStageMcpServers(
 }
 
 /**
- * How a catalog entry launches or connects, before `${VAR}` interpolation, so a retry
- * interpolates it with the current values. `env` and `headers` are never part of it.
+ * How a catalog entry launches or connects, before `${VAR}` interpolation, so a retry can
+ * tell whether it still goes to the same place. `env` and `headers` are never part of it.
  */
 export type McpSetup = {
   /** Hash of the command, or of the url without userinfo and query. */
   target: string;
-  args?: string[];
+  /** Hash of `args` with recognised tokens masked, so rotating one is not a change. */
+  argsHash: string;
   cwd?: string;
 };
 
@@ -574,34 +576,39 @@ function mcpTarget(entry: Record<string, unknown>): string {
 }
 
 function mcpSetupOf(entry: Record<string, unknown>): McpSetup {
-  const setup = {
-    ...(Array.isArray(entry.args) ? { args: entry.args as string[] } : {}),
-    ...(typeof entry.cwd === "string" ? { cwd: entry.cwd } : {}),
+  // Pattern masking only: known secrets differ between processes and would change the hash.
+  const { args } = redact({ args: Array.isArray(entry.args) ? entry.args : [] });
+  const cwd = typeof entry.cwd === "string" ? { cwd: entry.cwd } : {};
+  return {
+    target: mcpTarget(entry),
+    argsHash: sha256Hex(JSON.stringify(args)),
+    ...redact(cwd, { namedSecrets: getNamedSecrets() }),
   };
-  return { target: mcpTarget(entry), ...redact(setup, { namedSecrets: getNamedSecrets() }) };
 }
 
 /**
- * Apply the setup a run recorded to the server's current entry. The entry must still name
- * the same command or url: current credentials are never sent somewhere else.
+ * Check the server's current entry against what the run recorded. Current credentials are
+ * only sent to the command, url and args the run started with.
  */
 function applyPinnedSetup(
   name: string,
   entry: Record<string, unknown>,
   pinned: McpSetup,
 ): Record<string, unknown> {
-  if (mcpTarget(entry) !== pinned.target) {
+  const current = mcpSetupOf(entry);
+  const changed =
+    current.target !== pinned.target
+      ? "command or url"
+      : current.argsHash !== pinned.argsHash
+        ? "args"
+        : undefined;
+  if (changed !== undefined) {
     throw new StageMcpError(
-      `MCP server "${name}" has a different command or url than when this run started. Start a new run to use it.`,
-      "invalid_config",
+      `MCP server "${name}" has different ${changed} than when this run started. Restore them and retry, or start a new run.`,
+      "mcp_setup_changed",
     );
   }
   const next = { ...entry };
-  // A literal credential written into args is not stored, so the current args are used.
-  if (!JSON.stringify(pinned.args ?? []).includes("[redacted")) {
-    if (pinned.args !== undefined) next.args = pinned.args;
-    else delete next.args;
-  }
   if (pinned.cwd !== undefined && !pinned.cwd.includes("[redacted")) next.cwd = pinned.cwd;
   else if (pinned.cwd === undefined) delete next.cwd;
   return next;
