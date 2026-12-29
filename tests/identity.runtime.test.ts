@@ -49,7 +49,7 @@ describe("managed consumer identity runtime", () => {
     const first = runtimeFor(dir);
     first.init();
     first.enable();
-    first.current()!.registerService("nightly", "acct-reports", { scope: "workspace", agents: ["support"], actions: ["order:read", "conversation:use"] });
+    await first.current()!.registerService("nightly", "acct-reports", { scope: "workspace", agents: ["support"], actions: ["order:read", "conversation:use"] });
     first.close();
 
     const second = runtimeFor(dir);
@@ -172,7 +172,7 @@ describe("managed consumer identity runtime", () => {
     const runtime = runtimeFor(dir);
     runtime.init();
     runtime.enable();
-    runtime.current()!.registerService("nightly", "acct", { scope: "own", agents: ["support"], actions: ["order:read", "conversation:use"] });
+    await runtime.current()!.registerService("nightly", "acct", { scope: "own", agents: ["support"], actions: ["order:read", "conversation:use"] });
     runtime.disable();
     expect(runtime.current()).toBeUndefined();
     runtime.enable();

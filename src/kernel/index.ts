@@ -172,6 +172,10 @@ export {
 export type { MemoryMeta } from "../memory/errors.js";
 export type { IdentityStorePort, IdentityAccess } from "../identity/storePort.js";
 export { MemoryIdentityStore } from "../identity/memoryStore.js";
+// Identity rules: admission, sessions, grants, narrowing, step-up and revocation over a store's own tables.
+// MemoryIdentityStore and SqliteIdentityStore run on these same rules.
+export { createIdentityStore } from "../identity/identityStoreBase.js";
+export type * from "../identity/identityTables.js";
 export {
   MemoryIdentitySettingsStore,
   parseIdentitySettings,
