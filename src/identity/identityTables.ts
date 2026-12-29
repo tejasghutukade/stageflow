@@ -49,6 +49,20 @@ export type GrantInsert = {
   elevatedUntil?: number | null;
 };
 
+export type PrincipalUpsert = { id: string; connection: string; subject: string; account: string; mappingSource: string; permission: string };
+
+export type ReplayInsert = { connection: string; assertion: string; expires: number };
+
+export type BindingUpsert = { conversation: string; session: string; agent: string; revision: number };
+
+export type AuditInsert = { id: string; principal: string | null; conversation: string | null; outcome: string; reason: string; at: number };
+
+export type DisclosureUpsert = { session: string; resource: string; version: string };
+
+export type OidcInsert = { state: string; connection: string; agent: string; verifier: string; nonce: string; redirect: string; expires: number };
+
+export type StepUpInsert = { tokenHash: string; session: string; agent: string; account: string; principal: string; expires: number };
+
 /** Row lookups. Every row belongs to one owner and workspace; a call never answers with another's rows. */
 export interface IdentityRowReads {
   getConnection(owner: string, workspace: string, id: string): Promise<ConnectionRecord | undefined>;
@@ -92,7 +106,7 @@ export interface IdentityRowReads {
  * no row does nothing. The rules delete a session's dependent rows before the session, so foreign keys are safe.
  */
 export interface IdentityRows extends IdentityRowReads {
-  insertConnection(owner: string, workspace: string, id: string, config: string, secret: string | null, active: number): Promise<void>;
+  insertConnection(owner: string, workspace: string, row: ConnectionRecord): Promise<void>;
   updateConnection(owner: string, workspace: string, id: string, config: string, active: number): Promise<void>;
   updateConnectionSecret(owner: string, workspace: string, id: string, secret: string): Promise<void>;
   deactivateConnection(owner: string, workspace: string, id: string): Promise<void>;
@@ -100,7 +114,7 @@ export interface IdentityRows extends IdentityRowReads {
    * Inserts revision 1. When the connection already has the subject: keeps its id, replaces its account, mapping source
    * and permission with the ones given, adds 1 to `revision` and sets `active` to 1.
    */
-  upsertPrincipal(owner: string, workspace: string, id: string, connection: string, subject: string, account: string, mappingSource: string, permission: string): Promise<void>;
+  upsertPrincipal(owner: string, workspace: string, row: PrincipalUpsert): Promise<void>;
   /** Only an active principal: sets the account, `mapping_source` to `lookup`, and adds 1 to `revision`. */
   updateLookupAccount(owner: string, workspace: string, id: string, account: string): Promise<void>;
   deactivatePrincipal(owner: string, workspace: string, id: string): Promise<void>;
@@ -119,17 +133,17 @@ export interface IdentityRows extends IdentityRowReads {
   /** Only an active grant. Like `setEvidence` and `setRefreshSecret`, answers how many rows changed. */
   elevateGrant(owner: string, workspace: string, sessionId: string, assurance: string, until: number): Promise<number>;
   /** Records an assertion as used. Answers `false`, without failing the transaction, when it is already recorded. */
-  insertReplay(owner: string, workspace: string, connection: string, assertion: string, expires: number): Promise<boolean>;
+  insertReplay(owner: string, workspace: string, row: ReplayInsert): Promise<boolean>;
   deleteExpiredReplays(owner: string, workspace: string, now: number): Promise<void>;
-  upsertBinding(owner: string, workspace: string, conversation: string, session: string, agent: string, revision: number): Promise<void>;
-  insertAudit(owner: string, workspace: string, id: string, principal: string | null, conversation: string | null, outcome: string, reason: string, at: number): Promise<void>;
-  upsertDisclosure(owner: string, workspace: string, session: string, resource: string, version: string): Promise<void>;
+  upsertBinding(owner: string, workspace: string, row: BindingUpsert): Promise<void>;
+  insertAudit(owner: string, workspace: string, row: AuditInsert): Promise<void>;
+  upsertDisclosure(owner: string, workspace: string, row: DisclosureUpsert): Promise<void>;
   deleteExpiredOidc(owner: string, workspace: string, now: number): Promise<void>;
-  insertOidc(owner: string, workspace: string, state: string, connection: string, agent: string, verifier: string, nonce: string, redirect: string, expires: number): Promise<void>;
+  insertOidc(owner: string, workspace: string, row: OidcInsert): Promise<void>;
   /** Removes an unexpired state and answers its row. A state already removed, or expired, answers `undefined`. */
   consumeOidc(owner: string, workspace: string, state: string, now: number): Promise<{ connection: string; agent: string; verifier: string; nonce: string; redirect: string } | undefined>;
   deleteExpiredStepUp(owner: string, workspace: string, now: number): Promise<void>;
-  insertStepUp(owner: string, workspace: string, tokenHash: string, session: string, agent: string, account: string, principal: string, expires: number): Promise<void>;
+  insertStepUp(owner: string, workspace: string, row: StepUpInsert): Promise<void>;
   /** Marks an unused token used. Answers how many rows changed: 1, or 0 when it was already used. */
   consumeStepUp(owner: string, workspace: string, tokenHash: string): Promise<number>;
 }

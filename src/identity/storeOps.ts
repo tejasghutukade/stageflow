@@ -245,7 +245,7 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
       || !connection.publicJwks.keys.length || connection.publicJwks.keys.some((key) => key.d !== undefined || key.k !== undefined)) {
       throw new ConsumerAccessError("identity.setup_required");
     }
-    await this.rows.insertConnection(owner, workspace, connection.id, JSON.stringify(connection), null, 1);
+    await this.rows.insertConnection(owner, workspace, { id: connection.id, config: JSON.stringify(connection), secret: null, active: 1 });
     await this.audit(owner, workspace, null, null, "allow", "connection_registered");
   }
 
@@ -273,7 +273,7 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
       redirectUri: redirect.origin + redirect.pathname, algorithms: input.algorithms, subjectClaim: "sub", status: "draft",
       ...(input.freshnessMs !== undefined ? { freshnessMs: input.freshnessMs } : {}),
     };
-    await this.rows.insertConnection(owner, workspace, id, JSON.stringify(config), clientSecret, 0);
+    await this.rows.insertConnection(owner, workspace, { id, config: JSON.stringify(config), secret: clientSecret, active: 0 });
     await this.audit(owner, workspace, null, null, "allow", "oidc_registered");
   }
 
@@ -296,7 +296,7 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
     }
     await this.oidcConnection(owner, workspace, connectionIdValue);
     await this.rows.deleteExpiredOidc(owner, workspace, this.now());
-    await this.rows.insertOidc(owner, workspace, state, connectionIdValue, agentId, verifier, nonce, redirect, expiresAt);
+    await this.rows.insertOidc(owner, workspace, { state, connection: connectionIdValue, agent: agentId, verifier, nonce, redirect, expires: expiresAt });
   }
 
   async consumeOidc(owner: string, workspace: string, state: string): Promise<{ connectionId: string; agentId: string; verifier: string; nonce: string; redirect: string }> {
@@ -314,7 +314,9 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
     const existing = await this.rows.getPrincipalBySubject(owner, workspace, connectionIdValue, subject);
     if (expectedRevision !== undefined && (existing?.revision ?? 0) !== expectedRevision) throw new ConsumerAccessError("identity.conflict");
     const principalId = existing?.id ?? randomUUID();
-    await this.rows.upsertPrincipal(owner, workspace, principalId, connectionIdValue, subject, accountId, mappingSource, JSON.stringify(parsed));
+    await this.rows.upsertPrincipal(owner, workspace, {
+      id: principalId, connection: connectionIdValue, subject, account: accountId, mappingSource, permission: JSON.stringify(parsed),
+    });
     await this.audit(owner, workspace, principalId, null, "allow", "permission_assigned");
     return principalId;
   }
@@ -334,7 +336,7 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
     if (!permission.agents.includes(agentId) || !permission.actions.includes("conversation:use")) throw new ConsumerAccessError("identity.not_available");
     await this.purgeExpiredSessions(owner, workspace);
     await this.rows.deleteExpiredReplays(owner, workspace, this.now());
-    if (!await this.rows.insertReplay(owner, workspace, connectionIdValue, assertionId, expiresAt)) throw new ConsumerAccessError("identity.replayed");
+    if (!await this.rows.insertReplay(owner, workspace, { connection: connectionIdValue, assertion: assertionId, expires: expiresAt })) throw new ConsumerAccessError("identity.replayed");
     const token = randomBytes(32).toString("base64url");
     const id = digest(token);
     await this.rows.insertSession(owner, workspace, {
@@ -350,7 +352,7 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
 
   async bind(owner: string, workspace: string, conversation: string, sessionId: string, agentId: string, revision: number): Promise<void> {
     await this.resolve(owner, workspace, sessionId, agentId);
-    await this.rows.upsertBinding(owner, workspace, conversation, sessionId, agentId, revision);
+    await this.rows.upsertBinding(owner, workspace, { conversation, session: sessionId, agent: agentId, revision });
   }
 
   async revoke(owner: string, workspace: string, kind: "session" | "principal" | "connection" | "grant", id: string): Promise<void> {
@@ -367,11 +369,11 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
   }
 
   async recordDisclosure(owner: string, workspace: string, sessionId: string, resource: string, version: string): Promise<void> {
-    await this.rows.upsertDisclosure(owner, workspace, sessionId, resource, version);
+    await this.rows.upsertDisclosure(owner, workspace, { session: sessionId, resource, version });
   }
 
   async audit(owner: string, workspace: string, principal: string | null, conversation: string | null, outcome: "allow" | "deny", reason: string): Promise<void> {
-    await this.rows.insertAudit(owner, workspace, randomUUID(), principal, conversation, outcome, reason, this.now());
+    await this.rows.insertAudit(owner, workspace, { id: randomUUID(), principal, conversation, outcome, reason, at: this.now() });
   }
 
   async disableConnection(owner: string, workspace: string, id: string): Promise<void> {
@@ -447,10 +449,15 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
       const config = JSON.parse(row.config) as { kind?: string; channelConnectionId?: string };
       if (config.kind === "channel" && config.channelConnectionId === channelConnectionId) throw new ConsumerAccessError("identity.setup_required");
     }
-    await this.rows.insertConnection(owner, workspace, id, JSON.stringify({
-      kind: "channel", id, channelConnectionId, agentId: input.agentId, provider: input.provider, assurance,
-      unmappedReply: reply, permission, status: "active",
-    }), null, 1);
+    await this.rows.insertConnection(owner, workspace, {
+      id,
+      config: JSON.stringify({
+        kind: "channel", id, channelConnectionId, agentId: input.agentId, provider: input.provider, assurance,
+        unmappedReply: reply, permission, status: "active",
+      }),
+      secret: null,
+      active: 1,
+    });
     await this.audit(owner, workspace, null, null, "allow", "channel_registered");
   }
 
@@ -463,7 +470,9 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
     if (existing && !existing.active) throw new ConsumerAccessError("identity.verification_required");
     if (!existing) {
       const id = randomUUID();
-      await this.rows.upsertPrincipal(owner, workspace, id, connectionIdValue, subject, accountId, "lookup", JSON.stringify(channel.permission));
+      await this.rows.upsertPrincipal(owner, workspace, {
+        id, connection: connectionIdValue, subject, account: accountId, mappingSource: "lookup", permission: JSON.stringify(channel.permission),
+      });
       return id;
     }
     if (existing.accountId !== accountId) await this.rows.updateLookupAccount(owner, workspace, existing.id, accountId);
@@ -491,7 +500,9 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
     if (!accountId || (parsed.scope === "selected" && !parsed.resources?.length)) throw new ConsumerAccessError("identity.setup_required");
     const existing = await this.rows.getConnection(owner, workspace, serviceId);
     if (existing) throw new ConsumerAccessError("identity.setup_required");
-    await this.rows.insertConnection(owner, workspace, serviceId, JSON.stringify({ kind: "service", id: serviceId, status: "active" }), null, 1);
+    await this.rows.insertConnection(owner, workspace, {
+      id: serviceId, config: JSON.stringify({ kind: "service", id: serviceId, status: "active" }), secret: null, active: 1,
+    });
     await this.assign(owner, workspace, serviceId, `service:${serviceId}`, accountId, "service", parsed);
   }
 
@@ -562,7 +573,10 @@ export class IdentityRules extends IdentityReadRules<IdentityRows> {
 
   async insertStepUp(owner: string, workspace: string, input: { token: string; channelSessionId: string; agentId: string; accountId: string; principalId: string; expiresAt: number }): Promise<void> {
     await this.rows.deleteExpiredStepUp(owner, workspace, this.now());
-    await this.rows.insertStepUp(owner, workspace, digest(input.token), input.channelSessionId, input.agentId, input.accountId, input.principalId, input.expiresAt);
+    await this.rows.insertStepUp(owner, workspace, {
+      tokenHash: digest(input.token), session: input.channelSessionId, agent: input.agentId, account: input.accountId,
+      principal: input.principalId, expires: input.expiresAt,
+    });
   }
 
   async consumeStepUp(owner: string, workspace: string, token: string): Promise<{ channelSessionId: string; agentId: string; accountId: string; principalId: string } | undefined> {

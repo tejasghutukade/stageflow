@@ -1,7 +1,24 @@
 import Database from "better-sqlite3";
 import { sleepWithSignal } from "../../effect/time.js";
 import { assertClaimed, IdentityStoreBase } from "../../identity/identityStoreBase.js";
-import type { GrantAssurance, GrantInsert, IdentityRowReads, IdentityRows, IdentityTables, PrincipalRecord, ResolveRecord, SessionInsert } from "../../identity/identityTables.js";
+import type {
+  AuditInsert,
+  BindingUpsert,
+  ConnectionRecord,
+  DisclosureUpsert,
+  GrantAssurance,
+  GrantInsert,
+  IdentityRowReads,
+  IdentityRows,
+  IdentityTables,
+  OidcInsert,
+  PrincipalRecord,
+  PrincipalUpsert,
+  ReplayInsert,
+  ResolveRecord,
+  SessionInsert,
+  StepUpInsert,
+} from "../../identity/identityTables.js";
 import type { OwnerScope } from "../../owner/ownerScope.js";
 import { SerialQueue } from "../../identity/serialQueue.js";
 
@@ -250,7 +267,7 @@ function copyV1(db: Database.Database): void {
 class SqliteIdentityRows implements IdentityRows {
   constructor(private readonly db: Database.Database) {}
 
-  async insertConnection(owner: string, workspace: string, id: string, config: string, secret: string | null, active: number): Promise<void> {
+  async insertConnection(owner: string, workspace: string, { id, config, secret, active }: ConnectionRecord): Promise<void> {
     this.db.prepare("INSERT INTO identity_connections(owner_scope, workspace, id, config, secret, active) VALUES (?, ?, ?, ?, ?, ?)").run(owner, workspace, id, config, secret, active);
   }
 
@@ -278,7 +295,7 @@ class SqliteIdentityRows implements IdentityRows {
     return this.db.prepare("SELECT id, connection, subject, account, mapping_source, permission, revision, active FROM identity_principals WHERE owner_scope = ? AND workspace = ? AND connection = ? AND subject = ?").get(owner, workspace, connection, subject) as PrincipalRecord | undefined;
   }
 
-  async upsertPrincipal(owner: string, workspace: string, id: string, connection: string, subject: string, account: string, mappingSource: string, permission: string): Promise<void> {
+  async upsertPrincipal(owner: string, workspace: string, { id, connection, subject, account, mappingSource, permission }: PrincipalUpsert): Promise<void> {
     this.db.prepare(`INSERT INTO identity_principals(owner_scope, workspace, id, connection, subject, account, mapping_source, permission, revision)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(owner_scope, workspace, connection, subject) DO UPDATE SET
       account = excluded.account, mapping_source = excluded.mapping_source, permission = excluded.permission, revision = revision + 1, active = 1`)
@@ -391,7 +408,7 @@ class SqliteIdentityRows implements IdentityRows {
     return this.db.prepare("UPDATE identity_grants SET elevated_assurance = ?, elevated_until = ? WHERE owner_scope = ? AND workspace = ? AND session = ? AND active = 1").run(assurance, until, owner, workspace, sessionId).changes;
   }
 
-  async insertReplay(owner: string, workspace: string, connection: string, assertion: string, expires: number): Promise<boolean> {
+  async insertReplay(owner: string, workspace: string, { connection, assertion, expires }: ReplayInsert): Promise<boolean> {
     return this.db.prepare(`INSERT INTO identity_replays(owner_scope, workspace, connection, assertion, expires) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(owner_scope, workspace, connection, assertion) DO NOTHING`).run(owner, workspace, connection, assertion, expires).changes === 1;
   }
@@ -400,7 +417,7 @@ class SqliteIdentityRows implements IdentityRows {
     this.db.prepare("DELETE FROM identity_replays WHERE owner_scope = ? AND workspace = ? AND expires <= ?").run(owner, workspace, now);
   }
 
-  async upsertBinding(owner: string, workspace: string, conversation: string, session: string, agent: string, revision: number): Promise<void> {
+  async upsertBinding(owner: string, workspace: string, { conversation, session, agent, revision }: BindingUpsert): Promise<void> {
     this.db.prepare(`INSERT INTO identity_bindings(owner_scope, workspace, conversation, session, agent, revision) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(owner_scope, workspace, conversation) DO UPDATE SET session = excluded.session, agent = excluded.agent, revision = excluded.revision`)
       .run(owner, workspace, conversation, session, agent, revision);
@@ -414,7 +431,7 @@ class SqliteIdentityRows implements IdentityRows {
     return this.db.prepare("SELECT session, agent FROM identity_bindings WHERE owner_scope = ? AND workspace = ? AND conversation = ?").get(owner, workspace, conversation) as { session: string; agent: string } | undefined;
   }
 
-  async insertAudit(owner: string, workspace: string, id: string, principal: string | null, conversation: string | null, outcome: string, reason: string, at: number): Promise<void> {
+  async insertAudit(owner: string, workspace: string, { id, principal, conversation, outcome, reason, at }: AuditInsert): Promise<void> {
     this.db.prepare("INSERT INTO identity_audit(owner_scope, id, workspace, principal, conversation, outcome, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(owner, id, workspace, principal, conversation, outcome, reason, at);
   }
 
@@ -422,7 +439,7 @@ class SqliteIdentityRows implements IdentityRows {
     return this.db.prepare("SELECT principal, conversation, outcome, reason, at FROM identity_audit WHERE owner_scope = ? AND workspace = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(owner, workspace, limit) as Array<{ principal: string | null; conversation: string | null; outcome: string; reason: string; at: number }>;
   }
 
-  async upsertDisclosure(owner: string, workspace: string, session: string, resource: string, version: string): Promise<void> {
+  async upsertDisclosure(owner: string, workspace: string, { session, resource, version }: DisclosureUpsert): Promise<void> {
     this.db.prepare(`INSERT INTO identity_disclosures(owner_scope, workspace, session, resource, version) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(owner_scope, workspace, session, resource) DO UPDATE SET version = excluded.version`).run(owner, workspace, session, resource, version);
   }
@@ -435,7 +452,7 @@ class SqliteIdentityRows implements IdentityRows {
     this.db.prepare("DELETE FROM identity_oidc_transactions WHERE owner_scope = ? AND workspace = ? AND expires <= ?").run(owner, workspace, now);
   }
 
-  async insertOidc(owner: string, workspace: string, state: string, connection: string, agent: string, verifier: string, nonce: string, redirect: string, expires: number): Promise<void> {
+  async insertOidc(owner: string, workspace: string, { state, connection, agent, verifier, nonce, redirect, expires }: OidcInsert): Promise<void> {
     this.db.prepare("INSERT INTO identity_oidc_transactions(owner_scope, workspace, state, connection, agent, verifier, nonce, redirect, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(owner, workspace, state, connection, agent, verifier, nonce, redirect, expires);
   }
 
@@ -448,7 +465,7 @@ class SqliteIdentityRows implements IdentityRows {
     this.db.prepare("DELETE FROM identity_step_up WHERE owner_scope = ? AND workspace = ? AND expires <= ?").run(owner, workspace, now);
   }
 
-  async insertStepUp(owner: string, workspace: string, tokenHash: string, session: string, agent: string, account: string, principal: string, expires: number): Promise<void> {
+  async insertStepUp(owner: string, workspace: string, { tokenHash, session, agent, account, principal, expires }: StepUpInsert): Promise<void> {
     this.db.prepare("INSERT INTO identity_step_up(owner_scope, workspace, token_hash, session, agent, account, principal, expires, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)").run(owner, workspace, tokenHash, session, agent, account, principal, expires);
   }
 

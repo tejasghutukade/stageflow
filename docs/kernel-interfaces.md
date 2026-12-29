@@ -172,7 +172,7 @@ class MyTables implements IdentityTables {
 const store = createIdentityStore(new MyTables()); // a second argument replaces Date.now
 ```
 
-`read` and `transaction` give `fn` the rows to use: `IdentityRowReads`, and `IdentityRows`, which adds the writes. Row methods only find, insert, change and delete rows. Each call on the store is one `read` or one `transaction`, after one `claimWorkspace`. The comments on those types are the contract. The parts that matter most:
+`read` and `transaction` give `fn` the rows to use: `IdentityRowReads`, and `IdentityRows`, which adds the writes. Row methods only find, insert, change and delete rows. Every `insert` and `upsert` takes the new row as one object with named fields. Each call on the store is one `read` or one `transaction`, after one `claimWorkspace`. The comments on those types are the contract. The parts that matter most:
 
 - **Transactions of one owner and workspace run one at a time.** The rules read, decide and then write. If a `revoke` could commit between the read and the write, a revoked session could still be bound or passed to a sub-agent. Take one exclusive lock per owner and workspace, held until the commit, before calling `fn`, and make sure `fn` reads what the last holder committed. In PostgreSQL that is a transaction at `READ COMMITTED` whose first statement is `pg_advisory_xact_lock` on a hash of the two ids. Snapshot isolation is not enough. `SERIALIZABLE` alone is not either: it can commit a `bind` after a `revoke` that finished first.
 - **Nothing else runs inside an open transaction.** On a pool, use one connection for the whole of `fn`. On a single shared connection, queue the calls, as the SQLite store does.

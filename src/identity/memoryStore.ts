@@ -1,15 +1,22 @@
 import type { OwnerScope } from "../owner/ownerScope.js";
 import { assertClaimed, IdentityStoreBase } from "./identityStoreBase.js";
 import type {
+  AuditInsert,
+  BindingUpsert,
   ConnectionRecord,
+  DisclosureUpsert,
   GrantAssurance,
   GrantInsert,
   IdentityRowReads,
   IdentityRows,
   IdentityTables,
+  OidcInsert,
   PrincipalRecord,
+  PrincipalUpsert,
+  ReplayInsert,
   ResolveRecord,
   SessionInsert,
+  StepUpInsert,
 } from "./identityTables.js";
 import { SerialQueue } from "./serialQueue.js";
 
@@ -55,7 +62,7 @@ class MemoryIdentityRows implements IdentityRows {
     return <T extends { owner: string; workspace: string }>(row: T) => row.owner === owner && row.workspace === workspace;
   }
 
-  async insertConnection(owner: string, workspace: string, id: string, config: string, secret: string | null, active: number): Promise<void> {
+  async insertConnection(owner: string, workspace: string, { id, config, secret, active }: ConnectionRecord): Promise<void> {
     if (this.data.connections.some((row) => row.owner === owner && row.workspace === workspace && row.id === id)) conflict("identity_connections");
     this.data.connections.push({ owner, workspace, id, config, secret, active, rowid: this.row() });
   }
@@ -93,7 +100,7 @@ class MemoryIdentityRows implements IdentityRows {
     return row ? { id: row.id, connection: row.connection, subject: row.subject, account: row.account, mapping_source: row.mapping_source, permission: row.permission, revision: row.revision, active: row.active } : undefined;
   }
 
-  async upsertPrincipal(owner: string, workspace: string, id: string, connection: string, subject: string, account: string, mappingSource: string, permission: string): Promise<void> {
+  async upsertPrincipal(owner: string, workspace: string, { id, connection, subject, account, mappingSource, permission }: PrincipalUpsert): Promise<void> {
     const existing = this.data.principals.find((item) => item.owner === owner && item.workspace === workspace && item.connection === connection && item.subject === subject);
     if (existing) {
       existing.account = account;
@@ -247,7 +254,7 @@ class MemoryIdentityRows implements IdentityRows {
     return 1;
   }
 
-  async insertReplay(owner: string, workspace: string, connection: string, assertion: string, expires: number): Promise<boolean> {
+  async insertReplay(owner: string, workspace: string, { connection, assertion, expires }: ReplayInsert): Promise<boolean> {
     if (this.data.replays.some((row) => row.owner === owner && row.workspace === workspace && row.connection === connection && row.assertion === assertion)) return false;
     this.data.replays.push({ owner, workspace, connection, assertion, expires });
     return true;
@@ -257,7 +264,7 @@ class MemoryIdentityRows implements IdentityRows {
     this.data.replays = this.data.replays.filter((row) => !(row.owner === owner && row.workspace === workspace && row.expires <= now));
   }
 
-  async upsertBinding(owner: string, workspace: string, conversation: string, session: string, agent: string, revision: number): Promise<void> {
+  async upsertBinding(owner: string, workspace: string, { conversation, session, agent, revision }: BindingUpsert): Promise<void> {
     const existing = this.data.bindings.find((row) => row.owner === owner && row.workspace === workspace && row.conversation === conversation);
     if (existing) {
       existing.session = session;
@@ -278,7 +285,7 @@ class MemoryIdentityRows implements IdentityRows {
     return row ? { session: row.session, agent: row.agent } : undefined;
   }
 
-  async insertAudit(owner: string, workspace: string, id: string, principal: string | null, conversation: string | null, outcome: string, reason: string, at: number): Promise<void> {
+  async insertAudit(owner: string, workspace: string, { id, principal, conversation, outcome, reason, at }: AuditInsert): Promise<void> {
     if (this.data.audits.some((row) => row.owner === owner && row.id === id)) conflict("identity_audit");
     this.data.audits.push({ owner, workspace, id, principal, conversation, outcome, reason, at, rowid: this.row() });
   }
@@ -290,7 +297,7 @@ class MemoryIdentityRows implements IdentityRows {
       .map((row) => ({ principal: row.principal, conversation: row.conversation, outcome: row.outcome, reason: row.reason, at: row.at }));
   }
 
-  async upsertDisclosure(owner: string, workspace: string, session: string, resource: string, version: string): Promise<void> {
+  async upsertDisclosure(owner: string, workspace: string, { session, resource, version }: DisclosureUpsert): Promise<void> {
     const existing = this.data.disclosures.find((row) => row.owner === owner && row.workspace === workspace && row.session === session && row.resource === resource);
     if (existing) existing.version = version;
     else this.data.disclosures.push({ owner, workspace, session, resource, version });
@@ -305,7 +312,7 @@ class MemoryIdentityRows implements IdentityRows {
     this.data.oidc = this.data.oidc.filter((row) => !(row.owner === owner && row.workspace === workspace && row.expires <= now));
   }
 
-  async insertOidc(owner: string, workspace: string, state: string, connection: string, agent: string, verifier: string, nonce: string, redirect: string, expires: number): Promise<void> {
+  async insertOidc(owner: string, workspace: string, { state, connection, agent, verifier, nonce, redirect, expires }: OidcInsert): Promise<void> {
     if (this.data.oidc.some((row) => row.owner === owner && row.workspace === workspace && row.state === state)) conflict("identity_oidc_transactions");
     this.data.oidc.push({ owner, workspace, state, connection, agent, verifier, nonce, redirect, expires });
   }
@@ -322,7 +329,7 @@ class MemoryIdentityRows implements IdentityRows {
     this.data.stepUps = this.data.stepUps.filter((row) => !(row.owner === owner && row.workspace === workspace && row.expires <= now));
   }
 
-  async insertStepUp(owner: string, workspace: string, tokenHash: string, session: string, agent: string, account: string, principal: string, expires: number): Promise<void> {
+  async insertStepUp(owner: string, workspace: string, { tokenHash, session, agent, account, principal, expires }: StepUpInsert): Promise<void> {
     if (this.data.stepUps.some((row) => row.owner === owner && row.workspace === workspace && row.token_hash === tokenHash)) conflict("identity_step_up");
     this.data.stepUps.push({ owner, workspace, token_hash: tokenHash, session, agent, account, principal, expires, used: 0 });
   }

@@ -3,12 +3,20 @@ import { defineIdentityStoreConformance } from "stageflow/conformance";
 import {
   createIdentityStore,
   LOCAL_OWNER,
+  type AuditInsert,
+  type BindingUpsert,
+  type ConnectionRecord,
+  type DisclosureUpsert,
   type GrantInsert,
   type IdentityRowReads,
   type IdentityRows,
   type IdentityStorePort,
   type IdentityTables,
+  type OidcInsert,
+  type PrincipalUpsert,
+  type ReplayInsert,
   type SessionInsert,
+  type StepUpInsert,
 } from "stageflow/kernel";
 
 // An identity store implemented outside Core. Import only the public `stageflow` entry points here:
@@ -91,14 +99,14 @@ class AsyncRows implements IdentityRows {
 
   getConnection(o: string, w: string, id: string) { return this.one(o, w, "connections", { id }); }
   async listConnections(o: string, w: string) { return (await this.all(o, w, "connections")).sort((a, b) => (a.id < b.id ? -1 : 1)) as Array<{ id: string; config: string; active: number }>; }
-  insertConnection(o: string, w: string, id: string, config: string, secret: string | null, active: number) { return this.insertNew(o, w, "connections", { id, config, secret, active }, ["id"]); }
+  insertConnection(o: string, w: string, { id, config, secret, active }: ConnectionRecord) { return this.insertNew(o, w, "connections", { id, config, secret, active }, ["id"]); }
   async updateConnection(o: string, w: string, id: string, config: string, active: number) { await this.update(o, w, "connections", { id }, () => ({ config, active })); }
   async updateConnectionSecret(o: string, w: string, id: string, secret: string) { await this.update(o, w, "connections", { id }, () => ({ secret })); }
   async deactivateConnection(o: string, w: string, id: string) { await this.update(o, w, "connections", { id }, () => ({ active: 0 })); }
 
   getPrincipalBySubject(o: string, w: string, connection: string, subject: string) { return this.one(o, w, "principals", { connection, subject }); }
   async listPrincipals(o: string, w: string) { return (await this.all(o, w, "principals")).sort((a, b) => (a.subject < b.subject ? -1 : 1)) as any; }
-  async upsertPrincipal(o: string, w: string, id: string, connection: string, subject: string, account: string, mapping_source: string, permission: string) {
+  async upsertPrincipal(o: string, w: string, { id, connection, subject, account, mappingSource: mapping_source, permission }: PrincipalUpsert) {
     const changed = await this.update(o, w, "principals", { connection, subject }, (row) => ({ account, mapping_source, permission, revision: row.revision + 1, active: 1 }));
     if (changed === 0) await this.insertNew(o, w, "principals", { id, connection, subject, account, mapping_source, permission, revision: 1, active: 1 }, ["id"]);
   }
@@ -137,25 +145,25 @@ class AsyncRows implements IdentityRows {
   grantAssurance(o: string, w: string, session: string) { return this.one(o, w, "grants", { session }); }
   elevateGrant(o: string, w: string, session: string, assurance: string, until: number) { return this.update(o, w, "grants", { session, active: 1 }, () => ({ elevated_assurance: assurance, elevated_until: until })); }
 
-  insertReplay(o: string, w: string, connection: string, assertion: string, expires: number) { return this.insert(o, w, "replays", { connection, assertion, expires }, ["connection", "assertion"]); }
+  insertReplay(o: string, w: string, { connection, assertion, expires }: ReplayInsert) { return this.insert(o, w, "replays", { connection, assertion, expires }, ["connection", "assertion"]); }
   async deleteExpiredReplays(o: string, w: string, now: number) { await this.remove(o, w, "replays", (row) => row.expires <= now); }
-  async upsertBinding(o: string, w: string, conversation: string, session: string, agent: string, revision: number) {
+  async upsertBinding(o: string, w: string, { conversation, session, agent, revision }: BindingUpsert) {
     if (await this.update(o, w, "bindings", { conversation }, () => ({ session, agent, revision })) === 0) await this.insertNew(o, w, "bindings", { conversation, session, agent, revision }, ["conversation"]);
   }
   binding(o: string, w: string, conversation: string, session: string, agent: string) { return this.one(o, w, "bindings", { conversation, session, agent }); }
   bindingFor(o: string, w: string, conversation: string) { return this.one(o, w, "bindings", { conversation }); }
-  insertAudit(o: string, w: string, id: string, principal: string | null, conversation: string | null, outcome: string, reason: string, at: number) { return this.insertNew(o, w, "audits", { id, principal, conversation, outcome, reason, at }, ["id"]); }
+  insertAudit(o: string, w: string, { id, principal, conversation, outcome, reason, at }: AuditInsert) { return this.insertNew(o, w, "audits", { id, principal, conversation, outcome, reason, at }, ["id"]); }
   async listAudit(o: string, w: string, limit: number) { return (await this.all(o, w, "audits")).sort((a, b) => b.at - a.at || b.seq - a.seq).slice(0, limit) as any; }
-  async upsertDisclosure(o: string, w: string, session: string, resource: string, version: string) {
+  async upsertDisclosure(o: string, w: string, { session, resource, version }: DisclosureUpsert) {
     if (await this.update(o, w, "disclosures", { session, resource }, () => ({ version })) === 0) await this.insertNew(o, w, "disclosures", { session, resource, version }, ["session", "resource"]);
   }
   async disclosures(o: string, w: string, session: string) { return (await this.all(o, w, "disclosures", { session })).map((row) => ({ resource: row.resource as string, version: row.version as string })); }
 
   async deleteExpiredOidc(o: string, w: string, now: number) { await this.remove(o, w, "oidc", (row) => row.expires <= now); }
-  insertOidc(o: string, w: string, state: string, connection: string, agent: string, verifier: string, nonce: string, redirect: string, expires: number) { return this.insertNew(o, w, "oidc", { state, connection, agent, verifier, nonce, redirect, expires }, ["state"]); }
+  insertOidc(o: string, w: string, { state, connection, agent, verifier, nonce, redirect, expires }: OidcInsert) { return this.insertNew(o, w, "oidc", { state, connection, agent, verifier, nonce, redirect, expires }, ["state"]); }
   async consumeOidc(o: string, w: string, state: string, now: number) { return (await this.remove(o, w, "oidc", (row) => row.state === state && row.expires > now))[0] as any; }
   async deleteExpiredStepUp(o: string, w: string, now: number) { await this.remove(o, w, "stepUps", (row) => row.expires <= now); }
-  insertStepUp(o: string, w: string, token_hash: string, session: string, agent: string, account: string, principal: string, expires: number) { return this.insertNew(o, w, "stepUps", { token_hash, session, agent, account, principal, expires, used: 0 }, ["token_hash"]); }
+  insertStepUp(o: string, w: string, { tokenHash: token_hash, session, agent, account, principal, expires }: StepUpInsert) { return this.insertNew(o, w, "stepUps", { token_hash, session, agent, account, principal, expires, used: 0 }, ["token_hash"]); }
   stepUp(o: string, w: string, token_hash: string) { return this.one(o, w, "stepUps", { token_hash }); }
   consumeStepUp(o: string, w: string, token_hash: string) { return this.update(o, w, "stepUps", { token_hash, used: 0 }, () => ({ used: 1 })); }
 
