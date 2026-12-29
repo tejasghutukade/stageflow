@@ -17,11 +17,63 @@ afterEach(() => {
 
 describe("identity store", () => {
   defineIdentityStoreConformance("memory", (now) => new MemoryIdentityStore(now));
-  defineIdentityStoreConformance("sqlite", (now) => {
-    const dir = mkdtempSync(path.join(tmpdir(), "sf-identity-store-"));
-    const store = new SqliteIdentityStore(path.join(dir, "consumer-identity.db"), now);
-    open.push(store);
-    return store;
+  defineIdentityStoreConformance("sqlite", (now) => sqliteAt(identityFile(), now));
+
+  it.each([
+    ["memory", () => new MemoryIdentityStore()],
+    ["sqlite", () => sqliteAt(identityFile())],
+  ] as const)("holds one workspace per store, whichever owner asks (%s)", async (_name, create) => {
+    const store = create();
+    const claims = await Promise.allSettled(["ws", "elsewhere"].map((id) => store.listConnections(LOCAL_OWNER, id)));
+    expect(claims.map((claim) => claim.status)).toEqual(["fulfilled", "rejected"]);
+    await expect(store.registerHandoff(LOCAL_OWNER, "elsewhere", handoffConnection())).rejects.toThrow(/another Workspace/);
+    await expect(store.registerHandoff(ownerScope("other"), "elsewhere", handoffConnection())).rejects.toThrow(/another Workspace/);
+    expect(() => store.claimWorkspace(ownerScope("other"), "elsewhere")).toThrow(/another Workspace/);
+    await store.registerHandoff(ownerScope("other"), "ws", handoffConnection());
+  });
+
+  it("rolls back a failed sqlite call whole, and only that call", async () => {
+    const file = identityFile();
+    let now = 1_000;
+    const store = sqliteAt(file, () => now);
+    const sessionId = await channelSession(store);
+    const link = { channelSessionId: sessionId, agentId: "help", accountId: "acct", principalId: "p", expiresAt: 2_000 };
+    await store.insertStepUp(LOCAL_OWNER, "ws", { ...link, token: "expired" });
+    await store.insertStepUp(LOCAL_OWNER, "ws", { ...link, token: "taken", expiresAt: 9_000 });
+    now = 3_000;
+    // Each insert first deletes expired links, then fails on the token. The audits overlap that open transaction.
+    const calls = await Promise.allSettled(Array.from({ length: 10 }, (_, index) => index % 2 === 0
+      ? store.insertStepUp(LOCAL_OWNER, "ws", { ...link, token: "taken", expiresAt: 9_000 })
+      : store.audit(LOCAL_OWNER, "ws", null, null, "allow", "overlapping")));
+    expect(calls.map((call) => call.status)).toEqual(calls.map((_, index) => (index % 2 === 0 ? "rejected" : "fulfilled")));
+    const check = new Database(file, { readonly: true });
+    expect(check.prepare("SELECT COUNT(*) AS n FROM identity_step_up").get()).toEqual({ n: 2 });
+    expect(check.prepare("SELECT COUNT(*) AS n FROM identity_audit WHERE reason = 'overlapping'").get()).toEqual({ n: 5 });
+    check.close();
+  });
+
+  it("lets two connections to one file overlap without blocking each other", async () => {
+    const file = identityFile();
+    const [one, two] = [sqliteAt(file), sqliteAt(file)];
+    const sessionId = await channelSession(one);
+    const started = Date.now();
+    for (let round = 0; round < 10; round += 1) {
+      const token = `token-${round}`;
+      await one.insertStepUp(LOCAL_OWNER, "ws", { token, channelSessionId: sessionId, agentId: "help", accountId: "acct", principalId: "p", expiresAt: Date.now() + 60_000 });
+      const uses = await Promise.all([one, two, one, two].map((store) => store.consumeStepUp(LOCAL_OWNER, "ws", token)));
+      expect(uses.filter((use) => use !== undefined)).toHaveLength(1);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("finishes the sqlite calls already made before it closes", async () => {
+    const file = identityFile();
+    const store = sqliteAt(file);
+    const call = store.registerHandoff(LOCAL_OWNER, "ws", handoffConnection());
+    await store.close();
+    await call;
+    expect(await sqliteAt(file).listConnections(LOCAL_OWNER, "ws")).toHaveLength(1);
+    await expect(store.listConnections(LOCAL_OWNER, "ws")).rejects.toThrow();
   });
 
   it("keeps closeAsync on the deprecated ConsumerIdentityStore", async () => {
@@ -96,6 +148,26 @@ const V1_TABLES = [
   "identity_workspace", "identity_connections", "identity_principals", "identity_sessions", "identity_grants", "identity_replays",
   "identity_bindings", "identity_audit", "identity_disclosures", "identity_oidc_transactions", "identity_step_up",
 ] as const;
+
+function identityFile(): string {
+  return path.join(mkdtempSync(path.join(tmpdir(), "sf-identity-store-")), "consumer-identity.db");
+}
+
+function sqliteAt(file: string, now?: () => number): SqliteIdentityStore {
+  const store = new SqliteIdentityStore(file, now);
+  open.push(store);
+  return store;
+}
+
+async function channelSession(store: SqliteIdentityStore): Promise<string> {
+  await store.registerChannel(LOCAL_OWNER, "ws", {
+    id: "sms", channelConnectionId: "chan-1", agentId: "help", provider: "telegram", unmappedReply: "Sign in first.",
+    permission: { scope: "own", agents: ["help"], actions: ["conversation:use"] },
+  });
+  await store.upsertLookupPrincipal(LOCAL_OWNER, "ws", "sms", "12345", "acct");
+  const expires = await store.currentTime(LOCAL_OWNER, "ws") + 60_000;
+  return (await store.openChannelSession(LOCAL_OWNER, "ws", "sms", "help", "12345", expires, "provider_verified")).sessionId;
+}
 
 function handoffConnection() {
   return {

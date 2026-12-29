@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.64] - 2026-12-29
+
+### Added
+- `stageflow/kernel` exports `createIdentityStore(tables, now?)`: Core's consumer identity rules (admission, sessions, grants, narrowing, step-up, revocation) over a store's own async tables, with the types it takes (`IdentityTables`, `IdentityRows`, `IdentityRowReads` and the row types). An identity store on an async database driver can be built outside Core without copying a rule. See [Build an identity store](docs/kernel-interfaces.md#build-an-identity-store). ([#354](https://github.com/tejasghutukade/stageflow/issues/354))
+
+### Changed
+- **`IdentityStorePort`**: a replayed assertion now rejects with `ConsumerAccessError` and the new code `identity.replayed`, from every store. It was a database error (`UNIQUE constraint failed: identity_replays`). Web chat and token admission still answer `identity.verification_required`. Breaking for another implementation: `defineIdentityStoreConformance` checks the code. ([#354](https://github.com/tejasghutukade/stageflow/issues/354))
+- **`IdentityStorePort`**: which workspaces a store accepts is now the store's choice. Core's stores still hold one each, and existing identity databases open as before. `defineIdentityStoreConformance` accepts a store that refuses a second workspace or one that keeps it apart. ([#354](https://github.com/tejasghutukade/stageflow/issues/354))
+- `defineIdentityStoreConformance` checks overlapping calls (a step-up token, an OIDC state, an assertion and an expected revision each used several times at once; a revoke racing a `bind` and a narrowed session) and that a refused call leaves nothing behind. A store that is not atomic can now fail it. ([#354](https://github.com/tejasghutukade/stageflow/issues/354))
+- internal: each identity store call runs in one transaction, change listeners run after it commits, and `close()` waits for calls already made. ([#354](https://github.com/tejasghutukade/stageflow/issues/354))
+
 ## [0.73.63] - 2026-12-28
 
 ### Changed
