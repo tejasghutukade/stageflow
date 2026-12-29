@@ -88,6 +88,21 @@ export function defineIdentityStoreConformance(
       expect((await store.listAudit(LOCAL_OWNER, WS, 10)).some((row) => row.reason === "permission_assigned")).toBe(true);
     });
 
+    it("replaces a person's account and permission when they are assigned again", async () => {
+      const wide: ConsumerPermission = { scope: "selected", agents: ["support", "helper"], actions: ["conversation:use", "order:read"], resources: ["order-1", "order-2"] };
+      const narrow: ConsumerPermission = { scope: "selected", agents: ["support"], actions: ["conversation:use"], resources: ["order-1"] };
+      await store.registerHandoff(LOCAL_OWNER, WS, handoff());
+      const id = await store.assign(LOCAL_OWNER, WS, "app", "alice", "acct-1", "directory", wide);
+      const before = await store.establishSession(LOCAL_OWNER, WS, "app", "support", "alice", "assert-1", START + 60_000);
+      expect(await store.assign(LOCAL_OWNER, WS, "app", "alice", "acct-2", "manual", narrow)).toBe(id);
+      expect(await store.principalState(LOCAL_OWNER, WS, "app", "alice")).toEqual({ id, accountId: "acct-2", mappingSource: "manual", active: true, revision: 2 });
+      expect(await store.listAssignments(LOCAL_OWNER, WS)).toMatchObject([{ id, accountId: "acct-2", agents: ["support"], resources: ["order-1"], revision: 2 }]);
+      await expect(store.authenticate(LOCAL_OWNER, WS, before, "support")).rejects.toThrow(ConsumerAccessError);
+      await expect(store.establishSession(LOCAL_OWNER, WS, "app", "helper", "alice", "assert-2", START + 60_000)).rejects.toThrow(ConsumerAccessError);
+      const after = await store.establishSession(LOCAL_OWNER, WS, "app", "support", "alice", "assert-3", START + 60_000);
+      expect(await store.authenticate(LOCAL_OWNER, WS, after, "support")).toMatchObject({ actions: ["conversation:use"], resources: ["order-1"], principal: { accountId: "acct-2" } });
+    });
+
     it("binds a session, rejects a replay, and drops it after expiry or revocation", async () => {
       const { token, sessionId } = await admit(store, LOCAL_OWNER);
       await store.bind(LOCAL_OWNER, WS, "chat", sessionId, "support", 1);

@@ -96,7 +96,10 @@ export interface IdentityRows extends IdentityRowReads {
   updateConnection(owner: string, workspace: string, id: string, config: string, active: number): Promise<void>;
   updateConnectionSecret(owner: string, workspace: string, id: string, secret: string): Promise<void>;
   deactivateConnection(owner: string, workspace: string, id: string): Promise<void>;
-  /** Inserts revision 1. When the connection already has the subject: keeps its id, adds 1 to `revision` and sets `active` to 1. */
+  /**
+   * Inserts revision 1. When the connection already has the subject: keeps its id, replaces its account, mapping source
+   * and permission with the ones given, adds 1 to `revision` and sets `active` to 1.
+   */
   upsertPrincipal(owner: string, workspace: string, id: string, connection: string, subject: string, account: string, mappingSource: string, permission: string): Promise<void>;
   /** Only an active principal: sets the account, `mapping_source` to `lookup`, and adds 1 to `revision`. */
   updateLookupAccount(owner: string, workspace: string, id: string, account: string): Promise<void>;
@@ -162,6 +165,6 @@ export interface IdentityTables {
   /** Runs `fn` over one committed state: a transaction that finishes meanwhile is seen in full or not at all. */
   read<T>(owner: string, workspace: string, fn: (rows: IdentityRowReads) => Promise<T>): Promise<T>;
   transaction<T>(owner: string, workspace: string, fn: (rows: IdentityRows) => Promise<T>): Promise<T>;
-  /** Releases what the store holds. Called at most once, when no `read` or `transaction` is running. */
+  /** Releases what the store holds. Called at most once, when no other call is running. */
   close(): Promise<void>;
 }

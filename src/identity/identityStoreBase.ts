@@ -113,9 +113,11 @@ export class IdentityStoreBase implements IdentityStorePort {
   revoke(owner: OwnerScope, workspaceId: string, kind: Parameters<IdentityStorePort["revoke"]>[2], id: string): Promise<void> {
     return this.change(owner, workspaceId, (rules) => rules.revoke(owner.id, workspaceId, kind, id));
   }
-  async onChange(owner: OwnerScope, workspaceId: string, listener: () => void): Promise<() => void> {
-    await this.claim(owner, workspaceId);
-    return this.listeners.subscribe(owner.id, workspaceId, listener);
+  onChange(owner: OwnerScope, workspaceId: string, listener: () => void): Promise<() => void> {
+    return this.track(async () => {
+      await this.claim(owner, workspaceId);
+      return this.listeners.subscribe(owner.id, workspaceId, listener);
+    });
   }
   recordDisclosure(owner: OwnerScope, workspaceId: string, sessionId: string, resource: string, version: string): Promise<void> {
     return this.write(owner, workspaceId, (rules) => rules.recordDisclosure(owner.id, workspaceId, sessionId, resource, version));
@@ -126,9 +128,11 @@ export class IdentityStoreBase implements IdentityStorePort {
   audit(owner: OwnerScope, workspaceId: string, principal: string | null, conversation: string | null, outcome: "allow" | "deny", reason: string): Promise<void> {
     return this.write(owner, workspaceId, (rules) => rules.audit(owner.id, workspaceId, principal, conversation, outcome, reason));
   }
-  async currentTime(owner: OwnerScope, workspaceId: string): Promise<number> {
-    await this.claim(owner, workspaceId);
-    return this.now();
+  currentTime(owner: OwnerScope, workspaceId: string): Promise<number> {
+    return this.track(async () => {
+      await this.claim(owner, workspaceId);
+      return this.now();
+    });
   }
   listConnections(owner: OwnerScope, workspaceId: string) {
     return this.read(owner, workspaceId, (rules) => rules.listConnections(owner.id, workspaceId));

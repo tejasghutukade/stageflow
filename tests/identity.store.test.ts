@@ -52,6 +52,14 @@ describe("identity store", () => {
     check.close();
   });
 
+  it("lets one of two connections claim a new file for its workspace", async () => {
+    const file = identityFile();
+    const [one, two] = [sqliteAt(file), sqliteAt(file)];
+    const claims = await Promise.allSettled([one.listConnections(LOCAL_OWNER, "ws"), two.listConnections(LOCAL_OWNER, "elsewhere")]);
+    expect(claims.map((claim) => claim.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(claims.find((claim) => claim.status === "rejected")).toMatchObject({ reason: { message: expect.stringMatching(/another Workspace/) } });
+  });
+
   it("lets two connections to one file overlap without blocking each other", async () => {
     const file = identityFile();
     const [one, two] = [sqliteAt(file), sqliteAt(file)];
@@ -74,6 +82,15 @@ describe("identity store", () => {
     await call;
     expect(await sqliteAt(file).listConnections(LOCAL_OWNER, "ws")).toHaveLength(1);
     await expect(store.listConnections(LOCAL_OWNER, "ws")).rejects.toThrow();
+  });
+
+  it.each([
+    ["currentTime", (store: SqliteIdentityStore) => store.currentTime(LOCAL_OWNER, "ws")],
+    ["onChange", (store: SqliteIdentityStore) => store.onChange(LOCAL_OWNER, "ws", () => undefined)],
+  ] as const)("finishes a %s call already made before it closes", async (_name, start) => {
+    const store = sqliteAt(identityFile());
+    const [call] = await Promise.allSettled([start(store), store.close()]);
+    expect(call.status).toBe("fulfilled");
   });
 
   it("keeps closeAsync on the deprecated ConsumerIdentityStore", async () => {
