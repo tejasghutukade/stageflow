@@ -46,7 +46,7 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
 import {
   followsLatest,
-  pinPipelineRevision,
+  pinRunRevision,
   resolvePipelineRevision,
   type RevisionRef,
   type StoredPipelineRevision,
@@ -85,6 +85,7 @@ import {
   pipelinePersistenceForStart,
 } from "./startPayload.js";
 import {
+  loadRunSkillsPayloadForRerun,
   materializeRunSkills,
   validateSkillsPayload,
   type SkillsPayload,
@@ -2032,6 +2033,7 @@ export class RunManager {
     let pinned:
       | { ref: string; resolvedSha: string }
       | undefined;
+    let rerunSkills: SkillsPayload = {};
     try {
       const meta = await this.options.store.readRunMeta(owner, runId);
       if (meta.pipeline_source === "inline") {
@@ -2090,6 +2092,19 @@ export class RunManager {
         }
         pinned = { ref: meta.ref, resolvedSha: meta.resolved_sha };
       }
+      const skillsLoad = await loadRunSkillsPayloadForRerun(
+        this.options.store.getWorkspaceDir(runId),
+        meta.run_manifest,
+      );
+      if (!skillsLoad.ok) {
+        return {
+          ok: false,
+          reason: skillsLoad.reason,
+          status: 400,
+          code: skillsLoad.code,
+        };
+      }
+      rerunSkills = skillsLoad.skills;
     } catch {
       return { ok: false, reason: `Run not found: ${runId}`, status: 404 };
     }
@@ -2110,6 +2125,7 @@ export class RunManager {
         callerId: options.callerId,
         origin: options.origin,
         owner: options.owner,
+        skills: rerunSkills,
       },
     );
   }
@@ -3421,20 +3437,19 @@ export class RunManager {
       const revisionPin =
         storedRevision !== undefined
           ? { hash: storedRevision.hash, dag: storedRevision.dag }
-          : pipelinePath !== undefined
-          ? await runEffect(
+          : await runEffect(
               Effect.tryPromise({
                 try: () =>
-                  pinPipelineRevision({
+                  pinRunRevision({
                     store: this.options.store,
                     owner,
                     projectRoot: resolvedProjectRoot,
+                    pipeline,
                     pipelineFile: pipelinePath,
                   }),
                 catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
               }),
-            )
-          : undefined;
+            );
       const created = await runEffect(
         Effect.gen(function* () {
           const store = yield* RunStoreService;

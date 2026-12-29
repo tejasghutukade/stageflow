@@ -112,6 +112,9 @@
   "src/runstore/restore.ts": {
     "artifactSwapFault": "test-only"
   },
+  "src/runstore/runManifest.ts": {
+    "manifestPatches": "run-keyed"
+  },
   "src/runstore/sqlite/SqliteRunStore.ts": {
     "ensuredStageDirs": "path-lock"
   },

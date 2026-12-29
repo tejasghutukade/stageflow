@@ -239,6 +239,7 @@
     "src/runtime/sandboxContainer.ts",
     "src/runtime/sandboxDesk.ts",
     "src/runtime/settingsFile.ts",
+    "src/runtime/skillSnapshot.ts",
     "src/runtime/stageAttemptBootstrap.ts",
     "src/runtime/stageCacheEnv.ts",
     "src/runtime/stageRoots.ts",

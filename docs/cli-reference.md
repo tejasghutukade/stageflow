@@ -215,13 +215,13 @@ sf runs rerun --run <runId> [--json]
 | `wait` | Block until waiting, terminal, or timeout |
 | `answer` | Submit an `AskOperatorAnswer` for a parked stage |
 | `feedback-decide` | Resolve a feedback-loop `wait_for_human` decision (`extend` / `continue` / `abandon`) |
-| `retry` | Retry a failed stage; process waits until waiting or terminal |
+| `retry` | Retry a failed stage on the **same** run with the pipeline version the run started with; process waits until waiting or terminal |
 | `resume` | Continue a timed-out failed attempt on the same session |
 | `abandon` | Stop one running stage and mark it failed (`process_interrupted: operator abandoned stage`). Other running stages keep going, but nothing new is scheduled and the run ends `failed`. Use `cancel` to stop the rest. |
 | `cancel` | Cancel a non-terminal run (`created` / `queued` / `running`). On a `failed` run that still has running stages (after an abandon, for example), it stops them and the run stays `failed`. |
 | `delete` | Hard-delete a terminal run (`--force` cancels then deletes an active run) |
 | `gc` | Retention SLIM/PURGE + bare-cache eviction (`--dry-run` report-only) |
-| `start_run` with `from_run` | Start a new run from a stored run; process waits until waiting or terminal |
+| `start_run` with `from_run` | Start a new run from a stored run using the **current** pipeline file (inline runs reuse stored `pipeline_body`), the snapshotted task, and run-supplied skills; process waits until waiting or terminal |
 
 `--from` is accepted on `show` and `wait` only (reads `runId` from a prior `sf run --json` file). `--answer` is `answer` only.
 
@@ -293,7 +293,7 @@ Without `--json`, each run is one line: status, when it started, pipeline, and r
 
 Without `--json`, `sf runs show` prints a snapshot of the same timeline as `sf run`: the run id and status, the pipeline, the pinned catalog revision, task, binding, start and finish time, duration, and cost, then each stage with its elapsed time and one result line. A failed stage keeps its reason. A stage waiting on a person keeps the question. The last lines are the console URL and, when there is one action to take, `sf runs answer`, `sf runs retry`, or `sf runs feedback-decide`.
 
-The pipeline line is followed by a `Revision:` line: the first 12 hex characters of the run's [catalog revision](catalog-revisions.md#how-runs-use-revisions) hash (without the `sha256:` prefix), or `none` for an inline pipeline, a pipeline outside the project folder, or a run started before revisions. `--json` gains one key, `catalog_revision` (the full `sha256:…` hash, or `null`); no existing key changes.
+The pipeline line is followed by a `Revision:` line: the first 12 hex characters of the run's [catalog revision](catalog-revisions.md#how-runs-use-revisions) hash (without the `sha256:` prefix), or `none` for a pipeline outside the project folder, an older inline run, or a run started before revisions. `--json` gains one key, `catalog_revision` (the full `sha256:…` hash, or `null`); no existing key changes.
 
 Works for in-progress and parked runs. `sf export-run` writes the same `projectRun` object (including `pipeline_track`; diamond joins show both inbound edges) and does not take a separate `--json` flag. `--include stages` on `sf run --json` stays a flat `stages[]` list and does not carry that graph.
 
@@ -399,7 +399,7 @@ Inspect loop state with `sf runs show --json` (`active_feedback_loop`, `feedback
 
 ### `sf runs retry` / `resume` / `abandon` / `start_run` with `from_run`
 
-Human/API parity for the remaining control verbs. Waiting stages are not retryable or abandonable. `resume` continues an **interrupted** stage or a **timed-out** failed attempt on the same session (does not start a new attempt). `retry` and `start_run` with `from_run` block in-process until waiting or terminal (same `0` / `1` / `2` as `sf run`). MCP `{ "runId" }` fire-and-forget is not the CLI contract.
+Human/API parity for the remaining control verbs. Waiting stages are not retryable or abandonable. `resume` continues an **interrupted** stage or a **timed-out** failed attempt on the same session (does not start a new attempt). `retry` keeps the run's pinned [catalog revision](catalog-revisions.md#how-runs-use-revisions) (a run with no revision, such as one on a pipeline outside the project folder, reads its file again). `start_run` with `from_run` (and console **Start fresh** / `POST …/rerun`) read the current pipeline file, reuse inline `pipeline_body` when there is no path, copy run-supplied skills from the source workspace, and fail with `run_skills_unavailable` when those skills are missing or no longer match what was sent. Both `retry` and `from_run` block in-process until waiting or terminal (same `0` / `1` / `2` as `sf run`). MCP `{ "runId" }` fire-and-forget is not the CLI contract.
 
 ### `sf runs cancel`
 

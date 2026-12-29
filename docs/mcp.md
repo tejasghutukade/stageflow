@@ -323,7 +323,7 @@ Workshop Author profile tools keep names like `write_pipeline` with `mode: creat
 
 | Tool | Modes |
 |------|-------|
-| `start_run` | Exactly one of `pipeline`, `stage`, or `from_run` (+ task shapes as before) |
+| `start_run` | Exactly one of `pipeline`, `stage`, or `from_run` (+ task shapes as before). `from_run` starts a new run from the **current** pipeline file (inline runs reuse stored `pipeline_body`), the source run's snapshotted task, and run-supplied skills copied from the source workspace; optional `pinned: true` keeps the source repository ref/SHA (the pipeline is still the current one). `stage_action` `retry` on the same run keeps the run's pinned [catalog revision](catalog-revisions.md#how-runs-use-revisions), if it has one. |
 | `get_run` | Omit `runId` to list; `view: export` to export |
 | `run_stats` | Counts by status. `group_by`: `day` (default), `week`, or `pipeline`. `since` defaults to 30 days before `until`; `until` defaults to now. Optional `pipeline`, `status`, and `timezone` (IANA, default UTC). Buckets use `created_at` and include empty days and weeks. Eval-origin runs are omitted. More than 366 days, 104 weeks, or 50 pipelines is capped (`capped` and `cap_note`). |
 | `get_stage` | `view`: `events`, `log`, `envelope`, `verification` |
@@ -425,6 +425,7 @@ Network errors from `/mcp` and `/api/*` include a stable snake_case `code` along
 | `provider_not_configured` | Boot/provider credential failure |
 | `a2a_configuration_error` | A2A registry/config failed |
 | `untrusted_config_origin` | Workspace config refused |
+| `mcp_setup_changed` | Stage failure on retry: an MCP server's command, url or `args` differ from when the run started. See [catalog revisions](catalog-revisions.md) |
 | `command_not_on_path` | Doctor / MCP command missing |
 | `not_ready` | `/readyz` failing check |
 | `busy_capacity` / `busy_checkout` / `aborted` | Unchanged admission codes |

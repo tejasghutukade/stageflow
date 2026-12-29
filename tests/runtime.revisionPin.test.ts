@@ -228,7 +228,7 @@ describe("runs pin a catalog revision", () => {
     expect(db.prepare("SELECT count(*) AS n FROM catalog_revisions").get()).toEqual({ n: 2 });
   });
 
-  it("records no revision for an inline pipeline and reloads it from its body", async () => {
+  it("pins an inline pipeline and reloads it from the stored revision", async () => {
     const files = await writeRetryProject(root);
     const { agent } = recordingAgent({ work: [{ type: "emit", envelope: okEnvelope("a") }] });
     const manager = new RunManager({
@@ -243,8 +243,8 @@ describe("runs pin a catalog revision", () => {
     } as Parameters<RunManager["startRun"]>[0]);
     if (!started.ok) throw new Error(started.reason);
     const meta = await store.readRunMeta(LOCAL_OWNER, started.runId);
-    expect(meta.catalog_revision).toBeUndefined();
-    expect((await store.readRun(LOCAL_OWNER, started.runId)).catalog_revision).toBeNull();
+    expect(meta.catalog_revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect((await store.readRun(LOCAL_OWNER, started.runId)).catalog_revision).toBe(meta.catalog_revision);
     const context = await loadRunContext(store, LOCAL_OWNER, started.runId, root);
     expect(context.loaded.stages[0]!.system_prompt).toBe("inline prompt");
   });
