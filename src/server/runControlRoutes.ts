@@ -529,10 +529,8 @@ export async function handleRunControlRoutes(
         saveRunCatalog(store, getRequestOwner(), runId, parsed, { bootCwd: cwd }),
       );
       if (!result.ok) {
-        json(res, result.status, {
-          error: result.error,
-          ...(result.code !== undefined ? { code: result.code } : {}),
-        });
+        const { ok: _ok, status, ...failure } = result;
+        json(res, status, failure);
         return true;
       }
       json(res, 201, result);

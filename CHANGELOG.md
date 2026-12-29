@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Console run detail **Snapshot** reads `GET /api/runs/:id/catalog-snapshot`: pinned revision sources (or the stored inline pipeline body), plus per-file disk status vs the current catalog. **`POST /api/runs/:id/save-catalog`** writes an inline run's snapshot and task to new catalog files (`create` only; never overwrites). ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
+- Console run detail **Snapshot** reads `GET /api/runs/:id/catalog-snapshot`: pinned revision sources (or the stored inline pipeline body), plus per-file disk status vs the current catalog. **`POST /api/runs/:id/save-catalog`** writes an inline run's pipeline and task to new catalog files (`create` only; never overwrites, and keeps neither file if one cannot be written). ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
 
 ### Changed
 - MCP `start_run` and the Stageflow skills state that inline `pipeline` / `task` are for one-off runs; catalog authoring tools are for pipelines and tasks the user wants to reuse. ([#348](https://github.com/tejasghutukade/stageflow/issues/348))

@@ -13,6 +13,8 @@ import { buildDebugBundle } from "../runstore/debugBundle.js";
 import { publishedArtifactsForRun } from "../artifacts/sessionPublish.js";
 import type { RunStore } from "../runstore/port.js";
 import { readRunCatalogSnapshot } from "../runread/runCatalogSnapshot.js";
+import { redactString } from "../logging/redact.js";
+import { getNamedSecrets } from "../logging/namedSecrets.js";
 import { mapStoreLookupError } from "./operatorResults.js";
 import type { ListRunsFilter, RunStatus } from "../runstore/port.js";
 import { runsGetCall, type Json, decodePathSegment } from "./routeSupport.js";
@@ -262,7 +264,11 @@ export async function handleRunReadRoutes(
         json(res, snapshot.status, { error: snapshot.error, code: snapshot.code });
         return true;
       }
-      json(res, 200, snapshot);
+      const namedSecrets = getNamedSecrets();
+      json(res, 200, {
+        ...snapshot,
+        files: snapshot.files.map((file) => ({ ...file, content: redactString(file.content, { namedSecrets }) })),
+      });
     } catch (err) {
       const mapped = mapStoreLookupError(err, { policy: "run" });
       json(res, mapped.status, { error: mapped.error });

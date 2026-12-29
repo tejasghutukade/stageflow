@@ -149,4 +149,42 @@ describe("run catalog snapshot API", () => {
     });
   });
 
+  it("redacts secret-shaped values in the snapshot body", async () => {
+    await withIsolatedHome(async () => {
+      const home = globalStageflowHome();
+      const store = createRunStore({ rootDir: home, openerMode: "migrate" });
+      const secret = `sk-ant-api03-${"a1B2".repeat(12)}`;
+      const { runId } = await store.createRun({
+        owner: LOCAL_OWNER,
+        pipelineId: "leaky",
+        taskYaml: "id: t\ngoal: g\n",
+        pipelineDag: linearCompatDagSnapshot(["work"]),
+        pipelineBody: JSON.stringify({ id: "leaky", stages: [{ id: "work", system_prompt: `use ${secret}` }] }),
+        pipelineSource: "inline",
+      });
+      const started = await startMcpServer({
+        cwd: home,
+        rootDir: home,
+        store,
+        port: 0,
+        mcpStateless: true,
+        controlTokens: loadControlTokens({ STAGEFLOW_CONTROL_TOKEN: DRIVE, STAGEFLOW_READ_TOKEN: READ }),
+      });
+      try {
+        const res = await fetch(`${started.url}/api/runs/${encodeURIComponent(runId)}/catalog-snapshot`, {
+          headers: { Authorization: `Bearer ${READ}` },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.text()).not.toContain(secret);
+        const denied = await fetch(`${started.url}/api/runs/${encodeURIComponent(runId)}/save-catalog`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${READ}`, "Content-Type": "application/json" },
+          body: "{}",
+        });
+        expect([401, 403]).toContain(denied.status);
+      } finally {
+        await closeServer(started.server);
+      }
+    });
+  });
 });

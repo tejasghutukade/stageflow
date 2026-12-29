@@ -6,9 +6,10 @@ import {
 
 describe("runCatalogSnapshotLabels", () => {
   it("labels disk status for the file list", () => {
-    expect(runCatalogDiskStatusLabel("unchanged")).toBe("Matches catalog");
+    expect(runCatalogDiskStatusLabel("unchanged")).toBe("Matches current file");
     expect(runCatalogDiskStatusLabel("modified")).toBe("Changed on disk");
     expect(runCatalogDiskStatusLabel("missing")).toBe("Missing on disk");
+    expect(runCatalogDiskStatusLabel("unchecked")).toBe("Not checked");
   });
 
   it("maps disk status to tone", () => {

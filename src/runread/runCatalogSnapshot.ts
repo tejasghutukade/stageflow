@@ -1,8 +1,7 @@
 import { stringify as stringifyYaml } from "yaml";
-import type { CatalogPath } from "../config/catalogSource.js";
-import { readCatalogFile } from "../config/catalogFile.js";
-import { CatalogPathError } from "../config/catalogRelativePath.js";
-import { resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
+import { catalogPath, CatalogSourceError, type CatalogPath } from "../config/catalogSource.js";
+import { createFileCatalogSource } from "../config/fileCatalogSource.js";
+import { findCatalogRoot, resolveCatalogRoots, type CatalogRoot } from "../config/resolveCatalogRoots.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
 import type { RevisionSources } from "../catalog/revision.js";
 import {
@@ -13,7 +12,11 @@ import type { RunMeta, RunStore } from "../runstore/port.js";
 import { sha256Hex } from "../util/canonicalJson.js";
 import type { InlinePipelineDefinition } from "../types/pipeline.js";
 
-export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing";
+/** The revision entry an inline pipeline body is stored under. Not a project file. */
+const INLINE_REVISION_ENTRY = "_inline.pipeline.yaml" as CatalogPath;
+
+/** `unchecked`: the run's project root is not one of this owner's catalog roots, or the file cannot be read. */
+export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing" | "unchecked";
 
 export type RunCatalogSnapshotFile = {
   path: CatalogPath;
@@ -21,6 +24,8 @@ export type RunCatalogSnapshotFile = {
   sha256: string;
   disk_status: RunCatalogFileDiskStatus;
 };
+
+export type RunCatalogSavePaths = { pipeline_path: string; task_path: string };
 
 export type RunCatalogSnapshot =
   | {
@@ -31,56 +36,39 @@ export type RunCatalogSnapshot =
       entry: CatalogPath | null;
       files: RunCatalogSnapshotFile[];
       save_available: boolean;
+      default_save_paths?: RunCatalogSavePaths;
     }
   | { ok: false; status: 404 | 409; error: string; code: string };
 
-function inlinePipelineYaml(inline: InlinePipelineDefinition): string {
+export function inlinePipelineYaml(inline: InlinePipelineDefinition): string {
   const text = stringifyYaml(inline, { indent: 2, lineWidth: 0 });
   return text.endsWith("\n") ? text : `${text}\n`;
 }
 
-function defaultInlineEntry(pipelineId: string): CatalogPath {
-  return `pipelines/${pipelineId}.pipeline.yaml` as CatalogPath;
+export function defaultSavePaths(meta: RunMeta): RunCatalogSavePaths {
+  return {
+    pipeline_path: `pipelines/${meta.pipeline_id}.pipeline.yaml`,
+    task_path: `tasks/${meta.task_id ?? meta.pipeline_id}.task.yaml`,
+  };
 }
 
-function sourcesFromInline(meta: RunMeta): { entry: CatalogPath; sources: RevisionSources } {
-  const inline = meta.inline_pipeline;
-  if (!inline) {
-    throw new Error(`Run ${meta.run_id} has no stored pipeline snapshot`);
-  }
-  const entry = defaultInlineEntry(inline.id);
-  const content = inlinePipelineYaml(inline);
-  return { entry, sources: { [entry]: content } };
+export function runSaveToCatalogAvailable(meta: RunMeta): boolean {
+  return meta.inline_pipeline !== undefined && !meta.pipeline_path?.trim();
 }
 
 async function diskStatusForFile(
   snapshotSha: string,
-  input: { inputPath: string; projectRoot?: string; roots: Awaited<ReturnType<typeof resolveCatalogRoots>> },
+  filePath: string,
+  root: CatalogRoot | undefined,
 ): Promise<RunCatalogFileDiskStatus> {
+  if (root === undefined) return "unchecked";
   try {
-    const read = await readCatalogFile({
-      inputPath: input.inputPath,
-      projectRoot: input.projectRoot,
-      roots: input.roots,
-    });
-    if (!read.ok) {
-      if (read.code === "catalog_file_not_found") return "missing";
-      return "missing";
-    }
-    const diskSha = sha256Hex(read.content);
-    return diskSha === snapshotSha ? "unchanged" : "modified";
+    const content = await createFileCatalogSource(root.path).readText(catalogPath(filePath));
+    return sha256Hex(content) === snapshotSha ? "unchanged" : "modified";
   } catch (err) {
-    if (err instanceof CatalogPathError) return "missing";
-    throw err;
+    if (!(err instanceof CatalogSourceError)) throw err;
+    return err.code === "CATALOG_NOT_FOUND" ? "missing" : "unchecked";
   }
-}
-
-function sortPaths(paths: CatalogPath[]): CatalogPath[] {
-  return [...paths].sort((a, b) => a.localeCompare(b));
-}
-
-export function runSaveToCatalogAvailable(meta: RunMeta): boolean {
-  return meta.pipeline_path === undefined || meta.pipeline_path.trim() === "";
 }
 
 export async function readRunCatalogSnapshot(
@@ -90,69 +78,58 @@ export async function readRunCatalogSnapshot(
   options: { bootCwd: string },
 ): Promise<RunCatalogSnapshot> {
   const meta = await store.readRunMeta(owner, runId);
-  const roots = await resolveCatalogRoots({ store, bootCwd: options.bootCwd });
-  const projectRoot = meta.project_root;
+  const unavailable = {
+    ok: false,
+    status: 404,
+    error: `Run ${runId} has no stored catalog snapshot`,
+    code: "run_catalog_snapshot_unavailable",
+  } as const;
 
-  let kind: "revision" | "inline";
-  let catalogRevision: string | null = null;
   let entry: CatalogPath | null = null;
-  let sources: RevisionSources;
-
+  let sources: RevisionSources = {};
   if (meta.catalog_revision) {
     try {
       const pinned = await readPinnedRevision(store, meta);
-      if (!pinned) {
-        return {
-          ok: false,
-          status: 404,
-          error: `Run ${runId} has no stored catalog snapshot`,
-          code: "run_catalog_snapshot_unavailable",
-        };
-      }
-      kind = "revision";
-      catalogRevision = meta.catalog_revision;
+      if (!pinned) return unavailable;
       entry = pinned.revision.key.entry;
-      sources = pinned.sources;
+      sources = { ...pinned.sources };
     } catch (err) {
       if (err instanceof RunRevisionMissingError) {
         return { ok: false, status: 409, error: err.message, code: err.code };
       }
       throw err;
     }
-  } else if (meta.inline_pipeline) {
-    kind = "inline";
-    catalogRevision = null;
-    const inline = sourcesFromInline(meta);
-    entry = inline.entry;
-    sources = inline.sources;
-  } else {
-    return {
-      ok: false,
-      status: 404,
-      error: `Run ${runId} has no stored catalog snapshot`,
-      code: "run_catalog_snapshot_unavailable",
-    };
   }
+
+  const inline = meta.inline_pipeline;
+  if (inline) {
+    // An inline run's revision (when it has one) stores the body under a name that is no project file.
+    delete sources[INLINE_REVISION_ENTRY];
+    entry = defaultSavePaths(meta).pipeline_path as CatalogPath;
+    sources[entry] = inlinePipelineYaml(inline);
+  } else if (!meta.catalog_revision) {
+    return unavailable;
+  }
+
+  const roots = await resolveCatalogRoots({ store, owner, bootCwd: options.bootCwd });
+  const root = meta.project_root ? findCatalogRoot(roots, meta.project_root) : undefined;
 
   const files: RunCatalogSnapshotFile[] = [];
-  for (const path of sortPaths(Object.keys(sources) as CatalogPath[])) {
-    const content = sources[path] ?? "";
+  for (const filePath of (Object.keys(sources) as CatalogPath[]).sort((a, b) => a.localeCompare(b))) {
+    const content = sources[filePath] ?? "";
     const sha256 = sha256Hex(content);
-    const disk_status = await diskStatusForFile(sha256, {
-      inputPath: path,
-      projectRoot,
-      roots,
-    });
-    files.push({ path, content, sha256, disk_status });
+    files.push({ path: filePath, content, sha256, disk_status: await diskStatusForFile(sha256, filePath, root) });
   }
 
+  const saveAvailable = runSaveToCatalogAvailable(meta);
   return {
     ok: true,
     run_id: runId,
-    kind,
-    catalog_revision: catalogRevision,
+    kind: inline ? "inline" : "revision",
+    catalog_revision: meta.catalog_revision ?? null,
     entry,
     files,
-    save_available: runSaveToCatalogAvailable(meta),
+    save_available: saveAvailable,
+    ...(saveAvailable ? { default_save_paths: defaultSavePaths(meta) } : {}),
   };
 }

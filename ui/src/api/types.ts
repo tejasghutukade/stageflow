@@ -380,7 +380,7 @@ export type StageVerificationHistory = {
   };
 };
 
-export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing";
+export type RunCatalogFileDiskStatus = "unchanged" | "modified" | "missing" | "unchecked";
 
 export type RunCatalogSnapshotFile = {
   path: string;
@@ -396,9 +396,12 @@ export type RunCatalogSnapshot = {
   entry: string | null;
   files: RunCatalogSnapshotFile[];
   save_available: boolean;
+  default_save_paths?: { pipeline_path: string; task_path: string };
 };
 
 export type SaveRunCatalogResult = {
+  project_root: string;
+  warnings: string[];
   pipeline_path: string;
   task_path: string;
   pipeline: { path: string };

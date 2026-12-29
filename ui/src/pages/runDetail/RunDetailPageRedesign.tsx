@@ -90,6 +90,7 @@ export function RunDetailPageRedesign({
   const [dismissedWaitKey, setDismissedWaitKey] = useState<string | null>(null);
   const [rerunning, setRerunning] = useState(false);
   const [catalogSnapshotOpen, setCatalogSnapshotOpen] = useState(false);
+  const closeCatalogSnapshot = useCallback(() => setCatalogSnapshotOpen(false), []);
   const wasWaitingArtifact = useRef(false);
   const paneRef = useRef<HTMLDivElement>(null);
   const {
@@ -188,6 +189,7 @@ export function RunDetailPageRedesign({
     setUserPickedStageId(streamViewStageId ?? null);
     previousStageIdRef.current = null;
     setDrawerStageId(null);
+    setCatalogSnapshotOpen(false);
     setDismissedWaitKey(null);
     setRun(null);
     setError(null);
@@ -575,6 +577,7 @@ export function RunDetailPageRedesign({
         }}
         onRerun={() => void onRerunClick()}
         onOpenCatalogSnapshot={() => setCatalogSnapshotOpen(true)}
+        shortcutsDisabled={catalogSnapshotOpen}
         onRetryStage={stage ? () => retryAndSelect(stage.stage_id) : undefined}
         onResumeStage={stage ? () => resumeAndSelect(stage.stage_id) : undefined}
         onAbandonStage={stage ? () => abandon(stage.stage_id) : undefined}
@@ -656,11 +659,9 @@ export function RunDetailPageRedesign({
           }}
         />
       ) : null}
-      <RunCatalogSnapshotDialog
-        run={run}
-        open={catalogSnapshotOpen}
-        onClose={() => setCatalogSnapshotOpen(false)}
-      />
+      {catalogSnapshotOpen ? (
+        <RunCatalogSnapshotDialog key={run.run_id} run={run} onClose={closeCatalogSnapshot} />
+      ) : null}
     </div>
   );
 }

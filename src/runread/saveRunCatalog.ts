@@ -1,20 +1,17 @@
-import { rm } from "node:fs/promises";
 import path from "node:path";
-import type { CatalogPath } from "../config/catalogSource.js";
-import { writeCatalogFile } from "../config/catalogFile.js";
+import { catalogFileErrorStatus, writeCatalogFile } from "../config/catalogFile.js";
 import {
+  catalogPathErrorBody,
   CatalogPathError,
   resolveCatalogRelativePath,
   resolveWritableCatalogRoot,
 } from "../config/catalogRelativePath.js";
+import { ensureCatalogScanRoot } from "../config/ensureCatalogScanRoot.js";
+import type { ValidationFinding } from "../config/validateCatalog.js";
 import type { OwnerScope } from "../owner/ownerScope.js";
-import {
-  readRunCatalogSnapshot,
-  runSaveToCatalogAvailable,
-  type RunCatalogSnapshot,
-} from "./runCatalogSnapshot.js";
-import { resolveCatalogRoots } from "../config/resolveCatalogRoots.js";
+import { parseRunManifest } from "../runstore/runManifest.js";
 import type { RunMeta, RunStore } from "../runstore/port.js";
+import { defaultSavePaths, inlinePipelineYaml, runSaveToCatalogAvailable } from "./runCatalogSnapshot.js";
 
 export type SaveRunCatalogInput = {
   pipeline_path?: string;
@@ -25,40 +22,46 @@ export type SaveRunCatalogInput = {
 export type SaveRunCatalogResult =
   | {
       ok: true;
+      project_root: string;
       pipeline_path: string;
       task_path: string;
       pipeline: { path: string };
       task: { path: string };
+      warnings: string[];
     }
-  | { ok: false; status: number; error: string; code?: string };
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      code: string;
+      findings?: ValidationFinding[];
+    };
 
-type ParsedSavePaths =
-  | { ok: true; pipelinePath: string; taskPath: string }
-  | { ok: false; status: number; error: string };
+type Failure = Extract<SaveRunCatalogResult, { ok: false }>;
 
-function parseSavePaths(
-  meta: RunMeta,
-  snapshot: Extract<RunCatalogSnapshot, { ok: true }>,
-  body: SaveRunCatalogInput,
-): ParsedSavePaths {
-  const pipelineDefault =
-    snapshot.entry ?? (`pipelines/${meta.pipeline_id}.pipeline.yaml` as CatalogPath);
-  const taskDefault = `tasks/${meta.task_id ?? meta.pipeline_id}.task.yaml`;
-  const pipelinePath =
-    typeof body.pipeline_path === "string" && body.pipeline_path.trim()
-      ? body.pipeline_path.trim()
-      : pipelineDefault;
-  const taskPath =
-    typeof body.task_path === "string" && body.task_path.trim()
-      ? body.task_path.trim()
-      : taskDefault;
-  if (path.isAbsolute(pipelinePath) || path.isAbsolute(taskPath)) {
-    return { ok: false, status: 400, error: "pipeline_path and task_path must be catalog-relative" };
+function invalidPath(error: string): Failure {
+  return { ok: false, status: 400, error, code: "run_save_catalog_invalid_path" };
+}
+
+function checkPath(value: string, kind: "pipeline" | "task"): Failure | undefined {
+  if (path.isAbsolute(value)) return invalidPath(`${kind}_path must be catalog-relative`);
+  if (value.split(/[\\/]/).includes("..")) return invalidPath(`${kind}_path must not contain ..`);
+  // Any other name is saved but never listed under Pipelines or Tasks.
+  if (!new RegExp(`[^\\\\/]\\.${kind}\\.ya?ml$`, "i").test(value)) {
+    return invalidPath(`${kind}_path must end with .${kind}.yaml`);
   }
-  if (pipelinePath.includes("..") || taskPath.includes("..")) {
-    return { ok: false, status: 400, error: "path must not contain .." };
-  }
-  return { ok: true, pipelinePath, taskPath };
+  return undefined;
+}
+
+/** Skills passed to `start_run` live in the run directory, so a saved pipeline cannot find them. */
+function runSkillWarnings(meta: RunMeta): string[] {
+  const names = (parseRunManifest(meta.run_manifest)?.skills ?? [])
+    .filter((skill) => skill.origin === "run")
+    .map((skill) => skill.name);
+  if (names.length === 0) return [];
+  return [
+    `This run was started with its own skills (${names.join(", ")}). They were not saved: install them before running the saved pipeline.`,
+  ];
 }
 
 export async function saveRunCatalog(
@@ -73,122 +76,96 @@ export async function saveRunCatalog(
     return {
       ok: false,
       status: 409,
-      error: "Only runs without a catalog pipeline path can be saved to the catalog",
-      code: "run_save_catalog_not_inline",
-    };
-  }
-  const snapshot = await readRunCatalogSnapshot(store, owner, runId, options);
-  if (!snapshot.ok) {
-    return { ok: false, status: snapshot.status, error: snapshot.error, code: snapshot.code };
-  }
-  if (!snapshot.save_available) {
-    return {
-      ok: false,
-      status: 409,
-      error: "This run cannot be saved to the catalog",
+      error: "Only runs started with an inline pipeline can be saved to the catalog",
       code: "run_save_catalog_not_inline",
     };
   }
 
-  const paths = parseSavePaths(meta, snapshot, body);
-  if (!paths.ok) {
-    return paths;
-  }
-  const { pipelinePath, taskPath } = paths;
-
-  try {
-    await resolveWritableCatalogRoot({ store, bootCwd: options.bootCwd }, body.project_root);
-  } catch (err) {
-    if (err instanceof CatalogPathError) {
-      return {
-        ok: false,
-        status: err.code === "catalog_root_read_only" ? 403 : 400,
-        error: err.message,
-        code: err.code,
-      };
-    }
-    throw err;
-  }
-
-  const roots = await resolveCatalogRoots({ store, bootCwd: options.bootCwd });
-  try {
-    resolveCatalogRelativePath({
-      inputPath: pipelinePath,
-      projectRoot: body.project_root,
-      roots,
-    });
-    resolveCatalogRelativePath({
-      inputPath: taskPath,
-      projectRoot: body.project_root,
-      roots,
-    });
-  } catch (err) {
-    if (err instanceof CatalogPathError) {
-      return { ok: false, status: 400, error: err.message, code: err.code };
-    }
-    throw err;
-  }
+  const defaults = defaultSavePaths(meta);
+  const pipelinePath = body.pipeline_path?.trim() || defaults.pipeline_path;
+  const taskPath = body.task_path?.trim() || defaults.task_path;
+  const badPath = checkPath(pipelinePath, "pipeline") ?? checkPath(taskPath, "task");
+  if (badPath) return badPath;
 
   const taskYaml = await store.readTaskYaml(owner, runId);
-  if (taskYaml === undefined || taskYaml.trim() === "") {
+  if (taskYaml.trim() === "") {
     return { ok: false, status: 409, error: "Run has no stored task body", code: "run_task_missing" };
   }
 
-  const written: string[] = [];
+  const undo: Array<() => Promise<void>> = [];
   const rollback = async () => {
-    for (const rel of written) {
-      try {
-        const resolved = resolveCatalogRelativePath({
-          inputPath: rel,
-          projectRoot: body.project_root,
-          roots,
-        });
-        await rm(resolved.absolutePath, { force: true });
-      } catch {
-        // best effort
-      }
-    }
+    for (const remove of undo.reverse()) await remove().catch(() => undefined);
   };
 
-  const writeOne = async (rel: string, content: string): Promise<SaveRunCatalogResult | null> => {
-    const result = await writeCatalogFile({
-      inputPath: rel,
-      projectRoot: body.project_root,
-      roots,
-      content,
-      create: true,
-    });
-    if (!result.ok) {
-      await rollback();
+  try {
+    const { roots, wireRoot } = await resolveWritableCatalogRoot(
+      { store, owner, bootCwd: options.bootCwd },
+      body.project_root ?? meta.project_root,
+    );
+    if (wireRoot.available === false) {
       return {
         ok: false,
-        status: result.code === "catalog_file_exists" ? 409 : 400,
-        error: result.error,
-        code: result.code,
+        status: 409,
+        error: wireRoot.unavailable_reason ?? "The catalog root is not available",
+        code: "catalog_root_unavailable",
       };
     }
-    written.push(rel);
-    return null;
-  };
+    const projectRoot = wireRoot.project_root;
 
-  const pipelineFiles =
-    snapshot.files.length === 1 && snapshot.kind === "inline"
-      ? [{ path: pipelinePath, content: snapshot.files[0]!.content }]
-      : snapshot.files.map((f) => ({ path: f.path, content: f.content }));
+    const files = [
+      { inputPath: pipelinePath, content: inlinePipelineYaml(meta.inline_pipeline!) },
+      { inputPath: taskPath, content: taskYaml.endsWith("\n") ? taskYaml : `${taskYaml}\n` },
+    ];
+    for (const file of files) resolveCatalogRelativePath({ inputPath: file.inputPath, projectRoot, roots });
 
-  for (const file of pipelineFiles) {
-    const fail = await writeOne(file.path, file.content);
-    if (fail) return fail;
+    const written: string[] = [];
+    for (const file of files) {
+      const result = await writeCatalogFile({
+        ...file,
+        projectRoot,
+        roots,
+        create: true,
+        onCreated: (remove) => undo.push(remove),
+      });
+      if (!result.ok) {
+        await rollback();
+        return {
+          ok: false,
+          status: catalogFileErrorStatus(result.code),
+          error: `${file.inputPath}: ${result.error}`,
+          code: result.code,
+          ...(result.findings !== undefined ? { findings: result.findings } : {}),
+        };
+      }
+      written.push(result.path);
+    }
+
+    const warnings = runSkillWarnings(meta);
+    for (const [index, key] of (["pipelines", "tasks"] as const).entries()) {
+      const scan = await ensureCatalogScanRoot(wireRoot.path, path.posix.dirname(written[index]!), [key]);
+      if (scan.warning) warnings.push(scan.warning.message);
+    }
+
+    return {
+      ok: true,
+      project_root: projectRoot,
+      pipeline_path: written[0]!,
+      task_path: written[1]!,
+      pipeline: { path: written[0]! },
+      task: { path: written[1]! },
+      warnings,
+    };
+  } catch (err) {
+    await rollback();
+    if (err instanceof CatalogPathError) {
+      return { ok: false, status: err.code === "catalog_root_read_only" ? 403 : 400, ...catalogPathErrorBody(err) };
+    }
+    // A filesystem error names Host paths; the response does not.
+    return {
+      ok: false,
+      status: 409,
+      error: "Could not write the catalog files; nothing was saved",
+      code: "run_save_catalog_write_failed",
+    };
   }
-
-  const taskFail = await writeOne(taskPath, taskYaml.endsWith("\n") ? taskYaml : `${taskYaml}\n`);
-  if (taskFail) return taskFail;
-
-  return {
-    ok: true,
-    pipeline_path: pipelinePath,
-    task_path: taskPath,
-    pipeline: { path: pipelinePath },
-    task: { path: taskPath },
-  };
 }
