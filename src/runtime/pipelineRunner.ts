@@ -1,4 +1,4 @@
-import { pinPipelineRevision, type StoredPipelineRevision } from "./pinCatalogRevision.js";
+import { pinInlinePipelineRevision, pinPipelineRevision, type StoredPipelineRevision } from "./pinCatalogRevision.js";
 import type { MemoryStorePort } from "../memory/store.js";
 import { readPinnedRevision } from "./runRevision.js";
 import { readFile } from "node:fs/promises";
@@ -478,6 +478,7 @@ async function preparePipeline(options: {
       toolchain: preflight.toolchain.checks,
       namedSecrets,
     });
+    const inlinePipeline = typeof options.pipeline === "string" ? undefined : options.pipeline;
     const pinned =
       options.revision !== undefined
         ? { hash: options.revision.hash, dag: options.revision.dag }
@@ -490,6 +491,19 @@ async function preparePipeline(options: {
                   owner: options.owner,
                   projectRoot,
                   pipelineFile: pipelinePath,
+                }),
+              catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+            }),
+          )
+        : inlinePipeline !== undefined
+        ? await runEffect(
+            Effect.tryPromise({
+              try: () =>
+                pinInlinePipelineRevision({
+                  store: options.store,
+                  owner: options.owner,
+                  projectRoot,
+                  pipeline: inlinePipeline,
                 }),
               catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
             }),

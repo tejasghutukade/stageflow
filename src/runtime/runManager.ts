@@ -46,6 +46,7 @@ import type { RunEventStore } from "../engine/eventStore.js";
 import type { FunctionRouteInvoker } from "./functionRoute.js";
 import {
   followsLatest,
+  pinInlinePipelineRevision,
   pinPipelineRevision,
   resolvePipelineRevision,
   type RevisionRef,
@@ -3418,6 +3419,7 @@ export class RunManager {
         toolchain: toolchainChecks,
         namedSecrets,
       });
+      const inlinePipeline = typeof pipeline === "string" ? undefined : pipeline;
       const revisionPin =
         storedRevision !== undefined
           ? { hash: storedRevision.hash, dag: storedRevision.dag }
@@ -3430,6 +3432,19 @@ export class RunManager {
                     owner,
                     projectRoot: resolvedProjectRoot,
                     pipelineFile: pipelinePath,
+                  }),
+                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              }),
+            )
+          : inlinePipeline !== undefined
+          ? await runEffect(
+              Effect.tryPromise({
+                try: () =>
+                  pinInlinePipelineRevision({
+                    store: this.options.store,
+                    owner,
+                    projectRoot: resolvedProjectRoot,
+                    pipeline: inlinePipeline,
                   }),
                 catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
               }),

@@ -92,9 +92,9 @@ export async function loadRunContext(
   if (pinned) {
     loaded = pinned.revision.compiled.loaded;
   } else {
-    // Runs created before the catalog_revision column existed, and runs started on a
-    // pipeline outside the project root, have no stored revision: reload from the files.
-    // Inline-pipeline runs reload from their stored body.
+    // Runs created before the catalog_revision column existed, older inline runs, and
+    // runs started on a pipeline outside the project root have no stored revision:
+    // reload from the files, or from the stored inline body.
     loaded = await reloadPipelineForRun({
       ...meta,
       project_root: meta.project_root ?? normalizeCatalogPath(cwd),

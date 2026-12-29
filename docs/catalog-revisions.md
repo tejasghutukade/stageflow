@@ -13,7 +13,7 @@ A run pins the revision it starts on, and every later read of that run's pipelin
 
 `compilePipelineRevision` also returns `sources` next to the revision: the exact text of every file in `key.files`, so a revision can be compiled again without the original disk.
 
-A revision does **not** include tasks, skills, models or MCP servers. Those are resolved per run and recorded in the run manifest. `model` stays as authored.
+A revision does **not** include tasks, skills, models or MCP servers. Those are resolved per run and recorded in the run manifest. `model` stays as authored. The run snapshot is the revision plus that manifest: see [How runs use revisions](#how-runs-use-revisions).
 
 ## The key
 
@@ -75,7 +75,7 @@ Only reads are hashed; `exists` and `list` probes are not. Adding a file the com
 
 ## How runs use revisions
 
-**Pinning.** When a run starts on a pipeline file (from the console, MCP, `sf run` or a trigger), Stageflow validates the pipeline as before, then compiles it into a revision, stores it and records its hash on the run (`catalog_revision`). Starting the same unchanged files twice stores one revision; both runs record the same hash. Revisions are stored per owner in the run store database (`catalog_revisions`), so backup and restore of the database include them.
+**Pinning.** When a run starts (from the console, MCP, `sf run` or a trigger), Stageflow validates the pipeline as before, then compiles it into a revision, stores it and records its hash on the run (`catalog_revision`). That includes a pipeline file and an inline pipeline body, including a single-stage `standalone-<id>` run. Starting the same unchanged files twice stores one revision; both runs record the same hash. Revisions are stored per owner in the run store database (`catalog_revisions`), so backup and restore of the database include them. An inline revision uses the catalog path `_inline.pipeline.yaml` as its entry; that name is not a project file, and the run does not appear in the Pipelines or Tasks lists.
 
 **Resume and retry.** Answering a gate, resuming, retrying a stage and every stage worker read the pipeline from the stored revision. They do not read the pipeline, `uses:` or `include:` files again. Editing a stage prompt, deleting a stage file or changing a function while a run waits does not change that run. A new run picks up the edits and gets a new hash.
 
@@ -87,9 +87,17 @@ Only reads are hashed; `exists` and `list` probes are not. Adding a file the com
 
 **Missing revision.** If a pinned run's revision is not in the store, the run fails with `RUN_REVISION_MISSING` (a failed stage event with that reason, including when the Host recovers a stalled run at startup). It never falls back to the files.
 
-**Inline pipelines** (a pipeline body sent with the request instead of a catalog file) are not pinned. They already reload from the body stored on the run and record `catalog_revision: null`.
+**Inline pipelines.** A pipeline body sent with the request is compiled into a revision the same way as a file. Function definitions the body uses are read at pin time and stored in the revision `sources`. Retry and resume use that revision. The stored `pipeline_body` remains for display and for older inline runs that have no revision.
 
-**Older runs.** A run started before this version has no revision. It keeps reloading its pipeline from `pipeline_path`, as before. A pipeline file outside the project folder cannot be named by a catalog path, so a run on one is not pinned and behaves the same way.
+**Skills.** The run manifest stores each skill's origin, digest, file names and file contents. Retry and resume materialize those contents. Editing or deleting a skill after the run starts does not change that run. Older manifests that have no contents still resolve skills from disk.
+
+**Models and settings.** After a stage resolves its model, the manifest records the resolved id and thinking level. Retry and resume reuse that resolved model. If it is no longer available, the stage fails with a clear model error.
+
+**MCP server setup.** The first attempt records the resolved server setup (command, args, url) with secrets redacted. Retry and resume reuse that setup only if the server is still allowed. A revoked or missing server fails the retry. Credentials and secret env values are never stored; they are read again on each attempt, so a rotated credential is used.
+
+**Secrets and credentials.** Secrets and credentials are never stored in the revision or the manifest. Redaction still applies on write and on read.
+
+**Older runs.** A run started before this version has no revision. It keeps reloading its pipeline from `pipeline_path`, or from the stored inline body, as before. A pipeline file outside the project folder cannot be named by a catalog path, so a run on one is not pinned and behaves the same way.
 
 **Where it shows.** `sf runs show` prints a `Revision:` line (first 12 hex characters, or `none`), `sf runs show --json` and run detail carry `catalog_revision`, and the console run header shows the short hash with the full hash as a tooltip. Run lists do not change.
 
@@ -97,4 +105,4 @@ Only reads are hashed; `exists` and `list` probes are not. Adding a file the com
 
 - Revisions are kept forever. `sf runs gc` and deleting a run do not remove them yet.
 - Triggers, email rules and A2A publications can name a pipeline revision or a published channel and run it instead of the files. Agent schedules, web chat and channels can pin an agent revision the same way. See [Revisions and channels](yaml-catalog.md#revisions-and-channels).
-- Skills, models, MCP servers and credentials are resolved per run, not from the revision (see above).
+- A pipeline file outside the project folder is still not pinned.

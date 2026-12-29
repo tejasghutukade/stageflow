@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { START_PAYLOAD_MAX_BYTES } from "./startPayload.js";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
@@ -37,6 +37,26 @@ const SKILL_MD = "SKILL.md";
 
 export function runSkillsDir(workspaceDir: string): string {
   return path.join(workspaceDir, "skills");
+}
+
+export function frozenSkillsDir(workspaceDir: string): string {
+  return path.join(workspaceDir, "frozen-skills");
+}
+
+export async function readSkillPackFiles(skillFilePath: string): Promise<Record<string, string>> {
+  const baseDir = path.dirname(skillFilePath);
+  const files: Record<string, string> = {};
+  async function walk(dir: string, prefix: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full, rel);
+      else if (entry.isFile()) files[rel] = await readFile(full, "utf8");
+    }
+  }
+  await walk(baseDir, "");
+  return files;
 }
 
 export function skillPackDir(workspaceDir: string, skillName: string): string {

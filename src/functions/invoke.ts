@@ -208,21 +208,47 @@ export class FunctionInvoker {
         revisionHint = (await this.service.getPin(projectRoot, "session", input.sessionId, input.functionId))?.revision;
       }
     }
-    const detail = await this.service.get(projectRoot, input.functionId);
-    if (!detail.definition) {
-      throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
-    }
-    if (input.kind !== detail.definition.kind) {
-      return this.refused(projectRoot, detail.definition, detail.revision, "permission_denied", "function kind does not match");
-    }
-    let definition = detail.definition;
-    let revision = detail.revision;
-    let sourceHash = detail.sourceHash ?? functionSourceHash(definition.source);
-    if (revisionHint !== undefined && revisionHint !== detail.revision) {
-      const pinned = await this.service.getRevision(projectRoot, input.functionId, revisionHint);
-      definition = pinned.definition;
-      revision = pinned.revision;
-      sourceHash = pinned.sourceHash;
+    let definition: FunctionDefinition;
+    let revision: number;
+    let sourceHash: string;
+    if (revisionHint !== undefined) {
+      try {
+        const detail = await this.service.get(projectRoot, input.functionId);
+        if (!detail.definition) {
+          throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
+        }
+        if (input.kind !== detail.definition.kind) {
+          return this.refused(projectRoot, detail.definition, detail.revision, "permission_denied", "function kind does not match");
+        }
+        definition = detail.definition;
+        revision = detail.revision;
+        sourceHash = detail.sourceHash ?? functionSourceHash(definition.source);
+        if (revisionHint !== detail.revision) {
+          const pinned = await this.service.getRevision(projectRoot, input.functionId, revisionHint);
+          definition = pinned.definition;
+          revision = pinned.revision;
+          sourceHash = pinned.sourceHash;
+        }
+      } catch (error) {
+        if (!(error instanceof FunctionError) || (error.code !== "function.not_found" && error.code !== "function.invalid")) {
+          throw error;
+        }
+        const pinned = await this.service.getRevision(projectRoot, input.functionId, revisionHint);
+        definition = pinned.definition;
+        revision = pinned.revision;
+        sourceHash = pinned.sourceHash;
+      }
+    } else {
+      const detail = await this.service.get(projectRoot, input.functionId);
+      if (!detail.definition) {
+        throw new FunctionError("function.invalid", "Fix the function file before running it", { issues: detail.issues });
+      }
+      if (input.kind !== detail.definition.kind) {
+        return this.refused(projectRoot, detail.definition, detail.revision, "permission_denied", "function kind does not match");
+      }
+      definition = detail.definition;
+      revision = detail.revision;
+      sourceHash = detail.sourceHash ?? functionSourceHash(definition.source);
     }
     const fallback = projectRoots(projectRoot);
     const roots = {

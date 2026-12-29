@@ -67,6 +67,8 @@ export type RunManifestSkill = {
   origin: SkillOrigin;
   digest: string;
   files: string[];
+  /** UTF-8 file contents keyed by relative path. Absent on manifests written before skills were frozen. */
+  contents?: Record<string, string>;
 };
 
 export type RunManifestStageModel = {
@@ -152,6 +154,7 @@ export function skillsFromPayload(
       origin: "run",
       digest: dig.digest,
       files: dig.files,
+      contents: { ...files },
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -335,6 +338,28 @@ export function collectDeclaredSecretValues(
     if (typeof plain === "string" && plain.length > 0) {
       out.push({ name, value: plain });
     }
+  }
+  return out;
+}
+
+/** Keep the frozen command, args and url; credentials stay on the current resolution. */
+export function reuseFrozenMcpSetup(
+  current: ResolvedMcpServers,
+  frozen: readonly RunManifestMcpServer[],
+): ResolvedMcpServers {
+  const byName = new Map(frozen.map((server) => [server.name, server]));
+  const out: ResolvedMcpServers = {};
+  for (const [name, cfg] of Object.entries(current)) {
+    const prior = byName.get(name);
+    if (prior === undefined) {
+      out[name] = cfg;
+      continue;
+    }
+    const next = { ...cfg };
+    if (prior.command !== undefined) next.command = prior.command;
+    if (prior.args !== undefined) next.args = prior.args;
+    if (prior.url !== undefined) next.url = prior.url;
+    out[name] = next;
   }
   return out;
 }

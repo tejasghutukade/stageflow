@@ -95,6 +95,8 @@ export type StageRunInput = {
   /** Optional raw assistant-text-delta sink, fired alongside onActivity, not instead of it. */
   onAssistantTextDelta?: (delta: string) => void;
   skillFilePath?: string;
+  /** Thinking level recorded on the run; reused on retry when the model ref names none. */
+  frozenThinkingLevel?: string;
   email?: StageEmail;
   channels?: StageChannels;
   /** Memories attached to this stage. The host reads and replaces the page. */
