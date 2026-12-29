@@ -1129,11 +1129,14 @@ export function createSaveTool(
         ...(baseHashes !== undefined ? { baseHashes } : {}),
       };
 
-      const published = await publishDraftPackage(fsRoot, input, mode, {
-        catalogRootKind,
-        ...(ctx.memories ? { memories: ctx.memories } : {}),
-      });
-      const result = published.write;
+      const publish = async () => {
+        const published = await publishDraftPackage(fsRoot, input, mode, {
+          catalogRootKind,
+          ...(ctx.memories ? { memories: ctx.memories } : {}),
+        });
+        return await published.write;
+      };
+      const result = await (ctx.catalogWrite ? ctx.catalogWrite(fsRoot, publish) : publish());
 
       if (result.ok) {
         const current = readWorkshopContext(ctx);

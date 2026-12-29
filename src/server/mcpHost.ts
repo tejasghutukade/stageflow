@@ -134,6 +134,7 @@ async function launchMcpServer(
           ...(boot.timers ? { timers: boot.timers } : {}),
           ...(boot.functionService ? { functionService: boot.functionService } : {}),
           ...(boot.functionInvoker ? { functionInvoker: boot.functionInvoker } : {}),
+          ...(boot.catalogDefinitions ? { catalogDefinitions: boot.catalogDefinitions } : {}),
           artifacts: boot.artifacts,
           cardRate: boot.cardRate,
           workspaceCatalogState: boot.workspaceCatalogState,

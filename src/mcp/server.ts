@@ -89,6 +89,7 @@ function toolDepsFrom(deps: McpHttpDeps): McpToolDeps {
     ...(deps.agentService !== undefined ? { agentService: deps.agentService } : {}),
     ...(deps.ownerRoots !== undefined ? { ownerRoots: deps.ownerRoots } : {}),
     ...(deps.functionService !== undefined ? { functionService: deps.functionService } : {}),
+    ...(deps.catalogDefinitions !== undefined ? { catalogDefinitions: deps.catalogDefinitions } : {}),
     ...(deps.functionInvoker !== undefined ? { functionInvoker: deps.functionInvoker } : {}),
     ...(deps.agentChat !== undefined ? { agentChat: deps.agentChat } : {}),
     ...(deps.agentConversationBackend !== undefined

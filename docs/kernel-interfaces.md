@@ -19,6 +19,7 @@ Two package entries carry them. To start a Host on your implementations, see [Em
 | `BlobStore` | `MemoryBlobStore` | `parseBlobKey`, `parseObjectKey`, `blobKeySegments`, `pageKeys`, `readBlobBytes`, `BlobStoreError` |
 | `RunEventStore` | `MemoryRunEventStore`, `createMemoryRunEventStore` (pass `{ runs: memoryRunStore }` so it knows the runs a `MemoryRunStore` holds; otherwise call `registerRun`) | `RunEvent`, `NewRunEvent`, `StoredRunEvent`, `runEventSchema`, `validateNewEvents`, `checkAppendRules`, `RunEventStoreError` |
 | `RevisionStore` | `MemoryRevisionStore` (takes a lookup for agent revisions, since it holds no agents) | `PipelineRevision`, `RevisionSources`, `ChannelTarget`, `ChannelRecord`, `ChannelRevision`, `LATEST_CHANNEL`, `assertSettableChannel`, `channelTargetKey`, `CatalogChannelError` |
+| `CatalogDefinitionStore` | `MemoryCatalogDefinitionStore` | `CatalogPath`, `catalogPath` (validates a path; a store must refuse one outside the project), `CatalogSourceError` |
 | `TimerStore` | `MemoryTimerStore` | `TimerRecord`, `ClaimedTimer`, `TIMER_KINDS` |
 | `InboundEventStore` | `MemoryInboundEventStore` | `InboundClaim`, `InboundResult`, `inboundResultReleasesClaim` |
 | `RunQueue` | `LocalRunQueue` | `QueueEntry`, `ClaimedEntry`, `ReleaseOutcome` |
@@ -202,7 +203,7 @@ import { MyBlobStore } from "./myBlobStore.js";
 defineBlobStoreConformance("my store", () => new MyBlobStore());
 ```
 
-Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineA2aStoreConformance`, `defineEvalStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
+Suites whose implementation holds resources take a fixture with an optional `dispose`, which the suite calls after each test: `defineA2aStoreConformance`, `defineCatalogDefinitionStoreConformance`, `defineEvalStoreConformance`, `defineRevisionStoreConformance`, `defineRunEventStoreConformance`, `defineRunStoreConformance` and `defineSecretSourceConformance`. For the others, clean up in your own `afterEach` or `afterAll`.
 
 | Function | Factory returns |
 |----------|-----------------|
@@ -215,6 +216,7 @@ Suites whose implementation holds resources take a fixture with an optional `dis
 | `defineIdentityStoreConformance` | `IdentityStorePort`, given the clock (`now`) sessions and step-up links are measured on. Covers admission, replay, rollback, owner isolation and overlapping calls ([Build an identity store](#build-an-identity-store)) |
 | `defineInboundEventStoreConformance` | `InboundEventStore` |
 | `defineRevisionStoreConformance` | `RevisionStoreFixture`: the store plus `seedAgentRevision(owner, projectKey, agentId, revision)`, which stores an agent revision a channel can point at (since 0.73.30) |
+| `defineCatalogDefinitionStoreConformance` | `CatalogDefinitionStoreFixture`: the store plus an optional `dispose`. Covers put, get, list, delete, and owner and project isolation |
 | `defineRunEventStoreConformance` | `RunEventStoreFixture`: the store plus `createRun(owner, runId)` |
 | `defineRunQueueConformance` | `RunQueue`, given the clock (`now`) leases are measured on |
 | `defineRunStoreConformance` | `RunStoreFixture`: the store plus an optional `dispose`. Covers runs, stages and attempts, gates, lists, the run projection, feedback loops, fork generations, triggers, delete and retention, and [owner scope](#owner-scope) on every call that takes a run id. Not the eval rows (`defineEvalStoreConformance`), the artifact index methods or `snapshotInto` |

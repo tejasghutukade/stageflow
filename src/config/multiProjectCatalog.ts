@@ -126,12 +126,16 @@ function withListTip<T extends { items: unknown[]; root_errors: CatalogRootError
 }
 
 export async function listPipelinesMultiProject(
-  options: ResolveCatalogRootsOptions & { projectRootFilter?: string },
+  options: ResolveCatalogRootsOptions & {
+    projectRootFilter?: string;
+    beforeRoot?: (root: CatalogRoot) => Promise<void>;
+  },
 ): Promise<MultiProjectListResult<PipelineListing & { project_root: string }>> {
   const { roots, selected, root_errors } = await selectRoots(options);
   const items: Array<PipelineListing & { project_root: string }> = [];
   for (const root of selected) {
     try {
+      await options.beforeRoot?.(root);
       const ctx = await catalogContextForRoot(root);
       const pipelines = await listPipelinesForContext(ctx);
       for (const p of pipelines) {
@@ -149,12 +153,16 @@ export async function listPipelinesMultiProject(
 }
 
 export async function listTasksMultiProject(
-  options: ResolveCatalogRootsOptions & { projectRootFilter?: string },
+  options: ResolveCatalogRootsOptions & {
+    projectRootFilter?: string;
+    beforeRoot?: (root: CatalogRoot) => Promise<void>;
+  },
 ): Promise<MultiProjectListResult<TaskListing & { project_root: string }>> {
   const { roots, selected, root_errors } = await selectRoots(options);
   const items: Array<TaskListing & { project_root: string }> = [];
   for (const root of selected) {
     try {
+      await options.beforeRoot?.(root);
       const ctx = await catalogContextForRoot(root);
       const tasks = await listTasksForContext(ctx);
       for (const t of tasks) {

@@ -1,3 +1,4 @@
+import { getRequestOwner } from "../owner/context.js";
 /**
  * Live Pi-backed OperatorAgentModel for Workshop Author.
  *
@@ -844,6 +845,12 @@ export function createLiveWorkshopOperatorHost(
     {
       ...(workshopPin ? { workshopPin } : {}),
       ...(guideDeps?.memories ? { memories: guideDeps.memories.store } : {}),
+      ...(guideDeps?.catalogDefinitions?.enabled
+        ? {
+            catalogWrite: <T>(root: string, run: () => Promise<T>) =>
+              guideDeps.catalogDefinitions!.write(getRequestOwner(), root, run),
+          }
+        : {}),
     },
   );
 }

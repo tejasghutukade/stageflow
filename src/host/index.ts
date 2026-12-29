@@ -19,6 +19,7 @@ import type { ArtifactStorePort } from "../artifacts/storePort.js";
 import type { BlobStore } from "../blobs/blobStore.js";
 import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
 import type { RevisionStore } from "../catalog/revisionStore.js";
+import type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
 import type { RunEventStore } from "../engine/eventStore.js";
 import type { InboundEventStore } from "../inbound/inboundEventStore.js";
 import type { ModelAccess } from "../models/modelAccess.js";
@@ -87,6 +88,12 @@ export type HostStores = {
    * `$STAGEFLOW_HOME`. Its order API credential and signing key stay in the Host's secret files.
    */
   identity?: { store: IdentityStorePort; settings: IdentitySettingsStore };
+  /**
+   * Live pipeline and task catalog files, per owner. Used when `pipelineDefinitions` or
+   * `taskDefinitions` is `"store"`. Default: SQLite on the run store, or memory with an
+   * injected run store that has none. Must pass `defineCatalogDefinitionStoreConformance`.
+   */
+  catalog?: CatalogDefinitionStore;
 };
 
 export type CreateHostOptions = {
@@ -160,6 +167,18 @@ export type CreateHostOptions = {
    * every reader of `functions/` sees the store. The project root must be writable; it need not survive restarts.
    */
   functionDefinitions?: "files" | "store";
+  /**
+   * Where pipeline definitions live. `files` (default): `*.pipeline.yaml` and the files they
+   * read in the project root. `store`: those files live in `stores.catalog`, and the Host
+   * writes the project's files from it on every sync, so a Host that starts on a fresh disk
+   * keeps every pipeline. The same files give the same revision hash either way.
+   */
+  pipelineDefinitions?: "files" | "store";
+  /**
+   * Where task definitions live. `files` (default): `*.task.yaml` in the project root.
+   * `store`: those files live in `stores.catalog`, with the same sync as pipelines.
+   */
+  taskDefinitions?: "files" | "store";
   /** Environment the Host reads its configuration from. Default: `process.env`. `SF_ENGINE` is always read from `process.env`. */
   env?: NodeJS.ProcessEnv;
 };
@@ -252,6 +271,7 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(stores.authorSessions !== undefined ? { authorSessions: stores.authorSessions } : {}),
       ...(stores.memories !== undefined ? { memoryStore: stores.memories } : {}),
       ...(stores.identity !== undefined ? { identityStores: stores.identity } : {}),
+      ...(stores.catalog !== undefined ? { catalogStore: stores.catalog } : {}),
       ...(options.blobs !== undefined ? { blobs: options.blobs } : {}),
       ...(options.modelAccess !== undefined ? { modelAccess: options.modelAccess } : {}),
       ...(options.resolveOwner !== undefined ? { ownerResolver: options.resolveOwner } : {}),
@@ -260,6 +280,8 @@ export async function createHost(options: CreateHostOptions = {}): Promise<Stage
       ...(options.webChat !== undefined ? { webChat: options.webChat } : {}),
       ...(options.agentDefinitions !== undefined ? { agentDefinitions: options.agentDefinitions } : {}),
       ...(options.functionDefinitions !== undefined ? { functionDefinitions: options.functionDefinitions } : {}),
+      ...(options.pipelineDefinitions !== undefined ? { pipelineDefinitions: options.pipelineDefinitions } : {}),
+      ...(options.taskDefinitions !== undefined ? { taskDefinitions: options.taskDefinitions } : {}),
       ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
       ...(options.controlTokens !== undefined ? { controlTokens: options.controlTokens, controlTokensInjected: true } : {}),
       ...(options.uiDistDir !== undefined ? { uiDistDir: options.uiDistDir } : {}),

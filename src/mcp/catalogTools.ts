@@ -93,6 +93,9 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
               store,
               bootCwd: cwd,
               projectRootFilter: project_root,
+              beforeRoot: async (root) => {
+                if (deps.catalogDefinitions?.enabled) await deps.catalogDefinitions.sync(getRequestOwner(), root.path);
+              },
             }),
           );
           if (
@@ -120,6 +123,9 @@ export function registerCatalogTools(server: McpServer, deps: McpToolDeps): void
               store,
               bootCwd: cwd,
               projectRootFilter: project_root,
+              beforeRoot: async (root) => {
+                if (deps.catalogDefinitions?.enabled) await deps.catalogDefinitions.sync(getRequestOwner(), root.path);
+              },
             }),
           );
           if (

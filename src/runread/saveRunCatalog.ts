@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
 import { catalogFileErrorStatus, writeCatalogFile } from "../config/catalogFile.js";
 import {
   catalogPathErrorBody,
@@ -69,7 +70,7 @@ export async function saveRunCatalog(
   owner: OwnerScope,
   runId: string,
   body: SaveRunCatalogInput,
-  options: { bootCwd: string },
+  options: { bootCwd: string; catalogDefinitions?: CatalogDefinitionService },
 ): Promise<SaveRunCatalogResult> {
   const meta = await store.readRunMeta(owner, runId);
   if (!runSaveToCatalogAvailable(meta)) {
@@ -112,49 +113,55 @@ export async function saveRunCatalog(
     }
     const projectRoot = wireRoot.project_root;
 
-    const files = [
-      { inputPath: pipelinePath, content: inlinePipelineYaml(meta.inline_pipeline!) },
-      { inputPath: taskPath, content: taskYaml.endsWith("\n") ? taskYaml : `${taskYaml}\n` },
-    ];
-    for (const file of files) resolveCatalogRelativePath({ inputPath: file.inputPath, projectRoot, roots });
+    const write = async (): Promise<SaveRunCatalogResult> => {
+      const files = [
+        { inputPath: pipelinePath, content: inlinePipelineYaml(meta.inline_pipeline!) },
+        { inputPath: taskPath, content: taskYaml.endsWith("\n") ? taskYaml : `${taskYaml}\n` },
+      ];
+      for (const file of files) resolveCatalogRelativePath({ inputPath: file.inputPath, projectRoot, roots });
 
-    const written: string[] = [];
-    for (const file of files) {
-      const result = await writeCatalogFile({
-        ...file,
-        projectRoot,
-        roots,
-        create: true,
-        onCreated: (remove) => undo.push(remove),
-      });
-      if (!result.ok) {
-        await rollback();
-        return {
-          ok: false,
-          status: catalogFileErrorStatus(result.code),
-          error: `${file.inputPath}: ${result.error}`,
-          code: result.code,
-          ...(result.findings !== undefined ? { findings: result.findings } : {}),
-        };
+      const written: string[] = [];
+      for (const file of files) {
+        const result = await writeCatalogFile({
+          ...file,
+          projectRoot,
+          roots,
+          create: true,
+          onCreated: (remove) => undo.push(remove),
+        });
+        if (!result.ok) {
+          await rollback();
+          return {
+            ok: false,
+            status: catalogFileErrorStatus(result.code),
+            error: `${file.inputPath}: ${result.error}`,
+            code: result.code,
+            ...(result.findings !== undefined ? { findings: result.findings } : {}),
+          };
+        }
+        written.push(result.path);
       }
-      written.push(result.path);
-    }
 
-    const warnings = runSkillWarnings(meta);
-    for (const [index, key] of (["pipelines", "tasks"] as const).entries()) {
-      const scan = await ensureCatalogScanRoot(wireRoot.path, path.posix.dirname(written[index]!), [key]);
-      if (scan.warning) warnings.push(scan.warning.message);
-    }
+      const warnings = runSkillWarnings(meta);
+      for (const [index, key] of (["pipelines", "tasks"] as const).entries()) {
+        const scan = await ensureCatalogScanRoot(wireRoot.path, path.posix.dirname(written[index]!), [key]);
+        if (scan.warning) warnings.push(scan.warning.message);
+      }
 
-    return {
-      ok: true,
-      project_root: projectRoot,
-      pipeline_path: written[0]!,
-      task_path: written[1]!,
-      pipeline: { path: written[0]! },
-      task: { path: written[1]! },
-      warnings,
+      return {
+        ok: true,
+        project_root: projectRoot,
+        pipeline_path: written[0]!,
+        task_path: written[1]!,
+        pipeline: { path: written[0]! },
+        task: { path: written[1]! },
+        warnings,
+      };
     };
+    // In store mode the store is the source, so the new files have to reach it too.
+    return options.catalogDefinitions
+      ? await options.catalogDefinitions.write(owner, wireRoot.path, write)
+      : await write();
   } catch (err) {
     await rollback();
     if (err instanceof CatalogPathError) {

@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.65] - 2026-12-29
+
 ### Added
 - Console run detail **Snapshot** reads `GET /api/runs/:id/catalog-snapshot`: pinned revision sources (or the stored inline pipeline body), plus per-file disk status vs the current catalog. **`POST /api/runs/:id/save-catalog`** writes an inline run's pipeline and task to new catalog files (`create` only; never overwrites, and keeps neither file if one cannot be written). ([#348](https://github.com/tejasghutukade/stageflow/issues/348))
+- `stageflow/host`: `createHost({ pipelineDefinitions: "store", taskDefinitions: "store" })` keeps pipeline and task catalog files in `stores.catalog` (`CatalogDefinitionStore`). Files stay the source by default. With the store as the source, the Host writes an owned root's files from the store on sync (restoring a fresh disk, replacing a hand edit) and imports new pipeline, task and manifest files and the files pipelines read. Sync never removes a file, leaves other YAML (CI workflows, evals, triggers) alone and does not write through symbolic links. `stageflow/kernel` also exports `CatalogPath`, `catalogPath` and `CatalogSourceError` for store implementers. The same files give the same pipeline revision hash from disk or from the store. Rows are owner-scoped. `MemoryCatalogDefinitionStore` and `SqliteCatalogDefinitionStore` pass `defineCatalogDefinitionStoreConformance`. See [Embedding a Host: Where pipeline and task definitions live](docs/embedding-a-host.md#where-pipeline-and-task-definitions-live). Publishing a revision to another Host, portable references and revision cleanup are not in this change; see [Hosted pipelines: remaining work](docs/hosted-pipelines.md).
 
 ### Changed
 - MCP `start_run` and the Stageflow skills state that inline `pipeline` / `task` are for one-off runs; catalog authoring tools are for pipelines and tasks the user wants to reuse. ([#348](https://github.com/tejasghutukade/stageflow/issues/348))

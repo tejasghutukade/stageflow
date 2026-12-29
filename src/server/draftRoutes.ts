@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { MemoryStorePort } from "../memory/store.js";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { getRequestOwner } from "../owner/context.js";
 import path from "node:path";
 import { loadDraftPackage, loadTaskArtifact, parseAttachTaskBody, parseCreateDraftPackageBody, parseDraftPackageBody, parseOpenDraftPackageBody, parseOverwriteDraftPackageBody, parsePlanDraftPackageBody, planDraftPackage, validateDraftPackage } from "../config/draftPackage.js";
 import { publishDraftPackage } from "../config/publishDraftPackage.js";
@@ -27,7 +29,7 @@ export async function handleDraftRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
-  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort },
+  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort; catalogDefinitions?: CatalogDefinitionService },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -126,13 +128,16 @@ export async function handleDraftRoutes(
       });
       return true;
     }
-    const published = await runsGetCall(() =>
-      publishDraftPackage(ctx.projectRoot, parsed, "create", {
+    const publish = async () => {
+      const published = await publishDraftPackage(ctx.projectRoot, parsed, "create", {
         catalogRootKind: draftWriteWireRoot.kind,
         ...(deps.memories ? { memories: deps.memories } : {}),
-      }),
+      });
+      return await published.write;
+    };
+    const result = await runsGetCall(() =>
+      deps.catalogDefinitions ? deps.catalogDefinitions.write(getRequestOwner(), ctx.projectRoot, publish) : publish(),
     );
-    const result = await published.write;
     if (!result.ok) {
       json(res, result.status, {
         error: result.error,
@@ -198,13 +203,16 @@ export async function handleDraftRoutes(
       });
       return true;
     }
-    const published = await runsGetCall(() =>
-      publishDraftPackage(ctx.projectRoot, parsed, "overwrite", {
+    const publish = async () => {
+      const published = await publishDraftPackage(ctx.projectRoot, parsed, "overwrite", {
         catalogRootKind: draftWriteWireRoot.kind,
         ...(deps.memories ? { memories: deps.memories } : {}),
-      }),
+      });
+      return await published.write;
+    };
+    const result = await runsGetCall(() =>
+      deps.catalogDefinitions ? deps.catalogDefinitions.write(getRequestOwner(), ctx.projectRoot, publish) : publish(),
     );
-    const result = await published.write;
     if (!result.ok) {
       json(res, result.status, {
         error: result.error,

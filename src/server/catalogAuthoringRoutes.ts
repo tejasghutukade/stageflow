@@ -11,13 +11,25 @@ import { findTaskInCatalogMulti } from "../config/findTaskInCatalog.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 import type { RunStore } from "../runstore/port.js";
 import { runsGetCall, readJsonBody, HttpBodyError, type Json, decodePathSegment } from "./routeSupport.js";
+import type { CatalogDefinitionService } from "../catalog/definitionService.js";
+import { getRequestOwner } from "../owner/context.js";
+import type { CatalogRoot } from "../config/resolveCatalogRoots.js";
+
+async function syncCatalogRoot(service: CatalogDefinitionService | undefined, root: CatalogRoot | string): Promise<void> {
+  if (!service?.enabled) return;
+  await service.sync(getRequestOwner(), typeof root === "string" ? root : root.path);
+}
+
+function catalogWrite<T>(service: CatalogDefinitionService | undefined, root: string, run: () => Promise<T>): Promise<T> {
+  return service ? service.write(getRequestOwner(), root, run) : run();
+}
 
 export async function handleCatalogAuthoringRoutes(
   req: IncomingMessage,
   method: string,
   pathname: string,
   url: URL,
-  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort },
+  deps: { store: RunStore; cwd: string; memories?: MemoryStorePort; catalogDefinitions?: CatalogDefinitionService },
   res: ServerResponse,
   json: Json,
 ): Promise<boolean> {
@@ -64,7 +76,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    const result = await runsGetCall(() => importTaskFromIssue(stageflowCtx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, stageflowCtx.projectRoot, () => importTaskFromIssue(stageflowCtx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
@@ -115,7 +127,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    const result = await runsGetCall(() => createTask(stageflowCtx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, stageflowCtx.projectRoot, () => createTask(stageflowCtx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
@@ -175,13 +187,21 @@ export async function handleCatalogAuthoringRoutes(
       json(res, parsed.status, { error: parsed.error });
       return true;
     }
-    const result = await runsGetCall(() => updateTask({
+    const update = () => updateTask({
       store,
       bootCwd: cwd,
       taskId,
       input: parsed,
       projectRootFilter,
-    }));
+    });
+    let writeRoot = projectRootFilter;
+    if (writeRoot === undefined && deps.catalogDefinitions?.enabled) {
+      const lookup = await runsGetCall(() => findTaskInCatalogMulti({ store, bootCwd: cwd, taskId }));
+      if (lookup.ok) writeRoot = lookup.task.project_root;
+    }
+    const result = await runsGetCall(() =>
+      writeRoot === undefined ? update() : catalogWrite(deps.catalogDefinitions, writeRoot, update),
+    );
     if (!result.ok) {
       json(res, result.status, {
         error: result.error,
@@ -202,6 +222,7 @@ export async function handleCatalogAuthoringRoutes(
       store,
       bootCwd: cwd,
       projectRootFilter: filter,
+      beforeRoot: (root) => syncCatalogRoot(deps.catalogDefinitions, root),
     }));
     if (
       result.root_errors.some((e) => e.code === "unknown_project_root") &&
@@ -228,6 +249,7 @@ export async function handleCatalogAuthoringRoutes(
       store,
       bootCwd: cwd,
       projectRootFilter: filter,
+      beforeRoot: (root) => syncCatalogRoot(deps.catalogDefinitions, root),
     }));
     if (
       result.root_errors.some((e) => e.code === "unknown_project_root") &&
@@ -297,7 +319,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    const result = await runsGetCall(() => createStage(ctx.projectRoot, parsed));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, ctx.projectRoot, () => createStage(ctx.projectRoot, parsed)));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;
@@ -348,7 +370,7 @@ export async function handleCatalogAuthoringRoutes(
       });
       return true;
     }
-    const result = await runsGetCall(() => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {}));
+    const result = await runsGetCall(() => catalogWrite(deps.catalogDefinitions, ctx.projectRoot, () => createPipeline(ctx.projectRoot, parsed, deps.memories ? { memories: deps.memories } : {})));
     if (!result.ok) {
       json(res, result.status, { error: result.error });
       return true;

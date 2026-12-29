@@ -58,6 +58,14 @@ export {
 } from "../catalog/revisionStore.js";
 export { MemoryRevisionStore, type AgentRevisionLookup } from "../catalog/memoryRevisionStore.js";
 export type { PipelineRevision, RevisionSources } from "../catalog/revision.js";
+export type { CatalogDefinitionStore } from "../catalog/definitionStore.js";
+export { MemoryCatalogDefinitionStore } from "../catalog/memoryDefinitionStore.js";
+export {
+  catalogPath,
+  CatalogSourceError,
+  type CatalogPath,
+  type CatalogSourceErrorCode,
+} from "../config/catalogSource.js";
 
 export {
   TIMER_KINDS,
