@@ -1,23 +1,21 @@
 import { expect, it } from "vitest";
 import {
   BUCKET_TAG_PREFIX,
+  compareChannelNames,
   EVAL_LIMITS,
   EvalStoreError,
-  type EvalStorePort,
-  type SuggestionInput,
-  type SuggestionRow,
+  revisionStorageFailed,
 } from "../src/kernel/index.js";
+import * as revisionStore from "../src/catalog/revisionStore.js";
 import { EVAL_LIMITS as coreLimits } from "../src/evals/constants.js";
 import { EvalStoreError as CoreEvalStoreError } from "../src/evals/storeError.js";
 import { BUCKET_TAG_PREFIX as corePrefix } from "../src/evals/triage/constants.js";
 
-type Upsert = EvalStorePort["upsertEvalSuggestions"];
-
-it("exports what an eval store outside Core needs, as Core's own class and values", () => {
+// The types are checked against the packed package in hosted.pack.test.ts.
+it("exports Core's own class, values and helpers to stores outside Core", () => {
   expect(EvalStoreError).toBe(CoreEvalStoreError);
   expect(EVAL_LIMITS).toBe(coreLimits);
   expect(BUCKET_TAG_PREFIX).toBe(corePrefix);
-  const inputs: SuggestionInput[] = [] satisfies Parameters<Upsert>[2];
-  const rows: SuggestionRow[] = [] satisfies Awaited<ReturnType<Upsert>>;
-  expect([inputs, rows]).toEqual([[], []]);
+  expect(revisionStorageFailed).toBe(revisionStore.revisionStorageFailed);
+  expect(compareChannelNames).toBe(revisionStore.compareChannelNames);
 });

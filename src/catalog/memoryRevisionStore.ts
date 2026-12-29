@@ -6,6 +6,7 @@ import {
   channelTargetKey,
   compareChannelNames,
   describeChannelTarget,
+  logRevisionStorageFailure,
   revisionStorageFailed,
   type ChannelRecord,
   type ChannelRevision,
@@ -51,7 +52,8 @@ export class MemoryRevisionStore implements RevisionStore {
     if (typeof revision !== "number" || !Number.isInteger(revision)) return false;
     try {
       return await this.agentRevisionExists(owner, target.projectKey, target.agentId, revision);
-    } catch {
+    } catch (error) {
+      logRevisionStorageFailure(error);
       throw revisionStorageFailed();
     }
   }

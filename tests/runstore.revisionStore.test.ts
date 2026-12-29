@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
 import Database from "better-sqlite3";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { applyPendingMigrations } from "../src/runstore/sqlite/migrations/index.js";
 import { SqliteRevisionStore } from "../src/runstore/sqlite/revisionStore.js";
 import { applySchemaThrough } from "./helpers/schemaAtVersion.js";
@@ -60,6 +60,13 @@ function expectStorageFailed(error: unknown, secrets: string[]): void {
 }
 
 describe("revision store storage failures", () => {
+  let logged: MockInstance<typeof console.error>;
+  beforeEach(() => {
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    logged.mockRestore();
+  });
   const target: ChannelTarget = { kind: "pipeline", projectKey: "proj", entry: catalogPath("p.pipeline.yaml") };
   const revision = { hash: "sha256:secret", key: { pipeline_id: "p", entry: "p.pipeline.yaml" } } as unknown as PipelineRevision;
   const sources = { "p.pipeline.yaml": "source text" } as unknown as RevisionSources;
@@ -78,6 +85,7 @@ describe("revision store storage failures", () => {
     ]) {
       expectStorageFailed(await thrownBy(call()), ["sha256:secret", "source text", "catalog_"]);
     }
+    expect(logged.mock.calls).toEqual(Array(5).fill(["revision store: storage failed (SQLITE_ERROR)"]));
     db.close();
   });
 
@@ -89,15 +97,17 @@ describe("revision store storage failures", () => {
     db.prepare("UPDATE catalog_revisions SET revision_json = 'source text'").run();
     expectStorageFailed(await thrownBy(store.getPipelineRevision(LOCAL_OWNER, revision.hash)), ["source text"]);
     expectStorageFailed(await thrownBy(store.setChannel(LOCAL_OWNER, target, "stable", revision.hash)), ["source text"]);
+    expect(logged.mock.calls).toEqual(Array(2).fill(["revision store: storage failed (SyntaxError)"]));
     db.close();
   });
 
   it("maps a failing agent revision lookup in the memory store", async () => {
     const store = new MemoryRevisionStore(async () => {
-      throw new Error("SELECT secret");
+      throw Object.assign(new Error("SELECT secret"), { code: "SELECT secret" });
     });
     const agent: ChannelTarget = { kind: "agent", projectKey: "proj", agentId: "helper" };
     expectStorageFailed(await thrownBy(store.setChannel(LOCAL_OWNER, agent, "stable", 1)), ["SELECT secret"]);
+    expect(logged.mock.calls).toEqual([["revision store: storage failed (Error)"]]);
   });
 });
 

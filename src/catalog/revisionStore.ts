@@ -45,6 +45,15 @@ export function revisionStorageFailed(): CatalogChannelError {
   return new CatalogChannelError("revision.storage_failed", "The revision store could not read or write its storage");
 }
 
+const SAFE_ERROR_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** Logs which kind of failure hid behind `revision.storage_failed`: the driver's code or the error's name, never its message. */
+export function logRevisionStorageFailure(error: unknown): void {
+  const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown };
+  const id = [code, name].find((value) => typeof value === "string" && SAFE_ERROR_ID.test(value)) ?? "unknown error";
+  console.error(`revision store: storage failed (${String(id)})`);
+}
+
 /** Throws a CatalogChannelError when `channel` can't be set. */
 export function assertSettableChannel(channel: string): void {
   if (channel === LATEST_CHANNEL) {

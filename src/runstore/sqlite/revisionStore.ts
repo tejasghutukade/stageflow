@@ -5,6 +5,7 @@ import {
   CatalogChannelError,
   channelTargetKey,
   describeChannelTarget,
+  logRevisionStorageFailure,
   revisionStorageFailed,
   type ChannelRecord,
   type ChannelRevision,
@@ -24,12 +25,13 @@ function toRecord(target: ChannelTarget, row: ChannelRow): ChannelRecord {
   };
 }
 
-/** Runs one storage step; anything but a CatalogChannelError becomes `revision.storage_failed`. */
+/** Runs one storage step; anything but a CatalogChannelError is logged by code and becomes `revision.storage_failed`. */
 function guarded<T>(step: () => T): T {
   try {
     return step();
   } catch (error) {
     if (error instanceof CatalogChannelError) throw error;
+    logRevisionStorageFailure(error);
     throw revisionStorageFailed();
   }
 }
