@@ -75,6 +75,9 @@ export function parseTaskGitIdentityBody(
       return { ok: false, error: `git_identity has unrecognized key: ${key}` };
     }
   }
+  if (identity.name === undefined && identity.email === undefined) {
+    return { ok: false, error: "git_identity must include name and/or email" };
+  }
   return { ok: true, value: identity };
 }
 

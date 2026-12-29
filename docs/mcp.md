@@ -313,7 +313,7 @@ Eval MCP tools use optional `project_root`. Mocks and graders keyed on tool name
 | `read_pipeline` | `view: package` (default) or `dag` |
 | `write_pipeline` | `mode: create` \| `update`. Create fills inline stage defaults (`io`, `model`, `entry`, route `on:` aliases) that hand-written YAML and inline `start_run` must declare yourself — see [YAML catalog](yaml-catalog.md). |
 | `write_stage` | `mode: create` (`path` or `pipeline_directory` for standalone), `patch: true`, or `form: content` update |
-| `write_task` | `mode: create` \| `update`; omit `path` for standalone tasks (`directory` + `id` on create). Standalone `body` / `patch` accept `goal`, `context`, `constraints`, `checkout` (string or `{ branch, base }`), `repository`, `ref`, `run_branch_template`, `git_identity`, and `input`; unknown keys error. `patch` null drops a field. REST `POST`/`PUT /api/tasks` uses the same keys at the top level. |
+| `write_task` | `mode: create` \| `update`; omit `path` for standalone tasks (`directory` + `id` on create). Standalone `body` / `patch` accept `goal`, `context`, `constraints`, `checkout` (string or `{ branch, base }` — only `branch` and `base`; other keys error), `repository`, `ref`, `run_branch_template`, `git_identity` (object with `name` and/or `email` only; `{}` errors), and `input`; unknown keys error. `patch` null drops a field. REST `POST`/`PUT /api/tasks` uses the same keys at the top level. |
 | `import_task` | GitHub issue → task (external) |
 | `probe_project_mcp` | Connect probe (external) |
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
@@ -152,6 +152,60 @@ describe("consolidated authoring MCP tools", () => {
       const after = await readFile(taskFile, "utf8");
       expect(after).toContain("flaky-<runId>");
       expect(after).not.toContain("git_identity:");
+    });
+  });
+
+  it("standalone write_task rejects invalid binding field shapes", async () => {
+    await withAuthoringServer(async ({ base }) => {
+      const badCheckout = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "bad-checkout",
+        goal: "g",
+        body: { checkout: { branch: 1 } },
+      });
+      expect(badCheckout.isError).toBe(true);
+      expect(badCheckout.payload.error).toContain("checkout.branch");
+
+      const badTemplate = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "bad-template",
+        goal: "g",
+        body: { run_branch_template: 9 },
+      });
+      expect(badTemplate.isError).toBe(true);
+      expect(badTemplate.payload.error).toContain("run_branch_template");
+
+      const badIdentity = await mcpCall(base, "write_task", {
+        mode: "create",
+        directory: "tasks",
+        id: "bad-identity",
+        goal: "g",
+        body: { git_identity: {} },
+      });
+      expect(badIdentity.isError).toBe(true);
+      expect(badIdentity.payload.error).toContain("git_identity");
+    });
+  });
+
+  it("standalone write_task update rolls back checkout against repository", async () => {
+    await withAuthoringServer(async ({ base, root }) => {
+      await mkdir(path.join(root, "tasks"), { recursive: true });
+      const taskPath = path.join(root, "tasks", "repo-mcp.task.yaml");
+      await writeFile(
+        taskPath,
+        ["id: repo-mcp", "goal: Clone", "repository: acme/api", "ref: main", ""].join("\n"),
+      );
+      const conflict = await mcpCall(base, "write_task", {
+        mode: "update",
+        id: "repo-mcp",
+        goal: "Clone",
+        patch: { checkout: { branch: "feature/x" } },
+      });
+      expect(conflict.isError).toBe(true);
+      const onDisk = await readFile(taskPath, "utf8");
+      expect(onDisk).not.toContain("branch:");
     });
   });
 

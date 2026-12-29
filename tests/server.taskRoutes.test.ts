@@ -156,6 +156,117 @@ describe("task HTTP routes", () => {
       await expect(access(path.join(root, "tasks/bound-fields-task.task.yaml"))).rejects.toThrow();
     }));
 
+  it("POST /api/tasks rejects bad shapes for checkout, run_branch_template and git_identity", () =>
+    withTaskService(async ({ baseUrl }) => {
+      for (const [label, body] of [
+        [
+          "checkout",
+          {
+            directory: "tasks",
+            id: "bad-checkout",
+            goal: "g",
+            checkout: { branch: 1 },
+          },
+        ],
+        [
+          "run_branch_template",
+          {
+            directory: "tasks",
+            id: "bad-template",
+            goal: "g",
+            run_branch_template: 12,
+          },
+        ],
+        [
+          "git_identity",
+          {
+            directory: "tasks",
+            id: "bad-identity",
+            goal: "g",
+            git_identity: {},
+          },
+        ],
+      ] as const) {
+        const res = await fetch(`${baseUrl}/api/tasks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(res.status, label).toBe(400);
+      }
+    }));
+
+  it("PUT /api/tasks switches checkout, drops it, and omits without clearing", () =>
+    withTaskService(async ({ rootWire, baseUrl }) => {
+      const pathOnDisk = path.join(workspaceCatalogPath(), "tasks/checkout-morph.task.yaml");
+      const created = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          directory: "tasks",
+          id: "checkout-morph",
+          goal: "Ship it",
+          checkout: "local-path",
+        }),
+      });
+      expect(created.status).toBe(201);
+
+      const toObject = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: "Ship it",
+          checkout: { branch: "feature/morph", base: "main" },
+        }),
+      });
+      expect(toObject.status).toBe(200);
+      let onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).toContain("branch: feature/morph");
+      expect(onDisk).not.toContain("local-path");
+
+      const goalOnly = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Updated goal" }),
+      });
+      expect(goalOnly.status).toBe(200);
+      onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).toContain("branch: feature/morph");
+      expect(onDisk).toContain("goal: Updated goal");
+
+      const dropped = await fetch(`${baseUrl}/api/tasks/checkout-morph`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: "Updated goal", checkout: null }),
+      });
+      expect(dropped.status).toBe(200);
+      onDisk = await readFile(pathOnDisk, "utf8");
+      expect(onDisk).not.toMatch(/^checkout:/m);
+    }));
+
+  it("PUT /api/tasks rolls back when checkout conflicts with repository", () =>
+    withTaskService(async ({ root, rootWire, baseUrl }) => {
+      await writeFile(
+        path.join(root, "tasks/repo-only.task.yaml"),
+        ["id: repo-only", "goal: Clone", "repository: acme/api", "ref: main", ""].join("\n"),
+      );
+      const conflict = await fetch(
+        `${baseUrl}/api/tasks/repo-only?project_root=${encodeURIComponent(rootWire)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            goal: "Clone",
+            checkout: { branch: "feature/x" },
+          }),
+        },
+      );
+      expect(conflict.status).toBe(400);
+      const onDisk = await readFile(path.join(root, "tasks/repo-only.task.yaml"), "utf8");
+      expect(onDisk).not.toContain("branch:");
+      expect(onDisk).toContain("repository: acme/api");
+    }));
+
   it("POST and PUT /api/tasks round-trip input", () =>
     withTaskService(async ({ root, rootWire, baseUrl }) => {
       const created = await fetch(`${baseUrl}/api/tasks`, {

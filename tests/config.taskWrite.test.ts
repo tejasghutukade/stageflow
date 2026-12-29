@@ -105,6 +105,30 @@ describe("parseCreateTaskBody", () => {
         git_identity: "nope",
       }),
     ).toEqual({ ok: false, status: 400, error: "git_identity must be an object" });
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "x",
+        goal: "g",
+        git_identity: {},
+      }),
+    ).toEqual({
+      ok: false,
+      status: 400,
+      error: "git_identity must include name and/or email",
+    });
+    expect(
+      parseCreateTaskBody({
+        directory: "tasks",
+        id: "x",
+        goal: "g",
+        checkout: { branch: "x", extra: 1 },
+      }),
+    ).toEqual({
+      ok: false,
+      status: 400,
+      error: "checkout has unrecognized key: extra",
+    });
   });
 });
 
@@ -342,6 +366,89 @@ describe("updateTask", () => {
         disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
         expect(disk).not.toContain("run_branch_template:");
         expect(disk).not.toContain("git_identity:");
+
+        await writeFile(
+          path.join(root, "tasks/my-task.task.yaml"),
+          ["id: my-task", "goal: Say hello", "checkout: local-path", ""].join("\n"),
+        );
+        const toObject = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "Say hello",
+            optional: {},
+            checkout: { branch: "feature/switched" },
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(toObject.ok).toBe(true);
+        disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).toContain("branch: feature/switched");
+        expect(disk).not.toContain("local-path");
+
+        const toString = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "Say hello",
+            optional: {},
+            checkout: "another-path",
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(toString.ok).toBe(true);
+        disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).toContain("checkout: another-path");
+        expect(disk).not.toContain("branch:");
+
+        const dropCheckout = await updateTask({
+          store,
+          taskId: "my-task",
+          input: {
+            goal: "Say hello",
+            optional: {},
+            checkout: null,
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(dropCheckout.ok).toBe(true);
+        disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).not.toMatch(/^checkout:/m);
+
+        await writeFile(
+          path.join(root, "tasks/my-task.task.yaml"),
+          ["id: my-task", "goal: Say hello", "checkout:", "  branch: kept", ""].join("\n"),
+        );
+        const omitCheckout = await updateTask({
+          store,
+          taskId: "my-task",
+          input: { goal: "A new goal", optional: {} },
+          projectRootFilter: rootWire,
+        });
+        expect(omitCheckout.ok).toBe(true);
+        disk = await readFile(path.join(root, "tasks/my-task.task.yaml"), "utf8");
+        expect(disk).toContain("branch: kept");
+        expect(disk).toContain("goal: A new goal");
+
+        await writeFile(
+          path.join(root, "tasks/repo-task.task.yaml"),
+          ["id: repo-task", "goal: Clone", "repository: acme/api", "ref: main", ""].join("\n"),
+        );
+        await store.ensureProject(LOCAL_OWNER, root);
+        const conflict = await updateTask({
+          store,
+          taskId: "repo-task",
+          input: {
+            goal: "Clone",
+            optional: {},
+            checkout: { branch: "feature/x" },
+          },
+          projectRootFilter: rootWire,
+        });
+        expect(conflict).toMatchObject({ ok: false, status: 400 });
+        const repoDisk = await readFile(path.join(root, "tasks/repo-task.task.yaml"), "utf8");
+        expect(repoDisk).not.toContain("branch:");
+        expect(repoDisk).toContain("repository: acme/api");
       } finally {
         await rm(storeRoot, { recursive: true, force: true });
       }
