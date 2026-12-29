@@ -1,12 +1,14 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { START_PAYLOAD_MAX_BYTES } from "./startPayload.js";
 import { isInsideDir } from "../runstore/workspaceLayout.js";
+import { parseRunManifest } from "../runstore/runManifest.js";
 
 export const SKILLS_INVALID_NAME = "skills_invalid_name" as const;
 export const SKILLS_INVALID_PATH = "skills_invalid_path" as const;
 export const SKILLS_MISSING_SKILL_MD = "skills_missing_skill_md" as const;
 export const SKILLS_PAYLOAD_TOO_LARGE = "skills_payload_too_large" as const;
+export const RUN_SKILLS_UNAVAILABLE = "run_skills_unavailable" as const;
 
 export type SkillsPayloadErrorCode =
   | typeof SKILLS_INVALID_NAME
@@ -32,6 +34,14 @@ export type SkillsValidationErr = {
 };
 
 export type SkillsValidationResult = SkillsValidationOk | SkillsValidationErr;
+
+export type LoadRunSkillsForRerunResult =
+  | { ok: true; skills: SkillsPayload }
+  | {
+      ok: false;
+      code: typeof RUN_SKILLS_UNAVAILABLE;
+      reason: string;
+    };
 
 const SKILL_MD = "SKILL.md";
 
@@ -180,6 +190,61 @@ export function validateSkillsPayload(
     };
   }
   return { ok: true, skills: out, bytes };
+}
+
+export async function loadRunSkillsPayloadForRerun(
+  workspaceDir: string,
+  runManifest: unknown,
+): Promise<LoadRunSkillsForRerunResult> {
+  const manifest = parseRunManifest(runManifest);
+  const runSkills = manifest?.skills.filter((s) => s.origin === "run") ?? [];
+  if (runSkills.length === 0) {
+    return { ok: true, skills: {} };
+  }
+
+  const out: SkillsPayload = {};
+  for (const skill of runSkills) {
+    const fileMap: Record<string, string> = {};
+    const relPaths =
+      skill.files.length > 0 ? skill.files : [SKILL_MD];
+    for (const rel of relPaths) {
+      const pathCheck = assertValidSkillRelativePath(rel);
+      if (!pathCheck.ok) {
+        return {
+          ok: false,
+          code: RUN_SKILLS_UNAVAILABLE,
+          reason: pathCheck.reason,
+        };
+      }
+      const full = path.resolve(skillPackDir(workspaceDir, skill.name), rel);
+      const packDir = path.resolve(skillPackDir(workspaceDir, skill.name));
+      if (!isInsideDir(full, packDir)) {
+        return {
+          ok: false,
+          code: RUN_SKILLS_UNAVAILABLE,
+          reason: `Run skill "${skill.name}" file "${rel}" escapes the skill pack directory`,
+        };
+      }
+      try {
+        fileMap[rel] = await readFile(full, "utf8");
+      } catch {
+        return {
+          ok: false,
+          code: RUN_SKILLS_UNAVAILABLE,
+          reason: `Run skill "${skill.name}" is recorded on the source run but "${rel}" is missing from its workspace; cannot start a new run without it`,
+        };
+      }
+    }
+    if (fileMap[SKILL_MD] === undefined) {
+      return {
+        ok: false,
+        code: RUN_SKILLS_UNAVAILABLE,
+        reason: `Run skill "${skill.name}" is missing ${SKILL_MD} in the source run workspace`,
+      };
+    }
+    out[skill.name] = fileMap;
+  }
+  return { ok: true, skills: out };
 }
 
 export async function materializeRunSkills(

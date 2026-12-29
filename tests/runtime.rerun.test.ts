@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { pipelinePath, catalogLocators, taskPath, SAMPLE_TASK, DOCS_ONLY_PIPELINE, LINEAR_EXPLICIT_PIPELINE } from "./helpers/fixturePaths.js";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { scriptedFakeAgent } from "../src/agent/fakeAgent.js";
 import { createCompletedOnlyStageHandle } from "../src/agent/port.js";
 import { createRunStore } from "../src/runstore/createStore.js";
 import { RunManager } from "../src/runtime/runManager.js";
+import { runSkillsDir } from "../src/runtime/runSkills.js";
 import { startPipeline } from "../src/runtime/pipelineRunner.js";
 import { LOCAL_OWNER } from "../src/owner/ownerScope.js";
 
@@ -258,6 +259,104 @@ describe("run manager re-run", () => {
     while (manager.getActiveCount() > 0) {
       await new Promise((r) => setTimeout(r, 20));
     }
+  });
+
+  it("rerun carries run-supplied skills into the new run", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-rerun-skills-"));
+    const store = createRunStore({ rootDir: root });
+    const skillBody =
+      "---\nname: carry-skill\ndescription: Carry.\n---\n# Carry\n";
+    const agent = scriptedFakeAgent([
+      successEnvelope("1"),
+      successEnvelope("2"),
+      successEnvelope("3"),
+      successEnvelope("1b"),
+      successEnvelope("2b"),
+      successEnvelope("3b"),
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      cwd: fixtures,
+      store,
+    });
+
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("docs-only"),
+      skills: {
+        "carry-skill": {
+          "SKILL.md": skillBody,
+        },
+      },
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
+    expect(rerun.ok).toBe(true);
+    if (!rerun.ok) return;
+    expect(rerun.runId).not.toBe(started.runId);
+
+    const copied = await readFile(
+      path.join(
+        runSkillsDir(store.getWorkspaceDir(rerun.runId)),
+        "carry-skill",
+        "SKILL.md",
+      ),
+      "utf8",
+    );
+    expect(copied).toBe(skillBody);
+
+    while (manager.getActiveCount() > 0) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  });
+
+  it("rerun fails when source run skills are missing from workspace", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sf-rerun-skills-miss-"));
+    const store = createRunStore({ rootDir: root });
+    const skillBody =
+      "---\nname: gone-skill\ndescription: Gone.\n---\n# Gone\n";
+    const agent = scriptedFakeAgent([
+      successEnvelope("1"),
+      successEnvelope("2"),
+      successEnvelope("3"),
+    ]);
+    const manager = new RunManager({
+      entryOwner: LOCAL_OWNER,
+      agent,
+      cwd: fixtures,
+      store,
+    });
+
+    const started = await manager.startRun({
+      owner: LOCAL_OWNER,
+      task: SAMPLE_TASK,
+      pipeline: pipelinePath("docs-only"),
+      skills: {
+        "gone-skill": {
+          "SKILL.md": skillBody,
+        },
+      },
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    while (manager.getActiveCount() > 0) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    await rm(runSkillsDir(store.getWorkspaceDir(started.runId)), {
+      recursive: true,
+      force: true,
+    });
+
+    const rerun = await manager.rerun(started.runId, { owner: LOCAL_OWNER });
+    expect(rerun.ok).toBe(false);
+    if (rerun.ok) return;
+    expect(rerun.code).toBe("run_skills_unavailable");
   });
 
   it("rerun replays CI identity from the source run", async () => {

@@ -139,6 +139,7 @@ export function RunsTableRow({
               type="button"
               className="flex h-8 items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3 font-sans text-[13px] font-medium text-[var(--sf-text-1)] disabled:opacity-50"
               disabled={retryBusy}
+              title="Retry the failed stage on the same run using the run's pinned pipeline revision"
               onClick={(e) => {
                 e.stopPropagation();
                 onRetry();

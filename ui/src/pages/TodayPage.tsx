@@ -363,7 +363,14 @@ export function TodayPage({
                       {run.failed_reason ? <span>{run.failed_reason}</span> : null}
                     </span>
                     <button className="btn btn--sm" onClick={e => { e.stopPropagation(); onOpen(run.run_id); }}>Open stage</button>
-                    <button className="btn btn--sm" disabled={rerunningId === run.run_id} onClick={e => { e.stopPropagation(); void onRerun(run.run_id); }}>{rerunningId === run.run_id ? "Starting fresh…" : "Start fresh"}</button>
+                    <button
+                      className="btn btn--sm"
+                      disabled={rerunningId === run.run_id}
+                      title="Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)"
+                      onClick={e => { e.stopPropagation(); void onRerun(run.run_id); }}
+                    >
+                      {rerunningId === run.run_id ? "Starting fresh…" : "Start fresh"}
+                    </button>
                   </div>
                 ))
               ),

@@ -102,7 +102,7 @@ function StageActionGroup({
           title={
             retryDisabled
               ? "Answer the open gate before retrying"
-              : "Start a new attempt of this stage; downstream stages continue from it"
+              : "Retry this stage on the same run using the run's pinned pipeline revision"
           }
         >
           <LuRefreshCw className={`size-3 shrink-0${retrying ? " animate-spin" : ""}`} aria-hidden />
@@ -512,7 +512,7 @@ export function RunDetailHeader({
           className="flex h-8 shrink-0 items-center whitespace-nowrap bg-[#1a1c21] border border-[#ffffff1a] rounded-lg px-3 py-0 gap-1.5 hover:border-[#ffffff28] hover:bg-[#202228] disabled:opacity-60"
           disabled={runBusy}
           onClick={onRerun}
-          title="Start a new run with the same pipeline and task"
+          title="Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)"
         >
           <LuRotateCcw className="size-3.5 shrink-0 text-[#ecedee]" aria-hidden="true" />
           <span className="text-[#ecedee] font-sans text-[13px] font-medium">

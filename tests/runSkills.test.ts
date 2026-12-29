@@ -8,10 +8,12 @@ import {
   SKILLS_INVALID_PATH,
   SKILLS_MISSING_SKILL_MD,
   SKILLS_PAYLOAD_TOO_LARGE,
+  loadRunSkillsPayloadForRerun,
   materializeRunSkills,
   runSkillsDir,
   validateSkillsPayload,
 } from "../src/runtime/runSkills.js";
+import { digestSkillFiles } from "../src/runstore/runManifest.js";
 
 const skillMd = (name: string, description: string) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
@@ -93,6 +95,40 @@ describe("validateSkillsPayload", () => {
       ok: false,
       code: SKILLS_PAYLOAD_TOO_LARGE,
     });
+  });
+});
+
+describe("loadRunSkillsPayloadForRerun", () => {
+  const dirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(
+      dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+    );
+  });
+
+  it("reads run-origin skills from the source workspace", async () => {
+    const workspace = await mkdtemp(path.join(tmpdir(), "sf-load-rerun-skills-"));
+    dirs.push(workspace);
+    const body = skillMd("archify", "Run skill.");
+    await materializeRunSkills(workspace, {
+      archify: { "SKILL.md": body },
+    });
+    const dig = digestSkillFiles({ "SKILL.md": body });
+    const loaded = await loadRunSkillsPayloadForRerun(workspace, {
+      manifest_version: 1,
+      skills: [
+        {
+          name: "archify",
+          origin: "run",
+          digest: dig.digest,
+          files: dig.files,
+        },
+      ],
+    });
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.skills.archify?.["SKILL.md"]).toBe(body);
   });
 });
 

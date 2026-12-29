@@ -814,7 +814,12 @@ function RunDetailPageLegacy({
                 {deleting ? "Deleting…" : "Delete"}
               </button>
             ) : null}
-            <button className="btn btn--primary" disabled={rerunning || cancelling || deleting} onClick={() => void onRerunClick()}>
+            <button
+              className="btn btn--primary"
+              disabled={rerunning || cancelling || deleting}
+              title="Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)"
+              onClick={() => void onRerunClick()}
+            >
               {rerunning
                 ? run?.status === "created"
                   ? "Starting…"

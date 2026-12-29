@@ -26,7 +26,11 @@ import {
 const detailCache = new Map<string, RunDetail>();
 
 const START_FRESH_CONFIRM =
-  "Start a new run from the beginning? The failed run stays in history.";
+  "Start a new run from the current pipeline file with the same task and run skills? The failed run stays in history.";
+const START_FRESH_TITLE =
+  "Start a new run from the current pipeline file with the same task and run skills (inline pipelines reuse the stored body)";
+const RETRY_STAGE_TITLE =
+  "Retry this stage on the same run using the run's pinned pipeline revision";
 
 export type FailedFocusPaneProps = {
   run: RunSummary | null;
@@ -283,6 +287,7 @@ export function FailedFocusPane({
               type="button"
               className="flex h-[34px] shrink-0 items-center gap-2 rounded-lg bg-[var(--sf-fail)] px-3.5 text-[13px] font-medium text-white disabled:opacity-50"
               disabled={retrying || rerunning}
+              title={RETRY_STAGE_TITLE}
               onClick={() => onRetry(stageId)}
             >
               <LuRefreshCw className="size-3.5" aria-hidden="true" />
@@ -294,6 +299,7 @@ export function FailedFocusPane({
             type="button"
             className="flex h-[34px] shrink-0 items-center gap-2 rounded-lg border border-[#ffffff1a] bg-[var(--sf-raised)] px-3.5 text-[13px] text-[var(--sf-text-1)] disabled:opacity-50"
             disabled={retrying || rerunning}
+            title={START_FRESH_TITLE}
             onClick={onStartFreshClick}
           >
             <LuRotateCcw className="size-3.5" aria-hidden="true" />
