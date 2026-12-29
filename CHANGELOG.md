@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.63] - 2026-12-28
+
+### Changed
+- internal: email trigger state is behind an interface (`EmailTriggerStorePort`, owner on every call); no behaviour change to the API or console (#241).
+- The default email trigger database moved from `<project>/.stageflow/email-triggers.db` to a file per project root under `$STAGEFLOW_HOME/email-triggers/`. The old file is copied on first start and left in place.
+
+### Added
+- `createHost({ stores: { emailTriggers } })`; `stageflow/kernel` exports `EmailTriggerStorePort` and `MemoryEmailTriggerStore`, and `stageflow/conformance` exports `defineEmailTriggerStoreConformance`.
+
 ## [0.73.62] - 2026-12-28
 
 ### Docs

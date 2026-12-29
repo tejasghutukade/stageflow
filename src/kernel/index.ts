@@ -293,3 +293,13 @@ export type {
   TerminalTaskState as A2aTerminalTaskState,
 } from "../a2a/storePort.js";
 export { MemoryA2aStore } from "../a2a/memoryStore.js";
+
+export type {
+  EmailTriggerStorePort,
+  EmailTriggerRule,
+  EmailDispatch,
+  StoredEmailDispatch,
+  EmailEvaluation,
+} from "../email/triggerStorePort.js";
+export type { EmailReceivedEvent } from "../email/port.js";
+export { MemoryEmailTriggerStore } from "../email/memoryTriggerStore.js";

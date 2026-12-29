@@ -96,6 +96,9 @@ import { createOAuthLoginSessionManager, type OAuthLoginSessionManager } from ".
 import { createEmailHost, type EmailHost } from "../email/host.js";
 import { StageProcessLauncher } from "../runtime/stageProcessLauncher.js";
 import { EmailTriggers } from "../email/triggers.js";
+import { MemoryEmailTriggerStore } from "../email/memoryTriggerStore.js";
+import type { EmailTriggerStorePort } from "../email/triggerStorePort.js";
+import { openHostEmailTriggerStore } from "../runstore/sqlite/emailTriggerStore.js";
 import { startChannelService, type ChannelService } from "../channels/service.js";
 import { memoryHostFor, type MemoryHost } from "../memory/host.js";
 import type { MemoryStorePort } from "../memory/store.js";
@@ -221,6 +224,8 @@ export type StageflowHostOptions = {
   /** Durable timers for schedule triggers, GitHub polls and agent schedules. Default: SQLite, or memory without it. */
   timerStore?: TimerStore;
   /** Webhook and agent delivery dedupe. Default: SQLite, or memory without it. */
+  /** Email trigger rules and dispatches. Default: SQLite under the global home, or memory with an injected run store that has none. */
+  emailTriggerStore?: EmailTriggerStorePort;
   inboundEvents?: InboundEventStore;
   /** Artifact rows for every artifact path. Default: SQLite, or memory without it (logged once at boot). */
   artifactStore?: ArtifactStorePort;
@@ -1106,7 +1111,16 @@ export async function bootstrapStageflowHost(
   // With inbound email switched off the Host watches no mailbox and fires no email trigger.
   const inboundEmail = isCapabilityEnabled("inbound_email", env);
   if (inboundEmail) await hostBootCall(() => emailSource.start(onTriggerFire));
+  // An injected run store without SQLite keeps trigger state off disk too.
+  let ownedTriggerStore: ReturnType<typeof openHostEmailTriggerStore> | undefined;
+  const triggerStore: EmailTriggerStorePort =
+    options.emailTriggerStore ??
+    (options.store !== undefined && sqliteConnection === undefined
+      ? new MemoryEmailTriggerStore()
+      : (ownedTriggerStore = openHostEmailTriggerStore(ctx.globalHome, rootDir, hostOwner)));
   const emailTriggers = new EmailTriggers({
+    triggerStore,
+    owner: hostOwner,
     ownerResolver,
     cwd: rootDir,
     accounts: emailHost.accounts,
@@ -1114,11 +1128,9 @@ export async function bootstrapStageflowHost(
     manager,
     store,
     queue: options.emailTriggerQueue,
-    // An injected run store without SQLite: keep trigger state off the project's disk too.
-    ...(options.store !== undefined && sqliteConnection === undefined ? { filename: ":memory:" as const } : {}),
   });
   let stoppingEmail: Promise<void> | undefined;
-  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => undefined);
+  const stopAccountEmail = (): Promise<void> => stoppingEmail ??= Promise.all([emailTriggers.stop(), emailHost.stop()]).then(() => ownedTriggerStore?.close());
   if (inboundEmail) void emailTriggers.recover().catch(() => undefined);
   try {
     if (inboundEmail) {
