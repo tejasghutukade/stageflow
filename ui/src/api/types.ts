@@ -402,13 +402,15 @@ export type TaskListing = {
   project_root?: string;
 };
 
+export type TaskCheckoutDescriptor = string | { branch?: string; base?: string };
+
 export type TaskDetailFile = {
   path: string;
   id: string;
   goal: string;
   context?: string;
   constraints?: string;
-  checkout?: string;
+  checkout?: TaskCheckoutDescriptor;
   repository?: string;
   ref?: string;
   run_branch_template?: string;
@@ -991,6 +993,7 @@ export type CapacityHealth = {
     a2a_artifacts_bytes: number;
     artifacts_bytes: number;
     published_artifact_count: number;
+    indexed_artifact_count?: number;
     published_version_count: number;
     cache_bytes?: number;
     free_bytes: number;

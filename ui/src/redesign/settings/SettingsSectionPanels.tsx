@@ -9,6 +9,7 @@ import { useHostInfo } from "../../hostInfo";
 import { MCP_BARE_URL_NOTES, cursorMcpConfigJson, mcpEndpointUrl } from "../../mcpConnect";
 import type { NotifyPreference } from "../../useWaitingNotifications";
 import { computeConcurrencySlots } from "./settingsConcurrency";
+import { publishedArtifactsDiskMono } from "./settingsDiskMono";
 import {
   LuCheck,
   LuCopy,
@@ -69,7 +70,7 @@ export function SettingsGeneralPanel({
             <SettingsRow label="Runs on disk" mono={formatDiskBytes(disk.runs_bytes)} />
             <SettingsRow
               label="Published artifacts"
-              mono={`${formatDiskBytes(disk.artifacts_bytes)} · ${disk.published_artifact_count} artifacts · ${disk.published_version_count} versions`}
+              mono={publishedArtifactsDiskMono(disk, formatDiskBytes)}
             />
             <SettingsRow
               label="Free on volume"

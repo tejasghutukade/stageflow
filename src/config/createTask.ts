@@ -1,7 +1,7 @@
 import { access, mkdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
-import type { TaskFile } from "../types/task.js";
+import type { CheckoutDescriptor, TaskFile, TaskGitIdentity } from "../types/task.js";
 import { getCatalogScanPaths } from "./browseCatalog.js";
 import { STAGE_ID_PATTERN } from "./createStage.js";
 import type { TaskDetail } from "./findTaskInCatalog.js";
@@ -9,9 +9,9 @@ import { loadTaskOutcome } from "./loadTask.js";
 import { catalogContextFromStageflow } from "./resolveCatalogContext.js";
 import { resolveStageflowContext } from "../project/resolveStageflowContext.js";
 
-const OPTIONAL_KEYS = ["context", "constraints", "checkout", "repository", "ref"] as const;
+const OPTIONAL_STRING_KEYS = ["context", "constraints", "repository", "ref"] as const;
 
-type OptionalKey = (typeof OPTIONAL_KEYS)[number];
+type OptionalStringKey = (typeof OPTIONAL_STRING_KEYS)[number];
 
 export type CreateTaskInput = {
   directory: string;
@@ -19,9 +19,11 @@ export type CreateTaskInput = {
   goal: string;
   context?: string;
   constraints?: string;
-  checkout?: string;
+  checkout?: CheckoutDescriptor;
   repository?: string;
   ref?: string;
+  run_branch_template?: string;
+  git_identity?: TaskGitIdentity;
   input?: Record<string, unknown>;
 };
 
@@ -49,9 +51,69 @@ export function validateTaskId(id: string): string | null {
   return null;
 }
 
+export function parseTaskGitIdentityBody(
+  value: unknown,
+): { ok: true; value: TaskGitIdentity } | { ok: false; error: string } {
+  if (!isPlainObject(value)) {
+    return { ok: false, error: "git_identity must be an object" };
+  }
+  const identity: TaskGitIdentity = {};
+  if (Object.hasOwn(value, "name")) {
+    if (typeof value.name !== "string") {
+      return { ok: false, error: "git_identity.name must be a string" };
+    }
+    identity.name = value.name;
+  }
+  if (Object.hasOwn(value, "email")) {
+    if (typeof value.email !== "string") {
+      return { ok: false, error: "git_identity.email must be a string" };
+    }
+    identity.email = value.email;
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== "name" && key !== "email") {
+      return { ok: false, error: `git_identity has unrecognized key: ${key}` };
+    }
+  }
+  if (identity.name === undefined && identity.email === undefined) {
+    return { ok: false, error: "git_identity must include name and/or email" };
+  }
+  return { ok: true, value: identity };
+}
+
+export function parseTaskCheckoutBody(
+  value: unknown,
+): { ok: true; value: CheckoutDescriptor } | { ok: false; error: string } {
+  if (typeof value === "string") {
+    return value.length === 0 ? { ok: true, value: "" } : { ok: true, value };
+  }
+  if (!isPlainObject(value)) {
+    return { ok: false, error: "checkout must be a string or an object" };
+  }
+  const checkout: { branch?: string; base?: string } = {};
+  if (Object.hasOwn(value, "branch")) {
+    if (typeof value.branch !== "string") {
+      return { ok: false, error: "checkout.branch must be a string" };
+    }
+    checkout.branch = value.branch;
+  }
+  if (Object.hasOwn(value, "base")) {
+    if (typeof value.base !== "string") {
+      return { ok: false, error: "checkout.base must be a string" };
+    }
+    checkout.base = value.base;
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== "branch" && key !== "base") {
+      return { ok: false, error: `checkout has unrecognized key: ${key}` };
+    }
+  }
+  return { ok: true, value: checkout };
+}
+
 function optionalCreateString(
   body: Record<string, unknown>,
-  key: OptionalKey,
+  key: OptionalStringKey,
 ): { ok: true; value?: string } | { ok: false; error: string } {
   if (!Object.hasOwn(body, key) || body[key] === undefined || body[key] === null) {
     return { ok: true };
@@ -90,12 +152,48 @@ export function parseCreateTaskBody(body: unknown): CreateTaskInput | CreateTask
     id: body.id,
     goal: body.goal,
   };
-  for (const key of OPTIONAL_KEYS) {
+  for (const key of OPTIONAL_STRING_KEYS) {
     const parsed = optionalCreateString(body, key);
     if (!parsed.ok) {
       return { ok: false, status: 400, error: parsed.error };
     }
     if (parsed.value !== undefined) input[key] = parsed.value;
+  }
+  if (Object.hasOwn(body, "checkout")) {
+    const checkout = body.checkout;
+    if (checkout !== undefined && checkout !== null) {
+      const parsed = parseTaskCheckoutBody(checkout);
+      if (!parsed.ok) {
+        return { ok: false, status: 400, error: parsed.error };
+      }
+      if (typeof parsed.value === "string") {
+        if (parsed.value.length > 0) input.checkout = parsed.value;
+      } else {
+        input.checkout = parsed.value;
+      }
+    }
+  }
+  if (Object.hasOwn(body, "run_branch_template")) {
+    const template = body.run_branch_template;
+    if (template === undefined || template === null) {
+      /* omit */
+    } else if (typeof template !== "string") {
+      return { ok: false, status: 400, error: "run_branch_template must be a string" };
+    } else if (template.length > 0) {
+      input.run_branch_template = template;
+    }
+  }
+  if (Object.hasOwn(body, "git_identity")) {
+    const identity = body.git_identity;
+    if (identity === undefined || identity === null) {
+      /* omit */
+    } else {
+      const parsed = parseTaskGitIdentityBody(identity);
+      if (!parsed.ok) {
+        return { ok: false, status: 400, error: parsed.error };
+      }
+      input.git_identity = parsed.value;
+    }
   }
   if (Object.hasOwn(body, "input")) {
     const taskInput = body.input;
@@ -133,9 +231,22 @@ export function taskFieldsToYaml(fields: CreateTaskInput): string {
     id: fields.id,
     goal: fields.goal,
   };
-  for (const key of OPTIONAL_KEYS) {
+  for (const key of OPTIONAL_STRING_KEYS) {
     const value = fields[key];
     if (typeof value === "string" && value.length > 0) doc[key] = value;
+  }
+  if (fields.checkout !== undefined) {
+    if (typeof fields.checkout === "string") {
+      if (fields.checkout.length > 0) doc.checkout = fields.checkout;
+    } else {
+      doc.checkout = fields.checkout;
+    }
+  }
+  if (fields.run_branch_template !== undefined && fields.run_branch_template.length > 0) {
+    doc.run_branch_template = fields.run_branch_template;
+  }
+  if (fields.git_identity !== undefined) {
+    doc.git_identity = fields.git_identity;
   }
   if (fields.input !== undefined) doc.input = fields.input;
   const text = stringifyYaml(doc, { indent: 2, lineWidth: 0 });

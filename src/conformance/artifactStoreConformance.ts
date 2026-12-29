@@ -733,6 +733,48 @@ export function defineArtifactStoreConformance(name: string, create: () => Promi
       expect((await store.listStoredVersions(LOCAL_OWNER)).map((row) => row.key)).toEqual([
         publishKey,
       ]);
+      expect(await store.countArtifacts(LOCAL_OWNER)).toBe(2);
+      expect(await store.countIndexedArtifacts!(LOCAL_OWNER)).toBe(1);
+    });
+
+    it("inventory published and indexed counts match store rows", async () => {
+      const { store, seed } = await create();
+      const { publishedArtifactCountFromStoredVersions } = await import("../artifacts/storeInventory.js");
+      const livePubKey = `${PROJECT}::stage:sales:report/live-pub`;
+      const deletedPubKey = `${PROJECT}::stage:sales:report/deleted-pub`;
+      const liveIdxKey = `${PROJECT}::stage:sales:report/live-idx`;
+      const deletedIdxKey = `${PROJECT}::stage:sales:report/deleted-idx`;
+      const noStoreKey = `${PROJECT}::stage:sales:report/no-store`;
+      await seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow(livePubKey, "live-pub"),
+        versions: [versionRow(livePubKey, 1)],
+      });
+      await seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow(deletedPubKey, "deleted-pub", { deleted_at: NOW }),
+        versions: [versionRow(deletedPubKey, 1)],
+      });
+      await seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow(liveIdxKey, "live-idx", { origin: "indexed" }),
+        versions: [versionRow(liveIdxKey, 1, { storage: null, relative_path: "live-idx.md" })],
+      });
+      await seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow(deletedIdxKey, "deleted-idx", { origin: "indexed", deleted_at: NOW }),
+        versions: [versionRow(deletedIdxKey, 1, { storage: null, relative_path: "deleted-idx.md" })],
+      });
+      await seed({
+        owner: LOCAL_OWNER,
+        artifact: artifactRow(noStoreKey, "no-store"),
+        versions: [versionRow(noStoreKey, 1, { storage: null, relative_path: "gone.md" })],
+      });
+      const stored = await store.listStoredVersions(LOCAL_OWNER);
+      expect(publishedArtifactCountFromStoredVersions(stored)).toBe(2);
+      expect(stored).toHaveLength(2);
+      expect(await store.countIndexedArtifacts!(LOCAL_OWNER)).toBe(1);
+      expect(await store.countArtifacts(LOCAL_OWNER)).toBe(3);
     });
 
     it("stores refresh results, ends stuck refreshes and caps variants", async () => {

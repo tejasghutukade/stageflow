@@ -32,7 +32,7 @@ Do not set both \`checkout\` and \`repository\`. The loader also accepts \`check
 
 ## Standalone task vs pipeline task
 
-- \`write_task\` with \`mode: create\` and no \`path\` writes a standalone catalog task (\`directory\`, \`id\`, \`goal\`; put \`input\` in \`body.input\`, not a top-level \`input\` key). \`mode: update\` with no \`path\` replaces it by id (\`goal\` required; \`body.input\` or \`patch.input\`; pass \`null\` in \`patch\` to drop optional fields).
+- \`write_task\` with \`mode: create\` and no \`path\` writes a standalone catalog task (\`directory\`, \`id\`, \`goal\`; put \`input\`, object \`checkout\`, \`run_branch_template\` and \`git_identity\` in \`body\`, not as top-level keys). \`mode: update\` with no \`path\` replaces it by id (\`goal\` required; \`body\` or \`patch\` for those fields; pass \`null\` in \`patch\` to drop optional fields). REST \`POST\`/\`PUT /api/tasks\` accepts the same keys at the top level.
 - \`write_task\` with \`path\` writes the task that sits beside a pipeline package (same folder).
 - \`import_task\` turns a GitHub issue into a task (title becomes goal and id). It calls GitHub.
 
