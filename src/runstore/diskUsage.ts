@@ -14,6 +14,7 @@ export type DiskBreakdown = {
   a2a_artifacts_bytes: number;
   artifacts_bytes: number;
   published_artifact_count: number;
+  indexed_artifact_count: number;
   published_version_count: number;
   /** Shared dependency cache ($STAGEFLOW_HOME/cache); excluded from slim GC / per-run quotas. */
   cache_bytes: number;
@@ -166,6 +167,7 @@ export async function durableRootDiskBreakdown(
     a2a_artifacts_bytes,
     artifacts_bytes,
     published_artifact_count: 0,
+    indexed_artifact_count: 0,
     published_version_count: 0,
     cache_bytes,
     free_bytes: size.freeBytes,
